@@ -17,7 +17,6 @@ from .xml_utils import (
 )
 from .xml_utils import parse as xml_parse
 
-# ---------- фрагменты / токены ----------
 _OMML_RE = re.compile(r"<m:oMath(?=[\s>])(?:\s[^>]*)?>[\s\S]*?</m:oMath>")
 _MT_RE = re.compile(r"<m:t(?:\s[^>]*)?>([\s\S]*?)</m:t>")
 
@@ -30,7 +29,6 @@ def math_tokens_of(xml: str) -> list[str]:
     return [unescape_xml_text(m) for m in _MT_RE.findall(xml)]
 
 
-# ---------- OMML -> MathML ----------
 def _content_children(node):
     return [
         c for c in children_of(node) if name_of(c) and not name_of(c).endswith("Pr")
@@ -223,7 +221,6 @@ def omml_to_mathml(omml_xml: str) -> str:
     return "".join(parts)
 
 
-# ---------- LaTeX -> OMML ----------
 LATEX_SYMBOLS = {
     "alpha": "α",
     "beta": "β",
@@ -355,6 +352,12 @@ LATEX_SYMBOLS = {
     "Uparrow": "⇑",
     "Downarrow": "⇓",
     "Updownarrow": "⇕",
+    "vdash": "⊢",
+    "nvdash": "⊬",
+    "models": "⊨",
+    "nmodels": "⊭",
+    "varnothing": "∅",
+    "longleftrightarrow": "⟷",
 }
 MATHBB_UPPERCASE = {
     "A": "𝔸",

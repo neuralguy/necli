@@ -1,68 +1,74 @@
-"""Трекинг изменений файлов за шаг агента."""
+"""Tracks files used and changed by tools during an agent session
 
-import re
+Classes:
+    StepTracker - Stores workspace paths, metadata baselines, and current-step agent writes
+        record - Records successful file access and its resulting metadata state
+        reset - Clears paths changed before the next agent step
+"""
+
 from dataclasses import dataclass, field
 
-from logger import logger
+from agent.fs_watcher import capture_file_states
+from tools.runtime.models import ToolCall, ToolResult
 
 
 @dataclass
 class StepTracker:
-    """Трекает изменения файлов за один шаг (сообщение) агента."""
+    """Store workspace paths known to the model and changed in the current step"""
 
     files_changed: set[str] = field(default_factory=set)
-    lines_added: int = 0
-    lines_removed: int = 0
+    files_used: set[str] = field(default_factory=set)
+    file_states: dict[str, tuple[float, int] | None] = field(default_factory=dict)
 
-    def record(self, tool_name: str, result_output: str, args: dict | None = None):
-        """Записывает дельту по результату tool call."""
-        if tool_name in ("create_file", "patch_file"):
-            path = (args or {}).get("path", "")
-            if path:
-                self.files_changed.add(path)
-            new_path = (args or {}).get("new_path", "") or (args or {}).get("dest", "")
-            if new_path:
-                self.files_changed.add(new_path)
-            logger.debug(
-                "StepTracker: {} touched={} files_total={}",
-                tool_name,
-                path or new_path,
-                len(self.files_changed),
-            )
+    def record(self, call: ToolCall, result: ToolResult, working_dir: str) -> None:
+        """Record successful file access and its resulting metadata state"""
+        if result.status != "ok":
+            return
 
-        if tool_name == "patch_file":
-            self._parse_patch_stats(result_output)
+        tracked_paths: set[str] = set()
 
-        elif tool_name == "create_file":
-            self._parse_create_stats(result_output)
+        if call.tool_name == "read":
+            tracked_paths.add(call.args["path"])
 
-    def _parse_patch_stats(self, output: str):
-        """Парсит summary patch_file: '✓ path updated (3 changed, +5 added, -2 removed)'."""
-        m = re.search(r"\+(\d+)\s+added", output)
-        if m:
-            self.lines_added += int(m.group(1))
-        m = re.search(r"-(\d+)\s+removed", output)
-        if m:
-            self.lines_removed += int(m.group(1))
+        if call.tool_name == "create_file":
+            tracked_paths.add(call.args["path"])
+            self.files_changed.add(call.args["path"])
 
-    def _parse_create_stats(self, output: str):
-        """Парсит вывод create_file: "✓ Created: path (N lines)".
+        if call.tool_name == "patch_file" and " updated (" in result.output:
+            tracked_paths.add(call.args["path"])
+            self.files_changed.add(call.args["path"])
 
-        Для перезаписи ("✓ Overwritten: …") дельту строк точно не знаем, поэтому
-        строки прибавляем только для созданного файла (файл всё равно отмечен
-        изменённым через files_changed выше).
-        """
-        m = re.search(r"Created:.*\((\d+)\s+lines?\)", output)
-        if m:
-            self.lines_added += int(m.group(1))
+        if call.tool_name == "docx":
+            if call.args["action"] in {"create", "edit", "inspect"}:
+                tracked_paths.add(call.args["path"])
 
-    def reset(self):
+            if call.args["action"] in {"create", "edit"}:
+                self.files_changed.add(call.args["path"])
+
+        if call.tool_name == "pptx":
+            if call.args["action"] in {"create", "edit", "inspect", "validate", "render"}:
+                tracked_paths.add(call.args["path"])
+
+            if call.args["action"] in {"create", "edit"}:
+                output_path = call.args["path"]
+
+                if call.args["action"] == "edit" and call.args.get("out"):
+                    output_path = call.args["out"]
+
+                tracked_paths.add(output_path)
+                self.files_changed.add(output_path)
+
+            if call.args["action"] == "render" and call.args.get("out"):
+                tracked_paths.add(call.args["out"])
+                self.files_changed.add(call.args["out"])
+
+        if not tracked_paths:
+            return
+
+        states = capture_file_states(working_dir=working_dir, paths=tracked_paths)
+        self.files_used.update(states)
+        self.file_states.update(states)
+
+    def reset(self) -> None:
+        """Clear paths changed before the next agent step"""
         self.files_changed.clear()
-        self.lines_added = 0
-        self.lines_removed = 0
-
-    @property
-    def has_changes(self) -> bool:
-        return (
-            bool(self.files_changed) or self.lines_added > 0 or self.lines_removed > 0
-        )

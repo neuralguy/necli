@@ -1,115 +1,111 @@
-"""Схемы и разбор конфигурации hooks.
+"""Define configuration records and execution results for event hooks
 
-Формат .data/hooks.json (совместим по духу с claude-code settings.hooks):
+Objects:
+    HookType: Restricts hook transport types to commands and HTTP requests
 
-  {
-    "PreToolUse": [
-      {
-        "matcher": "shell",                # tool_name (или '*' / пусто = любой)
-        "hooks": [
-          {
-            "type": "command",
-            "command": "scripts/guard.sh",
-            "if": "shell(git push *)",     # permission-style фильтр (опц.)
-            "timeout": 10,                  # сек (опц.)
-            "async": false                  # не блокировать (опц.)
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [...],
-    "UserPromptSubmit": [...],
-    "Stop": [...],
-    "SessionStart": [...],
-    "SessionEnd": [...]
-  }
-
-Также поддержан "плоский" формат (без обёртки matcher):
-  { "Stop": [ { "type": "command", "command": "..." } ] }
+Classes:
+    HookSpec: Stores one command or HTTP hook configuration and validates its target
+        from_dict: Builds a hook specification from a configuration mapping
+        validate: Ensures the configured command or URL is non-empty
+    HookMatcher: Stores hooks grouped by a tool-name matcher
+        from_dict: Builds a matcher group from a configuration mapping
+    HookOutcome: Stores the combined effects produced by hooks for one event
+        context_text: Returns non-empty additional context as one newline-separated string
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
-
-HOOK_EVENTS: tuple[str, ...] = (
-    "PreToolUse",
-    "PostToolUse",
-    "UserPromptSubmit",
-    "Stop",
-    "SessionStart",
-    "SessionEnd",
-)
+from typing import Any, Literal, cast
 
 HookType = Literal["command", "http"]
 
 
 @dataclass
 class HookSpec:
-    """Одиночный hook (одна команда/запрос)."""
+    """Store one command or HTTP hook configuration"""
 
     type: HookType = "command"
-    command: str = ""  # для type=command
-    url: str = ""  # для type=http
-    if_: str | None = None  # permission-style фильтр ('if' в JSON)
+    command: str = ""
+    url: str = ""
+    if_: str | None = None
     timeout: float = 30.0
-    is_async: bool = False  # 'async' в JSON — не блокировать выполнение
-    headers: dict[str, str] = field(default_factory=dict)  # для http
+    is_async: bool = False
+    headers: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> HookSpec:
-        t = str(d.get("type", "command"))
-        if t not in ("command", "http"):
-            raise ValueError(f"unsupported hook type: {t!r}")
-        timeout = d.get("timeout", 30)
+        """Build a hook specification from a configuration mapping"""
+        hook_type = str(d.get("type", "command"))
+
+        if hook_type not in ("command", "http"):
+            raise ValueError(f"unsupported hook type: {hook_type!r}")
+
+        timeout_value = d.get("timeout", 30)
+
         try:
-            timeout = float(timeout)
-            if timeout <= 0:
-                timeout = 30.0
+            timeout = float(timeout_value)
         except (TypeError, ValueError):
             timeout = 30.0
+
+        if timeout <= 0:
+            timeout = 30.0
+
+        headers_value = d.get("headers", {})
+
+        if not isinstance(headers_value, dict):
+            headers_value = {}
+
+        if_value = d.get("if")
+
+        if if_value:
+            filter_rule = str(if_value)
+        else:
+            filter_rule = None
+
         return cls(
-            type=t,  # type: ignore[arg-type]
+            type=cast(HookType, hook_type),
             command=str(d.get("command", "")),
             url=str(d.get("url", "")),
-            if_=(str(d["if"]) if d.get("if") else None),
+            if_=filter_rule,
             timeout=timeout,
             is_async=bool(d.get("async", False)),
-            headers={str(k): str(v) for k, v in (d.get("headers") or {}).items()},
+            headers={str(key): str(value) for key, value in headers_value.items()},
         )
 
     def validate(self) -> None:
+        """Ensure the configured command or URL is non-empty"""
+
         if self.type == "command" and not self.command.strip():
             raise ValueError("command hook requires non-empty 'command'")
+
         if self.type == "http" and not self.url.strip():
             raise ValueError("http hook requires non-empty 'url'")
 
 
 @dataclass
 class HookMatcher:
-    """Группа hooks с общим matcher по tool_name."""
+    """Store hooks grouped by a tool-name matcher"""
 
-    matcher: str = "*"  # tool_name pattern: точное имя, '*' = любой, '' = любой
+    matcher: str = "*"
     hooks: list[HookSpec] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> HookMatcher:
-        raw_hooks = d.get("hooks") or []
-        hooks = [HookSpec.from_dict(h) for h in raw_hooks]
-        return cls(matcher=str(d.get("matcher", "*") or "*"), hooks=hooks)
+        """Build a matcher group from a configuration mapping"""
+        raw_hooks = d.get("hooks", [])
+
+        if not isinstance(raw_hooks, list):
+            raw_hooks = []
+
+        hooks = [HookSpec.from_dict(hook) for hook in raw_hooks]
+        matcher = str(d.get("matcher", "*") or "*")
+        return cls(matcher=matcher, hooks=hooks)
 
 
 @dataclass
 class HookOutcome:
-    """Сводный результат прогона всех hooks события.
-
-    blocked            — событие/инструмент заблокирован (decision=block или exit 2).
-    block_reason       — причина блокировки (отдаётся модели/пользователю).
-    additional_context — текст, подмешиваемый в историю (PostToolUse / UserPromptSubmit).
-    system_messages    — сообщения для отображения пользователю.
-    stop               — попросить агента остановиться (continue=false).
-    """
+    """Store the combined effects produced by hooks for one event"""
 
     blocked: bool = False
     block_reason: str = ""
@@ -119,4 +115,5 @@ class HookOutcome:
 
     @property
     def context_text(self) -> str:
-        return "\n".join(c for c in self.additional_context if c.strip())
+        """Return non-empty additional context as one newline-separated string"""
+        return "\n".join(context for context in self.additional_context if context.strip())

@@ -1,92 +1,101 @@
-"""Periodic model-assisted consolidation of persistent memory."""
+"""Schedule and run model-assisted consolidation of persistent memory
+
+Constants:
+    AUTO_CLEANUP_ENABLED: Switches the automatic consolidation pass on or off for the whole app
+    CLEANUP_MARKER: Stores the timestamp marker used to limit cleanup frequency
+
+Functions:
+    cleanup_due: Reports whether automatic cleanup is enabled and its interval has elapsed
+    _catalog_records: Builds serializable records for all persistent memories
+    _touch_marker: Records the completion time of a cleanup attempt
+    maybe_cleanup_memories: Runs cleanup when memory is enabled and due
+"""
 
 from __future__ import annotations
 
 import json
 import time
 
-from config import paths
-from logger import logger
+from apis.agent_adapter import api_extract_memory
+from config.logger import logger
+from config.paths import MEMORY_DIR, global_memory_dir
+from config.settings import memory_enabled
+from memory.extract import apply_memory_decisions, parse_items
+from memory.memdir import is_pinned, scan_memories
+from prompts.memory import build_memory_cleanup_prompt
 
-from .extract import _parse_items, apply_memory_decisions
-from .memdir import _is_pinned, scan_memories
-
-INTERVAL_SECONDS = 3 * 24 * 60 * 60
-
-
-def _marker_path():
-    return paths.MEMORY_DIR / ".last_model_cleanup"
+AUTO_CLEANUP_ENABLED = False
+CLEANUP_MARKER = MEMORY_DIR / ".last_model_cleanup"
 
 
 def cleanup_due() -> bool:
+    """Report whether automatic cleanup is enabled and its interval has elapsed"""
+
+    if not AUTO_CLEANUP_ENABLED:
+        return False
+
     try:
-        return time.time() - _marker_path().stat().st_mtime >= INTERVAL_SECONDS
-    except OSError:
+        return time.time() - CLEANUP_MARKER.stat().st_mtime >= 3 * 24 * 60 * 60  # Three days
+    except FileNotFoundError:
         return True
 
 
-def _catalog(working_dir: str | None) -> str:
-    global_root = paths.global_memory_dir()
-    records = [
-        {
-            "name": memory.name,
-            "scope": "global" if memory.path.parent == global_root else "project",
-            "type": memory.type,
-            "created": memory.created,
-            "updated": memory.updated,
-            "pinned": _is_pinned(memory),
-            "body": memory.body,
-        }
-        for memory in scan_memories(working_dir, scope="all")
-    ]
-    return json.dumps(records, ensure_ascii=False)
+def _catalog_records(working_dir: str | None) -> list[dict[str, object]]:
+    """Build serializable records for all persistent memories"""
+    global_root = global_memory_dir()
+    records: list[dict[str, object]] = []
 
+    for memory in scan_memories(working_dir=working_dir, scope="all"):
+        scope = "project"
 
-def _prompt(catalog: str) -> str:
-    return (
-        "Audit this long-term memory catalog. Consolidate semantic duplicates, "
-        "update records whose replacement is unambiguous, and delete only clearly "
-        "obsolete records. Never delete or merge away a pinned record. Prefer ignore "
-        "when uncertain. Do not invent new facts. Return only a JSON array using "
-        "actions update, merge, delete, or ignore. update needs target/scope/type/body; "
-        "merge needs target/sources/scope/type/body; delete needs target/scope. "
-        "All sources of one merge must have the same scope.\n\nCATALOG:\n" + catalog
-    )
+        if memory.path.parent == global_root:
+            scope = "global"
 
+        records.append(
+            {
+                "name": memory.path.name,
+                "scope": scope,
+                "type": memory.type,
+                "created": memory.created,
+                "updated": memory.updated,
+                "pinned": is_pinned(memory=memory),
+                "body": memory.body,
+            }
+        )
 
-async def maybe_cleanup_memories(working_dir: str | None = None) -> int:
-    """Run a best-effort cleanup at most once every three days."""
-    try:
-        from config.settings import get
-
-        if not bool(get("memory_enabled", True)):
-            return 0
-    except Exception:
-        pass
-    if not cleanup_due():
-        return 0
-    catalog = _catalog(working_dir)
-    if catalog == "[]":
-        _touch_marker()
-        return 0
-    try:
-        from apis.agent_adapter import api_extract_memory
-
-        raw = await api_extract_memory(_prompt(catalog))
-        items = [item for item in _parse_items(raw) if item.get("action") != "create"]
-        changed = apply_memory_decisions(items, working_dir=working_dir)
-        _touch_marker()
-        logger.info("memory.cleanup: applied %d change(s)", changed)
-        return changed
-    except Exception as exc:
-        logger.debug("memory.cleanup failed: {}", exc, exc_info=True)
-        return 0
+    return records
 
 
 def _touch_marker() -> None:
-    try:
-        marker = _marker_path()
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.touch()
-    except OSError as exc:
-        logger.debug("memory.cleanup marker failed: {}", exc, exc_info=True)
+    """Record the completion time of a cleanup attempt"""
+    CLEANUP_MARKER.parent.mkdir(parents=True, exist_ok=True)
+    CLEANUP_MARKER.touch()
+
+
+async def maybe_cleanup_memories(working_dir: str | None = None) -> int:
+    """Run cleanup when persistent memory is enabled and due"""
+
+    if not memory_enabled():
+        return 0
+
+    if not cleanup_due():
+        return 0
+
+    records = _catalog_records(working_dir=working_dir)
+
+    if not records:
+        _touch_marker()
+        return 0
+
+    raw = await api_extract_memory(
+        prompt=build_memory_cleanup_prompt(
+            catalog=json.dumps(obj=records, ensure_ascii=False),
+        )
+    )
+    changed = apply_memory_decisions(
+        items=parse_items(raw=raw),
+        working_dir=working_dir,
+    )
+    _touch_marker()
+    logger.info(f"memory.cleanup: applied {changed} change(s)")
+    return changed

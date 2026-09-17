@@ -1,94 +1,114 @@
-"""
-Parsing @-references in user messages and injecting file/folder content.
+"""Parse prompt file references and build model context from their contents
 
-Supports:
-  @path/to/file.py  - injects file content
-  @path/to/folder/  - injects tree + all files in folder
+Constants:
+    _MAX_FILE_SIZE - Limits bytes read from each referenced file
+
+Classes:
+    FileReference - Stores one parsed reference, its resolved path, content, and error state
+        __init__ - Initializes one parsed file or directory reference
+
+Functions:
+    _read_file_content - Reads one referenced file up to the configured byte limit
+    _collect_dir_files - Collects readable non-ignored files beneath a referenced directory
+    _build_tree - Builds a compact tree representation for a referenced directory
+    parse_at_references - Resolves at-references against the active working directory
+    expand_at_references - Reads resolved references and assembles the model context block
 """
 
-import logging
 import os
 import re
 from pathlib import Path
 
+from config.logger import logger
 from ui._filters import should_ignore as _should_ignore
 
-logger = logging.getLogger(__name__)
-
-
-# Max file size to inline (100KB)
-_MAX_FILE_SIZE = 100 * 1024
-# Max files when expanding a directory
-_MAX_DIR_FILES = 30
-# Max total context size (300KB)
-_MAX_TOTAL_SIZE = 300 * 1024
-
-
-# Regex to find @references in text
-# @ at start of string or after whitespace, followed by a path-like string
-# Also matches special keyword @all
-_AT_REF_RE = re.compile(
-    r"(?:^|(?<=\s))@(all|(?:[a-zA-Z0-9_.][a-zA-Z0-9_./-]*[a-zA-Z0-9_./])|(?:[a-zA-Z0-9_.]))"
-)
+_MAX_FILE_SIZE = 100 * 1024  # Maximum referenced file size in bytes
 
 
 def _read_file_content(path, max_size=_MAX_FILE_SIZE):
-    """Read file content, return (content, was_truncated)."""
+    """Read one referenced file up to the configured byte limit"""
+
     try:
         size = path.stat().st_size
+
         if size > max_size:
             with open(path, encoding="utf-8", errors="replace") as f:
                 content = f.read(max_size)
+
             return content + f"\n... [truncated, {size} bytes total]", True
+
         with open(path, encoding="utf-8", errors="replace") as f:
             return f.read(), False
     except (OSError, UnicodeDecodeError):
+        logger.debug(f"Referenced file read failed for {path}", exc_info=True)
         return None, False
 
 
-def _collect_dir_files(dir_path, max_files=_MAX_DIR_FILES):
-    """Collect readable files from directory recursively."""
+def _collect_dir_files(dir_path, max_files=30):
+    """Collect readable non-ignored files beneath a referenced directory"""
     files = []
+
     try:
         for root, dirs, filenames in os.walk(dir_path):
-            # Filter ignored dirs in-place
-            dirs[:] = [d for d in sorted(dirs) if not _should_ignore(d, True)]
+            dirs[:] = [d for d in sorted(dirs) if not _should_ignore(name=d, is_dir=True)]
+
             for fname in sorted(filenames):
-                if _should_ignore(fname, False):
+                if _should_ignore(name=fname, is_dir=False):
                     continue
+
                 fpath = Path(root) / fname
+
                 try:
                     rel = fpath.relative_to(dir_path)
                 except ValueError:
                     continue
+
                 files.append((str(rel), fpath))
+
                 if len(files) >= max_files:
                     return files
     except (PermissionError, OSError):
-        pass
+        logger.debug(f"Directory reference scan failed for {dir_path}", exc_info=True)
+
     return files
 
 
 def _build_tree(dir_path, max_depth=3):
-    """Build a simple tree string for a directory."""
+    """Build a compact tree representation for a referenced directory"""
     result = []
 
     def _walk(path, prefix, depth):
+        """Append visible descendants of one tree level to the result"""
+
         if depth > max_depth:
             return
+
         try:
             entries = sorted(
                 path.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower())
             )
         except (PermissionError, OSError):
+            logger.debug(f"Directory tree scan failed for {path}", exc_info=True)
             return
-        filtered = [e for e in entries if not _should_ignore(e.name, e.is_dir())]
+
+        filtered = [e for e in entries if not _should_ignore(name=e.name, is_dir=e.is_dir())]
+
         for i, entry in enumerate(filtered):
             is_last = i == len(filtered) - 1
-            connector = "└── " if is_last else "├── "
+
+            if is_last:
+                connector = "└── "
+            else:
+                connector = "├── "
+
             if entry.is_dir():
                 result.append(f"{prefix}{connector}{entry.name}/")
-                extension = "    " if is_last else "│   "
+
+                if is_last:
+                    extension = "    "
+                else:
+                    extension = "│   "
+
                 _walk(entry, prefix + extension, depth + 1)
             else:
                 result.append(f"{prefix}{connector}{entry.name}")
@@ -98,11 +118,12 @@ def _build_tree(dir_path, max_depth=3):
 
 
 class FileReference:
-    """A parsed @-reference."""
+    """Store one parsed reference, its resolved path, content, and error state"""
 
     def __init__(self, raw, path_str, resolved_path, is_dir=False):
-        self.raw = raw  # "@src/main.py"
-        self.path_str = path_str  # "src/main.py"
+        """Initialize one parsed file or directory reference"""
+        self.raw = raw
+        self.path_str = path_str
         self.resolved_path = resolved_path
         self.is_dir = is_dir
         self.content = None
@@ -110,75 +131,75 @@ class FileReference:
 
 
 def parse_at_references(text, working_dir):
-    """
-    Find all @-references in text and return list of FileReference.
-    """
+    """Resolve at-references against the active working directory"""
     refs = []
     seen_paths = set()
     base = Path(working_dir).resolve()
 
-    for m in _AT_REF_RE.finditer(text):
+    # Match an at-reference after start or whitespace with the all-project keyword or a restricted path token
+    matches = re.finditer(
+        pattern=r"(?:^|(?<=\s))@(all|(?:[a-zA-Z0-9_.][a-zA-Z0-9_./-]*[a-zA-Z0-9_./])|(?:[a-zA-Z0-9_.]))",
+        string=text,
+    )
+
+    for m in matches:
         path_str = m.group(1)
-        # Skip obvious non-paths
+
         if path_str in ("tool", "plan", "param"):
             continue
 
-        # @all — весь текущий проект (working_dir как директория)
         if path_str == "all":
             resolved = Path(working_dir).resolve()
+
             if str(resolved) in seen_paths:
                 continue
+
             seen_paths.add(str(resolved))
-            ref = FileReference("@all", ".", resolved, is_dir=True)
+            ref = FileReference(raw="@all", path_str=".", resolved_path=resolved, is_dir=True)
             refs.append(ref)
             continue
 
         resolved = Path(working_dir) / path_str
         resolved = resolved.resolve()
 
-        # Защита от path traversal: @-ссылка не должна выходить за пределы
-        # рабочей директории (например @../../etc/passwd), иначе в контекст
-        # модели можно было бы подсунуть произвольные файлы хоста.
         raw = "@" + path_str
+
         if not (resolved == base or resolved.is_relative_to(base)):
-            ref = FileReference(raw, path_str, resolved, False)
+            ref = FileReference(raw=raw, path_str=path_str, resolved_path=resolved, is_dir=False)
             ref.error = f"outside working directory: {path_str}"
             refs.append(ref)
             continue
 
         if str(resolved) in seen_paths:
             continue
+
         seen_paths.add(str(resolved))
 
         is_dir = resolved.is_dir()
 
         if not resolved.exists():
-            # Try with/without trailing slash
             alt = Path(working_dir) / path_str.rstrip("/")
             alt = alt.resolve()
+
             if alt.exists() and (alt == base or alt.is_relative_to(base)):
                 resolved = alt
                 is_dir = alt.is_dir()
             else:
-                ref = FileReference(raw, path_str, resolved, False)
+                ref = FileReference(raw=raw, path_str=path_str, resolved_path=resolved, is_dir=False)
                 ref.error = f"not found: {path_str}"
                 refs.append(ref)
                 continue
 
-        ref = FileReference(raw, path_str, resolved, is_dir)
+        ref = FileReference(raw=raw, path_str=path_str, resolved_path=resolved, is_dir=is_dir)
         refs.append(ref)
 
     return refs
 
 
 def expand_at_references(text, working_dir):
-    """
-    Parse @-references in text, read their content, and return:
-      - expanded_text: original text with @refs replaced by short labels
-      - context_block: file contents to prepend to the message
-      - refs: list of FileReference objects
-    """
-    refs = parse_at_references(text, working_dir)
+    """Read resolved references and assemble the model context block"""
+    refs = parse_at_references(text=text, working_dir=working_dir)
+
     if not refs:
         return text, "", refs
 
@@ -191,21 +212,23 @@ def expand_at_references(text, working_dir):
             continue
 
         if ref.is_dir:
-            # Directory: tree + files
-            tree = _build_tree(ref.resolved_path)
-            dir_files = _collect_dir_files(ref.resolved_path)
+            tree = _build_tree(dir_path=ref.resolved_path)
+            dir_files = _collect_dir_files(dir_path=ref.resolved_path)
 
             parts = [f"--- @{ref.path_str} (directory) ---"]
             parts.append(f"Tree:\n{tree}")
             parts.append("")
 
             for rel_name, fpath in dir_files:
-                if total_size >= _MAX_TOTAL_SIZE:
+                # Maximum combined directory-reference context size in bytes
+                if total_size >= 300 * 1024:
                     parts.append(
-                        f"... [context size limit reached, {total_size} bytes] ..."
+                        f"… [context size limit reached, {total_size} bytes] …"
                     )
                     break
-                content, _ = _read_file_content(fpath, _MAX_FILE_SIZE)
+
+                content, _ = _read_file_content(path=fpath, max_size=_MAX_FILE_SIZE)
+
                 if content is not None:
                     parts.append(f"--- {ref.path_str}/{rel_name} ---")
                     parts.append(content)
@@ -216,8 +239,8 @@ def expand_at_references(text, working_dir):
             ref.content = "\n".join(parts)
             context_parts.append(ref.content)
         else:
-            # Single file
-            content, _truncated = _read_file_content(ref.resolved_path)
+            content, _truncated = _read_file_content(path=ref.resolved_path)
+
             if content is not None:
                 block = (
                     f"--- @{ref.path_str} ---\n{content}\n--- end @{ref.path_str} ---"
@@ -234,9 +257,7 @@ def expand_at_references(text, working_dir):
     context_block = "\n\n".join(context_parts)
 
     logger.info(
-        "file_context: %d refs, %d bytes injected (working_dir=%s)",
-        len(refs),
-        len(context_block),
-        working_dir,
+        f"file_context: {len(refs)} refs, {len(context_block)} bytes injected "
+        f"(working_dir={working_dir})"
     )
     return expanded_text, context_block, refs

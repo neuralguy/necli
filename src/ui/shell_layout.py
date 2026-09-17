@@ -1,9 +1,49 @@
-"""Overlay lifecycle and prompt-toolkit layout responsibilities of ``Shell``."""
+"""Build shell layouts and manage overlay presentation
+
+Classes:
+    _MascotHintProcessor - Injects mascot text into an empty input buffer
+        __init__ - Stores the mascot text provider
+        apply_transformation - Adds mascot hint fragments to an empty first input line
+    _PokeScrollablePane - Presents an oversized mascot exchange as one scrollable layout
+        __init__ - Initializes mascot viewport state and scrolling filters
+        reset - Restores automatic following for a new or cleared mascot exchange
+        _content_height - Returns the virtual content height for one render width
+        _set_scroll - Applies a bounded viewport offset and updates follow state
+        scroll_page - Moves the mascot viewport by one visible page
+        write_to_screen - Renders the mascot viewport and installs scrollbar interaction
+    ShellLayoutMixin - Adds overlay lifecycle and layout construction to the shell
+        run_overlay - Runs an overlay and restores the previous overlay afterward
+        _enter_overlay_screen - Enters the terminal alternate screen for a full-screen overlay
+        _leave_overlay_screen - Leaves the alternate screen and flushes pending static output
+        _focus_for_overlay - Moves input focus to the shared input window
+        _width - Returns the current terminal width
+        _status_fragments - Builds the framed status line fragments
+        _line_fragments - Builds a full-width frame line
+        _mode_prompt - Returns the prompt label for the current interaction mode
+        _prompt_fragments - Builds the prompt fragments before the input window
+        _mascot_line_text - Returns mascot text shown in an empty input field
+        _prompt_width - Returns the visible width of prompt fragments
+        _term_rows - Returns the current terminal height
+        overlay_budget - Returns the number of rows available to an overlay
+        _confirm_exit_active - Reports whether exit confirmation is still active
+        _overlay_ansi - Renders and caches the active overlay as ANSI text
+        _overlay_height - Returns the rendered overlay height
+        _below_fragments - Builds fragments shown below the input frame
+        _below_height - Returns the height of content below the input frame
+        _frame_height - Returns the input frame height for the current state
+        _dynamic_visible - Reports whether dynamic output is currently visible
+        _dynamic_gap_rows - Returns spacing rows after dynamic output
+        _top_gap_rows - Returns spacing rows before the lower UI zone
+        _input_height - Returns the wrapped height of the input field
+        _menu_max_height - Returns the maximum completion menu height
+        _completions_menu - Builds the completion menu container
+        _active_layout_container - Selects the normal root or expanded mascot viewport
+        _build_layout - Builds and installs the prompt-toolkit layout
+"""
 
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from typing import Any
 
@@ -12,32 +52,235 @@ from prompt_toolkit.application.current import get_app_or_none
 from prompt_toolkit.filters import Condition, has_completions, is_done
 from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.layout import HSplit, Layout, VSplit, Window
-from prompt_toolkit.layout.containers import ConditionalContainer, ScrollOffsets
+from prompt_toolkit.layout.containers import (
+    ConditionalContainer,
+    Container,
+    DynamicContainer,
+    ScrollOffsets,
+)
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.margins import ScrollbarMargin
 from prompt_toolkit.layout.menus import CompletionsMenuControl
-from prompt_toolkit.layout.processors import AppendAutoSuggestion
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
+from prompt_toolkit.layout.processors import AppendAutoSuggestion, Transformation
+from prompt_toolkit.layout.screen import Screen, WritePosition
+from prompt_toolkit.layout.scrollable_pane import ScrollablePane
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 
-from .overlay import Overlay
-from .rendering import ansi_rows
-from .terminal import term_size
-from .text_layout import (
+from config.i18n import t as tr
+from ui.formatting import BAR_EMPTY_END, BAR_EMPTY_START, BAR_FILLED_END, BAR_FILLED_START
+from ui.overlay import Overlay
+from ui.rendering import ansi_rows
+from ui.terminal import term_size
+from ui.text_layout import (
+    StandaloneMarkProcessor,
     WordWrapProcessor,
+    _word_wrap_padding,
     _word_wrapped_rows,
     clip_visible,
     visible_width,
 )
 
-logger = logging.getLogger(__name__)
+
+class _MascotHintProcessor:
+    """Inject mascot text into an empty input buffer"""
+
+    def __init__(self, get_text) -> None:
+        """Store the mascot text provider"""
+        self._get_text = get_text
+
+    def apply_transformation(self, li):
+        """Add mascot hint fragments to an empty first input line"""
+        if li.lineno != 0 or li.document.text:
+            return Transformation(fragments=li.fragments)
+
+        text = self._get_text()
+
+        if not text:
+            return Transformation(fragments=li.fragments)
+
+        width = getattr(li, "width", 0) or 0
+
+        if width <= 0:
+            return Transformation(fragments=[("class:mascot.hint", text)])
+
+        chars = list(text)
+        padding = _word_wrap_padding(chars=chars, width=width)
+        fragments: list[tuple[str, str]] = []
+
+        for index, char in enumerate(chars):
+            pad = padding.get(index, 0)
+
+            if pad:
+                fragments.append(("class:mascot.hint", " " * pad))
+
+            fragments.append(("class:mascot.hint", char))
+
+        return Transformation(fragments=fragments)
+
+
+class _PokeScrollablePane(ScrollablePane):
+    """Present an oversized mascot exchange as one scrollable layout"""
+
+    def __init__(self, content: Container, shell: Any) -> None:
+        """Initialize mascot viewport state and scrolling filters"""
+        self._shell = shell
+        self._overflowing = False
+        self._follow_end = True
+        super().__init__(
+            content=content,
+            keep_cursor_visible=Condition(
+                func=lambda: bool(self._shell.input_buffer.text)
+            ),
+            keep_focused_window_visible=Condition(
+                func=lambda: bool(self._shell.input_buffer.text)
+            ),
+            max_available_height=10000,
+            show_scrollbar=Condition(func=lambda: self._overflowing),
+            display_arrows=False,
+        )
+
+    def reset(self) -> None:
+        """Restore automatic following for a new or cleared mascot exchange"""
+        self.vertical_scroll = 0
+        self._overflowing = False
+        self._follow_end = True
+
+    def _content_height(self, width: int) -> int:
+        """Return the virtual content height for one render width"""
+        return self.content.preferred_height(
+            width=width,
+            max_available_height=self.max_available_height,
+        ).preferred
+
+    def _set_scroll(self, value: int, max_scroll: int) -> None:
+        """Apply a bounded viewport offset and update follow state"""
+        self.vertical_scroll = max(0, min(value, max_scroll))
+        self._follow_end = self.vertical_scroll >= max_scroll
+        self._shell.invalidate()
+
+    def scroll_page(self, backward: bool) -> None:
+        """Move the mascot viewport by one visible page"""
+        visible_rows = max(1, self._shell._term_rows())
+        content_width = max(1, self._shell._width() - 1)
+        max_scroll = max(
+            0,
+            self._content_height(width=content_width) - visible_rows,
+        )
+        page_rows = max(1, visible_rows - 2)  # Viewport page size in rows
+
+        if backward:
+            self._set_scroll(
+                value=self.vertical_scroll - page_rows,
+                max_scroll=max_scroll,
+            )
+        else:
+            self._set_scroll(
+                value=self.vertical_scroll + page_rows,
+                max_scroll=max_scroll,
+            )
+
+    def write_to_screen(
+        self,
+        screen: Screen,
+        mouse_handlers: MouseHandlers,
+        write_position: WritePosition,
+        parent_style: str,
+        erase_bg: bool,
+        z_index: int | None,
+    ) -> None:
+        """Render the mascot viewport and install scrollbar interaction"""
+        virtual_height = self._content_height(width=write_position.width)
+        overflowing = virtual_height > write_position.height
+
+        if overflowing:
+            virtual_height = self._content_height(
+                width=max(1, write_position.width - 1)
+            )
+
+        overflow_changed = overflowing != self._overflowing
+        self._overflowing = overflowing
+        max_scroll = max(0, virtual_height - write_position.height)
+
+        if self._follow_end and not self._shell.input_buffer.text:
+            self.vertical_scroll = max_scroll
+
+        super().write_to_screen(
+            screen=screen,
+            mouse_handlers=mouse_handlers,
+            write_position=write_position,
+            parent_style=parent_style,
+            erase_bg=erase_bg,
+            z_index=z_index,
+        )
+
+        if self._overflowing:
+            scrollbar_x = write_position.xpos + write_position.width - 1
+            scrollbar_y = write_position.ypos
+            visible_rows = write_position.height
+
+            def handle_scrollbar(mouse_event: MouseEvent):
+                """Scroll the mascot viewport from its visible scrollbar"""
+                if mouse_event.event_type == MouseEventType.SCROLL_UP:
+                    self._set_scroll(
+                        value=self.vertical_scroll - 3,
+                        max_scroll=max_scroll,
+                    )
+                    return None
+
+                if mouse_event.event_type == MouseEventType.SCROLL_DOWN:
+                    self._set_scroll(
+                        value=self.vertical_scroll + 3,
+                        max_scroll=max_scroll,
+                    )
+                    return None
+
+                if mouse_event.button != MouseButton.LEFT:
+                    return NotImplemented
+
+                if mouse_event.event_type not in (
+                    MouseEventType.MOUSE_DOWN,
+                    MouseEventType.MOUSE_MOVE,
+                ):
+                    return NotImplemented
+
+                relative_row = max(
+                    0,
+                    min(
+                        mouse_event.position.y - scrollbar_y,
+                        visible_rows - 1,
+                    ),
+                )
+                track_rows = max(1, visible_rows - 1)
+                target_scroll = round(
+                    max_scroll * relative_row / track_rows
+                )  # Target viewport offset in rows
+                self._set_scroll(value=target_scroll, max_scroll=max_scroll)
+                return None
+
+            mouse_handlers.set_mouse_handler_for_range(
+                x_min=scrollbar_x,
+                x_max=scrollbar_x + 1,
+                y_min=scrollbar_y,
+                y_max=scrollbar_y + visible_rows,
+                handler=handle_scrollbar,
+            )
+
+        if overflow_changed:
+            app = get_app_or_none()
+
+            if app is not None:
+                app.invalidate()
 
 
 class ShellLayoutMixin:
-    async def run_overlay(self, overlay: Overlay) -> Any:
-        """Отдать нижнюю зону оверлею и дождаться его результата.
+    """Add overlay lifecycle and layout construction to the shell"""
 
-        Оверлеи складываются в стек: вложенное меню поверх родительского
-        возвращает управление ему же по esc.
+    async def run_overlay(self, overlay: Overlay) -> Any:
+        """Run an overlay and restore the previous overlay afterward
+
+        Nested overlays are stacked so closing a child restores its parent
         """
         loop = asyncio.get_running_loop()
         use_alternate_screen = (
@@ -48,118 +291,110 @@ class ShellLayoutMixin:
         )
         overlay.shell = self
         overlay.future = loop.create_future()
+
         if self.overlay is not None:
             self._overlay_stack.append(self.overlay)
+
         self.overlay = overlay
         self.overlay_buffer.text = ""
         self._focus_for_overlay()
+
         if use_alternate_screen:
-            try:
-                # Полноэкранные журналы живут на alternate screen. При выходе
-                # терминал сам восстанавливает исходный scrollback и позицию
-                # компактного ввода — без физической вставки пустых строк.
-                await run_in_terminal(self._enter_overlay_screen)
-            except Exception:
-                logger.debug("alternate overlay screen enter failed", exc_info=True)
-                use_alternate_screen = False
-                self.invalidate()
+            await run_in_terminal(self._enter_overlay_screen)
         else:
             self.invalidate()
+
         try:
             return await overlay.future
         finally:
-            self.overlay = self._overlay_stack.pop() if self._overlay_stack else None
+            if self._overlay_stack:
+                self.overlay = self._overlay_stack.pop()
+            else:
+                self.overlay = None
+
             self.overlay_buffer.text = ""
             self._focus_for_overlay()
+
             if use_alternate_screen and self.overlay is None:
-                try:
-                    await run_in_terminal(self._leave_overlay_screen)
-                except Exception:
-                    logger.debug("alternate overlay screen exit failed", exc_info=True)
-                    if self._static_queue:
-                        self._schedule_static_flush()
+                await run_in_terminal(self._leave_overlay_screen)
             elif self.overlay is None and self._static_queue:
                 self._schedule_static_flush()
+
             self.invalidate()
 
     def _enter_overlay_screen(self) -> None:
-        """Переключить полноэкранный журнал на отдельный экран терминала."""
+        """Enter the terminal alternate screen for a full-screen overlay"""
         app = self.app
+
         if app is None:
             return
+
         app.output.enter_alternate_screen()
         app.renderer.reset(leave_alternate_screen=False)
         app.output.flush()
 
     def _leave_overlay_screen(self) -> None:
-        """Вернуть scrollback и напечатать накопленную статику без разрыва."""
+        """Leave the alternate screen and flush pending static output"""
         app = self.app
+
         if app is None:
             return
+
         app.output.quit_alternate_screen()
         app.renderer.reset(leave_alternate_screen=False)
+
         if self._static_queue:
             self._drain_static()
+
         app.output.flush()
 
     def _focus_for_overlay(self) -> None:
-        """Фокус всегда на окне ввода.
-
-        Буфер оверлея намеренно НЕ показывается отдельным окном: оверлей сам
-        рисует своё поле (и сам решает, маскировать ли символы). Иначе рядом с
-        маской `••••` печаталась бы вторая, открытая копия того же текста —
-        то есть API-ключ утекал бы на экран.
-        """
+        """Move input focus to the shared input window"""
         if self.app is None:
             return
-        try:
-            self.app.layout.focus(self.input_window)
-        except Exception:
-            logger.debug("focus switch failed", exc_info=True)
 
-    # ──────────────────────────── раскладка ────────────────────────────────
+        self.app.layout.focus(self.input_window)
+
     def _width(self) -> int:
+        """Return the current terminal width"""
         if self.app is not None:
-            try:
-                return self.app.output.get_size().columns
-            except Exception:
-                pass
+            return self.app.output.get_size().columns
+
         return term_size()[0]
 
     def _status_fragments(self):
-        """Верхняя линия рамки со статусом внутри.
-
-        Строка статуса приходит с невидимыми маркерами вокруг заполненной и
-        пустой частей прогресс-бара контекста. Их надо разобрать на отдельные
-        фрагменты, иначе бар потеряет двухцветность (▮ акцентом, ▯ приглушённо)
-        — а маркеры ещё и напечатаются мусором и собьют ширину линии.
-        """
+        """Build the framed status line fragments"""
         w = self._width()
-        # Очередь уже видна отдельными строками над вводом. В этом
-        # состоянии верхняя граница — чистая линия, без дублирующего
-        # `queued N` и длинного статуса между списком и полем.
+
+        if self._recalled_queue_count and self.overlay is None:
+            text = tr(key="queue.recalled", n=self._recalled_queue_count)
+            head = "─── "
+            tail = max(0, w - len(head) - visible_width(s=text) - 1)
+            return [
+                ("class:frame", head),
+                ("class:queue.summary", text),
+                ("class:frame", " " + "─" * tail),
+            ]
+
         if self._queued_messages and self.overlay is None:
             return [("class:frame", "─" * w)]
+
         text = self._notice_text or self._status_text
+
         if not text:
             return [("class:frame", "─" * w)]
-        if self._notice_text:
-            text = clip_visible(text, max(1, w - 6))
 
-        from ui.formatting import (
-            BAR_EMPTY_END,
-            BAR_EMPTY_START,
-            BAR_FILLED_END,
-            BAR_FILLED_START,
-        )
+        if self._notice_text:
+            text = clip_visible(s=text, width=max(1, w - 6))
 
         head = "─── "
         has_bar = all(
             m in text
             for m in (BAR_FILLED_START, BAR_FILLED_END, BAR_EMPTY_START, BAR_EMPTY_END)
         )
+
         if not has_bar:
-            tail = max(0, w - len(head) - visible_width(text) - 1)
+            tail = max(0, w - len(head) - visible_width(s=text) - 1)
             return [
                 ("class:frame", head),
                 ("class:status", text),
@@ -173,10 +408,10 @@ class ShellLayoutMixin:
         empty, after = rest.split(BAR_EMPTY_END, 1)
         used = (
             len(head)
-            + visible_width(before)
-            + visible_width(filled)
-            + visible_width(empty)
-            + visible_width(after)
+            + visible_width(s=before)
+            + visible_width(s=filled)
+            + visible_width(s=empty)
+            + visible_width(s=after)
             + 1
         )
         return [
@@ -189,217 +424,285 @@ class ShellLayoutMixin:
         ]
 
     def _line_fragments(self):
+        """Build a full-width frame line"""
         return [("class:frame", "─" * self._width())]
 
     def _mode_prompt(self) -> str:
+        """Return the prompt label for the current interaction mode"""
         if self.mode == "planning":
             return "◈ plan"
+
         if self.mode == "swarm":
             return "◊ swarm"
+
         return "⇢ agent"
 
     def _prompt_fragments(self):
+        """Build the prompt fragments before the input window"""
         if self.overlay:
             return []
+
         out = [("class:mode", self._mode_prompt() + " "), ("class:arrow", "❯ ")]
         hint = self._queue_edit_hint()
+
         if hint:
             out.append(
-                ("class:queue.hint", clip_visible(hint, max(1, self._width() - 2)))
+                (
+                    "class:queue.hint",
+                    clip_visible(s=hint, width=max(1, self._width() - 2)),
+                )
             )
+
         return out
 
+    def _mascot_line_text(self) -> str:
+        """Return mascot text shown in an empty input field"""
+        if self._queue_edit_hint():
+            return ""
+
+        return getattr(self, "_mascot_question", "") or getattr(
+            self, "_mascot_hint", ""
+        )
+
     def _prompt_width(self) -> int:
+        """Return the visible width of prompt fragments"""
         if self.overlay:
             return 0
-        return sum(visible_width(text) for _style, text in self._prompt_fragments())
+
+        return sum(visible_width(s=text) for _style, text in self._prompt_fragments())
 
     def _term_rows(self) -> int:
+        """Return the current terminal height"""
         if self.app is not None:
-            try:
-                return self.app.output.get_size().rows
-            except Exception:
-                pass
+            return self.app.output.get_size().rows
+
         return term_size()[1]
 
     def overlay_budget(self) -> int:
-        """Сколько строк оверлей может занять, не выдавив раскладку за экран.
-
-        Оверлеи со списками обязаны сами резать содержимое под этот бюджет
-        (виджет со скроллом), иначе prompt_toolkit упрётся в «Window too small».
-        Ниже стоит ещё и страховочная обрезка — на случай, если кто-то забыл.
-        """
+        """Return rows available to an overlay without displacing the layout"""
         used = (
-            ansi_rows(self._dynamic_ansi())  # динамическая зона
-            + self._top_gap_rows()  # ответ/thinking или отступ оверлея
-            + 2 * self._frame_height()  # рамка только у обычного ввода
-            + self._below_height()  # подсказка оверлея
-            + 1  # обязательная пустая строка
+            ansi_rows(s=self._dynamic_ansi())
+            + self._top_gap_rows()
+            + 2 * self._frame_height()
+            + self._below_height()
+            + 1
         )
         rows = self._term_rows()
         available = rows - used - 1
-        # Меню с большим превью (например /themes) может занять всю свободную
-        # высоту: ввод всё равно заменён оверлеем, а превью важнее сохранения
-        # точки привязки выше середины.
+
         if getattr(self.overlay, "expand_height", False):
             return max(3, available)
-        # Виджет вместе с подсказкой и нижней пустой строкой занимает
-        # не более нижней половины экрана. Большой список прокручивается внутри,
-        # а не выталкивает ввод/точку привязки выше середины.
+
+        # Half-screen overlay limit in terminal rows
         half_screen = (rows + 1) // 2
         capped = half_screen - self._below_height() - 1
         return max(3, min(available, capped))
 
     def _confirm_exit_active(self) -> bool:
+        """Report whether exit confirmation is still active"""
         return (
             self._confirm_exit_until is not None
             and time.monotonic() < self._confirm_exit_until
         )
 
     def _overlay_ansi(self) -> str:
+        """Render and cache the active overlay as ANSI text"""
         overlay = self.overlay
+
         if overlay is None:
             return ""
+
         w = self._width()
         budget = self.overlay_budget()
-        try:
-            version = overlay.version()
-        except Exception:
-            logger.debug("overlay.version failed", exc_info=True)
-            version = None
-        # Пока виджет сообщает неизменную версию, повторно Rich не дёргаем
-        # вообще: большая таблица `/models` иначе рендерилась бы на каждом
-        # кадре. Без версии (None) кэш живёт один кадр — этого достаточно,
-        # чтобы лямбда высоты и контрол содержимого делили один рендер.
+
+        version = overlay.version()
+
+        if version is None:
+            frame_id = self._frame_id()
+        else:
+            frame_id = None
+
         key = (
             id(overlay),
             version,
             w,
             budget,
-            self._frame_id() if version is None else None,
+            frame_id,
         )
         cached = self._ovl_cache
+
         if cached is not None and cached[0] == key:
             return cached[1]
-        try:
-            r = overlay.render(w)
-        except Exception:
-            logger.warning("overlay.render failed", exc_info=True)
-            return ""
-        text = r if isinstance(r, str) else self.bridge.to_ansi(r, w)
-        lines = text.rstrip("\n").split("\n")
-        if len(lines) > budget:
-            # Страховка от «Window too small»: показываем сколько влезло и
-            # честно сообщаем, что список обрезан.
-            from config.i18n import t as tr
 
+        r = overlay.render(width=w)
+
+        if isinstance(r, str):
+            text = r
+        else:
+            text = self.bridge.to_ansi(r, w)
+
+        lines = text.rstrip("\n").split("\n")
+
+        if len(lines) > budget:
             keep = max(1, budget - 1)
-            more = tr("shell.more_lines", n=len(lines) - keep)
+            more = tr(key="shell.more_lines", n=len(lines) - keep)
             lines = [*lines[:keep], f"\x1b[2m  {more}\x1b[0m"]
+
         body = "\n".join(lines)
         self._ovl_cache = (key, body)
         return body
 
     def _overlay_height(self) -> int:
-        return ansi_rows(self._overlay_ansi())
+        """Return the rendered overlay height"""
+        return ansi_rows(s=self._overlay_ansi())
 
     def _below_fragments(self):
-        """Под нижней линией: подсказка выхода, подсказка оверлея либо строки групп."""
+        """Build fragments shown below the input frame"""
         prefix: list[tuple[str, str]] = []
+
         if self._confirm_exit_active():
-            # Пустая строка отбивает подсказку от нижней линии рамки.
             prefix = [("class:hint", "\nНажмите ctrl+d для выхода\n")]
+
         if self.overlay is not None:
             text = self._notice_text or self.overlay.hint()
-            return prefix + ([("class:hint", "  " + text)] if text else [])
+
+            if text:
+                return [*prefix, ("class:hint", "  " + text)]
+
+            return prefix
+
         out: list[tuple[str, str]] = []
+
         for absolute_index, group in self._visible_row_entries():
             focused = absolute_index == self._row_focus
+
+            if focused:
+                style = "class:row.sel"
+                marker = "❯ "
+            else:
+                style = "class:row"
+                marker = "  "
+
             out.append(
                 (
-                    "class:row.sel" if focused else "class:row",
-                    ("❯ " if focused else "  ") + group.label() + "\n",
+                    style,
+                    marker + group.label() + "\n",
                 )
             )
+
         summary = self._hidden_row_summary()
+
         if summary:
             out.append(("class:row.summary", f"  … {summary}\n"))
+
+        if self._goal_text:
+            width = max(0, self._width() - 7)
+            goal = clip_visible(s=self._goal_text, width=width, tail="...")
+            focused = self._row_focus == len(self._all_rows())
+            marker = "❯ " if focused else "  "
+            style = f"class:goal.{self._goal_status}"
+
+            if focused:
+                style = f"{style}.sel"
+
+            out.append((style, f"\n{marker}🎯 {goal}\n"))
+
         return prefix + out
 
     def _below_height(self) -> int:
-        extra = 2 if self._confirm_exit_active() else 0
+        """Return the height of content below the input frame"""
+        extra = 0
+
+        if self._confirm_exit_active():
+            extra = 2
+
         if self.overlay is not None:
-            return extra + (1 if (self._notice_text or self.overlay.hint()) else 0)
-        return (
-            extra + len(self._visible_rows()) + (1 if self._hidden_row_summary() else 0)
-        )
+            if self._notice_text or self.overlay.hint():
+                return extra + 1
+
+            return extra
+
+        hidden_rows = 0
+
+        if self._hidden_row_summary():
+            hidden_rows = 1
+
+        goal_rows = 0
+
+        if self._goal_text:
+            goal_rows = 2
+
+        return extra + len(self._visible_rows()) + hidden_rows + goal_rows
 
     def _frame_height(self) -> int:
-        """У меню нет рамки поля ввода; у обычного ввода обе линии видимы."""
-        return 0 if self.overlay is not None else 1
+        """Return the input frame height for the current state"""
+        if self.overlay is not None:
+            return 0
+
+        return 1
 
     def _dynamic_visible(self) -> bool:
+        """Report whether dynamic output is currently visible"""
         return bool(self._dynamic) and self.overlay is None
 
     def _dynamic_gap_rows(self) -> int:
-        return 1 if self._dynamic_visible() else 0
+        """Return spacing rows after dynamic output"""
+        if self._dynamic_visible():
+            return 1
+
+        return 0
 
     def _top_gap_rows(self) -> int:
-        """Отбивка перед нижней зоной: один ряд после динамики либо отступ меню."""
+        """Return spacing rows before the lower UI zone"""
         if self.overlay is not None:
             return max(0, int(getattr(self.overlay, "top_margin_rows", 0)))
+
         return self._dynamic_gap_rows()
 
     def _input_height(self) -> int:
-        """Высота поля ввода в строках.
-
-        Считаем явно: без этого Window с неограниченной высотой растягивается и
-        выдавливает нижнюю линию рамки со строками субагентов за край экрана.
-        """
+        """Return the wrapped height of the input field"""
         if self.overlay is not None:
             return 0
-        # Поле ввода лежит справа от промпта ("⇢ agent ❯"), поэтому перенос
-        # происходит на ширине width - prompt_width, а не width - 2. Если
-        # считать не ту ширину, строка, которую рендер уже завернул, попадает
-        # в расчёт одной строкой — окно ввода оказывается ниже нужного и текст
-        # уезжает на уровень промпта / за нижнюю линию рамки.
+
         avail = max(1, self._width() - self._prompt_width())
+        text = self.input_buffer.text
+
+        if not text:
+            hint = self._mascot_line_text()
+
+            if hint:
+                hint_rows = _word_wrapped_rows(text=hint, width=avail)
+            else:
+                hint_rows = 1
+
+            return max(1, min(hint_rows, 10))
+
         rows = 0
-        for line in (self.input_buffer.text or "").split("\n"):
-            rows += _word_wrapped_rows(line, avail)
+
+        for line in text.split("\n"):
+            rows += _word_wrapped_rows(text=line, width=avail)
+
         return max(1, min(rows, 10))
 
     def _menu_max_height(self) -> int:
-        """Потолок высоты списка автодополнения.
-
-        Список растёт ВНИЗ и выталкивает рамку вверх, поэтому его надо
-        ограничить дважды: половиной терминала (заказчик просил «до середины»)
-        и реально свободными строками. Без второго ограничения на невысоком
-        окне десять вариантов съедали весь экран вместе со scrollback'ом.
-        """
+        """Return the maximum completion menu height"""
         rows = self._term_rows()
         used = (
-            ansi_rows(self._dynamic_ansi())  # динамическая зона
+            ansi_rows(s=self._dynamic_ansi())
             + self._top_gap_rows()
-            + 1  # верхняя линия рамки
+            + 1
             + self._input_height()
             + self._overlay_height()
-            + 1  # нижняя линия рамки
+            + 1
             + self._below_height()
-            + 1  # обязательная пустая строка
+            + 1
         )
-        # Верхняя линия поля не должна уезжать выше середины. Из нижней
-        # половины вычитаем само поле, нижнюю линию, строки и отбивку.
+        # Maximum upward input lift in terminal rows
         lift_cap = (rows + 1) // 2 - self._input_height() - 1 - self._below_height() - 1
         return max(0, min(lift_cap, rows - used - 1))
 
     def _completions_menu(self):
-        """Список автодополнения — обычный контейнер, не Float.
-
-        В non-fullscreen у Float нет якоря, его пришлось бы позиционировать
-        руками. Обычный контейнер под нижней линией рамки даёт ровно то, что
-        просил заказчик: варианты выезжают ВНИЗ, а рамка ввода уезжает вверх.
-        """
+        """Build the completion menu container"""
         return ConditionalContainer(
             content=Window(
                 content=CompletionsMenuControl(),
@@ -411,23 +714,34 @@ class ShellLayoutMixin:
                 style="class:completion-menu",
                 z_index=10**8,
             ),
-            # Когда свободных строк нет вовсе, список не показываем: иначе он
-            # выдавит саму рамку ввода за край экрана.
             filter=has_completions
             & ~is_done
             & Condition(lambda: self._menu_max_height() > 0),
         )
 
+    def _active_layout_container(self) -> Container:
+        """Select the normal root or expanded mascot viewport"""
+        if (
+            self._mascot_question
+            and not self.input_buffer.text
+            and self.overlay is None
+        ):
+            return self._poke_pane
+
+        return self._shell_root
+
     def _build_layout(self) -> None:
+        """Build and install the prompt-toolkit layout"""
         self.input_window = Window(
             BufferControl(
                 buffer=self.input_buffer,
                 focusable=True,
-                # В PromptSession этот processor добавлялся автоматически.
-                # После перехода на собственный BufferControl его не стало,
-                # поэтому suggestion вычислялся, но серый хвост истории нигде
-                # не рисовался.
-                input_processors=[WordWrapProcessor(), AppendAutoSuggestion()],
+                input_processors=[
+                    StandaloneMarkProcessor(),
+                    WordWrapProcessor(),
+                    AppendAutoSuggestion(),
+                    _MascotHintProcessor(get_text=self._mascot_line_text),
+                ],
             ),
             height=self._input_height,
             dont_extend_height=True,
@@ -435,28 +749,21 @@ class ShellLayoutMixin:
         )
         root = HSplit(
             [
-                # динамика: спиннер / thinking / частичный инструмент / активный блок
                 Window(
                     FormattedTextControl(lambda: ANSI(self._dynamic_ansi())),
-                    height=(lambda: ansi_rows(self._dynamic_ansi())),
+                    height=(lambda: ansi_rows(s=self._dynamic_ansi())),
                     wrap_lines=False,
                 ),
-                # Только смысловая отбивка, без гибкого spacer: обычный ввод не
-                # прижимается к низу. Во время ответа здесь ровно два пустых ряда.
                 Window(height=self._top_gap_rows),
-                # Реплики, отправленные во время активного хода. Они живут в
-                # Application, а не в scrollback: `↑` сразу убирает строку.
                 Window(
                     FormattedTextControl(self._queued_fragments),
                     height=self._queued_height,
                     wrap_lines=False,
                 ),
-                # ─── верхняя линия рамки (внутри — статус) ───
                 Window(
                     FormattedTextControl(self._status_fragments),
                     height=self._frame_height,
                 ),
-                # ─── средняя зона: ввод ИЛИ оверлей ───
                 VSplit(
                     [
                         Window(
@@ -469,26 +776,35 @@ class ShellLayoutMixin:
                     height=self._input_height,
                 ),
                 Window(
+                    FormattedTextControl(self._mascot_answer_fragments),
+                    height=lambda: Dimension(
+                        min=0,
+                        preferred=self._mascot_answer_height(),
+                        max=self._mascot_answer_height(),
+                    ),
+                    wrap_lines=False,
+                ),
+                Window(
                     FormattedTextControl(lambda: ANSI(self._overlay_ansi())),
                     height=self._overlay_height,
                     wrap_lines=False,
                 ),
-                # ─── нижняя линия рамки ───
                 Window(
                     FormattedTextControl(self._line_fragments),
                     height=self._frame_height,
                 ),
-                # список автодополнения — ПОД рамкой ввода
                 self._completions_menu(),
-                # строки субагентов ИЛИ подсказка оверлея
                 Window(
                     FormattedTextControl(self._below_fragments),
                     height=self._below_height,
                     wrap_lines=False,
                 ),
-                # обязательная пустая строка снизу
                 Window(height=1),
             ]
         )
-        self.layout = Layout(root)
+        self._shell_root = root
+        self._poke_pane = _PokeScrollablePane(content=root, shell=self)
+        self.layout = Layout(
+            container=DynamicContainer(get_container=self._active_layout_container)
+        )
         self.layout.focus(self.input_window)

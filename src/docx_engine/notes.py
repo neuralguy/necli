@@ -117,21 +117,3 @@ def build_notes_xml(kind: str, notes: list[NoteInfo], original_xml=None) -> str:
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
         f"<{ROOT[kind]} {NOTE_NS}>{structural}{''.join(body)}</{ROOT[kind]}>"
     )
-
-
-def next_note_id(notes: list[NoteInfo]) -> str:
-    """Return the next positive user-note id.
-
-    Negative/zero ids are structural/reserved in Word footnote/endnote parts and
-    intentionally do not advance the user-id sequence. Existing positive ids
-    are still considered, so the returned id cannot collide with them.
-    """
-    mx = 0
-    for n in notes:
-        try:
-            value = int(n.id)
-        except (TypeError, ValueError):
-            continue
-        if value > 0:
-            mx = max(mx, value)
-    return str(mx + 1)

@@ -1,13 +1,34 @@
-"""Git worktree-based изоляция для субагентов.
+"""Manages Git worktrees used to isolate subagent changes.
 
-Каждый субагент работает в отдельном git worktree на отдельной ветке.
-После завершения главный агент видит ветки и руками делает merge.
+Constants:
+    _RUNTIME_LINK_NAMES - Names runtime directories linked into each worktree
+
+Classes:
+    GitError - Describes a Git command failure suitable for presentation to a caller
+    WorktreeHandle - Stores the branch and change summary for one isolated worktree
+
+Functions:
+    _run_git - Executes a Git command and returns its status and captured output
+    git_available - Reports whether the Git executable is available
+    is_git_repo - Reports whether a path belongs to a Git worktree
+    _get_head_sha - Reads the current commit identifier for a repository
+    ensure_git_repo - Initializes a repository and ensures that it has an initial commit
+    _link_runtime_target - Links a runtime directory into a worktree
+    _read_runtime_link_names - Reads runtime links created for a worktree
+    _remove_runtime_links_from_index - Removes runtime links and their marker from an index
+    _setup_symlinks - Links available runtime directories and records the created links
+    create_worktree - Creates an isolated branch and worktree for a subagent
+    commit_worktree - Commits all subagent changes except generated runtime links
+    summarize_changes - Records committed changes relative to a worktree base commit
+    summarize_worktree_changes - Records uncommitted changes without modifying the real index
+    _remove_windows_junctions - Removes Windows runtime junctions before worktree cleanup
+    cleanup_worktree - Removes a worktree while retaining its branch
+    cleanup_stale_branches - Removes old inactive subagent branches
+    gen_run_id - Creates a unique identifier for an isolated run
 """
 
 from __future__ import annotations
 
-import contextlib
-import logging
 import os
 import shutil
 import subprocess
@@ -18,25 +39,19 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
+from config.logger import logger
 
-
-_GIT_TIMEOUT = 30
-# ВАЖНО: симлинкуем ТОЛЬКО read/execute-каталоги (venv, node_modules).
-# `.data` и `logs` симлинковать НЕЛЬЗЯ — субагент пишет туда по относительным
-# путям, а `resolve_path` идёт через realpath() и следует за симлинком, в
-# итоге запись утекает в main worktree. Если в .data/logs нужны общие
-# артефакты — пусть субагент создаёт их у себя в worktree, потом
-# orchestrator решает что мержить.
-_SYMLINK_TARGETS = (".venv", "venv", "node_modules")
+_RUNTIME_LINK_NAMES = (".venv", "venv", "node_modules")
 
 
 class GitError(RuntimeError):
-    """Любая git-операция, которая не удалась. Сообщение — для пользователя."""
+    """Describes a Git command failure suitable for presentation to a caller"""
 
 
 @dataclass
 class WorktreeHandle:
+    """Stores the branch and change summary for one isolated worktree"""
+
     sub_idx: int
     branch: str
     path: str
@@ -55,177 +70,217 @@ def _run_git(
     check: bool = True,
     env_extra: dict[str, str] | None = None,
 ) -> tuple[int, str, str]:
-    """subprocess.run('git', *args). Возвращает (rc, stdout, stderr).
+    """Executes a Git command and returns its status and captured output"""
+    environment = dict(os.environ)
 
-    env_extra: доп. переменные окружения (напр. GIT_INDEX_FILE для
-    операций над временным индексом без правки реального).
-    """
-    env = dict(os.environ)
     if sys.platform == "win32":
-        env["PYTHONUTF8"] = "1"
+        environment["PYTHONUTF8"] = "1"
     else:
-        env["LC_ALL"] = "C.UTF-8"
-        env["LANG"] = "C.UTF-8"
+        environment["LC_ALL"] = "C.UTF-8"
+        environment["LANG"] = "C.UTF-8"
+
     if env_extra:
-        env.update(env_extra)
+        environment.update(env_extra)
+
     try:
-        r = subprocess.run(
-            ["git", *args],
+        result = subprocess.run(
+            args=["git", *args],
             cwd=cwd,
             capture_output=True,
             text=True,
-            timeout=_GIT_TIMEOUT,
-            env=env,
+            timeout=30,
+            env=environment,
         )
-    except FileNotFoundError as e:
-        raise GitError(
-            "git CLI not found on system. Install git to use subagents."
-        ) from e
-    except subprocess.TimeoutExpired as e:
-        raise GitError(f"git {args[0]} timed out after {_GIT_TIMEOUT}s") from e
+    except FileNotFoundError as error:
+        raise GitError("Git executable was not found") from error
+    except subprocess.TimeoutExpired as error:
+        raise GitError(f"Git {args[0]} timed out") from error
 
-    if check and r.returncode != 0:
+    stdout = result.stdout.strip()
+    stderr = result.stderr.strip()
+
+    if check and result.returncode != 0:
+        detail = stderr or stdout
         raise GitError(
-            f"git {' '.join(args)} failed (exit={r.returncode}):\n"
-            f"{(r.stderr or r.stdout or '').strip()}"
+            f"Git {' '.join(args)} failed with exit code {result.returncode}: {detail}"
         )
-    return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+
+    return result.returncode, stdout, stderr
 
 
 def git_available() -> bool:
+    """Reports whether the Git executable is available"""
     return shutil.which("git") is not None
 
 
 def is_git_repo(root: str) -> bool:
+    """Reports whether a path belongs to a Git worktree"""
     if not git_available():
         return False
-    rc, _, _ = _run_git(["rev-parse", "--is-inside-work-tree"], cwd=root, check=False)
-    return rc == 0
+
+    return_code, _, _ = _run_git(
+        args=["rev-parse", "--is-inside-work-tree"],
+        cwd=root,
+        check=False,
+    )
+    return return_code == 0
 
 
 def _get_head_sha(root: str) -> str | None:
-    rc, out, _ = _run_git(["rev-parse", "HEAD"], cwd=root, check=False)
-    if rc != 0:
+    """Reads the current commit identifier for a repository"""
+    return_code, output, _ = _run_git(
+        args=["rev-parse", "HEAD"],
+        cwd=root,
+        check=False,
+    )
+
+    if return_code != 0:
         return None
-    return out.strip() or None
+
+    if output:
+        return output
+
+    return None
 
 
 def ensure_git_repo(root: str) -> str:
-    """Гарантирует git-репозиторий с минимум одним коммитом.
-
-    Если репо нет — init + initial commit. Если репо есть, но нет коммитов —
-    делает initial commit. Возвращает HEAD sha. Бросает GitError при сбое.
-    """
+    """Initializes a repository and ensures that it has an initial commit"""
     if not git_available():
-        raise GitError(
-            "git CLI not found on system. Subagents require git for isolation.\n"
-            "Install: apt install git / brew install git / choco install git"
-        )
+        raise GitError("Git executable was not found")
 
-    root_p = Path(root).resolve()
-    if not root_p.is_dir():
+    root_path = Path(root).resolve()
+
+    if not root_path.is_dir():
         raise GitError(f"Working directory does not exist: {root}")
 
-    if not (root_p / ".git").exists() and not is_git_repo(str(root_p)):
-        logger.info("subagent_git: initializing git repo at %s", root_p)
-        _run_git(["init"], cwd=str(root_p))
-        # минимальный конфиг — если нет user.name/email, commit упадёт
-        rc, name, _ = _run_git(["config", "user.name"], cwd=str(root_p), check=False)
-        if rc != 0 or not name:
-            _run_git(["config", "user.name", "necli-agent"], cwd=str(root_p))
-        rc, email, _ = _run_git(["config", "user.email"], cwd=str(root_p), check=False)
-        if rc != 0 or not email:
-            _run_git(["config", "user.email", "necli@local"], cwd=str(root_p))
+    if not (root_path / ".git").exists() and not is_git_repo(root=str(root_path)):
+        logger.info(f"Initializing Git repository at {root_path}")
+        _run_git(args=["init"], cwd=str(root_path))
 
-    head = _get_head_sha(str(root_p))
-    if head is None:
-        # репо без коммитов — делаем initial
-        logger.info("subagent_git: no commits in repo, making initial commit")
-        _run_git(["add", "-A"], cwd=str(root_p), check=False)
-        # commit может быть пустым (если ничего не tracked-able) — допустим
-        _run_git(
-            ["commit", "--allow-empty", "-m", "necli: initial commit for subagents"],
-            cwd=str(root_p),
+        return_code, name, _ = _run_git(
+            args=["config", "user.name"], cwd=str(root_path), check=False
         )
-        head = _get_head_sha(str(root_p))
+
+        if return_code != 0 or not name:
+            _run_git(
+                args=["config", "user.name", "subagent"], cwd=str(root_path)
+            )
+
+        return_code, email, _ = _run_git(
+            args=["config", "user.email"], cwd=str(root_path), check=False
+        )
+
+        if return_code != 0 or not email:
+            _run_git(
+                args=["config", "user.email", "subagent@local"], cwd=str(root_path)
+            )
+
+    head = _get_head_sha(root=str(root_path))
+
+    if head is None:
+        logger.info("Creating initial Git commit for isolated worktrees")
+        _run_git(args=["add", "-A"], cwd=str(root_path), check=False)
+        _run_git(
+            args=["commit", "--allow-empty", "-m", "Initial commit for subagents"],
+            cwd=str(root_path),
+        )
+        head = _get_head_sha(root=str(root_path))
+
         if head is None:
-            raise GitError("Failed to create initial commit")
+            raise GitError("Failed to create initial Git commit")
+
     return head
 
 
-def _link_runtime_target(src: Path, dst: Path) -> bool:
+def _link_runtime_target(source: Path, destination: Path) -> bool:
+    """Links a runtime directory into a worktree"""
     try:
         os.symlink(
-            os.path.join(str(src.parent), src.name),
-            dst,
-            target_is_directory=src.is_dir(),
+            src=os.path.join(str(source.parent), source.name),
+            dst=destination,
+            target_is_directory=source.is_dir(),
         )
         return True
-    except OSError as e:
-        if sys.platform != "win32" or not src.is_dir():
-            logger.warning("subagent_git: symlink %s failed: %s", dst, e)
+    except OSError as error:
+        if sys.platform != "win32" or not source.is_dir():
+            logger.warning(f"Runtime link {destination} failed: {error}")
             return False
-    try:
-        r = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(dst), str(src)],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        if r.returncode == 0:
-            logger.debug("subagent_git: junction %s -> %s", dst, src)
-            return True
-        logger.warning(
-            "subagent_git: junction %s failed: %s", dst, (r.stderr or r.stdout).strip()
-        )
-    except Exception as e:
-        logger.warning("subagent_git: junction %s failed: %s", dst, e)
+
+    result = subprocess.run(
+        args=["cmd", "/c", "mklink", "/J", str(destination), str(source)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    if result.returncode == 0:
+        logger.debug(f"Runtime junction {destination} -> {source}")
+        return True
+
+    detail = result.stderr.strip() or result.stdout.strip()
+    logger.warning(f"Runtime junction {destination} failed: {detail}")
     return False
 
 
+def _read_runtime_link_names(worktree: Path) -> list[str]:
+    """Reads runtime links created for a worktree"""
+    marker = worktree / ".necli_symlinks"
+
+    if not marker.is_file():
+        return []
+
+    try:
+        return [
+            name.strip()
+            for name in marker.read_text(encoding="utf-8").splitlines()
+            if name.strip()
+        ]
+    except OSError as error:
+        raise GitError(f"Failed to read runtime link marker {marker}: {error}") from error
+
+
+def _remove_runtime_links_from_index(
+    worktree: Path, env_extra: dict[str, str] | None = None
+) -> None:
+    """Removes runtime links and their marker from an index"""
+    for name in _read_runtime_link_names(worktree=worktree):
+        _run_git(
+            args=["rm", "--cached", "-f", "--ignore-unmatch", name],
+            cwd=str(worktree),
+            check=False,
+            env_extra=env_extra,
+        )
+
+    _run_git(
+        args=["rm", "--cached", "-f", "--ignore-unmatch", ".necli_symlinks"],
+        cwd=str(worktree),
+        check=False,
+        env_extra=env_extra,
+    )
+
+
 def _setup_symlinks(worktree: Path, root: Path) -> None:
-    """Создаёт симлинки для _SYMLINK_TARGETS (.venv/venv/node_modules) из корня
-    в worktree. .git/info/exclude НЕ трогаем (см. ниже почему).
-
-    Симлинки нужны чтобы субагент мог запускать тесты/линтеры (`.venv`). Они НЕ
-    должны коммититься — иначе main-repo после merge получит симлинк-блобы.
-    Поэтому имена созданных линков сохраняются в worktree/.necli_symlinks, а
-    commit_worktree снимает их из индекса (`git rm --cached`) перед коммитом.
-    """
-    # ВНИМАНИЕ: info/exclude общий для всего репо — туда писать нельзя.
-    # Любой паттерн `.venv` оттуда заэкскьюдит всё `.venv/...` И в main, и в
-    # любом worktree. И — что критичнее — паттерн вроде `.data` сматчит
-    # `.data/test_subagent/...` файлы субагента, и `git add -A` их пропустит,
-    # коммит выйдет пустой, изменения исчезнут вместе с cleanup.
-    #
-    # Поэтому: НЕ трогаем .git/info/exclude. Целевые симлинки (.venv,
-    # node_modules) и так в проектном .gitignore — а если кто-то их забыл
-    # добавить, симлинк на каталог попадёт в коммит как 120000-mode объект,
-    # но это безвредно (мы НЕ мержим эти ветки автоматически).
-
-    # Сами симлинки. Имена созданных линков сохраняем в worktree/.necli_symlinks;
-    # commit_worktree вычищает их из индекса через `git rm --cached` прямо перед
-    # коммитом, чтобы симлинк-блобы не попали в ветку субагента.
+    """Links available runtime directories and records the created links"""
     created: list[str] = []
-    for name in _SYMLINK_TARGETS:
-        src = root / name
-        if not src.exists():
+
+    for name in _RUNTIME_LINK_NAMES:
+        source = root / name
+        destination = worktree / name
+
+        if not source.exists() or destination.exists() or destination.is_symlink():
             continue
-        dst = worktree / name
-        if dst.exists() or dst.is_symlink():
-            continue
-        if _link_runtime_target(src, dst):
-            logger.debug("subagent_git: runtime link %s -> %s", dst, src)
+
+        if _link_runtime_target(source=source, destination=destination):
+            logger.debug(f"Runtime link {destination} -> {source}")
             created.append(name)
-    # Сохраняем список созданных симлинков рядом с worktree для commit_worktree.
+
     if created:
+        marker = worktree / ".necli_symlinks"
+
         try:
-            (worktree / ".necli_symlinks").write_text(
-                "\n".join(created) + "\n",
-                encoding="utf-8",
-            )
-        except OSError as e:
-            logger.warning("subagent_git: marker write failed: %s", e)
+            marker.write_text("\n".join(created) + "\n", encoding="utf-8")
+        except OSError as error:
+            raise GitError(f"Failed to write runtime link marker {marker}: {error}") from error
 
 
 def create_worktree(
@@ -234,294 +289,219 @@ def create_worktree(
     run_id: str,
     base_sha: str,
 ) -> WorktreeHandle:
-    """Создаёт worktree для одного субагента.
+    """Creates an isolated branch and worktree for a subagent"""
+    root_path = Path(root).resolve()
+    worktree_path = root_path / ".data" / "subagents" / run_id / f"sub-{sub_idx + 1}"
+    worktree_path.parent.mkdir(parents=True, exist_ok=True)
 
-    Путь: <root>/.data/subagents/<run_id>/sub-<N>/
-    Ветка: subagent/<run_id>-<N>
-    """
-    root_p = Path(root).resolve()
-    wt_dir = root_p / ".data" / "subagents" / run_id / f"sub-{sub_idx + 1}"
-    wt_dir.parent.mkdir(parents=True, exist_ok=True)
-
-    # если каталог уже существует (повтор run_id) — снести
-    if wt_dir.exists():
+    if worktree_path.exists():
         _run_git(
-            ["worktree", "remove", "--force", str(wt_dir)],
-            cwd=str(root_p),
+            args=["worktree", "remove", "--force", str(worktree_path)],
+            cwd=str(root_path),
             check=False,
         )
-        if wt_dir.exists():
-            shutil.rmtree(wt_dir, ignore_errors=True)
+
+        if worktree_path.exists():
+            shutil.rmtree(worktree_path)
 
     branch = f"subagent/{run_id}-{sub_idx + 1}"
-
-    # На случай висящей ветки от предыдущего прогона — удалим
-    _run_git(["branch", "-D", branch], cwd=str(root_p), check=False)
-
+    _run_git(args=["branch", "-D", branch], cwd=str(root_path), check=False)
     _run_git(
-        ["worktree", "add", "-b", branch, str(wt_dir), base_sha],
-        cwd=str(root_p),
+        args=["worktree", "add", "-b", branch, str(worktree_path), base_sha],
+        cwd=str(root_path),
     )
-    _setup_symlinks(wt_dir, root_p)
-
+    _setup_symlinks(worktree=worktree_path, root=root_path)
     logger.info(
-        "subagent_git: created worktree sub=%d path=%s branch=%s base=%s",
-        sub_idx + 1,
-        wt_dir,
-        branch,
-        base_sha[:8],
+        f"Created worktree for subagent {sub_idx + 1}: {worktree_path} "
+        f"on {branch} from {base_sha[:8]}"
     )
     return WorktreeHandle(
         sub_idx=sub_idx,
         branch=branch,
-        path=str(wt_dir),
+        path=str(worktree_path),
         base_sha=base_sha,
         run_id=run_id,
     )
 
 
 def commit_worktree(handle: WorktreeHandle, message: str) -> None:
-    """`git add -Af && git commit -m ...` внутри worktree.
-
-    -A: все изменения (новые/изменённые/удалённые).
-    -f: ИГНОРИРУЕМ gitignore. Это критично — проектный .gitignore обычно
-    содержит .data/, logs/, __pycache__/, .venv/. Субагенту разрешено писать
-    в эти места (например артефакты тестов, временные файлы) и эти изменения
-    ОБЯЗАНЫ попасть в коммит на ветке субагента, иначе при cleanup worktree
-    они исчезнут навсегда, а отчёт покажет "no changes" при наличии работы.
-    Мусор-каталоги (__pycache__) — приемлемая цена; они видны в diff и юзер
-    решит, мержить их или нет.
-
-    Если изменений всё-таки нет — фиксирует has_changes=False.
-    """
-    wt = handle.path
-    # check=True (в отличие от соседних check=False): force-add ОБЯЗАН пройти —
-    # если git add упадёт, работа субагента не закоммитится и исчезнет при
-    # cleanup, поэтому сбой надо немедленно поднять как GitError.
-    _run_git(["add", "-A", "-f"], cwd=wt)
-
-    # Снимаем из индекса симлинки, которые мы сами повесили (.venv/node_modules/...).
-    # Они нужны субагенту в рантайме, но в коммит лезть не должны.
-    marker = Path(wt) / ".necli_symlinks"
-    if marker.is_file():
-        try:
-            names = [
-                n.strip()
-                for n in marker.read_text(encoding="utf-8").splitlines()
-                if n.strip()
-            ]
-        except OSError:
-            names = []
-        for n in names:
-            _run_git(
-                ["rm", "--cached", "-f", "--ignore-unmatch", n], cwd=wt, check=False
-            )
-        # сам marker тоже не нужен в коммите
-        _run_git(
-            ["rm", "--cached", "-f", "--ignore-unmatch", ".necli_symlinks"],
-            cwd=wt,
-            check=False,
-        )
-
-    # Проверяем именно STAGED изменения (что реально попадёт в коммит), а не
-    # `git status --porcelain`: последний показывает и untracked `.necli_symlinks`,
-    # который мы только что сняли из индекса (git rm --cached). У read-only
-    # субагента индекс пуст, но untracked marker оставался бы в porcelain →
-    # has_changes=True → git commit падает с "nothing to commit" (exit=1).
-    rc, out, err = _run_git(
-        ["diff", "--cached", "--name-only"],
-        cwd=wt,
+    """Commits all subagent changes except generated runtime links"""
+    worktree = handle.path
+    _run_git(args=["add", "-A", "-f"], cwd=worktree)
+    _remove_runtime_links_from_index(worktree=Path(worktree))
+    return_code, output, error = _run_git(
+        args=["diff", "--cached", "--name-only"],
+        cwd=worktree,
         check=False,
     )
-    if rc != 0:
-        detail = err or out or "unknown error"
-        raise GitError(f"git diff --cached --name-only failed (exit={rc}): {detail}")
-    if not out.strip():
+
+    if return_code != 0:
+        detail = error or output
+        raise GitError(f"Failed to list staged changes with exit code {return_code}: {detail}")
+
+    if not output:
         handle.has_changes = False
         logger.info(
-            "subagent_git: sub=%d branch=%s — no changes",
-            handle.sub_idx + 1,
-            handle.branch,
+            f"Subagent {handle.sub_idx + 1} has no changes on {handle.branch}"
         )
         return
 
     handle.has_changes = True
-    safe_msg = (message or "subagent work").strip()
-    if len(safe_msg) > 200:
-        safe_msg = safe_msg[:197] + "..."
-    _run_git(["commit", "-m", safe_msg], cwd=wt)
+    safe_message = message.strip()
+
+    if not safe_message:
+        safe_message = "Subagent work"
+
+    if len(safe_message) > 200:
+        safe_message = safe_message[:197] + "..."
+
+    _run_git(args=["commit", "-m", safe_message], cwd=worktree)
 
 
 def summarize_changes(handle: WorktreeHandle, root: str) -> None:
-    """Заполняет handle.files_changed/diff_stat/commit_sha/commits_count."""
-    wt = handle.path
-    head_sha = _get_head_sha(wt) or ""
-    handle.commit_sha = head_sha
-
-    # количество коммитов от base
-    rc, out, _ = _run_git(
-        ["rev-list", "--count", f"{handle.base_sha}..HEAD"],
-        cwd=wt,
+    """Records committed changes relative to a worktree base commit"""
+    handle.commit_sha = _get_head_sha(root=handle.path) or ""
+    return_code, output, _ = _run_git(
+        args=["rev-list", "--count", f"{handle.base_sha}..HEAD"],
+        cwd=handle.path,
         check=False,
     )
-    if rc == 0 and out.strip().isdigit():
-        handle.commits_count = int(out.strip())
 
-    # список файлов
-    rc, out, _ = _run_git(
-        ["diff", "--name-only", f"{handle.base_sha}..HEAD"],
-        cwd=wt,
+    if return_code == 0 and output.isdigit():
+        handle.commits_count = int(output)
+
+    return_code, output, _ = _run_git(
+        args=["diff", "--name-only", f"{handle.base_sha}..HEAD"],
+        cwd=handle.path,
         check=False,
     )
-    if rc == 0:
-        handle.files_changed = [ln for ln in out.splitlines() if ln.strip()]
 
-    # diff stat
-    rc, out, _ = _run_git(
-        ["diff", "--stat", f"{handle.base_sha}..HEAD"],
-        cwd=wt,
+    if return_code == 0:
+        handle.files_changed = [line for line in output.splitlines() if line.strip()]
+
+    return_code, output, _ = _run_git(
+        args=["diff", "--stat", f"{handle.base_sha}..HEAD"],
+        cwd=handle.path,
         check=False,
     )
-    if rc == 0:
-        handle.diff_stat = out.strip()
+
+    if return_code == 0:
+        handle.diff_stat = output
 
 
 def summarize_worktree_changes(handle: WorktreeHandle) -> None:
-    """Inspect uncommitted worktree changes without mutating the real index."""
-    wt = handle.path
-    handle.commit_sha = _get_head_sha(wt) or ""
-    fd, index_path = tempfile.mkstemp(prefix="necli-subagent-index-")
-    os.close(fd)
-    with contextlib.suppress(OSError):
-        os.unlink(index_path)
-    env = {"GIT_INDEX_FILE": index_path}
+    """Records uncommitted changes without modifying the real index"""
+    handle.commit_sha = _get_head_sha(root=handle.path) or ""
+    descriptor, index_path = tempfile.mkstemp(prefix="subagent-index-")
+    os.close(descriptor)
+    Path(index_path).unlink()
+    environment = {"GIT_INDEX_FILE": index_path}
+
     try:
-        rc, _, _ = _run_git(["read-tree", "HEAD"], cwd=wt, check=False, env_extra=env)
-        if rc != 0:
+        return_code, _, _ = _run_git(
+            args=["read-tree", "HEAD"],
+            cwd=handle.path,
+            check=False,
+            env_extra=environment,
+        )
+
+        if return_code != 0:
             return
-        _run_git(["add", "-A", "-f"], cwd=wt, check=False, env_extra=env)
 
-        marker = Path(wt) / ".necli_symlinks"
-        if marker.is_file():
-            try:
-                names = [
-                    n.strip()
-                    for n in marker.read_text(encoding="utf-8").splitlines()
-                    if n.strip()
-                ]
-            except OSError:
-                names = []
-            for n in names:
-                _run_git(
-                    ["rm", "--cached", "-f", "--ignore-unmatch", n],
-                    cwd=wt,
-                    check=False,
-                    env_extra=env,
-                )
-            _run_git(
-                ["rm", "--cached", "-f", "--ignore-unmatch", ".necli_symlinks"],
-                cwd=wt,
-                check=False,
-                env_extra=env,
-            )
+        _run_git(
+            args=["add", "-A", "-f"],
+            cwd=handle.path,
+            check=False,
+            env_extra=environment,
+        )
+        _remove_runtime_links_from_index(
+            worktree=Path(handle.path), env_extra=environment
+        )
+        return_code, output, _ = _run_git(
+            args=["diff", "--cached", "--name-only"],
+            cwd=handle.path,
+            check=False,
+            env_extra=environment,
+        )
 
-        rc, out, _ = _run_git(
-            ["diff", "--cached", "--name-only"], cwd=wt, check=False, env_extra=env
+        if return_code == 0:
+            handle.files_changed = [line for line in output.splitlines() if line.strip()]
+
+        return_code, output, _ = _run_git(
+            args=["diff", "--cached", "--stat"],
+            cwd=handle.path,
+            check=False,
+            env_extra=environment,
         )
-        if rc == 0:
-            handle.files_changed = [ln for ln in out.splitlines() if ln.strip()]
-        rc, out, _ = _run_git(
-            ["diff", "--cached", "--stat"], cwd=wt, check=False, env_extra=env
-        )
-        if rc == 0:
-            handle.diff_stat = out.strip()
+
+        if return_code == 0:
+            handle.diff_stat = output
+
         handle.has_changes = bool(handle.files_changed)
     finally:
-        with contextlib.suppress(OSError):
-            os.unlink(index_path)
+        Path(index_path).unlink(missing_ok=True)
 
 
 def _remove_windows_junctions(path: Path) -> None:
-    marker = path / ".necli_symlinks"
-    if not marker.is_file():
-        return
-    try:
-        names = [
-            n.strip()
-            for n in marker.read_text(encoding="utf-8").splitlines()
-            if n.strip()
-        ]
-    except OSError:
-        return
-    for name in names:
+    """Removes Windows runtime junctions before worktree cleanup"""
+    for name in _read_runtime_link_names(worktree=path):
         target = path / name
+
         if not target.exists():
             continue
-        try:
-            if target.is_symlink():
-                target.unlink()
-            elif target.is_dir():
-                subprocess.run(
-                    ["cmd", "/c", "rmdir", str(target)], capture_output=True, timeout=10
-                )
-        except Exception:
-            logger.debug(
-                "subagent_git: runtime link cleanup failed: %s", target, exc_info=True
+
+        if target.is_symlink():
+            target.unlink()
+        elif target.is_dir():
+            result = subprocess.run(
+                args=["cmd", "/c", "rmdir", str(target)],
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
+
+            if result.returncode != 0:
+                detail = result.stderr.strip() or result.stdout.strip()
+                raise GitError(f"Failed to remove runtime junction {target}: {detail}")
 
 
 def cleanup_worktree(root: str, handle: WorktreeHandle) -> None:
-    """Удаляет worktree (но НЕ ветку — её главный агент может ещё merge'ить).
-
-    После удаления sub-N каталога пытается удалить родительский run-id
-    каталог, если он стал пустым.
-    """
+    """Removes a worktree while retaining its branch"""
     _run_git(
-        ["worktree", "remove", "--force", handle.path],
+        args=["worktree", "remove", "--force", handle.path],
         cwd=root,
         check=False,
     )
-    # если git не удалил каталог (например симлинки помешали) — добиваем вручную
-    wt_path = Path(handle.path)
-    if wt_path.exists():
+    worktree_path = Path(handle.path)
+
+    if worktree_path.exists():
         if sys.platform == "win32":
-            _remove_windows_junctions(wt_path)
-        shutil.rmtree(wt_path, ignore_errors=True)
+            _remove_windows_junctions(path=worktree_path)
 
-    # Снимаем пустой родительский каталог run-id, чтобы не оставлять мусор
-    # в .data/subagents/. Если там ещё что-то лежит (параллельный sub ещё
-    # не закончил уборку) — rmdir мирно упадёт, мы это игнорим.
-    parent = wt_path.parent
-    try:
-        if parent.is_dir() and not any(parent.iterdir()):
-            parent.rmdir()
-    except OSError:
-        pass
+        shutil.rmtree(worktree_path)
 
+    parent = worktree_path.parent
 
-_STALE_BRANCH_AGE = 7200  # 2 часа в секундах
+    if parent.is_dir() and not any(parent.iterdir()):
+        parent.rmdir()
 
 
 def cleanup_stale_branches(root: str, current_run_id: str | None = None) -> int:
-    """Удаляет ТОЛЬКО устаревшие ветки subagent/*.
-
-    Удаляем ветку, только если её последний коммит старше _STALE_BRANCH_AGE
-    (2 часа). Это защищает несмерженные ветки параллельных/недавних прогонов
-    от случайного сноса. Ветки текущего прогона (current_run_id) не трогаем
-    никогда. Текущая активная ветка (HEAD) тоже пропускается.
-
-    Возвращает количество удалённых веток.
-    """
-    if not is_git_repo(root):
+    """Removes old inactive subagent branches"""
+    if not is_git_repo(root=root):
         return 0
 
-    rc, current, _ = _run_git(
-        ["rev-parse", "--abbrev-ref", "HEAD"], cwd=root, check=False
+    return_code, current_branch, _ = _run_git(
+        args=["rev-parse", "--abbrev-ref", "HEAD"], cwd=root, check=False
     )
-    current = current.strip() if rc == 0 else ""
 
-    rc, out, _ = _run_git(
-        [
+    if return_code == 0:
+        current_branch = current_branch.strip()
+    else:
+        current_branch = ""
+
+    return_code, output, _ = _run_git(
+        args=[
             "for-each-ref",
             "--format=%(refname:short) %(committerdate:unix)",
             "refs/heads/subagent/",
@@ -529,44 +509,53 @@ def cleanup_stale_branches(root: str, current_run_id: str | None = None) -> int:
         cwd=root,
         check=False,
     )
-    if rc != 0 or not out.strip():
+
+    if return_code != 0 or not output:
         return 0
 
-    now = time.time()
-    run_marker = f"subagent/{current_run_id}-" if current_run_id else None
+    run_marker = ""
+
+    if current_run_id:
+        run_marker = f"subagent/{current_run_id}-"
+
     removed = 0
-    for line in out.splitlines():
-        line = line.strip()
-        if not line:
+    now = time.time()
+
+    for line in output.splitlines():
+        branch, separator, timestamp = line.strip().rpartition(" ")
+
+        if not separator or not branch or not timestamp.isdigit():
+            logger.warning(f"Skipping malformed subagent branch reference: {line}")
             continue
-        parts = line.rsplit(" ", 1)
-        branch = parts[0].strip()
-        try:
-            ctime = float(parts[1]) if len(parts) == 2 else 0.0
-        except ValueError:
-            ctime = 0.0
-        if not branch:
+
+        if branch == current_branch:
+            logger.info(f"Skipping active subagent branch {branch}")
             continue
-        if branch == current:
-            logger.info("subagent_git: skip active branch %s", branch)
-            continue
+
         if run_marker and branch.startswith(run_marker):
-            logger.info("subagent_git: skip current-run branch %s", branch)
+            logger.info(f"Skipping current-run subagent branch {branch}")
             continue
-        if now - ctime < _STALE_BRANCH_AGE:
-            logger.info("subagent_git: keep recent branch %s", branch)
+
+        if now - float(timestamp) < 2 * 60 * 60:  # Two hours in seconds
+            logger.info(f"Keeping recent subagent branch {branch}")
             continue
-        rc, _, err = _run_git(["branch", "-D", branch], cwd=root, check=False)
-        if rc == 0:
+
+        return_code, _, error = _run_git(
+            args=["branch", "-D", branch], cwd=root, check=False
+        )
+
+        if return_code == 0:
             removed += 1
         else:
-            logger.warning("subagent_git: failed to delete %s: %s", branch, err)
+            logger.warning(f"Failed to delete subagent branch {branch}: {error}")
+
     if removed:
-        logger.info("subagent_git: cleaned up %d stale subagent branches", removed)
+        logger.info(f"Removed {removed} stale subagent branches")
+
     return removed
 
 
 def gen_run_id() -> str:
-    """Короткий уникальный id для имён worktree/веток. timestamp + uuid4 prefix."""
-    ts = time.strftime("%Y%m%d-%H%M%S")
-    return f"{ts}-{uuid.uuid4().hex[:6]}"
+    """Creates a unique identifier for an isolated run"""
+    timestamp = time.strftime("%Y%m%d-%H%M%S")
+    return f"{timestamp}-{uuid.uuid4().hex[:6]}"

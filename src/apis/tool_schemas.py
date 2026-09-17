@@ -11,7 +11,15 @@ from __future__ import annotations
 
 import copy
 import threading
+from collections.abc import Iterator
 from typing import Any
+
+from tools.runtime.registry import (
+    PLANNING_TOOLS as _PLANNING_TOOL_NAMES,
+)
+from tools.runtime.registry import (
+    SWARM_TOOLS as _SWARM_TOOL_NAMES,
+)
 
 
 def _pptx_operation_schema() -> dict[str, Any]:
@@ -166,15 +174,12 @@ def _pptx_operation_schema() -> dict[str, Any]:
                     "destination position in 0..current slide_count inclusive; use current slide_count to append."
                 ),
             },
-            "element_id": {
-                "type": "string",
-                "description": "Stable id from read/inspect."
-            },
+            "element_id": {"type": "string", "description": "Stable id from read/inspect."},
             "element_ids": {
                 "type": "array",
                 "items": {"type": "string"},
                 "minItems": 2,
-                "description": "At least two top-level ids."
+                "description": "At least two top-level ids.",
             },
             "text": {"type": "string"},
             "name": {"type": "string"},
@@ -219,17 +224,208 @@ def _pptx_operation_schema() -> dict[str, Any]:
             "from_index": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Source slide index for move_slide."
+                "description": "Source slide index for move_slide.",
             },
             "to_index": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Destination slide index for move_slide."
+                "description": "Destination slide index for move_slide.",
             },
             "cx": {"type": "integer"},
             "cy": {"type": "integer"},
         },
         "required": ["op"],
+        "additionalProperties": False,
+        "allOf": [
+            {
+                "if": {
+                    "properties": {
+                        "op": {
+                            "enum": [
+                                "add_shape",
+                                "add_text",
+                                "add_picture",
+                                "add_table",
+                                "set_text",
+                                "transform",
+                                "set_transform",
+                                "set_fill",
+                                "set_stroke",
+                                "set_font",
+                                "set_paragraph_format",
+                                "edit_table_cell",
+                                "delete_element",
+                                "group",
+                                "ungroup",
+                                "set_picture_crop",
+                                "set_picture_opacity",
+                                "set_slide_background",
+                                "set_slide_hidden",
+                                "duplicate_slide",
+                                "insert_blank_slide",
+                                "delete_slide",
+                            ]
+                        }
+                    },
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["slide_index"]},
+            },
+            {
+                "if": {
+                    "properties": {
+                        "op": {
+                            "enum": [
+                                "set_text",
+                                "transform",
+                                "set_transform",
+                                "set_fill",
+                                "set_stroke",
+                                "set_font",
+                                "set_paragraph_format",
+                                "edit_table_cell",
+                                "delete_element",
+                                "ungroup",
+                                "set_picture_crop",
+                                "set_picture_opacity",
+                            ]
+                        }
+                    },
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["element_id"]},
+            },
+            {
+                "if": {
+                    "properties": {"op": {"const": "add_picture"}},
+                    "additionalProperties": True,
+                },
+                "then": {
+                    "oneOf": [
+                        {"required": ["image_path"]},
+                        {"required": ["data_base64"]},
+                    ]
+                },
+            },
+            {
+                "if": {
+                    "properties": {"op": {"const": "replace_all"}},
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["search"]},
+            },
+            {
+                "if": {
+                    "properties": {"op": {"const": "set_fill"}},
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["fill"]},
+            },
+            {
+                "if": {
+                    "properties": {"op": {"const": "edit_table_cell"}},
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["row", "column"]},
+            },
+            {
+                "if": {
+                    "properties": {"op": {"const": "group"}},
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["element_ids"]},
+            },
+            {
+                "if": {
+                    "properties": {"op": {"const": "set_picture_crop"}},
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["src_rect"]},
+            },
+            {
+                "if": {
+                    "properties": {"op": {"const": "set_picture_opacity"}},
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["opacity"]},
+            },
+            {
+                "if": {
+                    "properties": {"op": {"const": "set_slide_background"}},
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["color"]},
+            },
+            {
+                "if": {
+                    "properties": {"op": {"const": "move_slide"}},
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["from_index", "to_index"]},
+            },
+            {
+                "if": {
+                    "properties": {"op": {"const": "set_slide_size"}},
+                    "additionalProperties": True,
+                },
+                "then": {"required": ["cx", "cy"]},
+            },
+        ],
+    }
+
+
+def _subagent_task_schema() -> dict[str, Any]:
+    """Return the schema for one executable subagent task"""
+    return {
+        "type": "object",
+        "properties": {
+            "prompt": {"type": "string", "minLength": 1},
+            "model": {"type": "string", "minLength": 1},
+            "preset": {"type": "string", "minLength": 1},
+            "role": {
+                "type": "string",
+                "enum": ["scout", "implementer", "verifier"],
+                "description": "Controls subagent behavior and automatic model routing",
+            },
+            "model_route": {
+                "type": "string",
+                "enum": ["auto", "helper", "main"],
+                "description": "Selects main/helper without naming a concrete model",
+            },
+            "label": {"type": "string", "minLength": 1},
+            "phase": {"type": "string", "minLength": 1},
+            "depends_on": {
+                "type": "array",
+                "items": {"type": "integer", "minimum": 1},
+                "uniqueItems": True,
+            },
+        },
+        "required": ["prompt", "role"],
+        "additionalProperties": False,
+    }
+
+
+def _subagent_phase_schema() -> dict[str, Any]:
+    """Return the schema for one dependency-ordered subagent phase"""
+    return {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "title": {"type": "string", "minLength": 1},
+            "depends_on": {
+                "type": "array",
+                "items": {"type": "integer", "minimum": 1},
+                "uniqueItems": True,
+            },
+            "tasks": {
+                "type": "array",
+                "items": _subagent_task_schema(),
+                "minItems": 1,
+                "maxItems": 100,
+            },
+        },
+        "required": ["tasks"],
+        "additionalProperties": False,
     }
 
 
@@ -238,18 +434,20 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "shell",
-            "description": (
-                "Run a shell command"
-            ),
+            "description": ("Run a shell command"),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "description": "Shell command"},
+                    "command": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": r"\S",
+                        "description": "Shell command",
+                    },
                     "background": {
                         "type": "boolean",
-                        "description": (
-                            "Run the command in the background for heavy/long tasks"
-                        ),
+                        "description": ("Run the command in the background for heavy/long tasks"),
+                        "default": False,
                     },
                 },
                 "required": ["command"],
@@ -261,20 +459,32 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "read",
             "description": (
-                "Read a single file or directory. "
-                "Supports images, .docx, .pptx, .csv/.tsv"
+                "Read a file or directory with support for images, DOCX, PPTX, CSV, TSV, Excel, and PDF"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "The absolute path to the file or directory",
+                        "minLength": 1,
+                        "pattern": r"\S",
+                        "description": "Absolute or working-directory-relative file or directory path",
                     },
-                    "limit": {"type": "number", "description": "Max lines to read (default 1000)"},
-                    "offset": {"type": "number", "description": "Starting line number (1-indexed)"},
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Maximum lines to read with a default of 1000",
+                        "default": 1000,
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "One-based starting line with a default of 1",
+                        "default": 1,
+                    },
                 },
                 "required": ["path"],
+                "additionalProperties": False,
             },
         },
     },
@@ -285,34 +495,54 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "description": (
                 "Search file contents with a regular expression or list files by include globs. "
                 "Path may be a file or directory. Directories are searched recursively while automatically excluding hidden directories, dependencies, caches, "
-                "build output, and other project junk."
+                "build output, and other project junk"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "pattern": {
                         "type": "string",
+                        "minLength": 1,
+                        "pattern": r"\S",
                         "description": "Regular expression to find in file contents",
                     },
-                    "path": {"type": "string", "description": "File or directory to search"},
+                    "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": r"\S",
+                        "description": "File or directory to search",
+                        "default": ".",
+                    },
                     "include": {
                         "oneOf": [
-                            {"type": "string"},
-                            {"type": "array", "items": {"type": "string"}},
+                            {"type": "string", "minLength": 1, "pattern": r"\S"},
+                            {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "pattern": r"\S",
+                                },
+                            },
                         ],
-                        "description": "File glob(s), e.g. '*.py' or 'src/**/*.ts'. Here you can specify a file path",
+                        "description": "File glob(s), such as '*.py' or 'src/**/*.ts'. This can also specify a file path",
                     },
                     "case_sensitive": {
                         "type": "boolean",
                         "description": "Match case exactly, default false",
+                        "default": False,
                     },
                     "max_results": {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 200,
                         "description": "Maximum results, default 100",
+                        "default": 100,
                     },
                 },
+                "anyOf": [{"required": ["pattern"]}, {"required": ["include"]}],
+                "additionalProperties": False,
             },
         },
     },
@@ -321,21 +551,27 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "patch_file",
             "description": (
-                "Atomic targeted file edits. "
-                "Each patch is applied sequentially and the whole call rolls back if any match fails"
+                "Targeted file edits. Each patch is applied sequentially, and matching patches are written even if "
+                "another patch fails. Failed patches are reported with their index and FIND/REPLACE content"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string"},
+                    "path": {"type": "string", "minLength": 1, "pattern": r"\S"},
                     "patches": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "FIND/REPLACE list",
+                        "description": (
+                            "Each patch object MUST cover exactly one contiguous changed region. Use unchanged text "
+                            "only as minimal leading or trailing context. Any unchanged line between changes, including "
+                            "a blank line or setup code, requires separate patch objects. Never replace enclosing code "
+                            "to combine separated edits. But do NOT split patches when you need to just replace code. "
+                            "Just replace it in 1 patch, not 2 (add and delete)"
+                        ),
                         "items": {
                             "type": "object",
                             "properties": {
-                                "find": {"type": "string"},
+                                "find": {"type": "string", "minLength": 1},
                                 "replace": {"type": "string"},
                             },
                             "required": ["find", "replace"],
@@ -352,16 +588,15 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "create_file",
-            "description": (
-                "Create a new file or fully overwrite an existing one"
-            ),
+            "description": ("Create a new file or fully overwrite an existing one"),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string"},
+                    "path": {"type": "string", "minLength": 1, "pattern": r"\S"},
                     "content": {"type": "string"},
                 },
-                "required": ["path"],
+                "required": ["path", "content"],
+                "additionalProperties": False,
             },
         },
     },
@@ -369,51 +604,42 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "docx",
-            "description": (
-                "Native DOCX tool. Use help for uncommon syntax"
-            ),
+            "description": ("Native DOCX tool. Use help for uncommon syntax"),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["create", "edit", "inspect", "help"]},
-                    "path": {"type": "string"},
+                    "path": {"type": "string", "minLength": 1, "pattern": r"\S"},
                     "topic": {
                         "type": "string",
                         "enum": ["blocks", "runs", "edit", "options"],
-                        "description": "help only."
-                    },
-                    "out": {
-                        "type": "string",
-                        "description": "Output path"
+                        "description": "help only.",
+                        "default": "blocks",
                     },
                     "blocks": {
                         "type": "array",
                         "items": {"anyOf": [{"type": "object"}, {"type": "string"}]},
-                        "description": "Strings are paragraphs"
+                        "description": "Strings are paragraphs",
                     },
                     "ops": {
                         "type": "array",
                         "items": {"type": "object"},
-                        "description": "Targets use current bN ids."
+                        "description": "Targets use current bN ids.",
                     },
                     "target": {"description": "Block id/index or array; omit for metadata"},
-                    "options": {
-                        "type": "object",
-                        "description": "Document options"
-                    },
+                    "options": {"type": "object", "description": "Document options"},
                     "includeRaw": {
                         "type": "boolean",
-                        "description": "Expensive raw OOXML inspection"
+                        "description": "Expensive raw OOXML inspection",
+                        "default": False,
                     },
                     "includeMedia": {
                         "type": "boolean",
-                        "description": "Expensive media inspection"
+                        "description": "Expensive media inspection",
+                        "default": False,
                     },
-                    "includeMeta": {
-                        "type": "boolean",
-                        "description": "Include metadata"
-                    },
-                    "overwrite": {"type": "boolean"},
+                    "includeMeta": {"type": "boolean", "description": "Include metadata"},
+                    "overwrite": {"type": "boolean", "default": True},
                     "eastAsiaFont": {"type": "string"},
                 },
                 "required": ["action"],
@@ -424,9 +650,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "pptx",
-            "description": (
-                "Native PPTX tool. Use read/inspect for stable element ids"
-            ),
+            "description": ("Native PPTX tool. Use read/inspect for stable element ids"),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -434,12 +658,13 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "type": "string",
                         "enum": ["create", "edit", "inspect", "render", "validate", "help"],
                     },
-                    "path": {"type": "string"},
-                    "out": {"type": "string"},
+                    "path": {"type": "string", "minLength": 1, "pattern": r"\S"},
+                    "out": {"type": "string", "minLength": 1, "pattern": r"\S"},
                     "operations": {
                         "type": "array",
                         "items": _pptx_operation_schema(),
-                        "description": "Each operation requires op"
+                        "minItems": 1,
+                        "description": "Each operation requires op",
                     },
                     "slide": {
                         "type": "integer",
@@ -453,27 +678,79 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     },
                     "width": {
                         "type": "integer",
-                        "description": "EMU for create, pixels for render"
+                        "minimum": 1,
+                        "description": "EMU for create, pixels for render",
                     },
-                    "height": {"type": "integer", "description": "Create height in EMU"},
+                    "height": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Create height in EMU",
+                    },
                     "atomic": {
                         "type": "boolean",
-                        "description": "Atomic by default"
+                        "description": "Atomic by default",
+                        "default": True,
                     },
                     "includeXml": {
                         "type": "boolean",
-                        "description": "Expensive raw OOXML inspection"
+                        "description": "Expensive raw OOXML inspection",
+                        "default": False,
                     },
                     "fullModel": {
                         "type": "boolean",
-                        "description": "Expensive complete model inspection"
+                        "description": "Expensive complete model inspection",
+                        "default": False,
                     },
                     "overwrite": {
                         "type": "boolean",
-                        "description": "Overwrite by default"
+                        "description": "Overwrite by default",
+                        "default": True,
                     },
                 },
                 "required": ["action"],
+                "anyOf": [
+                    {
+                        "properties": {"action": {"const": "help"}},
+                        "required": ["action"],
+                        "additionalProperties": True,
+                    },
+                    {
+                        "properties": {"action": {"const": "create"}},
+                        "required": ["action", "path"],
+                        "additionalProperties": True,
+                    },
+                    {
+                        "properties": {"action": {"const": "edit"}},
+                        "required": ["action", "path", "operations"],
+                        "additionalProperties": True,
+                    },
+                    {
+                        "properties": {"action": {"const": "inspect"}},
+                        "required": ["action", "path"],
+                        "additionalProperties": True,
+                    },
+                    {
+                        "properties": {"action": {"const": "validate"}},
+                        "required": ["action", "path"],
+                        "additionalProperties": True,
+                    },
+                    {
+                        "properties": {
+                            "action": {"const": "render"},
+                            "format": {"const": "json"},
+                        },
+                        "required": ["action", "path", "format"],
+                        "additionalProperties": True,
+                    },
+                    {
+                        "properties": {
+                            "action": {"const": "render"},
+                            "format": {"enum": ["svg", "png"]},
+                        },
+                        "required": ["action", "path", "format", "out"],
+                        "additionalProperties": True,
+                    },
+                ],
             },
         },
     },
@@ -482,35 +759,35 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "poll",
             "description": (
-                "Ask the user a question with options. Use steps for one or more questions; "
-                "set multiple=true on a step to allow multiple selections. Max 10 steps."
+                "Ask the user one or more questions with options. "
+                "Set multiple=true on a step to allow multiple selections. "
+                "Use up to 10 steps with up to 4 options each"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "question": {"type": "string"},
-                    "options": {
+                    "steps": {
                         "type": "array",
-                        "items": {"type": "string"},
-                        "maxItems": 10,
-                    },
-                                        "steps": {
-                        "type": "array",
+                        "minItems": 1,
                         "maxItems": 10,
                         "items": {
                             "type": "object",
                             "properties": {
-                                "question": {"type": "string"},
+                                "question": {"type": "string", "minLength": 1},
                                 "options": {
                                     "type": "array",
                                     "items": {"type": "string"},
-                                    "maxItems": 10,
+                                    "maxItems": 4,
                                 },
-                        "multiple": {"type": "boolean"},
+                                "multiple": {"type": "boolean", "default": False},
                             },
+                            "required": ["question", "options"],
+                            "additionalProperties": False,
                         },
                     },
                 },
+                "required": ["steps"],
+                "additionalProperties": False,
             },
         },
     },
@@ -534,6 +811,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "minimum": 1,
                         "maximum": 20,
                         "description": "Max results per query, default 5",
+                        "default": 5,
                     },
                 },
                 "required": ["queries"],
@@ -551,11 +829,13 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "urls": {
                         "type": "array",
                         "items": {"type": "string"},
+                        "minItems": 1,
                         "description": "URLs to fetch",
                     },
                     "raw": {
                         "type": "boolean",
                         "description": "Return raw HTML markup instead of extracted text",
+                        "default": False,
                     },
                 },
                 "required": ["urls"],
@@ -574,25 +854,31 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "properties": {
                     "queries": {
                         "type": "array",
-                        "items": {"type": "string"},
+                        "items": {"type": "string", "minLength": 1},
                         "minItems": 1,
                         "maxItems": 5,
                         "description": "Search queries",
                     },
                     "max_results": {
                         "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50,
                         "description": "Max images to return per query, default 10",
+                        "default": 10,
                     },
                     "size": {
                         "type": "string",
-                        "description": "ddg size filter: Small|Medium|Large|Wallpaper",
+                        "enum": ["Small", "Medium", "Large", "Wallpaper"],
+                        "description": "DuckDuckGo image size filter",
                     },
                     "type": {
                         "type": "string",
-                        "description": "ddg type filter: photo|clipart|gif|transparent|line",
+                        "enum": ["photo", "clipart", "gif", "transparent", "line"],
+                        "description": "DuckDuckGo image type filter",
                     },
                 },
                 "required": ["queries"],
+                "additionalProperties": False,
             },
         },
     },
@@ -611,10 +897,12 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "properties": {
                     "id": {
                         "type": "string",
-                        "description": "Id from the marker",
+                        "minLength": 1,
+                        "description": "Identifier from the truncation marker",
                     },
                 },
                 "required": ["id"],
+                "additionalProperties": False,
             },
         },
     },
@@ -623,8 +911,8 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "memory",
             "description": (
-                "Manage persistent memory"
-                "For write, name,body,type are required. For read/delete, name is required"
+                "Manage persistent memory. For write, name, body, and type are required. "
+                "For read and delete, name is required"
             ),
             "parameters": {
                 "type": "object",
@@ -635,10 +923,12 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     },
                     "name": {
                         "type": "string",
+                        "minLength": 1,
                         "description": "Short memory file name",
                     },
                     "body": {
                         "type": "string",
+                        "minLength": 1,
                         "description": "The fact content",
                     },
                     "type": {
@@ -656,6 +946,20 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["action"],
+                "allOf": [
+                    {
+                        "if": {"properties": {"action": {"const": "write"}}},
+                        "then": {"required": ["name", "body", "type"]},
+                    },
+                    {
+                        "if": {
+                            "properties": {
+                                "action": {"enum": ["read", "delete"]},
+                            }
+                        },
+                        "then": {"required": ["name"]},
+                    },
+                ],
             },
         },
     },
@@ -664,22 +968,14 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "subagent",
             "description": (
-                "Run one subagent, a parallel fan-out, or a phased/pipeline orchestration "
-                "over many isolated subagents (git worktree each). For a simple task pass "
-                "`prompt`. For fan-out pass `tasks`. For phased/pipeline orchestration pass "
-                "`items`+`stages` or `phases`. ⚠ When the work has SEVERAL sequential phases "
-                "(e.g. Scout → Synthesis → Implement → Verify), pass them ALL AT ONCE in a "
-                "single call via `phases`: [{name, tasks}, ...]. Do NOT call subagent once per "
-                "phase and wait — one call runs every phase in order automatically (phase N+1 "
-                "starts only after phase N finishes, agents inside a phase run in parallel) and "
-                "the live panel shows the whole pipeline, ticking each finished phase green. "
-                "Each task/stage can set role, preset, model, "
-                "label, phase, and depends_on. ALWAYS give each task BOTH: a `phase` (the "
-                "stage/group it belongs to, e.g. 'Scout', 'Implement', 'Verify') AND a `label` "
-                "(1-2 word name of WHAT it does, e.g. 'Auth API', 'Landing'). The panel groups "
-                "agents by phase and shows each by its label — without them it shows a bland "
-                "'Agents'/'Sub1'. Think in levels: phases → agents → per-agent config. "
-                "Subagents always run in agent mode."
+                "Delegate work to subagents with separate context. "
+                "One subagent (`prompt`): sizable recon (not 1-2 files) or a "
+                "plan-ready simple task for a cheaper model. "
+                "Big splittable work (`phases`): independent slices in `tasks[]`, "
+                "ordered with `depends_on`. Send all known stages in one call. "
+                "A scout-only call is allowed when findings determine decomposition. "
+                "Give every task a `phase` (stage name) and a `label` (1-2 words). "
+                "Load the `subagents` skill before delegating."
             ),
             "parameters": {
                 "type": "object",
@@ -691,6 +987,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "goal": {"type": "string", "description": "Alias for name / high-level goal."},
                     "isolate": {
                         "type": "boolean",
+                        "default": False,
                         "description": (
                             "Environment isolation for ALL subagents in this run. Default false: "
                             "subagents write DIRECTLY into the shared working directory — so you MUST "
@@ -700,19 +997,21 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                             "use this when tasks would otherwise conflict on the same files."
                         ),
                     },
-                    "prompt": {"type": "string", "description": "Single-subagent task prompt."},
+                    "prompt": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Single-subagent task prompt",
+                    },
                     "model": {
                         "type": "string",
                         "description": "Model override (display_name or model_id).",
                     },
-                    "role": {
-                        "type": "string",
-                        "enum": ["coder", "researcher", "reviewer", "planner", "coordinator"],
-                    },
                     "preset": {
                         "type": "string",
-                        "description": "Preset role name from .data/agents/",
+                        "description": "Preset name from .data/agents/ (manage via /agents).",
                     },
+                    "role": _subagent_task_schema()["properties"]["role"],
+                    "model_route": _subagent_task_schema()["properties"]["model_route"],
                     "label": {
                         "type": "string",
                         "description": "Required 1-2 word name of WHAT this subagent does (e.g. 'Auth API', 'Landing')",
@@ -720,98 +1019,33 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "phase": {"type": "string", "description": "Display phase name"},
                     "depends_on": {
                         "type": "array",
-                        "items": {"type": "integer"},
-                        "description": "1-based task indices that must finish before this task.",
+                        "items": {"type": "integer", "minimum": 1},
+                        "uniqueItems": True,
+                        "description": "1-based task indices that must finish before this task",
                     },
                     "tasks": {
                         "type": "array",
-                        "description": "Parallel subagent tasks. Each task needs prompt.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "prompt": {"type": "string"},
-                                "model": {"type": "string"},
-                                "role": {
-                                    "type": "string",
-                                    "enum": [
-                                        "coder",
-                                        "researcher",
-                                        "reviewer",
-                                        "planner",
-                                        "coordinator",
-                                    ],
-                                },
-                                "preset": {"type": "string"},
-                                "label": {
-                                    "type": "string",
-                                    "description": "1-2 word name of WHAT this task does (e.g. 'Auth API'), shown in the live panel.",
-                                },
-                                "phase": {"type": "string"},
-                                "depends_on": {"type": "array", "items": {"type": "integer"}},
-                            },
-                            "required": ["prompt"],
-                        },
-                    },
-                    "items": {
-                        "type": "array",
-                        "description": "Pipeline items. Each item is passed through every stage.",
-                        "items": {},
-                    },
-                    "stages": {
-                        "type": "array",
-                        "description": (
-                            "Pipeline stages. Use prompt/template with placeholders: "
-                            "{item}, {item_json}, {index}, {item_index}, {stage}, {phase}."
-                        ),
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "name": {"type": "string"},
-                                "title": {"type": "string"},
-                                "prompt": {"type": "string"},
-                                "template": {"type": "string"},
-                                "model": {"type": "string"},
-                                "role": {
-                                    "type": "string",
-                                    "enum": [
-                                        "coder",
-                                        "researcher",
-                                        "reviewer",
-                                        "planner",
-                                        "coordinator",
-                                    ],
-                                },
-                                "preset": {"type": "string"},
-                                "label": {
-                                    "type": "string",
-                                    "description": "1-2 word name of WHAT this stage does, shown in the live panel.",
-                                },
-                                "phase": {"type": "string"},
-                            },
-                        },
+                        "description": "Parallel subagent tasks that each require a prompt",
+                        "items": _subagent_task_schema(),
+                        "minItems": 1,
+                        "maxItems": 100,
                     },
                     "phases": {
                         "type": "array",
                         "description": (
-                            "Dependency-ordered phases run sequentially in ONE call — pass the "
-                            "whole pipeline here at once, never one phase per call. Each phase "
-                            "can have tasks[] (parallel agents inside it) and/or items[]+stages[]. "
-                            "By default each phase depends on the previous one (phase N+1 waits "
-                            "for phase N to finish), so order them as the execution order."
+                            "Dependency-ordered phases run sequentially in one call. Each phase "
+                            "contains parallel tasks"
                         ),
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "name": {"type": "string"},
-                                "title": {"type": "string"},
-                                "depends_on": {"type": "array", "items": {"type": "integer"}},
-                                "tasks": {"type": "array", "items": {"type": "object"}},
-                                "items": {"type": "array", "items": {}},
-                                "stages": {"type": "array", "items": {"type": "object"}},
-                            },
-                        },
+                        "items": _subagent_phase_schema(),
+                        "minItems": 1,
                     },
                 },
+                "oneOf": [
+                    {"required": ["prompt", "role"]},
+                    {"required": ["tasks"]},
+                    {"required": ["phases"]},
+                ],
+                "additionalProperties": False,
             },
         },
     },
@@ -822,7 +1056,13 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "description": "Load a skill",
             "parameters": {
                 "type": "object",
-                "properties": {"name": {"type": "string"}},
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": r"^\S(?:.*\S)?$",
+                    }
+                },
                 "required": ["name"],
             },
         },
@@ -831,9 +1071,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "lsp_references",
-            "description": (
-                "Find all references to a symbol via LSP"
-            ),
+            "description": ("Find all references to a symbol via LSP"),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -842,22 +1080,6 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "character": {"type": "integer"},
                 },
                 "required": ["path", "line", "character"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "lsp_diagnostics",
-            "description": (
-                "Get LSP diagnostics (errors, warnings, type problems) for a file"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string", "description": "File path to diagnose"},
-                },
-                "required": ["path"],
             },
         },
     },
@@ -874,9 +1096,13 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["create", "update", "add_step", "remove_step"]},
+                    "action": {
+                        "type": "string",
+                        "enum": ["create", "update", "add_step", "remove_step"],
+                    },
                     "goal": {
                         "type": "string",
+                        "minLength": 1,
                         "description": "Single line — the goal of the entire task (for create)",
                     },
                     "steps": {
@@ -889,21 +1115,23 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                                     "type": "string",
                                     "description": "Concrete step",
                                 },
-                                "status": {"type": "string"},
+                                "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped"]},
                             },
                             "required": ["title"],
+                            "additionalProperties": False,
                         },
                         "description": "Full list of concrete outcome-level steps for create",
                     },
                     "index": {
                         "oneOf": [
-                            {"type": "integer"},
-                            {"type": "array", "items": {"type": "integer"}, "minItems": 1},
+                            {"type": "integer", "minimum": 1},
+                            {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1},
                         ],
                         "description": "1-based step index/list for update. Single index also selects remove_step position",
                     },
                     "title": {
                         "type": "string",
+                        "minLength": 1,
                         "description": "Step title: for add_step or finding a step in update",
                     },
                     "status": {
@@ -911,47 +1139,178 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "enum": ["pending", "in_progress", "done", "skipped"],
                         "description": "New step status (for update/add_step)",
                     },
-                                        "updates": {
+                    "updates": {
                         "type": "array",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "index": {"type": "integer", "description": "1-based step index"},
+                                "index": {"type": "integer", "minimum": 1, "description": "1-based step index"},
+                                "title": {"type": "string", "minLength": 1, "description": "Step title"},
                                 "status": {
                                     "type": "string",
                                     "enum": ["pending", "in_progress", "done", "skipped"],
                                     "description": "New status",
                                 },
                             },
-                            "required": ["index"],
+                            "required": ["status"],
+                            "anyOf": [{"required": ["index"]}, {"required": ["title"]}],
+                            "additionalProperties": False,
                         },
-                        "description": "List of changes for batch update: each object has an index and optionally a new status",
+                        "description": "List of changes for batch update",
                     },
                 },
                 "required": ["action"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "think",
-            "description": (
-                "Think tool"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "thought": {"type": "string", "description": "Reasoning text"},
-                },
-                "required": ["thought"],
+                "allOf": [
+                    {
+                        "if": {"properties": {"action": {"const": "create"}}},
+                        "then": {"required": ["goal", "steps"]},
+                    },
+                    {
+                        "if": {"properties": {"action": {"const": "update"}}},
+                        "then": {"anyOf": [{"required": ["status"]}, {"required": ["updates"]}]},
+                    },
+                    {
+                        "if": {"properties": {"action": {"const": "add_step"}}},
+                        "then": {
+                            "required": ["title"],
+                            "properties": {"index": {"type": "integer", "minimum": 1}},
+                        },
+                    },
+                    {
+                        "if": {"properties": {"action": {"const": "remove_step"}}},
+                        "then": {
+                            "required": ["index"],
+                            "properties": {"index": {"type": "integer", "minimum": 1}},
+                        },
+                    },
+                ],
             },
         },
     },
 ]
 
 
-from tools.registry import PLANNING_TOOLS as _PLANNING_TOOL_NAMES, SWARM_TOOLS as _SWARM_TOOL_NAMES  # noqa: E402, I001
+def _walk_schema_nodes(node: Any) -> Iterator[dict]:
+    """Обходит все dict-узлы JSON-схемы (properties/items/anyOf/...)."""
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _walk_schema_nodes(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _walk_schema_nodes(item)
+
+
+def _harden_additional_properties() -> None:
+    """Add additionalProperties false to declared object schemas"""
+    for schema in TOOL_SCHEMAS:
+        params = schema.get("function", {}).get("parameters")
+
+        if not isinstance(params, dict):
+            continue
+
+        for node in _walk_schema_nodes(params):
+            if isinstance(node.get("properties"), dict) and "additionalProperties" not in node:
+                node["additionalProperties"] = False
+
+        if schema.get("function", {}).get("name") != "plan":
+            continue
+
+        for condition in params["allOf"]:
+            condition["if"].pop("additionalProperties", None)
+
+
+_harden_additional_properties()
+
+
+def _strict_tools_enabled() -> bool:
+    try:
+        from config.settings import get
+
+        return bool(get("tools_strict", True))
+    except Exception:
+        return True
+
+
+def _is_strict_compatible(params: dict) -> bool:
+    """Strict-режим требует, чтобы каждый object объявлял свои properties.
+
+    Схемы со free-form объектами (docx ops) в strict
+    выразить нельзя — такие инструменты остаются нестрогими.
+    """
+    for node in _walk_schema_nodes(params):
+        props = node.get("properties")
+        if node.get("type") == "object" and not (isinstance(props, dict) and props):
+            return False
+    return True
+
+
+def _make_nullable(prop: dict) -> None:
+    t = prop.get("type")
+    if isinstance(t, str):
+        prop["type"] = [t, "null"]
+    elif isinstance(t, list) and "null" not in t:
+        prop["type"] = [*t, "null"]
+    if isinstance(prop.get("enum"), list) and None not in prop["enum"]:
+        prop["enum"] = [*prop["enum"], None]
+    branches = prop.get("anyOf") or prop.get("oneOf")
+    if isinstance(branches, list):
+        prop.pop("oneOf", None)
+        prop["anyOf"] = [*branches, {"type": "null"}]
+
+
+def _to_strict_params(params: dict) -> dict:
+    """Приводит parameters к требованиям Structured Outputs.
+
+    Все свойства попадают в required, бывшие опциональными становятся
+    nullable-union'ами, каждый object получает additionalProperties: false,
+    oneOf заменяется на поддерживаемый anyOf.
+    """
+    schema = copy.deepcopy(params)
+    for node in _walk_schema_nodes(schema):
+        if not node:
+            node["type"] = "string"
+
+        branches = node.get("anyOf") or node.get("oneOf")
+        object_constraint_branches = isinstance(branches, list) and all(
+            isinstance(branch, dict)
+            and "type" not in branch
+            and ("required" in branch or "properties" in branch)
+            for branch in branches
+        )
+        if object_constraint_branches:
+            node.pop("anyOf", None)
+            node.pop("oneOf", None)
+        elif "oneOf" in node:
+            node["anyOf"] = node.pop("oneOf")
+
+        node.pop("allOf", None)
+        node.pop("uniqueItems", None)
+        node.pop("default", None)
+        props = node.get("properties")
+        # Nullable-union'ы уже имеют type: ["object", "null"] — это всё ещё
+        # object-узел и его properties тоже требуют полного required.
+        node_type = node.get("type")
+        is_object = node_type == "object" or (isinstance(node_type, list) and "object" in node_type)
+        if is_object and isinstance(props, dict) and props:
+            required = [r for r in node.get("required", []) if r in props]
+            for name, prop in props.items():
+                if name not in required:
+                    _make_nullable(prop)
+            node["required"] = sorted({*required, *props})
+            node["additionalProperties"] = False
+    return schema
+
+
+def _to_strict_tool(tool: dict[str, Any]) -> dict[str, Any]:
+    params = tool["function"].get("parameters")
+    if not isinstance(params, dict) or not _is_strict_compatible(params):
+        return tool
+    out = copy.deepcopy(tool)
+    out["function"]["parameters"] = _to_strict_params(params)
+    out["function"]["strict"] = True
+    return out
+
 
 # Cache for get_tool_schemas. Key — (mode, mcp_signature), where mcp_signature is
 # a tuple of MCP tool names. Invalidated whenever the MCP set changes.
@@ -969,57 +1328,33 @@ def _mcp_signature() -> tuple:
         return ()
 
 
-def _resolve_think_for_schemas() -> bool:
-    try:
-        from config.settings import get as _get
-
-        return bool(_get("think_enabled", False))
-    except Exception:
-        return False
-
-
-def _memory_enabled() -> bool:
-    try:
-        from config.settings import get
-
-        return bool(get("memory_enabled", True))
-    except Exception:
-        return True
-
-
-def get_tool_schemas(mode: str = "agent", active_skills=None) -> list[dict[str, Any]]:
+def get_tool_schemas(mode: str = "agent") -> list[dict[str, Any]]:
     """Returns JSON schemas for tools matching the given mode.
 
-    plan/planning → read-only tools + plan (+ think if enabled).
-    swarm         → planning tools + shell + subagent (+ think if enabled).
-    agent         → all base tools + MCP + plan (+ think if enabled).
-
-    think is included ONLY when think-mode is active — otherwise the model
-    would call it unnecessarily. plan is always available (task structure).
-
-    active_skills kept for call compatibility and does not affect the result:
-    skills add instructions but do not restrict tools.
+    plan/planning → read-only tools + plan
+    swarm         → planning tools + shell + subagent
+    agent         → all base tools + MCP + plan
     """
-    think_on = _resolve_think_for_schemas()
+    strict_on = _strict_tools_enabled()
     restricted_mode = mode in ("plan", "planning", "swarm", "auto")
     mcp_sig = () if restricted_mode else _mcp_signature()
-    from tools.registry import get_disabled_tools
+    from tools.runtime.registry import get_disabled_tools
 
     disabled = frozenset(get_disabled_tools())
-    memory_on = _memory_enabled()
-    cache_key = (mode, mcp_sig, think_on, disabled, memory_on)
+    from config.settings import memory_enabled
+
+    memory_on = memory_enabled()
+    cache_key = (mode, mcp_sig, disabled, memory_on, strict_on)
     with _SCHEMAS_LOCK:
         cached = _SCHEMAS_CACHE.get(cache_key)
         if cached is not None:
-            return list(cached)
+            return copy.deepcopy(cached)
         generation = _SCHEMAS_GENERATION
 
     if restricted_mode:
         allowed = (_SWARM_TOOL_NAMES if mode in ("swarm", "auto") else _PLANNING_TOOL_NAMES) | {
             "plan"
         }
-        if think_on:
-            allowed = allowed | {"think"}
         base = []
         for schema in TOOL_SCHEMAS:
             if (
@@ -1037,8 +1372,7 @@ def get_tool_schemas(mode: str = "agent", active_skills=None) -> list[dict[str, 
         base = [
             s
             for s in TOOL_SCHEMAS
-            if (s["function"]["name"] != "think" or think_on)
-            and s["function"]["name"] not in disabled
+            if s["function"]["name"] not in disabled
             and (s["function"]["name"] != "memory" or memory_on)
         ]
         try:
@@ -1051,15 +1385,24 @@ def get_tool_schemas(mode: str = "agent", active_skills=None) -> list[dict[str, 
             )
         except Exception:
             pass
+    if strict_on:
+        builtin_names = {s["function"]["name"] for s in TOOL_SCHEMAS}
+        base = [
+            _to_strict_tool(s)
+            if s.get("function", {}).get("name") in builtin_names
+            and isinstance(s.get("function", {}).get("parameters"), dict)
+            else s
+            for s in base
+        ]
     with _SCHEMAS_LOCK:
         # If an invalidation happened while the schemas were being built, do
         # not put a stale MCP snapshot back into the freshly cleared cache.
         if generation != _SCHEMAS_GENERATION:
-            return list(base)
+            return copy.deepcopy(base)
         # Another thread may have populated the same key while we were
         # building it. Reuse that snapshot instead of replacing it.
         cached = _SCHEMAS_CACHE.setdefault(cache_key, base)
-        return list(cached)
+        return copy.deepcopy(cached)
 
 
 def invalidate_schemas_cache() -> None:

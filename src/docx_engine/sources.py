@@ -126,38 +126,3 @@ def build_sources_item_props_xml() -> str:
         f'<ds:schemaRefs><ds:schemaRef ds:uri="{SOURCES_NS}"/></ds:schemaRefs>'
         "</ds:datastoreItem>"
     )
-
-
-def citation_text(s: SourceInfo) -> str:
-    author = s.author or s.title
-    return f"({author}, {s.year})" if s.year else f"({author})"
-
-
-def bibliography_line(s: SourceInfo) -> str:
-    parts = []
-    if s.author:
-        parts.append(s.author + ".")
-    if s.year:
-        parts.append(f"({s.year}).")
-    if s.title:
-        parts.append(s.title + ".")
-    if s.publisher:
-        parts.append(s.publisher + ".")
-    if s.url:
-        parts.append(s.url)
-    return " ".join(parts)
-
-
-def find_sources_part(zip_file):
-    """Return the bibliography customXml part, if present."""
-    for name in zip_file.namelist():
-        if not re.fullmatch(r"customXml/item\d+\.xml", name):
-            continue
-        xml = zip_file.read(name).decode("utf-8")
-        if "Sources" in xml and SOURCES_NS in xml:
-            return name
-    return None
-
-
-# Backwards-compatible synchronous alias used by the parser.
-find_sources_part_sync = find_sources_part

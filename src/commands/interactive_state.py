@@ -1,52 +1,58 @@
+"""Store mutable state for the interactive command loop
+
+Classes:
+    InteractiveState: Stores mutable values shared by one interactive loop
+        save_session: Persists the current session and reports storage errors
+"""
+
 from dataclasses import dataclass, field
 
 from rich.console import Console
 from rich.markup import escape
 
+from commands.goal import Goal
 from config.themes import t
-from session import Session, storage
-
-console = Console()
+from session import storage
+from session.session import Session
+from ui.agent.goal_view import GoalView
 
 
 @dataclass
 class InteractiveState:
-    """Изменяемое состояние интерактивного цикла."""
+    """Store mutable values shared by one interactive loop"""
 
     session: Session
     msg_num: int = 0
     cur_model: str = ""
     last_elapsed: float | None = None
     pending_context: list[dict] | None = None
+    agent_run: object = None
+    goal: Goal | None = None
+    goal_view: GoalView | None = None
+    goal_evaluating: bool = False
 
     workdir: str = ""
-    prompt_input: object = None  # ui.prompt.InputPrompt
-    current_ctx: object = (
-        None  # agent.loop.AgentContext (для Ctrl+O из потока run_in_terminal)
-    )
+    prompt_input: object = None
+    current_ctx: object = None
 
     mode_state: dict = field(
         default_factory=lambda: {"mode": "agent", "changed": False}
     )
-    think_enabled: bool = False
-    think_changed: bool = False
-    activity_status: str = "idle"
-    history_cleared_at: float = (
-        0.0  # timestamp последнего /new для scrollback/replay marker
-    )
+    history_cleared_at: float = 0.0
+    compressed_at: float = 0.0
 
-    recap_task: object = None  # asyncio.Task генерации рекапа текущего раунда
+    recap_task: object = None
     recap_background_tasks: set[object] = field(default_factory=set)
-    memory_background_tasks: set[object] = field(
-        default_factory=set
-    )  # периодическая чистка памяти
+    background_resume_blocked: bool = False
+    memory_background_tasks: set[object] = field(default_factory=set)
     memory_cleanup_started: bool = False
-    memory_cleanup_active: bool = False
 
     def save_session(self) -> None:
+        """Persist the current session and report storage errors"""
+
         try:
-            storage.save(self.session)
-        except Exception as e:
-            console.print(
-                f"  [{t('warning')}]⚠[/{t('warning')}] [dim]Save error: {escape(str(e))}[/dim]"
+            storage.save(session=self.session)
+        except Exception as exc:
+            Console().print(
+                f"  [{t(role='warning')}]⚠[/{t(role='warning')}] [dim]Save error: {escape(str(exc))}[/dim]"
             )

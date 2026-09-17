@@ -34,7 +34,6 @@ from .generate import (
     generate_toc_field_xml,
 )
 from .mathml import latex_to_omml, omml_to_mathml
-from .models import Run
 from .parse import parse_docx
 from .patch import save_docx
 from .protection import hash_protection_password
@@ -165,14 +164,6 @@ def _block_to_json(b):
         d["text"] = "".join(r.text for r in b.runs)
         d["runs"] = [_run_to_json(r) for r in b.runs]
     return d
-
-
-def _run_to_obj(r):
-    if isinstance(r, Run):
-        return r
-    # save_docx has the canonical coercion logic; keeping the JSON structure
-    # intact here prevents the CLI from silently dropping advanced run fields.
-    return r
 
 
 def handle(cmd: dict):

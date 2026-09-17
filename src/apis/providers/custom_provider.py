@@ -10,7 +10,7 @@ from typing import Any
 from apis.base import BaseProvider
 from apis.config import get_api_credentials
 from apis.models import ApiProviderDefinition
-from logger import logger
+from config.logger import logger
 
 
 class CustomHttpProvider(BaseProvider):
@@ -36,7 +36,6 @@ class CustomHttpProvider(BaseProvider):
             if key:
                 prefix = (self._auth_prefix + " ") if self._auth_prefix else ""
                 headers[self._auth_header] = f"{prefix}{key}"
-        headers.update(self._opencode_headers())
         return headers
 
     def _build_params(self, **kwargs: Any) -> dict[str, Any]:
@@ -63,7 +62,7 @@ def create_custom_provider(
 
     provider = CustomHttpProvider(
         model=actual_model,
-        temperature=kwargs.get("temperature", 0.7),
+        temperature=kwargs.get("temperature"),
         max_tokens=kwargs.get("max_tokens"),
         timeout=definition.timeout or 300,
         max_retries=definition.max_retries or 3,
@@ -83,12 +82,21 @@ def create_custom_provider(
     # reasoning-параметры берём из definition.extra (per-provider в JSON-конфиге),
     # либо из per-model override extra.reasoning_models = {"<model_id>": "high"}.
     extra = definition.extra or {}
-    provider._prompt_cache_mode = str(
-        extra.get("prompt_cache", extra.get("prompt_caching", "auto"))
+    prompt_cache_enabled = extra.get("prompt_cache", False)
+    if isinstance(prompt_cache_enabled, str):
+        # Значения, записанные прежним tri-state контрактом (auto/on/off).
+        prompt_cache_enabled = {"on": True, "auto": False, "off": False}.get(
+            prompt_cache_enabled.lower(), False
+        )
+    if not isinstance(prompt_cache_enabled, bool):
+        raise ValueError(
+            f"Provider {definition.id} has invalid prompt_cache value: {prompt_cache_enabled!r}"
+        )
+    provider._prompt_cache_enabled = prompt_cache_enabled
+    provider._cache_creation_factor = float(
+        extra.get("cache_creation_factor", provider._cache_creation_factor)
     )
-    provider._cache_read_factor = float(
-        extra.get("cache_read_factor", provider._cache_read_factor)
-    )
+    provider._cache_read_factor = float(extra.get("cache_read_factor", provider._cache_read_factor))
     extra_body = dict(extra.get("extra_body") or {})
     reasoning_models = extra.get("reasoning_models") or {}
     if actual_model in reasoning_models:
@@ -96,7 +104,5 @@ def create_custom_provider(
     if extra_body:
         provider._extra_body = extra_body
 
-    logger.debug(
-        f"Created custom provider: {definition.name} / {actual_model} @ {api_url}"
-    )
+    logger.debug(f"Created custom provider: {definition.name} / {actual_model} @ {api_url}")
     return provider

@@ -16,9 +16,9 @@ from websockets.exceptions import InvalidStatus
 
 from apis.base import BaseProvider, _format_api_error, _RetryableStreamError
 from apis.chatgpt_auth import CHATGPT_RESPONSES_URL, get_chatgpt_access
-from apis.messages import AIMessage, AIMessageChunk
+from apis.messages import AIMessage, AIMessageChunk, BaseMessage
 from apis.models import ApiProviderDefinition
-from logger import logger
+from config.logger import log_api_raw, logger
 
 
 class _ResponsesWebSocket:
@@ -56,6 +56,8 @@ class _ResponsesWebSocket:
 
 
 class ChatGPTProvider(BaseProvider):
+    requires_streaming = True
+
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self._session_id = str(uuid.uuid4())
@@ -66,6 +68,21 @@ class ChatGPTProvider(BaseProvider):
         self._websocket_previous_input: list[dict[str, Any]] | None = None
         self._websocket_previous_output: list[dict[str, Any]] | None = None
         self._websocket_previous_properties: str | None = None
+
+    async def ainvoke(self, messages: list[BaseMessage], **kwargs: Any) -> AIMessage:
+        """Invoke the streaming-only endpoint and combine its chunks into one message"""
+        result = AIMessageChunk()
+
+        async for chunk in self.astream(messages=messages, **kwargs):
+            result += chunk
+
+        return AIMessage(
+            content=result.content,
+            tool_calls=result.tool_calls,
+            usage_metadata=result.usage_metadata,
+            additional_kwargs=result.additional_kwargs,
+            response_metadata=result.response_metadata,
+        )
 
     @staticmethod
     def _response_tools(tools: Any) -> list[dict[str, Any]]:
@@ -191,8 +208,7 @@ class ChatGPTProvider(BaseProvider):
         effort = params.get("reasoning_effort")
         if effort:
             payload["reasoning"] = {"effort": effort, "summary": "auto"}
-        if params.get("max_tokens") is not None:
-            payload["max_output_tokens"] = params["max_tokens"]
+
         return payload
 
     async def _headers(self, *, force_refresh: bool = False) -> dict[str, str]:
@@ -210,15 +226,7 @@ class ChatGPTProvider(BaseProvider):
         return headers
 
     def _client_kwargs(self, params: dict[str, Any]) -> dict[str, Any]:
-        kwargs: dict[str, Any] = {
-            "timeout": httpx.Timeout(self._calc_timeout(params), connect=30.0),
-            "limits": httpx.Limits(
-                max_connections=5, max_keepalive_connections=2, keepalive_expiry=5.0
-            ),
-        }
-        if self._proxy:
-            kwargs["proxy"] = self._proxy
-        return kwargs
+        return self._http_client_kwargs(self._calc_timeout(params))
 
     @staticmethod
     def _usage(usage: Any) -> dict[str, Any]:
@@ -260,8 +268,7 @@ class ChatGPTProvider(BaseProvider):
             return "ws://" + CHATGPT_RESPONSES_URL.removeprefix("http://")
         raise ValueError("ChatGPT Responses URL must use HTTP or HTTPS")
 
-    async def _connect_websocket(self, session_key: str = "default") -> _ResponsesWebSocket:
-        del session_key
+    async def _connect_websocket(self) -> _ResponsesWebSocket:
         timeout = float(self.timeout or 300)
         for refresh in (False, True):
             headers = await self._headers(force_refresh=refresh)
@@ -399,13 +406,9 @@ class ChatGPTProvider(BaseProvider):
                                 },
                             )
                         self._websocket_previous_response_id = response_id
-                        self._websocket_previous_input = list(
-                            payload.get("input") or []
-                        )
+                        self._websocket_previous_input = list(payload.get("input") or [])
                         self._websocket_previous_output = output_items
-                        self._websocket_previous_properties = (
-                            self._websocket_properties(request)
-                        )
+                        self._websocket_previous_properties = self._websocket_properties(request)
                     terminal = True
                 elif event_type == "response.incomplete":
                     terminal = True
@@ -475,6 +478,7 @@ class ChatGPTProvider(BaseProvider):
                     )
             elif event_type == "response.completed":
                 completed = event.get("response") or {}
+                log_api_raw(completed)
                 from apis.chatgpt_usage import schedule_chatgpt_usage_refresh
 
                 schedule_chatgpt_usage_refresh(proxy=self._proxy)
@@ -490,6 +494,7 @@ class ChatGPTProvider(BaseProvider):
                 return
             elif event_type == "response.incomplete":
                 incomplete = event.get("response") or {}
+                log_api_raw(incomplete)
                 details = incomplete.get("incomplete_details") or {}
                 reason = details.get("reason") or "max_output_tokens"
                 from apis.chatgpt_usage import schedule_chatgpt_usage_refresh
@@ -507,6 +512,7 @@ class ChatGPTProvider(BaseProvider):
                 return
             elif event_type in {"response.failed", "error"}:
                 error = event.get("error") or (event.get("response") or {}).get("error")
+                log_api_raw(event.get("response") or {"error": error})
                 if isinstance(error, dict):
                     raw_status = error.get("status_code") or error.get("code")
                     try:
@@ -549,9 +555,7 @@ class ChatGPTProvider(BaseProvider):
                 self._websocket_disabled = True
                 await self._close_websocket()
                 if yielded_any:
-                    logger.warning(
-                        "ChatGPT websocket failed after partial response: {}", exc
-                    )
+                    logger.warning("ChatGPT websocket failed after partial response: {}", exc)
                     raise
                 logger.warning("ChatGPT websocket unavailable, using SSE: {}", exc)
         logger.debug("ChatGPT OAuth transport: SSE")
@@ -609,68 +613,6 @@ class ChatGPTProvider(BaseProvider):
                     yield chunk
             finally:
                 await response.aclose()
-
-    def _parse_responses_result(self, data: dict[str, Any]) -> AIMessage:
-        content: list[str] = []
-        tool_calls: list[dict[str, Any]] = []
-        for item in data.get("output") or []:
-            if not isinstance(item, dict):
-                continue
-            if item.get("type") == "message":
-                for part in item.get("content") or []:
-                    if isinstance(part, dict) and part.get("type") == "output_text":
-                        content.append(str(part.get("text") or ""))
-            elif item.get("type") == "function_call":
-                try:
-                    arguments = json.loads(str(item.get("arguments") or "{}"))
-                except json.JSONDecodeError:
-                    arguments = {}
-                tool_calls.append(
-                    {
-                        "id": item.get("call_id") or item.get("id") or "",
-                        "name": item.get("name") or "",
-                        "args": arguments,
-                        "type": "tool_call",
-                    }
-                )
-        return AIMessage(
-            content="".join(content),
-            tool_calls=tool_calls,
-            usage_metadata=self._usage(data.get("usage")),
-            response_metadata={
-                "model_name": data.get("model", self.model),
-                "finish_reason": "stop",
-            },
-        )
-
-    async def _http_post(self, params: dict[str, Any]) -> AIMessage:
-        payload = self._responses_payload(params, stream=False)
-        async with httpx.AsyncClient(**self._client_kwargs(params)) as client:
-            response: httpx.Response | None = None
-            for refresh in (False, True):
-                response = await client.post(
-                    CHATGPT_RESPONSES_URL,
-                    json=payload,
-                    headers=await self._headers(force_refresh=refresh),
-                )
-                if response.status_code != 401 or refresh:
-                    break
-            assert response is not None
-            if response.status_code != 200:
-                raise ValueError(
-                    _format_api_error(
-                        self._provider_name,
-                        response.status_code,
-                        response.text,
-                        response.headers.get("content-type") or "",
-                    )
-                )
-            result = self._parse_responses_result(response.json())
-            from apis.chatgpt_usage import schedule_chatgpt_usage_refresh
-
-            schedule_chatgpt_usage_refresh(proxy=self._proxy)
-            return result
-
 
 def chatgpt_models() -> list[dict[str, Any]]:
     return [

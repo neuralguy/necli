@@ -1,16 +1,27 @@
-"""Автоматическая очистка мусора из каталога данных (.data).
+"""Remove expired temporary runtime data while preserving user content
 
-Запускается тихо при старте (не чаще раза в сутки, маркер .last_cleanup) и
-удаляет ТОЛЬКО заведомо временные/протухшие данные с консервативными порогами.
+Constants:
+    DAY: Defines a day in seconds for retention calculations
 
-Что НИКОГДА не трогаем:
-  - конфиги и реестры: config.json, apis.json, ui.json, hooks.json,
-    *_servers.json, pinned_sessions.json
-  - каталоги пользовательского контента: agents/, skills/, memory/
-  - закреплённые (pinned) сессии и последние KEEP_RECENT_SESSIONS сессий
+Objects:
+    _MARKER: Locates the last-cleanup timestamp marker
 
-Безопасность превыше всего: любая ошибка логируется и проглатывается — сбой
-очистки не должен мешать запуску приложения.
+Functions:
+    maybe_cleanup: Runs startup cleanup when its interval has elapsed
+    run_cleanup: Executes every cleanup category and returns freed bytes
+    _clean_root_junk: Removes known obsolete root files
+    _clean_empty_sessions: Removes unpinned session directories without user messages
+    _is_empty_session_dir: Reports whether a session directory has no recoverable user history
+    _clean_sessions: Removes expired sessions while retaining recent and pinned sessions
+    _pinned_session_ids: Loads pins or reports unreadable state
+    _clean_runs: Removes expired entries from a runtime subdirectory
+    _clean_temp_files: Removes expired files and directories from a temporary subdirectory
+    _ran_recently: Reports whether cleanup ran within its minimum interval
+    _touch_marker: Persists the current cleanup time
+    _dir_size: Calculates the readable byte size of a directory tree
+    _rmtree: Removes a directory tree and reports freed bytes
+    _unlink: Removes a file and reports freed bytes
+    _human: Formats a byte count for logs
 """
 
 from __future__ import annotations
@@ -21,23 +32,16 @@ import shutil
 import time
 from pathlib import Path
 
+from config.logger import logger
 from config.paths import BASE_DIR
-from logger import logger
 
-DAY = 86400
-
-# ── Пороги (безопасная политика) ─────────────────────────────────────────────
-SESSION_MAX_AGE_DAYS = 30  # сессии старше — кандидаты на удаление…
-KEEP_RECENT_SESSIONS = 100  # …но последние N по времени всегда храним
-RUNS_MAX_AGE_DAYS = 14  # subagents/
-TEMP_MAX_AGE_DAYS = 7  # clipboard_images/ uploads/
-MIN_INTERVAL_SECONDS = DAY  # не чаще раза в сутки
+DAY = 24 * 60 * 60  # One day in seconds
 
 _MARKER = BASE_DIR / ".last_cleanup"
 
 
 def maybe_cleanup() -> None:
-    """Вызывается при старте. Запускает очистку не чаще раза в сутки."""
+    """Run startup cleanup when its minimum interval has elapsed"""
     try:
         if not BASE_DIR.is_dir():
             return
@@ -46,27 +50,28 @@ def maybe_cleanup() -> None:
         freed = run_cleanup()
         _touch_marker()
         if freed:
-            logger.info("data_cleanup: freed ~{}", _human(freed))
-    except Exception as e:
-        logger.debug("data_cleanup.maybe_cleanup failed: {}", e, exc_info=True)
+            logger.info(f"Runtime data cleanup freed approximately {_human(n=freed)}")
+    except Exception as error:
+        logger.warning(f"Runtime data cleanup failed: {error}", exc_info=True)
 
 
 def run_cleanup() -> int:
-    """Выполняет очистку. Возвращает примерно сколько байт освобождено."""
+    """Execute every cleanup category and return the approximate freed bytes"""
     freed = 0
     freed += _clean_root_junk()
     freed += _clean_empty_sessions()
     freed += _clean_sessions()
-    freed += _clean_runs("subagents", RUNS_MAX_AGE_DAYS)
+    freed += _clean_runs(name="subagents", max_age_days=14)
+
     for name in ("clipboard_images", "uploads"):
-        freed += _clean_temp_files(name, TEMP_MAX_AGE_DAYS)
+        freed += _clean_temp_files(name=name, max_age_days=7)
     return freed
 
 
-# ── root junk ────────────────────────────────────────────────────────────────
 
 
 def _clean_root_junk() -> int:
+    """Remove known obsolete files from the runtime data root"""
     freed = 0
     for name in (
         "_git_stats.py",
@@ -76,15 +81,14 @@ def _clean_root_junk() -> int:
     ):
         path = BASE_DIR / name
         if path.is_file():
-            freed += _unlink(path)
+            freed += _unlink(path=path)
     return freed
 
 
-# ── sessions ─────────────────────────────────────────────────────────────────
 
 
 def _clean_empty_sessions() -> int:
-    """Удаляет директории пустых сессий (нет history.json или 0 сообщений)."""
+    """Remove unpinned session directories without user messages"""
     base = BASE_DIR / "sessions"
     if not base.is_dir():
         return 0
@@ -96,34 +100,31 @@ def _clean_empty_sessions() -> int:
     for child in base.iterdir():
         if not child.is_dir() or child.name in pinned:
             continue
-        if _is_empty_session_dir(child):
-            logger.info("data_cleanup: removing empty session dir {}", child.name[:20])
-            freed += _rmtree(child)
+        if _is_empty_session_dir(path=child):
+            logger.info(f"Removing empty session directory {child.name[:20]}")
+            freed += _rmtree(path=child)
     return freed
 
 
 def _is_empty_session_dir(path: Path) -> bool:
-    """Проверяет, является ли директория пустой сессией (0 сообщений)."""
+    """Report whether a session directory has no recoverable user history"""
     history_path = path / "history.json"
     if not history_path.exists():
-        return True  # нет истории — мусор
+        return True
     try:
         data = json.loads(history_path.read_text(encoding="utf-8"))
-        # Сжатая сессия (compressed_stats) — не пустая
         if data.get("compressed_stats"):
             return False
-        # Если нет ни одного user-сообщения — пустая
         return all(msg.get("role") != "user" for msg in data.get("messages", []))
     except (json.JSONDecodeError, OSError) as exc:
         # A corrupt/unreadable history is data to preserve for recovery, not
-        # evidence that the session is empty. Deleting it here loses user data.
-        logger.warning(
-            "data_cleanup: preserving unreadable session {}: {}", path.name, exc
-        )
+        # evidence that the session is empty. Deleting it here loses user data
+        logger.warning(f"Preserving unreadable session {path.name}: {exc}")
         return False
 
 
 def _clean_sessions() -> int:
+    """Remove expired sessions while retaining recent and pinned sessions"""
     base = BASE_DIR / "sessions"
     if not base.is_dir():
         return 0
@@ -140,10 +141,9 @@ def _clean_sessions() -> int:
         except OSError:
             continue
         entries.append((mtime, child))
-    # Сортируем по времени (новые первыми) и защищаем последние KEEP_RECENT.
     entries.sort(key=lambda x: x[0], reverse=True)
-    protected_recent = {p for _, p in entries[:KEEP_RECENT_SESSIONS]}
-    cutoff = time.time() - SESSION_MAX_AGE_DAYS * DAY
+    protected_recent = {p for _, p in entries[:100]}
+    cutoff = time.time() - 30 * DAY  # Session retention cutoff in seconds
     freed = 0
     for mtime, path in entries:
         if path in protected_recent:
@@ -152,34 +152,30 @@ def _clean_sessions() -> int:
             continue
         if mtime >= cutoff:
             continue
-        freed += _rmtree(path)
+        freed += _rmtree(path=path)
     return freed
 
 
 def _pinned_session_ids() -> set[str] | None:
-    """Return pins, or None when their state is unreadable and deletion is unsafe."""
+    """Return pins or report when unreadable state makes deletion unsafe"""
     path = BASE_DIR / "pinned_sessions.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, list):
-            logger.warning(
-                "data_cleanup: preserving sessions because %s is not a JSON array", path
-            )
+            logger.warning(f"Preserving sessions because {path} is not a JSON array")
             return None
         return {str(item) for item in data}
     except FileNotFoundError:
         return set()
-    except (json.JSONDecodeError, OSError, TypeError, ValueError) as e:
-        logger.warning(
-            "data_cleanup: preserving sessions because pins are unreadable: {}", e
-        )
+    except (json.JSONDecodeError, OSError, TypeError, ValueError) as error:
+        logger.warning(f"Preserving sessions because pins are unreadable: {error}")
         return None
 
 
-# ── subagents ────────────────────────────────────────────────────────────────
 
 
 def _clean_runs(name: str, max_age_days: int) -> int:
+    """Remove expired entries from one runtime subdirectory"""
     base = BASE_DIR / name
     if not base.is_dir():
         return 0
@@ -191,14 +187,17 @@ def _clean_runs(name: str, max_age_days: int) -> int:
                 continue
         except OSError:
             continue
-        freed += _rmtree(child) if child.is_dir() else _unlink(child)
+        if child.is_dir():
+            freed += _rmtree(path=child)
+        else:
+            freed += _unlink(path=child)
     return freed
 
 
-# ── временные файлы (плоские каталоги) ───────────────────────────────────────
 
 
 def _clean_temp_files(name: str, max_age_days: int) -> int:
+    """Remove expired files and directories from one temporary subdirectory"""
     base = BASE_DIR / name
     if not base.is_dir():
         return 0
@@ -210,31 +209,37 @@ def _clean_temp_files(name: str, max_age_days: int) -> int:
                 continue
         except OSError:
             continue
-        freed += _unlink(child) if child.is_file() else _rmtree(child)
+        if child.is_file():
+            freed += _unlink(path=child)
+        else:
+            freed += _rmtree(path=child)
     return freed
 
 
-# ── маркер «не чаще раза в сутки» ────────────────────────────────────────────
 
 
 def _ran_recently() -> bool:
+    """Report whether cleanup ran within its minimum interval"""
+
     try:
-        return (time.time() - _MARKER.stat().st_mtime) < MIN_INTERVAL_SECONDS
+        return (time.time() - _MARKER.stat().st_mtime) < DAY
     except OSError:
         return False
 
 
 def _touch_marker() -> None:
+    """Persist the current cleanup time"""
+
     try:
         _MARKER.write_text(str(int(time.time())), encoding="utf-8")
-    except OSError as e:
-        logger.debug("data_cleanup: touch marker failed: {}", e, exc_info=True)
+    except OSError as error:
+        logger.warning(f"Cleanup marker write failed: {error}", exc_info=True)
 
 
-# ── низкоуровневые удаления (с подсчётом освобождённого) ──────────────────────
 
 
 def _dir_size(path: Path) -> int:
+    """Calculate the readable byte size of a directory tree"""
     total = 0
     for root, _dirs, files in os.walk(path, onerror=lambda _e: None):
         for f in files:
@@ -246,15 +251,21 @@ def _dir_size(path: Path) -> int:
 
 
 def _rmtree(path: Path) -> int:
+    """Remove a directory tree and return the freed readable byte count"""
+    size = _dir_size(path=path)
+
     try:
-        size = _dir_size(path)
-    except Exception:
-        size = 0
-    shutil.rmtree(path, ignore_errors=True)
-    return 0 if path.exists() else size
+        shutil.rmtree(path)
+    except OSError as error:
+        logger.warning(f"Runtime directory removal failed for {path}: {error}")
+        return 0
+
+    return size
 
 
 def _unlink(path: Path) -> int:
+    """Remove a file and return its freed byte count"""
+
     try:
         size = os.lstat(path).st_size
     except OSError:
@@ -262,15 +273,19 @@ def _unlink(path: Path) -> int:
     try:
         path.unlink(missing_ok=True)
         return size
-    except OSError as e:
-        logger.debug("data_cleanup: unlink {} failed: {}", path, e, exc_info=True)
+    except OSError as error:
+        logger.warning(f"Runtime file removal failed for {path}: {error}", exc_info=True)
         return 0
 
 
 def _human(n: int) -> str:
+    """Format a byte count for cleanup logs"""
     val = float(n)
     for unit in ("B", "KB", "MB", "GB"):
         if val < 1024 or unit == "GB":
-            return f"{val:.0f}{unit}" if unit == "B" else f"{val:.1f}{unit}"
+            if unit == "B":
+                return f"{val:.0f}{unit}"
+
+            return f"{val:.1f}{unit}"
         val /= 1024
     return f"{val:.1f}GB"

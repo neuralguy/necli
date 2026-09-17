@@ -33,6 +33,7 @@ from .models import (
     RevisionInfo,
     Run,
     SourceInfo,
+    normalize_note_ref,
 )
 from .notes import NOTE_CONTENT_TYPE, NOTE_PART_PATH, NOTE_REL_TYPE, build_notes_xml
 from .section import (
@@ -1277,10 +1278,12 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
     settings_path = "word/settings.xml"
     settings_xml = None
     settings_is_new = False
+    toc_field_present = _has_toc_field(new_document_xml)
     if (
         options.get("pageColor")
         or options.get("protection") is not None
         or options.get("evenAndOddHeaders") is not None
+        or toc_field_present
     ):
         try:
             xml = zf.read(settings_path).decode("utf-8")
@@ -1310,6 +1313,14 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
             touched = True
         if options.get("evenAndOddHeaders") is not None:
             xml = _apply_even_odd(xml, options["evenAndOddHeaders"])
+            touched = True
+        if toc_field_present and "<w:updateFields" not in xml:
+            xml = re.sub(
+                r"(<w:settings[^>]*>)",
+                r'\1<w:updateFields w:val="true"/>',
+                xml,
+                count=1,
+            )
             touched = True
         if touched:
             settings_xml = xml
@@ -1499,6 +1510,19 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
     return out.getvalue()
 
 
+def _has_toc_field(document_xml: str) -> bool:
+    """True when the assembled body contains a TOC field instruction."""
+    return bool(re.search(r"<w:instrText[^>]*>[^<]*\bTOC\b", document_xml))
+
+
+def _note_ref_from_run(r: dict):
+    raw = r.get("note_ref", r.get("noteRef"))
+    if raw is None and ("kind" in r or "id" in r):
+        # Bare kind/id on the run are accepted as an anchor shorthand.
+        raw = {"kind": r.get("kind"), "id": r.get("id")}
+    return normalize_note_ref(raw)
+
+
 def _coerce_generated_block(d: dict) -> GeneratedBlock:
     def pick(obj, snake, camel=None, default=None):
         if snake in obj:
@@ -1544,7 +1568,7 @@ def _coerce_generated_block(d: dict) -> GeneratedBlock:
                     comment_ids=pick(r, "comment_ids", "commentIds"),
                     ins=revision(r.get("ins")),
                     del_=revision(pick(r, "del_", "del")),
-                    note_ref=pick(r, "note_ref", "noteRef"),
+                    note_ref=_note_ref_from_run(r),
                     xe_term=pick(r, "xe_term", "xeTerm"),
                     ref_field=pick(r, "ref_field", "refField"),
                     instr_field=pick(r, "instr_field", "instrField"),
@@ -1613,35 +1637,3 @@ def _coerce_generated_block(d: dict) -> GeneratedBlock:
         sdt_shell=pick(d, "sdt_shell", "sdtShell"),
         p_pr_change=pick(d, "p_pr_change", "pPrChange"),
     )
-
-
-async def find_chart_workbook_path(docx_bytes: bytes, chart_path: str):
-    try:
-        zf = zipfile.ZipFile(io.BytesIO(docx_bytes))
-        d = chart_path.rsplit("/", 1)[0]
-        f = chart_path.rsplit("/", 1)[1]
-        rels_path = f"{d}/_rels/{f}.rels"
-        if rels_path not in zf.namelist():
-            return None
-        rels_xml = zf.read(rels_path).decode("utf-8")
-        m = re.search(r'Type="[^"]*\/package"[^/]*Target="([^"]+)"', rels_xml)
-        if not m:
-            return None
-        import posixpath
-
-        target = m.group(1)
-        return posixpath.normpath(
-            target[1:] if target.startswith("/") else posixpath.join(d, target)
-        )
-    except Exception:
-        return None
-
-
-def read_docx_part_base64(docx_bytes: bytes, path: str):
-    try:
-        zf = zipfile.ZipFile(io.BytesIO(docx_bytes))
-        if path not in zf.namelist():
-            return None
-        return base64.b64encode(zf.read(path)).decode()
-    except Exception:
-        return None

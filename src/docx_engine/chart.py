@@ -309,14 +309,6 @@ def build_chart_part_xml(chart: dict, external_data_r_id=None) -> str:
     )
 
 
-def _zip_to_bytes(z: zipfile.ZipFile) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as out:
-        for name in z.namelist():
-            out.writestr(name, z.read(name))
-    return buf.getvalue()
-
-
 def build_chart_workbook_xlsx(categories, series) -> str:
     categories = list(categories or [])
     series = list(series or [])
@@ -496,53 +488,3 @@ def _push_point_edits(xml, rng, texts, edits, inner_text_ranges, tag):
         inner = inner_text_ranges(tag, m.start(), m.end())
         if inner:
             edits.append((inner[0][0], inner[0][1], texts[idx]))
-
-
-def patch_chart_workbook_xlsx(b64: str, categories, series):
-    try:
-        src = zipfile.ZipFile(io.BytesIO(base64.b64decode(b64)))
-        sheet = src.read("xl/worksheets/sheet1.xml").decode("utf-8")
-
-        def inline(ref, text):
-            return f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{escape_xml_text(str(text))}</t></is></c>'
-
-        header = [inline("A1", "")]
-        for j, ser in enumerate(series):
-            header.append(
-                inline(f"{_xlsx_col(j + 1)}1", ser.get("name", f"Series {j + 1}"))
-            )
-        data_rows = []
-        for i, cat in enumerate(categories):
-            rn = i + 2
-            cells = [inline(f"A{rn}", cat)]
-            for j, ser in enumerate(series):
-                values = ser.get("values") or []
-                v = values[i] if i < len(values) else None
-                text = _num_text(v)
-                if text is not None:
-                    cells.append(
-                        f'<c r="{_xlsx_col(j + 1)}{rn}"><v>{escape_xml_text(text)}</v></c>'
-                    )
-            data_rows.append(f'<row r="{rn}">{"".join(cells)}</row>')
-        new_sd = f'<sheetData><row r="1">{"".join(header)}</row>{"".join(data_rows)}</sheetData>'
-        if not re.search(r"<sheetData/>|<sheetData[\s>]", sheet):
-            return None
-        updated = re.sub(
-            r"<sheetData/>|<sheetData[^>]*>[\s\S]*?</sheetData>", new_sd, sheet, count=1
-        )
-        last_ref = f"{_xlsx_col(len(series))}{len(categories) + 1}"
-        updated = re.sub(
-            r"<dimension[^>]*/>", f'<dimension ref="A1:{last_ref}"/>', updated
-        )
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as out:
-            for name in src.namelist():
-                out.writestr(
-                    name,
-                    updated.encode()
-                    if name == "xl/worksheets/sheet1.xml"
-                    else src.read(name),
-                )
-        return base64.b64encode(buf.getvalue()).decode()
-    except Exception:
-        return None

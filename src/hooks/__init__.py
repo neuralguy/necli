@@ -4,14 +4,12 @@
 пользователю навешивать shell-команды / HTTP-вызовы на события жизненного
 цикла агента — без правки кода ядра.
 
-События (см. HOOK_EVENTS):
+Поддерживаемые события:
   PreToolUse        — перед выполнением инструмента; может заблокировать/изменить.
   PostToolUse       — после выполнения; может подмешать контекст в историю.
   UserPromptSubmit  — когда пользователь отправил сообщение; может добавить контекст
                       или заблокировать отправку.
   Stop              — агент готов завершить раунд; block просит продолжить работу.
-  SessionStart      — старт сессии.
-  SessionEnd        — конец сессии.
 
 Конфиг живёт в .data/hooks.json (см. config/hooks.py).
 
@@ -20,15 +18,9 @@
 """
 
 from .runner import run_hooks
-from .schema import (
-    HOOK_EVENTS,
-    HookMatcher,
-    HookOutcome,
-    HookSpec,
-)
+from .schema import HookMatcher, HookOutcome, HookSpec
 
 __all__ = [
-    "HOOK_EVENTS",
     "HookMatcher",
     "HookOutcome",
     "HookSpec",

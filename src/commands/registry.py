@@ -1,8 +1,16 @@
-# commands/registry.py
+"""Define slash-command metadata as the shared source for dispatch, scheduling, completion, and help
 
-"""Единый реестр slash-команд.
+Constants:
+    COMMANDS: Stores canonical slash-command metadata consumed across the interactive command layer
 
-Источник истины для диспетчера, /help и автокомплита.
+Classes:
+    SlashCommand: Describes one slash command, its rendering metadata, and scheduling behavior
+
+Functions:
+    lookup: Resolves a canonical command from the shared registry
+    is_immediate: Returns whether a registered command may execute while another turn is active
+    command_label: Renders one canonical command label from shared metadata
+    by_category: Groups registered commands in configured category order
 """
 
 from __future__ import annotations
@@ -12,111 +20,197 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class SlashCommand:
+    """Describe one slash command and the metadata consumed by command views"""
+
     name: str
     category: str
     desc_key: str
-    aliases: tuple[str, ...] = ()
     args_hint: str = ""
     completable: bool = True
-    toggle_config_key: str = ""
     action: bool = False
     immediate: bool = False
 
 
-CATEGORIES: tuple[tuple[str, str], ...] = (
-    ("session", "help.cat_session"),
-    ("model", "help.cat_model"),
-    ("tools", "help.cat_tools"),
-    ("display", "help.cat_display"),
-    ("misc", "help.cat_misc"),
-)
-
-
 COMMANDS: tuple[SlashCommand, ...] = (
-    SlashCommand("/new", "session", "help.new", action=True),
-    SlashCommand("/branch", "session", "help.branch", action=True),
-    SlashCommand("/commit", "session", "help.commit", args_hint="[hint]", action=True),
-    SlashCommand("/sessions", "session", "help.sessions"),
-    SlashCommand("/compress", "session", "help.compress", action=True),
-    SlashCommand("/reflect", "session", "help.reflect", action=True),
-    SlashCommand("/api", "model", "help.api", immediate=True),
-    SlashCommand("/models", "model", "help.models", immediate=True),
-    SlashCommand("/autoprune", "model", "help.autoprune", immediate=True),
+    SlashCommand(name="/new", category="session", desc_key="help.new", action=True),
     SlashCommand(
-        "/proxy",
-        "model",
-        "help.proxy",
+        name="/branch",
+        category="session",
+        desc_key="help.branch",
+        action=True,
+    ),
+    SlashCommand(
+        name="/commit",
+        category="session",
+        desc_key="help.commit",
+        args_hint="[hint]",
+        action=True,
+    ),
+    SlashCommand(
+        name="/git",
+        category="session",
+        desc_key="help.git",
+        immediate=True,
+    ),
+    SlashCommand(name="/sessions", category="session", desc_key="help.sessions"),
+    SlashCommand(
+        name="/compress",
+        category="session",
+        desc_key="help.compress",
+        action=True,
+    ),
+    SlashCommand(
+        name="/reflect",
+        category="session",
+        desc_key="help.reflect",
+        action=True,
+    ),
+    SlashCommand(
+        name="/goal",
+        category="session",
+        desc_key="help.goal",
+    ),
+    SlashCommand(name="/api", category="model", desc_key="help.api", immediate=True),
+    SlashCommand(
+        name="/models",
+        category="model",
+        desc_key="help.models",
+        immediate=True,
+    ),
+    SlashCommand(
+        name="/autoprune",
+        category="model",
+        desc_key="help.autoprune",
+        immediate=True,
+    ),
+    SlashCommand(
+        name="/proxy",
+        category="model",
+        desc_key="help.proxy",
         args_hint="[URL|off]",
         action=True,
         immediate=True,
     ),
-    SlashCommand("/permissions", "tools", "help.permissions", immediate=True),
-    SlashCommand("/tools", "tools", "help.tools"),
-    SlashCommand("/skills", "tools", "help.skills", immediate=True),
-    SlashCommand("/agents", "tools", "help.agents", immediate=True),
-    SlashCommand("/themes", "display", "help.themes", immediate=True),
-    SlashCommand("/plan", "display", "help.plan", immediate=True),
     SlashCommand(
-        "/think",
-        "display",
-        "help.think",
-        args_hint="[on|off]",
-        toggle_config_key="think_enabled",
-        action=True,
+        name="/permissions",
+        category="tools",
+        desc_key="help.permissions",
+        immediate=True,
+    ),
+    SlashCommand(name="/tools", category="tools", desc_key="help.tools"),
+    SlashCommand(
+        name="/skills",
+        category="tools",
+        desc_key="help.skills",
+        immediate=True,
     ),
     SlashCommand(
-        "/tool_format",
-        "display",
-        "help.tool_format",
-        args_hint="[on|off]",
-        toggle_config_key="tool_format_force_native",
+        name="/agents",
+        category="tools",
+        desc_key="help.agents",
+        immediate=True,
+    ),
+    SlashCommand(
+        name="/themes",
+        category="display",
+        desc_key="help.themes",
+        immediate=True,
+    ),
+    SlashCommand(
+        name="/plan",
+        category="display",
+        desc_key="help.plan",
+        immediate=True,
+    ),
+    SlashCommand(name="/help", category="misc", desc_key="help.help", immediate=True),
+    SlashCommand(
+        name="/poke",
+        category="misc",
+        desc_key="help.poke",
+        args_hint="[question]",
+        action=True,
+        immediate=True,
+    ),
+    SlashCommand(
+        name="/settings",
+        category="misc",
+        desc_key="help.settings",
+        immediate=True,
+    ),
+    SlashCommand(
+        name="/stats",
+        category="misc",
+        desc_key="help.stats",
+        args_hint="[N]",
+        immediate=True,
+    ),
+    SlashCommand(
+        name="/insights",
+        category="misc",
+        desc_key="help.insights",
+    ),
+    SlashCommand(
+        name="/copy",
+        category="misc",
+        desc_key="help.copy",
+        args_hint="[N]",
         action=True,
     ),
-    SlashCommand("/help", "misc", "help.help", immediate=True),
-    SlashCommand("/settings", "misc", "help.settings", immediate=True),
-    SlashCommand("/stats", "misc", "help.stats", args_hint="[N]", immediate=True),
-    SlashCommand("/insights", "misc", "help.insights", aliases=("/insight",)),
-    SlashCommand("/copy", "misc", "help.copy", args_hint="[N]", action=True),
-    SlashCommand("/tg", "misc", "help.tg", immediate=True),
+    SlashCommand(name="/tg", category="misc", desc_key="help.tg", immediate=True),
 )
-
-
-_BY_NAME: dict[str, SlashCommand] = {}
-for _c in COMMANDS:
-    _BY_NAME[_c.name] = _c
-    for _a in _c.aliases:
-        _BY_NAME[_a] = _c
 
 
 def lookup(name: str) -> SlashCommand | None:
-    return _BY_NAME.get(name)
+    """Resolve a canonical command from the shared registry"""
 
+    for command in COMMANDS:
+        if name == command.name:
+            return command
 
-IMMEDIATE_SLASH: frozenset[str] = frozenset(
-    command.name for command in COMMANDS if command.immediate
-)
+    return None
 
 
 def is_immediate(name: str) -> bool:
-    command = lookup(name)
-    return command is not None and command.immediate
+    """Return whether a registered command may execute while another turn is active"""
+    command = lookup(name=name)
+
+    if command is None:
+        return False
+
+    return command.immediate
 
 
 def command_label(name: str, *, include_action: bool = False) -> str:
-    """Return the canonical command label rendered from registry metadata."""
-    command = lookup(name)
+    """Render one canonical command label from shared metadata"""
+    command = lookup(name=name)
+
     if command is None:
         return name
+
     label = command.name
+
     if command.args_hint:
         label = f"{label} {command.args_hint}"
+
     if include_action and command.action:
         label += " · act"
+
     return label
 
 
 def by_category() -> list[tuple[str, str, list[SlashCommand]]]:
-    groups: dict[str, list[SlashCommand]] = {cat: [] for cat, _ in CATEGORIES}
-    for c in COMMANDS:
-        groups.setdefault(c.category, []).append(c)
-    return [(cat, key, groups.get(cat, [])) for cat, key in CATEGORIES]
+    """Group registered commands in configured category order"""
+    return [
+        (
+            category,
+            label_key,
+            [command for command in COMMANDS if command.category == category],
+        )
+        for category, label_key in (
+            ("session", "help.cat_session"),
+            ("model", "help.cat_model"),
+            ("tools", "help.cat_tools"),
+            ("display", "help.cat_display"),
+            ("misc", "help.cat_misc"),
+        )
+    ]

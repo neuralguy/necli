@@ -106,67 +106,6 @@ def read_section_settings(parsed) -> dict:
     return section_settings_from_xml(sect.original_xml if sect else "")
 
 
-SECT_PR_RE = re.compile(r"<w:sectPr[^>]*/>|<w:sectPr[\s\S]*?</w:sectPr>")
-
-
-def _hf_refs(xml, kind):
-    refs = {}
-    for ref in re.findall(rf"<w:{kind}Reference[^>]*/>", xml):
-        t = re.search(r'w:type="(default|first|even)"', ref)
-        rid = re.search(r'r:id="([^"]+)"', ref)
-        if rid:
-            refs[t.group(1) if t else "default"] = rid.group(1)
-    return refs
-
-
-def _section_from(sect_pr_xml, first_idx, last_idx):
-    t = re.search(
-        r'<w:type[^>]*w:val="(nextPage|continuous|evenPage|oddPage|nextColumn)"',
-        sect_pr_xml,
-    )
-    start = re.search(r'<w:pgNumType[^>]*w:start="(\d+)"', sect_pr_xml)
-    fmt = re.search(r'<w:pgNumType[^>]*w:fmt="([^"]+)"', sect_pr_xml)
-    st = t.group(1) if t else "nextPage"
-    if st == "nextColumn":
-        st = "continuous"
-    info = {
-        "settings": section_settings_from_xml(sect_pr_xml),
-        "startType": st,
-        "firstBlockIndex": first_idx,
-        "lastBlockIndex": last_idx,
-        "sectPrXml": sect_pr_xml,
-        "titlePg": bool(re.search(r"<w:titlePg\s*/>", sect_pr_xml)),
-        "headerRefs": _hf_refs(sect_pr_xml, "header"),
-        "footerRefs": _hf_refs(sect_pr_xml, "footer"),
-    }
-    if start:
-        info["pageNumberStart"] = int(start.group(1))
-    if fmt:
-        info["pageNumberFmt"] = fmt.group(1)
-    return info
-
-
-def read_sections(parsed) -> list[dict]:
-    sections, first = [], 0
-    for b in parsed.blocks:
-        xml = b.original_xml or ""
-        if b.docx_index is None or "<w:sectPr" not in xml:
-            continue
-        m = SECT_PR_RE.search(xml)
-        if not m:
-            continue
-        sections.append(_section_from(m.group(0), first, b.docx_index))
-        first = b.docx_index + 1
-    if not sections:
-        last = (
-            parsed.blocks[-1].docx_index
-            if parsed.blocks and parsed.blocks[-1].docx_index is not None
-            else 0
-        )
-        sections.append(_section_from("", 0, last))
-    return sections
-
-
 def apply_page_num_type(sect_pr_xml, fmt=None, start=None):
     xml = sect_pr_xml
     if fmt is None and start is None:
@@ -289,10 +228,15 @@ def apply_section_settings(sect_pr_xml: str, s: dict) -> str:
             tag = f'<w:cols{num_attr} w:space="{col_space}"/>'
             xml = xml[: cm.start()] + tag + xml[cm.end() :]
     else:
-        anchor = re.search(r"(<w:pgBorders[\s\S]*?</w:pgBorders>|<w:pgMar[^>]*/>)", xml)
+        anchor = re.search(r"<w:pgBorders[\s\S]*?</w:pgBorders>", xml)
+
+        if anchor is None:
+            anchor = re.search(r"<w:pgMar[^>]*/>", xml)
+
         cols = f'<w:cols{num_attr} w:space="{col_space}"/>'
+
         if anchor:
-            xml = xml.replace(anchor.group(0), anchor.group(0) + cols, 1)
+            xml = xml[: anchor.end()] + cols + xml[anchor.end() :]
         else:
             xml = xml.replace("</w:sectPr>", cols + "</w:sectPr>", 1)
 
@@ -358,10 +302,3 @@ def apply_section_start_type(sect_pr_xml, type_):
     if "<w:pgSz" in xml:
         return xml.replace("<w:pgSz", tag + "<w:pgSz", 1)
     return re.sub(r"(<w:sectPr[^>]*>)", r"\1" + tag, xml, count=1)
-
-
-def read_page_color(parsed):
-    m = re.search(
-        r'<w:background[^>]*w:color="([0-9A-Fa-f]{6})"', parsed.internal["documentXml"]
-    )
-    return m.group(1).upper() if m else None

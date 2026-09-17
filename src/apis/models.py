@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from models import DEFAULT_CONTEXT_LIMIT
+from config.constants import DEFAULT_CONTEXT_LIMIT
 
 
 @dataclass(frozen=True)
@@ -18,15 +18,22 @@ class ApiModelInfo:
     output_price: float = 0.0  # per 1M tokens
 
 
+SUPPORTED_API_FORMATS = ("openai", "anthropic")
+API_FORMAT_WIRING: dict[str, dict[str, str]] = {
+    "openai": {"type": "openai_compatible", "base_url": ""},
+    "anthropic": {"type": "anthropic", "base_url": "https://api.anthropic.com"},
+}
+
+
 @dataclass
 class ApiProviderDefinition:
     """Полное описание API-провайдера из JSON."""
 
     id: str
     name: str
-    type: str  # "openai_compatible" | "anthropic" | "google" | "custom"
+    type: str  # "openai_compatible" | "anthropic"; system: "chatgpt" | "router"
     base_url: str  # e.g. "https://api.openai.com/v1"
-    api_format: str = "openai"  # "openai" | "anthropic" | "google" | "custom"
+    api_format: str = "openai"  # canonical: "openai" | "anthropic"
     models: list[ApiModelInfo] = field(default_factory=list)
     default_model: str = ""
     default_headers: dict[str, str] = field(default_factory=dict)

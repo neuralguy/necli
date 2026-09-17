@@ -26,8 +26,8 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import Any
 
-from logger import logger
-from tools.models import ToolCall, ToolResult
+from config.logger import logger
+from tools.runtime.models import ToolCall, ToolResult
 
 MCP_TOOL_PREFIX = "mcp__"
 
@@ -43,6 +43,10 @@ def _parse_tool_name(full: str) -> tuple[str, str] | None:
     if "__" not in rest:
         return None
     sid, tname = rest.split("__", 1)
+
+    if not sid or not tname:
+        return None
+
     return sid, tname
 
 
@@ -62,7 +66,6 @@ class MCPServer:
     tools: list[MCPTool] = field(default_factory=list)
     status: str = "disconnected"  # disconnected | connected | error
     error: str = ""
-    _session: Any = None
     _exit_stack: Any = None
     # Server-task паттерн: одна долгоживущая задача владеет жизненным циклом
     # ClientSession/AsyncExitStack (вход контекста, все вызовы и aclose — в
@@ -94,7 +97,6 @@ class MCPManager:
                     cls._instance = MCPManager()
         return cls._instance
 
-    # ── фоновый loop ───────────────────────────────────────────
 
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
         with self._lock:
@@ -110,7 +112,7 @@ class MCPManager:
                 try:
                     loop.run_forever()
                 except Exception as e:
-                    logger.error("mcp loop crashed: {}", e)
+                    logger.warning("mcp loop crashed: {}", e)
                 finally:
                     try:
                         loop.close()
@@ -133,7 +135,6 @@ class MCPManager:
         fut: Future = asyncio.run_coroutine_threadsafe(coro, loop)
         return fut.result(timeout=timeout)
 
-    # ── подключение ─────────────────────────────────────────────
 
     def connect_all(self, configs: list[dict]) -> None:
         for cfg in configs:
@@ -145,7 +146,7 @@ class MCPManager:
             try:
                 self.connect(cfg)
             except Exception as e:
-                logger.error("mcp connect '{}' failed: {}", sid, e)
+                logger.warning("mcp connect '{}' failed: {}", sid, e)
 
     def connect(self, cfg: dict) -> MCPServer:
         sid = cfg["id"]
@@ -168,7 +169,6 @@ class MCPManager:
                 self._submit(self._disconnect_async(stale), timeout=10.0)
             except Exception as e:
                 logger.warning("mcp aclose stale server '{}' failed: {}", sid, e)
-            stale._session = None
             stale._exit_stack = None
         try:
             self._submit(self._connect_async(server), timeout=30.0)
@@ -181,7 +181,7 @@ class MCPManager:
         except Exception as e:
             server.status = "error"
             server.error = str(e)
-            logger.error("mcp connect '{}' error: {}", sid, e)
+            logger.warning("mcp connect '{}' error: {}", sid, e)
         return server
 
     async def _connect_async(self, server: MCPServer) -> None:
@@ -234,7 +234,6 @@ class MCPManager:
             session = await stack.enter_async_context(ClientSession(read, write))
             await session.initialize()
             tools_resp = await session.list_tools()
-            server._session = session
             server._exit_stack = stack
             server.tools = [
                 MCPTool(
@@ -261,7 +260,6 @@ class MCPManager:
                 ready.set_exception(e)
             return
 
-        # ── Цикл обработки команд до сигнала закрытия ──
         try:
             while not server._close_event.is_set():
                 get_cmd = asyncio.ensure_future(server._cmd_queue.get())
@@ -294,7 +292,6 @@ class MCPManager:
                 await stack.aclose()
             except Exception:
                 logger.debug("mcp stack aclose failed", exc_info=True)
-            server._session = None
             server._exit_stack = None
 
     def disconnect(self, server_id: str) -> None:
@@ -307,7 +304,6 @@ class MCPManager:
             logger.warning("mcp disconnect '{}' error: {}", server_id, e)
         server.status = "disconnected"
         server.tools = []
-        server._session = None
         server._exit_stack = None
 
     async def _disconnect_async(self, server: MCPServer) -> None:
@@ -341,7 +337,6 @@ class MCPManager:
         self._thread = None
         self._loop = None
 
-    # ── вызов tool ──────────────────────────────────────────────
 
     def call_tool(
         self, full_name: str, args: dict, timeout: float = 120.0
@@ -378,7 +373,7 @@ class MCPManager:
                 command=f"{sid}.{tname}",
             )
         except Exception as e:
-            logger.error("mcp call '{}' failed: {}", full_name, e)
+            logger.warning("mcp call '{}' failed: {}", full_name, e)
             return ToolResult(
                 name=full_name,
                 status="error",
@@ -421,7 +416,6 @@ class MCPManager:
             return f"[MCP tool error]\n{text}"
         return text or "[empty result]"
 
-    # ── интроспекция ───────────────────────────────────────────
 
     def list_tools(self) -> list[MCPTool]:
         out: list[MCPTool] = []
@@ -444,7 +438,6 @@ class MCPManager:
         ]
 
 
-# ── публичный API ──────────────────────────────────────────────
 
 
 def init_mcp_from_config() -> int:
@@ -467,7 +460,7 @@ def init_mcp_from_config() -> int:
 
 def _register_in_tool_registry() -> None:
     """Регистрирует все MCP-инструменты в TOOL_REGISTRY."""
-    from tools.registry import TOOL_REGISTRY
+    from tools.runtime.registry import TOOL_REGISTRY
 
     mgr = MCPManager.instance()
     for tool in mgr.list_tools():
@@ -498,7 +491,7 @@ def list_mcp_servers() -> list[dict]:
 
 def reconnect_mcp() -> int:
     """Полностью переподключает все серверы."""
-    from tools.registry import TOOL_REGISTRY
+    from tools.runtime.registry import TOOL_REGISTRY
 
     mgr = MCPManager.instance()
     # Снять старые регистрации

@@ -6,6 +6,30 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+def normalize_note_ref(value):
+    """Canonical form {'kind': 'footnote'|'endnote', 'id': str}; ValueError otherwise.
+
+    Agent-supplied run.noteRef must be fully nested. String values, partial
+    objects or {} previously leaked bare KeyError/TypeError or silently
+    dropped the anchor; validation now fails loudly instead.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(
+            "run.noteRef must be an object {'kind': 'footnote'|'endnote', 'id': str}, "
+            f"got {type(value).__name__}: {value!r}"
+        )
+    kind = value.get("kind")
+    ref_id = value.get("id")
+    if kind not in ("footnote", "endnote") or not ref_id:
+        raise ValueError(
+            "run.noteRef requires kind='footnote'|'endnote' and a non-empty id; "
+            f"got {value!r}. Use nested noteRef:{kind, id} or bare kind/id on the run"
+        )
+    return {"kind": kind, "id": str(ref_id)}
+
+
 @dataclass
 class RevisionInfo:
     author: str

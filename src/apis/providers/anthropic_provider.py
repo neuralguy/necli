@@ -30,7 +30,8 @@ from apis.messages import (
     ToolMessage,
 )
 from apis.models import ApiProviderDefinition
-from logger import logger
+from apis.stream_response import finalize_anthropic_stream
+from config.logger import log_api_raw, logger
 
 _AIOHTTP_AVAILABLE = importlib.util.find_spec("aiohttp") is not None
 
@@ -63,7 +64,8 @@ class AnthropicProvider(BaseProvider):
     def _get_api_key(self) -> str:
         return super()._get_api_key()
 
-    def _get_url(self) -> str:
+    def _build_request_url(self) -> str:
+        """Build the Anthropic Messages endpoint with the configured query string."""
         url = f"{self._base_url.rstrip('/')}/v1/messages"
         if self._append_query:
             url = f"{url}?{self._append_query}"
@@ -88,8 +90,6 @@ class AnthropicProvider(BaseProvider):
             headers[self._session_id_header] = self._stable_session_id
         return headers
 
-    # ── Conversion ──
-
     def _convert_messages_anthropic(
         self,
         messages: list[BaseMessage],
@@ -105,9 +105,7 @@ class AnthropicProvider(BaseProvider):
                 continue
 
             if isinstance(msg, HumanMessage):
-                out.append(
-                    {"role": "user", "content": self._to_content_blocks(msg.content)}
-                )
+                out.append({"role": "user", "content": self._to_content_blocks(msg.content)})
                 continue
 
             if isinstance(msg, AIMessage):
@@ -120,9 +118,7 @@ class AnthropicProvider(BaseProvider):
                         if isinstance(part, str) and part:
                             blocks.append({"type": "text", "text": part})
                         elif isinstance(part, dict) and part.get("type") == "text":
-                            blocks.append(
-                                {"type": "text", "text": part.get("text", "")}
-                            )
+                            blocks.append({"type": "text", "text": part.get("text", "")})
                 for tc in msg.tool_calls or []:
                     blocks.append(
                         {
@@ -139,9 +135,7 @@ class AnthropicProvider(BaseProvider):
 
             if isinstance(msg, ToolMessage):
                 content_str = (
-                    msg.content
-                    if isinstance(msg.content, str)
-                    else json.dumps(msg.content)
+                    msg.content if isinstance(msg.content, str) else json.dumps(msg.content)
                 )
                 out.append(
                     {
@@ -186,10 +180,7 @@ class AnthropicProvider(BaseProvider):
                         if url.startswith("data:"):
                             try:
                                 header, b64 = url.split(",", 1)
-                                media = (
-                                    header.split(";")[0].replace("data:", "")
-                                    or "image/png"
-                                )
+                                media = header.split(";")[0].replace("data:", "") or "image/png"
                                 blocks.append(
                                     {
                                         "type": "image",
@@ -225,8 +216,7 @@ class AnthropicProvider(BaseProvider):
                 {
                     "name": name,
                     "description": fn.get("description", "") or "",
-                    "input_schema": fn.get("parameters")
-                    or {"type": "object", "properties": {}},
+                    "input_schema": fn.get("parameters") or {"type": "object", "properties": {}},
                 }
             )
         return out
@@ -288,12 +278,28 @@ class AnthropicProvider(BaseProvider):
         system_prompt: str | None,
         msgs: list[dict[str, Any]],
     ) -> tuple[str | None, list[dict[str, Any]]]:
-        """Оставляет system только в top-level поле.
+        """Move the system prompt into the first user message"""
 
-        Дублировать его в первое user-сообщение нельзя: это раздувает каждый
-        запрос и ломает ожидаемый prompt-cache prefix.
-        """
-        return system_prompt, msgs
+        if not system_prompt:
+            return None, msgs
+
+        system_block = {"type": "text", "text": system_prompt}
+        updated = [dict(message) for message in msgs]
+
+        if updated and updated[0].get("role") == "user":
+            content = updated[0].get("content")
+
+            if isinstance(content, list):
+                updated[0]["content"] = [system_block, *content]
+            else:
+                updated[0]["content"] = [
+                    system_block,
+                    {"type": "text", "text": str(content)},
+                ]
+        else:
+            updated.insert(0, {"role": "user", "content": [system_block]})
+
+        return None, updated
 
     def _build_params_anthropic(self, **kwargs: Any) -> dict[str, Any]:
         max_tokens = kwargs.get("max_tokens", self.max_tokens) or 4096
@@ -306,8 +312,7 @@ class AnthropicProvider(BaseProvider):
             params["temperature"] = temperature
         return params
 
-    @staticmethod
-    def _apply_cache_control(params: dict[str, Any]) -> None:
+    def _apply_cache_control(self, params: dict[str, Any]) -> None:
         """Расставляет cache_control breakpoints для prompt caching.
 
         Anthropic cache — prefix-match. В multi-turn режиме нельзя тратить все
@@ -318,11 +323,14 @@ class AnthropicProvider(BaseProvider):
         tools/system hit (~2K) — ровно то самое чередование.
 
         Поэтому порядок такой:
-          1. system — стабильный fallback; он уже покрывает tools→system prefix,
-             поэтому отдельный marker на tools обычно только крадёт слот;
-          2. старые history-boundaries, пропуская два последних сообщения;
+          1. system — стабильный fallback. Он уже покрывает tools→system prefix,
+             поэтому отдельный marker на tools обычно только крадёт слот.
+          2. старые history-boundaries, пропуская два последних сообщения.
           3. если остался слот — последний message как write-for-next-turn.
         """
+        if not self._prompt_cache_enabled:
+            return
+
         mark: dict[str, str] = {"type": "ephemeral"}
         used = 0
         max_marks = 4
@@ -404,8 +412,6 @@ class AnthropicProvider(BaseProvider):
             "cache_creation_input_tokens": cache_creation,
         }
 
-    # ── Public API (override) ──
-
     async def ainvoke(self, messages: list[BaseMessage], **kwargs) -> AIMessage:
         self._reset_api_credential_index()
         params = self._build_params_anthropic(**kwargs)
@@ -445,9 +451,7 @@ class AnthropicProvider(BaseProvider):
         data = await self._http_post_raw(params)
         return self._parse_anthropic_response(data)
 
-    async def astream(
-        self, messages: list[BaseMessage], **kwargs
-    ) -> AsyncIterator[AIMessageChunk]:
+    async def astream(self, messages: list[BaseMessage], **kwargs) -> AsyncIterator[AIMessageChunk]:
         self._reset_api_credential_index()
         params = self._build_params_anthropic(**kwargs)
         system_prompt, msgs = self._convert_messages_anthropic(messages)
@@ -470,12 +474,8 @@ class AnthropicProvider(BaseProvider):
         self._apply_cache_control(params)
 
         logger.debug(f"[CACHE DEBUG STREAM] Sending to {self._base_url}")
-        logger.debug(
-            f"[CACHE DEBUG STREAM] system blocks: {len(params.get('system', []))}"
-        )
-        logger.debug(
-            f"[CACHE DEBUG STREAM] messages count: {len(params.get('messages', []))}"
-        )
+        logger.debug(f"[CACHE DEBUG STREAM] system blocks: {len(params.get('system', []))}")
+        logger.debug(f"[CACHE DEBUG STREAM] messages count: {len(params.get('messages', []))}")
         for i, msg in enumerate(params.get("messages", [])):
             content = msg.get("content", msg)
             if isinstance(content, list):
@@ -556,40 +556,26 @@ class AnthropicProvider(BaseProvider):
             f"{self._provider_name} stream error after {self.max_retries} attempts: {last_error}"
         )
 
-    async def _astream_anthropic(
-        self, params: dict[str, Any]
-    ) -> AsyncIterator[AIMessageChunk]:
-        proxy = self._get_proxy() or None
+    async def _astream_anthropic(self, params: dict[str, Any]) -> AsyncIterator[AIMessageChunk]:
         dynamic_timeout = self._calc_timeout(params)
-        client_kwargs: dict[str, Any] = {
-            "timeout": httpx.Timeout(dynamic_timeout, connect=30.0)
-        }
-        if proxy:
-            client_kwargs["proxy"] = proxy
 
         # state: index → {"name": str, "id": str, "args": str}
         current_blocks: dict[int, dict] = {}
         usage_acc: dict = {}
 
         if self._use_aiohttp and _AIOHTTP_AVAILABLE:
-            async for chunk in self._aiohttp_sse_parse(
-                params, current_blocks, usage_acc
-            ):
+            async for chunk in self._aiohttp_sse_parse(params, current_blocks, usage_acc):
                 yield chunk
             return
 
+        raw_events: list[dict[str, Any]] = []
         await self._throttle_rpm()
-        client_kwargs.setdefault(
-            "limits",
-            httpx.Limits(
-                max_connections=5, max_keepalive_connections=2, keepalive_expiry=5.0
-            ),
-        )
+        client_kwargs = self._http_client_kwargs(dynamic_timeout)
         async with (
             httpx.AsyncClient(**client_kwargs) as client,
             client.stream(
                 "POST",
-                self._get_url(),
+                self._build_request_url(),
                 json=params,
                 headers=self._get_headers(),
             ) as resp,
@@ -622,9 +608,11 @@ class AnthropicProvider(BaseProvider):
                         event = json.loads(data_str)
                     except json.JSONDecodeError:
                         continue
+                    raw_events.append(event)
 
                     etype = event.get("type")
                     if etype == "error":
+                        log_api_raw({"type": "error", "error": event.get("error")})
                         # Anthropic шлёт `event: error` отдельным SSE-событием
                         # (overloaded_error, api_error и т.п.). Раньше оно
                         # молча игнорировалось → стрим «зависал» пустым.
@@ -691,9 +679,7 @@ class AnthropicProvider(BaseProvider):
                                         {
                                             "index": idx,
                                             "id": current_blocks.get(idx, {}).get("id"),
-                                            "name": current_blocks.get(idx, {}).get(
-                                                "name"
-                                            ),
+                                            "name": current_blocks.get(idx, {}).get("name"),
                                             "args": args_piece,
                                         }
                                     ],
@@ -720,6 +706,7 @@ class AnthropicProvider(BaseProvider):
                         continue
 
                     if etype == "message_stop":
+                        log_api_raw(finalize_anthropic_stream(raw_events))
                         yield AIMessageChunk(
                             content="",
                             usage_metadata=self._convert_usage_anthropic(usage_acc),
@@ -730,6 +717,7 @@ class AnthropicProvider(BaseProvider):
                         )
                         return
 
+            log_api_raw(finalize_anthropic_stream(raw_events))
             yield AIMessageChunk(
                 content="",
                 response_metadata={
@@ -748,14 +736,13 @@ class AnthropicProvider(BaseProvider):
         """SSE стрим через aiohttp — парсит события идентично _astream_anthropic."""
         import aiohttp
 
-        url = self._get_url()
+        url = self._build_request_url()
         headers = self._get_headers()
+        raw_events: list[dict[str, Any]] = []
         timeout = aiohttp.ClientTimeout(total=self._calc_timeout(params), connect=30)
         proxy = self._get_proxy() or None
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(
-                url, json=params, headers=headers, proxy=proxy
-            ) as resp:
+            async with session.post(url, json=params, headers=headers, proxy=proxy) as resp:
                 if resp.status != 200:
                     text = await resp.text()
                     if resp.status in self._RETRYABLE_STATUS_CODES:
@@ -763,9 +750,7 @@ class AnthropicProvider(BaseProvider):
                             resp.status,
                             f"{self._provider_name} HTTP {resp.status}: {text[:400]}",
                         )
-                    raise ValueError(
-                        f"{self._provider_name} HTTP {resp.status}: {text[:400]}"
-                    )
+                    raise ValueError(f"{self._provider_name} HTTP {resp.status}: {text[:400]}")
                 line_buffer = ""
                 finish_reason = "stop"
                 async for raw_bytes in resp.content:
@@ -782,14 +767,15 @@ class AnthropicProvider(BaseProvider):
                             event = json.loads(data_str)
                         except json.JSONDecodeError:
                             continue
+                        raw_events.append(event)
                         etype = event.get("type")
                         if etype == "error":
+                            log_api_raw({"type": "error", "error": event.get("error")})
                             err = event.get("error") or {}
                             err_type = err.get("type") or "error"
                             err_msg = err.get("message") or str(event)
                             raise ValueError(
-                                f"{self._provider_name} stream error "
-                                f"[{err_type}]: {err_msg}"
+                                f"{self._provider_name} stream error [{err_type}]: {err_msg}"
                             )
                         if etype == "content_block_delta":
                             idx = event.get("index", 0)
@@ -846,6 +832,7 @@ class AnthropicProvider(BaseProvider):
                             for k, v in usage.items():
                                 usage_acc[k] = v
                         elif etype == "message_stop":
+                            log_api_raw(finalize_anthropic_stream(raw_events))
                             yield AIMessageChunk(
                                 content="",
                                 usage_metadata=self._convert_usage_anthropic(usage_acc),
@@ -856,6 +843,7 @@ class AnthropicProvider(BaseProvider):
                             )
                             return
 
+                log_api_raw(finalize_anthropic_stream(raw_events))
                 yield AIMessageChunk(
                     content="",
                     response_metadata={
@@ -869,7 +857,7 @@ class AnthropicProvider(BaseProvider):
         if self._use_aiohttp and _AIOHTTP_AVAILABLE:
             return await self._aiohttp_post_raw(params)
         name = self._provider_name
-        url = self._get_url()
+        url = self._build_request_url()
         dynamic_timeout = self._calc_timeout(params)
         last_error: Exception | None = None
         attempt = 0
@@ -878,26 +866,21 @@ class AnthropicProvider(BaseProvider):
         while attempt < self.max_retries:
             await self._throttle_rpm()
             headers = self._get_headers()
-            proxy = self._get_proxy() or None
-            client_kwargs: dict[str, Any] = {
-                "timeout": httpx.Timeout(dynamic_timeout, connect=30.0)
-            }
-            if proxy:
-                client_kwargs["proxy"] = proxy
+            client_kwargs = self._http_client_kwargs(dynamic_timeout)
 
             try:
                 async with httpx.AsyncClient(**client_kwargs) as client:
                     resp = await client.post(url, json=params, headers=headers)
                 if resp.status_code == 200:
                     try:
-                        return resp.json()
+                        data = resp.json()
+                        log_api_raw(data)
+                        return data
                     except (json.JSONDecodeError, ValueError) as je:
                         # Битое/неполное тело при HTTP 200 — это НЕ наш
                         # «бизнес» ValueError ниже (который мы намеренно
                         # пробрасываем без ретрая). Лечим как транзиентный сбой.
-                        last_error = ValueError(
-                            f"{name} API Error: malformed JSON body: {je}"
-                        )
+                        last_error = ValueError(f"{name} API Error: malformed JSON body: {je}")
                         delay = self._calc_backoff(attempt)
                         logger.warning(
                             f"{name} malformed JSON body | "
@@ -907,9 +890,7 @@ class AnthropicProvider(BaseProvider):
                         attempt += 1
                         continue
                 if resp.status_code == 429:
-                    last_error = ValueError(
-                        f"{name} API Error {resp.status_code}: {resp.text}"
-                    )
+                    last_error = ValueError(f"{name} API Error {resp.status_code}: {resp.text}")
                     rate_limit_rotations = await self._handle_rate_limit(
                         resp.status_code,
                         last_error,
@@ -917,9 +898,7 @@ class AnthropicProvider(BaseProvider):
                     )
                     continue
                 if resp.status_code in self._RETRYABLE_STATUS_CODES:
-                    last_error = ValueError(
-                        f"{name} API Error {resp.status_code}: {resp.text}"
-                    )
+                    last_error = ValueError(f"{name} API Error {resp.status_code}: {resp.text}")
                     delay = self._calc_backoff(attempt)
                     logger.warning(
                         f"{name} HTTP {resp.status_code} | "
@@ -950,15 +929,13 @@ class AnthropicProvider(BaseProvider):
                 if attempt < self.max_retries:
                     await asyncio.sleep(delay)
 
-        raise ValueError(
-            f"{name} API Error after {self.max_retries} attempts: {last_error}"
-        )
+        raise ValueError(f"{name} API Error after {self.max_retries} attempts: {last_error}")
 
     async def _aiohttp_post_raw(self, params: dict[str, Any]) -> dict[str, Any]:
         """Альтернативный POST через aiohttp (обход httpx TLS fingerprint блокировки)."""
         import aiohttp
 
-        url = self._get_url()
+        url = self._build_request_url()
         timeout = aiohttp.ClientTimeout(total=self._calc_timeout(params), connect=30)
         last_error: Exception | None = None
         rate_limit_rotations = 0
@@ -968,12 +945,12 @@ class AnthropicProvider(BaseProvider):
             proxy = self._get_proxy() or None
             try:
                 async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.post(
-                        url, json=params, headers=headers, proxy=proxy
-                    ) as resp:
+                    async with session.post(url, json=params, headers=headers, proxy=proxy) as resp:
                         text = await resp.text()
                         if resp.status == 200:
-                            return json.loads(text)
+                            data = json.loads(text)
+                            log_api_raw(data)
+                            return data
                         if resp.status == 429:
                             last_error = ValueError(
                                 f"{self._provider_name} HTTP {resp.status}: {text[:200]}"
@@ -990,9 +967,7 @@ class AnthropicProvider(BaseProvider):
                             )
                             await asyncio.sleep(self._calc_backoff(attempt))
                             continue
-                        raise ValueError(
-                            f"{self._provider_name} HTTP {resp.status}: {text[:400]}"
-                        )
+                        raise ValueError(f"{self._provider_name} HTTP {resp.status}: {text[:400]}")
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 last_error = e
                 await asyncio.sleep(self._calc_backoff(attempt))
@@ -1061,7 +1036,7 @@ def create_anthropic_provider(
 
     provider = AnthropicProvider(
         model=actual_model,
-        temperature=kwargs.get("temperature", 0.7),
+        temperature=kwargs.get("temperature"),
         max_tokens=kwargs.get("max_tokens", 4096),
         timeout=definition.timeout or 300,
         max_retries=definition.max_retries or 3,
@@ -1081,24 +1056,29 @@ def create_anthropic_provider(
         ]
         provider._use_bearer_auth = True
     base_url = (
-        env_base_url
-        if definition.id == "anthropic" and env_base_url
-        else definition.base_url
+        env_base_url if definition.id == "anthropic" and env_base_url else definition.base_url
     )
     provider._base_url = (base_url or "https://api.anthropic.com").rstrip("/")
     provider._extra_headers = dict(definition.default_headers or {})
     extra = definition.extra or {}
+    prompt_cache_enabled = extra.get("prompt_cache", True)
+    if isinstance(prompt_cache_enabled, str):
+        # Значения, записанные прежним tri-state контрактом (auto/on/off).
+        prompt_cache_enabled = {"on": True, "auto": True, "off": False}.get(
+            prompt_cache_enabled.lower(), True
+        )
+    if not isinstance(prompt_cache_enabled, bool):
+        raise ValueError(
+            f"Provider {definition.id} has invalid prompt_cache value: {prompt_cache_enabled!r}"
+        )
+    provider._prompt_cache_enabled = prompt_cache_enabled
     provider._append_query = extra.get("append_query", "")
     provider._session_id_header = extra.get("session_id_header", "")
     provider._billing_header = extra.get("billing_header", "")
     provider._inject_metadata = extra.get("inject_metadata", {})
     provider._use_aiohttp = bool(extra.get("use_aiohttp", False))
-    provider._system_as_first_message = bool(
-        extra.get("system_as_first_message", False)
-    )
-    provider._use_bearer_auth = bool(
-        extra.get("use_bearer_auth", provider._use_bearer_auth)
-    )
+    provider._system_as_first_message = bool(extra.get("system_as_first_message", False))
+    provider._use_bearer_auth = bool(extra.get("use_bearer_auth", provider._use_bearer_auth))
 
     logger.debug(f"Created Anthropic provider: {definition.name} / {actual_model}")
     return provider

@@ -1,89 +1,98 @@
+"""Persist and type-check general application settings
+
+Objects:
+    _DEFAULT_CONFIG: Stores built-in values for settings read throughout the application
+    _config_cache: Holds the current immutable-by-contract configuration snapshot
+    _config_load_failed: Prevents writes after an unreadable file was replaced with defaults in memory
+    _CONFIG_LOCK: Serializes configuration reads and writes
+
+Functions:
+    _load_config: Loads and caches the merged configuration
+    _save_config: Persists and publishes a configuration snapshot
+    get: Returns an isolated setting value compatible with the supplied default
+    _type_ok: Checks stored-value compatibility with a supplied default
+    memory_enabled: Reports whether persistent memory and its tool are enabled
+    set_value: Persists one setting through copy-on-write
+"""
+
 from __future__ import annotations
 
 import copy
 import json
-import logging
 import numbers
 import threading
 from typing import TypeVar, overload
 
-from ._atomic import atomic_write_json
-from .paths import CONFIG_FILE
-
-logger = logging.getLogger(__name__)
+from config.atomic import atomic_write_json
+from config.logger import logger
+from config.paths import CONFIG_FILE
 
 T = TypeVar("T")
 
 _DEFAULT_CONFIG: dict[str, object] = {
-    "model": "Claude Opus 4.6",
-    "response_timeout": 180,
+    "model": "Claude Opus 5",
     "stream_idle_timeout": 180,
-    "api_providers": [],
-    "api_keys": {},
     "active_api": "",
     "active_api_model": "",
+    "goal_provider": "",
+    "goal_model": "",
     "helper_provider": "",
     "helper_model": "",
     "image_provider": "",
     "image_model": "",
+    "image_model_mode": "fallback",
+    "helper_compress": True,
+    "helper_autoprune": True,
+    "helper_recap": True,
+    "helper_poke": False,
+    "helper_commit": False,
+    "helper_reflect": False,
+    "helper_insights": False,
     "telegram_bot_token": "",
     "telegram_chat_id": "",
     "telegram_enabled": False,
-    "think_enabled": False,
-    # Desktop-уведомления о завершении хода агента: системный тост, если ход
-    # длился дольше минуты и окно терминала не в фокусе (или терминал не
-    # поддерживает focus reporting). Переключаются в /settings → Interface.
+    "telegram_silent_mode": False,
+    # Desktop notifications report long completed turns while the terminal is unfocused
     "notifications_enabled": True,
-    "tool_format_force_native": True,
+    # Background update check against the default remote branch and startup offer
+    "update_check_enabled": True,
     "disabled_tools": [],
     "user_prompt_enabled": True,
+    "active_user_prompt": "",
     "memory_enabled": True,
     "display_full_blocks_compact": [],
     "display_full_blocks_full": ["*"],
-    # Авто-резюм агента при завершении фоновой shell-задачи: если задача
-    # завершилась, пока агент ждёт ввода пользователя, он сам продолжит работу
-    # с её результатом (не прерывая пользователя, если тот печатает).
+    # Background completion resumes an idle agent without interrupting typed input
     "background_autoresume": True,
-    "temperature": 0.7,
+    "temperature": None,
     "max_tokens": 0,
     "reasoning_effort": "",
     "thinking": False,
-    # 0 = trust Rich/wcwidth (emoji = 2 cells). 1 = принудительно считать emoji
-    # как 1 cell — если в твоём терминале/шрифте emoji рендерятся узкими и
-    # правая граница панелей съезжает влево. См. ui/_emoji_width.py.
-    "emoji_width": 0,
     "language": "en",
-    # Глобальный прокси для всех исходящих запросов к API-провайдерам.
-    # Поддерживаются схемы http://, https://, socks5://, socks5h://
-    # (с опциональным user:pass@). Пустая строка = без прокси.
-    # Используется, если у конкретного провайдера не задан свой proxy.
+    # Global HTTP or SOCKS proxy used when a provider has no specific proxy
     "proxy": "",
-    # Autoprune — режим управления контекстом для провайдеров БЕЗ prompt
-    # caching. Активируется автоматически когда у активного провайдера
-    # выключен prompt cache (cache-off). Включает: прунинг старых read/tool
-    # выводов, дедуп чтений файлов по диапазонам, сворачивание tool-выводов
-    # старше N раундов, авто-сжатие истории каждые N раундов / при 200k токенов.
-    # Каждый пункт можно вкл/выкл отдельно через /autoprune.
+    # Shared autoprune values and mode remain migration sources for feature profiles
+    "autoprune_enabled": True,
+    "autoprune_mode": "all",
     "autoprune_file_dedup": True,
     "autoprune_tool_folding": True,
-    "autoprune_round_compression": True,
+    "autoprune_context_compaction": True,
     "autoprune_safety_compress": True,
     "autoprune_compress_every_rounds": 10,
     "autoprune_compress_at_tokens": 200_000,
     "autoprune_tool_fold_rounds": 5,
+    "autoprune_keep_recent_rounds": 10,
+    "autoprune_min_context_tokens": 100_000,
+    "autoprune_safety_percent": 90,
 }
 
 _config_cache: dict | None = None
 _config_load_failed = False
 _CONFIG_LOCK = threading.RLock()
 
-# Инкрементируется при любом изменении конфига. Позволяет внешним кэшам
-# (например agent/think.py:_think_enabled) дешёво понять, что значение
-# могло измениться, без re-чтения JSON-файла.
-_settings_version: int = 0
-
 
 def _load_config() -> dict:
+    """Load and cache defaults overlaid by the persisted configuration"""
     global _config_cache, _config_load_failed
     with _CONFIG_LOCK:
         if _config_cache is not None:
@@ -95,16 +104,15 @@ def _load_config() -> dict:
             try:
                 loaded = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
                 if not isinstance(loaded, dict):
-                    logger.error(
-                        "config load failed for %s: root must be a JSON object",
-                        CONFIG_FILE,
+                    logger.warning(
+                        f"Config load failed for {CONFIG_FILE}: root must be a JSON object"
                     )
                     _config_load_failed = True
                     data = {}
                 else:
                     data = loaded
-            except (json.JSONDecodeError, OSError) as e:
-                logger.error("config load failed for %s: %s", CONFIG_FILE, e)
+            except (json.JSONDecodeError, OSError) as error:
+                logger.warning(f"Config load failed for {CONFIG_FILE}: {error}")
                 _config_load_failed = True
                 data = {}
 
@@ -115,51 +123,53 @@ def _load_config() -> dict:
 
 
 def _save_config(data: dict) -> bool:
-    global _config_cache, _settings_version
+    """Persist a configuration snapshot and publish it to readers"""
+    global _config_cache
     with _CONFIG_LOCK:
         if _config_load_failed:
-            logger.error(
-                "refusing to overwrite unreadable config file: %s", CONFIG_FILE
-            )
+            logger.warning(f"Refusing to overwrite unreadable config file: {CONFIG_FILE}")
             return False
         try:
             atomic_write_json(CONFIG_FILE, data)
-            # Только после успешного replace публикуем новый snapshot. Не
-            # сохраняем ссылку на объект caller'а, иначе его последующая
-            # мутация снова обойдёт persistence.
+            # Publish an isolated snapshot only after persistence succeeds
             _config_cache = copy.deepcopy(data)
-            _settings_version += 1
             return True
-        except OSError as e:
-            logger.error("config save failed for %s: %s", CONFIG_FILE, e)
+        except OSError as error:
+            logger.error(f"Config save failed for {CONFIG_FILE}: {error}")
             raise
 
 
 @overload
-def get(key: str) -> object: ...
+def get(key: str) -> object:
+    """Describe a setting read without a typed default"""
+    ...
 
 
 @overload
-def get(key: str, default: T) -> T: ...
+def get(key: str, default: T) -> T:
+    """Describe a setting read with a typed default"""
+    ...
 
 
 def get(key: str, default: object = None) -> object:
+    """Return an isolated setting compatible with the supplied default"""
+
     with _CONFIG_LOCK:
         value = _load_config().get(key, default)
-        if default is not None and value is not None and not _type_ok(value, default):
+
+        if default is not None and value is not None and not _type_ok(
+            value=value, default=default
+        ):
             value = default
-        # Не выдаём наружу live list/dict из глобального config cache.
-        return copy.deepcopy(value) if isinstance(value, (dict, list, set)) else value
+
+        if isinstance(value, (dict, list, set)):
+            return copy.deepcopy(value)
+
+        return value
 
 
 def _type_ok(value: object, default: object) -> bool:
-    """Совместим ли тип хранимого value с типом default.
-
-    bool трактуем строго (bool — подкласс int): bool принимаем только для
-    bool-default, и не принимаем int/float как bool. Для числовых default
-    (int/float, но не bool) принимаем любое не-bool число (int↔float).
-    Остальные типы — обычная проверка isinstance.
-    """
+    """Check stored-value compatibility while treating booleans as non-numeric"""
     if isinstance(default, bool):
         return isinstance(value, bool)
     if isinstance(default, numbers.Number):
@@ -167,11 +177,19 @@ def _type_ok(value: object, default: object) -> bool:
     return isinstance(value, type(default))
 
 
+def memory_enabled() -> bool:
+    """Return whether persistent memory and its tool are enabled"""
+    return bool(get(key="memory_enabled", default=True))
+
+
 def set_value(key: str, value: object) -> None:
+    """Persist one setting without exposing mutable cached state"""
+
     with _CONFIG_LOCK:
-        # Copy-on-write: не мутируем опубликованный cache до успешной записи.
+        # Preserve the published snapshot until persistence succeeds
         cfg = copy.deepcopy(_load_config())
         cfg[key] = copy.deepcopy(value)
-        saved = _save_config(cfg)
+        saved = _save_config(data=cfg)
+
     if saved:
-        logger.debug("config set: %s", key)
+        logger.debug(f"Config set: {key}")

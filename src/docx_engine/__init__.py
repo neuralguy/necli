@@ -25,7 +25,6 @@ from .blank import (
     BLANK_BULLET_NUM_ID,
     BLANK_NUMBERING_XML,
     BLANK_ORDERED_NUM_ID,
-    CustomNumberingLevel,
     abstract_num_xml,
     build_blank_docx,
 )
@@ -35,7 +34,6 @@ from .chart import (
     build_chart_workbook_xlsx,
     parse_chart_part_xml,
     patch_chart_part_xml,
-    patch_chart_workbook_xlsx,
 )
 from .generate import (
     TABLE_HEADER_FILL,
@@ -44,18 +42,12 @@ from .generate import (
     build_textbox_paragraph_xml,
     build_word_art_paragraph_xml,
     generate_caption_xml,
-    generate_index_field_xml,
     generate_paragraph_xml,
     generate_table_model_xml,
     generate_table_xml,
     generate_toc_field_xml,
     inline_runs_xml,
     merge_p_pr_format,
-    patch_field_paragraph_xml,
-    patch_image_paragraph_xml,
-    patch_math_tokens,
-    patch_table_cell_texts,
-    strip_p_pr_change,
 )
 from .ink import (
     INK_NAME_PREFIX,
@@ -71,22 +63,20 @@ from .mathml import (
     omml_fragments_of,
     omml_to_mathml,
 )
-from .notes import next_note_id, parse_notes_xml
+from .notes import parse_notes_xml
 from .parse import parse_docx
-from .patch import find_chart_workbook_path, read_docx_part_base64, save_docx
-from .protection import hash_protection_password, verify_protection_password
+from .patch import save_docx
+from .protection import hash_protection_password
 from .scan import scan_body
 from .section import (
     DEFAULT_SECTION,
     apply_page_num_type,
     apply_section_settings,
     apply_section_start_type,
-    read_page_color,
     read_section_settings,
-    read_sections,
     section_settings_from_xml,
 )
-from .sources import bibliography_line, citation_text, parse_sources_xml
+from .sources import parse_sources_xml
 from .symbol_fonts import decode_symbol_char, decode_symbol_text, is_symbol_font
 from .theme import read_theme_colors, read_theme_fonts
 from .watermark import read_watermark_text
@@ -103,7 +93,6 @@ __all__ = [
     "WORDART_PRESETS",
     "Block",
     "CommentInfo",
-    "CustomNumberingLevel",
     "GeneratedBlock",
     "NoteInfo",
     "ParaFormat",
@@ -117,19 +106,15 @@ __all__ = [
     "apply_page_num_type",
     "apply_section_settings",
     "apply_section_start_type",
-    "bibliography_line",
     "build_blank_docx",
     "build_chart_part_xml",
     "build_chart_workbook_xlsx",
     "build_textbox_paragraph_xml",
     "build_word_art_paragraph_xml",
-    "citation_text",
     "decode_symbol_char",
     "decode_symbol_text",
-    "find_chart_workbook_path",
     "find_ink_runs",
     "generate_caption_xml",
-    "generate_index_field_xml",
     "generate_paragraph_xml",
     "generate_table_model_xml",
     "generate_table_xml",
@@ -142,7 +127,6 @@ __all__ = [
     "math_paragraph_xml",
     "math_tokens_of",
     "merge_p_pr_format",
-    "next_note_id",
     "omml_fragments_of",
     "omml_to_mathml",
     "parse_chart_part_xml",
@@ -150,15 +134,7 @@ __all__ = [
     "parse_notes_xml",
     "parse_sources_xml",
     "patch_chart_part_xml",
-    "patch_chart_workbook_xlsx",
-    "patch_field_paragraph_xml",
-    "patch_image_paragraph_xml",
-    "patch_math_tokens",
-    "patch_table_cell_texts",
-    "read_docx_part_base64",
-    "read_page_color",
     "read_section_settings",
-    "read_sections",
     "read_theme_colors",
     "read_theme_fonts",
     "read_watermark_text",
@@ -166,7 +142,5 @@ __all__ = [
     "scan_body",
     "section_settings_from_xml",
     "strip_ink_runs",
-    "strip_p_pr_change",
     "types",
-    "verify_protection_password",
 ]

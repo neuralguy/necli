@@ -1,4 +1,4 @@
-"""Базовый HTTP-провайдер на httpx.
+"""Базовый HTTP-провайдер на httpx
 
 Реализует OpenAI-совместимый клиент со стримингом, native tool calls,
 retry и backoff. Используется напрямую для custom провайдеров; openai_provider
@@ -7,7 +7,6 @@ retry и backoff. Используется напрямую для custom про
 Интерфейс совместим с тем, что используется в проекте:
   - async ainvoke(messages, **kwargs) -> AIMessage
   - async astream(messages, **kwargs) -> AsyncIterator[AIMessageChunk]
-  - bind_tools(tools, tool_choice=...) -> "bound" обёртка с теми же методами
 """
 
 from __future__ import annotations
@@ -17,20 +16,47 @@ import codecs
 import json
 import threading
 import time
-import uuid
 from collections.abc import AsyncIterator
 from contextvars import ContextVar
 from typing import Any
 
 import httpx
 
+from apis.config import spend_api_credential
 from apis.messages import (
     AIMessage,
     AIMessageChunk,
     BaseMessage,
     ToolMessage,
 )
-from logger import logger
+from apis.model_catalog import get_pricing
+from apis.stream_response import finalize_openai_chat_stream
+from config.logger import log_api_raw, logger
+
+_SUPPORTED_PROXY_SCHEMES: tuple[str, ...] = ("http://", "https://", "socks5://", "socks5h://")
+
+
+def _normalize_proxy_value(proxy: str) -> str:
+    """Normalize a configured proxy URL to a scheme httpx understands"""
+
+    value = (proxy or "").strip()
+
+    if not value:
+        return ""
+
+    lowered = value.lower()
+
+    if lowered.startswith("socks://"):
+        return "socks5h://" + value[len("socks://") :]
+
+    for scheme in _SUPPORTED_PROXY_SCHEMES:
+        if lowered.startswith(scheme):
+            return value
+
+    raise ValueError(
+        f"Invalid proxy URL {value!r}: supported schemes are "
+        f"{', '.join(_SUPPORTED_PROXY_SCHEMES)} (set via /proxy)"
+    )
 
 
 class _RetryableStreamError(Exception):
@@ -39,33 +65,14 @@ class _RetryableStreamError(Exception):
         super().__init__(message)
 
 
-# Задержки между ретраями после rate limit (429): 5, 10, 15, 30 секунд.
-# При нескольких ключах между ретраями ротируем ключ, при одном —
-# ретраим на том же ключе.
-_RATE_LIMIT_DELAYS: tuple[float, ...] = (5.0, 10.0, 15.0, 30.0)
-
-
-def _is_transient_401(status_code: int, body: str) -> bool:
-    """OnlySQ-прокси иногда отдаёт ложный 401 для Perplexity-моделей
-    (sonar/pplx-*): upstream возвращает invalid_api_key, хотя ключ верный.
-    Такой 401 транзиентный — ретраим. Реальный 401 нашего провайдера
-    отличается текстом (нет упоминания perplexity)."""
-    if status_code != 401:
-        return False
-    low = (body or "").lower()
-    return "perplexity" in low or "invalid_api_key" in low or "invalid api key" in low
-
-
 def _format_api_error(
     provider_name: str, status_code: int, body: str, content_type: str = ""
 ) -> str:
-    text = (body or "").strip()
+    text = body.strip()
     low_text = text.lower()
     low_prefix = low_text[:500]
     low_content_type = (content_type or "").lower()
-    is_html = "text/html" in low_content_type or low_prefix.startswith(
-        ("<!doctype html", "<html")
-    )
+    is_html = "text/html" in low_content_type or low_prefix.startswith(("<!doctype html", "<html"))
     is_cloudflare = "cloudflare" in low_text or "cf-error" in low_text
 
     if is_html:
@@ -93,71 +100,16 @@ def _format_api_error(
     return f"{provider_name} API Error {status_code}: {text}"
 
 
-class _BoundProvider:
-    """Обёртка над провайдером с забинженными tools.
-
-    Подменяет ainvoke/astream — добавляет tools в каждый вызов.
-    Атрибут streaming проксируется на underlying provider, чтобы внешний
-    код мог переключать режим (см. agent_adapter fallback).
-    """
-
-    def __init__(
-        self, provider: BaseProvider, tools: list[dict], tool_choice: str = "auto"
-    ):
-        self._provider = provider
-        self._tools = tools
-        self._tool_choice = tool_choice
-
-    def __getattr__(self, item):
-        return getattr(self._provider, item)
-
-    @property
-    def streaming(self) -> bool:
-        return getattr(self._provider, "streaming", True)
-
-    @streaming.setter
-    def streaming(self, value: bool) -> None:
-        self._provider.streaming = value
-
-    async def ainvoke(self, messages: list[BaseMessage], **kwargs) -> AIMessage:
-        return await self._provider.ainvoke(
-            messages,
-            tools=self._tools,
-            tool_choice=self._tool_choice,
-            **kwargs,
-        )
-
-    def astream(
-        self, messages: list[BaseMessage], **kwargs
-    ) -> AsyncIterator[AIMessageChunk]:
-        return self._provider.astream(
-            messages,
-            tools=self._tools,
-            tool_choice=self._tool_choice,
-            **kwargs,
-        )
-
-    def bind_tools(self, tools, tool_choice: str = "auto") -> _BoundProvider:
-        return _BoundProvider(self._provider, list(tools), tool_choice)
-
-
 class BaseProvider:
     """Базовый класс для HTTP LLM-провайдеров (OpenAI-совместимый формат)."""
 
-    # HTTP-коды для повтора запроса на транспортном уровне (httpx). Это НЕ то же,
-    # что agent/messages.py:is_api_proxy_error — там текстовый детект уже
-    # полученного proxy-ответа. Здесь набор шире (включает 429/504).
-    # 504 (Gateway Timeout) и 429 (rate limit) тоже стоит ретраить.
     _RETRYABLE_STATUS_CODES: tuple[int, ...] = (429, 500, 502, 503, 504, 520, 524, 529)
-    # HTTP-коды, при которых имеет смысл переключить ключ/креденшл (исчерпан
-    # лимит или баланс текущего ключа), а не просто ретраить. 429 — обычный
-    # rate limit; 402 — исчерпан лимит плана/баланса ("Top up balance").
     _CREDENTIAL_ROTATE_STATUS_CODES: tuple[int, ...] = (402, 429)
 
     def __init__(
         self,
         model: str = "",
-        temperature: float = 0.7,
+        temperature: float | None = None,
         max_tokens: int | None = None,
         timeout: int = 120,
         max_retries: int = 3,
@@ -188,20 +140,14 @@ class BaseProvider:
             f"provider_credential_index_{id(self)}",
             default=0,
         )
-        self._prompt_cache_mode: str = "auto"
+        self._prompt_cache_enabled: bool = False
         # Метки времени запросов по индексу ключа для per-key RPM-лимита.
         # Lock нужен только на короткое резервирование временного слота; во
         # время asyncio.sleep он не удерживается.
         self._request_timestamps: dict[int, list[float]] = {}
         self._rpm_lock = threading.Lock()
-        # Доля цены входа для токенов, прочитанных из кэша (Anthropic: 0.1×,
-        # OpenAI-совместимые: 0.5×). Переопределяется per-provider через
-        # definition.extra["cache_read_factor"].
+        self._cache_creation_factor: float = 1.25
         self._cache_read_factor: float = 0.1
-        self._opencode_project_id = f"proj_{uuid.uuid4().hex}"
-        self._opencode_session_id = f"ses_{uuid.uuid4().hex}"
-
-    # ── Утилиты ──
 
     @staticmethod
     def _calc_backoff(attempt: int, base: float = 2.0, maximum: float = 8.0) -> float:
@@ -223,30 +169,38 @@ class BaseProvider:
     def _credential_index(self, value: int) -> None:
         self._credential_index_ctx.set(int(value))
 
-    # ── Привязка инструментов ──
-
-    def bind_tools(
-        self, tools: list[dict], tool_choice: str = "auto"
-    ) -> _BoundProvider:
-        return _BoundProvider(self, list(tools), tool_choice)
-
-    # ── Override в наследниках ──
-
     def _get_api_key(self) -> str:
         if not self._api_credentials:
             return ""
-        return self._api_credentials[
-            self._credential_index % len(self._api_credentials)
-        ].get("key", "")
+        return self._api_credentials[self._credential_index % len(self._api_credentials)].get(
+            "key", ""
+        )
 
     def _get_proxy(self) -> str:
         if self._api_credentials:
-            proxy = self._api_credentials[
-                self._credential_index % len(self._api_credentials)
-            ].get("proxy", "")
+            proxy = self._api_credentials[self._credential_index % len(self._api_credentials)].get(
+                "proxy", ""
+            )
             if proxy:
                 return proxy
         return self._proxy
+
+    def _http_client_kwargs(self, dynamic_timeout: int) -> dict[str, Any]:
+        """Build shared httpx.AsyncClient kwargs for one API request"""
+
+        kwargs: dict[str, Any] = {
+            "timeout": httpx.Timeout(dynamic_timeout, connect=30.0),
+            "limits": httpx.Limits(
+                max_connections=5, max_keepalive_connections=2, keepalive_expiry=5.0
+            ),
+            "trust_env": False,
+        }
+        proxy = _normalize_proxy_value(self._get_proxy())
+
+        if proxy:
+            kwargs["proxy"] = proxy
+
+        return kwargs
 
     def _credential_count(self) -> int:
         return max(1, len(self._api_credentials))
@@ -281,16 +235,22 @@ class BaseProvider:
         (при нескольких ключах) либо ретраим на том же ключе.
 
         Возвращает новый счётчик ротаций/ретраев. При исчерпании задержек
-        поднимает _all_credentials_failed_error.
+        поднимает ValueError.
         """
+        _RATE_LIMIT_DELAYS: tuple[float, ...] = (5.0, 10.0, 15.0, 30.0)
+
         if rate_limit_rotations >= len(_RATE_LIMIT_DELAYS):
-            raise self._all_credentials_failed_error(
-                status_code, last_error
+            raise ValueError(
+                f"{self._provider_name} API Error {status_code}: all "
+                f"{self._credential_count()} configured API key(s) failed: {last_error}"
             ) from last_error
+
         delay = _RATE_LIMIT_DELAYS[rate_limit_rotations]
         rate_limit_rotations += 1
+
         if self._credential_count() > 1:
             self._rotate_api_credential(f"HTTP {status_code}")
+
         logger.warning(
             f"{self._provider_name} HTTP {status_code} rate limit | "
             f"пауза {delay:.0f}с | попытка {rate_limit_rotations}/{len(_RATE_LIMIT_DELAYS)}"
@@ -331,45 +291,32 @@ class BaseProvider:
             )
             await asyncio.sleep(delay)
 
-    def _cache_enabled(self) -> bool:
-        """Включён ли prompt cache у провайдера (по _prompt_cache_mode)."""
-        mode = str(self._prompt_cache_mode or "").lower()
-        return mode not in {"off", "false", "none", "disabled"}
-
     def _usage_cost(self, usage: dict) -> float:
         """Стоимость запроса в долларах по usage и ценам модели (за 1M токенов).
 
-        Кэш учитывается только если у провайдера включена опция кэша в меню
-        (_prompt_cache_mode). Тогда токены, прочитанные из кэша (cache_read),
-        тарифицируются дешевле обычного входа (коэффициент _cache_read_factor),
-        а запись в кэш (cache_creation) — как обычный вход. Входные токены в
-        usage уже включают кэш-часть, поэтому вычитаем её, чтобы не платить
-        дважды. Если кэш выключен — весь вход по полной цене.
+        Запись в кэш и чтение из него тарифицируются отдельно через
+        _cache_creation_factor и _cache_read_factor. Входные токены уже включают
+        обе кэш-части.
         """
         inp = float(usage.get("input_tokens") or usage.get("input") or 0)
         out = float(usage.get("output_tokens") or usage.get("output") or 0)
-        cache_read = float(
-            usage.get("cache_read_input_tokens") or usage.get("cache_read") or 0
-        )
+        cache_read = float(usage.get("cache_read_input_tokens") or usage.get("cache_read") or 0)
         cache_creation = float(
             usage.get("cache_creation_input_tokens") or usage.get("cache_creation") or 0
         )
-        if inp <= 0 and out <= 0:
-            return 0.0
-        try:
-            from models import get_pricing
-        except ImportError:
-            return 0.0
-        in_price, out_price = get_pricing(self.model)
-        if not self._cache_enabled():
-            return (inp * in_price + out * out_price) / 1_000_000.0
-        regular_input = max(0.0, inp - cache_read - cache_creation)
-        return (
-            regular_input * in_price
-            + cache_creation * in_price
-            + cache_read * in_price * self._cache_read_factor
-            + out * out_price
-        ) / 1_000_000.0
+
+        cached_input = cache_creation + cache_read
+        if cached_input > inp:
+            raise ValueError(f"Cache tokens ({cached_input}) exceed input tokens ({inp})")
+
+        in_price, out_price = get_pricing(model=self.model)
+        regular_input = inp - cached_input
+        input_cost = (
+            regular_input
+            + cache_creation * self._cache_creation_factor
+            + cache_read * self._cache_read_factor
+        ) * in_price
+        return (input_cost + out * out_price) / 1_000_000.0
 
     def spend_usage(self, usage: dict) -> None:
         """Списывает стоимость запроса с баланса текущего ключа.
@@ -377,17 +324,13 @@ class BaseProvider:
         Баланс хранится в .data/apis.json (по умолчанию 0), цена берётся из
         конфигурации модели. Нет цены/ключа в конфиге — списание пропускается.
         """
-        if not self._provider_id or not self._api_credentials:
+        if not self._api_credentials:
             return
-        cost = self._usage_cost(usage)
-        if cost <= 0:
-            return
-        from apis.config import spend_api_credential
 
-        cred = self._api_credentials[
-            self._credential_index % len(self._api_credentials)
-        ]
+        cost = self._usage_cost(usage)
+        cred = self._api_credentials[self._credential_index % len(self._api_credentials)]
         new_balance = spend_api_credential(self._provider_id, cred["key"], cost)
+
         if new_balance is not None:
             cred["balance"] = new_balance
             logger.info(
@@ -395,34 +338,15 @@ class BaseProvider:
                 f"(key {self._credential_index + 1}/{len(self._api_credentials)})"
             )
 
-    def _all_credentials_failed_error(
-        self, status_code: int, last_error: Exception | None
-    ) -> ValueError:
-        return ValueError(
-            f"{self._provider_name} API Error {status_code}: all "
-            f"{self._credential_count()} configured API key(s) failed: {last_error}"
-        )
-
-    def _get_url(self) -> str:
+    def _build_request_url(self) -> str:
+        """Return the request endpoint. Providers may override URL construction."""
         return self._api_url
-
-    def _opencode_headers(self) -> dict[str, str]:
-        if self._provider_id != "opencode":
-            return {}
-        return {
-            "x-opencode-client": "cli",
-            "User-Agent": "opencode/latest/1.17.9/cli",
-            "x-opencode-project": self._opencode_project_id,
-            "x-opencode-session": self._opencode_session_id,
-            "x-opencode-request": f"msg_{uuid.uuid4().hex}",
-        }
 
     def _get_headers(self) -> dict[str, str]:
         headers = {
             "Authorization": f"Bearer {self._get_api_key()}",
             "Content-Type": "application/json",
         }
-        headers.update(self._opencode_headers())
         return headers
 
     def _build_params(self, **kwargs: Any) -> dict[str, Any]:
@@ -432,37 +356,28 @@ class BaseProvider:
         temperature = kwargs.get("temperature", self.temperature)
         if temperature is not None:
             params["temperature"] = temperature
-        if (max_tokens := kwargs.get("max_tokens", self.max_tokens)) is not None:
+
+        max_tokens = kwargs.get("max_tokens", self.max_tokens)
+        if max_tokens is not None:
             params["max_tokens"] = max_tokens
 
         effort = kwargs.get("reasoning_effort", self.reasoning_effort)
         if effort:
             params["reasoning_effort"] = effort
+
         thinking = kwargs.get("thinking", self.thinking)
         if thinking is not None:
             params["chat_template_kwargs"] = {"enable_thinking": thinking}
+
+        response_format = kwargs.get("response_format")
+        if response_format is not None:
+            params["response_format"] = response_format
+
         return params
 
-    def _supports_anthropic_cache_control(self) -> bool:
-        """True for OpenAI-compatible gateways that accept Anthropic cache_control.
-
-        Native OpenAI-compatible models either cache automatically or reject unknown
-        content-block fields. Anthropic-on-OpenRouter style routes accept
-        `cache_control` on message content blocks, so opt in only when the provider
-        config says so or the model/provider clearly points at Claude.
-        """
-        mode = (self._prompt_cache_mode or "auto").lower()
-        if mode in {"off", "false", "none", "disabled"}:
-            return False
-        if mode in {"anthropic", "anthropic_cache_control", "cache_control"}:
-            return True
-        if mode in {"on", "true"}:
-            return (
-                "claude" in (self.model or "").lower()
-                or "anthropic/" in (self.model or "").lower()
-            )
-        model = (self.model or "").lower()
-        return "claude" in model or "anthropic/" in model
+    def _uses_anthropic_cache_control(self) -> bool:
+        """Return whether requests include Anthropic cache_control fields."""
+        return self._prompt_cache_enabled
 
     @staticmethod
     def _as_text_blocks(content: Any) -> list[dict[str, Any]]:
@@ -481,41 +396,57 @@ class BaseProvider:
         return [{"type": "text", "text": "" if content is None else str(content)}]
 
     def _apply_openai_compatible_cache_control(self, params: dict[str, Any]) -> None:
-        """Adds Anthropic-style cache breakpoints for compatible gateways.
+        """Add Anthropic cache breakpoints when explicitly enabled.
 
-        Placement mirrors AnthropicProvider: stable system/history prefix first,
-        volatile latest user/tool turn last. The OpenAI API itself has automatic
-        prompt caching and should not receive these extra fields, so this is gated
-        by _supports_anthropic_cache_control().
+        Placement mirrors AnthropicProvider. The stable system and history prefix
+        comes first. The volatile latest user and tool turn comes last.
         """
-        if not self._supports_anthropic_cache_control():
+        if not self._uses_anthropic_cache_control():
             return
+
         msgs = params.get("messages")
         if not isinstance(msgs, list) or not msgs:
             return
 
         marked = 0
-        for msg in msgs:
-            if not isinstance(msg, dict) or msg.get("role") != "system":
+
+        for message in msgs:
+            if not isinstance(message, dict) or message.get("role") != "system":
                 continue
-            blocks = self._as_text_blocks(msg.get("content"))
+
+            blocks = self._as_text_blocks(message.get("content"))
+
             if blocks:
                 blocks[-1]["cache_control"] = {"type": "ephemeral"}
-                msg["content"] = blocks
+                message["content"] = blocks
                 marked += 1
                 break
 
-        if len(msgs) >= 2 and marked < 4:
-            target = msgs[-2]
-            if isinstance(target, dict):
-                blocks = self._as_text_blocks(target.get("content"))
-                for blk in reversed(blocks):
-                    if isinstance(blk, dict):
-                        blk["cache_control"] = {"type": "ephemeral"}
-                        target["content"] = blocks
-                        break
+        for message in reversed(msgs[:-2]):
+            if marked >= 4:
+                break
 
-    # ── Главный API ──
+            if not isinstance(message, dict) or message.get("role") == "system":
+                continue
+
+            blocks = self._as_text_blocks(message.get("content"))
+
+            if not blocks:
+                continue
+
+            blocks[-1]["cache_control"] = {"type": "ephemeral"}
+            message["content"] = blocks
+            marked += 1
+
+        if marked < 4:
+            message = msgs[-1]
+
+            if isinstance(message, dict) and message.get("role") != "system":
+                blocks = self._as_text_blocks(message.get("content"))
+
+                if blocks:
+                    blocks[-1]["cache_control"] = {"type": "ephemeral"}
+                    message["content"] = blocks
 
     async def ainvoke(self, messages: list[BaseMessage], **kwargs) -> AIMessage:
         self._reset_api_credential_index()
@@ -536,22 +467,18 @@ class BaseProvider:
         params = self._build_params(**kwargs)
         params["messages"] = self._convert_messages(messages)
         params["stream"] = True
-        # OpenAI-совместимые провайдеры (включая onlysq) НЕ шлют usage в стриме
-        # без этого флага → CLI не получает реальные prompt_tokens и откатывается
-        # на эвристику (cl100k_base), которая в разы недосчитывает (700k→9k).
+        # Некоторые провайдеры не шлют usage в стриме без этого флага
         params["stream_options"] = {"include_usage": True}
         if stop := kwargs.get("stop"):
             params["stop"] = stop
+
         if tools := kwargs.get("tools"):
             params["tools"] = tools
             params["tool_choice"] = kwargs.get("tool_choice", "auto")
+
         self._apply_openai_compatible_cache_control(params)
 
-        last_error: Exception | None = None
-
-        async def _retry_or_reraise(
-            exc: Exception, reason: str, *, partial_aborts: bool
-        ) -> None:
+        async def _retry_or_reraise(exc: Exception, reason: str, *, partial_aborts: bool) -> None:
             # Единая обработка ретраябельных ошибок стрима. partial_aborts=True
             # означает, что при уже отданной части ответа повтор продублирует
             # контент → пробрасываем наверх. Иначе спим перед следующей попыткой.
@@ -570,6 +497,7 @@ class BaseProvider:
 
         attempt = 0
         rate_limit_rotations = 0
+        last_error: Exception | None = None
         while attempt < self.max_retries:
             yielded_any = False
             try:
@@ -579,10 +507,7 @@ class BaseProvider:
                 return
             except _RetryableStreamError as e:
                 last_error = e
-                if (
-                    e.status_code in self._CREDENTIAL_ROTATE_STATUS_CODES
-                    and not yielded_any
-                ):
+                if e.status_code in self._CREDENTIAL_ROTATE_STATUS_CODES and not yielded_any:
                     rate_limit_rotations = await self._handle_rate_limit(
                         e.status_code,
                         last_error,
@@ -612,31 +537,22 @@ class BaseProvider:
             f"{self._provider_name} stream error after {self.max_retries} attempts: {last_error}"
         )
 
-    async def _astream_attempt(
-        self, params: dict[str, Any]
-    ) -> AsyncIterator[AIMessageChunk]:
+    async def _astream_attempt(self, params: dict[str, Any]) -> AsyncIterator[AIMessageChunk]:
         await self._throttle_rpm()
-        proxy = self._get_proxy() or None
         dynamic_timeout = self._calc_timeout(params)
         full_reasoning = ""
         line_buffer = ""
         decoder = codecs.getincrementaldecoder("utf-8")()
         saw_terminal = False
+        raw_events: list[dict[str, Any]] = []
 
-        client_kwargs: dict[str, Any] = {
-            "timeout": httpx.Timeout(dynamic_timeout, connect=30.0),
-            "limits": httpx.Limits(
-                max_connections=5, max_keepalive_connections=2, keepalive_expiry=5.0
-            ),
-        }
-        if proxy:
-            client_kwargs["proxy"] = proxy
+        client_kwargs = self._http_client_kwargs(dynamic_timeout)
 
         async with (
             httpx.AsyncClient(**client_kwargs) as client,
             client.stream(
                 "POST",
-                self._get_url(),
+                self._build_request_url(),
                 json=params,
                 headers=self._get_headers(),
             ) as resp,
@@ -657,11 +573,7 @@ class BaseProvider:
                 )
             if resp.status_code != 200:
                 error_text = (await resp.aread()).decode("utf-8", errors="ignore")
-                if _is_transient_401(resp.status_code, error_text):
-                    raise _RetryableStreamError(
-                        resp.status_code,
-                        f"{self._provider_name} transient 401 (upstream): {error_text}",
-                    )
+
                 raise ValueError(
                     _format_api_error(
                         self._provider_name,
@@ -694,6 +606,7 @@ class BaseProvider:
                     data_str = line[len("data:") :].strip()
                     if data_str == "[DONE]":
                         saw_terminal = True
+                        log_api_raw(finalize_openai_chat_stream(raw_events))
                         # Явно отмечаем корректное завершение даже у прокси,
                         # которые не прислали finish_reason в предыдущем чанке.
                         yield AIMessageChunk(
@@ -706,8 +619,10 @@ class BaseProvider:
                         chunk = json.loads(data_str)
                     except json.JSONDecodeError:
                         continue
+                    raw_events.append(chunk)
 
                     if "error" in chunk and isinstance(chunk["error"], dict | str):
+                        log_api_raw({"error": chunk["error"]})
                         err = chunk["error"]
                         if isinstance(err, dict):
                             msg = err.get("message", str(err))
@@ -727,14 +642,7 @@ class BaseProvider:
                                 code,
                                 f"{self._provider_name} stream error: {msg}",
                             )
-                        # Ложный 401 от прокси (Perplexity/invalid_api_key)
-                        # детектим по тексту — поле code приходит в разном
-                        # виде (int/str/None), полагаться на него нельзя.
-                        if _is_transient_401(code or 401, msg):
-                            raise _RetryableStreamError(
-                                401,
-                                f"{self._provider_name} transient 401 (upstream): {msg}",
-                            )
+
                         raise ValueError(f"{self._provider_name} stream error: {msg}")
 
                     choices = chunk.get("choices", [])
@@ -754,15 +662,11 @@ class BaseProvider:
 
                     delta = choices[0].get("delta", {})
                     content = delta.get("content") or ""
-                    reasoning = (
-                        delta.get("reasoning_content") or delta.get("reasoning") or ""
-                    )
+                    reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
                     if reasoning:
                         full_reasoning += reasoning
 
-                    tool_call_chunks = self._parse_streaming_tool_calls(
-                        delta.get("tool_calls")
-                    )
+                    tool_call_chunks = self._parse_streaming_tool_calls(delta.get("tool_calls"))
 
                     usage = chunk.get("usage")
                     usage_metadata = self._convert_usage(usage) if usage else {}
@@ -776,9 +680,7 @@ class BaseProvider:
                     yield AIMessageChunk(
                         content=content,
                         tool_call_chunks=tool_call_chunks,
-                        additional_kwargs=(
-                            {"reasoning_content": reasoning} if reasoning else {}
-                        ),
+                        additional_kwargs=({"reasoning_content": reasoning} if reasoning else {}),
                         response_metadata={
                             "finish_reason": finish_reason,
                             "stream_complete": bool(finish_reason is not None),
@@ -792,18 +694,29 @@ class BaseProvider:
             # a successful stop. Surface it as metadata instead of silently
             # treating EOF as completion.
             if not saw_terminal:
+                log_api_raw(finalize_openai_chat_stream(raw_events))
                 logger.warning(
                     "{} stream ended without [DONE] or finish_reason",
                     self._provider_name,
                 )
+                # Чистое закрытие тела без терминального события: контент уже
+                # доставлен, транспортной ошибки не было. Отличаем от обрыва
+                # по таймауту/протоколу — такой ответ принимаем как есть
+                # (см. stream_eof_clean в _retry), иначе провайдеры без
+                # [DONE] заставляли бы перегенерировать весь запрос.
                 yield AIMessageChunk(
                     content="",
                     response_metadata={
                         "finish_reason": None,
                         "stream_complete": False,
                         "stream_incomplete": True,
+                        "stream_eof_clean": True,
                     },
                 )
+            else:
+                # Some OpenAI-compatible servers omit [DONE] but do send a
+                # terminal finish_reason. Log the reconstructed final response.
+                log_api_raw(finalize_openai_chat_stream(raw_events))
 
     @staticmethod
     def _convert_usage(usage: dict[str, Any] | None) -> dict[str, Any]:
@@ -824,8 +737,6 @@ class BaseProvider:
             result["cache_read_input_tokens"] = cached_tokens
         return result
 
-    # ── Convert messages → OpenAI-compatible dicts ──
-
     def _convert_messages(self, messages: list[BaseMessage]) -> list[dict[str, Any]]:
         result = []
         for msg in messages:
@@ -836,8 +747,7 @@ class BaseProvider:
                 content = ""
             elif isinstance(content, list):
                 has_image = any(
-                    isinstance(p, dict) and p.get("type") == "image_url"
-                    for p in content
+                    isinstance(p, dict) and p.get("type") == "image_url" for p in content
                 )
                 if has_image:
                     normalized: list[Any] = []
@@ -923,15 +833,11 @@ class BaseProvider:
                 continue
             try:
                 args = (
-                    json.loads(func_args_str)
-                    if isinstance(func_args_str, str)
-                    else func_args_str
+                    json.loads(func_args_str) if isinstance(func_args_str, str) else func_args_str
                 )
             except json.JSONDecodeError:
                 args = {}
-            result.append(
-                {"name": func_name, "args": args, "id": tc_id, "type": "tool_call"}
-            )
+            result.append({"name": func_name, "args": args, "id": tc_id, "type": "tool_call"})
         return result
 
     def _parse_response(self, data: dict[str, Any]) -> AIMessage:
@@ -944,9 +850,7 @@ class BaseProvider:
             content = message.get("content", "") or ""
 
             raw_tool_calls = message.get("tool_calls")
-            tool_calls = (
-                self._parse_tool_calls(raw_tool_calls) if raw_tool_calls else []
-            )
+            tool_calls = self._parse_tool_calls(raw_tool_calls) if raw_tool_calls else []
 
             usage = data.get("usage", {})
             usage_metadata = self._convert_usage(usage)
@@ -1024,21 +928,13 @@ class BaseProvider:
 
     async def _http_post(self, params: dict[str, Any]) -> AIMessage:
         name = self._provider_name
-        url = self._get_url()
+        url = self._build_request_url()
         dynamic_timeout = self._calc_timeout(params)
 
         async def _make_request(attempt: int) -> httpx.Response:
             await self._throttle_rpm()
             headers = self._get_headers()
-            proxy = self._get_proxy() or None
-            client_kwargs: dict[str, Any] = {
-                "timeout": httpx.Timeout(dynamic_timeout, connect=30.0),
-                "limits": httpx.Limits(
-                    max_connections=5, max_keepalive_connections=2, keepalive_expiry=5.0
-                ),
-            }
-            if proxy:
-                client_kwargs["proxy"] = proxy
+            client_kwargs = self._http_client_kwargs(dynamic_timeout)
 
             async with httpx.AsyncClient(**client_kwargs) as client:
                 resp = await client.post(url, json=params, headers=headers)
@@ -1065,11 +961,7 @@ class BaseProvider:
                         resp.headers.get("content-type") or "",
                     ),
                 )
-            if _is_transient_401(resp.status_code, error_text):
-                raise _RetryableStreamError(
-                    resp.status_code,
-                    f"{name} transient 401 (upstream): {error_text}",
-                )
+
             raise ValueError(
                 _format_api_error(
                     name,
@@ -1094,7 +986,9 @@ class BaseProvider:
 
         # Парсинг вне retry-цикла: его исключения (JSONDecodeError/KeyError)
         # не должны ретраиться — это баги, а не сетевые ошибки.
-        return self._parse_response(resp.json())
+        data = resp.json()
+        log_api_raw(data)
+        return self._parse_response(data)
 
 
 __all__ = ["BaseProvider"]

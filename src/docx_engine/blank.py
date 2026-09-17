@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import zipfile
-from dataclasses import dataclass
 
 XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
 DOC_NS = (
@@ -91,15 +90,6 @@ def _decimal_levels():
             f'<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="{720 * (ilvl + 1)}" w:hanging="360"/></w:pPr></w:lvl>'
         )
     return x
-
-
-@dataclass
-class CustomNumberingLevel:
-    num_fmt: str
-    lvl_text: str
-    indent_left: int
-    hanging: int = 360
-    start: int = 1
 
 
 def _custom_levels(levels):

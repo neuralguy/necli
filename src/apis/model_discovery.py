@@ -1,8 +1,17 @@
-"""Автообнаружение моделей через GET {base_url}/models.
+"""Discover and synchronize provider model catalogs through their APIs
 
-Поддерживает OpenAI-совместимый формат (большинство провайдеров),
-Ollama (свой формат), и заглушки для Anthropic/Google (у них нет /models endpoint
-в публичном API — список моделей хардкод).
+Constants:
+    _PRESERVE_PRICES_PROVIDERS - Identifies providers whose manual prices are preserved
+    _LOCAL_PROVIDER_IDS - Identifies providers that use local servers
+
+Functions:
+    _fetch_openai_compatible - Retrieves an OpenAI-compatible model catalog
+    _fetch_ollama - Retrieves an Ollama model catalog
+    _is_local_url - Identifies local server URLs
+    _fetch_provider_models - Selects the provider endpoint and retrieves its models
+    _discover_async - Enforces the total discovery deadline and reports timeouts
+    discover_models - Runs discovery from synchronous or asynchronous callers
+    sync_models - Persists discovered models using add-only or replacement mode
 """
 
 from __future__ import annotations
@@ -14,8 +23,8 @@ import httpx
 
 from apis.config import add_model_to_provider, get_api_key, remove_model_from_provider
 from apis.registry import get_definition, reload_providers
-from logger import logger
-from models import DEFAULT_CONTEXT_LIMIT
+from config.constants import DEFAULT_CONTEXT_LIMIT
+from config.logger import logger
 
 # Анти-перезапись цен: модели в этом списке имеют ручные цены в JSON-определениях,
 # при синке цены НЕ обновляются (источник истины — JSON).
@@ -28,7 +37,7 @@ async def _fetch_openai_compatible(
     """GET {base_url}/models → список моделей в OpenAI-формате."""
     url = base_url.rstrip("/") + "/models"
     async with httpx.AsyncClient(
-        timeout=httpx.Timeout(timeout, connect=30.0)
+        timeout=httpx.Timeout(timeout, connect=30.0), trust_env=False
     ) as client:
         resp = await client.get(url, headers=headers)
         if resp.status_code != 200:
@@ -88,7 +97,7 @@ async def _fetch_ollama(base_url: str, timeout: int) -> list[dict]:
     api_base = api_base.removesuffix("/v1")
     url = api_base + "/api/tags"
     async with httpx.AsyncClient(
-        timeout=httpx.Timeout(timeout, connect=30.0)
+        timeout=httpx.Timeout(timeout, connect=30.0), trust_env=False
     ) as client:
         resp = await client.get(url)
         if resp.status_code != 200:
@@ -124,14 +133,11 @@ _LOCAL_PROVIDER_IDS = {"ollama", "lmstudio"}
 
 
 def _is_local_url(base_url: str) -> bool:
-    return (
-        ("localhost" in base_url)
-        or ("127.0.0.1" in base_url)
-        or ("0.0.0.0" in base_url)
-    )
+    return ("localhost" in base_url) or ("127.0.0.1" in base_url) or ("0.0.0.0" in base_url)
 
 
-async def _discover_async(provider_id: str) -> list[dict]:
+async def _fetch_provider_models(provider_id: str) -> list[dict]:
+    """Select the provider endpoint and retrieve its model catalog"""
     defn = get_definition(provider_id)
     if defn is None:
         raise KeyError(f"Provider '{provider_id}' not found")
@@ -180,6 +186,18 @@ async def _discover_async(provider_id: str) -> list[dict]:
         raise
 
 
+async def _discover_async(provider_id: str) -> list[dict]:
+    """Bound model discovery duration and report deadline expiration"""
+    try:
+        return await asyncio.wait_for(
+            fut=_fetch_provider_models(provider_id=provider_id), timeout=5.0
+        )
+    except asyncio.TimeoutError as exc:
+        raise TimeoutError(
+            f"Model discovery for '{provider_id}' timed out after 5 seconds"
+        ) from exc
+
+
 def discover_models(provider_id: str) -> list[dict]:
     """Синхронная обёртка. Возвращает список dict-моделей.
 
@@ -224,39 +242,37 @@ def sync_models(provider_id: str, *, replace: bool = False) -> dict[str, Any]:
 
     preserve_prices = provider_id in _PRESERVE_PRICES_PROVIDERS
 
+    existing_by_id = {m.id: m for m in defn.models}
+
     if replace:
-        for old_id in existing_ids:
+        for old_id in existing_ids - discovered_ids:
             remove_model_from_provider(provider_id, old_id)
             removed.append(old_id)
-        for m in discovered:
-            add_model_to_provider(
-                provider_id,
-                m["id"],
-                m["display_name"],
-                m["context_window"],
-                m["input_price"],
-                m["output_price"],
-            )
-            added.append(m["id"])
-    else:
-        existing_by_id = {m.id: m for m in defn.models}
-        for m in discovered:
-            if m["id"] in existing_by_id:
-                kept.append(m["id"])
-                continue
-            # Если для провайдера фиксированы цены — для НОВЫХ моделей ставим 0.0,
-            # пользователь сам пропишет если нужно
-            in_price = 0.0 if preserve_prices else m["input_price"]
-            out_price = 0.0 if preserve_prices else m["output_price"]
-            add_model_to_provider(
-                provider_id,
-                m["id"],
-                m["display_name"],
-                m["context_window"],
-                in_price,
-                out_price,
-            )
-            added.append(m["id"])
+
+    for m in discovered:
+        if m["id"] in existing_by_id and not replace:
+            kept.append(m["id"])
+            continue
+
+        if m["id"] in existing_by_id:
+            remove_model_from_provider(provider_id, m["id"])
+
+        if preserve_prices:
+            in_price = 0.0
+            out_price = 0.0
+        else:
+            in_price = m["input_price"]
+            out_price = m["output_price"]
+
+        add_model_to_provider(
+            provider_id=provider_id,
+            model_id=m["id"],
+            display_name=m["display_name"],
+            context_window=m["context_window"],
+            input_price=in_price,
+            output_price=out_price,
+        )
+        added.append(m["id"])
 
     reload_providers()
     logger.info(

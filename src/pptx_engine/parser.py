@@ -1,19 +1,38 @@
-"""Parsing of PPTX slide XML into the core model.
+"""Parse PPTX package XML into the editable presentation object model
 
-The parser is intentionally conservative. Unsupported OOXML remains a
-``passthrough`` element with its exact source XML, rather than being discarded.
+Functions
+- parse_theme: Resolves the presentation colour scheme from theme XML when a theme part exists
+- _fragment: Wraps an OOXML source fragment with namespaces required for ElementTree parsing
+- _find_xfrm: Reads DrawingML transform geometry from a presentation element
+- _parse_fill: Converts supported DrawingML fill XML into the model fill representation
+- _parse_stroke: Converts supported DrawingML line XML into the model stroke representation
+- _parse_run: Converts one DrawingML text run, field, or break into a TextRun model
+- _parse_paragraph: Converts one DrawingML paragraph into a Paragraph model
+- _parse_text: Converts one DrawingML text body into a TextBody model
+- _non_visual: Reads required identity and optional metadata from drawing non-visual properties
+- _parse_shape: Converts one shape XML element into an editable shape or text model element
+- _parse_picture: Converts one picture XML element into an editable picture model element
+- _parse_table: Converts one table graphic frame into an editable table model element
+- _parse_chart: Extracts basic chart metadata and cached series values from chart XML
+- _parse_group: Converts one grouped shape XML element and its children into a group model element
+- _parse_node: Dispatches one supported slide drawing XML element to its model parser
+- _parse_background: Extracts the slide background fill from source XML
+- parse_slide: Parses one slide XML part while preserving source ranges needed for round-trip serialization
+- _placeholder_transforms: Extracts inherited placeholder geometry from layout or master XML
+- _apply_placeholder_geometry: Applies layout or master geometry to zero-sized slide placeholders
+- parse_deck: Parses presentation metadata, slides, relationships, theme, and placeholder inheritance from an archive
 """
 
 from __future__ import annotations
 
-import contextlib
 import re
 from dataclasses import replace
 from typing import Any
 from xml.etree import ElementTree as ET
 
-from .archive import PackageArchive, resolve_target
-from .models import (
+from pptx_engine.archive import PackageArchive, resolve_target
+from pptx_engine.constants import A_NS, C_NS, NS, R_NS
+from pptx_engine.models import (
     ByteAnchor,
     Deck,
     Element,
@@ -24,11 +43,7 @@ from .models import (
     TextRun,
     Transform,
 )
-from .xmlutil import (
-    A_NS,
-    C_NS,
-    NS,
-    R_NS,
+from pptx_engine.xmlutil import (
     attr_float,
     attr_int,
     colour_from_node,
@@ -38,296 +53,442 @@ from .xmlutil import (
     tag_ranges,
 )
 
-_FRAGMENT_PREFIX = (
-    f'<root xmlns:p="{NS["p"]}" xmlns:a="{A_NS}" xmlns:r="{R_NS}" xmlns:c="{C_NS}">'
-)
-_FRAGMENT_SUFFIX = "</root>"
-
 
 def parse_theme(xml: str | None) -> dict[str, str]:
-    if not xml:
+    """Resolve the presentation colour scheme when a theme part exists"""
+
+    if xml is None:
         return {}
-    try:
-        root = parse_xml(xml)
-    except ET.ParseError:
-        return {}
+
+    root = parse_xml(xml=xml)
+
     out: dict[str, str] = {}
-    scheme = root.find(".//a:clrScheme", NS)
+    scheme = root.find(path=".//a:clrScheme", namespaces=NS)
     if scheme is None:
         return out
+
     for node in scheme:
-        name = local(node.tag)
-        out[name] = colour_from_node(node, out, "000000").lstrip("#")[:6]
+        name = local(tag=node.tag)
+        out[name] = colour_from_node(
+            node=node,
+            theme=out,
+            default="000000",
+        ).lstrip("#")[:6]
+
     return out
 
 
 def _fragment(xml: str) -> ET.Element:
-    return parse_xml(_FRAGMENT_PREFIX + xml + _FRAGMENT_SUFFIX)
+    """Wrap an OOXML source fragment with namespaces required for parsing"""
 
-
-def _find_xfrm(node: ET.Element) -> Transform:
-    xfrm = node.find(".//a:xfrm", NS)
-    if xfrm is None:
-        xfrm = node.find(".//p:xfrm", NS)
-    if xfrm is None:
-        return Transform()
-    off = xfrm.find("a:off", NS)
-    ext = xfrm.find("a:ext", NS)
-    return Transform(
-        EmuRect(
-            attr_int(off, "x"),
-            attr_int(off, "y"),
-            attr_int(ext, "cx"),
-            attr_int(ext, "cy"),
-        ),
-        attr_int(xfrm, "rot"),
-        xfrm.get("flipH") in {"1", "true"},
-        xfrm.get("flipV") in {"1", "true"},
+    return parse_xml(
+        xml=(
+            f'<root xmlns:p="{NS["p"]}" xmlns:a="{A_NS}" '
+            f'xmlns:r="{R_NS}" xmlns:c="{C_NS}">{xml}</root>'
+        )
     )
 
 
-def _parse_fill(
-    parent: ET.Element | None, theme: dict[str, str]
-) -> dict[str, Any] | None:
+def _find_xfrm(node: ET.Element) -> Transform:
+    """Read DrawingML transform geometry from a presentation element"""
+
+    xfrm = node.find(path=".//a:xfrm", namespaces=NS)
+    if xfrm is None:
+        xfrm = node.find(path=".//p:xfrm", namespaces=NS)
+
+    if xfrm is None:
+        return Transform()
+
+    off = xfrm.find(path="a:off", namespaces=NS)
+    ext = xfrm.find(path="a:ext", namespaces=NS)
+    return Transform(
+        offset=EmuRect(
+            x=attr_int(element=off, key="x"),
+            y=attr_int(element=off, key="y"),
+            cx=attr_int(element=ext, key="cx"),
+            cy=attr_int(element=ext, key="cy"),
+        ),
+        rot=attr_int(element=xfrm, key="rot"),
+        flip_h=xfrm.get(key="flipH") in {"1", "true"},
+        flip_v=xfrm.get(key="flipV") in {"1", "true"},
+    )
+
+
+def _parse_fill(parent: ET.Element | None, theme: dict[str, str]) -> dict[str, Any] | None:
+    """Convert supported DrawingML fill XML into the model fill representation"""
+
     if parent is None:
         return None
-    no_fill = parent.find("a:noFill", NS)
+
+    no_fill = parent.find(path="a:noFill", namespaces=NS)
     if no_fill is not None:
         return {"type": "none"}
-    solid = parent.find("a:solidFill", NS)
+
+    solid = parent.find(path="a:solidFill", namespaces=NS)
     if solid is not None:
-        return {"type": "solid", "color": colour_from_node(solid, theme)}
-    grad = parent.find("a:gradFill", NS)
+        return {
+            "type": "solid",
+            "color": colour_from_node(node=solid, theme=theme),
+        }
+
+    grad = parent.find(path="a:gradFill", namespaces=NS)
     if grad is not None:
         stops: list[dict[str, Any]] = []
-        for gs in grad.findall(".//a:gs", NS):
+        for gs in grad.findall(path=".//a:gs", namespaces=NS):
             stops.append(
                 {
-                    "pos": attr_float(gs, "pos") / 100000.0,
-                    "color": colour_from_node(gs, theme),
+                    "pos": attr_float(element=gs, key="pos") / 100000.0,
+                    "color": colour_from_node(node=gs, theme=theme),
                 }
             )
-        lin = grad.find("a:lin", NS)
-        path = grad.find("a:path", NS)
+
+        lin = grad.find(path="a:lin", namespaces=NS)
+        path = grad.find(path="a:path", namespaces=NS)
+        angle = 0.0
+        if lin is not None:
+            angle = attr_float(element=lin, key="ang") / 60000.0
+
+        path_name = None
+        if path is not None:
+            path_name = path.get(key="path")
+
         return {
             "type": "gradient",
             "stops": stops,
-            "angle": attr_float(lin, "ang") / 60000.0 if lin is not None else 0.0,
-            "path": path.get("path") if path is not None else None,
+            "angle": angle,
+            "path": path_name,
         }
-    blip = parent.find("a:blipFill", NS)
+
+    blip = parent.find(path="a:blipFill", namespaces=NS)
     if blip is not None:
-        embedded = blip.find("a:blip", NS)
-        rel_id = embedded.get(qn("r", "embed")) if embedded is not None else None
+        embedded = blip.find(path="a:blip", namespaces=NS)
+        rel_id = None
+        if embedded is not None:
+            rel_id = embedded.get(key=qn(prefix="r", local="embed"))
+
         return {"type": "image", "rel_id": rel_id}
-    patt = parent.find("a:pattFill", NS)
+
+    patt = parent.find(path="a:pattFill", namespaces=NS)
     if patt is not None:
         return {
             "type": "pattern",
-            "preset": patt.get("prst", "pct5"),
-            "fg": colour_from_node(patt.find("a:fgClr", NS), theme),
-            "bg": colour_from_node(patt.find("a:bgClr", NS), theme),
+            "preset": patt.get(key="prst", default="pct5"),
+            "fg": colour_from_node(
+                node=patt.find(path="a:fgClr", namespaces=NS),
+                theme=theme,
+            ),
+            "bg": colour_from_node(
+                node=patt.find(path="a:bgClr", namespaces=NS),
+                theme=theme,
+            ),
         }
+
     return None
 
 
-def _parse_stroke(
-    parent: ET.Element | None, theme: dict[str, str]
-) -> dict[str, Any] | None:
+def _parse_stroke(parent: ET.Element | None, theme: dict[str, str]) -> dict[str, Any] | None:
+    """Convert supported DrawingML line XML into the model stroke representation"""
+
     if parent is None:
         return None
-    line = parent.find("a:ln", NS)
+
+    line = parent.find(path="a:ln", namespaces=NS)
     if line is None:
         return None
-    fill = _parse_fill(line, theme) or {"type": "none"}
+
+    fill = _parse_fill(parent=line, theme=theme) or {"type": "none"}
     stroke: dict[str, Any] = {
         "fill": fill,
-        "width": attr_int(line, "w", 12700),
+        "width": attr_int(element=line, key="w", default=12700),
         "dash": None,
-        "cap": line.get("cap"),
+        "cap": line.get(key="cap"),
     }
-    dash = line.find("a:prstDash", NS)
+    dash = line.find(path="a:prstDash", namespaces=NS)
     if dash is not None:
-        stroke["dash"] = dash.get("val")
+        stroke["dash"] = dash.get(key="val")
+
     for source, key in (("a:headEnd", "head_end"), ("a:tailEnd", "tail_end")):
-        end = line.find(source, NS)
-        if end is not None and end.get("type") not in {None, "none"}:
+        end = line.find(path=source, namespaces=NS)
+        if end is None:
+            continue
+
+        end_type = end.get(key="type")
+        if end_type not in {None, "none"}:
             stroke[key] = {
-                "type": end.get("type"),
-                "w": end.get("w"),
-                "len": end.get("len"),
+                "type": end_type,
+                "w": end.get(key="w"),
+                "len": end.get(key="len"),
             }
+
     return stroke
 
 
 def _parse_run(node: ET.Element, theme: dict[str, str]) -> TextRun:
-    rpr = node.find("a:rPr", NS)
-    text_node = node.find("a:t", NS)
-    text = (
-        ("\n" if local(node.tag) == "br" else "")
-        if text_node is None
-        else text_node.text or ""
-    )
-    font_size = (
-        attr_float(rpr, "sz") / 100.0 if rpr is not None and rpr.get("sz") else None
-    )
-    latin = rpr.find("a:latin", NS) if rpr is not None else None
-    color_fill = rpr.find("a:solidFill", NS) if rpr is not None else None
+    """Convert one DrawingML text run, field, or break into a TextRun model"""
+
+    rpr = node.find(path="a:rPr", namespaces=NS)
+    text_node = node.find(path="a:t", namespaces=NS)
+
+    text = ""
+    if text_node is not None:
+        text = text_node.text or ""
+    elif local(tag=node.tag) == "br":
+        text = "\n"
+
+    bold = None
+    italic = None
+    underline = None
+    strike = None
+    font_size = None
+    font_family = None
+    color = None
     hyperlink = None
+    baseline = None
+    letter_spacing = None
+
     if rpr is not None:
-        hlink = rpr.find("a:hlinkClick", NS)
+        bold_value = rpr.get(key="b")
+        if bold_value is not None:
+            bold = bold_value in {"1", "true"}
+
+        italic_value = rpr.get(key="i")
+        if italic_value is not None:
+            italic = italic_value in {"1", "true"}
+
+        underline = rpr.get(key="u") not in {None, "none"}
+        strike = rpr.get(key="strike") not in {None, "noStrike"}
+
+        if rpr.get(key="sz") is not None:
+            font_size = attr_float(element=rpr, key="sz") / 100.0
+
+        latin = rpr.find(path="a:latin", namespaces=NS)
+        if latin is not None:
+            font_family = latin.get(key="typeface")
+
+        color_fill = rpr.find(path="a:solidFill", namespaces=NS)
+        if color_fill is not None:
+            color = colour_from_node(node=color_fill, theme=theme)
+
+        hlink = rpr.find(path="a:hlinkClick", namespaces=NS)
         if hlink is not None:
-            hyperlink = hlink.get(qn("r", "id")) or hlink.get("action")
+            hyperlink = hlink.get(key=qn(prefix="r", local="id")) or hlink.get(key="action")
+
+        if rpr.get(key="baseline") is not None:
+            baseline = attr_float(element=rpr, key="baseline") / 1000.0
+
+        if rpr.get(key="spc") is not None:
+            letter_spacing = attr_float(element=rpr, key="spc") / 100.0
+
+    field = None
+    if local(tag=node.tag) == "fld":
+        field = node.get(key="type")
+
     return TextRun(
         text=text,
-        bold=(rpr.get("b") in {"1", "true"})
-        if rpr is not None and rpr.get("b") is not None
-        else None,
-        italic=(rpr.get("i") in {"1", "true"})
-        if rpr is not None and rpr.get("i") is not None
-        else None,
-        underline=(rpr.get("u") not in {None, "none"}) if rpr is not None else None,
-        strike=(rpr.get("strike") not in {None, "noStrike"})
-        if rpr is not None
-        else None,
+        bold=bold,
+        italic=italic,
+        underline=underline,
+        strike=strike,
         font_size=font_size,
-        font_family=latin.get("typeface") if latin is not None else None,
-        color=colour_from_node(color_fill, theme) if color_fill is not None else None,
+        font_family=font_family,
+        color=color,
         hyperlink=hyperlink,
-        baseline=attr_float(rpr, "baseline") / 1000.0
-        if rpr is not None and rpr.get("baseline")
-        else None,
-        letter_spacing=attr_float(rpr, "spc") / 100.0
-        if rpr is not None and rpr.get("spc")
-        else None,
-        field=node.get("type") if local(node.tag) == "fld" else None,
+        baseline=baseline,
+        letter_spacing=letter_spacing,
+        field=field,
     )
 
 
 def _parse_paragraph(node: ET.Element, theme: dict[str, str]) -> Paragraph:
-    ppr = node.find("a:pPr", NS)
+    """Convert one DrawingML paragraph into a Paragraph model"""
+
+    ppr = node.find(path="a:pPr", namespaces=NS)
     align_map = {"l": "left", "ctr": "center", "r": "right", "just": "justify"}
-    paragraph = Paragraph(
-        align=align_map.get(ppr.get("algn")) if ppr is not None else None,
-        level=attr_int(ppr, "lvl") if ppr is not None and ppr.get("lvl") else None,
-        mar_l=attr_int(ppr, "marL") if ppr is not None and ppr.get("marL") else None,
-        indent=attr_int(ppr, "indent")
-        if ppr is not None and ppr.get("indent")
-        else None,
-    )
+
+    align = None
+    level = None
+    mar_l = None
+    indent = None
     if ppr is not None:
-        line = ppr.find("a:lnSpc/a:spcPct", NS)
-        exact = ppr.find("a:lnSpc/a:spcPts", NS)
-        before = ppr.find("a:spcBef/a:spcPts", NS)
-        after = ppr.find("a:spcAft/a:spcPts", NS)
+        align = align_map.get(ppr.get(key="algn"))
+        if ppr.get(key="lvl") is not None:
+            level = attr_int(element=ppr, key="lvl")
+
+        if ppr.get(key="marL") is not None:
+            mar_l = attr_int(element=ppr, key="marL")
+
+        if ppr.get(key="indent") is not None:
+            indent = attr_int(element=ppr, key="indent")
+
+    paragraph = Paragraph(
+        align=align,
+        level=level,
+        mar_l=mar_l,
+        indent=indent,
+    )
+
+    if ppr is not None:
+        line = ppr.find(path="a:lnSpc/a:spcPct", namespaces=NS)
+        exact = ppr.find(path="a:lnSpc/a:spcPts", namespaces=NS)
+        before = ppr.find(path="a:spcBef/a:spcPts", namespaces=NS)
+        after = ppr.find(path="a:spcAft/a:spcPts", namespaces=NS)
         if line is not None:
-            paragraph.line_height = attr_float(line, "val") / 1000.0
+            paragraph.line_height = attr_float(element=line, key="val") / 1000.0
+
         if exact is not None:
-            paragraph.line_exact = attr_float(exact, "val") / 100.0
+            paragraph.line_exact = attr_float(element=exact, key="val") / 100.0
+
         if before is not None:
-            paragraph.space_before = attr_float(before, "val") / 100.0
+            paragraph.space_before = attr_float(element=before, key="val") / 100.0
+
         if after is not None:
-            paragraph.space_after = attr_float(after, "val") / 100.0
+            paragraph.space_after = attr_float(element=after, key="val") / 100.0
+
         bu_none, bu_char, bu_num = (
-            ppr.find("a:buNone", NS),
-            ppr.find("a:buChar", NS),
-            ppr.find("a:buAutoNum", NS),
+            ppr.find(path="a:buNone", namespaces=NS),
+            ppr.find(path="a:buChar", namespaces=NS),
+            ppr.find(path="a:buAutoNum", namespaces=NS),
         )
         if bu_none is not None:
             paragraph.bullet = {"type": "none"}
         elif bu_char is not None:
-            paragraph.bullet = {"type": "char", "char": bu_char.get("char", "•")}
+            paragraph.bullet = {
+                "type": "char",
+                "char": bu_char.get(key="char", default="•"),
+            }
         elif bu_num is not None:
             paragraph.bullet = {
                 "type": "number",
-                "num_type": bu_num.get("type", "arabicPeriod"),
+                "num_type": bu_num.get(key="type", default="arabicPeriod"),
             }
+
     for child in node:
-        if local(child.tag) in {"r", "fld", "br"}:
-            paragraph.runs.append(_parse_run(child, theme))
+        if local(tag=child.tag) in {"r", "fld", "br"}:
+            paragraph.runs.append(_parse_run(node=child, theme=theme))
+
     if not paragraph.runs:
-        paragraph.runs.append(TextRun(""))
+        paragraph.runs.append(TextRun(text=""))
+
     return paragraph
 
 
 def _parse_text(node: ET.Element, theme: dict[str, str]) -> TextBody | None:
-    tx_body = node.find("p:txBody", NS)
+    """Convert one DrawingML text body into a TextBody model"""
+
+    tx_body = node.find(path="p:txBody", namespaces=NS)
     if tx_body is None:
-        tx_body = node.find("a:txBody", NS)
+        tx_body = node.find(path="a:txBody", namespaces=NS)
+
     if tx_body is None:
         return None
-    body_pr = tx_body.find("a:bodyPr", NS)
-    anchor = (
-        {"t": "top", "ctr": "middle", "b": "bottom"}.get(body_pr.get("anchor"))
-        if body_pr is not None
-        else None
-    )
+
+    body_pr = tx_body.find(path="a:bodyPr", namespaces=NS)
+    anchor = None
     insets = None
     if body_pr is not None:
+        anchor = {"t": "top", "ctr": "middle", "b": "bottom"}.get(body_pr.get(key="anchor"))
         insets = {
-            "l": attr_int(body_pr, "lIns", 91440),
-            "t": attr_int(body_pr, "tIns", 45720),
-            "r": attr_int(body_pr, "rIns", 91440),
-            "b": attr_int(body_pr, "bIns", 45720),
+            "l": attr_int(element=body_pr, key="lIns", default=91440),
+            "t": attr_int(element=body_pr, key="tIns", default=45720),
+            "r": attr_int(element=body_pr, key="rIns", default=91440),
+            "b": attr_int(element=body_pr, key="bIns", default=45720),
         }
+
     autofit = "none"
-    # DrawingML stores autofit inside a:bodyPr, not beside it in a:txBody.
-    if body_pr is not None and body_pr.find("a:normAutofit", NS) is not None:
-        autofit = "shrink"
-    elif body_pr is not None and body_pr.find("a:spAutoFit", NS) is not None:
-        autofit = "resize"
+    font_scale = None
+    if body_pr is not None:
+        normal_autofit = body_pr.find(path="a:normAutofit", namespaces=NS)
+        if normal_autofit is not None:
+            autofit = "shrink"
+            font_scale = (
+                attr_float(
+                    element=normal_autofit,
+                    key="fontScale",
+                    default=100000,
+                )
+                / 100000.0
+            )
+        elif body_pr.find(path="a:spAutoFit", namespaces=NS) is not None:
+            autofit = "resize"
+
+    wrap = True
+    if body_pr is not None:
+        wrap = body_pr.get(key="wrap") != "none"
+
     return TextBody(
-        [_parse_paragraph(p, theme) for p in tx_body.findall("a:p", NS)],
-        anchor,
-        insets,
-        autofit,
-        (body_pr.get("wrap") != "none") if body_pr is not None else True,
+        paragraphs=[
+            _parse_paragraph(node=paragraph, theme=theme)
+            for paragraph in tx_body.findall(path="a:p", namespaces=NS)
+        ],
+        anchor=anchor,
+        insets=insets,
+        autofit=autofit,
+        wrap=wrap,
+        font_scale=font_scale,
     )
 
 
-def _non_visual(node: ET.Element) -> tuple[str, str | None, str | None, str | None]:
-    c_nv = node.find(".//p:cNvPr", NS)
-    nv_id = c_nv.get("id") if c_nv is not None else None
-    name = c_nv.get("name") if c_nv is not None else None
-    descr = c_nv.get("descr") if c_nv is not None else None
-    # use stable cNvPr id; fall back only for malformed parts
-    return nv_id or "unknown", name, descr, nv_id
+def _non_visual(node: ET.Element) -> tuple[str, str | None, str | None]:
+    """Read required identity and optional metadata from drawing non-visual properties"""
+
+    c_nv = node.find(path=".//p:cNvPr", namespaces=NS)
+    if c_nv is None:
+        raise ET.ParseError("drawing element cNvPr is missing")
+
+    identifier = c_nv.get(key="id")
+    if identifier is None:
+        raise ET.ParseError("drawing element id is missing")
+
+    return identifier, c_nv.get(key="name"), c_nv.get(key="descr")
 
 
 def _parse_shape(
     node: ET.Element,
     anchor: ByteAnchor,
     theme: dict[str, str],
-    relations: dict[str, str],
 ) -> Element:
-    identifier, name, descr, nv_id = _non_visual(node)
-    sp_pr = node.find("p:spPr", NS)
+    """Convert one shape XML element into an editable shape or text model element"""
+
+    identifier, name, descr = _non_visual(node=node)
+    sp_pr = node.find(path="p:spPr", namespaces=NS)
     preset = None
     adjust: dict[str, int] = {}
     if sp_pr is not None:
-        geometry = sp_pr.find("a:prstGeom", NS)
+        geometry = sp_pr.find(path="a:prstGeom", namespaces=NS)
         if geometry is not None:
-            preset = geometry.get("prst")
-            for guide in geometry.findall(".//a:gd", NS):
-                with contextlib.suppress(ValueError):
-                    adjust[guide.get("name", "adj")] = int(
-                        guide.get("fmla", "val 0").split()[-1]
-                    )
-    placeholder_node = node.find(".//p:ph", NS)
+            preset = geometry.get(key="prst")
+            for guide in geometry.findall(path=".//a:gd", namespaces=NS):
+                adjust[guide.get(key="name", default="adj")] = int(
+                    guide.get(key="fmla", default="val 0").split()[-1]
+                )
+
+    placeholder_node = node.find(path=".//p:ph", namespaces=NS)
+    element_type = "shape"
+    text_box = node.find(path="p:nvSpPr/p:cNvSpPr", namespaces=NS)
+    if text_box is not None and text_box.get(key="txBox") in {"1", "true"}:
+        element_type = "text"
+
+    placeholder = None
+    if placeholder_node is not None:
+        placeholder = placeholder_node.get(key="type", default="body")
+
+    transform_node = node
+    if sp_pr is not None:
+        transform_node = sp_pr
+
     return Element(
-        identifier,
-        "shape" if preset else "text",
-        anchor,
-        _find_xfrm(sp_pr if sp_pr is not None else node),
-        name,
-        descr,
-        placeholder_node.get("type") if placeholder_node is not None else None,
-        nv_id,
-        preset,
-        adjust,
-        _parse_fill(sp_pr, theme),
-        _parse_stroke(sp_pr, theme),
-        text=_parse_text(node, theme),
+        id=identifier,
+        type=element_type,
+        anchor=anchor,
+        transform=_find_xfrm(node=transform_node),
+        name=name,
+        descr=descr,
+        placeholder=placeholder,
+        preset_geometry=preset,
+        adjust=adjust,
+        fill=_parse_fill(parent=sp_pr, theme=theme),
+        stroke=_parse_stroke(parent=sp_pr, theme=theme),
+        text=_parse_text(node=node, theme=theme),
     )
 
 
@@ -337,37 +498,59 @@ def _parse_picture(
     theme: dict[str, str],
     relations: dict[str, str],
 ) -> Element:
-    identifier, name, descr, nv_id = _non_visual(node)
-    blip_fill = node.find("p:blipFill", NS)
-    blip = blip_fill.find("a:blip", NS) if blip_fill is not None else None
-    r_id = blip.get(qn("r", "embed")) if blip is not None else None
-    media_ref = relations.get(r_id or "")
-    src = blip_fill.find("a:srcRect", NS) if blip_fill is not None else None
+    """Convert one picture XML element into an editable picture model element"""
+
+    identifier, name, descr = _non_visual(node=node)
+    blip_fill = node.find(path="p:blipFill", namespaces=NS)
+    blip = None
+    src = None
+    if blip_fill is not None:
+        blip = blip_fill.find(path="a:blip", namespaces=NS)
+        src = blip_fill.find(path="a:srcRect", namespaces=NS)
+
+    r_id = None
+    if blip is not None:
+        r_id = blip.get(key=qn(prefix="r", local="embed"))
+
+    media_ref = None
+    if r_id is not None:
+        media_ref = relations.get(r_id)
+
     src_rect = None
     if src is not None:
         src_rect = {
-            key: attr_float(src, key) / 100000.0 for key in ("l", "t", "r", "b")
+            key: attr_float(element=src, key=key) / 100000.0 for key in ("l", "t", "r", "b")
         }
+
     opacity = None
-    alpha = blip.find("a:alphaModFix", NS) if blip is not None else None
+    alpha = None
+    if blip is not None:
+        alpha = blip.find(path="a:alphaModFix", namespaces=NS)
+
     if alpha is not None:
-        opacity = attr_float(alpha, "amt", 100000) / 100000.0
-    sp_pr = node.find("p:spPr", NS)
+        opacity = attr_float(element=alpha, key="amt", default=100000) / 100000.0
+
+    sp_pr = node.find(path="p:spPr", namespaces=NS)
+    transform_node = node
+    if sp_pr is not None:
+        transform_node = sp_pr
+
+    preset_geometry = None
+    if sp_pr is not None:
+        geometry = sp_pr.find(path="a:prstGeom", namespaces=NS)
+        if geometry is not None:
+            preset_geometry = geometry.get(key="prst")
+
     return Element(
-        identifier,
-        "picture",
-        anchor,
-        _find_xfrm(sp_pr if sp_pr is not None else node),
-        name,
-        descr,
-        nv_id=nv_id,
-        preset_geometry=(
-            sp_pr.find("a:prstGeom", NS).get("prst")
-            if sp_pr is not None and sp_pr.find("a:prstGeom", NS) is not None
-            else None
-        ),
-        fill=_parse_fill(sp_pr, theme),
-        stroke=_parse_stroke(sp_pr, theme),
+        id=identifier,
+        type="picture",
+        anchor=anchor,
+        transform=_find_xfrm(node=transform_node),
+        name=name,
+        descr=descr,
+        preset_geometry=preset_geometry,
+        fill=_parse_fill(parent=sp_pr, theme=theme),
+        stroke=_parse_stroke(parent=sp_pr, theme=theme),
         media_ref=media_ref,
         media_r_id=r_id,
         src_rect=src_rect,
@@ -376,49 +559,46 @@ def _parse_picture(
 
 
 def _parse_table(
-    node: ET.Element, anchor: ByteAnchor, theme: dict[str, str]
+    node: ET.Element,
+    table: ET.Element,
+    anchor: ByteAnchor,
+    theme: dict[str, str],
 ) -> Element:
-    identifier, name, descr, nv_id = _non_visual(node)
-    tbl = node.find(".//a:tbl", NS)
-    if tbl is None:
-        return Element(
-            identifier,
-            "passthrough",
-            anchor,
-            _find_xfrm(node),
-            name,
-            descr,
-            nv_id=nv_id,
-            kind="table",
-        )
-    widths = [attr_int(col, "w") for col in tbl.findall("a:tblGrid/a:gridCol", NS)]
+    """Convert one table graphic frame into an editable table model element"""
+
+    identifier, name, descr = _non_visual(node=node)
+    widths = [
+        attr_int(element=column, key="w")
+        for column in table.findall(path="a:tblGrid/a:gridCol", namespaces=NS)
+    ]
     heights: list[int] = []
     rows: list[list[dict[str, Any]]] = []
-    for tr in tbl.findall("a:tr", NS):
-        heights.append(attr_int(tr, "h"))
+    for tr in table.findall(path="a:tr", namespaces=NS):
+        heights.append(attr_int(element=tr, key="h"))
         parsed_row: list[dict[str, Any]] = []
-        for tc in tr.findall("a:tc", NS):
-            cell_body = _parse_text(tc, theme)
-            tcpr = tc.find("a:tcPr", NS)
+        for tc in tr.findall(path="a:tc", namespaces=NS):
+            cell_body = _parse_text(node=tc, theme=theme)
+            tcpr = tc.find(path="a:tcPr", namespaces=NS)
             parsed_row.append(
                 {
                     "text": cell_body,
-                    "fill": _parse_fill(tcpr, theme),
-                    "grid_span": attr_int(tc, "gridSpan", 1),
-                    "row_span": attr_int(tc, "rowSpan", 1),
-                    "merged": tc.get("hMerge") in {"1", "true"}
-                    or tc.get("vMerge") in {"1", "true"},
+                    "fill": _parse_fill(parent=tcpr, theme=theme),
+                    "grid_span": attr_int(element=tc, key="gridSpan", default=1),
+                    "row_span": attr_int(element=tc, key="rowSpan", default=1),
+                    "merged": tc.get(key="hMerge") in {"1", "true"}
+                    or tc.get(key="vMerge") in {"1", "true"},
                 }
             )
+
         rows.append(parsed_row)
+
     return Element(
-        identifier,
-        "table",
-        anchor,
-        _find_xfrm(node),
-        name,
-        descr,
-        nv_id=nv_id,
+        id=identifier,
+        type="table",
+        anchor=anchor,
+        transform=_find_xfrm(node=node),
+        name=name,
+        descr=descr,
         col_widths=widths,
         row_heights=heights,
         rows=rows,
@@ -426,38 +606,52 @@ def _parse_table(
 
 
 def _parse_chart(chart_xml: str | None) -> dict[str, Any]:
+    """Extract basic chart metadata and cached series values from chart XML"""
+
     result: dict[str, Any] = {"kind": "unknown", "series": [], "title": None}
-    if not chart_xml:
+    if chart_xml is None:
         return result
-    try:
-        root = parse_xml(chart_xml)
-    except ET.ParseError:
-        return result
-    title = root.find(".//c:title//a:t", NS)
-    result["title"] = title.text if title is not None else None
-    plot = root.find(".//c:plotArea", NS)
+
+    root = parse_xml(xml=chart_xml)
+
+    title = root.find(path=".//c:title//a:t", namespaces=NS)
+    if title is not None:
+        result["title"] = title.text
+
+    plot = root.find(path=".//c:plotArea", namespaces=NS)
     if plot is None:
         return result
+
     for chart in plot:
-        name = local(chart.tag)
+        name = local(tag=chart.tag)
         if name.endswith("Chart"):
             result["kind"] = name[:-5]
-            for ser in chart.findall("c:ser", NS):
+            for ser in chart.findall(path="c:ser", namespaces=NS):
                 series: dict[str, Any] = {"name": None, "categories": [], "values": []}
-                tx = ser.find(".//c:tx//c:v", NS)
-                series["name"] = tx.text if tx is not None else None
+                tx = ser.find(path=".//c:tx//c:v", namespaces=NS)
+                if tx is not None:
+                    series["name"] = tx.text
+
                 series["categories"] = [
-                    (n.text or "") for n in ser.findall(".//c:cat//c:pt//c:v", NS)
+                    (n.text or "") for n in ser.findall(path=".//c:cat//c:pt//c:v", namespaces=NS)
                 ]
                 values: list[float | str] = []
-                for n in ser.findall(".//c:val//c:pt//c:v", NS):
+                for n in ser.findall(path=".//c:val//c:pt//c:v", namespaces=NS):
+                    text = n.text or ""
+                    if not text:
+                        values.append(0.0)
+                        continue
+
                     try:
-                        values.append(float(n.text or "0"))
+                        values.append(float(text))
                     except ValueError:
-                        values.append(n.text or "")
+                        values.append(text)
+
                 series["values"] = values
                 result["series"].append(series)
+
             break
+
     return result
 
 
@@ -466,42 +660,57 @@ def _parse_group(
     anchor: ByteAnchor,
     theme: dict[str, str],
     relations: dict[str, str],
+    archive: PackageArchive,
 ) -> Element:
-    identifier, name, descr, nv_id = _non_visual(node)
-    group_pr = node.find("p:grpSpPr", NS)
+    """Convert one grouped shape XML element and its children into a group model element"""
+
+    identifier, name, descr = _non_visual(node=node)
+    group_pr = node.find(path="p:grpSpPr", namespaces=NS)
     children: list[Element] = []
-    for index, child in enumerate(list(node)):
-        kind = local(child.tag)
+    for child in node:
+        kind = local(tag=child.tag)
         if kind in {"nvGrpSpPr", "grpSpPr"}:
             continue
-        raw = ET.tostring(child, encoding="unicode")
-        child_anchor = ByteAnchor(index, raw, (0, len(raw)))
-        parsed = _parse_node(child, child_anchor, theme, relations)
+
+        raw = ET.tostring(element=child, encoding="unicode")
+        child_anchor = ByteAnchor(
+            original_xml=raw,
+        )
+        parsed = _parse_node(
+            node=child,
+            anchor=child_anchor,
+            theme=theme,
+            relations=relations,
+            archive=archive,
+        )
         if parsed:
             children.append(parsed)
-    child_xfrm = group_pr.find("a:xfrm", NS) if group_pr is not None else None
-    child_off, child_ext = (
-        child_xfrm.find("a:chOff", NS) if child_xfrm is not None else None,
-        child_xfrm.find("a:chExt", NS) if child_xfrm is not None else None,
-    )
-    child_offset = (
-        EmuRect(
-            attr_int(child_off, "x"),
-            attr_int(child_off, "y"),
-            attr_int(child_ext, "cx"),
-            attr_int(child_ext, "cy"),
-        )
-        if child_xfrm is not None
-        else None
-    )
+
+    child_offset = None
+    if group_pr is not None:
+        group_transform = group_pr.find(path="a:xfrm", namespaces=NS)
+        if group_transform is not None:
+            child_off = group_transform.find(path="a:chOff", namespaces=NS)
+            child_ext = group_transform.find(path="a:chExt", namespaces=NS)
+            if child_off is not None and child_ext is not None:
+                child_offset = EmuRect(
+                    x=attr_int(element=child_off, key="x"),
+                    y=attr_int(element=child_off, key="y"),
+                    cx=attr_int(element=child_ext, key="cx"),
+                    cy=attr_int(element=child_ext, key="cy"),
+                )
+
+    transform_node = node
+    if group_pr is not None:
+        transform_node = group_pr
+
     return Element(
-        identifier,
-        "group",
-        anchor,
-        _find_xfrm(group_pr if group_pr is not None else node),
-        name,
-        descr,
-        nv_id=nv_id,
+        id=identifier,
+        type="group",
+        anchor=anchor,
+        transform=_find_xfrm(node=transform_node),
+        name=name,
+        descr=descr,
         children=children,
         child_offset=child_offset,
     )
@@ -512,67 +721,105 @@ def _parse_node(
     anchor: ByteAnchor,
     theme: dict[str, str],
     relations: dict[str, str],
+    archive: PackageArchive,
 ) -> Element | None:
-    kind = local(node.tag)
+    """Dispatch one supported slide drawing XML element to its model parser"""
+
+    kind = local(tag=node.tag)
     if kind == "sp":
-        return _parse_shape(node, anchor, theme, relations)
+        return _parse_shape(node=node, anchor=anchor, theme=theme)
+
     if kind == "pic":
-        return _parse_picture(node, anchor, theme, relations)
+        return _parse_picture(
+            node=node,
+            anchor=anchor,
+            theme=theme,
+            relations=relations,
+        )
+
     if kind == "grpSp":
-        return _parse_group(node, anchor, theme, relations)
+        return _parse_group(
+            node=node,
+            anchor=anchor,
+            theme=theme,
+            relations=relations,
+            archive=archive,
+        )
+
     if kind == "graphicFrame":
-        if node.find(".//a:tbl", NS) is not None:
-            return _parse_table(node, anchor, theme)
-        identifier, name, descr, nv_id = _non_visual(node)
-        chart_node = node.find(".//c:chart", NS)
-        if chart_node is not None:
-            r_id = chart_node.get(qn("r", "id"))
-            return Element(
-                identifier,
-                "chart",
-                anchor,
-                _find_xfrm(node),
-                name,
-                descr,
-                nv_id=nv_id,
-                chart=_parse_chart(relations.get(r_id or "")),
+        table = node.find(path=".//a:tbl", namespaces=NS)
+        if table is not None:
+            return _parse_table(
+                node=node,
+                table=table,
+                anchor=anchor,
+                theme=theme,
             )
+
+        identifier, name, descr = _non_visual(node=node)
+        chart_node = node.find(path=".//c:chart", namespaces=NS)
+        if chart_node is not None:
+            r_id = chart_node.get(key=qn(prefix="r", local="id"))
+            chart_xml = None
+            if r_id is not None:
+                chart_path = relations.get(r_id)
+                if chart_path is not None:
+                    chart_xml = archive.read_text(path=chart_path)
+
+            return Element(
+                id=identifier,
+                type="chart",
+                anchor=anchor,
+                transform=_find_xfrm(node=node),
+                name=name,
+                descr=descr,
+                chart=_parse_chart(chart_xml=chart_xml),
+            )
+
         return Element(
-            identifier,
-            "passthrough",
-            anchor,
-            _find_xfrm(node),
-            name,
-            descr,
-            nv_id=nv_id,
+            id=identifier,
+            type="passthrough",
+            anchor=anchor,
+            transform=_find_xfrm(node=node),
+            name=name,
+            descr=descr,
             kind="smartart",
         )
+
     if kind == "cxnSp":
-        identifier, name, descr, nv_id = _non_visual(node)
+        identifier, name, descr = _non_visual(node=node)
         return Element(
-            identifier,
-            "passthrough",
-            anchor,
-            _find_xfrm(node),
-            name,
-            descr,
-            nv_id=nv_id,
+            id=identifier,
+            type="passthrough",
+            anchor=anchor,
+            transform=_find_xfrm(node=node),
+            name=name,
+            descr=descr,
             kind="connector",
         )
+
     return None
 
 
 def _parse_background(xml: str, theme: dict[str, str]) -> dict[str, Any] | None:
-    """Извлекает заливку <p:bg> (если есть) из XML слайда."""
-    bg = re.search(r"<p:bg\b[^>]*>.*?</p:bg>", xml, re.DOTALL)
+    """Extract the slide background fill from source XML"""
+
+    # Matches a complete p:bg element including its nested background properties
+    bg = re.search(
+        pattern=r"<p:bg\b[^>]*>.*?</p:bg>",
+        string=xml,
+        flags=re.DOTALL,
+    )
     if not bg:
         return None
-    try:
-        node = _fragment(bg.group(0))
-    except ET.ParseError:
+
+    node = _fragment(xml=bg.group(0))
+
+    bg_pr = node.find(path=".//p:bgPr", namespaces=NS)
+    if bg_pr is None:
         return None
-    bg_pr = node.find(".//p:bgPr", NS)
-    return _parse_fill(bg_pr, theme) if bg_pr is not None else None
+
+    return _parse_fill(parent=bg_pr, theme=theme)
 
 
 def parse_slide(
@@ -580,147 +827,178 @@ def parse_slide(
     path: str,
     theme: dict[str, str],
     relations: dict[str, str],
-    layout_path: str | None = None,
-    master_path: str | None = None,
+    archive: PackageArchive,
 ) -> Slide:
-    background = _parse_background(xml, theme)
-    sp_tree_match = re.search(r"<p:spTree\b[^>]*>", xml)
+    """Parse one slide while preserving source ranges required for round-trip serialization"""
+
+    background = _parse_background(xml=xml, theme=theme)
+    # Matches the opening p:spTree tag that owns slide drawing elements
+    sp_tree_match = re.search(pattern=r"<p:spTree\b[^>]*>", string=xml)
     if not sp_tree_match:
         return Slide(
-            path, xml, xml, "", [], layout_path, master_path, background=background
+            path=path,
+            body_prefix=xml,
+            body_suffix="",
+            elements=[],
+            background=background,
         )
-    # find the matching spTree closing token. It is the only such subtree in a slide.
+
     close = xml.find("</p:spTree>", sp_tree_match.end())
     if close < 0:
         return Slide(
-            path, xml, xml, "", [], layout_path, master_path, background=background
-        )
-    close + len("</p:spTree>")
-    direct = tag_ranges(
-        xml,
-        ("p:sp", "p:pic", "p:grpSp", "p:graphicFrame", "p:cxnSp"),
-        sp_tree_match.end(),
-        close,
-    )
-    if not direct:
-        # Keep the opening spTree and its mandatory group properties in the
-        # prefix, but leave the closing tag in the suffix. New elements must
-        # be inserted *inside* p:spTree, not after it.
-        return Slide(
-            path,
-            xml,
-            xml[:close],
-            xml[close:],
-            [],
-            layout_path,
-            master_path,
+            path=path,
+            body_prefix=xml,
+            body_suffix="",
+            elements=[],
             background=background,
         )
+
+    direct = tag_ranges(
+        xml=xml,
+        tag_names=("p:sp", "p:pic", "p:grpSp", "p:graphicFrame", "p:cxnSp"),
+        start=sp_tree_match.end(),
+        end=close,
+    )
+    if not direct:
+        return Slide(
+            path=path,
+            body_prefix=xml[:close],
+            body_suffix=xml[close:],
+            elements=[],
+            background=background,
+        )
+
     elements: list[Element] = []
     for i, (_, start, end) in enumerate(direct):
         raw = xml[start:end]
-        # The closing </p:spTree> belongs to body_suffix, never to the last
-        # element's gap. Otherwise an element appended in a later edit is
-        # serialized after </p:spTree> and silently disappears in Office.
-        gap_after = xml[end : direct[i + 1][1] if i + 1 < len(direct) else close]
-        try:
-            parsed = _parse_node(
-                _fragment(raw)[0],
-                ByteAnchor(i, raw, (start, end), gap_after),
-                theme,
-                relations,
-            )
-        except (ET.ParseError, IndexError):
-            parsed = Element(
-                f"unknown-{i}",
-                "passthrough",
-                ByteAnchor(i, raw, (start, end), gap_after),
-                kind="unknown",
-            )
+        next_start = close
+        if i + 1 < len(direct):
+            next_start = direct[i + 1][1]
+
+        gap_after = xml[end:next_start]
+
+        parsed = _parse_node(
+            node=_fragment(xml=raw)[0],
+            anchor=ByteAnchor(
+                original_xml=raw,
+                gap_after=gap_after,
+            ),
+            theme=theme,
+            relations=relations,
+            archive=archive,
+        )
+
         if parsed:
             elements.append(parsed)
+
     return Slide(
-        path,
-        xml,
-        xml[: direct[0][1]],
-        xml[close:],
-        elements,
-        layout_path,
-        master_path,
+        path=path,
+        body_prefix=xml[: direct[0][1]],
+        body_suffix=xml[close:],
+        elements=elements,
         background=background,
     )
 
 
 def _placeholder_transforms(xml: str | None) -> dict[str, Transform]:
-    """Extract geometry declared by a layout or master placeholder."""
-    if not xml:
+    """Extract geometry declared by a layout or master placeholder"""
+
+    if xml is None:
         return {}
-    try:
-        root = parse_xml(xml)
-    except ET.ParseError:
-        return {}
+
+    root = parse_xml(xml=xml)
+
     result: dict[str, Transform] = {}
-    for shape in root.findall(".//p:sp", NS):
-        ph = shape.find(".//p:ph", NS)
+    for shape in root.findall(path=".//p:sp", namespaces=NS):
+        ph = shape.find(path=".//p:ph", namespaces=NS)
         if ph is None:
             continue
-        kind = ph.get("type", "body")
-        sp_pr = shape.find("p:spPr", NS)
-        transform = _find_xfrm(sp_pr if sp_pr is not None else shape)
+
+        kind = ph.get(key="type", default="body")
+        sp_pr = shape.find(path="p:spPr", namespaces=NS)
+        transform_node = shape
+        if sp_pr is not None:
+            transform_node = sp_pr
+
+        transform = _find_xfrm(node=transform_node)
         if transform.offset.cx or transform.offset.cy:
             result.setdefault(kind, transform)
+
     return result
 
 
 def _apply_placeholder_geometry(
     slide: Slide, layout_xml: str | None, master_xml: str | None
 ) -> None:
-    """Use layout, then master, geometry for zero-sized slide placeholders."""
-    layout = _placeholder_transforms(layout_xml)
-    master = _placeholder_transforms(master_xml)
+    """Apply layout or master geometry to zero-sized slide placeholders"""
+
+    layout = _placeholder_transforms(xml=layout_xml)
+    master = _placeholder_transforms(xml=master_xml)
     for element in slide.elements:
-        if (
-            not element.placeholder
-            or element.transform.offset.cx
-            or element.transform.offset.cy
-        ):
+        if not element.placeholder or element.transform.offset.cx or element.transform.offset.cy:
             continue
+
         inherited = layout.get(element.placeholder) or master.get(element.placeholder)
         if inherited:
-            element.transform = replace(inherited)
+            element.transform = replace(
+                inherited,
+                offset=replace(inherited.offset),
+            )
 
 
 def parse_deck(archive: PackageArchive) -> Deck:
+    """Parse presentation metadata, slides, theme, relationships, and placeholder inheritance"""
+
     size, paths = archive.read_presentation()
-    first_chain = (
-        archive.resolve_slide_chain(paths[0]) if paths else {"theme_path": None}
-    )
-    theme = parse_theme(archive.read_text(first_chain.get("theme_path") or ""))
+    theme_xml = None
+    if paths:
+        first_chain = archive.resolve_slide_chain(slide_path=paths[0])
+        theme_path = first_chain.get("theme_path")
+        if theme_path is not None:
+            theme_xml = archive.read_text(path=theme_path)
+
+    theme = parse_theme(xml=theme_xml)
     slides: list[Slide] = []
     for path in paths:
-        xml = archive.read_text(path)
+        xml = archive.read_text(path=path)
         if xml is None:
-            continue
-        chain = archive.resolve_slide_chain(path)
+            raise ValueError(f"{path} is missing")
+
+        chain = archive.resolve_slide_chain(slide_path=path)
         relations: dict[str, str] = {}
-        for relation in archive.read_rels(path).values():
-            relations[relation.id] = (
-                relation.target
-                if relation.target_mode == "External"
-                else resolve_target(path, relation.target)
-            )
+        for relation in archive.read_rels(part_path=path).values():
+            target = relation.target
+            if relation.target_mode != "External":
+                target = resolve_target(base_part=path, target=relation.target)
+
+            relations[relation.id] = target
+
         slide = parse_slide(
-            xml,
-            path,
-            theme,
-            relations,
-            chain.get("layout_path"),
-            chain.get("master_path"),
+            xml=xml,
+            path=path,
+            theme=theme,
+            relations=relations,
+            archive=archive,
         )
+        layout_xml = None
+        layout_path = chain.get("layout_path")
+        if layout_path is not None:
+            layout_xml = archive.read_text(path=layout_path)
+
+        master_xml = None
+        master_path = chain.get("master_path")
+        if master_path is not None:
+            master_xml = archive.read_text(path=master_path)
+
         _apply_placeholder_geometry(
-            slide,
-            archive.read_text(chain.get("layout_path") or ""),
-            archive.read_text(chain.get("master_path") or ""),
+            slide=slide,
+            layout_xml=layout_xml,
+            master_xml=master_xml,
         )
         slides.append(slide)
-    return Deck(slides, size, archive.original_hash, theme)
+
+    return Deck(
+        slides=slides,
+        size=size,
+        theme=theme,
+    )

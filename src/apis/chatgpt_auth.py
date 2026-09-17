@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import httpx
 
 from config import paths
-from config._atomic import atomic_write_json
+from config.atomic import atomic_write_json
 
 OAUTH_ISSUER = "https://auth.openai.com"
 OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -237,7 +237,7 @@ def _callback_server(expected_state: str) -> tuple[ThreadingHTTPServer, dict[str
 
 async def _token_request(data: dict[str, str]) -> dict[str, Any]:
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
             response = await client.post(f"{OAUTH_ISSUER}/oauth/token", data=data)
     except httpx.HTTPError as exc:
         raise ChatGPTAuthError(f"ChatGPT authentication request failed: {exc}") from exc

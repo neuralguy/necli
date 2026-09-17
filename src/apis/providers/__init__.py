@@ -1,1 +1,1 @@
-"""Конкретные провайдеры API."""
+"""Provide concrete API provider implementations"""

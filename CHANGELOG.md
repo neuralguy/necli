@@ -1,494 +1,394 @@
 # Changelog
 
-Все заметные изменения проекта. Формат основан на [Keep a Changelog](https://keepachangelog.com/),
-проект следует [семантическому версионированию](https://semver.org/).
+All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/),
+and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.0] — 2026-09-17
+
+Version 2.0 is a major internal and user-facing overhaul: the runtime now uses native function calling end to end, the terminal and Telegram interfaces share typed agent events, and the command, tool, prompt, session, and configuration layers have been reorganized around explicit ownership and smaller packages.
+
+### Highlights
+
+- **Native tool calling is now the only tool protocol.** The fenced `:::call` parser, settings, compatibility paths, and duplicated execution logic were removed; providers receive JSON schemas directly and tool results return as structured messages.
+- **The application architecture was rebuilt around explicit run state.** `AgentRun`, `AgentRuntime`, `AgentTurn`, `ModelConversation`, typed `AgentEvent` dispatch, run-scoped result caches, and background supervisors replace much of the previous process-global orchestration, while terminal presentation moved from `agent/` into `ui/agent/`.
+- **The terminal interface received a broad usability pass.** Tool output, reasoning, plans, background jobs, subagents, replay, menus, input, status, and queued-message presentation now use the persistent prompt-toolkit shell with consistent dynamic and static rendering.
+- **Telegram is now a full remote frontend.** The bridge was split into dedicated transport, presenter, callback, provider, model, router, parameter, status, and background-view modules with localized menus and pinnable live-work cards.
+
+### Added
+
+- **Full-screen `/git` workflow.** Review staged, unstaged, and untracked files, select paths, page through syntax-highlighted diffs in 500-line increments, commit or stash selected changes, browse commit history and file trees, and choose between mixed and separately confirmed hard resets.
+- **Terminal companion and `/poke`.** The optional mascot reacts through short first-person status phrases and input hints; `/poke [question]` asks an isolated side question without adding it to the main conversation history.
+- **Startup update checks.** Git installations can fetch the default remote branch in the background and offer to fast-forward and run `uv sync`; checks are cached for six hours, skip dirty or divergent trees, and can be disabled in settings.
+- **Transient provider settings for headless runs.** `run` accepts `--base-url`, `--model`, and `--key`, with `NECLI_API_KEY` as a fallback, so an OpenAI-compatible endpoint or temporary key can be used without modifying saved configuration.
+- **Named model prompts.** `/settings` and Telegram can create, preview, select, edit, and delete multiple prompt files under `.data/prompts/`; the previous single `user_prompt.md` is migrated automatically.
+- **Standalone Insights reports.** The new `insights` package loads bounded session transcripts, calculates local metrics, validates model analysis, and writes self-contained HTML reports; saved reports can be opened or deleted from `/settings`.
+- **Packaged built-in resources.** Default skills and agent presets are included in the distribution under `src/_bundle`; built-in skills are read in place, while user skills remain editable under `.data/skills/user` and can override a bundled skill by canonical name.
+- **Repository diagnostics scripts.** `scripts/diagnostic.py`, `diagnostic_project.py`, and `diagnostic_rules.py` provide standalone project and LSP-oriented checks outside the agent tool registry.
+- **Broader file reading.** `read` now extracts Excel worksheets and PDF text and tables in addition to text, directories, images, CSV/TSV, DOCX, and PPTX, with consistent one-based pagination.
+- **ChatGPT subscription details.** OAuth usage displays both five-hour and weekly remaining percentages with reset countdowns in `/api`, `/models`, and the input status line.
+- **Recap model routing.** `/settings` → Helper models now also chooses whether background session recaps run on the LLM helper or on the current agent model.
+- **API model catalog refresh.** `/api` and `/models` can discover models from all configured providers concurrently with a 5-second discovery deadline per provider, then add only new entries or replace existing catalogs with per-provider results.
+- **Persistent `/goal` with automatic evaluator review.** Set an acceptance goal and an evaluator model; the focusable goal row stays below activity rows while ordinary turns run, Enter opens evaluator actions and report history, final responses are reviewed read-only, findings continue the main agent automatically, background waiting defers review, and PASS clears the goal.
+- **Required subagent roles with automatic model routing.** Every subagent task declares `scout`, `implementer`, or `verifier`: scouts and implementers default to the helper route, verifiers default to the active main model, and explicit task models, preset models, and `main`/`helper` route overrides take precedence with fallback to main when no helper is set.
+- **Role-specific subagent tool access.** Scouts and verifiers receive read-only tools plus `shell` with memory limited to list and read actions, while implementers receive all tools except `poll`, `plan`, nested `subagent`, `skill`, and `memory`; the policy is enforced in both schemas and native execution, and failed dependencies produce skipped results without starting new model sessions.
+- **Live model catalog in the `subagents` skill.** Loading the skill appends the current complete catalog of enabled providers with their configured model IDs and display names, so delegation selects a valid model without guessing.
+
+### Changed
+
+- **Tool packages were reorganized.** Execution, validation, cancellation, background work, result caching, and registry code live under `tools/runtime`; file tools live under `tools/files`; web tools live under `tools/web`; task-local path resolution is centralized in `workspace.py`.
+- **Tool schemas are stricter and self-contained.** Schemas reject unexpected fields, encode action-specific requirements and bounds, supply optional defaults before handlers run, and retain non-strict handling only where genuinely free-form data is required.
+- **`plan` is a regular stateful tool.** Plan operations now pass through shared schema validation, hooks, execution logging, and tool-result delivery before updating the live checklist and `.plan.md`; at least three steps are required for new plans.
+- **`patch_file` applies independent patches sequentially.** Successful matches are written even when another patch in the same call fails, and the result identifies failed indices, nearby matches, per-patch hunks, and accurate line statistics.
+- **DOCX operations use a compact native interface.** The `docx` tool now centers on `create`, `edit`, `inspect`, and topic-based `help`, uses current block IDs for surgical edits, supports rich runs inside table cells, and validates note references and semantic block input more strictly.
+- **PPTX creation, editing, parsing, and rendering were consolidated under the packaged `pptx_engine`.** Operation schemas now validate required slide, element, image, table, crop, opacity, movement, and size fields before execution.
+- **Background execution has run-scoped delivery.** Shell jobs use bounded head/tail output buffers, chunked binary reads, throttled UI invalidation, cancellable live rows and overlays, and a shared wake-up channel for shell and subagent results; oversized completion notices remain expandable through the receiving run’s result cache.
+- **Subagent orchestration and display were strengthened.** DAG phases use dedicated scheduler models, progress updates refresh once per second, each task exposes live token usage and cancellation, independently attached subagents name their model and split cache, input, and output counts in the same `c ↑ ↓` form as the input status line, completed results reach the main agent reliably, and subagent usage contributes to session and status totals.
+- **The subagent system was simplified.** The duplicate sync entry point, orchestrator facade, legacy progress log, `items`/`stages` pipeline templates, progress-only reply heuristic, and per-task `mode` are gone: delegation is `prompt`, `tasks[]`, or `phases[]` with optional presets from `/agents`. Subagents share one streamed model-call path with a single silent retry, tiered context/wall-clock budgets (500k tokens and one hour for a single subagent, 1M tokens and two hours for phased runs, no iteration cap), run-dir-scoped progress and scratchpad paths, and a minimal system prompt (project `AGENTS.md` plus preset, without skills catalog, MCP listing, or memory). The bundled presets are now `research`, `implement`, and `audit`.
+- **Queued input preserves message boundaries.** Messages submitted during a turn run sequentially as separate turns, appear as up to three graduated cards, and can be recalled one at a time into a reversible draft stack rather than being merged into one request.
+- **`Ctrl+X` cancels live work.** It stops the focused background or subagent row, the job shown in an overlay, or all cancellable rows when none is focused, and interrupted work is recorded visibly.
+- **Session replay is more complete.** Resumed sessions print their full visible history, while `Ctrl+O` reconstructs the current session in compact or expanded form and is disabled during unsafe reasoning-stream redraws.
+- **External-change tracking no longer scans the entire project.** Only files successfully used by the agent are monitored for later external modification, and agent-authored writes are excluded from the notice.
+- **Streaming tool presentation is quieter and clearer.** Partial native calls show a single compact preview, `read` and `grep` stay hidden while their arguments stream, file paths are shortened inside the workspace, create and patch content wraps without clipping, and patch previews include nearby unchanged lines.
+- **The input and status areas were refined.** Clipboard insertion preserves word boundaries and avoids duplicate spaces, model switches refresh immediately, terminal titles track sessions correctly, background commands show a clock marker, and system-prompt and subagent tokens are included in the relevant usage displays.
+- **Provider retries now cover all API failures consistently.** Stream idle timeouts, provider-requested delays, incomplete responses, partial-output recovery, terminal-event validation, and malformed native calls share one retry path across providers.
+- **Prompt-cache configuration and accounting were normalized.** `prompt_cache` is boolean, defaults on only for native Anthropic, tools are passed directly without bound-provider wrappers, and cache creation and cache reads are billed with separate factors in sessions and statistics.
+- **History compression uses a detailed engineering handoff prompt.** Compression output may use up to 16,384 tokens, preserves decisions and verification state, and automatic round summaries are applied only when their source history is still current.
+- **Session persistence and statistics share one accounting pipeline.** Provider usage takes precedence over estimates, cache costs and compressed history are handled consistently, subagent totals persist with the session, old summaries are recalculated with current prices, and timestamps use local time instead of a fixed timezone.
+- **Long-term memory selection is relevance-based.** Project and global entries are bounded and selected against the current request; the single enabled-state setting controls both prompt injection and tool availability, while automatic model cleanup remains disabled.
+- **Skills no longer gate tools.** Loading a skill supplies instructions only; built-ins cannot be edited or deleted, user skills retain full management, and obsolete active-window and registry compatibility state was removed.
+- **Configuration, hooks, prompts, commands, agents, logging, sessions, insights, PPTX, and Telegram were split into focused modules.** Shared mutable state, compatibility facades, local duplicates, and stale exports were removed where no current caller remained.
+- **Logs separate concise operational records from full payload diagnostics.** Loguru is used throughout, request/turn/subagent/tool context is propagated consistently, and verbose tool data is retained without overwhelming normal logs.
+- **Documentation is now English-first.** `README.md`, `DOCS.md`, and the changelog are in English, while the Russian README moved to `README.ru.md`; package data and runtime dependencies were updated for wheel installations.
+- **Providers now come in two API families.** `/api` and Telegram ask for OpenAI-compatible or Anthropic explicitly at creation, and the family can be switched afterwards (keys, models, and prices are kept; the base URL is confirmed against the new family). Stored `(type, api_format, base_url)` triples are normalized on load, legacy aliases keep working, and on a `type`/`api_format` conflict the format wins with a warning. ChatGPT OAuth stays a separate connect flow.
+- **Model routers support two execution strategies.** Sequential mode falls back in route order and can enforce an optional response timer; simultaneous mode starts every route in parallel, keeps the first response, and cancels the remaining requests.
+- **Swarm mode is cost-aware.** The orchestrator uses the smallest sufficient pipeline (`Implement` → `Verify` for known surfaces, one `Scout` → `Implement` → `Verify` when investigation is needed), forbids redundant role coverage and repeated reconnaissance, accepts an evidence-backed verifier PASS without re-review, and routes `LOCAL` failures to cheap targeted fixes and `DESIGN` failures to main-model implementation followed by a fresh verifier.
+- **Large pastes stay compact.** Pasted blocks above 5,000 characters keep their full text in the history file but use a compact hashed marker when recalled with Up, shown through history autocomplete, or loaded after restart; legacy oversized entries load compactly as well.
+- **Input rendering is cached.** Word-wrap measurements are memoized per text and width, and tool schemas are deep-copied from the cache so callers cannot mutate shared snapshots.
+- **Anthropic system handling.** The system prompt is prepended to the first user message instead of being sent as a separate top-level field.
+
+### Fixed
+
+- Fixed `memory list` and `memory delete` reading a nonexistent attribute, and prevented disabled memory from leaking into prompts or tools.
+- Fixed omitted optional tool arguments reaching handlers as missing keys, numeric coercion accepting invalid values, duplicate tool registration, and several action-specific schema errors.
+- Fixed ChatGPT OAuth native-tool schema failures, continuation pairing, subagent streaming, and five-hour usage reporting.
+- Fixed stalled or duplicated shell output, oversized background results, stuck completion rows, missing wake-ups from subagents, and repeated or missing background notifications.
+- Fixed background results automatically restarting the agent after the user interrupted it; completed work now remains pending and is attached to the next user message.
+- Fixed subagents publishing their internal background tool results to the main agent, missing completion notifications, zero-width panels, incorrect start-mode labels, and unreliable cancellation.
+- Fixed provider reconnect behavior so exhausted retries preserve the longest partial response and report the actual terminal error instead of discarding streamed work.
+- Fixed `Ctrl+O` replay state, duplicate historical background messages, queue editing, pasted-text spacing, terminal-title refresh, and several menu redraw and focus issues.
+- Fixed `/git` failures around commit viewing, selected paths, diff context, pagination, and returning from commit or stash operations.
+- Fixed DOCX output-path handling, table-cell rich content, note references, table-of-contents field updates, and multiple generation and inspection edge cases.
+- Fixed `web_search` and `web_fetch` retries and result formatting, and corrected `read` and `web_search` compact rendering after the UI API changes.
+- Fixed cost and token undercounting across cached input, cache creation, compression, restored sessions, system prompts, and subagent work.
+- Fixed command scheduling so immediate menus open during an active turn without corrupting scrollback, while state-changing commands remain serialized.
+- Fixed API and command menu edge cases, active-model switching during a round, exact native tool-call pairing when restoring sessions, and compression token persistence.
+- Fixed the interactive import chain on Windows, local virtual-environment propagation to shell processes, localized time display, and configuration defaults that previously produced invalid runtime states.
+- Fixed environment proxies breaking API calls: API traffic now uses only the explicitly configured proxy (`/proxy` or per-key) and ignores `ALL_PROXY`/`HTTP(S)_PROXY`, while a bare `socks://` scheme is normalized to `socks5h://` with an actionable error for anything else.
+- Fixed router loading crashing on non-list `routes`, provider cache keys failing on non-string values, empty model names leaking into the model list, MCP tool names with empty server or tool parts, and LSP diagnostics re-open swallowing errors behind a broad catch.
+- Fixed usage accounting when only a total token count is reported, plus several `agent` test-suite failures around event signatures, depot paths, and headless handling.
+
+### Removed
+
+- Removed the fenced text tool-call protocol, `/tool_format`, its parser and repair stack, and all runtime switching between fenced and native execution.
+- Removed the model-facing `diagnostic` tool and combined LSP diagnostics; `lsp_references` remains the read-only LSP tool, while standalone repository diagnostics are available under `scripts/`.
+- Removed the legacy `.data/skills/default` copy, the skills registry and tool-gating contract, obsolete workflow modules, and unused compatibility facades and exports.
+- Removed broad workspace snapshots, redundant reasoning translations, duplicate Telegram presenter messages, and other dead state identified during the architecture and UI audits.
+- Removed the native Gemini transport (`google_provider.py`): Gemini is served through the official OpenAI-compatible endpoint, legacy `type: google` definitions migrate to it automatically, and the shared HTTP client builder in `BaseProvider` is now the single place for timeout, limits, and proxy settings.
 
 ## [1.1.0] — 2026-08-22
 
-Релиз развивает настройки модели и интерфейса, устойчивость стриминга и фоновых задач, а также точность учёта контекста и стоимости.
+This release improves model and interface settings, streaming and background-task resilience, and the accuracy of context and cost accounting.
 
-### Добавлено
+### Added
 
-- **Управление ролью и памятью из `/settings`.** Пользовательский ролевой промпт можно просматривать, редактировать через `$EDITOR`, включать и отключать; для долговременной памяти добавлены переключатель и управление проектными и глобальными записями.
-- **Расширенная настройка интерфейса.** В меню доступны режим patch-diff и детальная правка значений `ui.json`; отображение патчей получило явные hunks, разделители и компактный потоковый preview.
-- **Настраиваемый stream idle timeout.** Максимальное ожидание следующего чанка задаётся в параметрах модели в диапазоне 1–3600 секунд.
-- **Экспериментальный WebSocket для ChatGPT OAuth.** Постоянное соединение включается явно через `extra.websocket: true`, сохраняет цепочку Responses и безопасно откатывается на SSE до начала ответа.
+- **Role and memory management in `/settings`.** The custom role prompt can be viewed, edited through `$EDITOR`, enabled, and disabled; long-term memory now has a toggle and controls for project and global entries.
+- **Expanded interface configuration.** The menu now includes patch-diff mode and detailed editing of `ui.json` values; patch rendering gained explicit hunks, separators, and a compact streaming preview.
+- **Configurable stream idle timeout.** The maximum wait for the next chunk can be set in model parameters from 1 to 3,600 seconds.
+- **Experimental WebSocket support for ChatGPT OAuth.** The persistent connection is enabled explicitly through `extra.websocket: true`, preserves the Responses chain, and safely falls back to SSE before response output begins.
 
-### Изменено
+### Changed
 
-- **Дефолтное окно контекста — 1M токенов, одной константой.** Модели без явного `context_window`, роутеры и неизвестные модели используют `models.DEFAULT_CONTEXT_LIMIT`; старые неявные значения 128K мигрируют без изменения явно настроенных лимитов.
-- **Стриминг и retry стали устойчивее.** Все провайдеры проверяют терминальные события, незавершённые ответы восстанавливаются без потери уже показанного текста, а повреждённые native tool calls не исполняются; задержка retry имеет безопасный минимум.
-- **Фоновые команды обрабатывают большой вывод чанками.** Вывод ограничен head/tail-буфером, обновление UI регулируется, stdin терминала не наследуется, а завершение больше не создаёт цикл авто-возобновления.
-- **Изображения сначала отправляются основной модели.** Image-helper используется только как fallback, если шлюз отверг или фактически не передал вложение.
-- **Учёт токенов и стоимости учитывает prompt cache.** Cached input показывается отдельно, тарифицируется с коэффициентом провайдера и корректно сохраняется в сессиях и статистике; compression использует общий streaming transport.
-- **Shell-команды используют локальное виртуальное окружение проекта.** При наличии `.venv` или `venv` дочерний процесс получает соответствующие `VIRTUAL_ENV` и `PATH`.
-- Обновлены системные промпты, визуальное оформление мыслей, статусов, истории и инструментов; скилл frontend-design сокращён и актуализирован, отдельный web-скилл удалён.
+- **The default context window is 1M tokens, controlled by one constant.** Models without an explicit `context_window`, routers, and unknown models use `models.DEFAULT_CONTEXT_LIMIT`; old implicit 128K values migrate without changing explicitly configured limits.
+- **Streaming and retries are more resilient.** All providers validate terminal events, incomplete responses resume without losing already displayed text, malformed native tool calls are not executed, and retry delays have a safe minimum.
+- **Background commands process large output in chunks.** Output is limited with a head/tail buffer, UI updates are throttled, terminal stdin is not inherited, and completion no longer creates an automatic resume loop.
+- **Images are sent to the primary model first.** The image helper is used only as a fallback when the gateway rejects or fails to pass the attachment.
+- **Token and cost accounting now includes prompt caching.** Cached input is displayed separately, billed with the provider’s coefficient, and correctly persisted in sessions and statistics; compression uses the shared streaming transport.
+- **Shell commands use the project’s local virtual environment.** When `.venv` or `venv` exists, child processes receive the corresponding `VIRTUAL_ENV` and `PATH`.
+- System prompts and the visual presentation of thoughts, statuses, history, and tools were updated; the frontend-design skill was shortened and refreshed, and the separate web skill was removed.
 
-### Исправлено
+### Fixed
 
-- Исправлены зависания стрима и фоновых команд, пустая пользовательская реплика после фоновой slash-команды и некорректные уведомления в состоянии ожидания.
-- Исправлены HTTP 400 в продолжениях ChatGPT OAuth, повторное использование недочитанного WebSocket и восстановление после временных ошибок провайдера.
-- Исправлены недосчёт токенов после ожидания фоновой работы, оценка cached input и рассинхронизация 128K/200K fallback-лимитов контекста.
-- Защищены от перезаписи нечитаемые конфиги и pinned-сессии; усилены границы ленивых импортов, завершение процессов, логирование и экранирование уведомлений.
+- Fixed streaming and background-command hangs, an empty user message after a background slash command, and incorrect notifications while waiting.
+- Fixed HTTP 400 errors in ChatGPT OAuth continuations, reuse of partially consumed WebSockets, and recovery from temporary provider errors.
+- Fixed token undercounting after waiting for background work, cached-input estimation, and mismatched 128K/200K fallback context limits.
+- Protected unreadable configs and pinned sessions from being overwritten; strengthened lazy-import boundaries, process termination, logging, and notification escaping.
 
 ## [1.0.1] — 2026-08-17
 
-Минорный релиз после `v1.0.0`, сосредоточенный на входе через ChatGPT, headless-отчётности, планировщике и устойчивости интерфейса.
+A minor release after `v1.0.0`, focused on ChatGPT sign-in, headless reporting, planning, and interface resilience.
 
-### Добавлено
+### Added
 
-- **Вход через ChatGPT OAuth.** Добавлена браузерная авторизация с PKCE, автоматическим обновлением токенов, отдельным безопасным хранилищем и отображением состояния подписки.
-- **Расширенная headless-отчётность.** `run --full-json` выводит полный отчёт хода с ответами модели и вызовами инструментов, а обычный режим показывает итоговую сводку в stderr.
-- **Живой план выполнения.** Команда `/plan` и динамическая панель показывают текущий и следующий шаги, автоматически отмечают завершение и сохраняют план сессии.
-- **Информативный интерфейс.** Добавлены уведомления рабочего стола для долгих ходов, индикатор выполняемого инструмента, состояние ожидания фоновых задач и настройки полноты отображения блоков.
+- **ChatGPT OAuth sign-in.** Added browser authentication with PKCE, automatic token refresh, separate secure storage, and subscription status display.
+- **Expanded headless reporting.** `run --full-json` outputs a complete turn report with model responses and tool calls, while regular mode prints a final summary to stderr.
+- **Live execution plan.** The `/plan` command and dynamic panel show the current and next steps, mark completion automatically, and persist the session plan.
+- **More informative interface.** Added desktop notifications for long turns, a running-tool indicator, a background-task waiting state, and settings controlling block display detail.
 
-### Изменено
+### Changed
 
-- **Оркестрация субагентов.** Делегирование в промптах синхронизировано с единым вызовом `tasks[]`/`phases[]`; добавлены wall-clock и контекстные ограничения, улучшены отображение и завершение задач.
-- **Стриминг и вывод.** Соседние операции `read`/`grep` объединяются в компактный блок, токены отображаются в едином порядке `↑input ↓output`, а replay и история точнее сохраняют структуру вывода.
-- **Настройки и команды.** Улучшены навигация `/api`, настройки отображения инструментов, retry-индикатор, обработка планов и поведение истории ввода.
-- **Память и промпты.** Автоматическое извлечение фактов отключено; правила fenced/native-режимов и инструменты синхронизированы.
+- **Subagent orchestration.** Delegation prompts were synchronized around a single `tasks[]`/`phases[]` call; wall-clock and context limits were added, and task display and termination were improved.
+- **Streaming and output.** Adjacent `read`/`grep` operations are grouped into a compact block, tokens are shown in a consistent `↑input ↓output` order, and replay and history preserve output structure more accurately.
+- **Settings and commands.** Improved `/api` navigation, tool display settings, the retry indicator, plan handling, and input history behavior.
+- **Memory and prompts.** Automatic fact extraction was disabled; fenced/native-mode rules and tools were synchronized.
 
-### Исправлено
+### Fixed
 
-- Исправлены утечки ресурсов, обработка результатов и отображение мыслей.
-- Устранено зависание интерфейса на больших рабочих директориях из-за project statistics.
-- Исправлены повторные/пустые операции `patch_file`, пропажа времени сообщений после `Ctrl+O`, нумерованные списки и отдельные проблемы `/models` после удаления активного провайдера.
-- Исправлены платформенные проблемы `fchmod` на Windows, задержка ChatGPT OAuth и устаревшие тесты.
+- Fixed resource leaks, result handling, and thought display.
+- Eliminated interface hangs caused by project statistics in large working directories.
+- Fixed repeated or empty `patch_file` operations, timestamps disappearing after `Ctrl+O`, numbered lists, and several `/models` issues after deleting the active provider.
+- Fixed Windows `fchmod` portability issues, ChatGPT OAuth latency, and outdated tests.
 
 ## [1.0.0] — 2026-08-14
 
-Первый стабильный релиз necli. Версия 1.0 объединяет большой цикл работы над
-агентом, терминальным интерфейсом, документами, провайдерами и надёжностью в
-цельный продукт, готовый к повседневной работе.
+The first stable release. Version 1.0 brings together a major development cycle covering the agent, terminal interface, documents, providers, and reliability into a complete product ready for everyday use.
 
-### Главное
+### Highlights
 
-- **Нативная работа с DOCX.** Агент умеет создавать и аккуратно редактировать
-  документы, сохранять структуру и оформление, добавлять формулы, диаграммы,
-  сноски, источники, колонтитулы, водяные знаки и другие элементы Word.
-- **Нативная работа с PPTX.** Добавлены создание и редактирование презентаций,
-  операции со слайдами и объектами, инспекция содержимого и локальный рендер
-  превью для проверки результата.
-- **Модельные роутеры.** Несколько моделей разных провайдеров можно собрать в
-  упорядоченную fallback-цепочку: при недоступности одного маршрута necli
-  автоматически продолжит работу через следующий.
-- **Отдельные вспомогательные модели.** Команда `/helpers` позволяет независимо
-  выбрать модели для сжатия истории, итогов сессии, памяти, аналитики и обработки
-  изображений, не меняя основную рабочую модель.
-- **Полноценная установка как приложения.** Проект получил пакетную конфигурацию,
-  lock-файл зависимостей и консольную команду `necli`, поэтому CLI и headless-режим
-  запускаются одинаково предсказуемо в разработке и автоматизации.
+- **Native DOCX support.** The agent can create and carefully edit documents, preserve structure and formatting, and add equations, charts, footnotes, sources, headers and footers, watermarks, and other Word elements.
+- **Native PPTX support.** Added presentation creation and editing, slide and object operations, content inspection, and local preview rendering for result verification.
+- **Model routers.** Multiple models from different providers can be arranged into an ordered fallback chain: when one route is unavailable, the application automatically continues through the next.
+- **Dedicated helper models.** The `/helpers` command independently selects models for history compression, session summaries, memory, analytics, and image processing without changing the primary working model.
+- **Complete application packaging.** The project gained package configuration, a dependency lockfile, and the `necli` console command, making CLI and headless modes equally predictable in development and automation.
 
-### Добавлено
+### Added
 
-- **Понимание изображений через выбранную image-модель:** пользовательские и
-  найденные инструментами изображения получают подробное описание, которое
-  сохраняется вместе с сессией и доступно после её восстановления.
-- **Команда `/tools`** с единым обзором доступных возможностей агента.
-- **Расширенные хуки:** события отправки запроса и остановки агента позволяют
-  проверять ввод, учитывать выбранную модель и при необходимости продолжать
-  незавершённую работу.
-- **Сессионные заметки** для сохранения важного контекста текущей задачи между
-  раундами и после возобновления диалога.
-- **Новые встроенные скиллы и роли агентов** для документов, презентаций,
-  исследования, веб-задач, тестирования, ревью, безопасности и координации.
-- **Улучшенная долговременная память:** единый инструмент управления записями,
-  более понятный просмотр, автоматическая очистка повторов и аккуратная работа с
-  приоритетным контекстом.
-- **Расширенная аналитика `/insights`:** отчёт по истории общения стал полнее,
-  лучше оформлен и учитывает выбранный язык интерфейса.
+- **Image understanding through the selected image model:** user images and images found by tools receive detailed descriptions that are stored with the session and remain available after restoration.
+- **The `/tools` command** provides a unified overview of available agent capabilities.
+- **Expanded hooks:** request-submission and agent-stop events can validate input, account for the selected model, and resume unfinished work when needed.
+- **Session notes** preserve important current-task context between rounds and after resuming a conversation.
+- **New built-in skills and agent roles** for documents, presentations, research, web tasks, testing, review, security, and coordination.
+- **Improved long-term memory:** a unified entry-management tool, clearer viewing, automatic duplicate cleanup, and careful handling of priority context.
+- **Expanded `/insights` analytics:** communication-history reports are more complete, better presented, and respect the selected interface language.
 
-### Изменено
+### Changed
 
-- **Агентный цикл и стриминг серьёзно переработаны:** ответы, рассуждения и вызовы
-  инструментов отображаются ровнее, быстрее и без повторного выполнения; после
-  неожиданно оборванного рассуждения агент умеет корректно продолжить работу.
-- **Терминальный интерфейс приведён к единому стилю:** обновлены меню, подсказки,
-  заголовки, экраны настроек и onboarding. Поиск по карточкам теперь понимает
-  несколько слов и ищет по частичным совпадениям.
-- **Рабочая строка стала информативнее:** точнее показываются время, токены,
-  стоимость, размер контекста с учётом системного промпта и текущая активность,
-  при этом длинные рассуждения занимают меньше места.
-- **Провайдеры и модели стали гибче:** улучшены обнаружение моделей, ротация и
-  отображение API-ключей, прокси-настройки, повторные запросы и совместимость с
-  OpenAI-, Anthropic- и Google-совместимыми API.
-- **Субагенты стали устойчивее и понятнее:** улучшены фазовая оркестрация,
-  короткие подписи задач, отображение текущего действия, ограничения контекста,
-  изоляция рабочих деревьев и завершение параллельных процессов.
-- **Команды и настройки синхронизированы:** справка, автодополнение, очередность
-  выполнения и доступность команд теперь формируются из общего реестра; история
-  введённых команд хранится неделю.
-- **Логи стали полезнее для диагностики:** добавлен связный контекст раундов и
-  запросов, улучшены расположение файлов, ротация и сообщения об ошибках.
-- **README и DOCS полностью обновлены** под стабильную архитектуру, актуальные
-  команды, установку, интерфейс, инструменты и структуру проекта; основной
-  README доступен на русском и английском языках.
+- **The agent loop and streaming were substantially reworked:** responses, reasoning, and tool calls are displayed more smoothly and quickly without duplicate execution; the agent can properly continue after unexpectedly interrupted reasoning.
+- **The terminal interface now has a consistent style:** menus, hints, headings, settings screens, and onboarding were updated. Card search now understands multiple words and partial matches.
+- **The working line is more informative:** it shows time, tokens, cost, context size including the system prompt, and current activity more accurately, while long reasoning takes less space.
+- **Providers and models are more flexible:** model discovery, API-key rotation and display, proxy settings, retries, and compatibility with OpenAI-, Anthropic-, and Google-compatible APIs were improved.
+- **Subagents are more resilient and understandable:** phase orchestration, short task labels, current-action display, context limits, worktree isolation, and parallel-process termination were improved.
+- **Commands and settings are synchronized:** help, completion, execution ordering, and command availability now come from a shared registry; entered command history is retained for one week.
+- **Logs are more useful for diagnostics:** connected round and request context was added, and file locations, rotation, and error messages were improved.
+- **README and DOCS were fully updated** for the stable architecture, current commands, installation, interface, tools, and project structure; the main README is available in Russian and English.
 
-### Исправлено
+### Fixed
 
-- Устранены задержки, которые на длинных ответах и больших историях заметно
-  замедляли стриминг и подготовку следующего запроса.
-- Исправлены гонки при сохранении настроек, сессий и памяти, а также завершение
-  фоновых команд и параллельных задач при отмене или выходе.
-- Стабилизированы прерывания через `Ctrl+C`: активный инструмент отменяется без
-  поломки интерфейса, зависших процессов и ошибочного продолжения раунда.
-- Исправлены подсчёт последнего токена, кэшированных токенов, заполнения контекста
-  и статистики после сжатия или восстановления сессии.
-- Убраны дубли ответов, ошибок, reasoning-блоков и native-вызовов инструментов;
-  история и повторный вывод по `Ctrl+O` точнее восстанавливают исходный диалог.
-- Повышена сохранность DOCX/PPTX при сложном редактировании: исправлены формулы,
-  диаграммы, связи объектов, группировка, геометрия, рендер и проверка результата.
-- Исправлены десятки мелких проблем меню, Telegram-моста, MCP/LSP, web/image
-  инструментов, памяти, фоновых команд и headless JSON-вывода.
+- Eliminated delays that noticeably slowed streaming and preparation of the next request for long responses and large histories.
+- Fixed races while saving settings, sessions, and memory, as well as termination of background commands and parallel tasks during cancellation or exit.
+- Stabilized interruption through `Ctrl+C`: the active tool is canceled without breaking the interface, leaving stuck processes, or incorrectly continuing the round.
+- Fixed accounting for the last token, cached tokens, context utilization, and statistics after session compression or restoration.
+- Removed duplicate responses, errors, reasoning blocks, and native tool calls; history and `Ctrl+O` replay now reconstruct the original conversation more accurately.
+- Improved DOCX/PPTX preservation during complex editing by fixing equations, charts, object relationships, grouping, geometry, rendering, and result validation.
+- Fixed dozens of smaller issues across menus, the Telegram bridge, MCP/LSP, web/image tools, memory, background commands, and headless JSON output.
 
 ---
 
-
 ## [0.19.0] — 2026-08-05
 
-### Добавлено
+### Added
 
-- **Живой блок `Working`:** показывает ход агента, расход контекста и токенов,
-  активные вызовы инструментов, фоновые задачи и прогресс субагентов; завершённые
-  задачи выделяются зелёным, а `Ctrl+C` корректно отменяет выполняемый инструмент.
-- **Учёт баланса токенов:** отдельные показатели для input/output, cache read/write
-  и итоговой стоимости отображаются в интерфейсе и доступны агенту.
-- **Переработанная справка `/help`:** содержимое разделено на компактные модули,
-  описания актуализированы под текущие инструменты, команды и сочетания клавиш.
+- **Live `Working` block:** shows agent progress, context and token consumption, active tool calls, background tasks, and subagent progress; completed tasks are highlighted in green, and `Ctrl+C` correctly cancels the running tool.
+- **Token balance accounting:** separate input/output and cache read/write metrics, plus total cost, are displayed in the interface and available to the agent.
+- **Reworked `/help`:** content is split into compact modules with updated descriptions of current tools, commands, and keyboard shortcuts.
 
-### Изменено
+### Changed
 
-- **Фоновое выполнение** передаёт потоковый вывод инструментов и надёжно завершает
-  дочерние процессы вместе с process group при отмене.
-- **Панель субагентов** корректно раскрывает каждый элемент и отображает актуальное
-  действие вместо устаревшего потокового текста.
-- Удалены SSH-команда и модули, а также устаревшие определения моделей; документация
-  и скриншоты приведены к текущему интерфейсу.
+- **Background execution** streams tool output and reliably terminates child processes together with their process group when canceled.
+- **The subagent panel** correctly expands each item and shows the current action instead of stale streamed text.
+- Removed the SSH command and modules, as well as obsolete model definitions; documentation and screenshots were updated for the current interface.
 
-### Исправлено
+### Fixed
 
-- Нормализованы переносы слов в поле ввода и горячие клавиши `Ctrl+Alt`,
-  `Alt+Delete` и `Ctrl+C` во время выполнения инструментов.
-- Исправлены отображение web-инструмента, лишняя пустая строка, потоковая работа
-  context pruner и сохранение/отображение мыслей агента.
+- Normalized word wrapping in the input field and the `Ctrl+Alt`, `Alt+Delete`, and `Ctrl+C` shortcuts while tools are running.
+- Fixed web-tool display, an extra blank line, streaming context-pruner behavior, and persistence and display of agent thoughts.
 
 ---
 
 ## [0.18.0] — 2026-08-02
 
-### Добавлено
+### Added
 
-- **`ui/shell.py`** — единственный постоянный `prompt_toolkit.Application` на всю
-  сессию. Экран разделён на статику (scrollback) и динамическую зону внутри
-  приложения; мост Rich → prompt_toolkit сохраняет прежний внешний вид без
-  конкурирующих `rich.live.Live`.
-- **`ui/overlays.py`** — интерактивные виджеты нижней зоны (`select_menu`,
-  `panel_menu`, `ask_text`, `confirm`) с прежним протоколом возврата. Все
-  интерактивные команды и свободный ввод в меню переведены на оверлеи.
-- **`commands/agent_queue.py`** — строго последовательная очередь ходов агента
-  с накоплением и склейкой сообщений, введённых во время ответа.
-- **Панель субагентов стала интерактивной:** строка-индикатор под полем ввода,
-  навигация `↑↓` по агентам и `←→` по фазам, пагинация, детализация по Enter.
-  Задачи, ожидающие слот семафора, получили отдельный статус `queued`.
-- **Автодополнение slash-команд и `@file`:** варианты появляются при наборе под
-  полем ввода, выбираются стрелками и принимаются Enter; высота панели не
-  превышает середину терминала, а поиск файлов не обходит каталоги рекурсивно.
-- **Интерактивная `/stats`:** пять вкладок (сессия, ходы, модели, инструменты,
-  история), навигация, периоды, спарклайны, бары контекста и стоимости; метрики,
-  подписи, единицы времени и формы множественного числа локализованы.
-- **`/autoprune`** — настройка дедупликации чтений, сворачивания tool-выводов,
-  сжатия раундов, безопасного сжатия и порогов контекста для провайдеров без
-  prompt caching.
-- **Поле добавления API-ключа в `/api`** и подсказка Enter для отправки ввода.
+- **`ui/shell.py`** — a single persistent `prompt_toolkit.Application` for the entire session. The screen is divided into a static scrollback area and a dynamic zone inside the application; the Rich → prompt_toolkit bridge preserves the previous appearance without competing `rich.live.Live` instances.
+- **`ui/overlays.py`** — interactive bottom-zone widgets (`select_menu`, `panel_menu`, `ask_text`, `confirm`) with the previous return protocol. All interactive commands and free-form menu input now use overlays.
+- **`commands/agent_queue.py`** — a strictly sequential queue of agent turns that collects and combines messages entered during a response.
+- **The subagent panel is now interactive:** an indicator row under the input field, `↑↓` navigation through agents and `←→` through phases, pagination, and Enter for details. Tasks waiting for a semaphore slot have a separate `queued` status.
+- **Slash-command and `@file` completion:** suggestions appear below the input field while typing, are selected with arrow keys, and accepted with Enter; the panel height never exceeds half the terminal, and file search does not recurse through directories.
+- **Interactive `/stats`:** five tabs (session, turns, models, tools, history), navigation, periods, sparklines, context and cost bars, and localized metrics, labels, time units, and plural forms.
+- **`/autoprune`** — settings for read deduplication, collapsing tool output, round compression, safe compression, and context thresholds for providers without prompt caching.
+- **An API-key input field in `/api`** and an Enter-to-submit hint.
 
-### Изменено
+### Changed
 
-- **UI полностью переработан:** все меню сведены к карточкам и плоским спискам
-  с общей палитрой, колонками, прокруткой и контекстными подсказками.
-  Режим автономной оркестрации переименован в `swarm`.
-- **Поле ввода доступно всегда**, в том числе пока агент отвечает: ход
-  выполняется фоновой задачей, а не блокирующим `await` в главном цикле.
-  Ожидающие сообщения показываются строками `  ❯ …` над полем; `↑` снимает
-  весь ожидающий батч и возвращает его реплики в буфер для редактирования.
-- **Строка ввода** — `❯ ` между двумя горизонтальными линиями, под рамкой
-  пустая строка; индикатор режима и рабочая директория показываются в строке
-  статуса. Нормализованы отступы между эхом вопроса, thinking, ответом и полем
-  ввода; модель и лишняя служебная надпись убраны из thinking.
-- **Slash-команды, не оставляющие вывода, выполняются параллельно** работающему
-  агенту; `Tab` переключает agent/planning/swarm даже при непустом поле, а
-  смена провайдера не изменяет набранный текст.
-- **Разрешения и `poll`:** компактный prompt показывает `иконка Tool (цель)`,
-  четыре уровня allow и один разовый deny; deny для сессии и навсегда остались
-  в `/permissions`.
-- **Инструмент `read_file` переименован в `read`.** Чтение файлов и каталогов
-  стало компактнее, поддерживает файлы без расширения; улучшено отображение
-  результатов `read`, `grep` и `image_search`.
-- **Авто-прунинг контекста** для провайдеров без кэша удаляет устаревшие и
-  повторные чтения, сворачивает старые tool-результаты и выполняет безопасное
-  сжатие истории; пустые сессии удаляются автоочисткой `.data/`.
-- **Системные промты и схемы инструментов переработаны:** native и fenced
-  форматы получают отдельные инструкции; уточнены правила планирования,
-  проверки результата, пакетирования вызовов и работы с субагентами; схемы
-  приведены к единому английскому формату.
-- **Рекап сессии** создаётся фоном, не блокирует ввод и охватывает последние
-  десять сообщений.
-- **`Ctrl+O`** сохраняет и повторно рисует нативные блоки `reasoning_content`
-  (включая `thoughts (raw)`) в полном replay; модель убрана из строки thinking.
-- Автоматические проверки Python-правок через Ruff/Pyright и файловый
-  undo/redo удалены; `/decompress` и связанный с ним мёртвый код также убраны.
-- Удалён тестовый набор проекта; README и техническая документация приведены в
-  соответствие с текущими командами, инструментами и интерфейсом.
+- **The UI was completely redesigned:** all menus now use cards and flat lists with a shared palette, columns, scrolling, and contextual hints. Autonomous orchestration mode was renamed to `swarm`.
+- **The input field is always available**, including while the agent is responding: turns run as background tasks rather than a blocking `await` in the main loop. Queued messages appear as `  ❯ …` rows above the field; `↑` removes the entire queued batch and returns its messages to the buffer for editing.
+- **The input row** is `❯ ` between two horizontal lines with an empty line below the border; the mode indicator and working directory are shown in the status row. Spacing between the echoed question, thinking, response, and input field was normalized; the model and an unnecessary service label were removed from thinking.
+- **Slash commands that leave no output run in parallel** with the active agent; `Tab` switches between agent/planning/swarm even when the field is not empty, and changing providers does not alter typed text.
+- **Permissions and `poll`:** a compact prompt displays `icon Tool (target)`, four allow levels, and one one-time deny option; session and permanent deny remain in `/permissions`.
+- **The `read_file` tool was renamed to `read`.** File and directory reading is more compact and supports extensionless files; rendering of `read`, `grep`, and `image_search` results was improved.
+- **Context autoprune** for providers without caching removes stale and duplicate reads, collapses old tool results, and safely compresses history; empty sessions are deleted by `.data/` automatic cleanup.
+- **System prompts and tool schemas were reworked:** native and fenced formats have separate instructions; planning, result validation, batching, and subagent rules were clarified; schemas now use a consistent English format.
+- **Session recaps** are generated in the background without blocking input and cover the last ten messages.
+- **`Ctrl+O`** persists and redraws native `reasoning_content` blocks, including `thoughts (raw)`, in full replay; the model was removed from the thinking row.
+- Automatic Python-change checks through Ruff/Pyright and file undo/redo were removed; `/decompress` and its related dead code were also removed.
+- The project test suite was removed; README and technical documentation were aligned with current commands, tools, and interface behavior.
 
-### Исправлено
+### Fixed
 
-- **API-ключ больше не печатается открытым текстом** при вводе — поле
-  маскируется.
-- Убраны все `rich.live.Live` из пути отрисовки: они больше не конфликтуют с
-  prompt_toolkit за курсор.
-- Подписи инструментов печатаются один раз и остаются статичными; в живой зоне
-  остаётся стабильный индикатор без меняющихся имени и аргументов.
-- Между статикой и живой зоной нормализован ровно один пустой ряд; устранены
-  дубли пустых строк, лишние отступы и артефакты перерисовки.
-- Большие оверлеи кэшируются по версии состояния; `/models` больше не собирает
-  сотни строк на каждом кадре стрима.
-- Исправлены escape-последовательности, печатавшиеся текстом, и задержка
-  закрытия меню по `Esc` (таймаут `Esc` / `Esc+Enter` снижен до 120 мс).
-- Открытые интерактивные команды замораживают свой кадр: SSE-дельты, тикер,
-  статус и отложенная статика агента больше не перерисовывают меню.
-- В оверлеях скрыты обе линии поля ввода; нижняя зона обычного ввода,
-  оверлеев и автодополнения не поднимается выше середины терминала.
-- Панель разрешения отделена от статического вывода ровно одной пустой строкой;
-  служебные результаты slash-команд показываются в статусе и не засоряют
-  scrollback.
-- Исправлены синхронизация моделей в `/api`, недостижимый `xhigh` и возврат
-  `← Back` из `/params`, отображение сессий и субагентов, `Ctrl+C` во время
-  инструмента и очистка устаревшего undo при старте новой сессии.
-- Нативные `reasoning_content` и прикреплённые изображения корректно
-  сохраняются в истории; несколько изображений больше не перезаписывают друг
-  друга.
-- Очередь отложенных сообщений и ранние выходы оркестратора субагентов
-  стабилизированы; для операций `read` и `list` скрыто вводящее в заблуждение
-  время `0.0s`.
-- `shell` запрещает `sudo`.
+- **API keys are no longer printed in plain text** during entry; the field is masked.
+- Removed every `rich.live.Live` instance from the rendering path so they no longer compete with prompt_toolkit for cursor control.
+- Tool labels are printed once and remain static; the live zone keeps a stable indicator without changing names and arguments.
+- Exactly one empty row is maintained between the static and live zones; duplicate blank lines, extra spacing, and redraw artifacts were removed.
+- Large overlays are cached by state version; `/models` no longer rebuilds hundreds of rows on every stream frame.
+- Fixed escape sequences being printed literally and the delay when closing menus with `Esc` by reducing the `Esc` / `Esc+Enter` timeout to 120 ms.
+- Open interactive commands freeze their frame: SSE deltas, the ticker, status, and deferred agent output no longer redraw the menu.
+- Both input-field lines are hidden in overlays; the bottom zone for regular input, overlays, and completion never rises above the middle of the terminal.
+- The permission panel is separated from static output by exactly one blank line; service results from slash commands appear in the status row and do not clutter scrollback.
+- Fixed model synchronization in `/api`, unreachable `xhigh`, returning through `← Back` from `/params`, session and subagent display, `Ctrl+C` during a tool call, and clearing stale undo state when starting a new session.
+- Native `reasoning_content` and attached images are correctly persisted in history; multiple images no longer overwrite one another.
+- Stabilized the deferred-message queue and early exits from the subagent orchestrator; misleading `0.0s` timing is hidden for `read` and `list` operations.
+- `shell` blocks `sudo`.
 
 ---
 
 ## [0.17.0] — 2026-07-24
 
-### Добавлено
+### Added
 
-- **`grep`** — поиск по содержимому файлов и каталогов с игнорированием зависимостей,
-  кэшей и артефактов сборки; принимает также путь к одному файлу.
-- **`web_fetch`** — получение содержимого URL отдельно от веб-поиска.
-- **Новые встроенные скиллы и пресеты субагентов:** deep-research,
-  docx-mastery, fronted-design и роли для аудита, тестов, безопасности и исследования.
-- **`/help`** — сгруппированная справка из единого реестра команд.
+- **`grep`** — searches file and directory contents while ignoring dependencies, caches, and build artifacts; it also accepts a path to a single file.
+- **`web_fetch`** — fetches URL content independently of web search.
+- **New built-in skills and subagent presets:** deep-research, docx-mastery, fronted-design, and roles for auditing, testing, security, and research.
+- **`/help`** — grouped help generated from a shared command registry.
 
-### Изменено
+### Changed
 
-- **Промты агента переработаны и разделены по формату вызова:** native function
-  calling и fenced-вызовы получают самостоятельные инструкции; усилены правила
-  минимального изменения, проверки результата и пакетирования независимых вызовов.
-- **Файловые инструменты упрощены:** удалены устаревшие операции управления
-  файлами и git-patch; `patch_file` поддерживает пустую замену.
-- **SSH-интеграция и команда `/ssh` удалены.**
+- **Agent prompts were reworked and split by call format:** native function calling and fenced calls have separate instructions; minimal-change, result-verification, and independent-call batching rules were strengthened.
+- **File tools were simplified:** obsolete file-management and git-patch operations were removed; `patch_file` supports an empty replacement.
+- **SSH integration and the `/ssh` command were removed.**
 
-### Исправлено
+### Fixed
 
-- Native tool calls: отображение прогресса, обработка битых/пустых аргументов,
-  корректное прерывание `Ctrl+C` и отсутствие дублирования вызовов.
-- Сессии, меню моделей, автодополнение, Telegram-меню, отображение субагентов,
-  планов и результатов инструментов.
+- Native tool calls: progress display, malformed or empty argument handling, correct `Ctrl+C` interruption, and elimination of duplicate calls.
+- Sessions, model menus, completion, Telegram menus, and display of subagents, plans, and tool results.
 
 ---
 
 ## [0.16.0] — 2026-07-19
 
-### Добавлено
+### Added
 
-- **Валидация аргументов инструментов** (`tools/arg_validation.py`). Аргументы
-  tool-call сверяются со схемой до вызова handler'а: алиасы имён параметров
-  (`source`→`path`, `cmd`→`command`…), коэрция типов (`"42"`→`42`,
-  `"true"`→`True`) и точные диагностики вместо невнятных симптомов из глубины
-  handler'а.
-- **Ротация API-ключей.** На провайдера можно повесить несколько ключей —
-  при rate-limit запрос автоматически повторяется со следующим. Ключам можно
-  давать имена, список с маскированными значениями показывается в `/api`.
-- **Поиск моделей по тексту** в `/models`, полный список моделей провайдера,
-  закрытие меню по `Esc`.
-- **`extra.use_bearer_auth`** для anthropic-провайдеров — Bearer-авторизация
-  задаётся через JSON-конфиг провайдера.
+- **Tool argument validation** (`tools/arg_validation.py`). Tool-call arguments are checked against the schema before invoking a handler: parameter-name aliases (`source`→`path`, `cmd`→`command`, and others), type coercion (`"42"`→`42`, `"true"`→`True`), and precise diagnostics instead of unclear symptoms deep inside a handler.
+- **API-key rotation.** Multiple keys can be assigned to one provider; after a rate limit, the request is automatically retried with the next key. Keys can be named, and `/api` shows a list with masked values.
+- **Text search in `/models`**, the full provider model list, and closing the menu with `Esc`.
+- **`extra.use_bearer_auth`** for Anthropic providers, allowing Bearer authentication through the provider JSON config.
 
-### Изменено
+### Changed
 
-- **Набор инструментов сокращён до 22.** Удалены `apply_diff` (git patch),
-  `find_files`, `grep_files`, `ls`, `mkdir`, `copy_file`, `delete_file` и старый
-  `write`; файловые операции сведены к `read_files` / `patch_file` /
-  `create_file`. Из промта убрано дерево проекта. Сигнатуры инструментов
-  приведены в порядок, мёртвый код и устаревшие тесты вычищены.
-- **Кэширование промтов у провайдеров.** Стабильный `session_id` на инстанс
-  (включая вызовы с kwargs — раньше они плодили новые сессии и сбивали кэш),
-  сохранение cache-prefix'ов между запросами, переработанный
-  `anthropic_provider`.
-- **Шлюзовые настройки anthropic-провайдеров вынесены в конфиг.** Заголовки,
-  session-id, billing-header, aiohttp и доставка системного промта первым
-  сообщением теперь задаются через `default_headers`/`extra` в JSON-определении
-  провайдера (включая пользовательские провайдеры), без хардкода в коде.
-- **Провайдер `aerolink` удалён** из встроенного каталога.
-- **Промт:** усилен акцент на батчинге независимых tool-вызовов.
+- **The toolset was reduced to 22 tools.** Removed `apply_diff` (git patch), `find_files`, `grep_files`, `ls`, `mkdir`, `copy_file`, `delete_file`, and the old `write`; file operations were consolidated into `read_files` / `patch_file` / `create_file`. The project tree was removed from the prompt. Tool signatures were cleaned up, along with dead code and outdated tests.
+- **Provider prompt caching.** A stable `session_id` is kept per instance, including calls with kwargs, which previously created new sessions and disrupted caching; cache prefixes are persisted between requests, and `anthropic_provider` was reworked.
+- **Anthropic gateway settings were moved into configuration.** Headers, session ID, billing header, aiohttp, and delivery of the system prompt as the first message are now configured through `default_headers`/`extra` in provider JSON definitions, including custom providers, rather than hardcoded in the source.
+- **The `aerolink` provider was removed** from the built-in catalog.
+- **Prompt:** stronger emphasis on batching independent tool calls.
 
-### Исправлено
+### Fixed
 
-- **Вставка изображения из буфера** (`Ctrl+P`).
-- **Прерывания запросов** у провайдеров.
-- **Native-режим:** инструменты, гейтящиеся скиллом, разблокируются сразу
-  после его загрузки, а не со следующего раунда.
-- **Дублирование запросов** при битых tool_calls от модели.
+- **Pasting an image from the clipboard** (`Ctrl+P`).
+- **Request interruption** across providers.
+- **Native mode:** skill-gated tools become available immediately after loading the skill rather than on the next round.
+- **Duplicate requests** caused by malformed model `tool_calls`.
 
 ---
 
 ## [0.15.0] — 2026-06-23
 
-### Добавлено
+### Added
 
-- **Автономный режим оркестрации (`master`).** Главный агент может прогонять задачу
-  до конца сам, разбивая её на фазы субагентов без участия пользователя. Усилен
-  протокол охоты за багами, разрешён `shell` в автономном режиме, добавлена защита
-  от галлюцинаций (агент не отчитывается о действии, которого не делал).
-- **Авто-проверки Python-правок.** Каждый отредактированный/созданный `.py` фоном
-  ставится в очередь на `lsp_diagnostics` + `ruff` (`tools/auto_checks.py`) —
-  результат прилетает уведомлением, дубли проверок не нужны.
-- **Команда `/proxy`** (`commands/menus/proxy.py`) — настройка прокси прямо из меню.
-- **Доставка системного промта первым сообщением** для прокси, переопределяющих
-  system role: системник уходит как первое user-сообщение, иначе провайдер его игнорировал.
-- **Конфиг `ruff`** в `pyproject.toml`: прагматичный набор правил
-  (E/W/F/I/N/UP/B/C4/SIM/RUF/PIE/PERF/ASYNC/LOG/TID), per-file-ignores для
-  `tests/`/`scripts/`, секция `format`.
-- **`git_stats.py`** — статистика репозитория для статус-строки/проекта.
+- **Autonomous orchestration mode (`master`).** The main agent can carry a task through to completion by splitting it into subagent phases without user involvement. The bug-hunting protocol was strengthened, `shell` was allowed in autonomous mode, and hallucination safeguards prevent the agent from reporting actions it did not perform.
+- **Automatic checks for Python changes.** Every edited or created `.py` file is queued in the background for `lsp_diagnostics` + `ruff` (`tools/auto_checks.py`); the result arrives as a notification, so duplicate checks are unnecessary.
+- **The `/proxy` command** (`commands/menus/proxy.py`) configures a proxy directly from the menu.
+- **Delivering the system prompt as the first message** for proxies that override the system role: the system prompt is sent as the first user message because the provider would otherwise ignore it.
+- **`ruff` configuration** in `pyproject.toml`: a pragmatic rule set (E/W/F/I/N/UP/B/C4/SIM/RUF/PIE/PERF/ASYNC/LOG/TID), per-file ignores for `tests/`/`scripts/`, and a `format` section.
+- **`git_stats.py`** — repository statistics for the status row and project.
 
-### Изменено
+### Changed
 
-- **Каталог провайдеров урезан до 8 ключевых** и обновлён прайсинг/модели (июнь 2026):
-  добавлен `aerolink`, удалены `cerebras`, `cohere`, `deepseek`, `fireworks`,
-  `hyperbolic`, `llamacpp`, `mistral`, `perplexity`, `sambanova`, `together`, `vllm`.
-- **Системный промт разбит на модули** (`prompts/_core`, `_interaction`, `_tooling`,
-  `_quality`, `_modalities`, `_subagents`, `_workflow`, `_autonomous`): секции сжаты,
-  tool-материал собран в единую секцию S5, tool-сигнатуры рендерятся из `TOOL_SCHEMAS`.
-- **Сжатие вывода инструментов** — длинные результаты усекаются с возможностью
-  раскрыть полностью.
-- **Скиллы разделены** на default (в git) и user (в gitignore); `bot-dev` → user.
-- **Память:** таймстампы у записей, приоритетные (pinned) факты закрепляются в промте.
-- **UI:** белая подсветка выбора в меню, превью темы в онбординге как в `/themes`,
-  упрощён вывод токенов в статус-строке, заголовок до 200 символов, фикс ширины меню сессий.
-- **Recap короче** (1–2 предложения), уточнён промт режима планирования.
+- **The provider catalog was reduced to eight key providers** and pricing/models were updated for June 2026: `aerolink` was added; `cerebras`, `cohere`, `deepseek`, `fireworks`, `hyperbolic`, `llamacpp`, `mistral`, `perplexity`, `sambanova`, `together`, and `vllm` were removed.
+- **The system prompt was split into modules** (`prompts/_core`, `_interaction`, `_tooling`, `_quality`, `_modalities`, `_subagents`, `_workflow`, `_autonomous`): sections were condensed, tool material was consolidated into section S5, and tool signatures are rendered from `TOOL_SCHEMAS`.
+- **Tool output compression** truncates long results while allowing them to be expanded in full.
+- **Skills were split** into default (tracked by git) and user (ignored by git); `bot-dev` became a user skill.
+- **Memory:** timestamps were added to entries, and priority (pinned) facts are anchored in the prompt.
+- **UI:** white selection highlighting in menus, theme previews in onboarding matching `/themes`, simplified token output in the status row, headings up to 200 characters, and a fixed session-menu width.
+- **Recaps are shorter** at one or two sentences, and the planning-mode prompt was clarified.
 
-### Исправлено
+### Fixed
 
-- **Парсинг fenced-вызовов:** обработка inline-маркеров `:::call`, ужесточено
-  правило остановки после вызова, уведомление о зацикливании на одном инструменте,
-  устойчивость к мусору в теле результата.
-- **`read_files`:** разбор диапазона строк через двоеточие.
+- **Fenced-call parsing:** inline `:::call` markers, stricter stopping after a call, notification when looping on one tool, and resilience to garbage in result bodies.
+- **`read_files`:** parsing line ranges separated by a colon.
 
 ---
 
 ## [0.14.0] — 2026-06-16
 
-### Изменено — оркестрация
+### Changed — Orchestration
 
-- **Подсистема workflow удалена.** Инструмент `workflow`, команда `/workflows`,
-  Python-оркестратор (`workflows/runner.py`) и связанные state-артефакты убраны.
-  Вся оркестрация теперь делается одним инструментом `subagent`: фазы, pipeline и
-  fan-out выражаются прямо в его аргументах.
-- **Субагенты — фазовая оркестрация в одном вызове.** `subagent` принимает
-  `phases: [{name, tasks}, ...]` (фазы исполняются по порядку, агенты внутри фазы
-  параллельно) и `items + stages` (pipeline по элементам). Спеки нормализуются в
-  `tools/subagent_specs.py`. Каждая задача ОБЯЗАНА иметь `phase` (группа) и `label`
-  (короткое имя в живой панели); без них панель показывала безликие `Agents`/`Sub1`.
-  Один вызов прогоняет весь конвейер, помечая каждую завершённую фазу зелёной
-  галочкой — не нужно звать `subagent` по разу на фазу и ждать.
-- **`isolate` по умолчанию `false`.** Субагенты по умолчанию пишут прямо в общую
-  рабочую директорию — значит работу надо резать на независимые слайсы (каждый
-  субагент владеет своими файлами). `isolate=true` даёт каждому отдельный git
-  worktree.
+- **The workflow subsystem was removed.** The `workflow` tool, `/workflows` command, Python orchestrator (`workflows/runner.py`), and related state artifacts were deleted. All orchestration is now performed through one `subagent` tool call, with phases, pipelines, and fan-out expressed directly in its arguments.
+- **Subagents now support phase orchestration in one call.** `subagent` accepts `phases: [{name, tasks}, ...]`, where phases run sequentially and agents within a phase run in parallel, as well as `items + stages` for item pipelines. Specs are normalized in `tools/subagent_specs.py`. Every task must include `phase` for grouping and `label` for a short name in the live panel; without them, the panel displayed generic `Agents`/`Sub1` labels. One call runs the entire pipeline and marks each completed phase in green, so there is no need to invoke `subagent` once per phase and wait.
+- **`isolate` defaults to `false`.** By default, subagents write directly to the shared working directory, so work must be divided into independent slices, with each subagent owning separate files. `isolate=true` gives each one a separate git worktree.
 
-### Добавлено
+### Added
 
-- **Команда `/insights`** — анализ всех сохранённых сессий в развёрнутый HTML-отчёт
-  (стиль usage-аналитики: at-a-glance, области работы, достижения, трение, фичи к
-  пробованию, паттерны, AGENTS.md-добавки) на языке интерфейса, плюс извлечение
-  durable-фактов в долговременную память. Локальные метрики считаются на месте,
-  модель (`api_insights`, чистый контекст) возвращает структурный JSON-разбор.
-  Отчёт сохраняется в `.data/insights/report-<ts>.html`.
+- **The `/insights` command** analyzes all saved sessions into a detailed HTML report in a usage-analytics style, covering at-a-glance information, work areas, achievements, friction, features to try, patterns, and suggested AGENTS.md additions in the interface language, while also extracting durable facts into long-term memory. Local metrics are computed locally, and the model (`api_insights`, clean context) returns structured JSON analysis. Reports are saved to `.data/insights/report-<ts>.html`.
 
-### Прочее
+### Other
 
-- LSP: корректно закрывается subprocess-transport и join loop-потока на shutdown.
-- `read_files`: двоеточие как разделитель диапазона строк (`lines="10:60"`).
-- `/tool_format`: пересборка истории API при переключении.
-- Темы: превью в `/themes` и онбординге переведены на текущий compact-формат без рамок.
+- LSP: correctly closes the subprocess transport and joins the loop thread during shutdown.
+- `read_files`: a colon separates line ranges (`lines="10:60"`).
+- `/tool_format`: rebuilds API history when switching.
+- Themes: previews in `/themes` and onboarding now use the current compact borderless format.
 
 ---
 
 ## [0.13.9] — 2026-06-12
 
-Большой проход по надёжности оркестрации (субагенты + воркфлоу), контексту и
-поведению агента. Найдено и починено живыми headless-прогонами и аудитом кода.
+A major reliability pass over orchestration (subagents and workflows), context handling, and agent behavior, found and fixed through live headless runs and code auditing.
 
-### Исправлено — субагенты и контекст
+### Fixed — Subagents and Context
 
-- **Прунинг контекста субагента.** Субагент слал сырой `session.messages` в модель
-  каждую итерацию и копил контекст линейно (54 tool-call ≈ 350k токенов). Теперь
-  `_pruned_messages()` чистит историю перед каждым вызовом, как главный цикл.
-- **Системный промт субагента урезан на ~2.7k токенов/итерацию.** Убраны блоки,
-  которые субагенту недоступны/не нужны: S8 WORKFLOWS, S9 SUBAGENTS, S7.3
-  ORCHESTRATION, S2/S2.1 (ответ пользователю). Промт 8.9k→6.1k. На реальном
-  multi-file прогоне: 137k→88.6k токенов (−35%).
-- **Рабочий token-budget backstop.** Гард читал `buffer.total_tokens`, а на основном
-  tool-пути `buffer=None` → лимит никогда не срабатывал. Теперь токены копятся на
-  раннере. Лимит поднят 350k→1M.
-- **budget/iteration-стоп сигналит error.** Исчерпание бюджета/итераций возвращало
-  `error=None` → воркфлоу считал недоведённую работу полным успехом. Теперь это
-  явная ошибка (сделанный текст сохраняется).
-- **Убран sleep-поллинг «соседа».** Субагент спал, ожидая файл от другого субагента
-  (которого не было). Запрещён sleep-for-peer; передан `wave_size` (одиночка знает,
-  что пиров нет); `progress.md`/scratchpad — read-once, never poll.
-- **Таймаут на вызов модели.** Повисший стрим провайдера больше не блокирует
-  субагента навсегда (`asyncio.wait_for`, 240с).
+- **Subagent context pruning.** The subagent sent raw `session.messages` to the model on every iteration and grew context linearly (54 tool calls ≈ 350k tokens). `_pruned_messages()` now cleans history before every call, as in the main loop.
+- **The subagent system prompt was reduced by about 2.7k tokens per iteration.** Sections unavailable or unnecessary to subagents were removed: S8 WORKFLOWS, S9 SUBAGENTS, S7.3 ORCHESTRATION, and S2/S2.1 (responding to the user). The prompt shrank from 8.9k to 6.1k. In a real multi-file run, token use dropped from 137k to 88.6k (−35%).
+- **A functional token-budget backstop.** The guard read `buffer.total_tokens`, but `buffer=None` on the primary tool path, so the limit never triggered. Tokens are now accumulated on the runner. The limit was raised from 350k to 1M.
+- **Budget and iteration stops report an error.** Exhausting the budget or iterations returned `error=None`, causing workflows to treat unfinished work as complete success. It now returns an explicit error while preserving completed text.
+- **Neighbor sleep-polling was removed.** A subagent slept while waiting for a file from another subagent that did not exist. Sleep-for-peer is forbidden; `wave_size` is passed so a lone worker knows it has no peers; `progress.md`/scratchpad are read once and never polled.
+- **Model-call timeout.** A stalled provider stream no longer blocks a subagent forever (`asyncio.wait_for`, 240 seconds).
 
-### Исправлено — воркфлоу
+### Fixed — Workflows
 
-- **error-статус при упавших агентах.** При `fail_fast=False` упавшие агенты молча
-  записывались, инструмент возвращал `exit_code=0` — главный агент видел зелёный
-  результат на провале. Теперь error + список упавших.
-- **Финализация state при Ctrl-C/отмене.** `run()` ловил только `Exception`;
-  `KeyboardInterrupt`/`CancelledError` оставляли ран навсегда в `running`. Теперь
-  `except BaseException` финализирует все running-фазы/агентов.
+- **Error status for failed agents.** With `fail_fast=False`, failed agents were silently recorded and the tool returned `exit_code=0`, so the main agent saw a successful result despite failure. It now returns an error and a list of failed agents.
+- **State finalization on Ctrl-C or cancellation.** `run()` caught only `Exception`; `KeyboardInterrupt`/`CancelledError` left runs permanently marked `running`. `except BaseException` now finalizes every running phase and agent.
 
-### Исправлено — инструменты и вывод
+### Fixed — Tools and Output
 
-- **Относительные пути резолвятся от `--workdir`.** ContextVar рабочей директории не
-  переносился в поток `run_in_executor` → пути резолвились от cwd процесса. Теперь
-  контекст копируется (`copy_context().run`). Касалось read/write/patch/shell.
-- **Ретраи: пол на паузу.** Прокси слал `Retry-After: 0` → 8 мгновенных ретраев
-  впустую → падение. Минимальная пауза 1.5с.
-- **`0.0s` у read/list скрыт.** Мгновенные операции показывали обманчивое «0.0s»;
-  write/patch показывали `0.0s` вместо streaming-времени.
-- **При падении shell показывается хвост вывода** (текст ошибки), а не голова
-  (`[stderr]` + начало traceback).
-- **LSP: точная причина недоступности** + подсказка `grep_files` как fallback.
-- **Headless `--json`: ошибки идут JSON на stdout** (для CI/cron), а не plain на stderr.
+- **Relative paths resolve from `--workdir`.** The working-directory ContextVar was not propagated into the `run_in_executor` thread, so paths resolved from the process cwd. The context is now copied with `copy_context().run`. This affected read/write/patch/shell.
+- **Retry delay floor.** A proxy sent `Retry-After: 0`, causing eight immediate wasted retries followed by failure. The minimum delay is now 1.5 seconds.
+- **`0.0s` is hidden for read/list.** Instant operations displayed a misleading `0.0s`; write/patch showed `0.0s` instead of streaming time.
+- **Failed shell calls show the output tail**, containing the error text, rather than the beginning (`[stderr]` plus the start of the traceback).
+- **LSP: precise reason for unavailability** plus a suggestion to use `grep_files` as a fallback.
+- **Headless `--json`: errors are emitted as JSON to stdout** for CI and cron rather than plain text to stderr.
 
-### Изменено — промт агента
+### Changed — Agent Prompt
 
-- Решение «соло или оркестрация» (S7.3) перед существенной работой; явная просьба
-  пользователя о workflow перебивает эвристику.
-- Чтение «locate-then-narrow» (grep/LSP → узкий диапазон) вместо «читать файлы целиком».
-- Библиотека паттернов воркфлоу (pipeline=дефолт, barrier=исключение, fan-out→verify,
-  adversarial verify, loop-until-dry).
-- Убраны дубли поведенческих блоков (S3.5 слит в S3/S7.1).
-- Честно про `isolate`: спасает от затирания, но merge одного региона всё равно
-  конфликтует — предпочитать distinct-файлы.
-- Все скиллы видны в каталоге (снят `disable-model-invocation`); описания, не только имена.
+- A “solo or orchestration” decision in S7.3 before substantial work; an explicit user request for a workflow overrides the heuristic.
+- “Locate then narrow” reading (grep/LSP followed by a small range) instead of reading entire files.
+- A workflow-pattern library with pipeline as the default, barrier as an exception, fan-out followed by verification, adversarial verification, and loop-until-dry.
+- Duplicate behavioral sections were removed by merging S3.5 into S3/S7.1.
+- Clear guidance that `isolate` prevents overwriting but same-region merges can still conflict, so distinct files are preferred.
+- All skills are visible in the catalog after removing `disable-model-invocation`, with descriptions rather than names alone.

@@ -1,61 +1,23 @@
-"""Pure-Python PPTX engine, renderer and agent CLI."""
+"""Expose the supported public PPTX editing and rendering API
 
-from .archive import PackageArchive, Relationship, rels_path_for, resolve_target
-from .engine import PptxDocument, PptxError, create_blank_pptx, element_xml, open_pptx
-from .models import (
-    Deck,
-    Element,
-    EmuRect,
-    Paragraph,
-    Slide,
-    SlideSize,
-    TextBody,
-    TextRun,
-    Transform,
-    to_primitive,
-)
-from .operations import apply_operation, apply_operations
-from .parser import parse_deck, parse_slide, parse_theme
-from .render import (
-    build_render_slide,
-    emu_to_px,
-    make_viewport,
-    pt_to_px,
-    render_png,
-    render_svg,
-    rot_to_deg,
-)
+Objects
+- Element: Represents a presentation element returned by the public model API
 
-__all__ = [
-    "Deck",
-    "Element",
-    "EmuRect",
-    "PackageArchive",
-    "Paragraph",
-    "PptxDocument",
-    "PptxError",
-    "Relationship",
-    "Slide",
-    "SlideSize",
-    "TextBody",
-    "TextRun",
-    "Transform",
-    "apply_operation",
-    "apply_operations",
-    "build_render_slide",
-    "create_blank_pptx",
-    "element_xml",
-    "emu_to_px",
-    "make_viewport",
-    "open_pptx",
-    "parse_deck",
-    "parse_slide",
-    "parse_theme",
-    "pt_to_px",
-    "rels_path_for",
-    "render_png",
-    "render_svg",
-    "resolve_target",
-    "rot_to_deg",
-    "to_primitive",
-]
+Classes
+- PptxDocument: Provides the public in-memory presentation editing interface
+- PptxError: Reports explicit presentation editing and operation failures
+
+Functions
+- apply_operations: Applies validated declarative operations to a presentation document
+- build_render_slide: Builds the render tree consumed by SVG and PNG preview renderers
+- render_png: Writes a raster preview of one presentation slide
+- render_svg: Returns an SVG preview of one presentation slide
+"""
+
+from pptx_engine.engine import PptxDocument as PptxDocument
+from pptx_engine.engine import PptxError as PptxError
+from pptx_engine.models import Element as Element
+from pptx_engine.operations import apply_operations as apply_operations
+from pptx_engine.render import build_render_slide as build_render_slide
+from pptx_engine.render import render_png as render_png
+from pptx_engine.render import render_svg as render_svg

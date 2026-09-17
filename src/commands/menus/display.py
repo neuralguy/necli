@@ -1,105 +1,130 @@
-"""Choose per-block full rendering for compact and full views."""
+"""Configure expanded tool blocks and patch diff rendering
+
+Constants:
+    _REASONING_BLOCKS: Lists reasoning block names excluded from registered tool discovery
+
+Functions:
+    _choose_mode: Opens the multi-select block picker for one display mode
+    patch_diff_interactive: Selects inline or side-by-side patch rendering
+    full_blocks_interactive: Opens compact and full block-display settings
+"""
 
 from __future__ import annotations
 
 from commands.menus._style import card_menu, facts_line
 from config.display import get_full_blocks, set_full_blocks
-from config.i18n import t as _
+from config.i18n import t as tr
 from config.ui import ui
-from tools.registry import list_tools
+from tools.runtime.registry import list_tools
 
-_THOUGHT_BLOCKS = ("think", "reasoning")
-
-
-def _items(blocks: list[str], selected: set[str]) -> list[dict]:
-    return [{"label": name, "active": name in selected} for name in blocks] + [
-        {"label": _("common.done")}
-    ]
+_REASONING_BLOCKS = ("reasoning",)
 
 
 async def _choose_mode(*, compact: bool) -> None:
-    tools = [name for name in list_tools() if name not in _THOUGHT_BLOCKS]
-    blocks = tools + list(_THOUGHT_BLOCKS)
+    """Open the multi-select block picker for one display mode"""
+    tools = [name for name in list_tools() if name not in _REASONING_BLOCKS]
+    blocks = tools + list(_REASONING_BLOCKS)
     selected = get_full_blocks(compact=compact)
+
     if "*" in selected:
         selected = set(blocks)
-    checked = {i for i, name in enumerate(blocks) if name in selected}
+
+    checked = {index for index, name in enumerate(blocks) if name in selected}
+
     while True:
+        if compact:
+            title = tr(key="display.compact")
+        else:
+            title = tr(key="display.full")
+
         result = await card_menu(
-            _items(blocks, selected),
-            title=_("display.compact" if compact else "display.full"),
-            facts=[facts_line(_("display.choose"), f"{len(selected)}/{len(blocks)}")],
+            items=[
+                {"label": name, "active": name in selected}
+                for name in blocks
+            ]
+            + [{"label": tr(key="common.done")}],
+            title=title,
+            facts=[
+                facts_line(
+                    tr(key="display.choose"),
+                    f"{len(selected)}/{len(blocks)}",
+                )
+            ],
             multi=True,
             checked=checked,
         )
+
         if result is None:
             return
+
         choice, checked = result
+
         if choice is None or choice == len(blocks):
             set_full_blocks(
-                compact=compact, blocks={blocks[i] for i in checked if i < len(blocks)}
+                compact=compact,
+                blocks={blocks[index] for index in checked if index < len(blocks)},
             )
             return
 
 
-async def _choose_patch_diff() -> None:
-    current = str(ui.get("diff.mode", "inline") or "inline")
+async def patch_diff_interactive() -> None:
+    """Select inline or side-by-side patch rendering"""
+    current = str(ui.get(path="diff.mode", default="inline"))
     choice = await card_menu(
-        [
-            {"label": _("display.diff_inline"), "active": current == "inline"},
+        items=[
+            {"label": tr(key="display.diff_inline"), "active": current == "inline"},
             {
-                "label": _("display.diff_side_by_side"),
+                "label": tr(key="display.diff_side_by_side"),
                 "active": current == "side_by_side",
             },
-            {"label": _("common.back")},
         ],
-        title=_("display.patch_diff"),
+        title=tr(key="display.patch_diff"),
     )
+
     if choice is not None and choice < 2:
-        ui.set("diff.mode", ("inline", "side_by_side")[choice])
+        ui.set(path="diff.mode", value=("inline", "side_by_side")[choice])
 
 
-async def display_interactive() -> None:
+async def full_blocks_interactive() -> None:
+    """Open compact and full block-display settings"""
+
     while True:
         compact_blocks = get_full_blocks(compact=True)
         full_blocks = get_full_blocks(compact=False)
-        compact = "all" if "*" in compact_blocks else str(len(compact_blocks))
-        full = "all" if "*" in full_blocks else str(len(full_blocks))
-        diff_mode = str(ui.get("diff.mode", "inline") or "inline")
+
+        if "*" in compact_blocks:
+            compact = "all"
+        else:
+            compact = str(len(compact_blocks))
+
+        if "*" in full_blocks:
+            full = "all"
+        else:
+            full = str(len(full_blocks))
+
         choice = await card_menu(
-            [
+            items=[
                 {
-                    "label": _("display.compact"),
-                    "hint": f"- {len(get_full_blocks(compact=True))}",
+                    "label": tr(key="display.compact"),
+                    "hint": f"- {len(compact_blocks)}",
                 },
                 {
-                    "label": _("display.full"),
-                    "hint": f"- {len(get_full_blocks(compact=False))}",
+                    "label": tr(key="display.full"),
+                    "hint": f"- {len(full_blocks)}",
                 },
-                {
-                    "label": _("display.patch_diff"),
-                    "hint": f"- {diff_mode.replace('_', ' ')}",
-                },
-                {
-                    "label": _("display.ui_customization"),
-                    "hint": f"- {_('display.ui_customization_hint')}",
-                },
-                {"label": _("common.back")},
             ],
-            title=_("display.title"),
+            title=tr(key="display.title"),
             facts=[
                 facts_line(
-                    _("display.compact"), str(compact), _("display.full"), str(full)
+                    tr(key="display.compact"),
+                    compact,
+                    tr(key="display.full"),
+                    full,
                 )
             ],
         )
-        if choice is None or choice == 4:
-            return
-        if choice in (0, 1):
-            await _choose_mode(compact=choice == 0)
-        elif choice == 2:
-            await _choose_patch_diff()
-        elif choice == 3:
-            from commands.menus.ui_customization import ui_customization_interactive
 
-            await ui_customization_interactive()
+        if choice is None:
+            return
+
+        await _choose_mode(compact=choice == 0)

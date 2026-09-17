@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="$lang">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+$styles
+</style>
+</head>
+<body>
+  <div class="container">
+    <h1>$title</h1>
+    <p class="subtitle">$subtitle</p>
+
+    <div class="at-a-glance">
+      <div class="glance-title">$glance_title</div>
+      <div class="glance-sections">$glance_html</div>
+    </div>
+
+    <nav class="nav-toc">
+      <a href="#section-work">$section_work</a>
+      <a href="#section-usage">$section_usage</a>
+      <a href="#section-wins">$section_wins</a>
+      <a href="#section-friction">$section_friction</a>
+      <a href="#section-features">$section_features</a>
+      <a href="#section-patterns">$section_patterns</a>
+      <a href="#section-horizon">$section_horizon</a>
+      <a href="#section-agents">$section_agents</a>
+    </nav>
+
+    <div class="stats-row">
+      <div class="stat"><div class="stat-value">$total_user</div><div class="stat-label">$stat_messages</div></div>
+      <div class="stat"><div class="stat-value">$total_sessions</div><div class="stat-label">$stat_sessions</div></div>
+      <div class="stat"><div class="stat-value">$total_tool_calls</div><div class="stat-label">$stat_tool_calls</div></div>
+      <div class="stat"><div class="stat-value">$active_days</div><div class="stat-label">$stat_active_days</div></div>
+      <div class="stat"><div class="stat-value">$msgs_per_day</div><div class="stat-label">$stat_msgs_per_day</div></div>
+      <div class="stat"><div class="stat-value">$avg_session_size</div><div class="stat-label">$stat_msgs_per_session</div></div>
+    </div>
+
+    <h2 id="section-work">$section_work</h2>
+    <div class="project-areas">$areas_html</div>
+
+    <h2 id="section-usage">$section_usage</h2>
+    <div class="charts-row">
+      <div class="chart-card"><div class="chart-title">$chart_intents</div>$intents_bars</div>
+      <div class="chart-card"><div class="chart-title">$chart_tools</div>$tools_bars</div>
+    </div>
+    <div class="charts-row">
+      <div class="chart-card"><div class="chart-title">$chart_session_types</div>$session_bars</div>
+      <div class="chart-card"><div class="chart-title">$chart_time_of_day</div>$time_of_day_bars</div>
+    </div>
+    <div class="charts-row">
+      <div class="chart-card"><div class="chart-title">$chart_errors</div>$error_bars</div>
+      <div class="chart-card"><div class="chart-title">$chart_satisfaction</div>$satisfaction_bars</div>
+    </div>
+    <div class="chart-card" style="margin:24px 0;">
+      <div class="chart-title">$chart_overlap</div>
+      <p style="font-size:13px; color:#475569;">$overlap_text</p>
+    </div>
+
+    <h2 id="section-wins">$section_wins</h2>
+    <div class="big-wins">$wins_html</div>
+
+    <h2 id="section-friction">$section_friction</h2>
+    <div class="friction-categories">$friction_html</div>
+
+    <h2 id="section-features">$section_features</h2>
+    <div class="features-section">$features_html</div>
+
+    <h2 id="section-patterns">$section_patterns</h2>
+    <div class="patterns-section">$patterns_html</div>
+
+    <h2 id="section-horizon">$section_horizon</h2>
+    <div class="horizon-section">$horizon_html</div>
+
+    <h2 id="section-agents">$section_agents</h2>
+    <div class="agent-rules-section">
+      <h3>$agents_hint</h3>
+      <div class="agent-rules-actions"><button class="copy-all-btn" onclick="copyAllChecked()">$copy_all</button></div>
+      $agents_items
+    </div>
+
+    $fun_html
+  </div>
+  <script>
+$script
+  </script>
+</body>
+</html>

@@ -3,7 +3,7 @@
 Аналог sites/registry.py но для API-провайдеров.
 Загружает из:
   1. JSON-файлы из apis/definitions/*.json (встроенные шаблоны)
-  2. Пользовательские конфиги из config.json["api_providers"]
+  2. User provider definitions from the runtime APIs configuration
 """
 
 from __future__ import annotations
@@ -14,12 +14,72 @@ from dataclasses import replace
 
 from apis.base import BaseProvider
 from apis.config import get_api_key, list_api_configs, list_routers, normalize_base_url
-from apis.models import ApiModelInfo, ApiProviderDefinition
+from apis.model_catalog import normalize_model_name
+from apis.models import (
+    API_FORMAT_WIRING,
+    SUPPORTED_API_FORMATS,
+    ApiModelInfo,
+    ApiProviderDefinition,
+)
+from config.constants import DEFAULT_CONTEXT_LIMIT
+from config.logger import logger
 from config.paths import resource_path
-from logger import logger
-from models import DEFAULT_CONTEXT_LIMIT
 
 _DEFINITIONS_DIR = resource_path("apis", "definitions")
+
+_OPENAI_TYPE_ALIASES = {"openai_compatible", "openai", "custom", ""}
+_SYSTEM_TYPES = {"chatgpt", "router"}
+
+
+def _normalize_provider_wire(
+    provider_type: str, api_format: str, base_url: str
+) -> tuple[str, str, str]:
+    """Return the canonical (type, api_format, base_url) triple for a provider"""
+
+    ptype = (provider_type or "").strip().lower()
+    fmt = (api_format or "").strip().lower()
+    url = base_url or ""
+
+    if ptype in _SYSTEM_TYPES:
+        if not fmt:
+            fmt = "openai"
+
+        return ptype, fmt, url
+
+    if ptype == "google":
+        logger.warning(
+            "Provider type 'google' is retired, migrating to OpenAI-compatible. "
+            "Use base_url https://generativelanguage.googleapis.com/v1beta/openai/ for Gemini"
+        )
+        migrated_url = url
+
+        if "generativelanguage.googleapis.com" in url:
+            migrated_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+        return "openai_compatible", "openai", migrated_url
+
+    if not fmt or fmt not in SUPPORTED_API_FORMATS:
+        if ptype == "anthropic":
+            fmt = "anthropic"
+        else:
+            if ptype and ptype not in _OPENAI_TYPE_ALIASES:
+                logger.warning(f"Unknown provider type {provider_type!r}, using OpenAI-compatible")
+                ptype = ""
+
+            fmt = "openai"
+
+    canonical_type = API_FORMAT_WIRING[fmt]["type"]
+    compatible = ptype in ("", canonical_type) or (
+        fmt == "openai" and ptype in _OPENAI_TYPE_ALIASES
+    )
+
+    if not compatible:
+        logger.warning(
+            f"Provider type {provider_type!r} conflicts with api_format {fmt!r}, using {fmt!r}"
+        )
+
+    return canonical_type, fmt, url
+
 
 # Кеш: definition_id -> ApiProviderDefinition
 _definitions: dict[str, ApiProviderDefinition] = {}
@@ -32,8 +92,6 @@ _REGISTRY_LOCK = threading.RLock()
 
 
 def _parse_model(raw: dict) -> ApiModelInfo:
-    from models import normalize_model_name
-
     raw_id = raw["id"]
     raw_dn = raw.get("display_name", "")
     display_name = raw_dn if raw_dn else normalize_model_name(raw_id)
@@ -48,12 +106,17 @@ def _parse_model(raw: dict) -> ApiModelInfo:
 
 def _parse_definition(data: dict) -> ApiProviderDefinition:
     models = [_parse_model(m) for m in data.get("models", [])]
+    wire_type, wire_format, wire_url = _normalize_provider_wire(
+        data.get("type", "openai_compatible"),
+        data.get("api_format", "openai"),
+        normalize_base_url(data.get("base_url", "")),
+    )
     return ApiProviderDefinition(
         id=data["id"],
         name=data.get("name", data["id"]),
-        type=data.get("type", "openai_compatible"),
-        base_url=normalize_base_url(data.get("base_url", "")),
-        api_format=data.get("api_format", "openai"),
+        type=wire_type,
+        base_url=wire_url,
+        api_format=wire_format,
         models=models,
         default_model=data.get("default_model", ""),
         default_headers=data.get("default_headers", {}),
@@ -83,7 +146,7 @@ def _load_builtin_definitions() -> None:
                 raise ValueError("missing 'id'")
             defn = _parse_definition(data)
         except (json.JSONDecodeError, OSError, KeyError, TypeError, ValueError) as e:
-            logger.error(f"Failed to load API definition {json_path.name}: {e}")
+            logger.warning(f"Failed to load API definition {json_path.name}: {e}")
             continue
         _definitions[defn.id] = defn
         logger.debug(f"Loaded builtin API definition: {defn.id}")
@@ -97,7 +160,7 @@ def _load_user_configs() -> None:
         try:
             defn = _parse_definition(raw)
         except (KeyError, TypeError, ValueError) as e:
-            logger.error("Failed to load user API config {!r}: {}", raw.get("id"), e)
+            logger.warning("Failed to load user API config {!r}: {}", raw.get("id"), e)
             continue
         _definitions[defn.id] = defn
         logger.debug(f"Loaded user API config: {defn.id}")
@@ -173,6 +236,18 @@ def invalidate_provider_instances() -> None:
         _instances.clear()
 
 
+def register_ephemeral_provider(definition: ApiProviderDefinition) -> None:
+    """Register an in-memory provider definition without persisting it to disk"""
+    load_all()
+
+    with _REGISTRY_LOCK:
+        _definitions[definition.id] = definition
+        stale_keys = [key for key in _instances if key[0] == definition.id]
+
+        for key in stale_keys:
+            del _instances[key]
+
+
 def get_definition(provider_id: str) -> ApiProviderDefinition | None:
     load_all()
     with _REGISTRY_LOCK:
@@ -186,9 +261,7 @@ def get_definitions() -> dict[str, ApiProviderDefinition]:
         return dict(_definitions)
 
 
-def _create_instance(
-    defn: ApiProviderDefinition, model_id: str, **kwargs
-) -> BaseProvider:
+def _create_instance(defn: ApiProviderDefinition, model_id: str, **kwargs) -> BaseProvider:
     """Создаёт LLM-инстанс по типу провайдера."""
     # Глобальный прокси из конфига применяется, если у провайдера нет своего.
     if not defn.proxy:
@@ -201,6 +274,13 @@ def _create_instance(
         except Exception:
             logger.debug("apply global proxy failed", exc_info=True)
 
+    wire_type, wire_format, wire_url = _normalize_provider_wire(
+        defn.type, defn.api_format, defn.base_url
+    )
+
+    if (wire_type, wire_format, wire_url) != (defn.type, defn.api_format, defn.base_url):
+        defn = replace(defn, type=wire_type, api_format=wire_format, base_url=wire_url)
+
     ptype = defn.type.lower()
     fmt = defn.api_format.lower()
 
@@ -211,7 +291,13 @@ def _create_instance(
         router = get_router(model_id)
         if router is None or not router.get("routes"):
             raise ValueError(f"Router '{model_id}' is not configured")
-        return RouterProvider(model_id, router["routes"], **kwargs)
+        return RouterProvider(
+            router_id=model_id,
+            routes=router["routes"],
+            timeout_seconds=router["timeout_seconds"],
+            parallel=router["parallel"],
+            **kwargs,
+        )
 
     if ptype == "chatgpt":
         from apis.providers.chatgpt_provider import create_chatgpt_provider
@@ -223,12 +309,7 @@ def _create_instance(
 
         return create_anthropic_provider(defn, model_id, **kwargs)
 
-    if ptype == "google" or fmt == "google":
-        from apis.providers.google_provider import create_google_provider
-
-        return create_google_provider(defn, model_id, **kwargs)
-
-    if ptype in ("openai_compatible", "openai") or fmt == "openai":
+    if ptype in _OPENAI_TYPE_ALIASES or fmt == "openai":
         from apis.providers.openai_provider import create_openai_provider
 
         return create_openai_provider(defn, model_id, **kwargs)
@@ -242,7 +323,15 @@ def _create_instance(
 def _freeze_cache_value(value):
     """Convert nested kwargs into a deterministic hashable cache-key value."""
     if isinstance(value, dict):
-        return tuple(sorted((str(k), _freeze_cache_value(v)) for k, v in value.items()))
+        return tuple(
+            sorted(
+                (
+                    (_freeze_cache_value(key), _freeze_cache_value(item))
+                    for key, item in value.items()
+                ),
+                key=repr,
+            )
+        )
     if isinstance(value, (list, tuple)):
         return tuple(_freeze_cache_value(v) for v in value)
     if isinstance(value, set):
@@ -262,9 +351,7 @@ def get_provider(provider_id: str, model_id: str, **kwargs) -> BaseProvider:
     # даже с kwargs, иначе каждый запрос создаёт новый инстанс с новым session_id,
     # и шлюзы теряют привязку prompt-cache к сессии → Cache write 0.
     kwargs_key = (
-        tuple(
-            sorted((key, _freeze_cache_value(value)) for key, value in kwargs.items())
-        )
+        tuple(sorted((key, _freeze_cache_value(value)) for key, value in kwargs.items()))
         if kwargs
         else ()
     )

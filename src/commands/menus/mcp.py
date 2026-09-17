@@ -1,191 +1,139 @@
-"""Меню /mcp: серверы MCP, их состояние и карточка сервера.
+"""Manage configured MCP servers, live status, and reconnect actions through command menus
 
-Спиннер подключения живёт в динамической зоне Shell (`with_spinner` из
-`_style`), карточка сервера — внутри виджета, а события подключения,
-добавления, удаления и ошибок — в динамическом notice.
+Functions:
+    _status_of: Returns icon, color role, and status text for one MCP server
+    _reconnect_one: Reconnects one configured server and refreshes registered MCP tools
+    _reconnect_all: Reconnects every enabled MCP server
+    _add_interactive: Collects and persists one new stdio MCP server configuration
+    _detail: Opens actions and runtime details for one configured MCP server
+    mcp_interactive: Opens the MCP server list and global actions
 """
 
-import contextlib
+import asyncio
 
+from apis.mcp_client import MCPManager, _register_in_tool_registry, reconnect_mcp
 from commands.menus._style import (
     card_menu,
     confirm_delete,
     facts_line,
     with_spinner,
 )
-from config.i18n import t as _
+from config.i18n import t as tr
 from config.mcp import add_server, get_server, list_servers, remove_server, set_enabled
+from tools.runtime.registry import TOOL_REGISTRY
 from ui import overlays
 
 
 def _status_of(cfg: dict, info: dict) -> tuple[str, str, str]:
-    """(глиф, роль цвета, текст статуса) для строки списка."""
+    """Return icon, color role, and status text for one MCP server"""
+
     if not cfg.get("enabled", True):
-        return "○", "muted", _("mcp.status_off")
-    status = info.get("status", "disconnected")
+        return "○", "muted", tr(key="mcp.status_off")
+
+    status = str(info.get("status", "disconnected"))
+
     if status == "connected":
-        return "●", "success", _("mcp.status_tools", n=info.get("tool_count", 0))
+        return (
+            "●",
+            "success",
+            tr(key="mcp.status_tools", n=info.get("tool_count", 0)),
+        )
+
     if status == "error":
-        return "✗", "error", _("mcp.status_error", msg=info.get("error", "")[:40])
+        return (
+            "✗",
+            "error",
+            tr(
+                key="mcp.status_error",
+                msg=str(info.get("error", ""))[:40],
+            ),
+        )
+
     return "·", "dim", status
 
 
-async def mcp_interactive():
-    while True:
-        servers = list_servers()
-        from apis.mcp_client import MCPManager
+async def _reconnect_one(sid: str) -> None:
+    """Reconnect one configured server and refresh registered MCP tools"""
+    manager = MCPManager.instance()
 
-        mgr_servers = {s["id"]: s for s in MCPManager.instance().list_servers_info()}
+    for key in list(TOOL_REGISTRY):
+        if key.startswith(f"mcp__{sid}__"):
+            TOOL_REGISTRY.pop(key, None)
 
-        items = []
-        for cfg in servers:
-            sid = cfg.get("id", "?")
-            icon, role, status_str = _status_of(cfg, mgr_servers.get(sid, {}))
-            args = " ".join(cfg.get("args", []))
-            items.append(
-                {
-                    "icon": icon,
-                    "icon_style": role,
-                    "label": sid,
-                    "hint": f"{cfg.get('command', '')} {args}".strip(),
-                    "badge": status_str,
-                    "badge_style": role,
-                }
-            )
-        items.append(
-            {"label": _("mcp.add_server"), "hint": _("mcp.add_hint"), "action": True}
-        )
-        items.append({"label": _("mcp.reconnect_all"), "hint": "", "action": True})
+    manager.disconnect(server_id=sid)
+    cfg = get_server(server_id=sid)
 
-        facts = (
-            [f"{len(servers)} server(s)"]
-            if servers
-            else [_("mcp.no_servers"), _("mcp.examples")]
-        )
+    if cfg is None or not cfg.get("enabled", True):
+        return
 
-        choice = await card_menu(items, title=_("mcp.title"), facts=facts)
-        if choice is None:
-            return
-        if choice == len(servers):
-            await _add_interactive()
-            continue
-        if choice == len(servers) + 1:
-            await _reconnect_all()
-            continue
-
-        await _detail(servers[choice].get("id"))
-
-
-async def _detail(sid: str):
-    while True:
-        cfg = get_server(sid)
-        if not cfg:
-            return "back"
-        from apis.mcp_client import MCPManager
-
-        info_map = {s["id"]: s for s in MCPManager.instance().list_servers_info()}
-        info = info_map.get(sid, {})
-
-        enabled = cfg.get("enabled", True)
-        status = info.get("status", "disconnected") if enabled else "off"
-        tools = info.get("tools", [])
-        env = cfg.get("env") or {}
-
-        facts = [facts_line(cfg.get("command", ""), " ".join(cfg.get("args", [])))]
-        if env:
-            facts.append(f"{_('mcp.env_keys_label')} {', '.join(env.keys())}")
-        if info.get("error"):
-            facts.append(f"{_('mcp.error_label')} {info['error']}")
-        if tools:
-            facts.append(
-                f"{_('mcp.tools_label')} ({len(tools)}): "
-                f"{', '.join(tools[:12])}{' …' if len(tools) > 12 else ''}"
-            )
-
-        actions = [
-            {
-                "label": _("mcp.reconnect"),
-                "hint": _("mcp.reconnect_hint"),
-                "icon": "↻",
-                "icon_style": "accent",
-                "action": True,
-            },
-            {
-                "label": _("mcp.enable") if not enabled else _("mcp.disable"),
-                "icon": "●" if not enabled else "○",
-                "icon_style": "success" if not enabled else "warning",
-                "action": True,
-            },
-            {
-                "label": _("api.delete"),
-                "hint": _("api.delete_permanent"),
-                "icon": "✗",
-                "icon_style": "error",
-                "action": True,
-            },
-            {"label": _("common.back"), "icon": " "},
-        ]
-        choice = await card_menu(
-            actions,
-            title=sid,
-            status=status,
-            status_style="success" if status == "connected" else "muted",
-            facts=facts,
-        )
-
-        if choice is None or choice == 3:
-            return "back"
-
-        if choice == 0:
-            await _reconnect_one(sid)
-            continue
-        if choice == 1:
-            set_enabled(sid, not enabled)
-            await _reconnect_all(silent=True)
-            continue
-        if choice == 2 and await confirm_delete(_("mcp.delete_q", name=sid)):
-            from apis.mcp_client import MCPManager
-            from tools.registry import TOOL_REGISTRY
-
-            MCPManager.instance().disconnect(sid)
-            for k in list(TOOL_REGISTRY.keys()):
-                if k.startswith(f"mcp__{sid}__"):
-                    TOOL_REGISTRY.pop(k, None)
-            remove_server(sid)
-            return "back"
-
-
-async def _add_interactive():
-    sid = await overlays.ask_text(
-        f"{_('mcp.field_server_id')} ({_('mcp.add_example')}):"
+    server = await with_spinner(
+        tr(key="mcp.connecting_one", name=sid),
+        manager.connect,
+        cfg,
     )
+
+    if server.status == "connected":
+        _register_in_tool_registry()
+
+
+async def _reconnect_all(*, silent: bool = False) -> None:
+    """Reconnect every enabled MCP server"""
+
+    if silent:
+        await asyncio.to_thread(reconnect_mcp)
+        return
+
+    await with_spinner(tr(key="mcp.reconnecting"), reconnect_mcp)
+
+
+async def _add_interactive() -> None:
+    """Collect and persist one new stdio MCP server configuration"""
+    sid = await overlays.ask_text(
+        label=f"{tr(key='mcp.field_server_id')} ({tr(key='mcp.add_example')}):"
+    )
+
     if not sid:
         return
-    if get_server(sid):
+
+    if get_server(server_id=sid) is not None:
         return
-    command = await overlays.ask_text(f"{_('mcp.field_command')}:")
+
+    command = await overlays.ask_text(label=f"{tr(key='mcp.field_command')}:")
+
     if not command:
         return
+
     args_raw = await overlays.ask_text(
-        f"{_('mcp.field_args')} ({_('mcp.field_args_hint')}):"
+        label=f"{tr(key='mcp.field_args')} ({tr(key='mcp.field_args_hint')}):"
     )
+
     if args_raw is None:
-        return  # esc в любом поле отменяет добавление, как прежний Ctrl+C
+        return
+
     env_raw = await overlays.ask_text(
-        f"{_('mcp.field_env')} ({_('mcp.field_env_hint')}):"
+        label=f"{tr(key='mcp.field_env')} ({tr(key='mcp.field_env_hint')}):"
     )
+
     if env_raw is None:
         return
+
     env: dict[str, str] = {}
+
     for token in env_raw.split():
         if "=" in token:
-            k, v = token.split("=", 1)
-            env[k] = v
+            key, value = token.split("=", 1)
+            env[key] = value
+
+    if args_raw:
+        args = args_raw.split()
+    else:
+        args = []
+
     add_server(
-        {
+        cfg={
             "id": sid,
             "command": command,
-            "args": args_raw.split() if args_raw else [],
+            "args": args,
             "env": env,
             "transport": "stdio",
             "enabled": True,
@@ -194,33 +142,178 @@ async def _add_interactive():
     await _reconnect_all(silent=True)
 
 
-async def _reconnect_one(sid: str):
-    from apis.mcp_client import MCPManager, _register_in_tool_registry
-    from tools.registry import TOOL_REGISTRY
+async def _detail(sid: str) -> None:
+    """Open actions and runtime details for one configured MCP server"""
 
-    mgr = MCPManager.instance()
-    for k in list(TOOL_REGISTRY.keys()):
-        if k.startswith(f"mcp__{sid}__"):
-            TOOL_REGISTRY.pop(k, None)
-    mgr.disconnect(sid)
-    cfg = get_server(sid)
-    if not cfg or not cfg.get("enabled", True):
-        return
-    srv = await with_spinner(_("mcp.connecting_one", name=sid), mgr.connect, cfg)
-    if srv.status == "connected":
-        _register_in_tool_registry()
+    while True:
+        cfg = get_server(server_id=sid)
+
+        if cfg is None:
+            return
+
+        info_map = {
+            info["id"]: info for info in MCPManager.instance().list_servers_info()
+        }
+        info = info_map.get(sid, {})
+        enabled = bool(cfg.get("enabled", True))
+
+        if enabled:
+            status = str(info.get("status", "disconnected"))
+            toggle_label = tr(key="mcp.disable")
+            toggle_icon = "○"
+            toggle_style = "warning"
+        else:
+            status = "off"
+            toggle_label = tr(key="mcp.enable")
+            toggle_icon = "●"
+            toggle_style = "success"
+
+        if status == "connected":
+            status_style = "success"
+        else:
+            status_style = "muted"
+
+        tools = list(info.get("tools", []))
+        env = cfg.get("env") or {}
+        facts = [
+            facts_line(
+                str(cfg.get("command", "")),
+                " ".join(cfg.get("args", [])),
+            )
+        ]
+
+        if env:
+            facts.append(
+                f"{tr(key='mcp.env_keys_label')} {', '.join(env.keys())}"
+            )
+
+        if info.get("error"):
+            facts.append(f"{tr(key='mcp.error_label')} {info['error']}")
+
+        if tools:
+            if len(tools) > 12:
+                suffix = " …"
+            else:
+                suffix = ""
+
+            facts.append(
+                f"{tr(key='mcp.tools_label')} ({len(tools)}): "
+                f"{', '.join(tools[:12])}{suffix}"
+            )
+
+        choice = await card_menu(
+            items=[
+                {
+                    "label": tr(key="mcp.reconnect"),
+                    "hint": tr(key="mcp.reconnect_hint"),
+                    "icon": "↻",
+                    "icon_style": "accent",
+                    "action": True,
+                },
+                {
+                    "label": toggle_label,
+                    "icon": toggle_icon,
+                    "icon_style": toggle_style,
+                    "action": True,
+                },
+                {
+                    "label": tr(key="api.delete"),
+                    "hint": tr(key="api.delete_permanent"),
+                    "icon": "✗",
+                    "icon_style": "error",
+                    "action": True,
+                },
+            ],
+            title=sid,
+            status=status,
+            status_style=status_style,
+            facts=facts,
+        )
+
+        if choice is None:
+            return
+
+        if choice == 0:
+            await _reconnect_one(sid=sid)
+            continue
+
+        if choice == 1:
+            set_enabled(server_id=sid, enabled=not enabled)
+            await _reconnect_all(silent=True)
+            continue
+
+        if choice == 2 and await confirm_delete(
+            question=tr(key="mcp.delete_q", name=sid)
+        ):
+            MCPManager.instance().disconnect(server_id=sid)
+
+            for key in list(TOOL_REGISTRY):
+                if key.startswith(f"mcp__{sid}__"):
+                    TOOL_REGISTRY.pop(key, None)
+
+            remove_server(server_id=sid)
+            return
 
 
-async def _reconnect_all(silent: bool = False):
-    import asyncio
+async def mcp_interactive() -> None:
+    """Open the MCP server list and global actions"""
 
-    from apis.mcp_client import reconnect_mcp
+    while True:
+        servers = list_servers()
+        live = {
+            info["id"]: info for info in MCPManager.instance().list_servers_info()
+        }
+        items: list[dict] = []
 
-    if silent:
-        with contextlib.suppress(Exception):
-            await asyncio.to_thread(reconnect_mcp)
-        return
-    try:
-        await with_spinner(_("mcp.reconnecting"), reconnect_mcp)
-    except Exception:
-        return
+        for cfg in servers:
+            sid = str(cfg["id"])
+            icon, role, status = _status_of(cfg=cfg, info=live.get(sid, {}))
+            items.append(
+                {
+                    "icon": icon,
+                    "icon_style": role,
+                    "label": sid,
+                    "hint": f"{cfg.get('command', '')} {' '.join(cfg.get('args', []))}".strip(),
+                    "badge": status,
+                    "badge_style": role,
+                }
+            )
+
+        items.append(
+            {
+                "label": tr(key="mcp.add_server"),
+                "hint": tr(key="mcp.add_hint"),
+                "action": True,
+            }
+        )
+        items.append(
+            {
+                "label": tr(key="mcp.reconnect_all"),
+                "hint": "",
+                "action": True,
+            }
+        )
+
+        if servers:
+            facts = [f"{len(servers)} server(s)"]
+        else:
+            facts = [tr(key="mcp.no_servers"), tr(key="mcp.examples")]
+
+        choice = await card_menu(
+            items=items,
+            title=tr(key="mcp.title"),
+            facts=facts,
+        )
+
+        if choice is None:
+            return
+
+        if choice == len(servers):
+            await _add_interactive()
+            continue
+
+        if choice == len(servers) + 1:
+            await _reconnect_all()
+            continue
+
+        await _detail(sid=str(servers[choice]["id"]))

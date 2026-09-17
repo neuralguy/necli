@@ -1,7 +1,36 @@
-"""Основной агентный цикл для API-only режима."""
+"""Runs headless and interactive agent response loops
+
+Constants:
+    _MAX_STOP_HOOK_CONTINUES - Limits continuations requested by Stop hooks
+
+Functions:
+    stop_background_subagent_tasks - Cancels subagent tasks owned by an agent context
+    _clean_for_save - Removes reasoning and plan progress before session persistence
+    _native_calls_json - Serializes executable native calls for session persistence
+    _native_results_payload - Formats tool results for native session persistence
+    _with_interrupt_marker - Adds the persisted interruption notice to a response
+    _handle_hard_interrupt - Persists and finalizes a hard-interrupted response
+    _is_raw_reasoning_only_response - Reports whether a response contains only reasoning
+    _refresh_agent_status - Refreshes the interactive status presentation
+    _partition_background_results - Separates shell task notifications from other background results
+    _collect_image_paths - Collects existing images from tool results
+    _tool_call_identity - Builds a stable identity for tool-call deduplication
+    _dedupe_tool_calls - Removes duplicate tool calls while preserving order
+    _schedule_system_prompt_count - Counts system-prompt tokens off the event loop
+    _emit_autoprune_statuses - Renders static status lines for applied context pruning features
+    _stream_send - Streams one model request and collects its response data
+    _send_via_api - Sends one non-streaming model request for headless execution
+    _run_user_prompt_hooks - Runs UserPromptSubmit hooks before a model request
+    _hook_api_route - Returns the active provider and model identifiers for hooks
+    _fire_stop_hooks - Runs Stop hooks and returns their continuation state
+    _run_agent_impl - Runs the headless agent loop
+    run_agent - Runs the headless agent loop with cancellation handling
+    _execute_subagent_call - Executes or schedules a subagent tool call
+    run_agent_interactive - Runs an interactive agent turn with telemetry
+    _run_agent_interactive_impl - Runs the interactive agent response loop
+"""
 
 import asyncio
-import contextvars
 import json
 import os
 import time
@@ -10,20 +39,23 @@ from pathlib import Path
 
 import config
 import tools
-from agent._common import build_repeat_tool_notice, native_tool_calls_to_calls
-from agent.context import AgentContext
-from agent.events import RichEventHandler
+from agent.context import (
+    AgentContext,
+    get_current_context,
+    set_current_context,
+)
+from agent.events import (
+    ModelResponseReceived,
+    PlanUpdated,
+    StatusChanged,
+    StreamChunkReceived,
+    dispatch_event,
+)
 from agent.executor import execute_and_show_async
 from agent.messages import (
     _build_result_extras,
-    _build_result_message,
-    _build_tool_results_payload,
     _truncate,
     build_first_message,
-    truncate_history_content,
-)
-from agent.messages import (
-    build_continue_message as _build_continue_message,
 )
 from agent.messages import (
     build_structured_tool_results as _build_structured_tool_results,
@@ -37,146 +69,67 @@ from agent.messages import (
 from agent.messages import (
     is_likely_truncated as _is_likely_truncated,
 )
-from agent.sanitizer import sanitize_response
+from agent.planner import load_plan_file, strip_plan_progress
+from agent.sanitizer import sanitize_response, strip_reasoning_tags
 from agent.stream import LiveStream, StreamEarlyAbort
+from agent.subagents.presets import PresetRepository
 from agent.telemetry import TurnStats, end_round, end_turn, start_round, start_turn
-from agent.think import parse_think_blocks, strip_think_blocks
-from logger import error, info, logger
-from planner import (
-    apply_plan_commands,
-    delete_plan_file,
-    load_plan_file,
-    parse_native_plan_commands,
-    parse_plan_commands,
-    resolve_plan_command_focus,
-    save_plan_file,
-    strip_plan_commands,
+from config.i18n import t as tr
+from config.logger import error, info, log_tool_call, logger
+from prompts.context import (
+    INCOMPLETE_RESPONSE_CONTINUATION,
+    TOKEN_LIMIT_CONTINUATION,
+    append_interrupt_notice,
+    build_stop_hook_continuation,
+    format_background_results,
+    format_conversation_context,
 )
+from prompts.system import build_system_prompt
 from session.tokens import count_tokens
-from system_prompt import build_system_prompt
-from tools import strip_tool_calls, truncate_after_last_tool_call
-from tools.background import drain_finished_results
-from tools.registry import build_blocked_result, is_tool_allowed
-from tools.subagent import set_subagent_context
+from tools.runtime.arg_validation import validate_and_normalize
+from tools.runtime.background import drain_finished_results
+from tools.runtime.models import BackgroundTaskNotification, ToolCall, ToolResult
+from tools.runtime.registry import build_blocked_result, is_tool_allowed
+from tools.runtime.tool_calls import build_repeat_tool_notice, native_tool_calls_to_calls
 
 # Сильные ссылки нужны до завершения: asyncio loop не обязан удерживать
 # fire-and-forget Task. Готовые задачи сами удаляются callback'ом.
-_subagent_background_tasks: set[asyncio.Task] = set()
-
 _MAX_STOP_HOOK_CONTINUES = 3
-_STOP_HOOK_CONTINUE_PROMPT = (
-    "The Stop hook blocked completion. Continue the current task."
-)
 
-
-async def stop_background_subagent_tasks() -> None:
-    """Cancel and join background subagent runs owned by the interactive loop."""
-    tasks = list(_subagent_background_tasks)
-    _subagent_background_tasks.clear()
+async def stop_background_subagent_tasks(ctx: AgentContext | None = None) -> None:
+    """Cancel and join subagent tasks owned by one agent context."""
+    owner = ctx or get_current_context()
+    if owner is None:
+        return
+    tasks = list(owner.background_tasks)
+    owner.background_tasks.clear()
     for task in tasks:
         task.cancel()
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def _api_uses_native_tools() -> bool:
-    """True если активная API-сессия доставляет результаты как native ToolMessage."""
-    try:
-        from apis.agent_adapter import get_api_session
-
-        api_sess = get_api_session()
-        return api_sess is not None and bool(
-            getattr(api_sess, "use_native_tools", False)
-        )
-    except Exception:
-        logger.debug("native-tools detection failed", exc_info=True)
-        return False
-
-
-def _format_history_block(history) -> str:
-    """Форматирует список {role,content} в блок CONVERSATION CONTEXT.
-
-    Длинные сообщения (>2000) урезаются: первые 1000 + ...(truncated)... + последние 500.
-    """
-    if not history:
-        return ""
-    from system_prompt import CONVERSATION_CONTEXT_FOOTER, CONVERSATION_CONTEXT_HEADER
-
-    header = CONVERSATION_CONTEXT_HEADER
-    parts = [header]
-    for h_msg in history:
-        role = h_msg["role"].upper()
-        cnt = truncate_history_content(h_msg["content"])
-        parts.append(f"{role}:\n{cnt}")
-    parts.append(CONVERSATION_CONTEXT_FOOTER)
-    return "\n".join(parts)
-
-
 def _clean_for_save(text: str) -> str:
-    """Очищает текст ответа от plan/think блоков перед сохранением в session."""
-    return strip_think_blocks(strip_plan_commands(text))
-
-
-def _sanitize_agent_response(text: str) -> str:
-    cleaned = sanitize_response(text)
-    if tools.has_tool_calls(cleaned):
-        return truncate_after_last_tool_call(cleaned)
-    return cleaned
-
-
-def _extract_thoughts(text: str) -> list[str]:
-    """Извлекает мысли из call think блоков для сохранения отдельным полем."""
-    try:
-        return parse_think_blocks(text or "")
-    except Exception:
-        return []
-
-
-def _extract_native_thoughts(native_calls: list[dict] | None) -> list[str]:
-    """Извлекает мысли из native think tool_calls (args.thought).
-
-    В native-режиме мысль приходит отдельным структурным вызовом think, а не
-    :::think блоком в тексте, поэтому _extract_thoughts(full_response) пуст.
-    """
-    thoughts: list[str] = []
-    for call in native_calls or []:
-        if not isinstance(call, dict) or call.get("name") != "think":
-            continue
-        args = call.get("args")
-        if isinstance(args, dict):
-            thought = str(args.get("thought") or "")
-            if thought.strip():
-                thoughts.append(thought)
-    return thoughts
-
+    """Remove reasoning and plan progress before session persistence"""
+    return strip_plan_progress(strip_reasoning_tags(text))
 
 def _native_calls_json(native_calls: list[dict] | None) -> str:
-    """Сериализует native tool_calls в JSON для сохранения отдельным сообщением.
-
-    Контрол-инструменты think/plan отфильтровываются — они не исполняются и
-    не имеют результата, поэтому не должны ломать парность вызов↔результат.
-    """
+    """Serialize native tool calls for a persisted tool-call message"""
     calls = [
         {
             "name": tc.get("name") or "shell",
-            "args": tc.get("args") if isinstance(tc.get("args"), dict) else {},
+            "args": tc.get("args"),
         }
         for tc in native_calls or []
-        if tc.get("name") not in ("think", "plan")
     ]
     return json.dumps(calls, ensure_ascii=False)
 
 
-def _native_results_payload(results) -> str:
-    """Плоский '$ cmd\\n<output>' payload из ToolResult'ов (формат native ToolMessage).
-
-    Совпадает с форматом _structured_result_content и _split_tool_result_segments,
-    чтобы restore_api_session_history корректно разрезал его обратно на сегменты.
-    """
-    from agent.messages import _result_dicts
-
+def _native_results_payload(results: list[dict]) -> str:
+    """Build the flat tool-result payload restored into provider tool messages"""
     parts = []
-    for d in _result_dicts(results):
+
+    for d in results:
         cmd = d.get("command") or d.get("name") or "tool"
         header = f"$ {cmd}"
         if d.get("exit_code"):
@@ -191,21 +144,14 @@ def _with_interrupt_marker(content: str) -> str:
     Маркер живёт в тексте сохранённого сообщения (а не во флаге ctx), поэтому
     переживает reset_interrupt() и виден модели в истории на следующем ходу.
     """
-    from system_prompt import INTERRUPTED_NOTICE
-
-    base = (content or "").strip()
-    if INTERRUPTED_NOTICE in base:
-        return base
-    if not base:
-        return INTERRUPTED_NOTICE
-    return base + "\n\n" + INTERRUPTED_NOTICE
+    return append_interrupt_notice(content=content or "")
 
 
 def _handle_hard_interrupt(session, full_response, model, last_usage) -> str:
     """Жёсткая остановка (Ctrl+C дважды → CancelledError): сохраняем частичный
     ответ модели с маркером прерывания, чтобы он не потерялся и модель на
     следующем ходу понимала, что её остановили."""
-    ctx = get_current_ctx()
+    ctx = get_current_context()
     if ctx is not None:
         ctx.tool_cancel_scope = None
     try:
@@ -215,7 +161,6 @@ def _handle_hard_interrupt(session, full_response, model, last_usage) -> str:
                 _with_interrupt_marker(partial),
                 model=model or "",
                 usage=last_usage or {},
-                thoughts=_extract_thoughts(full_response or ""),
             )
     except Exception:
         logger.debug("save partial on hard interrupt failed", exc_info=True)
@@ -230,70 +175,15 @@ def _handle_hard_interrupt(session, full_response, model, last_usage) -> str:
     try:
         from agent.working import finish_working_round
 
-        finish_working_round(get_current_ctx(), force=True)
+        finish_working_round(get_current_context(), force=True)
     except Exception:
         logger.debug("finish Working after interrupt failed", exc_info=True)
     return "[Interrupted]"
 
 
-def _is_control_only_response(
-    text: str,
-    plan_processed: int = 0,
-    native_tool_calls: list[dict] | None = None,
-) -> bool:
-    if plan_processed > 0 or parse_plan_commands(text):
-        return True
-    clean_text = _clean_for_save(text).strip()
-    if parse_think_blocks(text or "") and not clean_text:
-        return True
-    native_names = [
-        (tc.get("name") or "")
-        for tc in (native_tool_calls or [])
-        if isinstance(tc, dict)
-    ]
-    return bool(
-        native_names and all(name in ("think", "plan") for name in native_names)
-    )
-
-
 def _is_raw_reasoning_only_response(text: str, reasoning_content: str) -> bool:
-    """True when the provider stopped after raw reasoning without a response."""
+    """Report whether the provider returned reasoning without a response"""
     return bool((reasoning_content or "").strip() and not _clean_for_save(text).strip())
-
-
-_RAW_REASONING_NUDGE = "You haven't finished. Continue."
-
-
-def _wrap_with_telegram(handler):
-    """Оборачивает event handler в TelegramEventHandler если TG включён."""
-    try:
-        import config as _cfg
-
-        if not _cfg.get_telegram_enabled():
-            return handler
-        from apis.telegram import get_bridge
-
-        if not get_bridge().is_running:
-            return handler
-        from agent.telegram_handler import TelegramEventHandler
-
-        return TelegramEventHandler(handler)
-    except Exception:
-        logger.debug("tg wrap failed", exc_info=True)
-        return handler
-
-
-_current_ctx_var: contextvars.ContextVar[AgentContext | None] = contextvars.ContextVar(
-    "agent_context", default=None
-)
-
-
-def get_current_ctx() -> AgentContext | None:
-    return _current_ctx_var.get()
-
-
-def set_current_ctx(ctx: AgentContext | None) -> None:
-    _current_ctx_var.set(ctx)
 
 
 def _refresh_agent_status(ctx: AgentContext | None) -> None:
@@ -310,15 +200,31 @@ def _refresh_agent_status(ctx: AgentContext | None) -> None:
         logger.debug("status refresh failed", exc_info=True)
 
 
-def _format_background_notice(results: list[tools.ToolResult]) -> str:
-    """Текстовый блок результатов фоновых процессов и субагентов."""
-    if not results:
-        return ""
-    parts = [_truncate(r.output) for r in results if r.output]
-    return "[BACKGROUND WORK FINISHED]\n" + "\n---\n".join(parts)
+def _partition_background_results(
+    results: list[ToolResult | BackgroundTaskNotification],
+) -> tuple[str, list[BackgroundTaskNotification]]:
+    """Separate shell task notifications from other background results"""
+    notifications = [
+        result
+        for result in results
+        if isinstance(result, BackgroundTaskNotification)
+    ]
+    outputs = [
+        _truncate(result.output)
+        for result in results
+        if isinstance(result, ToolResult) and result.output
+    ]
+
+    if outputs:
+        notice = format_background_results(outputs=outputs)
+    else:
+        notice = ""
+
+    return notice, notifications
 
 
 def _collect_image_paths(results: list[tools.ToolResult]) -> list[Path]:
+    """Collect existing image paths from tool results"""
     paths = []
     for r in results:
         if r.image_path and r.image_path.exists():
@@ -330,8 +236,7 @@ def _collect_image_paths(results: list[tools.ToolResult]) -> list[Path]:
 
 
 def _tool_call_identity(call: tools.ToolCall) -> tuple[str, str]:
-    import json
-
+    """Build a stable identity for tool-call deduplication"""
     try:
         args_key = json.dumps(call.args or {}, sort_keys=True, ensure_ascii=False)
     except (TypeError, ValueError):
@@ -340,6 +245,7 @@ def _tool_call_identity(call: tools.ToolCall) -> tuple[str, str]:
 
 
 def _dedupe_tool_calls(calls: list[tools.ToolCall]) -> list[tools.ToolCall]:
+    """Remove duplicate tool calls while preserving their first occurrence"""
     seen = set()
     deduped: list[tools.ToolCall] = []
     for call in calls:
@@ -351,6 +257,60 @@ def _dedupe_tool_calls(calls: list[tools.ToolCall]) -> list[tools.ToolCall]:
     return deduped
 
 
+def _schedule_system_prompt_count(ctx, session, api_sys, model) -> None:
+    """Count system-prompt tokens off the event loop and refresh status"""
+    if session is None or not api_sys:
+        return
+
+    if ctx is None or getattr(ctx, "background_tasks", None) is None:
+        return
+
+    async def _count() -> None:
+        try:
+            tokens = await asyncio.to_thread(count_tokens, text=api_sys, model=model)
+        except Exception:
+            logger.debug("system prompt token count failed", exc_info=True)
+            return
+
+        try:
+            session.system_prompt_tokens = tokens
+        except Exception:
+            logger.debug("system prompt token store failed", exc_info=True)
+            return
+
+        _refresh_agent_status(ctx)
+
+    try:
+        task = asyncio.create_task(coro=_count())
+    except RuntimeError:
+        return
+
+    ctx.background_tasks.add(task)
+    task.add_done_callback(ctx.background_tasks.discard)
+
+
+def _emit_autoprune_statuses(ctx: AgentContext, api_result: dict) -> None:
+    """Render one static status line for each context pruning feature that ran"""
+    event_handler = getattr(ctx, "event_handler", None)
+
+    if not getattr(event_handler, "is_terminal_presenter", False):
+        return
+
+    for feature, stats in (api_result.get("autoprune") or {}).items():
+        dispatch_event(
+            event_handler,
+            StatusChanged(
+                message=tr(
+                    key=f"autoprune.applied_{feature}",
+                    blocks=int(stats["blocks"]),
+                    saved=int(stats["saved_chars"]),
+                ),
+                level="success",
+                indent=0,
+            ),
+        )
+
+
 async def _stream_send(
     text,
     model,
@@ -360,6 +320,7 @@ async def _stream_send(
     message_num=1,
     tool_results=None,
     extras=None,
+    background_notifications: list[BackgroundTaskNotification] | None = None,
     persist_text=None,
 ):
     """Отправляет сообщение со стримингом через API.
@@ -368,9 +329,12 @@ async def _stream_send(
     режиме (см. apis.agent_adapter.api_send_message). В text-режиме не
     используются: туда вызывающий код кладёт готовый payload в text.
 
-    Returns: (sanitized_response, inline_results, inline_call_keys, plan_processed, usage)
+    Returns: (sanitized_response, inline results, inline call identities, usage)
     """
-    stream = LiveStream(model=model, ctx=ctx, session=session, message_num=message_num)
+    from agent.turn import mark_model_request
+
+    mark_model_request()
+    stream = LiveStream(model=model, ctx=ctx, message_num=message_num)
     stream.start()
     # Round tracking: каждый запрос к модели — отдельный round.
     _turn_stats = getattr(ctx, "_turn_stats", None)
@@ -383,33 +347,19 @@ async def _stream_send(
     finish_reason = None
     stream_incomplete = False
     try:
-        from apis.agent_adapter import api_send_message, current_active_skills
+        from apis.agent_adapter import api_send_message
         from apis.tool_schemas import get_tool_schemas
-        from system_prompt import _resolve_native_tools
 
         api_proof = await _gather_proof(ctx.working_dir)
-        # Активные скиллы передаются для добавления инструкций в системный prompt.
-        active_skills = current_active_skills(tool_results)
         api_sys = build_system_prompt(
             proof=api_proof,
             mode=ctx.mode,
             working_dir=ctx.working_dir,
-            active_skills=active_skills,
             memory_query=ctx.memory_query,
         )
-        # Системный промт в историю не пишется, но входит в реальный контекст
-        # запроса — запоминаем его размер, чтобы полоса контекста над полем
-        # ввода показывала полный объём (в т.ч. до первого ответа провайдера).
-        if session is not None:
-            session.system_prompt_tokens = count_tokens(api_sys, model)
-            _refresh_agent_status(ctx)
-        # tools нужны ТОЛЬКО в native — в fenced они игнорируются (не биндятся),
-        # а синтаксис вызова описан в системном промте. Не считаем схемы зря.
-        api_tools = (
-            get_tool_schemas(ctx.mode, active_skills)
-            if _resolve_native_tools()
-            else None
-        )
+        # Системный промт в историю не пишется. Его размер досчитается в фоне
+        # после ответа, до этого полоса контекста показывает 0 системных токенов
+        api_tools = get_tool_schemas(ctx.mode)
         # Track API request start
         info(
             "api.request.start",
@@ -432,11 +382,13 @@ async def _stream_send(
             images=images,
             tool_results=tool_results,
             extras=extras,
+            background_notifications=background_notifications,
             persist_text=persist_text,
         )
         working = getattr(ctx, "working_round", None)
         if working is not None:
             working.clear_retry_status()
+        _schedule_system_prompt_count(ctx=ctx, session=session, api_sys=api_sys, model=model)
         if isinstance(api_result, dict):
             response = api_result["text"]
             usage = api_result.get("usage") or {}
@@ -444,6 +396,7 @@ async def _stream_send(
             reasoning_content = api_result.get("reasoning_content") or ""
             finish_reason = api_result.get("finish_reason")
             stream_incomplete = bool(api_result.get("stream_incomplete", False))
+            _emit_autoprune_statuses(ctx=ctx, api_result=api_result)
 
             # Track API metrics
             if usage:
@@ -473,32 +426,24 @@ async def _stream_send(
         else:
             response = api_result
             reasoning_content = ""
-        # Native function-calling: think приходит отдельным структурным вызовом,
-        # поэтому добираем его без синтетического :::call блока.
-        if native_tool_calls and _resolve_native_tools():
-            try:
-                thoughts = [
-                    str(call.get("args", {}).get("thought") or "")
-                    for call in native_tool_calls
-                    if isinstance(call, dict)
-                    and call.get("name") == "think"
-                    and isinstance(call.get("args"), dict)
-                ]
-                for thought in thoughts[stream.think_log.total :]:
-                    if thought:
-                        stream.think_log.add(thought)
-            except Exception:
-                logger.debug("backfill think_log failed", exc_info=True)
     except asyncio.CancelledError:
         stream.cancel_pending_executions()
         stream.stop(cancelled=True)
-        partial = strip_tool_calls(stream.buffer).strip() or "[Interrupted]"
+        partial = _clean_for_save(stream.buffer).strip() or "[Interrupted]"
+        dispatch_event(
+            ctx.event_handler,
+            ModelResponseReceived(
+                partial,
+                usage or None,
+                reasoning=reasoning_content,
+                cancelled=True,
+            ),
+        )
         if session:
             session.add_assistant_message(
                 partial,
                 model=model or "",
                 usage=usage or None,
-                thoughts=_extract_thoughts(stream.buffer),
                 reasoning=reasoning_content,
             )
         from agent.working import finish_working_round
@@ -534,11 +479,17 @@ async def _stream_send(
         await stream.drain_pending_executions()
 
         stream.stop(show_final=True)
-    if _resolve_native_tools() and native_tool_calls:
-        _process_plan_commands(response, ctx, native_tool_calls=native_tool_calls)
-        stream._plan_processed_count = len(
-            parse_native_plan_commands(native_tool_calls)
-        )
+    from agent.turn import mark_response_processing
+
+    mark_response_processing()
+    dispatch_event(
+        ctx.event_handler,
+        ModelResponseReceived(
+            _clean_for_save(response if isinstance(response, str) else stream.buffer),
+            usage or None,
+            reasoning=reasoning_content,
+        ),
+    )
     working = getattr(ctx, "working_round", None)
     if working is not None:
         # Usage относится ко всему текущему AI response, а не к отдельным
@@ -546,23 +497,19 @@ async def _stream_send(
         # message_num меняется только при реальном следующем запросе к модели,
         # поэтому WorkingRound может безопасно дедуплицировать accounting по нему.
         working.set_usage(usage, stream_index=message_num)
-        if _resolve_native_tools():
-            call_names = [
-                str(call.get("name") or "")
-                for call in native_tool_calls
-                if isinstance(call, dict)
-            ]
-        else:
-            call_names = [call.tool_name for call in tools.parse_tool_calls(response)]
+        call_names = [
+            str(call.get("name") or "")
+            for call in native_tool_calls
+            if isinstance(call, dict)
+        ]
         working.observe_calls(call_names)
     _refresh_agent_status(ctx)
     if _turn_stats is not None:
         end_round(_turn_stats, time.monotonic() - _round_start_time)
     return (
-        _sanitize_agent_response(response),
+        sanitize_response(response),
         stream.inline_results,
         stream.inline_call_keys,
-        stream._plan_processed_count,
         usage,
         native_tool_calls,
         reasoning_content,
@@ -577,6 +524,7 @@ async def _send_via_api(
     images,
     tool_results=None,
     extras=None,
+    background_notifications: list[BackgroundTaskNotification] | None = None,
     persist_text=None,
     return_result: bool = False,
     system_prompt="",
@@ -587,18 +535,17 @@ async def _send_via_api(
     адаптер вставит его как SystemMessage. На последующих вызовах пусто —
     SystemMessage уже в истории, адаптер его не продублирует.
     """
-    from apis.agent_adapter import api_send_message, current_active_skills
+    from agent.turn import mark_model_request, mark_response_processing
+    from apis.agent_adapter import api_send_message
     from apis.tool_schemas import get_tool_schemas
-    from system_prompt import _resolve_native_tools
 
-    ctx = get_current_ctx()
-    mode = ctx.mode if ctx else "agent"
-    # tools только в native (см. _stream_send).
-    api_tools = (
-        get_tool_schemas(mode, current_active_skills(tool_results))
-        if _resolve_native_tools()
-        else None
-    )
+    ctx = get_current_context()
+    if ctx is None:
+        mode = "agent"
+    else:
+        mode = ctx.mode
+    api_tools = get_tool_schemas(mode)
+    mark_model_request()
     result = await api_send_message(
         text,
         system_prompt=system_prompt,
@@ -607,70 +554,33 @@ async def _send_via_api(
         images=images,
         tool_results=tool_results,
         extras=extras,
+        background_notifications=background_notifications,
         persist_text=persist_text,
     )
+    mark_response_processing()
     # Usage здесь не аккумулируется по истории (run_agent — служебная ветка без
     # сессии/биллинга), но уходит опциональным обработчикам: headless строит по
     # нему сводку «✓ Worked» и полный JSON-отчёт.
     if isinstance(result, dict):
-        on_response = getattr(
-            getattr(ctx, "event_handler", None), "on_model_response", None
-        )
-        if callable(on_response):
-            try:
-                on_response(result.get("text") or "", result.get("usage"))
-            except Exception:
-                logger.debug("on_model_response hook failed", exc_info=True)
-    if return_result:
-        return (
-            result if isinstance(result, dict) else {"text": result, "tool_calls": []}
-        )
-    return result["text"] if isinstance(result, dict) else result
+        _emit_autoprune_statuses(ctx=ctx, api_result=result)
 
-
-def _process_plan_commands(
-    response: str,
-    ctx: AgentContext,
-    already_processed: int = 0,
-    native_tool_calls: list[dict] | None = None,
-) -> None:
-    plan_cmds = (
-        parse_native_plan_commands(native_tool_calls)
-        if native_tool_calls is not None and _api_uses_native_tools()
-        else parse_plan_commands(response)
-    )
-    remaining = plan_cmds[already_processed:]
-    if remaining:
-        plan_events = []
-        plan_before = ctx.plan
-        for cmd in remaining:
-            plan_events.append(
-                (
-                    cmd.action,
-                    resolve_plan_command_focus(plan_before, cmd),
-                    str(cmd.data.get("status") or ""),
-                )
+        try:
+            dispatch_event(
+                getattr(ctx, "event_handler", None),
+                ModelResponseReceived(result.get("text") or "", result.get("usage")),
             )
-            plan_before = apply_plan_commands(plan_before, [cmd])
-        ctx.plan = plan_before
-        if ctx.event_handler and ctx.plan:
-            for action, focus_index, status in plan_events:
-                if (
-                    action == "update"
-                    and status == "in_progress"
-                    and not ctx.plan.is_complete
-                ):
-                    continue
-                ctx.event_handler.on_plan_update(
-                    ctx.plan,
-                    action=action,
-                    focus_index=focus_index,
-                )
-        if ctx.plan:
-            if ctx.plan.is_complete:
-                delete_plan_file(ctx.effective_plan_dir)
-            else:
-                save_plan_file(ctx.plan, ctx.effective_plan_dir)
+        except Exception:
+            logger.debug("model response event failed", exc_info=True)
+    if return_result:
+        if isinstance(result, dict):
+            return result
+
+        return {"text": result, "tool_calls": []}
+
+    if isinstance(result, dict):
+        return result["text"]
+
+    return result
 
 
 def _run_user_prompt_hooks(user_message: str, ctx: AgentContext) -> str | None:
@@ -697,13 +607,15 @@ def _run_user_prompt_hooks(user_message: str, ctx: AgentContext) -> str | None:
         )
         for msg in outcome.system_messages:
             if ctx.event_handler:
-                ctx.event_handler.on_status(f"↪ {msg}", level="info")
+                dispatch_event(ctx.event_handler, StatusChanged(f"↪ {msg}", "info"))
         if outcome.blocked or outcome.stop:
             if ctx.event_handler:
                 reason = (
                     outcome.block_reason or "Prompt blocked by UserPromptSubmit hook."
                 )
-                ctx.event_handler.on_status(f"⚠︎ {reason}", level="warning")
+                dispatch_event(
+                    ctx.event_handler, StatusChanged(f"⚠︎ {reason}", "warning")
+                )
             return None
         return outcome.context_text
     except Exception as e:
@@ -712,10 +624,13 @@ def _run_user_prompt_hooks(user_message: str, ctx: AgentContext) -> str | None:
 
 
 def _hook_api_route() -> dict[str, str]:
+    """Return active provider and model identifiers for hook payloads"""
     try:
-        from apis.agent_adapter import get_api_session
+        ctx = get_current_context()
+        session = None
 
-        session = get_api_session()
+        if ctx is not None:
+            session = getattr(ctx, "api_session", None)
         if session is not None:
             return {
                 "provider": str(session.provider_id),
@@ -753,12 +668,12 @@ def _fire_stop_hooks(
         )
         for msg in outcome.system_messages:
             if ctx.event_handler:
-                ctx.event_handler.on_status(f"↪ {msg}", level="info")
+                dispatch_event(ctx.event_handler, StatusChanged(f"↪ {msg}", "info"))
         if outcome.blocked and not outcome.stop:
-            prompt_parts = [outcome.block_reason, outcome.context_text]
-            prompt = "\n\n".join(part for part in prompt_parts if part.strip())
-            if not prompt:
-                prompt = _STOP_HOOK_CONTINUE_PROMPT
+            prompt = build_stop_hook_continuation(
+                block_reason=outcome.block_reason,
+                context_text=outcome.context_text,
+            )
             return True, prompt
     except Exception as e:
         logger.opt(exception=True).warning("Stop hook error ignored: {}", e)
@@ -774,14 +689,12 @@ async def _run_agent_impl(
     images=None,
     event_handler=None,
 ):
-    ctx = AgentContext(
-        working_dir=working_dir or os.getcwd(),
-        event_handler=event_handler,
-        memory_query=user_message or "",
-    )
-    if ctx.event_handler is None:
-        ctx.event_handler = _wrap_with_telegram(RichEventHandler())
-    set_current_ctx(ctx)
+    """Run the headless agent response loop"""
+    ctx = get_current_context() or AgentContext(working_dir=working_dir or os.getcwd())
+    ctx.working_dir = working_dir or ctx.working_dir
+    ctx.event_handler = event_handler or ctx.event_handler
+    ctx.memory_query = user_message or ""
+    set_current_context(ctx)
     logger.info(
         "run_agent start: model={} workdir={} msg_len={}",
         model,
@@ -790,18 +703,6 @@ async def _run_agent_impl(
     )
 
     tools.set_working_dir(ctx.working_dir)
-    set_subagent_context(
-        model=model or config.TARGET_MODEL,
-        working_dir=ctx.working_dir,
-        event_handler=ctx.event_handler,
-    )
-    if ctx.last_fs_snapshot is None:
-        try:
-            from agent.fs_watcher import take_snapshot_throttled
-
-            ctx.last_fs_snapshot = take_snapshot_throttled(ctx.working_dir)
-        except Exception:
-            logger.debug("initial fs snapshot failed", exc_info=True)
 
     # UserPromptSubmit hooks: могут заблокировать отправку или подмешать контекст.
     extra_context = _run_user_prompt_hooks(user_message, ctx)
@@ -814,7 +715,7 @@ async def _run_agent_impl(
     if loaded_plan and not loaded_plan.is_complete:
         ctx.plan = loaded_plan
         if ctx.event_handler:
-            ctx.event_handler.on_plan_update(ctx.plan)
+            dispatch_event(ctx.event_handler, PlanUpdated(ctx.plan))
 
     first_msg = await build_first_message(
         user_message,
@@ -825,13 +726,10 @@ async def _run_agent_impl(
 
     # build_first_message больше НЕ вшивает системный промпт в тело сообщения —
     # передаём его отдельно как system_prompt, адаптер вставит SystemMessage.
-    from apis.agent_adapter import current_active_skills as _cas
-
     api_sys = build_system_prompt(
         proof=await _gather_proof(ctx.working_dir),
         mode=ctx.mode,
         working_dir=ctx.working_dir,
-        active_skills=_cas(),
         memory_query=ctx.memory_query,
     )
     api_result = await _send_via_api(
@@ -841,82 +739,37 @@ async def _run_agent_impl(
         return_result=True,
         system_prompt=api_sys,
     )
-    full_response = _sanitize_agent_response(api_result["text"])
+    full_response = sanitize_response(api_result["text"])
     native_tool_calls = api_result.get("tool_calls") or []
-    _process_plan_commands(full_response, ctx, native_tool_calls=native_tool_calls)
-
-    last_tool_name: str | None = None
+    previous_executed: list[tuple[ToolCall, bool]] | None = None
     stop_hook_count = 0
     while True:
         if _is_api_proxy_error(full_response):
             if ctx.event_handler:
-                ctx.event_handler.on_status(
-                    "⚠︎ API returned an error — auto-continuing…",
-                    level="warning",
+                dispatch_event(
+                    ctx.event_handler,
+                    StatusChanged(
+                        "⚠︎ API returned an error — auto-continuing…", "warning"
+                    ),
                 )
             api_result = await _send_via_api(
                 "continue", on_chunk, None, return_result=True
             )
-            full_response = _sanitize_agent_response(api_result["text"])
+            full_response = sanitize_response(api_result["text"])
             native_tool_calls = api_result.get("tool_calls") or []
-            _process_plan_commands(
-                full_response, ctx, native_tool_calls=native_tool_calls
-            )
             continue
 
-        if _api_uses_native_tools():
-            calls = _dedupe_tool_calls(native_tool_calls_to_calls(native_tool_calls))
-        else:
-            calls = _dedupe_tool_calls(tools.parse_tool_calls(full_response))
-        calls = [c for c in calls if c.tool_name not in ("think", "plan")]
+        calls = _dedupe_tool_calls(native_tool_calls_to_calls(native_tool_calls))
         if calls:
             stop_hook_count = 0
-        repeat_tool_notice, last_tool_name = build_repeat_tool_notice(
-            last_tool_name, calls
-        )
+        repeat_tool_notice = build_repeat_tool_notice(previous_executed, calls)
         if not calls:
-            if _is_control_only_response(
-                full_response, native_tool_calls=native_tool_calls
-            ):
-                extras = _build_result_extras(
-                    plan=ctx.plan,
-                    working_dir=ctx.working_dir,
-                    step_tracker=ctx.step_tracker,
-                    ctx=ctx,
-                )
-                ctx.step_tracker.reset()
-                if _api_uses_native_tools():
-                    api_result = await _send_via_api(
-                        "",
-                        on_chunk,
-                        None,
-                        tool_results=None,
-                        extras=extras or None,
-                        return_result=True,
-                    )
-                else:
-                    api_result = await _send_via_api(
-                        extras or _build_continue_message(),
-                        on_chunk,
-                        None,
-                        return_result=True,
-                    )
-                full_response = _sanitize_agent_response(api_result["text"])
-                native_tool_calls = api_result.get("tool_calls") or []
-                _process_plan_commands(
-                    full_response, ctx, native_tool_calls=native_tool_calls
-                )
-                continue
-
             if _is_likely_truncated(full_response):
                 api_result = await _send_via_api(
-                    _build_continue_message(), on_chunk, None, return_result=True
+                    TOKEN_LIMIT_CONTINUATION, on_chunk, None, return_result=True
                 )
-                full_response = _sanitize_agent_response(api_result["text"])
+                full_response = sanitize_response(api_result["text"])
                 native_tool_calls = api_result.get("tool_calls") or []
-                _process_plan_commands(
-                    full_response, ctx, native_tool_calls=native_tool_calls
-                )
                 continue
 
             final_text = _clean_for_save(full_response).strip()
@@ -928,9 +781,11 @@ async def _run_agent_impl(
             if blocked and stop_hook_count < _MAX_STOP_HOOK_CONTINUES:
                 stop_hook_count += 1
                 if ctx.event_handler:
-                    ctx.event_handler.on_status(
-                        "↪ Stop hook blocked completion — continuing…",
-                        level="warning",
+                    dispatch_event(
+                        ctx.event_handler,
+                        StatusChanged(
+                            "↪ Stop hook blocked completion — continuing…", "warning"
+                        ),
                     )
                 api_result = await _send_via_api(
                     continuation,
@@ -938,18 +793,16 @@ async def _run_agent_impl(
                     None,
                     return_result=True,
                 )
-                full_response = _sanitize_agent_response(api_result["text"])
+                full_response = sanitize_response(api_result["text"])
                 native_tool_calls = api_result.get("tool_calls") or []
-                _process_plan_commands(
-                    full_response,
-                    ctx,
-                    native_tool_calls=native_tool_calls,
-                )
                 continue
             if blocked and ctx.event_handler:
-                ctx.event_handler.on_status(
-                    "↪ Stop hook continuation limit reached; ending the round.",
-                    level="warning",
+                dispatch_event(
+                    ctx.event_handler,
+                    StatusChanged(
+                        "↪ Stop hook continuation limit reached; ending the round.",
+                        "warning",
+                    ),
                 )
             return final_text
 
@@ -970,6 +823,9 @@ async def _run_agent_impl(
             if c.tool_name not in ("web_search", "web_fetch", "subagent")
         ]
 
+        from agent.turn import mark_tool_execution
+
+        mark_tool_execution()
         indexed_results: list[tuple[int, tools.ToolResult]] = []
         for idx, sa_call in subagent_calls:
             indexed_results.append(
@@ -994,58 +850,46 @@ async def _run_agent_impl(
                 indexed_results.append((idx, r))
 
         results = [r for _, r in sorted(indexed_results, key=lambda x: x[0])]
+        previous_executed = [
+            (call, result.status == "ok")
+            for call, result in zip(calls, results, strict=False)
+        ]
         result_images = _collect_image_paths(results)
-        bg_notice = _format_background_notice(drain_finished_results())
-        if _api_uses_native_tools():
-            struct_results = _build_structured_tool_results(results)
-            extras = _build_result_extras(
-                plan=ctx.plan,
-                working_dir=ctx.working_dir,
-                step_tracker=ctx.step_tracker,
-                ctx=ctx,
+        bg_notice, background_notifications = _partition_background_results(
+            results=drain_finished_results()
+        )
+        struct_results = _build_structured_tool_results(results)
+        extras = _build_result_extras(
+            plan=ctx.plan,
+            working_dir=ctx.working_dir,
+            step_tracker=ctx.step_tracker,
+            ctx=ctx,
+        )
+        if bg_notice:
+            if extras:
+                extras = f"{extras}\n\n{bg_notice}"
+            else:
+                extras = bg_notice
+
+        if repeat_tool_notice:
+            extras = (
+                (extras + "\n\n" + repeat_tool_notice)
+                if extras
+                else repeat_tool_notice
             )
-            if bg_notice:
-                extras = (extras + "\n\n" + bg_notice) if extras else bg_notice
-            if repeat_tool_notice:
-                extras = (
-                    (extras + "\n\n" + repeat_tool_notice)
-                    if extras
-                    else repeat_tool_notice
-                )
-            api_result = await _send_via_api(
-                "",
-                on_chunk,
-                result_images or None,
-                tool_results=struct_results,
-                extras=extras or None,
-                return_result=True,
-            )
-            full_response = api_result["text"]
-            native_tool_calls = api_result.get("tool_calls") or []
-        else:
-            result_msg = _build_result_message(
-                results,
-                plan=ctx.plan,
-                working_dir=ctx.working_dir,
-                step_tracker=ctx.step_tracker,
-                ctx=ctx,
-            )
-            if bg_notice:
-                result_msg = result_msg + "\n\n" + bg_notice
-            if repeat_tool_notice:
-                result_msg = result_msg + "\n\n" + repeat_tool_notice
-            api_result = await _send_via_api(
-                result_msg,
-                on_chunk,
-                result_images or None,
-                persist_text=_build_tool_results_payload(results),
-                return_result=True,
-            )
-            full_response = api_result["text"]
-            native_tool_calls = api_result.get("tool_calls") or []
+        api_result = await _send_via_api(
+            "",
+            on_chunk,
+            result_images or None,
+            tool_results=struct_results,
+            extras=extras or None,
+            background_notifications=background_notifications,
+            return_result=True,
+        )
+        full_response = api_result["text"]
+        native_tool_calls = api_result.get("tool_calls") or []
         ctx.step_tracker.reset()
-        full_response = _sanitize_agent_response(full_response)
-        _process_plan_commands(full_response, ctx, native_tool_calls=native_tool_calls)
+        full_response = sanitize_response(full_response)
 
 
 async def run_agent(
@@ -1057,6 +901,7 @@ async def run_agent(
     images=None,
     event_handler=None,
 ):
+    """Run the headless agent loop with cancellation handling"""
     try:
         return await _run_agent_impl(
             user_message,
@@ -1088,25 +933,36 @@ async def _execute_subagent_call(
     background: bool = True,
 ) -> tools.ToolResult:
     """Запускает subagent в фоне и сразу возвращает управление главному агенту."""
-    from agent.subagent import (
-        SubagentOrchestrator,
-        SubagentTask,
-        format_subagent_results,
-    )
-    from agent.subagent_render import SubagentBuffer, SubagentTracker
+    from agent.subagents import SubagentOrchestrator, SubagentTask, format_subagent_results
     from tools.subagent_specs import build_subagent_task_specs
+    from ui.agent.subagent_view import SubagentBuffer, SubagentTracker
 
-    task_specs, summary = build_subagent_task_specs(call.args or {})
+    args, validation_error = validate_and_normalize(
+        tool_name="subagent",
+        args=call.args,
+    )
+
+    if validation_error is not None:
+        return tools.ToolResult(
+            name="subagent",
+            status="error",
+            output=validation_error,
+            exit_code=1,
+            command=call.command,
+        )
+
+    call.args = args
+    task_specs, summary = build_subagent_task_specs(args)
     tasks = [
         SubagentTask(
             prompt=spec["prompt"],
-            mode="agent",
+            role=spec["role"],
             model=spec.get("model"),
-            role=spec.get("role"),
             preset=spec.get("preset"),
             depends_on=list(spec.get("depends_on") or []),
             phase=spec.get("phase"),
             label=spec.get("label"),
+            model_route=spec.get("model_route"),
         )
         for spec in task_specs
     ]
@@ -1116,28 +972,40 @@ async def _execute_subagent_call(
             name="subagent",
             status="error",
             output=(
-                "No valid subagent tasks provided. Use prompt, tasks[], items+stages, or phases[]."
+                "No valid subagent tasks provided. Use prompt, tasks[], or phases[]."
             ),
             exit_code=1,
             command=call.command,
         )
 
     # Резолвим модель каждого таска заранее — нужно для отображения в шапке.
-    from agent.subagent_api import resolve_subagent_model
-    from apis.agent_adapter import get_api_session
+    from agent.subagent_api import resolve_subagent_task_model
 
-    api_sess_for_label = get_api_session()
-    default_pid = api_sess_for_label.provider_id if api_sess_for_label else ""
-    default_mid = (
-        api_sess_for_label.model_id
-        if api_sess_for_label
-        else (model or config.TARGET_MODEL)
-    )
+    api_sess_for_label = getattr(ctx, "api_session", None)
+    if api_sess_for_label:
+        default_pid = api_sess_for_label.provider_id
+        default_mid = api_sess_for_label.model_id
+    else:
+        default_pid = ""
+        default_mid = model or config.TARGET_MODEL
     task_models: list[str] = []
     for t_ in tasks:
         try:
-            _pid, mid = resolve_subagent_model(
-                getattr(t_, "model", None), default_pid, default_mid
+            preset_model = None
+
+            if t_.preset:
+                preset = PresetRepository().load(name=t_.preset)
+
+                if preset is not None:
+                    preset_model = preset.model
+
+            _pid, mid = resolve_subagent_task_model(
+                requested_model=t_.model,
+                preset_model=preset_model,
+                role=t_.role,
+                model_route=t_.model_route,
+                default_provider_id=default_pid,
+                default_model_id=default_mid,
             )
         except Exception:
             mid = default_mid
@@ -1146,29 +1014,46 @@ async def _execute_subagent_call(
     buffers = [
         SubagentBuffer(
             index=i,
-            mode=t.mode,
             prompt=t.prompt,
             model_label=task_models[i],
-            role=t.role or "",
             preset=t.preset or "",
             depends_on=t.depends_on,
             phase=t.phase or "",
             label=t.label or "",
+            role=t.role or "",
         )
         for i, t in enumerate(tasks)
     ]
+    working = getattr(ctx, "working_round", None)
+    session = getattr(working, "session", None)
+
+    def account_subagent_usage(input_tokens: int, output_tokens: int) -> None:
+        """Add one subagent response to turn and session token totals"""
+        current = getattr(ctx, "working_round", None)
+
+        if current is not None and current.active:
+            current.add_subagent_usage(
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            )
+
+        if session is not None:
+            session.add_subagent_usage(
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            )
+
+        if ctx.refresh_status is not None:
+            ctx.refresh_status()
+
+    for buffer in buffers:
+        buffer.bind_usage(account_subagent_usage)
 
     raw_args = call.args or {}
     tracker = SubagentTracker(
         buffers,
         name=str(raw_args.get("name") or raw_args.get("goal") or ""),
-        phased=(
-            isinstance(raw_args.get("phases"), list)
-            or (
-                isinstance(raw_args.get("items"), list)
-                and isinstance(raw_args.get("stages"), list)
-            )
-        ),
+        phased=isinstance(raw_args.get("phases"), list),
     )
 
     orchestrator = SubagentOrchestrator(
@@ -1176,6 +1061,7 @@ async def _execute_subagent_call(
         working_dir=ctx.working_dir,
         buffers=buffers,
         isolate=bool((call.args or {}).get("isolate", False)),
+        api_session=getattr(ctx, "api_session", None),
     )
 
     tracker.start()
@@ -1188,7 +1074,7 @@ async def _execute_subagent_call(
         try:
             results = await orchestrator.run(tasks)
         except Exception as e:
-            logger.error("subagent orchestrator.run failed: {}", e, exc_info=True)
+            logger.warning("subagent orchestrator.run failed: {}", e, exc_info=True)
             return tools.ToolResult(
                 name="subagent",
                 status="error",
@@ -1205,18 +1091,29 @@ async def _execute_subagent_call(
             results, run_dir=orchestrator.run_dir
         )
         has_errors = any(result.error for result in results)
+
+        if has_errors:
+            status = "error"
+            exit_code = 1
+        else:
+            status = "ok"
+            exit_code = 0
+
         return tools.ToolResult(
             name="subagent",
-            status="error" if has_errors else "ok",
+            status=status,
             output=output,
-            exit_code=1 if has_errors else 0,
+            exit_code=exit_code,
             command=call.command,
         )
 
     async def _finish_in_background() -> None:
-        from tools.background import publish_external_result
+        """Publish the result of a scheduled subagent run"""
+        from tools.runtime.background import finish_external_work, publish_external_result
 
         results = []
+        finished: tools.ToolResult | None = None
+        cancelled = False
         try:
             results = await orchestrator.run(tasks)
             for result in results:
@@ -1227,26 +1124,29 @@ async def _execute_subagent_call(
                 + format_subagent_results(results, run_dir=orchestrator.run_dir)
             )
             has_errors = any(result.error for result in results)
+
+            if has_errors:
+                status = "error"
+                exit_code = 1
+            else:
+                status = "ok"
+                exit_code = 0
+
             finished = tools.ToolResult(
                 name="subagent",
-                status="error" if has_errors else "ok",
+                status=status,
                 output=output,
-                exit_code=1 if has_errors else 0,
+                exit_code=exit_code,
                 command=call.command,
             )
         except asyncio.CancelledError:
+            cancelled = True
             for buffer in buffers:
                 if buffer.status not in ("done", "error"):
                     buffer.on_error("Cancelled by user.")
-            finished = tools.ToolResult(
-                name="subagent",
-                status="error",
-                output=f"[background subagents stopped] Subagent run {summary}",
-                exit_code=130,
-                command=call.command,
-            )
+            raise
         except Exception as e:
-            logger.error("subagent orchestrator.run failed: {}", e, exc_info=True)
+            logger.warning("subagent orchestrator.run failed: {}", e, exc_info=True)
             for buffer in buffers:
                 if buffer.status not in ("done", "error"):
                     buffer.on_error(f"{type(e).__name__}: {e}")
@@ -1262,24 +1162,36 @@ async def _execute_subagent_call(
                 tracker.stop()
             except Exception:
                 logger.debug("subagent tracker stop failed", exc_info=True)
-        publish_external_result(finished)
+            if cancelled:
+                finish_external_work()
+            elif finished is not None:
+                publish_external_result(finished)
 
-    from tools.background import register_external_work
+    from tools.runtime.background import finish_external_work, register_external_work
 
     register_external_work()
-    job = asyncio.create_task(
-        _finish_in_background(),
-        name=f"subagent-run-{id(tracker):x}",
-    )
-    _subagent_background_tasks.add(job)
-    job.add_done_callback(_subagent_background_tasks.discard)
+    try:
+        job = asyncio.create_task(
+            _finish_in_background(),
+            name=f"subagent-run-{id(tracker):x}",
+        )
+    except Exception:
+        finish_external_work()
+        tracker.stop()
+        raise
+    ctx.background_tasks.add(job)
+    job.add_done_callback(ctx.background_tasks.discard)
 
     return tools.ToolResult(
         name="subagent",
         status="ok",
         output=(
             f"Started subagent run {summary} in background. "
-            "Continue working; its results will be delivered automatically."
+            "The delegated scope is now off-limits for your own tool calls until "
+            "its results are delivered: do NOT investigate, read, or implement "
+            "the same work yourself. End your turn with no further calls and the "
+            "run resumes automatically on delivery, or wait with poll. Only "
+            "non-overlapping work (report skeleton, unrelated tasks) is allowed"
         ),
         exit_code=0,
         command=call.command,
@@ -1296,9 +1208,17 @@ async def run_agent_interactive(
     images=None,
     mode="agent",
     background_resume=False,
+    background_notifications: list[BackgroundTaskNotification] | None = None,
+    event_handler=None,
 ):
+    """Run one interactive agent turn with telemetry"""
     # Start turn tracking
-    turn_stats = start_turn(session_id=session.id if session else "")
+    session_id = ""
+
+    if session:
+        session_id = session.id
+
+    turn_stats = start_turn(session_id=session_id)
 
     logger.info(
         "run_agent_interactive start: model={} mode={} continuation={} msg_len={}",
@@ -1318,6 +1238,8 @@ async def run_agent_interactive(
             images=images,
             mode=mode,
             background_resume=background_resume,
+            background_notifications=background_notifications,
+            event_handler=event_handler,
             turn_stats=turn_stats,
         )
     finally:
@@ -1334,14 +1256,17 @@ async def _run_agent_interactive_impl(
     images=None,
     mode="agent",
     background_resume=False,
+    background_notifications: list[BackgroundTaskNotification] | None = None,
+    event_handler=None,
     turn_stats: TurnStats | None = None,
 ):
+    """Run the interactive agent response loop"""
     if not is_continuation:
-        existing = get_current_ctx()
+        existing = get_current_context()
         if (
             existing
             and existing.event_handler
-            and not isinstance(existing.event_handler, RichEventHandler)
+            and not getattr(existing.event_handler, "is_terminal_presenter", False)
         ):
             ctx = existing
             ctx.working_dir = working_dir or os.getcwd()
@@ -1351,36 +1276,26 @@ async def _run_agent_interactive_impl(
             ctx = existing
             ctx.working_dir = working_dir or os.getcwd()
             ctx.mode = mode
-            if ctx.event_handler is None:
-                ctx.event_handler = _wrap_with_telegram(RichEventHandler())
         else:
             ctx = AgentContext(working_dir=working_dir or os.getcwd(), mode=mode)
-            if ctx.event_handler is None:
-                ctx.event_handler = _wrap_with_telegram(RichEventHandler())
-        set_current_ctx(ctx)
+        if event_handler is not None:
+            ctx.event_handler = event_handler
+        set_current_context(ctx)
     else:
-        ctx = get_current_ctx() or AgentContext(
+        ctx = get_current_context() or AgentContext(
             working_dir=working_dir or os.getcwd(), mode=mode
         )
         ctx.mode = mode
-        set_current_ctx(ctx)
+        if event_handler is not None:
+            ctx.event_handler = event_handler
+        set_current_context(ctx)
 
     ctx._turn_stats = turn_stats
     ctx.memory_query = user_message or ""
+    ctx.waiting_for_background = False
 
     tools.set_working_dir(ctx.working_dir)
-    set_subagent_context(
-        model=model or config.TARGET_MODEL,
-        working_dir=ctx.working_dir,
-        event_handler=ctx.event_handler,
-    )
-    if ctx.last_fs_snapshot is None:
-        try:
-            from agent.fs_watcher import take_snapshot_throttled
 
-            ctx.last_fs_snapshot = take_snapshot_throttled(ctx.working_dir)
-        except Exception:
-            logger.debug("initial fs snapshot failed", exc_info=True)
     if session is not None:
         try:
             session.ensure_dir()
@@ -1396,28 +1311,32 @@ async def _run_agent_interactive_impl(
         if extra_context:
             user_message = f"{user_message}\n\n[hook context]\n{extra_context}"
     # Автодоставка фонового результата — продолжение прежнего пользовательского
-    # хода. Его таймер и Working не начинают заново.
-    if not background_resume:
-        ctx.turn_start_time = time.monotonic()
+    # хода. Working не начинает заново.
     if not is_continuation and ctx.plan is None:
         loaded_plan = load_plan_file(ctx.effective_plan_dir)
         if loaded_plan and not loaded_plan.is_complete:
             ctx.plan = loaded_plan
             if ctx.event_handler:
-                ctx.event_handler.on_plan_update(ctx.plan)
+                dispatch_event(ctx.event_handler, PlanUpdated(ctx.plan))
 
     if is_continuation:
-        hist_block = _format_history_block(history)
-        parts = [hist_block] if hist_block else []
+        parts = []
+        if history:
+            parts.append(format_conversation_context(history=history))
         parts.append(user_message)
         msg = "\n".join(parts)
     else:
+        session_dir = None
+
+        if session:
+            session_dir = str(session.dir)
+
         msg = await build_first_message(
-            user_message,
-            ctx.working_dir,
+            user_text=user_message,
+            working_dir=ctx.working_dir,
             history=history,
             plan=ctx.plan,
-            session_dir=str(session.dir) if session else None,
+            session_dir=session_dir,
         )
 
     # Не пишем runtime/system/history context в persisted necli Session.
@@ -1430,7 +1349,7 @@ async def _run_agent_interactive_impl(
     msg_num = 1
     last_usage: dict = {}
 
-    last_tool_name: str | None = None
+    previous_executed: list[tuple[ToolCall, bool]] | None = None
     auto_continue_count = 0
     stop_hook_count = 0
     max_auto_continues = 3
@@ -1439,6 +1358,9 @@ async def _run_agent_interactive_impl(
     from agent.working import begin_working_round, continue_working_round
 
     if background_resume:
+        from agent.turn import mark_background_wait
+
+        mark_background_wait()
         continue_working_round(ctx, model or "", msg_num, session=session)
     else:
         begin_working_round(ctx, model or "", msg_num, session=session)
@@ -1447,7 +1369,6 @@ async def _run_agent_interactive_impl(
             full_response,
             inline_results,
             inline_call_keys,
-            plan_processed,
             last_usage,
             native_tool_calls,
             reasoning_content,
@@ -1460,32 +1381,28 @@ async def _run_agent_interactive_impl(
             session,
             images=first_images,
             message_num=msg_num,
+            background_notifications=background_notifications,
         )
     except asyncio.CancelledError:
         ctx.tool_cancel_scope = None
         # Прервали до первого ответа: full_response/last_usage могли не присвоиться.
         return _handle_hard_interrupt(session, "", model, {})
 
-    _process_plan_commands(
-        full_response,
-        ctx,
-        already_processed=plan_processed,
-        native_tool_calls=native_tool_calls,
-    )
 
     while True:
         if _is_api_proxy_error(full_response):
             if ctx.event_handler:
-                ctx.event_handler.on_status(
-                    "⚠︎ API returned an error — auto-continuing…",
-                    level="warning",
+                dispatch_event(
+                    ctx.event_handler,
+                    StatusChanged(
+                        "⚠︎ API returned an error — auto-continuing…", "warning"
+                    ),
                 )
             if session:
                 session.add_assistant_message(
                     full_response,
                     model=model or "",
                     usage=last_usage,
-                    thoughts=_extract_thoughts(full_response),
                     reasoning=reasoning_content,
                 )
 
@@ -1495,7 +1412,6 @@ async def _run_agent_interactive_impl(
                     full_response,
                     inline_results,
                     inline_call_keys,
-                    plan_processed,
                     last_usage,
                     native_tool_calls,
                     reasoning_content,
@@ -1511,44 +1427,31 @@ async def _run_agent_interactive_impl(
             except asyncio.CancelledError:
                 return _handle_hard_interrupt(session, full_response, model, last_usage)
 
-            _process_plan_commands(
-                full_response,
-                ctx,
-                already_processed=plan_processed,
-                native_tool_calls=native_tool_calls,
-            )
             continue
 
         if ctx.interrupted:
-            # Native tool calls появляются только в финальном ответе API, поэтому
-            # LiveStream не мог показать их как fenced-блоки. Рисуем вызовы
-            # перед финализацией Stopped, но не передаём их executor'у.
-            if _api_uses_native_tools():
-                from agent.display import show_command
+            # Native tool calls могут появиться только в финальном ответе API.
+            # Рисуем их перед финализацией Stopped, но не передаём executor'у.
+            from ui.agent.tool_view import show_command
 
-                for call in native_tool_calls_to_calls(native_tool_calls):
-                    if call.tool_name in ("think", "plan"):
-                        continue
-                    show_command(
-                        call.command,
-                        tool_name=call.tool_name,
-                        args=call.args,
-                        subtitle="skipped (interrupted)",
-                        skipped=True,
-                    )
-                from apis.agent_adapter import close_pending_native_tool_calls
+            for call in native_tool_calls_to_calls(native_tool_calls):
+                log_tool_call(call.tool_name, call.args, "skipped (interrupted)")
+                show_command(
+                    call.command,
+                    tool_name=call.tool_name,
+                    args=call.args,
+                    subtitle="skipped (interrupted)",
+                    skipped=True,
+                )
+            from apis.agent_adapter import close_pending_native_tool_calls
 
-                close_pending_native_tool_calls()
+            close_pending_native_tool_calls()
             final = _clean_for_save(full_response).strip() or "[Interrupted]"
             if session:
-                thoughts = _extract_thoughts(full_response) + _extract_native_thoughts(
-                    native_tool_calls
-                )
                 session.add_assistant_message(
                     _with_interrupt_marker(final),
                     model=model or "",
                     usage=last_usage,
-                    thoughts=thoughts,
                     reasoning=reasoning_content,
                 )
             from agent.working import finish_working_round
@@ -1556,26 +1459,13 @@ async def _run_agent_interactive_impl(
             finish_working_round(ctx, force=True)
             return final
 
-        if _api_uses_native_tools():
-            all_calls = _dedupe_tool_calls(
-                native_tool_calls_to_calls(native_tool_calls)
-            )
-        else:
-            all_calls = _dedupe_tool_calls(tools.parse_tool_calls(full_response))
-        # think — не исполняемый инструмент, а отображаемая мысль.
-        # Native function-calling провайдеры присылают его как обычный tool_call;
-        # parse_think_blocks в LiveStream уже добавил его в think_log и нарисовал
-        # thinking-panel. Если не отфильтровать здесь — execute_and_show_async
-        # выполнит его повторно через generic-pipeline → дубль рамок.
-        all_calls = [c for c in all_calls if c.tool_name not in ("think", "plan")]
+        all_calls = _dedupe_tool_calls(native_tool_calls_to_calls(native_tool_calls))
         if all_calls:
             # A real tool round is forward progress; a later incomplete/no-final
             # response gets a fresh bounded continuation budget.
             auto_continue_count = 0
             stop_hook_count = 0
-        repeat_tool_notice, last_tool_name = build_repeat_tool_notice(
-            last_tool_name, all_calls
-        )
+        repeat_tool_notice = build_repeat_tool_notice(previous_executed, all_calls)
         executed_counts = Counter(inline_call_keys)
         remaining_calls = []
         for c in all_calls:
@@ -1589,16 +1479,15 @@ async def _run_agent_interactive_impl(
                 continue
             remaining_calls.append(c)
 
-        from apis.agent_adapter import current_active_skills
-
-        active_skills = current_active_skills()
         allowed = []
         blocked_results = []
         for c in remaining_calls:
-            if is_tool_allowed(c.tool_name, ctx.mode, active_skills, c.args):
+            if is_tool_allowed(c.tool_name, ctx.mode, c.args):
                 allowed.append(c)
             else:
-                blocked_results.append(build_blocked_result(c, ctx.mode))
+                blocked = build_blocked_result(c, ctx.mode)
+                log_tool_call(c.tool_name, c.args, blocked.output)
+                blocked_results.append(blocked)
         remaining_calls = allowed
 
         if blocked_results:
@@ -1607,6 +1496,12 @@ async def _run_agent_interactive_impl(
         subagent_calls = [c for c in remaining_calls if c.tool_name == "subagent"]
         remaining_calls = [c for c in remaining_calls if c.tool_name != "subagent"]
 
+        if subagent_calls or remaining_calls:
+            from agent.turn import mark_tool_execution
+
+            mark_tool_execution()
+
+        executed_pairs: list = []
         if subagent_calls:
             for sa_call in subagent_calls:
                 working = getattr(ctx, "working_round", None)
@@ -1617,7 +1512,9 @@ async def _run_agent_interactive_impl(
                 finally:
                     if working is not None:
                         working.finish_call("subagent")
+                log_tool_call(sa_call.tool_name, sa_call.args, sa_result.output)
                 inline_results.append(sa_result)
+                executed_pairs.append((sa_call, sa_result))
                 _refresh_agent_status(ctx)
 
         if remaining_calls:
@@ -1625,6 +1522,7 @@ async def _run_agent_interactive_impl(
                 remaining_calls, event_handler=ctx.event_handler
             )
             inline_results.extend(results)
+            executed_pairs.extend(zip(remaining_calls, results, strict=False))
             fatal = next((r for r in results if r.fatal), None)
             if fatal:
                 if session:
@@ -1632,107 +1530,29 @@ async def _run_agent_interactive_impl(
                         full_response,
                         model=model or "",
                         usage=last_usage,
-                        thoughts=_extract_thoughts(full_response),
                         reasoning=reasoning_content,
                     )
-                    # Сохраняем ВСЕ собранные tool-результаты (не только fatal),
-                    # чтобы не потерять параллельные ok-вызовы из того же раунда.
-                    full_results_msg = _build_result_message(
-                        inline_results,
-                        plan=ctx.plan,
-                        working_dir=ctx.working_dir,
-                        step_tracker=ctx.step_tracker,
-                        ctx=ctx,
+                    # Сохраняем native вызовы и ВСЕ собранные результаты
+                    # (не только fatal), чтобы replay/resume не теряли раунд.
+                    session.add_tool_call_message(
+                        _native_calls_json(native_tool_calls), model=model or ""
                     )
-                    session.add_tool_result(full_results_msg, model=model or "")
+                    structured_results = _build_structured_tool_results(inline_results)
+                    session.add_tool_result(
+                        _native_results_payload(structured_results),
+                        model=model or "",
+                        tool_results=structured_results,
+                    )
                 from agent.working import finish_working_round
 
                 finish_working_round(ctx)
                 return fatal.output
 
-        if not inline_results and not all_calls:
-            # Native: модель вызвала ТОЛЬКО plan (control-tool) — реальных
-            # инструментов нет, но провайдер держит незакрытый pending
-            # tool_call на plan, которому нужен ToolMessage-ack. Это НЕ конец
-            # хода: модель зафиксировала план и ждёт возможности продолжить.
-            # Если просто return — pending tool_call осиротеет (следующий
-            # запрос упадёт в 400 на парности) и выполнение оборвётся сразу
-            # после создания плана. Поэтому шлём пустой раунд (tool_results=[]
-            # закроет plan-ack через _control_ack в адаптере) и продолжаем.
-            if _is_control_only_response(
-                full_response, plan_processed, native_tool_calls
-            ):
-                if session:
-                    session.add_assistant_message(
-                        full_response,
-                        model=model or "",
-                        usage=last_usage,
-                        thoughts=_extract_thoughts(full_response),
-                        reasoning=reasoning_content,
-                    )
-                extras = _build_result_extras(
-                    plan=ctx.plan,
-                    working_dir=ctx.working_dir,
-                    step_tracker=ctx.step_tracker,
-                    ctx=ctx,
-                )
-                ctx.step_tracker.reset()
-                msg_num += 1
-                try:
-                    if _api_uses_native_tools():
-                        (
-                            full_response,
-                            inline_results,
-                            inline_call_keys,
-                            plan_processed,
-                            last_usage,
-                            native_tool_calls,
-                            reasoning_content,
-                            finish_reason,
-                            stream_incomplete,
-                        ) = await _stream_send(
-                            "",
-                            model,
-                            ctx,
-                            session,
-                            message_num=msg_num,
-                            tool_results=[],
-                            extras=extras or None,
-                        )
-                    else:
-                        payload = extras or _build_continue_message()
-                        if session:
-                            session.add_system_message(payload, model=model or "")
-                        (
-                            full_response,
-                            inline_results,
-                            inline_call_keys,
-                            plan_processed,
-                            last_usage,
-                            native_tool_calls,
-                            reasoning_content,
-                            finish_reason,
-                            stream_incomplete,
-                        ) = await _stream_send(
-                            payload,
-                            model,
-                            ctx,
-                            session,
-                            message_num=msg_num,
-                            persist_text="",
-                        )
-                except asyncio.CancelledError:
-                    return _handle_hard_interrupt(
-                        session, full_response, model, last_usage
-                    )
-                _process_plan_commands(
-                    full_response,
-                    ctx,
-                    already_processed=plan_processed,
-                    native_tool_calls=native_tool_calls,
-                )
-                continue
+        previous_executed = [
+            (call, result.status == "ok") for call, result in executed_pairs
+        ]
 
+        if not inline_results and not all_calls:
             hit_output_limit = str(finish_reason or "").lower() in {
                 "length",
                 "max_tokens",
@@ -1745,19 +1565,21 @@ async def _run_agent_interactive_impl(
             )
             if needs_auto_continue and auto_continue_count < max_auto_continues:
                 if ctx.event_handler and stream_incomplete:
-                    ctx.event_handler.on_status(
-                        "⚠︎ Stream ended unexpectedly, requesting continuation…",
-                        level="warning",
+                    dispatch_event(
+                        ctx.event_handler,
+                        StatusChanged(
+                            "⚠︎ Stream ended unexpectedly, requesting continuation…",
+                            "warning",
+                        ),
                     )
                 if session:
                     session.add_assistant_message(
                         _clean_for_save(full_response).strip(),
                         model=model or "",
                         usage=last_usage,
-                        thoughts=_extract_thoughts(full_response),
                         reasoning=reasoning_content,
                     )
-                    session.add_system_message(_RAW_REASONING_NUDGE, model=model or "")
+                    session.add_system_message(INCOMPLETE_RESPONSE_CONTINUATION, model=model or "")
                 auto_continue_count += 1
                 msg_num += 1
                 try:
@@ -1765,14 +1587,13 @@ async def _run_agent_interactive_impl(
                         full_response,
                         inline_results,
                         inline_call_keys,
-                        plan_processed,
                         last_usage,
                         native_tool_calls,
                         reasoning_content,
                         finish_reason,
                         stream_incomplete,
                     ) = await _stream_send(
-                        _RAW_REASONING_NUDGE,
+                        INCOMPLETE_RESPONSE_CONTINUATION,
                         model,
                         ctx,
                         session,
@@ -1782,31 +1603,23 @@ async def _run_agent_interactive_impl(
                     return _handle_hard_interrupt(
                         session, full_response, model, last_usage
                     )
-                _process_plan_commands(
-                    full_response,
-                    ctx,
-                    already_processed=plan_processed,
-                    native_tool_calls=native_tool_calls,
-                )
                 continue
 
-            # Незакрытый план НЕ пинаем: модель закончила ход — завершаем ответ.
-            # План уже сохранён в файл (_process_plan_commands → save_plan_file)
-            # и переживёт между сообщениями; продолжит со следующего ввода.
             if _is_likely_truncated(full_response):
                 if ctx.event_handler:
-                    ctx.event_handler.on_status(
-                        "⚠︎ Response truncated, requesting continuation…",
-                        level="warning",
+                    dispatch_event(
+                        ctx.event_handler,
+                        StatusChanged(
+                            "⚠︎ Response truncated, requesting continuation…", "warning"
+                        ),
                     )
 
-                cont = _build_continue_message()
+                cont = TOKEN_LIMIT_CONTINUATION
                 if session:
                     session.add_assistant_message(
                         full_response,
                         model=model or "",
                         usage=last_usage,
-                        thoughts=_extract_thoughts(full_response),
                         reasoning=reasoning_content,
                     )
                     session.add_system_message(cont, model=model or "")
@@ -1817,7 +1630,6 @@ async def _run_agent_interactive_impl(
                         full_response,
                         inline_results,
                         inline_call_keys,
-                        plan_processed,
                         last_usage,
                         native_tool_calls,
                         reasoning_content,
@@ -1835,78 +1647,48 @@ async def _run_agent_interactive_impl(
                         session, full_response, model, last_usage
                     )
 
-                _process_plan_commands(
-                    full_response,
-                    ctx,
-                    already_processed=plan_processed,
-                    native_tool_calls=native_tool_calls,
-                )
                 continue
 
             # Перед завершением хода доставляем уведомления о завершившихся
             # фоновых задачах — модель продолжит, увидев их вывод.
-            bg_notice = _format_background_notice(drain_finished_results())
-            if bg_notice:
+            bg_notice, background_notifications = _partition_background_results(
+                results=drain_finished_results()
+            )
+
+            if bg_notice or background_notifications:
                 if session:
                     session.add_assistant_message(
                         _clean_for_save(full_response).strip(),
                         model=model or "",
                         usage=last_usage,
-                        thoughts=_extract_thoughts(full_response),
                         reasoning=reasoning_content,
                     )
-                    session.add_system_message(bg_notice, model=model or "")
                 ctx.step_tracker.reset()
                 msg_num += 1
                 try:
-                    if _api_uses_native_tools():
-                        (
-                            full_response,
-                            inline_results,
-                            inline_call_keys,
-                            plan_processed,
-                            last_usage,
-                            native_tool_calls,
-                            reasoning_content,
-                            finish_reason,
-                            stream_incomplete,
-                        ) = await _stream_send(
-                            "",
-                            model,
-                            ctx,
-                            session,
-                            message_num=msg_num,
-                            tool_results=[],
-                            extras=bg_notice,
-                        )
-                    else:
-                        (
-                            full_response,
-                            inline_results,
-                            inline_call_keys,
-                            plan_processed,
-                            last_usage,
-                            native_tool_calls,
-                            reasoning_content,
-                            finish_reason,
-                            stream_incomplete,
-                        ) = await _stream_send(
-                            bg_notice,
-                            model,
-                            ctx,
-                            session,
-                            message_num=msg_num,
-                        )
+                    (
+                        full_response,
+                        inline_results,
+                        inline_call_keys,
+                        last_usage,
+                        native_tool_calls,
+                        reasoning_content,
+                        finish_reason,
+                        stream_incomplete,
+                    ) = await _stream_send(
+                        "",
+                        model,
+                        ctx,
+                        session,
+                        message_num=msg_num,
+                        tool_results=[],
+                        extras=bg_notice or None,
+                        background_notifications=background_notifications,
+                    )
                 except asyncio.CancelledError:
                     return _handle_hard_interrupt(
                         session, full_response, model, last_usage
                     )
-                _process_plan_commands(
-                    full_response,
-                    ctx,
-                    already_processed=plan_processed,
-                    native_tool_calls=native_tool_calls,
-                )
                 continue
 
             final_text = _clean_for_save(full_response).strip()
@@ -1918,19 +1700,17 @@ async def _run_agent_interactive_impl(
             if blocked and stop_hook_count < _MAX_STOP_HOOK_CONTINUES:
                 stop_hook_count += 1
                 if ctx.event_handler:
-                    ctx.event_handler.on_status(
-                        "↪ Stop hook blocked completion — continuing…",
-                        level="warning",
+                    dispatch_event(
+                        ctx.event_handler,
+                        StatusChanged(
+                            "↪ Stop hook blocked completion — continuing…", "warning"
+                        ),
                     )
                 if session:
-                    thoughts = _extract_thoughts(
-                        full_response
-                    ) + _extract_native_thoughts(native_tool_calls)
                     session.add_assistant_message(
                         final_text,
                         model=model or "",
                         usage=last_usage,
-                        thoughts=thoughts,
                         reasoning=reasoning_content,
                     )
                     session.add_system_message(continuation, model=model or "")
@@ -1940,7 +1720,6 @@ async def _run_agent_interactive_impl(
                         full_response,
                         inline_results,
                         inline_call_keys,
-                        plan_processed,
                         last_usage,
                         native_tool_calls,
                         reasoning_content,
@@ -1957,45 +1736,34 @@ async def _run_agent_interactive_impl(
                     return _handle_hard_interrupt(
                         session, full_response, model, last_usage
                     )
-                _process_plan_commands(
-                    full_response,
-                    ctx,
-                    already_processed=plan_processed,
-                    native_tool_calls=native_tool_calls,
-                )
                 continue
             if blocked and ctx.event_handler:
-                ctx.event_handler.on_status(
-                    "↪ Stop hook continuation limit reached; ending the round.",
-                    level="warning",
+                dispatch_event(
+                    ctx.event_handler,
+                    StatusChanged(
+                        "↪ Stop hook continuation limit reached; ending the round.",
+                        "warning",
+                    ),
                 )
 
             from agent.working import finish_working_round
 
             finish_working_round(ctx)
             if session:
-                thoughts = _extract_thoughts(full_response) + _extract_native_thoughts(
-                    native_tool_calls
-                )
                 session.add_assistant_message(
                     final_text,
                     model=model or "",
                     usage=last_usage,
-                    thoughts=thoughts,
                     reasoning=reasoning_content,
                 )
             return final_text
 
         saved_msg = None
         if session:
-            thoughts = _extract_thoughts(full_response) + _extract_native_thoughts(
-                native_tool_calls
-            )
             saved_msg = session.add_assistant_message(
                 full_response,
                 model=model or "",
                 usage=last_usage,
-                thoughts=thoughts,
                 reasoning=reasoning_content,
             )
         _refresh_agent_status(ctx)
@@ -2009,117 +1777,83 @@ async def _run_agent_interactive_impl(
             if eh is not None and hasattr(eh, "emit_stream_chunk"):
                 visible = _clean_for_save(full_response).strip()
                 if visible:
-                    msg_id = saved_msg.id if saved_msg is not None else None
-                    eh.emit_stream_chunk(visible, "tool_prefix", message_id=msg_id)
+                    msg_id = None
+
+                    if saved_msg is not None:
+                        msg_id = saved_msg.id
+                    dispatch_event(
+                        eh,
+                        StreamChunkReceived(
+                            visible, "tool_prefix", message_id=msg_id
+                        ),
+                    )
         except Exception:
             logger.exception("emit iteration tail tool_prefix failed")
 
         result_images = _collect_image_paths(inline_results)
-        native = _api_uses_native_tools()
-        if native:
-            # Native: каждый результат — отдельный ToolMessage (по tool_call_id),
-            # extras (план/проверки/статистика) — отдельным HumanMessage. Их
-            # формирует apis.agent_adapter.api_send_message из tool_results/
-            # extras. Плоский текстовый payload в native НЕ строим и в историю
-            # necli как tool_result НЕ пишем — источник истины это структурные
-            # ToolMessage в ApiSession (add_tool_result сломал бы парность
-            # tool_call/tool_result для провайдера).
-            struct_results = _build_structured_tool_results(inline_results)
-            # В necli-сессию сохраняем вызовы (роль tool_call) и результаты
-            # (роль tool_result, формат '$ cmd\\n<output>') отдельными сообщениями,
-            # чтобы инструменты были видны в перезагруженной истории и могли быть
-            # восстановлены в API-историю. В live API-сессию они уходят
-            # структурными ToolMessage — это отдельный путь.
-            if session:
-                session.add_tool_call_message(
-                    _native_calls_json(native_tool_calls), model=model or ""
-                )
-                session.add_tool_result(
-                    _native_results_payload(inline_results), model=model or ""
-                )
-            extras = _build_result_extras(
-                plan=ctx.plan,
-                working_dir=ctx.working_dir,
-                step_tracker=ctx.step_tracker,
-                ctx=ctx,
+        # Native: каждый результат — отдельный ToolMessage (по tool_call_id),
+        # extras (план/проверки/статистика) — отдельным HumanMessage. Их
+        # формирует apis.agent_adapter.api_send_message из tool_results/
+        # extras. Плоский текстовый payload в native НЕ строим и в историю
+        # necli как tool_result НЕ пишем — источник истины это структурные
+        # ToolMessage в ApiSession (add_tool_result сломал бы парность
+        # tool_call/tool_result для провайдера).
+        struct_results = _build_structured_tool_results(inline_results)
+        # Session tool results keep provider text and structured replay metadata
+        # in the same message while live provider delivery uses ToolMessage objects
+        if session:
+            session.add_tool_call_message(
+                _native_calls_json(native_tool_calls), model=model or ""
             )
-            bg_notice = _format_background_notice(drain_finished_results())
-            if bg_notice:
-                extras = (extras + "\n\n" + bg_notice) if extras else bg_notice
-            if repeat_tool_notice:
-                extras = (
-                    (extras + "\n\n" + repeat_tool_notice)
-                    if extras
-                    else repeat_tool_notice
-                )
-            ctx.step_tracker.reset()
-            msg_num += 1
-            try:
-                (
-                    full_response,
-                    inline_results,
-                    inline_call_keys,
-                    plan_processed,
-                    last_usage,
-                    native_tool_calls,
-                    reasoning_content,
-                    finish_reason,
-                    stream_incomplete,
-                ) = await _stream_send(
-                    "",
-                    model,
-                    ctx,
-                    session,
-                    images=result_images or None,
-                    message_num=msg_num,
-                    tool_results=struct_results,
-                    extras=extras or None,
-                )
-            except asyncio.CancelledError:
-                return _handle_hard_interrupt(session, full_response, model, last_usage)
-        else:
-            result_msg = _build_result_message(
-                inline_results,
-                plan=ctx.plan,
-                working_dir=ctx.working_dir,
-                step_tracker=ctx.step_tracker,
-                ctx=ctx,
+            session.add_tool_result(
+                _native_results_payload(struct_results),
+                model=model or "",
+                tool_results=struct_results,
             )
-            bg_notice = _format_background_notice(drain_finished_results())
-            if bg_notice:
-                result_msg = result_msg + "\n\n" + bg_notice
-            if repeat_tool_notice:
-                result_msg = result_msg + "\n\n" + repeat_tool_notice
-            ctx.step_tracker.reset()
-            if session:
-                session.add_tool_result(result_msg, model=model or "")
-            msg_num += 1
-            try:
-                (
-                    full_response,
-                    inline_results,
-                    inline_call_keys,
-                    plan_processed,
-                    last_usage,
-                    native_tool_calls,
-                    reasoning_content,
-                    finish_reason,
-                    stream_incomplete,
-                ) = await _stream_send(
-                    result_msg,
-                    model,
-                    ctx,
-                    session,
-                    images=result_images or None,
-                    message_num=msg_num,
-                    persist_text=_build_tool_results_payload(inline_results),
-                )
-            except asyncio.CancelledError:
-                return _handle_hard_interrupt(session, full_response, model, last_usage)
-
-        _process_plan_commands(
-            full_response,
-            ctx,
-            already_processed=plan_processed,
-            native_tool_calls=native_tool_calls,
+        extras = _build_result_extras(
+            plan=ctx.plan,
+            working_dir=ctx.working_dir,
+            step_tracker=ctx.step_tracker,
+            ctx=ctx,
         )
+        bg_notice, background_notifications = _partition_background_results(
+            results=drain_finished_results()
+        )
+
+        if bg_notice:
+            if extras:
+                extras = f"{extras}\n\n{bg_notice}"
+            else:
+                extras = bg_notice
+
+        if repeat_tool_notice:
+            extras = (
+                (extras + "\n\n" + repeat_tool_notice)
+                if extras
+                else repeat_tool_notice
+            )
+        ctx.step_tracker.reset()
+        msg_num += 1
+        try:
+            (
+                full_response,
+                inline_results,
+                inline_call_keys,
+                last_usage,
+                native_tool_calls,
+                reasoning_content,
+                finish_reason,
+                stream_incomplete,
+            ) = await _stream_send(
+                "",
+                model,
+                ctx,
+                session,
+                images=result_images or None,
+                message_num=msg_num,
+                tool_results=struct_results,
+                extras=extras or None,
+                background_notifications=background_notifications,
+            )
+        except asyncio.CancelledError:
+            return _handle_hard_interrupt(session, full_response, model, last_usage)

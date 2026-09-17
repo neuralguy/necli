@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .xml_utils import escape_xml_attr
+from .xml_utils import escape_xml_attr, unescape_xml_text
 
 THEME_PART_PATH = "word/theme/theme1.xml"
 THEME_REL_TYPE = (
@@ -64,9 +64,9 @@ def read_theme_fonts(xml: str):
         if sec:
             m = re.search(r'<a:latin typeface="([^"]*)"', sec)
             if key == "major":
-                major = m.group(1) if m else None
+                major = unescape_xml_text(m.group(1)) if m else None
             else:
-                minor = m.group(1) if m else None
+                minor = unescape_xml_text(m.group(1)) if m else None
     if major is None and minor is None:
         return None
     out = {"major": major or "", "minor": minor or ""}
@@ -74,7 +74,7 @@ def read_theme_fonts(xml: str):
     if sec:
         ea = re.search(r'<a:ea typeface="([^"]*)"', sec)
         if ea and ea.group(1):
-            out["eastAsia"] = ea.group(1)
+            out["eastAsia"] = unescape_xml_text(ea.group(1))
     return out
 
 

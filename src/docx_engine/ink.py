@@ -104,7 +104,7 @@ def find_ink_runs(paragraph_xml: str) -> list[dict]:
                 "offsetYPx": emu(r"<wp:positionV[^>]*><wp:posOffset>(-?\d+)")
                 / EMU_PER_PX,
                 "widthPx": emu(r'<wp:extent cx="(\d+)"') / EMU_PER_PX,
-                "heightPx": emu(r'<wp:extent cx="\d+" cy="(\d+)"') / EMU_PER_PX,
+                "heightPx": emu(r'<wp:extent [^>]*cy="(\d+)"') / EMU_PER_PX,
                 "payload": unescape_xml_text(descr.group(1)) if descr else None,
                 "embedRId": (re.search(r'r:embed="([^"]+)"', run) or [None, None])[1],
             }
@@ -115,8 +115,11 @@ def find_ink_runs(paragraph_xml: str) -> list[dict]:
 def inject_ink_runs_into_paragraph(xml: str, runs_xml: str):
     if not re.match(r"<w:p[\s/>]", xml):
         return None
-    if xml.endswith("/>"):
-        return xml[:-2] + ">" + runs_xml + "</w:p>"
+    opening_end = xml.find(">")
+
+    if xml[opening_end - 1] == "/":
+        return xml[: opening_end - 1] + ">" + runs_xml + "</w:p>"
+
     close = xml.rfind("</w:p>")
     if close == -1:
         return None

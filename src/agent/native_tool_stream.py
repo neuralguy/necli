@@ -1,42 +1,52 @@
-"""Инкрементальный парсер native tool_calls из OpenAI-совместимого стрима.
+"""Assemble and seal native tool calls received from a provider stream.
 
-Протокол (упрощённый, без corrected/rollback):
-- Индексы tool calls монотонны: 0 0 0 → 1 1 1 → 2 2 2
-- Как только появился index=N+1 и JSON для N валиден → N запечатывается навсегда
-- Все последующие чанки для запечатанного индекса игнорируются (late_chunks++)
-- На finish_reason запечатывается последний вызов
+Objects:
+    logger - Records ignored chunks that arrive after their tool call is sealed
 
-Состояния: COLLECTING → SEALED → EXECUTED
+Classes:
+    CallState - Identifies collection, sealing, and execution states for a native tool call
+    NativeCall - Stores one streamed native tool call and validates its JSON arguments
+        __post_init__ - Initializes the incremental JSON scanner for directly provided arguments
+        _scan_json_fragment - Updates JSON structural state from newly received argument text
+        append_argument_fragment - Merges a delta or cumulative argument fragment into the call
+        is_valid_json - Reports whether the accumulated arguments form a JSON object
+        parsed_args - Returns the accumulated JSON object or no value when it is invalid
+    NativeToolStreamParser - Collects native tool-call chunks and seals calls ready for execution
+        __init__ - Initializes the collection and sealed-call tracking state
+        calls - Returns collected calls in first-seen order
+        feed - Collects stream chunks and returns newly sealed calls
+        finish - Seals every unsealed call when the provider stream ends
+
+Functions:
+    merge_argument_fragment - Combines a delta or cumulative argument fragment with prior text
 """
 
 from __future__ import annotations
 
 import json
-import logging
 from dataclasses import dataclass, field
 from enum import Enum, auto
 
-logger = logging.getLogger(__name__)
+from config.logger import logger
 
 
 def merge_argument_fragment(current: str, piece: str) -> str:
-    """Merge OpenAI-style argument deltas and cumulative proxy chunks safely.
-
-    Most providers stream only the new suffix, but some OpenAI-compatible
-    proxies repeat the whole accumulated JSON on every chunk. Blind `+=` then
-    grows the buffer quadratically and produces invalid JSON. Detect the
-    cumulative form and replace instead of appending.
-    """
+    """Combine a delta or cumulative argument fragment with prior text"""
     if not piece:
         return current
+
     if not current:
         return piece
+
     if piece == current or piece.startswith(current):
         return piece
+
     return current + piece
 
 
 class CallState(Enum):
+    """Identify the lifecycle state of a streamed native tool call"""
+
     COLLECTING = auto()
     SEALED = auto()
     EXECUTED = auto()
@@ -44,15 +54,13 @@ class CallState(Enum):
 
 @dataclass
 class NativeCall:
-    """Один native tool call в процессе сбора."""
+    """Store one native tool call while its fields arrive incrementally"""
 
     index: int
     id: str = ""
     name: str = ""
     arguments: str = ""
     state: CallState = CallState.COLLECTING
-    # Инкрементальное состояние JSON-сканера. Раньше is_valid_json делал
-    # json.loads() ВСЕГО растущего arguments на каждом SSE-чанке → O(N²).
     _json_started: bool = False
     _json_complete: bool = False
     _json_invalid: bool = False
@@ -61,27 +69,30 @@ class NativeCall:
     _json_stack: list[str] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
+        """Initialize structural state when arguments were provided directly"""
         if self.arguments:
-            # Редкий direct-construction path (в тестах/внешнем коде).
-            self._scan_json_fragment(self.arguments)
+            self._scan_json_fragment(fragment=self.arguments)
 
     def _scan_json_fragment(self, fragment: str) -> None:
-        """O(len(fragment)) structural scan without reparsing old prefixes."""
+        """Update JSON structural state without rescanning earlier fragments"""
         if not fragment or self._json_invalid:
             return
-        for ch in fragment:
+
+        for character in fragment:
             if self._json_complete:
-                # После закрытия top-level object допустим только whitespace.
-                if not ch.isspace():
+                if not character.isspace():
                     self._json_invalid = True
+
                 continue
 
             if not self._json_started:
-                if ch.isspace():
+                if character.isspace():
                     continue
-                if ch != "{":
+
+                if character != "{":
                     self._json_invalid = True
                     return
+
                 self._json_started = True
                 self._json_stack.append("}")
                 continue
@@ -89,49 +100,54 @@ class NativeCall:
             if self._json_in_string:
                 if self._json_escape:
                     self._json_escape = False
-                elif ch == "\\":
+                elif character == "\\":
                     self._json_escape = True
-                elif ch == '"':
+                elif character == '"':
                     self._json_in_string = False
+
                 continue
 
-            if ch == '"':
+            if character == '"':
                 self._json_in_string = True
-            elif ch == "{":
+            elif character == "{":
                 self._json_stack.append("}")
-            elif ch == "[":
+            elif character == "[":
                 self._json_stack.append("]")
-            elif ch in ("}", "]"):
-                if not self._json_stack or self._json_stack[-1] != ch:
+            elif character in ("}", "]"):
+                if not self._json_stack or self._json_stack[-1] != character:
                     self._json_invalid = True
                     return
+
                 self._json_stack.pop()
+
                 if not self._json_stack:
                     self._json_complete = True
 
     def append_argument_fragment(self, piece: str) -> None:
-        """Append delta/cumulative args and scan only the newly arrived suffix."""
+        """Merge new argument text and scan only the unscanned suffix"""
         if not piece:
             return
-        current = self.arguments
-        if not current:
+
+        if not self.arguments:
             self.arguments = piece
-            self._scan_json_fragment(piece)
+            self._scan_json_fragment(fragment=piece)
             return
-        if piece == current:
+
+        if piece == self.arguments:
             return
-        if piece.startswith(current):
-            # cumulative proxy chunk: current is an exact prefix, so scan only
-            # the suffix instead of rescanning the whole growing JSON.
-            suffix = piece[len(current) :]
+
+        if piece.startswith(self.arguments):
+            suffix = piece[len(self.arguments) :]
             self.arguments = piece
-            self._scan_json_fragment(suffix)
+            self._scan_json_fragment(fragment=suffix)
             return
-        self.arguments = current + piece
-        self._scan_json_fragment(piece)
+
+        self.arguments += piece
+        self._scan_json_fragment(fragment=piece)
 
     @property
     def is_valid_json(self) -> bool:
+        """Report whether accumulated arguments form a complete JSON object"""
         if (
             not self.arguments
             or not self._json_complete
@@ -140,25 +156,22 @@ class NativeCall:
             or self._json_stack
         ):
             return False
-        try:
-            # Structural completeness is O(1); json.loads runs only when the
-            # top-level object has actually closed (normally exactly once).
-            value = json.loads(self.arguments)
-            return isinstance(value, dict)
-        except (json.JSONDecodeError, ValueError):
-            return False
+
+        return self.parsed_args() is not None
 
     def parsed_args(self) -> dict | None:
+        """Return accumulated arguments when they contain valid JSON"""
         try:
-            return json.loads(self.arguments)
+            return json.loads(s=self.arguments)
         except (json.JSONDecodeError, ValueError):
             return None
 
 
 class NativeToolStreamParser:
-    """COLLECTING → SEALED → EXECUTED. Без corrected/rollback."""
+    """Collect native tool chunks and seal calls ready for execution"""
 
     def __init__(self) -> None:
+        """Initialize collection state for one provider response"""
         self._calls: dict[int, NativeCall] = {}
         self._order: list[int] = []
         self._sealed: set[int] = set()
@@ -167,10 +180,11 @@ class NativeToolStreamParser:
 
     @property
     def calls(self) -> list[NativeCall]:
-        return [self._calls[i] for i in self._order]
+        """Return calls in the order their indexes first appeared"""
+        return [self._calls[index] for index in self._order]
 
     def feed(self, chunks: list[dict]) -> list[NativeCall]:
-        """Покормить чанками. Возвращает вызовы, готовые к исполнению (sealed)."""
+        """Collect chunks and return calls that became ready for execution"""
         if self._finished:
             return []
 
@@ -181,52 +195,50 @@ class NativeToolStreamParser:
                 continue
 
             index = chunk.get("index", 0)
+
             if not isinstance(index, int):
                 index = 0
 
-            # Запечатанный индекс → игнорируем навсегда
             if index in self._sealed:
                 self.late_chunks += 1
                 logger.debug(
-                    "native_tool_stream: late chunk for sealed index %d (total late: %d)",
-                    index,
-                    self.late_chunks,
+                    f"Native tool stream ignored a late chunk for index {index} "
+                    f"after {self.late_chunks} late chunks"
                 )
                 continue
 
-            # Появился больший индекс → запечатываем предыдущие
             if self._order and index > self._order[-1]:
-                for prev_idx in self._order:
-                    if prev_idx < index and prev_idx not in self._sealed:
-                        prev = self._calls[prev_idx]
-                        if prev.is_valid_json:
-                            prev.state = CallState.SEALED
-                            self._sealed.add(prev_idx)
-                            ready.append(prev)
+                for previous_index in self._order:
+                    if previous_index < index and previous_index not in self._sealed:
+                        previous_call = self._calls[previous_index]
 
-            # Добавляем / обновляем вызов
+                        if previous_call.is_valid_json:
+                            previous_call.state = CallState.SEALED
+                            self._sealed.add(previous_index)
+                            ready.append(previous_call)
+
             if index not in self._calls:
                 self._calls[index] = NativeCall(index=index)
                 self._order.append(index)
 
             call = self._calls[index]
             name = chunk.get("name")
-            cid = chunk.get("id")
-            args = chunk.get("args")
+            call_id = chunk.get("id")
+            arguments = chunk.get("args")
 
             if name and not call.name:
                 call.name = str(name)
-            if cid and not call.id:
-                call.id = str(cid)
-            if isinstance(args, str) and args:
-                call.append_argument_fragment(args)
-            elif isinstance(args, dict):
-                call.append_argument_fragment(json.dumps(args, ensure_ascii=False))
 
-            # В native streaming валидный JSON-объект означает, что arguments
-            # этого вызова уже полностью дописаны. Не ждём появления следующего
-            # index или finish_reason: иначе последний/единственный tool call
-            # неизбежно исполняется только после завершения всего ответа модели.
+            if call_id and not call.id:
+                call.id = str(call_id)
+
+            if isinstance(arguments, str) and arguments:
+                call.append_argument_fragment(piece=arguments)
+            elif isinstance(arguments, dict):
+                call.append_argument_fragment(
+                    piece=json.dumps(obj=arguments, ensure_ascii=False)
+                )
+
             if (
                 call.state is CallState.COLLECTING
                 and call.name
@@ -240,18 +252,20 @@ class NativeToolStreamParser:
         return ready
 
     def finish(self) -> list[NativeCall]:
-        """Конец стрима: запечатываем всё оставшееся."""
+        """Seal every remaining call after the provider stream ends"""
         self._finished = True
         ready: list[NativeCall] = []
-        for idx in self._order:
-            if idx not in self._sealed:
-                call = self._calls[idx]
+
+        for index in self._order:
+            if index not in self._sealed:
+                call = self._calls[index]
                 call.state = CallState.SEALED
-                self._sealed.add(idx)
+                self._sealed.add(index)
                 ready.append(call)
+
         if self.late_chunks:
             logger.info(
-                "native_tool_stream: finished with %d late chunk(s) ignored",
-                self.late_chunks,
+                f"Native tool stream finished after ignoring {self.late_chunks} late chunks"
             )
+
         return ready

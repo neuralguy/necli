@@ -1,71 +1,94 @@
-"""Tool call execution with terminal display."""
+"""Executes tool calls, permission checks, status updates, and terminal presentation.
+
+Constants:
+    _TOOL_ZONE - Names the shell dynamic area used for an executing tool indicator
+    _WRITE_TIME_RE - Matches a numeric write-duration marker embedded in a tool subtitle
+
+Functions:
+    _extract_write_time - Returns the streamed write duration recorded in a subtitle
+    _working_detail - Builds a short Working status description from tool arguments
+    _execution_error - Converts an executor boundary failure into a tool error result
+    _raise_tool_zone - Displays the delayed shell indicator for a running tool
+    _clear_tool_zone - Removes the shell indicator for a completed tool
+    _show_poll_result - Renders answered poll prompts in the terminal
+    _execute_single - Executes one call and publishes its result
+    _execute_single_safe - Preserves the tool-result contract when execution infrastructure fails
+    _scan_group_indices - Finds batches of read and grep calls eligible for combined presentation
+    execute_and_show_async - Executes an ordered tool batch without blocking the event loop
+    _execute_and_show_async_impl - Runs the batch inside its telemetry span
+    _run_in_context - Runs one synchronous tool invocation in its copied context and cancellation scope
+"""
 
 import asyncio
 import contextvars
 import re
 import time
+from collections.abc import Callable
 from functools import partial
 
 from rich.panel import Panel
 from rich.text import Text
 
 import tools
-from agent.display import (
-    _w,
-)
+from agent.context import get_current_context
+from agent.events import ToolFinished, ToolStarted, dispatch_event
+from agent.turn import mark_tool_execution
+from commands.permission_prompt import confirm_tool_call_sync
 from config.i18n import format_duration
+from config.logger import SLOW_TOOL_THRESHOLD, info, log_span, log_tool_call, logger, warning
+from config.permissions import get_decision
 from config.themes import t
-from logger import logger
+from tools.runtime.cancellation import CancellationScope, use_cancellation_scope
+from tools.runtime.registry import TOOL_REGISTRY
+from ui.agent.tool_view import _w, print_block, show_scan_combined, show_tool_combined
+from ui.shell import get_shell
 
-#: Ключ динамической зоны под индикатор «инструмент выполняется». Раньше это
-#: был rich Live с transient=True: спиннер исчезал, а итоговую шапку печатал
-#: show_tool_combined.
 _TOOL_ZONE = "tool"
 
-#: Порог появления индикатора: мгновенные read/grep не должны мелькать кадром.
-_TOOL_ZONE_DELAY_SEC = 1.5
-
+# Matches the numeric duration between @@WRITE_TIME= and @@ in a tool subtitle
 _WRITE_TIME_RE = re.compile(r"@@WRITE_TIME=([\d.]+)@@")
 
 
 def _extract_write_time(subtitle: str) -> float | None:
-    """Достаёт streaming-время блока из маркера @@WRITE_TIME=N@@ в subtitle.
+    """Return the streamed write duration recorded in a subtitle"""
 
-    Это время, которое модель потратила на стриминг тела tool-блока (тикает в
-    live-индикаторе). Для контентных инструментов оно — осмысленный таймер, в
-    отличие от мгновенного времени исполнения. None, если маркера нет.
-    """
-    if not subtitle:
+    match = _WRITE_TIME_RE.search(subtitle)
+
+    if match is None:
         return None
-    m = _WRITE_TIME_RE.search(subtitle)
-    if not m:
-        return None
+
     try:
-        return float(m.group(1))
-    except (ValueError, TypeError):
+        return float(match.group(1))
+    except ValueError:
         return None
 
 
 def _working_detail(args: dict | None) -> str:
-    """Короткое описание вызова для Working без предположений о его схеме."""
-    data = args or {}
-    value = (
-        data.get("path")
-        or data.get("command")
-        or data.get("prompt")
-        or data.get("name")
-        or ""
-    )
-    lines = str(value).splitlines()
-    return lines[0][:72] if lines else ""
+    """Build a short Working status description from tool arguments"""
+
+    if args is None:
+        return ""
+
+    for key in ("path", "command", "prompt", "name"):
+        value = args.get(key)
+
+        if value and key == "command":
+            return str(value)
+
+        if value:
+            lines = str(value).splitlines()
+
+            if lines:
+                return lines[0][:72]
+
+    return ""
 
 
 def _execution_error(call: tools.ToolCall, error: Exception) -> tools.ToolResult:
-    """Не дать сбою UI-обвязки оставить native tool_call без ответа."""
-    logger.opt(exception=True).error(
-        "tool execution wrapper failed for {}: {}",
-        call.tool_name,
-        error,
+    """Convert an executor boundary failure into a tool error result"""
+
+    logger.opt(exception=True).warning(
+        f"tool execution wrapper failed for {call.tool_name}: {error}"
     )
     return tools.ToolResult(
         name=call.tool_name or "tool",
@@ -76,76 +99,69 @@ def _execution_error(call: tools.ToolCall, error: Exception) -> tools.ToolResult
     )
 
 
-# Инструменты, которые сами рисуют живой мультиплексный UI (своя динамическая
-# зона Shell). Для них НЕЛЬЗЯ поднимать спиннер «Tool …s»: две зоны нарисовали
-# бы над рамкой сразу два кадра об одном и том же. У subagent своя ветка в
-# loop.py — поэтому гасим индикатор здесь по имени инструмента.
-_SELF_RENDERING_TOOLS = frozenset({"subagent"})
-
-
 def _raise_tool_zone(call: tools.ToolCall, detail: str):
-    """Поднять живую строку «инструмент выполняется» над блоком Working.
+    """Display the delayed shell indicator for a running tool"""
 
-    Зона остаётся до конца вызова; итоговый статичный блок печатает
-    show_tool_combined. Кадр рендерится callable'ом и первые
-    _TOOL_ZONE_DELAY_SEC секунд пуст — быстрые вызовы не мельтешат.
-    Возвращает shell, если зона поднята (иначе None).
-    """
-    if call.tool_name in _SELF_RENDERING_TOOLS:
+    if call.tool_name == "subagent":
         return None
-    from ui.shell import get_shell
+
+    if call.tool_name == "shell":
+        return None
 
     shell = get_shell()
+
     if shell is None:
         return None
+
     started = time.monotonic()
     name = call.tool_name or "tool"
 
-    def _frame():
-        elapsed = time.monotonic() - started
-        if elapsed < _TOOL_ZONE_DELAY_SEC:
-            return ""
-        frame = Text()
-        frame.append("⚒︎ ", style=t("dim_text"))
-        frame.append(name, style=f"bold {t('accent')}")
-        if detail:
-            frame.append(f" · {detail}", style=t("dim_text"))
-        frame.append(" " + format_duration(elapsed, decimal_seconds=True), style="dim")
-        return frame
+    def frame() -> Text | str:
+        """Render the current shell indicator frame"""
 
-    shell.set_dynamic(_TOOL_ZONE, _frame)
+        elapsed = time.monotonic() - started
+
+        if elapsed < 1.5:
+            return ""
+
+        indicator = Text()
+        indicator.append("⚒︎ ", style=t("dim_text"))
+        indicator.append(name, style=f"bold {t('accent')}")
+
+        if detail:
+            indicator.append(f" · {detail}", style=t("dim_text"))
+
+        indicator.append(
+            f" {format_duration(elapsed, decimal_seconds=True)}", style="dim"
+        )
+        return indicator
+
+    shell.set_dynamic(key=_TOOL_ZONE, renderable=frame)
     return shell
 
 
 def _clear_tool_zone(shell) -> None:
-    try:
-        shell.clear_dynamic(_TOOL_ZONE)
-    except Exception:
-        logger.debug("tool zone clear failed", exc_info=True)
+    """Remove the shell indicator for a completed tool"""
+
+    shell.clear_dynamic(key=_TOOL_ZONE)
 
 
-def _show_poll_result(result: tools.ToolResult):
-    output = result.output.strip()
-    if not output:
-        return
+def _show_poll_result(result: tools.ToolResult) -> None:
+    """Render answered poll prompts in the terminal"""
+
     text = Text()
-    for line in output.split("\n"):
+
+    for line in result.output.strip().split("\n"):
         if line.startswith("Q: "):
-            text.append("  \u2753 ", style=f"bold {t('accent')}")
+            text.append("  ❓ ", style=f"bold {t('accent')}")
             text.append(line[3:], style=f"bold {t('accent')}")
         elif line.startswith("A: "):
-            answer = line[3:]
-            text.append("  \u2192 ", style=t("success"))
-            text.append(answer, style=f"bold {t('success')}")
+            text.append("  → ", style=t("success"))
+            text.append(line[3:], style=f"bold {t('success')}")
             text.append("\n")
-        else:
-            continue
-    # output \u043d\u0435\u043f\u0443\u0441\u0442\u043e\u0439, \u043d\u043e \u043d\u0435 \u0441\u043e\u0434\u0435\u0440\u0436\u0438\u0442 Q:/A: \u0441\u0442\u0440\u043e\u043a (\u043d\u0430\u043f\u0440\u0438\u043c\u0435\u0440 \u043e\u0448\u0438\u0431\u043a\u0430 poll
-    # "No questions provided" \u043f\u0440\u0438 \u043d\u0435\u043a\u043e\u0440\u0440\u0435\u043a\u0442\u043d\u043e\u043c \u0432\u044b\u0437\u043e\u0432\u0435) \u2192 text \u043f\u0443\u0441\u0442\u043e\u0439.
-    # \u0411\u0435\u0437 \u044d\u0442\u043e\u0439 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438 \u0440\u0438\u0441\u0443\u0435\u0442\u0441\u044f \u043f\u0443\u0441\u0442\u0430\u044f \u0440\u0430\u043c\u043a\u0430-\u043f\u0430\u043d\u0435\u043b\u044c \u256d\u2500\u2500\u256f.
+
     if not text.plain.strip():
         return
-    from agent.display import print_block
 
     print_block(
         Panel(
@@ -161,178 +177,184 @@ def _execute_single(
     call: tools.ToolCall,
     event_handler=None,
     subtitle: str = "",
-    subtitle_factory=None,
+    subtitle_factory: Callable[[tools.ToolResult], str] | None = None,
     suppress_display: bool = False,
 ) -> tools.ToolResult:
+    """Execute one call and publish its result"""
+
+    mark_tool_execution()
+
     if call.tool_name != "poll":
-        from tools.registry import TOOL_REGISTRY
+        if not call.tool_name.startswith("mcp__") and call.tool_name not in TOOL_REGISTRY:
+            logger.warning(f"unknown tool requested: {call.tool_name} (skipping approval prompt)")
+            return tools.execute_call(call=call)
 
-        if (
-            not call.tool_name.startswith("mcp__")
-            and call.tool_name not in TOOL_REGISTRY
-        ):
-            logger.warning(
-                "unknown tool requested: {} (skipping approval prompt)", call.tool_name
-            )
-            return tools.execute_call(call)
-        from config.permissions import get_decision
+        decision = get_decision(tool=call.tool_name)
 
-        decision = get_decision(call.tool_name)
         if decision == "deny":
-            logger.info("tool {} blocked by permission=deny", call.tool_name)
-            return tools.ToolResult(
+            logger.info(f"tool {call.tool_name} denied by permission policy")
+            result = tools.ToolResult(
                 name=call.tool_name,
                 status="error",
                 output=(
-                    f"Tool '{call.tool_name}' is blocked by permission "
-                    f"settings (deny). Manage via: /permissions"
+                    f"Tool '{call.tool_name}' is blocked by permission settings (deny). "
+                    "Manage via: /permissions"
                 ),
                 exit_code=1,
                 command=call.command,
             )
-        if decision == "ask":
-            # Меню разрешения — оверлей нижней зоны, то есть корутина. Эта
-            # функция синхронная и вызывается как из рабочего потока, так и из
-            # самого loop'а, поэтому идём через мост; он различает оба случая.
-            from commands.permission_prompt import confirm_tool_call_sync
+            log_tool_call(tool_name=call.tool_name, args=call.args, output=result.output)
+            return result
 
-            if not confirm_tool_call_sync(call):
-                logger.info("tool {} denied by user via prompt", call.tool_name)
-                return tools.ToolResult(
-                    name=call.tool_name,
-                    status="error",
-                    output=(
-                        f"User denied execution of '{call.tool_name}'. "
-                        f"Take this into account and suggest an alternative."
-                    ),
-                    exit_code=1,
-                    command=call.command,
-                )
+        if decision != "allow" and not confirm_tool_call_sync(call=call):
+            logger.info(f"tool {call.tool_name} denied by permission policy")
+            result = tools.ToolResult(
+                name=call.tool_name,
+                status="error",
+                output=(
+                    f"User denied execution of '{call.tool_name}'. "
+                    "Take this into account and suggest an alternative"
+                ),
+                exit_code=1,
+                command=call.command,
+            )
+            log_tool_call(tool_name=call.tool_name, args=call.args, output=result.output)
+            return result
 
-    from agent.loop import get_current_ctx
-
-    _ctx = get_current_ctx()
-    _silent = bool(_ctx and getattr(_ctx, "silent_console", False))
+    context = get_current_context()
+    silent_console = context is not None and context.silent_console
 
     if call.tool_name == "poll":
         single_line = bool(getattr(event_handler, "single_line_tools", False))
-        if single_line:
-            event_handler.on_tool_start(call, subtitle=subtitle)
-        prompt_input = getattr(_ctx, "prompt_input", None) if _ctx else None
-        if prompt_input is not None and hasattr(prompt_input, "set_activity_status"):
-            try:
-                prompt_input.set_activity_status("poll")
-            except Exception:
-                logger.debug("poll activity status set failed", exc_info=True)
-        from agent.working import current_working_round
 
-        working = current_working_round()
+        if single_line:
+            dispatch_event(sink=event_handler, event=ToolStarted(call=call, subtitle=subtitle))
+
+        prompt_input = None
+
+        if context is not None:
+            prompt_input = context.prompt_input
+
+        if prompt_input is not None and hasattr(prompt_input, "set_activity_status"):
+            prompt_input.set_activity_status("poll")
+
+        working = None
+
+        if context is not None:
+            working = context.working_round
+
         if working is not None:
             working.begin_call(call.tool_name)
+
         try:
-            result = tools.execute_call(call)
+            result = tools.execute_call(call=call)
         finally:
             if working is not None:
                 working.finish_call(call.tool_name)
-            if prompt_input is not None and hasattr(
-                prompt_input, "set_activity_status"
-            ):
-                try:
-                    prompt_input.set_activity_status("working")
-                except Exception:
-                    logger.debug("poll activity status restore failed", exc_info=True)
+
+            if prompt_input is not None and hasattr(prompt_input, "set_activity_status"):
+                prompt_input.set_activity_status("working")
+
         if single_line:
-            event_handler.on_tool_result(result)
-        elif not _silent:
-            _show_poll_result(result)
+            dispatch_event(
+                sink=event_handler,
+                event=ToolFinished(call=call, result=result, subtitle=subtitle),
+            )
+        elif not silent_console:
+            _show_poll_result(result=result)
+
         return result
-    if event_handler is not None:
-        event_handler.on_tool_start(call, subtitle=subtitle)
 
-    t0 = time.monotonic()
-    from agent.working import current_working_round
+    background_requested = call.tool_name == "shell" and call.args.get("background") is True
 
-    working = current_working_round()
-    detail = _working_detail(call.args)
+    if event_handler is not None and not background_requested:
+        dispatch_event(sink=event_handler, event=ToolStarted(call=call, subtitle=subtitle))
+
+    started = time.monotonic()
+    working = None
+
+    if context is not None:
+        working = context.working_round
+
+    detail = _working_detail(args=call.args)
+
     if working is not None:
         working.begin_call(call.tool_name, detail)
-    zone_shell = None if _silent else _raise_tool_zone(call, detail)
+
+    zone_shell = None
+
+    if not silent_console:
+        zone_shell = _raise_tool_zone(call=call, detail=detail)
+
     try:
-        result = tools.execute_call(call)
+        result = tools.execute_call(call=call)
     finally:
         if zone_shell is not None:
-            _clear_tool_zone(zone_shell)
+            _clear_tool_zone(shell=zone_shell)
+
         if working is not None:
             working.finish_call(call.tool_name)
-    result.elapsed = time.monotonic() - t0
 
-    from logger import SLOW_TOOL_THRESHOLD, info, warning
-
-    # Emit tool.end event
+    result.elapsed = time.monotonic() - started
     info(
-        "tool.end",
+        event_name="tool.end",
         tool=call.tool_name,
         duration=result.elapsed,
         status=result.status,
         exit_code=result.exit_code,
     )
 
-    # Slow tool warning
     if result.elapsed > SLOW_TOOL_THRESHOLD:
         warning(
-            "tool.slow",
+            event_name="tool.slow",
             tool=call.tool_name,
             duration=result.elapsed,
             command=call.command[:100],
         )
 
     logger.info(
-        "tool_done: {} status={} exit={} elapsed={:.2f}s",
-        call.tool_name,
-        result.status,
-        result.exit_code,
-        result.elapsed,
+        f"tool_done: {call.tool_name} status={result.status} exit={result.exit_code} "
+        f"elapsed={result.elapsed:.2f}s"
     )
-
     final_subtitle = subtitle
+
     if subtitle_factory is not None:
-        try:
-            final_subtitle = subtitle_factory(result)
-        except Exception:
-            logger.debug(
-                "subtitle_factory failed for {}", call.tool_name, exc_info=True
-            )
+        final_subtitle = subtitle_factory(result)
 
-    # Для контентных инструментов (write/create/patch/docx/pptx) реальная «работа» —
-    # это время, пока модель СТРИМИЛА тело блока (тикает в live-индикаторе), а
-    # само исполнение почти мгновенно. Поэтому в финальном статичном выводе
-    # показываем это streaming-время (@@WRITE_TIME=N@@ из subtitle), иначе таймер
-    # схлопывался в 0.0s. Для shell/read оставляем реальное время исполнения.
-    is_streamed_write = call.tool_name in ("create_file", "patch_file") or (
-        call.tool_name in ("docx", "pptx")
-        and str((call.args or {}).get("action") or "").lower() in ("create", "edit")
-    )
+    is_streamed_write = call.tool_name in {"create_file", "patch_file"}
+
+    if call.tool_name in {"docx", "pptx"} and call.args.get("action", "").lower() in {
+        "create",
+        "edit",
+    }:
+        is_streamed_write = True
+
     if is_streamed_write:
-        wt = _extract_write_time(final_subtitle)
-        if wt is not None and wt > result.elapsed:
-            result.elapsed = wt
+        write_time = _extract_write_time(subtitle=final_subtitle)
 
-    if not suppress_display:
+        if write_time is not None and write_time > result.elapsed:
+            result.elapsed = write_time
+
+    background_started = background_requested and result.status == "ok"
+
+    if not suppress_display and not background_started:
         if event_handler is not None:
-            event_handler.on_tool_result(result)
+            dispatch_event(
+                sink=event_handler,
+                event=ToolFinished(call=call, result=result, subtitle=final_subtitle),
+            )
         else:
-            from agent.display import show_tool_combined
+            show_tool_combined(call=call, result=result, subtitle=final_subtitle)
 
-            show_tool_combined(call, result, subtitle=final_subtitle)
+    if context is not None:
+        context.step_tracker.record(
+            call=call,
+            result=result,
+            working_dir=context.working_dir,
+        )
 
-    if _ctx and _ctx.step_tracker:
-        _ctx.step_tracker.record(call.tool_name, result.output, args=call.args)
-
-    if _ctx is not None and _ctx.refresh_status is not None:
-        try:
-            _ctx.refresh_status()
-        except Exception:
-            logger.debug("status refresh after tool failed", exc_info=True)
+    if context is not None and context.refresh_status is not None:
+        context.refresh_status()
 
     return result
 
@@ -342,81 +364,58 @@ def _execute_single_safe(
     event_handler=None,
     **kwargs,
 ) -> tools.ToolResult:
+    """Preserve the tool-result contract when execution infrastructure fails"""
+
     try:
-        return _execute_single(call, event_handler, **kwargs)
+        return _execute_single(call=call, event_handler=event_handler, **kwargs)
     except Exception as error:
-        return _execution_error(call, error)
+        return _execution_error(call=call, error=error)
 
 
 def _scan_group_indices(calls: list[tools.ToolCall]) -> list[int]:
-    """Индексы read/grep вызовов батча: их блоки сливаются в один.
+    """Find batches of read and grep calls eligible for combined presentation"""
 
-    Порог >= 2 — единственный read/grep печатается обычным блоком. Смешанные
-    серии (read + grep рядом) тоже сливаются: это одна «сканирующая» фаза
-    агента, ей не нужно N отдельных блоков.
-    """
-    indices = [i for i, call in enumerate(calls) if call.tool_name in ("read", "grep")]
-    return indices if len(indices) >= 2 else []
+    indices = [
+        index
+        for index, call in enumerate(calls)
+        if call.tool_name in {"read", "grep"}
+    ]
+
+    if len(indices) < 2:
+        return []
+
+    return indices
 
 
-def execute_and_show(
-    calls: list[tools.ToolCall],
-    event_handler=None,
-    subtitle: str = "",
-    subtitle_factory=None,
-) -> list[tools.ToolResult]:
-    # Сохраняем исходный порядок: results[idx] = result
-    indexed: dict[int, tools.ToolResult] = {}
-    scan_pairs: list[tuple[tools.ToolCall, tools.ToolResult]] = []
+def _run_in_context(
+    context: contextvars.Context,
+    cancel_scope: CancellationScope,
+    function: Callable[[], tools.ToolResult],
+) -> tools.ToolResult:
+    """Run one synchronous tool invocation in its copied context and cancellation scope"""
 
-    combine_reads = not getattr(event_handler, "single_line_tools", False)
-    merged = set(_scan_group_indices(calls)) if combine_reads else set()
+    def invoke() -> tools.ToolResult:
+        """Apply the cancellation scope while executing the tool invocation"""
 
-    for idx, call in enumerate(calls):
-        if idx in merged:
-            # Соседние read/grep — без индивидуального отображения
-            result = _execute_single_safe(
-                call,
-                event_handler,
-                subtitle=subtitle,
-                subtitle_factory=subtitle_factory,
-                suppress_display=True,
-            )
-            scan_pairs.append((call, result))
-            indexed[idx] = result
-        else:
-            result = _execute_single_safe(
-                call,
-                event_handler,
-                subtitle=subtitle,
-                subtitle_factory=subtitle_factory,
-            )
-            indexed[idx] = result
+        with use_cancellation_scope(scope=cancel_scope):
+            return function()
 
-    # Все read/grep батча — одним компактным блоком
-    if scan_pairs:
-        from agent.display import show_scan_combined
-
-        show_scan_combined(scan_pairs)
-
-    results = [indexed[i] for i in range(len(calls))]
-    return results
+    return context.run(invoke)
 
 
 async def execute_and_show_async(
     calls: list[tools.ToolCall],
     event_handler=None,
     subtitle: str = "",
-    subtitle_factory=None,
+    subtitle_factory: Callable[[tools.ToolResult], str] | None = None,
 ) -> list[tools.ToolResult]:
-    from logger import info, log_span
+    """Execute an ordered tool batch without blocking the event loop"""
 
-    # Track batch
-    info("tools.batch.start", count=len(calls))
+    info(event_name="tools.batch.start", count=len(calls))
 
-    with log_span("tools.batch", count=len(calls)):
+    with log_span(name="tools.batch", count=len(calls)):
         return await _execute_and_show_async_impl(
-            calls,
+            calls=calls,
             event_handler=event_handler,
             subtitle=subtitle,
             subtitle_factory=subtitle_factory,
@@ -427,94 +426,80 @@ async def _execute_and_show_async_impl(
     calls: list[tools.ToolCall],
     event_handler=None,
     subtitle: str = "",
-    subtitle_factory=None,
+    subtitle_factory: Callable[[tools.ToolResult], str] | None = None,
 ) -> list[tools.ToolResult]:
-    from agent.loop import get_current_ctx
-    from tools.cancellation import CancellationScope, use_cancellation_scope
+    """Run the batch inside its telemetry span"""
 
     loop = asyncio.get_running_loop()
-    agent_ctx = get_current_ctx()
-    # Сохраняем исходный порядок: results[idx] = result
+    agent_context = get_current_context()
     indexed: dict[int, tools.ToolResult] = {}
     combine_reads = not getattr(event_handler, "single_line_tools", False)
-    merged = set(_scan_group_indices(calls)) if combine_reads else set()
+    merged = set()
+
+    if combine_reads:
+        merged = set(_scan_group_indices(calls=calls))
+
     scan_pairs: list[tuple[tools.ToolCall, tools.ToolResult]] = []
 
-    for idx, call in enumerate(calls):
-        if idx in merged:
-            fn = partial(
-                _execute_single_safe,
-                call,
-                event_handler,
-                subtitle=subtitle,
-                subtitle_factory=subtitle_factory,
-                suppress_display=True,
-            )
-        else:
-            fn = partial(
-                _execute_single_safe,
-                call,
-                event_handler,
-                subtitle=subtitle,
-                subtitle_factory=subtitle_factory,
-            )
-        context = contextvars.copy_context()
+    for index, call in enumerate(calls):
+        function = partial(
+            _execute_single_safe,
+            call=call,
+            event_handler=event_handler,
+            subtitle=subtitle,
+            subtitle_factory=subtitle_factory,
+            suppress_display=index in merged,
+        )
+        copied_context = contextvars.copy_context()
         cancel_scope = CancellationScope()
-        if agent_ctx is not None:
-            agent_ctx.tool_cancel_scope = cancel_scope
 
-        def _run_tool(
-            context=context,
-            cancel_scope=cancel_scope,
-            fn=fn,
-        ):
-            def _invoke():
-                with use_cancellation_scope(cancel_scope):
-                    return fn()
-
-            return context.run(_invoke)
+        if agent_context is not None:
+            agent_context.tool_cancel_scope = cancel_scope
 
         try:
-            result = await loop.run_in_executor(None, _run_tool)
+            result = await loop.run_in_executor(
+                executor=None,
+                func=partial(
+                    _run_in_context,
+                    context=copied_context,
+                    cancel_scope=cancel_scope,
+                    function=function,
+                ),
+            )
         finally:
-            if agent_ctx is not None and agent_ctx.tool_cancel_scope is cancel_scope:
-                agent_ctx.tool_cancel_scope = None
+            if (
+                agent_context is not None
+                and agent_context.tool_cancel_scope is cancel_scope
+            ):
+                agent_context.tool_cancel_scope = None
 
-        # _execute_single() завершает Working.begin/finish_call внутри worker
-        # thread. После возврата в основной event loop принудительно просим
-        # свежий кадр и отдаём один тик loop'у: так result одного инструмента
-        # успевает зафиксироваться в scrollback/dynamic ДО старта следующего.
-        working = (
-            getattr(agent_ctx, "working_round", None) if agent_ctx is not None else None
-        )
+        working = None
+
+        if agent_context is not None:
+            working = agent_context.working_round
+
         if working is not None:
             working.invalidate()
         else:
-            try:
-                from ui.shell import get_shell
+            shell = get_shell()
 
-                shell = get_shell()
-                if shell is not None:
-                    shell.invalidate()
-            except Exception:
-                logger.debug("tool post-exec UI invalidate failed", exc_info=True)
-        await asyncio.sleep(0)
+            if shell is not None:
+                shell.invalidate()
 
-        if idx in merged:
+        await asyncio.sleep(delay=0)
+
+        if index in merged:
             scan_pairs.append((call, result))
-        indexed[idx] = result
 
-    # Все read/grep батча — одним компактным блоком
+        indexed[index] = result
+
     if scan_pairs:
-        from agent.display import show_scan_combined
+        show_scan_combined(pairs=scan_pairs)
 
-        show_scan_combined(scan_pairs)
+    results = [indexed[index] for index in range(len(calls))]
 
-    results = [indexed[i] for i in range(len(calls))]
-
-    # Track in turn stats
-    if agent_ctx and hasattr(agent_ctx, "_turn_stats") and agent_ctx._turn_stats:
-        for r in results:
-            agent_ctx._turn_stats.add_tool_call(r.elapsed or 0.0)
+    if agent_context is not None and agent_context._turn_stats is not None:
+        for result in results:
+            agent_context._turn_stats.add_tool_call(result.elapsed)
 
     return results

@@ -1,15 +1,27 @@
-"""Core, JSON-serialisable presentation model.
+"""Define the serialisable object model used by PPTX parsing, editing, and rendering
 
-The model mirrors the useful parts of the source engine: each top-level OOXML
-object retains its original XML slice and XML range.  Unmodified data can then
-be written without regeneration, while modified objects are rebuilt surgically.
-All geometry is in EMU (914400 EMU per inch) and rotations use OOXML units
-(1/60000 of a degree).
+Objects
+- ElementType: Restricts presentation elements to the supported model type names
+- Fill: Represents fill properties as a JSON-compatible mapping
+
+Classes
+- EmuRect: Stores an OOXML rectangle in English Metric Units
+- Transform: Stores position, size, rotation, and flip state for an element
+- ByteAnchor: Preserves original element XML and the following source gap for round-trip serialization
+- TextRun: Stores text and character-level formatting for one run
+- Paragraph: Stores runs and paragraph-level formatting for one paragraph
+- TextBody: Stores paragraphs and text-frame formatting for an element
+- Element: Stores one editable or passthrough presentation element
+  - is_dirty: Reports whether the element or any nested child requires regenerated XML
+- Slide: Stores one parsed slide and the XML fragments around its editable elements
+  - is_dirty: Reports whether the slide or any contained element requires serialization
+- SlideSize: Stores presentation dimensions in English Metric Units
+- Deck: Stores the parsed slides, presentation size, and resolved theme colours
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 ElementType = Literal[
@@ -20,6 +32,8 @@ Fill = dict[str, Any]
 
 @dataclass(slots=True)
 class EmuRect:
+    """Store an OOXML rectangle in English Metric Units"""
+
     x: int = 0
     y: int = 0
     cx: int = 0
@@ -28,6 +42,8 @@ class EmuRect:
 
 @dataclass(slots=True)
 class Transform:
+    """Store position, size, rotation, and flip state for an element"""
+
     offset: EmuRect = field(default_factory=EmuRect)
     rot: int = 0
     flip_h: bool = False
@@ -36,14 +52,16 @@ class Transform:
 
 @dataclass(slots=True)
 class ByteAnchor:
-    sp_index: int
+    """Preserve original element XML and its following source gap"""
+
     original_xml: str
-    range: tuple[int, int]
     gap_after: str = ""
 
 
 @dataclass(slots=True)
 class TextRun:
+    """Store text and character-level formatting for one run"""
+
     text: str
     bold: bool | None = None
     italic: bool | None = None
@@ -60,6 +78,8 @@ class TextRun:
 
 @dataclass(slots=True)
 class Paragraph:
+    """Store runs and paragraph-level formatting for one paragraph"""
+
     runs: list[TextRun] = field(default_factory=list)
     align: str | None = None
     level: int | None = None
@@ -74,6 +94,8 @@ class Paragraph:
 
 @dataclass(slots=True)
 class TextBody:
+    """Store paragraphs and text-frame formatting for an element"""
+
     paragraphs: list[Paragraph] = field(default_factory=list)
     anchor: Literal["top", "middle", "bottom"] | None = None
     insets: dict[str, int] | None = None
@@ -84,6 +106,8 @@ class TextBody:
 
 @dataclass(slots=True)
 class Element:
+    """Store one editable or passthrough presentation element"""
+
     id: str
     type: ElementType
     anchor: ByteAnchor
@@ -91,13 +115,10 @@ class Element:
     name: str | None = None
     descr: str | None = None
     placeholder: str | None = None
-    nv_id: str | None = None
     preset_geometry: str | None = None
     adjust: dict[str, int] = field(default_factory=dict)
     fill: Fill | None = None
     stroke: dict[str, Any] | None = None
-    shadow: dict[str, Any] | None = None
-    glow: dict[str, Any] | None = None
     text: TextBody | None = None
     media_ref: str | None = None
     media_r_id: str | None = None
@@ -110,102 +131,45 @@ class Element:
     rows: list[list[dict[str, Any]]] = field(default_factory=list)
     chart: dict[str, Any] | None = None
     kind: str | None = None
-    connection: dict[str, Any] | None = None
     dirty: bool = False
-    dirty_transform: bool = False
-    dirty_fill: bool = False
-    dirty_stroke: bool = False
-    dirty_src_rect: bool = False
-    dirty_ppr: dict[str, Any] | None = None
-
-    def mark_clean(self) -> None:
-        self.dirty = self.dirty_transform = self.dirty_fill = False
-        self.dirty_stroke = self.dirty_src_rect = False
-        self.dirty_ppr = None
-        for child in self.children:
-            child.mark_clean()
 
     @property
     def is_dirty(self) -> bool:
-        return any(
-            (
-                self.dirty,
-                self.dirty_transform,
-                self.dirty_fill,
-                self.dirty_stroke,
-                self.dirty_src_rect,
-                self.dirty_ppr,
-            )
-        ) or any(c.is_dirty for c in self.children)
+        """Report whether this element or any nested child requires regenerated XML"""
+
+        return self.dirty or any(child.is_dirty for child in self.children)
 
 
 @dataclass(slots=True)
 class Slide:
+    """Store one parsed slide and its surrounding source XML fragments"""
+
     path: str
-    original_xml: str
     body_prefix: str
     body_suffix: str
     elements: list[Element] = field(default_factory=list)
-    layout_path: str | None = None
-    master_path: str | None = None
     background: Fill | None = None
-    decorations: list[Element] = field(default_factory=list)
     structure_dirty: bool = False
 
     @property
     def is_dirty(self) -> bool:
+        """Report whether this slide or any contained element requires serialization"""
+
         return self.structure_dirty or any(e.is_dirty for e in self.elements)
 
 
 @dataclass(slots=True)
 class SlideSize:
+    """Store presentation dimensions in English Metric Units"""
+
     cx: int = 12_192_000
     cy: int = 6_858_000
 
 
 @dataclass(slots=True)
 class Deck:
+    """Store parsed slides, presentation size, and resolved theme colours"""
+
     slides: list[Slide]
     size: SlideSize
-    original_hash: str
     theme: dict[str, str] = field(default_factory=dict)
-
-
-def to_primitive(value: Any) -> Any:
-    """Convert model objects recursively to a stable JSON-compatible value."""
-    if hasattr(value, "__dataclass_fields__"):
-        return {k: to_primitive(v) for k, v in asdict(value).items()}
-    if isinstance(value, dict):
-        return {str(k): to_primitive(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [to_primitive(v) for v in value]
-    return value
-
-
-def text_from_body(body: TextBody | None) -> str:
-    if not body:
-        return ""
-    return "\n".join("".join(run.text for run in para.runs) for para in body.paragraphs)
-
-
-def element_by_id(
-    slide: Slide, element_id: str, recursive: bool = True
-) -> Element | None:
-    for element in slide.elements:
-        if element.id == element_id:
-            return element
-        if recursive:
-            found = element_by_id_in(element.children, element_id)
-            if found:
-                return found
-    return None
-
-
-def element_by_id_in(elements: list[Element], element_id: str) -> Element | None:
-    for element in elements:
-        if element.id == element_id:
-            return element
-        found = element_by_id_in(element.children, element_id)
-        if found:
-            return found
-    return None

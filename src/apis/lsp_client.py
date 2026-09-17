@@ -28,10 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from logger import logger
-from tools.models import ToolCall, ToolResult
-
-# ── язык по расширению ─────────────────────────────────────────
+from config.logger import logger
+from tools.runtime.models import ToolCall, ToolResult
 
 _EXT_TO_LANG = {
     ".py": "python",
@@ -74,7 +72,6 @@ def _path_from_uri(uri: str) -> str:
     return uri
 
 
-# ── LSP server ─────────────────────────────────────────────────
 
 
 @dataclass
@@ -104,7 +101,6 @@ def _detect_root(file_path: Path, markers: list[str]) -> Path:
     return cur
 
 
-# ── LSPManager ─────────────────────────────────────────────────
 
 
 class LSPManager:
@@ -127,7 +123,6 @@ class LSPManager:
                 cls._instance = LSPManager()
             return cls._instance
 
-    # ── фоновый loop ──
 
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
         with self._lock:
@@ -143,7 +138,7 @@ class LSPManager:
                 try:
                     loop.run_forever()
                 except Exception as e:
-                    logger.error("lsp loop crashed: {}", e)
+                    logger.warning("lsp loop crashed: {}", e)
                 finally:
                     try:
                         loop.close()
@@ -162,7 +157,6 @@ class LSPManager:
         fut: Future = asyncio.run_coroutine_threadsafe(coro, loop)
         return fut.result(timeout=timeout)
 
-    # ── публичная инициализация ──
 
     def init_from_configs(self, configs: list[dict]) -> None:
         """Сохраняет конфиги enabled-серверов. Запуск — ленивый по языку файла."""
@@ -192,7 +186,7 @@ class LSPManager:
             return None
         root = _detect_root(file_path, cfg.get("root_markers") or [])
         if root is None:
-            logger.error("lsp: cannot detect root for {}", file_path)
+            logger.warning("lsp: cannot detect root for {}", file_path)
             return None
         key = f"{cfg['id']}@{root}"
         # Защищаем проверку+старт+запись self.servers отдельным lock-ом, иначе два
@@ -213,7 +207,7 @@ class LSPManager:
                 server.status = "error"
                 server.error = str(e)
                 self.servers[key] = server
-                logger.error("lsp start '{}' failed: {}", key, e)
+                logger.warning("lsp start '{}' failed: {}", key, e)
                 return None
 
     def _unavailable_reason(self, file_path: Path) -> str:
@@ -245,7 +239,6 @@ class LSPManager:
         err = srv.error if srv and srv.error else "failed to start"
         return f"LSP server '{cfg['id']}' could not start ({err})." + fallback
 
-    # ── async-имплементация ──
 
     async def _start_async(self, server: LSPServer) -> None:
         cmd = server.config["command"]
@@ -324,7 +317,7 @@ class LSPManager:
         except asyncio.CancelledError:
             return
         except Exception as e:
-            logger.error("lsp[{}] reader crashed: {}", server.id, e)
+            logger.warning("lsp[{}] reader crashed: {}", server.id, e)
         finally:
             # Любой EOF/crash означает, что ответы на outstanding requests уже
             # не придут. Не держим futures до индивидуальных timeout'ов.
@@ -447,12 +440,11 @@ class LSPManager:
             },
         )
 
-    # ── публичные действия ──
 
     def _run_action(
         self, file_path_str: str, line: int, character: int, action: str
     ) -> ToolResult:
-        from tools._paths import resolve_path
+        from agent.workspace import resolve_path
 
         path = resolve_path(file_path_str)
         if not path.exists():
@@ -484,7 +476,7 @@ class LSPManager:
                 command=f"{server.id} {action} {path}:{line}:{character}",
             )
         except Exception as e:
-            logger.error("lsp_{} failed: {}", action, e)
+            logger.warning("lsp_{} failed: {}", action, e)
             return ToolResult(
                 name=f"lsp_{action}",
                 status="error",
@@ -533,19 +525,18 @@ class LSPManager:
             waiters.append(ev)
             try:
                 # Force re-open: closeDoc + didOpen с новой версией
-                try:
-                    if str(path.resolve()) in server._opened:
-                        await self._notify(
-                            server,
-                            "textDocument/didClose",
-                            {
-                                "textDocument": {"uri": uri},
-                            },
-                        )
-                        server._opened.pop(str(path.resolve()), None)
-                    await self._ensure_open(server, path)
-                except Exception as e:
-                    logger.debug("lsp diagnostics re-open failed: {}", e)
+                if str(path.resolve()) in server._opened:
+                    await self._notify(
+                        server,
+                        "textDocument/didClose",
+                        {
+                            "textDocument": {"uri": uri},
+                        },
+                    )
+                    server._opened.pop(str(path.resolve()), None)
+
+                await self._ensure_open(server, path)
+
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(ev.wait(), timeout=4.0)
             finally:
@@ -558,7 +549,6 @@ class LSPManager:
             return _format_diagnostics(diags, path)
         raise ValueError(f"unknown action {action}")
 
-    # ── shutdown ──
 
     def shutdown(self) -> None:
         for sid in list(self.servers.keys()):
@@ -662,7 +652,6 @@ class LSPManager:
             logger.debug("lsp disconnect_by_key '{}': {}", key, e)
 
 
-# ── форматирование результатов ─────────────────────────────────
 
 
 def _format_locations(res: Any, kind: str) -> str:
@@ -750,7 +739,6 @@ def _format_hover(res: Any) -> str:
     return text or "hover: пустой контент"
 
 
-# ── tools ──────────────────────────────────────────────────────
 
 
 def _exec_action(call: ToolCall, action: str) -> ToolResult:
@@ -786,7 +774,6 @@ def execute_lsp_diagnostics(call: ToolCall) -> ToolResult:
     return _exec_action(call, "diagnostics")
 
 
-# ── публичный API ──────────────────────────────────────────────
 
 
 def init_lsp_from_config() -> int:

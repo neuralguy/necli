@@ -1,9 +1,9 @@
-"""Language tables kept separate from localization behaviour."""
+"""Expose interface translation tables
 
-from .de import DE
-from .en import EN
-from .fr import FR
-from .ru import RU
-from .zh import ZH
+Objects:
+    EN: Maps translation keys to English interface text
+    RU: Maps translation keys to Russian interface text
+"""
 
-__all__ = ("DE", "EN", "FR", "RU", "ZH")
+from config.locales.en import EN as EN
+from config.locales.ru import RU as RU

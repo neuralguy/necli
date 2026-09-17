@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import threading
 from functools import wraps
 from typing import Any
 
-from config._atomic import atomic_write_json
+from config.atomic import atomic_write_json
+from config.constants import DEFAULT_CONTEXT_LIMIT
+from config.logger import logger
 from config.paths import APIS_FILE
-from config.settings import get, set_value
-from logger import logger
-from models import DEFAULT_CONTEXT_LIMIT
 
 _apis_cache: dict | None = None
 _apis_load_failed: bool = False
@@ -83,7 +83,7 @@ def _load_apis() -> dict:
             _apis_load_failed = False
         except (json.JSONDecodeError, OSError, ValueError) as e:
             _apis_load_failed = True
-            logger.error(
+            logger.warning(
                 f"Failed to load APIs config {APIS_FILE}: {type(e).__name__}: {e}. "
                 f"Using empty config in memory; saving is disabled until file is fixed."
             )
@@ -91,16 +91,6 @@ def _load_apis() -> dict:
         # Missing file is a valid recovery path after a malformed config.
         # Clear the read-only latch before legacy migration/recreation.
         _apis_load_failed = False
-        # Миграция из config.json
-        providers = get("api_providers", [])
-        keys = get("api_keys", {})
-        if providers or keys:
-            data = {"providers": providers, "keys": keys}
-            _save_apis(data)
-            # Очищаем из config.json
-            set_value("api_providers", [])
-            set_value("api_keys", {})
-
     if _migrate_legacy_default_contexts(data):
         _save_apis(data)
         logger.info(
@@ -116,7 +106,7 @@ def _load_apis() -> dict:
 def _save_apis(data: dict) -> None:
     global _apis_cache
     if _apis_load_failed:
-        logger.error(
+        logger.warning(
             f"Refusing to save APIs config: previous load of {APIS_FILE} failed. "
             f"Fix the file manually or remove it to recreate."
         )
@@ -181,9 +171,14 @@ def list_routers() -> list[dict]:
         router_id = str(item.get("id") or "").strip()
         if not router_id:
             continue
+        raw_routes = item.get("routes")
+
+        if not isinstance(raw_routes, list):
+            raw_routes = []
+
         routes = [
             normalized
-            for route in item.get("routes", [])
+            for route in raw_routes
             if (normalized := _normalize_router_route(route)) is not None
         ]
         routers.append(
@@ -192,6 +187,8 @@ def list_routers() -> list[dict]:
                 "name": str(item.get("name") or router_id).strip() or router_id,
                 "routes": routes,
                 "enabled": bool(item.get("enabled", True)),
+                "timeout_seconds": item.get("timeout_seconds"),
+                "parallel": bool(item.get("parallel", False)),
             }
         )
     return routers
@@ -199,9 +196,7 @@ def list_routers() -> list[dict]:
 
 @_locked
 def get_router(router_id: str) -> dict | None:
-    return next(
-        (router for router in list_routers() if router["id"] == router_id), None
-    )
+    return next((router for router in list_routers() if router["id"] == router_id), None)
 
 
 @_locked
@@ -210,9 +205,7 @@ def save_router(router_id: str, name: str, routes: list[dict]) -> dict:
     if not router_id:
         raise ValueError("Router ID is required")
     normalized = [
-        value
-        for route in routes
-        if (value := _normalize_router_route(route)) is not None
+        value for route in routes if (value := _normalize_router_route(route)) is not None
     ]
     if not normalized:
         raise ValueError("Router must contain at least one model")
@@ -226,16 +219,56 @@ def save_router(router_id: str, name: str, routes: list[dict]) -> dict:
         "name": str(name or router_id).strip() or router_id,
         "routes": normalized,
         "enabled": True,
+        "timeout_seconds": None,
+        "parallel": False,
     }
     for index, router in enumerate(routers):
         if isinstance(router, dict) and router.get("id") == router_id:
             entry["enabled"] = bool(router.get("enabled", True))
+            entry["timeout_seconds"] = router.get("timeout_seconds")
+            entry["parallel"] = bool(router.get("parallel", False))
             routers[index] = entry
             break
     else:
         routers.append(entry)
     _save_apis(data)
     return copy.deepcopy(entry)
+
+
+@_locked
+def set_router_settings(
+    router_id: str, timeout_seconds: float | None, parallel: bool,
+) -> bool:
+    """Persist router request timing and concurrency settings"""
+    if timeout_seconds is not None and (
+        not math.isfinite(timeout_seconds) or timeout_seconds <= 0
+    ):
+        raise ValueError("Timeout must be a positive finite number of seconds")
+
+    data = _load_apis()
+
+    for router in data.get("routers", []):
+        if isinstance(router, dict) and router.get("id") == router_id:
+            router["timeout_seconds"] = timeout_seconds
+            router["parallel"] = parallel
+            _save_apis(data)
+            return True
+
+    return False
+
+
+@_locked
+def set_router_enabled(router_id: str, enabled: bool) -> bool:
+    data = _load_apis()
+    routers = data.get("routers")
+    if not isinstance(routers, list):
+        return False
+    for router in routers:
+        if isinstance(router, dict) and router.get("id") == router_id:
+            router["enabled"] = bool(enabled)
+            _save_apis(data)
+            return True
+    return False
 
 
 @_locked
@@ -262,12 +295,7 @@ def move_router_route(router_id: str, index: int, offset: int) -> bool:
     if router is None:
         return False
     target = index + offset
-    if (
-        index < 0
-        or index >= len(router["routes"])
-        or target < 0
-        or target >= len(router["routes"])
-    ):
+    if index < 0 or index >= len(router["routes"]) or target < 0 or target >= len(router["routes"]):
         return False
     router["routes"][index], router["routes"][target] = (
         router["routes"][target],
@@ -347,9 +375,7 @@ def add_api_config(
             keys[provider_id] = [entry["key"] for entry in entries]
 
     _save_apis(data)
-    logger.info(
-        f"API provider {'updated' if found else 'added'}: {provider_id} ({name})"
-    )
+    logger.info(f"API provider {'updated' if found else 'added'}: {provider_id} ({name})")
     return copy.deepcopy(config_entry)
 
 
@@ -516,13 +542,9 @@ def _compact_credential(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 @_locked
-def add_api_credential(
-    provider_id: str, api_key: str, proxy: str = "", name: str = ""
-) -> None:
+def add_api_credential(provider_id: str, api_key: str, proxy: str = "", name: str = "") -> None:
     entries = get_api_credentials(provider_id)
-    entries.append(
-        {"key": api_key.strip(), "proxy": proxy.strip(), "name": name.strip()}
-    )
+    entries.append({"key": api_key.strip(), "proxy": proxy.strip(), "name": name.strip()})
     set_api_credentials(provider_id, entries)
 
 
@@ -615,14 +637,10 @@ def get_provider_balance(provider_id: str) -> float:
     """Суммарный баланс всех ключей провайдера."""
     if provider_id == "routers":
         provider_ids = {
-            route["provider_id"]
-            for router in list_routers()
-            for route in router["routes"]
+            route["provider_id"] for router in list_routers() for route in router["routes"]
         }
         return sum(get_provider_balance(item) for item in provider_ids)
-    return sum(
-        _parse_balance(cred.get("balance")) for cred in get_api_credentials(provider_id)
-    )
+    return sum(_parse_balance(cred.get("balance")) for cred in get_api_credentials(provider_id))
 
 
 @_locked
@@ -656,7 +674,7 @@ def set_provider_prompt_cache(provider_id: str, enabled: bool) -> bool:
         extra = p.get("extra")
         if not isinstance(extra, dict):
             extra = {}
-        extra["prompt_cache"] = "on" if enabled else "off"
+        extra["prompt_cache"] = enabled
         p["extra"] = extra
         _save_store(store)
         return True
@@ -680,7 +698,7 @@ def add_model_to_provider(
     output_price: float = 0.0,
 ) -> bool:
     """Добавляет модель в список моделей провайдера."""
-    from models import normalize_model_name
+    from apis.model_catalog import normalize_model_name
 
     store = _get_store()
     entry = {

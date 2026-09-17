@@ -1,31 +1,17 @@
-"""Public agent API with lazy imports to keep package startup cheap and avoid import cycles."""
+"""Provides the lazily loaded interactive agent entry point.
 
-from __future__ import annotations
+Functions:
+    __getattr__ - Loads the interactive agent entry point for command modules
+"""
 
 from importlib import import_module
 
-_LAZY = {
-    'AgentContext': ('agent.context', 'AgentContext'),
-    'build_first_message': ('agent.loop', 'build_first_message'),
-    'get_current_ctx': ('agent.loop', 'get_current_ctx'),
-    'run_agent': ('agent.loop', 'run_agent'),
-    'run_agent_interactive': ('agent.loop', 'run_agent_interactive'),
-    'set_current_ctx': ('agent.loop', 'set_current_ctx'),
-}
-
 
 def __getattr__(name: str):
-    target = _LAZY.get(name)
-    if target is None:
+    """Loads the interactive agent entry point on first attribute access"""
+    if name != "run_agent_interactive":
         raise AttributeError(name)
-    module_name, attr = target
-    value = getattr(import_module(module_name), attr)
+
+    value = import_module("agent.loop").run_agent_interactive
     globals()[name] = value
     return value
-
-
-def __dir__():
-    return sorted(set(globals()) | set(_LAZY))
-
-
-__all__ = list(_LAZY)

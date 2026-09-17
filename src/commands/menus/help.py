@@ -1,0 +1,908 @@
+"""Provide localized multi-level help organized as practical topic pages
+
+Classes:
+    HelpItem - Stores one titled explanation shown as a separate content block
+    HelpPage - Stores one help page and its ordered blocks
+    HelpSection - Stores one top-level help section and its pages
+    HelpSectionsOverlay - Lets the user choose a top-level help section
+        __init__ - Initializes section selection
+        render - Renders section names and practical descriptions
+        hint - Returns section navigation hints
+        version - Returns the section selector state
+        handle_key - Handles section selection and closing
+    HelpPagesOverlay - Displays pages within one selected help section
+        __init__ - Initializes page navigation
+        render - Renders the selected page as one wide column
+        hint - Returns page navigation hints
+        version - Returns the current page state
+        handle_key - Handles page navigation and returning to sections
+
+Functions:
+    _item - Creates one help block
+    _page - Creates one help page
+    _command_description - Returns a practical description for one registered command
+    _command_pages - Builds command reference pages from the current registry
+    _russian_sections - Builds practical Russian help content
+    _english_sections - Builds practical English help content
+    _help_sections - Selects help content for the active language
+    _wrap_item - Wraps one titled block across the available width
+    _render_content - Renders page blocks as one continuous column
+    help_interactive - Opens the section selector and selected topic pages
+"""
+
+from __future__ import annotations
+
+import textwrap
+from dataclasses import dataclass
+
+from commands.registry import by_category, command_label
+from config.i18n import get_lang
+from config.i18n import t as tr
+from ui.overlay import Overlay
+from ui.overlays import key_hints, paint, row, scroll_window, spacer
+from ui.shell import get_shell
+
+
+@dataclass(frozen=True)
+class HelpItem:
+    """Store one titled explanation shown as a separate content block"""
+
+    title: str
+    body: str
+
+
+@dataclass(frozen=True)
+class HelpPage:
+    """Store one help page and its ordered blocks"""
+
+    title: str
+    items: tuple[HelpItem, ...]
+
+
+@dataclass(frozen=True)
+class HelpSection:
+    """Store one top-level help section and its pages"""
+
+    name: str
+    icon: str
+    description: str
+    pages: tuple[HelpPage, ...]
+
+
+def _item(title: str, body: str) -> HelpItem:
+    """Create one help block"""
+    return HelpItem(title=title, body=body)
+
+
+def _page(title: str, *items: HelpItem) -> HelpPage:
+    """Create one help page"""
+    return HelpPage(title=title, items=items)
+
+
+def _command_description(name: str) -> str:
+    """Return a practical description for one registered command"""
+    if get_lang() == "ru":
+        descriptions = {
+            "/new": "Начать новый диалог с пустым контекстом. Текущая сессия сохранится и останется доступной через /sessions",
+            "/branch": "Создать отдельную копию текущего диалога. Подходит для эксперимента, который не должен менять дальнейшую историю исходной сессии",
+            "/commit": "Передать текущие изменения фоновому агенту, который проверит diff и создаст один или несколько git-коммитов. После команды можно продолжать диалог",
+            "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset",
+            "/sessions": "Найти и открыть сохранённый диалог. Сессии можно закреплять, чтобы часто используемые оставались сверху",
+            "/compress": "Сжать старую часть контекста для модели, когда диалог стал слишком длинным. Полная история на диске не удаляется",
+            "/reflect": "Попросить модель найти полезные выводы из текущей сессии и предложить обновление AGENTS.md для следующих запусков",
+            "/goal": "Задать цель, выбрать модель проверки и автоматически продолжать работу по её замечаниям до принятия результата",
+            "/api": "Добавить или настроить API-провайдера: адрес, формат запросов, ключи, модели и кэширование промпта. Здесь же подключается ChatGPT OAuth",
+            "/models": "Выбрать модель, обновить каталоги API или настроить роутеры с таймером и одновременными запросами",
+            "/autoprune": "Настроить автоматическую экономию контекста: повторные чтения файлов, старые результаты инструментов и сжатие истории",
+            "/proxy": "Открыть настройку общего прокси, сразу установить HTTP или SOCKS URL либо отключить прокси командой /proxy off",
+            "/permissions": "Настроить, какие действия инструментов разрешать без вопроса, запрещать или каждый раз подтверждать",
+            "/tools": "Посмотреть доступные агенту инструменты и включить или отключить каждый из них",
+            "/skills": "Посмотреть и настроить дополнительные инструкции для специальных задач. Можно создавать свои навыки и отключать ненужные",
+            "/agents": "Создать или изменить профиль субагента с постоянными инструкциями и выбранной моделью",
+            "/themes": "Выбрать цветовую тему терминала или вручную изменить отдельные цвета интерфейса",
+            "/plan": "Свернуть или развернуть панель текущего плана. Сами шаги и их состояния команда не меняет",
+            "/help": "Открыть эту справку. Сначала выберите раздел, затем переключайте его страницы стрелками ← и →",
+            "/poke": "Задать маскоту короткий побочный вопрос, который не попадёт в историю текущего диалога",
+            "/settings": "Открыть общие настройки моделей, инструментов, интерфейса, памяти и интеграций",
+            "/stats": "Открыть статистику токенов и стоимости. Число после команды ограничивает период последними N днями",
+            "/insights": "Проанализировать сохранённые диалоги и создать отдельный HTML-отчёт с наблюдениями и рекомендациями",
+            "/copy": "Скопировать последние ответы ассистента в системный буфер обмена. Число после команды задаёт количество ответов",
+            "/tg": "Настроить Telegram-бота, проверить подключение и включить или отключить управление текущей сессией через Telegram",
+        }
+    else:
+        descriptions = {
+            "/new": "Start a clean conversation. The current session remains saved and can be reopened through /sessions",
+            "/branch": "Create an independent copy of the current conversation before exploring a different direction",
+            "/commit": "Send current changes to a background agent that reviews the diff and creates one or more Git commits",
+            "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset",
+            "/sessions": "Search, pin, and reopen saved conversations",
+            "/compress": "Summarize old active context when a conversation becomes too long without deleting the complete stored history",
+            "/reflect": "Analyze the current session and propose reusable project guidance for AGENTS.md",
+            "/goal": "Set an acceptance goal, choose an evaluator model, and continue automatically on its findings until the work passes",
+            "/api": "Configure provider endpoints, API formats, credentials, models, prompt caching, and ChatGPT OAuth",
+            "/models": "Select a model, refresh API catalogs, or configure router timers and simultaneous requests",
+            "/autoprune": "Control repeated-read deduplication, old tool-result folding, context compaction, and history compression",
+            "/proxy": "Open proxy settings, set an HTTP or SOCKS URL directly, or disable the proxy with /proxy off",
+            "/permissions": "Choose which tool actions run automatically, are denied, or require confirmation",
+            "/tools": "Inspect registered tools and enable or disable each one",
+            "/skills": "Manage reusable instruction packages for specialized tasks and create your own skills",
+            "/agents": "Create or edit a subagent preset with stable instructions and an optional model",
+            "/themes": "Choose a terminal color theme or customize individual interface colors",
+            "/plan": "Expand or collapse the current task-plan panel without changing its steps",
+            "/help": "Open this help. Choose a section first, then move through its pages with Left and Right",
+            "/poke": "Ask the mascot a short side question without adding it to the current conversation history",
+            "/settings": "Open grouped model, tool, interface, memory, and integration settings",
+            "/stats": "Inspect token and cost statistics. Add a number to limit the report to the latest N days",
+            "/insights": "Analyze saved conversations and generate a standalone HTML report with findings and recommendations",
+            "/copy": "Copy recent assistant responses to the system clipboard. Add a number to choose how many",
+            "/tg": "Configure a Telegram bot, test the connection, and enable or disable remote session control",
+        }
+
+    return descriptions[name]
+
+
+def _command_pages() -> tuple[HelpPage, ...]:
+    """Build command reference pages from the current registry"""
+    pages: list[HelpPage] = []
+
+    for _category, label_key, commands in by_category():
+        pages.append(
+            _page(
+                tr(key=label_key),
+                *(
+                    _item(
+                        title=command_label(name=command.name),
+                        body=_command_description(name=command.name),
+                    )
+                    for command in commands
+                ),
+            )
+        )
+
+    return tuple(pages)
+
+
+def _russian_sections() -> tuple[HelpSection, ...]:
+    """Build practical Russian help content"""
+    return (
+        HelpSection(
+            name="Команды",
+            icon="☷",
+            description="Что делает каждая команда с / и когда её использовать",
+            pages=_command_pages(),
+        ),
+        HelpSection(
+            name="Ввод и файлы",
+            icon="⌨",
+            description="Как писать сообщения, прикладывать файлы и работать во время ответа",
+            pages=(
+                _page(
+                    "Сообщения",
+                    _item(
+                        "Отправить или перенести строку",
+                        "Enter отправляет сообщение. Esc+Enter добавляет новую строку. То же самое произойдёт, если поставить \\ в конце строки и нажать Enter",
+                    ),
+                    _item(
+                        "Исправить уже поставленное в очередь",
+                        "Нажмите ↑ на пустом поле. Последнее ожидающее сообщение вернётся в редактор, а остальные сохранят свой порядок",
+                    ),
+                    _item(
+                        "Писать, пока агент работает",
+                        "Поле ввода не блокируется во время ответа. Обычные сообщения ждут в очереди, а команды с / выполняются сразу",
+                    ),
+                    _item(
+                        "Остановить работу",
+                        "Ctrl+C с текстом в поле очищает ввод. На пустом поле во время ответа первое нажатие просит агента остановиться, а повторное отменяет текущую работу жёстко",
+                    ),
+                ),
+                _page(
+                    "Файлы в контексте",
+                    _item(
+                        "Передать конкретный файл",
+                        "Напишите @ и начните вводить путь, затем выберите файл из подсказок. Например: @src/main.py",
+                    ),
+                    _item(
+                        "Передать только нужные строки",
+                        "В сообщении укажите файл и словами напишите, какие строки нужно посмотреть. Синтаксис @ подключает файл целиком, диапазоны после пути не поддерживаются",
+                    ),
+                    _item(
+                        "Передать каталог или весь проект",
+                        "@src/ добавляет дерево каталога и содержимое подходящих файлов, а @all — весь проект. Для крупного проекта лучше передавать только нужные файлы",
+                    ),
+                    _item(
+                        "Открыть подсказки вручную",
+                        "Ctrl+Space показывает доступные slash-команды и пути к файлам",
+                    ),
+                ),
+                _page(
+                    "Буфер обмена и изображения",
+                    _item(
+                        "Вставить текст",
+                        "Ctrl+V вставляет текст из системного буфера обмена. Вставка больше 5 000 символов всегда отображается компактным маркером, включая историю и автодополнение после перезапуска, но при отправке раскрывается полностью",
+                    ),
+                    _item(
+                        "Вставить изображение",
+                        "Ctrl+P сохраняет изображение из буфера и добавляет в сообщение маркер [imageN]. При отправке маркер заменяется самим изображением",
+                    ),
+                    _item(
+                        "Если основная модель не принимает изображения",
+                        "В настройках можно выбрать отдельную модель для изображений. В режиме fallback она используется только после ошибки основной модели, а в режиме обработки всех изображений — всегда",
+                    ),
+                    _item(
+                        "Переключить подробность вывода",
+                        "Ctrl+O перерисовывает текущую сессию: компактный режим показывает короткие блоки, полный — развёрнутые результаты инструментов",
+                    ),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Режимы работы",
+            icon="◈",
+            description="Чем отличаются Agent, Planning, Swarm и планы задач",
+            pages=(
+                _page(
+                    "Основные режимы",
+                    _item(
+                        "Agent — выполнить задачу",
+                        "Используйте по умолчанию. В этом режиме модель может читать проект, менять файлы, запускать команды и проверять результат",
+                    ),
+                    _item(
+                        "Planning — сначала разобраться",
+                        "Используйте, когда сначала нужен план без изменений в проекте. Доступны чтение файлов, поиск, вопросы пользователю, LSP и чтение памяти",
+                    ),
+                    _item(
+                        "Swarm — разделить большую работу",
+                        "Минимальная цепочка: разведка при необходимости и реализация через helper, независимая проверка через основную модель. Без helper используется основная модель. После PASS координатор не повторяет проверку",
+                    ),
+                    _item(
+                        "Переключение",
+                        "Tab циклически меняет режим. Новый режим применяется к следующему отправленному сообщению",
+                    ),
+                ),
+                _page(
+                    "План задачи",
+                    _item(
+                        "План задачи",
+                        "Для многоэтапной работы агент ведёт список шагов с текущим статусом. /plan сворачивает или разворачивает эту панель, не удаляя сам план",
+                    ),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Инструменты",
+            icon="⌘",
+            description="Какие действия доступны агенту и как управлять доступом",
+            pages=(
+                _page(
+                    "Проект и команды",
+                    _item(
+                        "read",
+                        "Читает текстовые файлы и каталоги, а также PDF, изображения, таблицы, DOCX и PPTX. Для большого файла можно указать начальную строку и лимит",
+                    ),
+                    _item(
+                        "grep",
+                        "Ищет текст по регулярному выражению или выводит файлы по маске. Скрытые каталоги, зависимости и кэши исключаются автоматически",
+                    ),
+                    _item(
+                        "patch_file и create_file",
+                        "patch_file точечно заменяет найденные участки существующего файла. create_file создаёт новый файл или полностью перезаписывает существующий",
+                    ),
+                    _item(
+                        "shell",
+                        "Запускает команды в рабочем каталоге. Долгие сборки и тесты могут работать в фоне, а результат придёт отдельным уведомлением",
+                    ),
+                ),
+                _page(
+                    "Интернет и документы",
+                    _item(
+                        "web_search и web_fetch",
+                        "web_search находит свежие источники и показывает краткие результаты. web_fetch загружает полный текст выбранных страниц для проверки деталей",
+                    ),
+                    _item(
+                        "image_search",
+                        "Ищет изображения и сохраняет выбранные результаты в assets/images, чтобы их можно было использовать в проекте или документе",
+                    ),
+                    _item(
+                        "docx и pptx",
+                        "Создают и редактируют настоящие документы Word и презентации PowerPoint. PPTX также можно проверить и отрисовать для визуального контроля",
+                    ),
+                    _item(
+                        "poll",
+                        "Показывает один или несколько вопросов с вариантами ответа. Используется, когда без решения пользователя нельзя безопасно продолжить",
+                    ),
+                ),
+                _page(
+                    "Доступ и интеграции",
+                    _item(
+                        "/tools",
+                        "Показывает все зарегистрированные инструменты и позволяет отключить ненужные. Отключённый инструмент модель вызвать не сможет",
+                    ),
+                    _item(
+                        "/permissions",
+                        "Позволяет разрешить, запретить или каждый раз подтверждать действия инструментов. Правило действует до конца сессии, до выхода из программы или постоянно",
+                    ),
+                    _item(
+                        "LSP",
+                        "После настройки языкового сервера lsp_references находит места, где используется выбранный символ. Это точнее обычного текстового поиска",
+                    ),
+                    _item(
+                        "MCP",
+                        "Подключает внешние инструменты через настроенные stdio-серверы. После подключения их функции появляются в общем списке инструментов",
+                    ),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Субагенты",
+            icon="◇",
+            description="Когда делегировать работу и как устроены параллельные задачи",
+            pages=(
+                _page(
+                    "Когда использовать",
+                    _item(
+                        "Большое исследование",
+                        "Субагент полезен, когда нужно независимо изучить много файлов или проверить отдельную гипотезу, не раздувая основной контекст",
+                    ),
+                    _item(
+                        "Несколько независимых частей",
+                        "Параллельные задачи подходят только для областей, которые не меняют одни и те же файлы. Координатор собирает их результаты после завершения",
+                    ),
+                    _item(
+                        "Последовательные этапы",
+                        "Фазы выполняются по порядку, задачи внутри фазы могут идти параллельно. depends_on указывает, результаты каких задач нужны перед запуском следующей",
+                    ),
+                    _item(
+                        "Когда не использовать",
+                        "Маленькая правка в одном месте быстрее и надёжнее выполняется основным агентом без делегирования",
+                    ),
+                ),
+                _page(
+                    "Пресеты и изоляция",
+                    _item(
+                        "/agents",
+                        "Создаёт и редактирует готовые профили субагентов. В профиле хранятся инструкции и, при необходимости, выбранная модель",
+                    ),
+                    _item(
+                        "Общий рабочий каталог",
+                        "По умолчанию субагенты сразу пишут в текущие файлы. Поэтому параллельным задачам обязательно назначают непересекающиеся пути",
+                    ),
+                    _item(
+                        "isolate=true",
+                        "Создаёт отдельный git-worktree и ветку для каждой задачи. Изменения не попадают в основной каталог, пока координатор явно их не объединит",
+                    ),
+                    _item(
+                        "Панель выполнения",
+                        "У каждой задачи есть короткая метка и название фазы. Панель показывает активные, ожидающие и завершённые задачи и позволяет открыть их вывод",
+                    ),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Память",
+            icon="◆",
+            description="Что сохраняется между сессиями и как этим управлять",
+            pages=(
+                _page(
+                    "Что хранить",
+                    _item(
+                        "Факты о пользователе",
+                        "Язык, рабочие предпочтения и другие устойчивые сведения, которые полезны в разных проектах",
+                    ),
+                    _item(
+                        "Рабочие правила",
+                        "Повторяющиеся требования к стилю и процессу, которые нельзя надёжно вывести из исходного кода",
+                    ),
+                    _item(
+                        "Контекст проекта",
+                        "Долгие цели, внешние договорённости и результаты расследований, которых нет в файлах проекта",
+                    ),
+                    _item(
+                        "Что не нужно хранить",
+                        "Факты, уже записанные в коде, документации или git, а также временные детали текущего шага и секреты",
+                    ),
+                ),
+                _page(
+                    "Области и управление",
+                    _item(
+                        "Project",
+                        "Запись доступна только в текущем проекте. Подходит для его целей, внешних ограничений и незавершённых расследований",
+                    ),
+                    _item(
+                        "Global",
+                        "Запись подмешивается во всех проектах. Подходит для устойчивых предпочтений пользователя и общих правил работы",
+                    ),
+                    _item(
+                        "Типы записей",
+                        "user описывает пользователя, feedback — требования к работе, project — контекст задачи, reference — внешние справочные данные",
+                    ),
+                    _item(
+                        "Настройки → Другое → Память",
+                        "Там можно включить или отключить память, открыть запись в редакторе и удалить ненужную запись с подтверждением",
+                    ),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Сессии и контекст",
+            icon="▰",
+            description="Как сохраняются диалоги, ветки, токены и сжатие истории",
+            pages=(
+                _page(
+                    "Сессии",
+                    _item(
+                        "/new",
+                        "Начинает чистый диалог. Текущая история перед этим сохраняется автоматически и остаётся доступной через /sessions",
+                    ),
+                    _item(
+                        "/sessions",
+                        "Ищет и открывает прошлые диалоги. Часто используемые сессии можно закрепить, чтобы они оставались вверху списка",
+                    ),
+                    _item(
+                        "/branch",
+                        "Копирует текущую историю в новую независимую сессию. Используйте перед экспериментом, если хотите сохранить исходное направление разговора",
+                    ),
+                    _item(
+                        "Что сохраняется",
+                        "В каталоге сессии хранятся сообщения, вызовы инструментов, количество токенов и стоимость. При открытии диалог снова показывается в терминале",
+                    ),
+                ),
+                _page(
+                    "Контекст модели",
+                    _item(
+                        "/compress",
+                        "Заменяет старую часть активного контекста краткой выжимкой. Полная история на диске не удаляется и остаётся доступной для статистики и просмотра",
+                    ),
+                    _item(
+                        "/autoprune",
+                        "Управляет автоматической экономией контекста: не отправляет повторные чтения, сворачивает старые результаты инструментов и запускает LLM-сжатие по заданным порогам",
+                    ),
+                    _item(
+                        "Когда сжимать",
+                        "Сжатие полезно в длинном разговоре, когда близок лимит контекста или новая большая задача должна продолжить текущую сессию. Для несвязанной темы лучше /new",
+                    ),
+                ),
+                _page(
+                    "Статистика и экспорт",
+                    _item(
+                        "/stats",
+                        "Показывает количество токенов и стоимость за выбранный период, а также статистику по сессиям, моделям, инструментам и истории",
+                    ),
+                    _item(
+                        "/insights",
+                        "Анализирует сохранённые диалоги выбранной моделью и создаёт самостоятельный HTML-отчёт с наблюдениями и рекомендациями",
+                    ),
+                    _item(
+                        "/copy [N]",
+                        "Копирует последние N ответов ассистента в системный буфер. Без числа копируется один последний ответ",
+                    ),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Настройка",
+            icon="⚙",
+            description="Провайдеры, модели, интерфейс и внешние подключения",
+            pages=(
+                _page(
+                    "Провайдеры и модели",
+                    _item(
+                        "/api",
+                        "Добавляет и редактирует API-провайдеры, их адреса, формат запросов, ключи и модели. Здесь же подключается ChatGPT через OAuth",
+                    ),
+                    _item(
+                        "Несколько API-ключей",
+                        "Для одного провайдера можно хранить несколько ключей. У каждого настраиваются название, прокси, баланс и лимит RPM, а один ключ выбирается основным",
+                    ),
+                    _item(
+                        "/models",
+                        "Выбирает активную модель среди включённых провайдеров. Внизу списка можно одновременно обновить каталоги всех API-провайдеров с добавлением новых моделей или заменой списка, а также настроить роутеры с таймером ответа и последовательными или одновременными запросами",
+                    ),
+                    _item(
+                        "/proxy",
+                        "Задаёт общий HTTP или SOCKS-прокси для API-трафика. Прокси отдельного ключа, если он указан, относится только к этому ключу",
+                    ),
+                ),
+                _page(
+                    "Общие настройки",
+                    _item(
+                        "Модель",
+                        "Здесь выбираются вспомогательные модели для отдельных задач, параметры генерации и пользовательская роль, которая задаёт постоянные инструкции модели",
+                    ),
+                    _item(
+                        "Инструменты",
+                        "Настройка LSP и MCP-серверов, которые добавляют анализ кода и внешние функции",
+                    ),
+                    _item(
+                        "Интерфейс",
+                        "Здесь меняются язык, уведомления рабочего стола, компактность блоков, вид изменений файлов и отдельные элементы терминального интерфейса",
+                    ),
+                    _item(
+                        "Другое",
+                        "Управление маскотом, постоянной памятью и сохранёнными отчётами Insights",
+                    ),
+                ),
+                _page(
+                    "Внешний вид и Telegram",
+                    _item(
+                        "/themes",
+                        "Выбирает встроенную цветовую тему. Отдельные смысловые цвета можно переопределить вручную, изменения применяются сразу",
+                    ),
+                    _item(
+                        "/tg",
+                        "Настраивает Telegram-бота и chat ID, проверяет соединение и включает мост. После подключения события текущей сессии зеркалируются в Telegram",
+                    ),
+                    _item(
+                        "Telegram как удалённый интерфейс",
+                        "Из Telegram можно отправлять сообщения, менять модель и режим, управлять настройками, останавливать работу и следить за фоновыми задачами и субагентами",
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
+def _english_sections() -> tuple[HelpSection, ...]:
+    """Build practical English help content"""
+    return (
+        HelpSection(
+            name="Commands",
+            icon="☷",
+            description="What each / command does and when to use it",
+            pages=_command_pages(),
+        ),
+        HelpSection(
+            name="Input and files",
+            icon="⌨",
+            description="Messages, project files, clipboard content, and the queue",
+            pages=(
+                _page(
+                    "Messages and files",
+                    _item("Send or add a line", "Enter sends the message. Esc+Enter or a trailing backslash inserts a newline without sending"),
+                    _item("Keep typing during a run", "New messages and slash commands enter a queue and execute in order while the current response continues"),
+                    _item("Edit a queued message", "Press Up on an empty input field to bring the newest waiting message back into the editor"),
+                    _item("Attach project context", "Use @path for a file or directory. File references include the complete file, so describe the relevant lines in your message. Ctrl+Space opens completion"),
+                ),
+                _page(
+                    "Clipboard and output",
+                    _item("Paste text", "Ctrl+V reads text from the system clipboard. Pastes above 5,000 characters stay compact in recalled history and history suggestions after restart but are expanded when sent"),
+                    _item("Paste an image", "Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model"),
+                    _item("Image fallback", "Configure an image model when the main model cannot process images, or when every image should be described first"),
+                    _item("Compact or full output", "Ctrl+O redraws the session with shortened or expanded tool-result blocks"),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Working modes",
+            icon="◈",
+            description="Agent, Planning, Swarm, and task plans",
+            pages=(
+                _page(
+                    "Modes",
+                    _item("Agent", "The default mode for inspecting the project, changing files, running commands, and checking the result"),
+                    _item("Planning", "A read-only mode for investigation and planning before any project changes are made"),
+                    _item("Swarm", "Uses helper for optional scouting and implementation, then a fresh main-model verifier. Without helper, all roles use main. The coordinator accepts PASS without repeating review"),
+                    _item("Switch modes", "Tab cycles through modes and applies the selected mode to the next submitted message"),
+                ),
+                _page(
+                    "Task plans",
+                    _item("Task plan", "Multi-step work can maintain a checklist with statuses. /plan only expands or collapses its live panel"),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Tools",
+            icon="⌘",
+            description="Project actions, web access, documents, and permissions",
+            pages=(
+                _page(
+                    "Project tools",
+                    _item("read and grep", "Read supported files and directories or search project text and paths without scanning dependencies and caches"),
+                    _item("patch_file and create_file", "Apply exact edits to an existing file or create and fully overwrite a file"),
+                    _item("shell", "Run commands in the working directory, with background execution for long builds and test suites"),
+                    _item("expand_tool_result", "Retrieve the complete text of a result that was shortened to protect the active context"),
+                ),
+                _page(
+                    "Web, office, and access",
+                    _item("Web", "Search for current sources, fetch specific pages, or find and download images into assets/images"),
+                    _item("DOCX and PPTX", "Create and edit real Word documents and PowerPoint presentations, then inspect or render them for verification"),
+                    _item("/tools", "Enable or disable registered tools. A disabled tool cannot be called by the model"),
+                    _item("/permissions", "Choose which tools run automatically, are denied, or require confirmation for the session, process, or permanently"),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Subagents",
+            icon="◇",
+            description="Delegation, parallel work, phases, presets, and isolation",
+            pages=(
+                _page(
+                    "Delegation",
+                    _item("Use them for large scopes", "Delegate a broad investigation or independent areas of work, not a small edit in one place"),
+                    _item("Parallel tasks", "Tasks in the same wave must own different files because they write directly to the shared working directory by default"),
+                    _item("Phases and dependencies", "Phases run in order, tasks inside a phase run in parallel, and depends_on passes earlier results forward"),
+                    _item("Presets", "/agents manages reusable roles, instructions, and optional model choices for specialized workers"),
+                ),
+                _page(
+                    "Isolation and progress",
+                    _item("isolate=true", "Give every task a separate git worktree and branch when their changes could overlap"),
+                    _item("Shared mode", "Without isolation, completed edits already exist in the current working directory and must not overlap"),
+                    _item("Live panel", "Phase and label names identify each task and let you inspect waiting, active, and completed work"),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Memory",
+            icon="◆",
+            description="Durable facts that remain useful across sessions",
+            pages=(
+                _page(
+                    "Memory",
+                    _item("Project scope", "Facts and external constraints that apply only to the current project"),
+                    _item("Global scope", "Stable user preferences and working rules that apply across projects"),
+                    _item("What belongs here", "Store facts that cannot be derived from code, documentation, or git. Do not store secrets or temporary step details"),
+                    _item("Management", "Settings → Other → Memory enables, edits, and deletes records. Planning mode can only list and read them"),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Sessions and context",
+            icon="▰",
+            description="Saved conversations, branches, compression, and usage",
+            pages=(
+                _page(
+                    "Sessions",
+                    _item("/new", "Start a clean conversation while preserving the current session on disk"),
+                    _item("/sessions", "Search, pin, and reopen saved conversations with their messages and usage information"),
+                    _item("/branch", "Create an independent copy of the current conversation before exploring another direction"),
+                    _item("/compress", "Replace old active model context with a summary while preserving the complete stored history"),
+                ),
+                _page(
+                    "Context and reports",
+                    _item("/autoprune", "Configure repeated-read deduplication, old tool-result folding, context compaction, and model-based history compression"),
+                    _item("/stats", "Inspect tokens and cost by period, session, model, tool, and history"),
+                    _item("/insights", "Analyze stored conversations and generate a standalone HTML report"),
+                    _item("/copy [N]", "Copy the latest N assistant responses to the system clipboard"),
+                ),
+            ),
+        ),
+        HelpSection(
+            name="Settings",
+            icon="⚙",
+            description="Providers, models, interface options, and integrations",
+            pages=(
+                _page(
+                    "Providers and models",
+                    _item("/api", "Manage provider endpoints, API formats, credentials, models, prompt caching, and ChatGPT OAuth"),
+                    _item("Multiple credentials", "Give each credential a name, proxy, balance, and RPM limit, then choose the primary credential"),
+                    _item("/models", "Select the active model, refresh API catalogs, and configure routers with response timers and sequential or simultaneous requests"),
+                    _item("/proxy", "Set the global HTTP or SOCKS proxy used for API traffic"),
+                ),
+                _page(
+                    "Interface and integrations",
+                    _item("/settings", "Configure helper models, generation parameters, user role, LSP, MCP, language, notifications, memory, and display behavior"),
+                    _item("/themes", "Choose a built-in theme and override individual semantic color roles with immediate preview"),
+                    _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking"),
+                    _item("Runtime data", "Configuration, sessions, memory, skills, agent presets, and other persistent state live under .data"),
+                ),
+            ),
+        ),
+    )
+
+
+def _help_sections() -> tuple[HelpSection, ...]:
+    """Select help content for the active language"""
+    if get_lang() == "ru":
+        return _russian_sections()
+
+    return _english_sections()
+
+
+def _wrap_item(item: HelpItem, width: int) -> list[str]:
+    """Wrap one titled block across the available width"""
+    body = textwrap.wrap(text=item.body, width=max(20, width - 4))
+    lines = [paint(text=f"  {item.title}", role="accent", bold=True)]
+    lines.extend(f"  {line}" for line in body)
+    lines.append("")
+    return lines
+
+
+def _render_content(page: HelpPage, width: int, height: int) -> str:
+    """Render page blocks as one continuous column"""
+    content = [line for item in page.items for line in _wrap_item(item=item, width=width)]
+
+    if content:
+        content.pop()
+
+    visible = content[: max(1, height)]
+    hidden = len(content) - len(visible)
+
+    if hidden > 0:
+        visible.append(
+            paint(
+                text=f"  … {tr(key='shell.more_lines', n=hidden)}",
+                role="dim_text",
+            )
+        )
+
+    return "\n".join(visible)
+
+
+class HelpSectionsOverlay(Overlay):
+    """Let the user choose a top-level help section"""
+
+    def __init__(self, sections: tuple[HelpSection, ...]) -> None:
+        """Initialize section selection"""
+        super().__init__()
+        self.sections = sections
+        self.selected = 0
+
+    def render(self, width: int) -> str:
+        """Render section names and practical descriptions"""
+        lines = [
+            paint(text=f"≡ {tr(key='help.overview_title')}", role="accent", bold=True),
+            paint(text=tr(key="help.overview_hint"), role="dim_text"),
+            spacer(),
+        ]
+        budget = max(3, self.shell.overlay_budget() - len(lines))
+        start, end, above, below = scroll_window(
+            total=len(self.sections),
+            selected=self.selected,
+            budget=budget,
+        )
+
+        if above:
+            lines.append(paint(text=f"  ↑ {tr(key='shell.more_lines', n=above)}", role="dim_text"))
+
+        for index in range(start, end):
+            section = self.sections[index]
+            lines.append(
+                row(
+                    label=f"{section.icon}  {section.name}",
+                    hint=section.description,
+                    selected=index == self.selected,
+                    width=width,
+                    badge=tr(key="help.pages", n=len(section.pages)),
+                    mark=str(index + 1),
+                    mark_role="dim_text",
+                )
+            )
+
+        if below:
+            lines.append(paint(text=f"  ↓ {tr(key='shell.more_lines', n=below)}", role="dim_text"))
+
+        return "\n".join(lines)
+
+    def hint(self) -> str:
+        """Return section navigation hints"""
+        return key_hints(
+            ("↑↓", tr(key="settings.choose")),
+            ("Enter", tr(key="settings.open")),
+            ("Esc", tr(key="common.cancel")),
+            ("1-9", tr(key="help.quick_select")),
+        )
+
+    def version(self) -> tuple[int, int]:
+        """Return the section selector state"""
+        return self.selected, len(self.sections)
+
+    def handle_key(self, key: str, event) -> bool:
+        """Handle section selection and closing"""
+        del event
+
+        if key in ("up", "k"):
+            self.selected = (self.selected - 1) % len(self.sections)
+        elif key in ("down", "j"):
+            self.selected = (self.selected + 1) % len(self.sections)
+        elif key == "enter":
+            self.finish(self.selected)
+        elif key in ("escape", "c-c", "q", "Q"):
+            self.finish(None)
+        elif len(key) == 1 and key.isdigit():
+            choice = int(key) - 1
+
+            if 0 <= choice < len(self.sections):
+                self.finish(choice)
+
+        return True
+
+
+class HelpPagesOverlay(Overlay):
+    """Display pages within one selected help section"""
+
+    expand_height = True
+
+    def __init__(self, section: HelpSection) -> None:
+        """Initialize page navigation"""
+        super().__init__()
+        self.section = section
+        self.page = 0
+
+    def render(self, width: int) -> str:
+        """Render the selected page as one wide column"""
+        page = self.section.pages[self.page]
+        heading = paint(
+            text=f"{self.section.icon} {self.section.name} — {page.title}",
+            role="accent",
+            bold=True,
+        )
+        page_number = paint(
+            text=tr(
+                key="help.page_number",
+                current=self.page + 1,
+                total=len(self.section.pages),
+            ),
+            role="dim_text",
+        )
+        body = _render_content(
+            page=page,
+            width=width,
+            height=max(1, self.shell.overlay_budget() - 4),
+        )
+        dots: list[str] = []
+
+        for index in range(len(self.section.pages)):
+            if index == self.page:
+                dots.append(paint(text="●", role="accent"))
+            else:
+                dots.append(paint(text="○", role="dim_text"))
+
+        return "\n".join(
+            (heading, page_number, spacer(), body, spacer(), f"  {' '.join(dots)}")
+        )
+
+    def hint(self) -> str:
+        """Return page navigation hints"""
+        return key_hints(
+            ("←→", tr(key="help.navigate_pages")),
+            ("Esc", tr(key="help.sections")),
+            ("Home", tr(key="help.first_page")),
+            ("End", tr(key="help.last_page")),
+        )
+
+    def version(self) -> tuple[int, str]:
+        """Return the current page state"""
+        return self.page, self.section.name
+
+    def handle_key(self, key: str, event) -> bool:
+        """Handle page navigation and returning to sections"""
+        del event
+
+        if key in ("escape", "c-c", "q", "Q"):
+            self.finish(None)
+        elif key in ("left", "up", "h", "k"):
+            self.page = (self.page - 1) % len(self.section.pages)
+        elif key in ("right", "down", "l", "j"):
+            self.page = (self.page + 1) % len(self.section.pages)
+        elif key == "home":
+            self.page = 0
+        elif key == "end":
+            self.page = len(self.section.pages) - 1
+        elif key == "pageup":
+            self.page = max(0, self.page - 3)
+        elif key == "pagedown":
+            self.page = min(len(self.section.pages) - 1, self.page + 3)
+        elif len(key) == 1 and key.isdigit():
+            choice = int(key) - 1
+
+            if 0 <= choice < len(self.section.pages):
+                self.page = choice
+
+        return True
+
+
+async def help_interactive() -> None:
+    """Open the section selector and selected topic pages"""
+    shell = get_shell()
+
+    if shell is None:
+        return
+
+    sections = _help_sections()
+
+    while True:
+        section_index = await shell.run_overlay(HelpSectionsOverlay(sections=sections))
+
+        if section_index is None:
+            return
+
+        await shell.run_overlay(HelpPagesOverlay(section=sections[section_index]))

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .xml_utils import escape_xml_attr
+from .xml_utils import escape_xml_attr, unescape_xml_text
 
 WATERMARK_NS = (
     ' xmlns:v="urn:schemas-microsoft-com:vml"'
@@ -19,14 +19,7 @@ def read_watermark_text(header_xml: str):
     m = re.search(r'<v:textpath[^>]*\bstring="([^"]*)"', header_xml)
     if not m:
         return None
-    text = (
-        m.group(1)
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", '"')
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
-    )
+    text = unescape_xml_text(m.group(1))
     return text or None
 
 

@@ -1,4 +1,9 @@
-"""Shared keyboard editing primitives for prompt-toolkit buffers."""
+"""Provide shared keyboard editing primitives for prompt-toolkit buffers
+
+Functions:
+    edit_buffer_key - Applies one normalized editing key to a prompt-toolkit buffer
+    _default_buffer_key - Applies navigation to the main input buffer
+"""
 
 from __future__ import annotations
 
@@ -7,11 +12,12 @@ from typing import TYPE_CHECKING
 from prompt_toolkit.buffer import Buffer
 
 if TYPE_CHECKING:
-    from .shell import Shell
+    from ui.shell import Shell
 
 
 def edit_buffer_key(buf: Buffer, key: str) -> bool:
-    """Readline-подобные операции редактирования произвольного Buffer."""
+    """Apply one normalized editing key to a prompt-toolkit buffer"""
+
     if key == "left":
         buf.cursor_left()
     elif key == "right":
@@ -26,11 +32,17 @@ def edit_buffer_key(buf: Buffer, key: str) -> bool:
         buf.cursor_position += buf.document.get_end_of_line_position()
     elif key == "c-left":
         offset = buf.document.find_previous_word_beginning(WORD=True)
-        buf.cursor_position += offset if offset is not None else -buf.cursor_position
+
+        if offset is None:
+            offset = -buf.cursor_position
+
+        buf.cursor_position += offset
     elif key == "c-right":
         offset = buf.document.find_next_word_beginning(WORD=True)
+
         if offset is None:
             offset = len(buf.text) - buf.cursor_position
+
         buf.cursor_position += offset
     elif key == "c-a":
         buf.cursor_position += buf.document.get_start_of_line_position()
@@ -41,21 +53,22 @@ def edit_buffer_key(buf: Buffer, key: str) -> bool:
     elif key == "delete":
         buf.delete(1)
     elif key == "c-delete":
-        # Ctrl+Delete — удалить слово ПОСЛЕ курсора (как emacs kill-word),
-        # симметрично Alt+Backspace, который стирает слово перед курсором.
+        # Ctrl+Delete removes the word after the cursor
         offset = buf.document.find_next_word_beginning(WORD=True)
+
         if offset is None:
             offset = len(buf.text) - buf.cursor_position
+
         buf.delete(offset)
     elif key in {"a-backspace", "c-backspace"}:
-        # Alt+Backspace — удалить слово перед курсором вместе с пробелами
-        # (как readline backward-kill-word).
+        # Alt+Backspace and Ctrl+Backspace remove the previous word and spacing
         offset = buf.document.find_start_of_previous_word(WORD=True)
+
         if offset is None:
             offset = -buf.cursor_position
+
         buf.delete_before_cursor(-offset)
     elif key == "c-w":
-        # Ctrl+W — очистить всё левее курсора до начала строки.
         buf.delete_before_cursor(-buf.document.get_start_of_line_position())
     elif key == "c-u":
         buf.delete_before_cursor(-buf.document.get_start_of_line_position())
@@ -65,15 +78,14 @@ def edit_buffer_key(buf: Buffer, key: str) -> bool:
         buf.insert_text(" ")
     else:
         return False
+
     return True
 
 
 def _default_buffer_key(shell: Shell, key: str, event) -> None:
-    """Поведение навигационных клавиш в обычном поле ввода."""
+    """Apply a normalized navigation key to the main input buffer"""
     buf = shell.input_buffer
-    # Штатные bindings PromptSession принимали fish-style подсказку истории
-    # стрелкой вправо. Собственный eager-handler Shell перекрыл их и оставил
-    # только cursor_right(), который в конце строки ничего не делает.
+
     if (
         key == "right"
         and buf.suggestion is not None
@@ -82,4 +94,5 @@ def _default_buffer_key(shell: Shell, key: str, event) -> None:
     ):
         buf.insert_text(buf.suggestion.text)
         return
-    edit_buffer_key(buf, key)
+
+    edit_buffer_key(buf=buf, key=key)

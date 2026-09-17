@@ -1,29 +1,34 @@
-"""Меню /notifications: переключатель desktop-уведомлений."""
+"""Toggle desktop notifications through the settings command menu
+
+Functions:
+    notifications_interactive: Opens the notification toggle and applies the selected state
+"""
 
 from commands.menus._style import card_menu
 from config.i18n import t
 from config.settings import get as config_get
 from config.settings import set_value as config_set
+from ui.notifications import notify_test
 
 
 async def notifications_interactive() -> None:
-    enabled = bool(config_get("notifications_enabled", True))
+    """Open the notification toggle and apply the selected state"""
+    enabled = bool(config_get(key="notifications_enabled", default=True))
     items = [
-        {"label": t("notifications.on"), "active": enabled},
-        {"label": t("notifications.off"), "active": not enabled},
+        {"label": t(key="notifications.on"), "active": enabled},
+        {"label": t(key="notifications.off"), "active": not enabled},
     ]
-    items.append({"label": t("common.back")})
 
     choice = await card_menu(
-        items,
-        title=t("notifications.title"),
-        current=0 if enabled else 1,
+        items=items,
+        title=t(key="notifications.title"),
+        current=int(not enabled),
     )
-    if choice is None or choice == 2:
+
+    if choice is None:
         return
 
-    config_set("notifications_enabled", choice == 0)
-    if choice == 0:
-        from ui.notifications import notify_test
+    config_set(key="notifications_enabled", value=choice == 0)
 
+    if choice == 0:
         notify_test()

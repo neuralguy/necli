@@ -16,10 +16,6 @@ wheels/
 *.txt
 .env
 .data/*
-!.data/skills/
-.data/skills/*
-!.data/skills/default/
-!.data/agents/
 .ruff_cache/
 .pytest_cache/
 .prev_git/
@@ -32,3 +28,4 @@ scripts/
 .claude/
 AGENTS.md
 tests/
+observer

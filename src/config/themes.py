@@ -1,28 +1,53 @@
+"""Define semantic color roles and persist terminal themes
+
+Constants:
+    ROLES: Lists semantic color roles available to renderers and customization menus
+    ROLE_LABELS: Describes semantic roles in the theme editor
+    BUILTIN_THEMES: Maps built-in theme names to complete role palettes
+    DEFAULT_THEME: Names the built-in fallback theme
+    FALLBACK: Supplies a color for an unknown semantic role
+
+Objects:
+    _active: Caches the active merged theme palette
+
+Functions:
+    _load_active: Loads and caches the configured built-in theme plus custom colors
+    get_theme: Returns an isolated copy of the active palette
+    t: Returns the active color for a semantic role
+    ansi_24bit: Converts a hexadecimal color to an ANSI foreground sequence
+    set_theme: Persists a built-in theme and clears custom colors
+    set_custom_color: Persists one custom semantic color
+    reset_custom: Clears all custom semantic colors
+    get_active_theme_name: Returns the valid configured built-in theme name
+    has_custom_overrides: Reports whether custom colors are configured
+    list_themes: Lists built-in theme names
+"""
+
 from __future__ import annotations
 
-from .settings import get, set_value
+from config.settings import get, set_value
 
-# Семантические роли цветов
+# Semantic roles shared by renderers and customization menus
 ROLES = (
-    "accent",  # промпт, поиск, poll, thinking
-    "success",  # response border, OK-статусы, agent mode
-    "warning",  # shell, patch, предупреждения
-    "error",  # ошибки
-    "info",  # read, list, tree, cyan-элементы
-    "magenta",  # subagent
-    "purple",  # mode labels
-    "muted",  # разделители, бордеры
-    "dim_text",  # hint text, приглушённый текст
-    "fg_primary",  # основной текст (строка ввода, номера строк)
-    "dim_alt",  # приглушённый текст 2-го уровня (автосаггест, completion)
-    "bar_filled",  # progress bar заполненная часть
-    "bg_code",  # фон блоков кода
-    "bg_output",  # фон вывода команд
-    "bg_select",  # фон выделения в меню
-    "diff_del_fg",  # diff: удаление — текст
-    "diff_del_bg",  # diff: удаление — фон
-    "diff_add_fg",  # diff: добавление — текст
-    "diff_add_bg",  # diff: добавление — фон
+    "accent",
+    "success",
+    "warning",
+    "error",
+    "info",
+    "magenta",
+    "purple",
+    "muted",
+    "dim_text",
+    "fg_primary",
+    "dim_alt",
+    "bar_filled",
+    "bg_code",
+    "bg_output",
+    "bg_select",
+    "diff_del_fg",
+    "diff_del_bg",
+    "diff_add_fg",
+    "diff_add_bg",
 )
 
 ROLE_LABELS = {
@@ -220,17 +245,16 @@ BUILTIN_THEMES: dict[str, dict[str, str]] = {
 
 DEFAULT_THEME = "dracula"
 
-#: Фолбэк, если роли нет ни в одной теме (например, устаревший конфиг).
 FALLBACK = "#E8E8E8"
 
 _active: dict[str, str] | None = None
 
 
 def _load_active() -> dict[str, str]:
-    """Загружает активную тему из конфига."""
+    """Load the configured palette and cache merged custom colors"""
     global _active
-    name = get("theme", DEFAULT_THEME)
-    custom = get("theme_custom", {})
+    name = get(key="theme", default=DEFAULT_THEME)
+    custom = get(key="theme_custom", default={})
 
     if isinstance(name, str) and name in BUILTIN_THEMES:
         base = dict(BUILTIN_THEMES[name])
@@ -247,69 +271,74 @@ def _load_active() -> dict[str, str]:
 
 
 def get_theme() -> dict[str, str]:
-    """Возвращает словарь активной темы."""
+    """Return an isolated copy of the active theme mapping"""
     if _active is None:
-        return _load_active()
-    return _active
+        return dict(_load_active())
+
+    return dict(_active)
 
 
 def t(role: str) -> str:
-    """Быстрый доступ к цвету по роли. Основной API."""
-    theme = get_theme()
-    return theme.get(role, FALLBACK)
+    """Return the active color for a semantic role"""
+    global _active
+
+    if _active is None:
+        return _load_active().get(role, FALLBACK)
+
+    return _active.get(role, FALLBACK)
 
 
 def ansi_24bit(color: str) -> str:
-    """hex-цвет → ANSI SGR '38;2;R;G;B' (без 'm'). Фолбэк — синий 38;5;75."""
+    """Convert a hexadecimal color to an ANSI foreground sequence"""
     if isinstance(color, str) and color.startswith("#") and len(color) == 7:
         try:
             r, g, b = int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
             return f"38;2;{r};{g};{b}"
         except ValueError:
-            pass
+            return "38;5;75"
     return "38;5;75"
 
 
 def set_theme(name: str) -> None:
-    """Устанавливает встроенную тему."""
+    """Persist a built-in theme and clear custom colors"""
     global _active
-    set_value("theme", name)
-    set_value("theme_custom", {})
+    set_value(key="theme", value=name)
+    set_value(key="theme_custom", value={})
     _active = None
 
 
 def set_custom_color(role: str, color: str) -> None:
-    """Устанавливает кастомный цвет для роли поверх текущей темы."""
+    """Persist one custom color over the active built-in theme"""
     global _active
-    custom = get("theme_custom", {})
+    custom = get(key="theme_custom", default={})
     if not isinstance(custom, dict):
         custom = {}
     custom[role] = color
-    set_value("theme_custom", custom)
+    set_value(key="theme_custom", value=custom)
     _active = None
 
 
 def reset_custom() -> None:
-    """Сбрасывает кастомные цвета."""
+    """Clear all custom colors from the active theme"""
     global _active
-    set_value("theme_custom", {})
+    set_value(key="theme_custom", value={})
     _active = None
 
 
 def get_active_theme_name() -> str:
-    """Имя активной темы."""
-    name = get("theme", DEFAULT_THEME)
+    """Return the valid configured built-in theme name"""
+    name = get(key="theme", default=DEFAULT_THEME)
     if isinstance(name, str) and name in BUILTIN_THEMES:
         return name
     return DEFAULT_THEME
 
 
 def has_custom_overrides() -> bool:
-    """Есть ли кастомные переопределения."""
-    custom = get("theme_custom", {})
+    """Report whether custom role colors are configured"""
+    custom = get(key="theme_custom", default={})
     return isinstance(custom, dict) and len(custom) > 0
 
 
 def list_themes() -> list[str]:
-    """Список имён встроенных тем."""
+    """Return built-in theme names in display order"""
     return list(BUILTIN_THEMES.keys())

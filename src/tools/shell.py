@@ -1,5 +1,17 @@
-"""Выполнение shell-команд через subprocess."""
+"""Execute validated shell commands in foreground or managed background processes.
 
+Functions:
+    _utf8_env - Builds a UTF-8 child environment using the working directory virtual environment.
+    _strip_quoted - Removes closed quoted literals before shell policy matching.
+    _is_blocked - Returns the rejection message for a destructive or privileged command.
+    _is_file_write_via_shell - Returns guidance when a command bypasses native file tools.
+    _terminate_process_group - Stops a foreground shell and every process it started.
+    execute_shell - Executes a validated shell command under safety and cancellation policies.
+"""
+
+from __future__ import annotations
+
+import json
 import os
 import re
 import shlex
@@ -7,164 +19,142 @@ import signal
 import subprocess
 import sys
 
-from config.constants import Limits
-from logger import logger
-from tools._paths import get_working_dir
-from tools.background import start_background, wait_background_result
-from tools.models import ToolCall, ToolResult
+from agent.workspace import get_working_dir
+from config.logger import debug, logger
+from tools.runtime.background import start_background, wait_background_result
+from tools.runtime.cancellation import current_cancellation_scope
+from tools.runtime.models import ToolCall, ToolResult
 
-_EXECUTION_TIMEOUT = Limits.SHELL_TIMEOUT
-
-# Regex для rm -rf / (корень, не /path) — блокируем только когда / является
-# отдельным аргументом, а не началом пути.
-_RM_RF_ROOT_RE = re.compile(
-    r"\brm\b\s+.*?(?:-rf|-r\s+-f)\s+/(?:\s|$|[;&|>`\n#])",
-    re.IGNORECASE,
-)
-
-# sudo — блокируем в любом месте команды (начало строки, после &&, ||, ;, |, и т.д.)
-_SUDO_RE = re.compile(
-    r"(?:^|[;&|`\n(])\s*sudo\b",
-    re.IGNORECASE,
-)
-
-_BLOCKED_COMMANDS = [
-    "rm -rf /*",
-    "mkfs",
-    "dd if=/dev/zero",
-    ":(){ :|:& };:",
-    "> /dev/sda",
-]
-
-# Паттерны heredoc / перенаправления для создания файлов
-_HEREDOC_RE = re.compile(
-    r'(?:cat|tee)\s+.*?<<\s*[\'"]?(\w+)[\'"]?',
-    re.DOTALL,
-)
-_CAT_REDIRECT_RE = re.compile(
-    r"cat\s+>",
-)
-# tee, пишущий в файл (с опциями -a и без), но НЕ как часть конвейера в grep и т.п.
-_TEE_REDIRECT_RE = re.compile(
-    r"(?:^|\||&&|;)\s*tee\b(?:\s+-\w+)*\s+\S",
-)
-
-# _working_dir, get_working_dir, set_working_dir — перенесены в tools/_paths.py
-# Реэкспортируются через этот модуль для обратной совместимости.
+_FOREGROUND_TIMEOUT_SECONDS = 60
 
 
-def _utf8_env() -> dict:
-    """UTF-8 env с локальным virtualenv текущего проекта, если он существует."""
+def _utf8_env(working_dir: str) -> dict[str, str]:
+    """Build a UTF-8 environment that activates a virtual environment in the working directory."""
     env = dict(os.environ)
-    working_dir = get_working_dir()
+    inherited_virtualenv = env.pop("VIRTUAL_ENV", None)
+    path_parts = [entry for entry in env.get("PATH", "").split(sep=os.pathsep) if entry]
+    if inherited_virtualenv:
+        inherited_bindir = os.path.join(
+            inherited_virtualenv,
+            "Scripts" if sys.platform == "win32" else "bin",
+        )
+        inherited_norm = os.path.normcase(s=os.path.normpath(path=inherited_bindir))
+        path_parts = [
+            entry
+            for entry in path_parts
+            if os.path.normcase(s=os.path.normpath(path=entry)) != inherited_norm
+        ]
+
+    env["PATH"] = os.pathsep.join(path_parts)
     for name in (".venv", "venv"):
         virtualenv = os.path.join(working_dir, name)
         bindir = os.path.join(
             virtualenv,
             "Scripts" if sys.platform == "win32" else "bin",
         )
-        if os.path.isdir(bindir):
+        if os.path.isdir(s=bindir):
             env["VIRTUAL_ENV"] = virtualenv
-            path_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+            bindir_norm = os.path.normcase(s=os.path.normpath(path=bindir))
             existing = [
-                p
-                for p in path_parts
-                if os.path.normpath(p) != os.path.normpath(bindir)
+                entry
+                for entry in path_parts
+                if os.path.normcase(s=os.path.normpath(path=entry)) != bindir_norm
             ]
             env["PATH"] = os.pathsep.join([bindir, *existing])
             break
+
     if sys.platform == "win32":
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
     else:
         env["LC_ALL"] = "C.UTF-8"
         env["LANG"] = "C.UTF-8"
+
     return env
 
 
+def _strip_quoted(command: str) -> str:
+    """Remove closed quoted literals while preserving unmatched input for fail-safe policy checks."""
+    try:
+        shlex.split(s=command, posix=True)
+    except ValueError:
+        return command
+
+    # Match complete single-quoted or double-quoted shell literals, including multiline contents.
+    return re.sub(
+        pattern="'[^']*'|\"[^\"]*\"",
+        repl="",
+        string=command,
+        flags=re.DOTALL,
+    )
+
+
 def _is_blocked(command: str) -> str | None:
-    cmd_stripped = command.strip().lower()
-    for blocked in _BLOCKED_COMMANDS:
-        if blocked in cmd_stripped:
-            return f"Заблокировано: '{blocked}'"
-    # rm -rf / (корень, не /path) — проверяем через regex, чтобы не блокировать
-    # безопасные команды вроде rm -rf /tmp
-    if _RM_RF_ROOT_RE.search(command.strip()):
-        return "Заблокировано: 'rm -rf /'"
-    # Убираем содержимое закрытых кавычек, чтобы литеральное слово sudo не
-    # блокировало команду. Незакрытые кавычки остаются без изменений (fail-safe).
-    cmd_no_quotes = _strip_quoted(command.strip())
-    if _SUDO_RE.search(cmd_no_quotes):
-        return "Заблокировано: sudo — запрещено. Используйте инструменты necli напрямую без sudo."
+    """Return an explanation when a command matches a destructive or privileged pattern."""
+    lowered_command = command.lower()
+    for blocked_command in (
+        "rm -rf /*",
+        "mkfs",
+        "dd if=/dev/zero",
+        ":(){ :|:& };:",
+        "> /dev/sda",
+    ):
+        if blocked_command in lowered_command:
+            return f"Blocked destructive command: '{blocked_command}'"
+
+    # Match rm with recursive and force flags targeting the filesystem root.
+    if re.search(
+        pattern=r"\brm\b\s+.*?(?:-rf|-r\s+-f)\s+/(?:\s|$|[;&|>`\n#])",
+        string=command,
+        flags=re.IGNORECASE,
+    ):
+        return "Blocked destructive command: 'rm -rf /'"
+
+    # Match sudo at command start or after a shell command separator.
+    if re.search(
+        pattern=r"(?:^|[;&|`\n(])\s*sudo\b",
+        string=_strip_quoted(command=command),
+        flags=re.IGNORECASE,
+    ):
+        return "Blocked sudo command. Use necli tools directly without sudo."
+
     return None
 
 
-_QUOTED_SEGMENT_RE = re.compile(r"""'[^']*'|"[^"]*\"""", re.DOTALL)
-
-
-def _strip_quoted(command: str) -> str:
-    """
-    Вырезает содержимое кавычек, чтобы паттерны cat/tee/heredoc не срабатывали
-    на литеральном тексте внутри строк (например `echo "cat > x"`). Реальные
-    shell-операторы (>, <<, |, &&) вне кавычек сохраняются.
-
-    Перед удалением проверяем баланс кавычек через shlex: при незакрытой кавычке
-    остаёмся осторожными и возвращаем команду как есть (fail-safe — лучше лишний
-    раз заблокировать, чем пропустить реальную запись файла).
-    """
-    try:
-        shlex.split(command, posix=True)
-    except ValueError:
-        return command
-    return _QUOTED_SEGMENT_RE.sub("", command)
-
-
 def _is_file_write_via_shell(command: str) -> str | None:
-    """
-    Детектирует попытки записи файлов через shell вместо нативных инструментов.
-    Возвращает сообщение-подсказку или None.
-
-    Политика: блокируем heredoc (cat/tee <<EOF) и редиректы 'cat >' / 'tee file',
-    направляя агента к create_file. echo/printf-редиректы НЕ блокируем —
-    это осознанное решение (мелкие inline-операции), зафиксированное тестами.
-    Содержимое кавычек игнорируется, чтобы литералы вроде `echo "cat > x"`
-    не давали ложных срабатываний.
-    """
-    cmd = _strip_quoted(command.strip())
-
-    # heredoc: cat > file << 'EOF', cat > file <<EOF, tee file << EOF
-    if _HEREDOC_RE.search(cmd):
+    """Return native-tool guidance when a shell command writes files through cat or tee."""
+    unquoted_command = _strip_quoted(command=command)
+    # Match cat or tee commands that open a heredoc with an optionally quoted delimiter.
+    if re.search(
+        pattern=r"(?:cat|tee)\s+.*?<<\s*[\'\"]?\w+[\'\"]?",
+        string=unquoted_command,
+        flags=re.DOTALL,
+    ):
         return (
             "REJECTED: Do not use heredoc (<<EOF) to write files. "
-            "Use the create_file tool instead.\n"
-            "Example:\n"
-            ':::call create_file path="file.py"\n'
-            "your content here\n"
-            "call:::"
+            "Use the native create_file tool instead."
         )
 
-    # cat > file (without heredoc, just redirect)
-    if _CAT_REDIRECT_RE.search(cmd):
+    # Match cat followed by a direct output redirection operator.
+    if re.search(pattern=r"cat\s+>", string=unquoted_command):
         return "REJECTED: Do not use 'cat >' to write files. Use the create_file tool instead."
 
-    # tee file (tee writes its stdin to a file even without heredoc)
-    if _TEE_REDIRECT_RE.search(cmd):
+    # Match tee at command start or after a separator, with optional flags and an output target.
+    if re.search(
+        pattern=r"(?:^|\||&&|;)\s*tee\b(?:\s+-\w+)*\s+\S",
+        string=unquoted_command,
+    ):
         return "REJECTED: Do not use 'tee' to write files. Use the create_file tool instead."
 
     return None
 
 
-def _strip_shell_prefix(command: str) -> str:
-    """Убирает дублированный префикс 'shell' из команды."""
-    if command.startswith("shell"):
-        rest = command[5:]
-        if not rest or rest[0] in (" ", "\t", "\n"):
-            return rest.lstrip()
-    return command
-
-
-def _terminate_process_group(process: subprocess.Popen, *, force: bool = False) -> None:
-    """Terminate a shell and every process it started during foreground execution."""
+def _terminate_process_group(
+    process: subprocess.Popen,
+    *,
+    force: bool = False,
+) -> None:
+    """Terminate a foreground shell and every child process in its process group."""
     try:
         if sys.platform != "win32":
             os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
@@ -172,160 +162,132 @@ def _terminate_process_group(process: subprocess.Popen, *, force: bool = False) 
             process.kill()
         else:
             process.terminate()
-    except (ProcessLookupError, OSError):
-        # The shell may have exited while the timeout handler was scheduled.
-        pass
+    except ProcessLookupError:
+        return
 
 
 def execute_shell(call: ToolCall) -> ToolResult:
-    """Выполняет shell-команду."""
-    command = _strip_shell_prefix(call.command.strip())
-
-    if not command:
+    """Execute a validated shell command under safety, timeout, and cancellation policies."""
+    command = call.args["command"]
+    blocked = _is_blocked(command=command)
+    if blocked is not None:
         return ToolResult(
-            name="shell",
-            status="error",
-            output="Пустая команда",
-            exit_code=-1,
-            command="",
-        )
-
-    blocked = _is_blocked(command)
-    if blocked:
-        return ToolResult(
-            name=call.name,
+            name=call.tool_name,
             status="error",
             output=blocked,
             exit_code=-1,
             command=command,
         )
 
-    # Блокируем запись файлов через shell
-    file_write_hint = _is_file_write_via_shell(command)
-    if file_write_hint:
+    file_write_hint = _is_file_write_via_shell(command=command)
+    if file_write_hint is not None:
         return ToolResult(
-            name=call.name,
+            name=call.tool_name,
             status="error",
             output=file_write_hint,
             exit_code=-1,
             command=command,
         )
 
-    # Фоновое выполнение: для тяжёлых/долгих команд. Запускаем в потоке,
-    # сразу возвращаем job-id и продолжаем работу. Уведомление о завершении
-    # придёт отдельным результатом в одном из следующих раундов.
-    if (call.args or {}).get("background"):
+    working_dir = get_working_dir()
+    env = _utf8_env(working_dir=working_dir)
+    if call.args["background"]:
         job_id = start_background(
-            command,
-            get_working_dir(),
-            _utf8_env(),
-            timeout=Limits.BG_SHELL_TIMEOUT,
+            command=command,
+            cwd=working_dir,
+            env=env,
+            source_tool_call_id=call.id,
         )
         return ToolResult(
-            name=call.name,
+            name=call.tool_name,
             status="ok",
-            output=(
-                f"Started in background as {job_id}. Continue with other work — "
-                f"a notification with this command's output will arrive "
-                f"automatically once it finishes."
+            output=json.dumps(
+                {"task_id": job_id, "status": "running"},
+                ensure_ascii=False,
             ),
             exit_code=0,
             command=command,
         )
 
-    # Отменяемый shell проводим через process-group runner, чтобы Ctrl+C
-    # останавливал всю группу дочерних процессов. Это foreground-запуск:
-    # ему нужен обычный shell-таймаут, а не часовой background-таймаут.
-    from tools.cancellation import current_cancellation_scope
-
+    # Run the foreground command as a hidden managed job so external cancellation can stop its process.
     cancel_scope = current_cancellation_scope()
     if cancel_scope is not None:
         job_id = start_background(
-            command,
-            get_working_dir(),
-            _utf8_env(),
+            command=command,
+            cwd=working_dir,
+            env=env,
             visible=False,
             deliver_result=False,
-            timeout=_EXECUTION_TIMEOUT,
+            timeout=_FOREGROUND_TIMEOUT_SECONDS,
         )
-        cancel_scope.bind_job(job_id)
+        cancel_scope.bind_job(job_id=job_id)
         try:
-            result = wait_background_result(job_id)
-            result.name = call.name
+            result = wait_background_result(job_id=job_id)
+            result.name = call.tool_name
             return result
         finally:
-            cancel_scope.clear_job(job_id)
+            cancel_scope.clear_job(job_id=job_id)
 
-    # cd разрешён: команда выполняется в одном subprocess (shell=True), поэтому
-    # любой `cd` действует только внутри ЭТОГО вызова и не «утекает» между
-    # вызовами — следующий запуск снова стартует с cwd=get_working_dir().
-    # Это даёт агенту свободу работать в произвольных директориях
-    # (`cd /any/path && cmd`), не нарушая изоляцию субагентов.
-    from logger import debug, info
-
-    debug("tool.shell.start", command=command[:100], cwd=get_working_dir())
-    logger.info("shell exec: {!r} (cwd={})", command[:300], get_working_dir())
+    debug(event_name="tool.shell.start", command=command[:100], cwd=working_dir)
     run_kwargs = {
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "text": True,
-        "cwd": get_working_dir(),
-        "env": _utf8_env(),
+        "cwd": working_dir,
+        "env": env,
     }
     if sys.platform != "win32":
         run_kwargs["executable"] = "/bin/bash"
-        # A dedicated session makes the timeout cleanup include pipelines,
-        # backgrounded commands and grandchildren spawned by the shell.
         run_kwargs["start_new_session"] = True
+
     try:
-        process = subprocess.Popen(command, shell=True, **run_kwargs)
+        process = subprocess.Popen(args=command, shell=True, **run_kwargs)
         try:
-            stdout, stderr = process.communicate(timeout=_EXECUTION_TIMEOUT)
+            stdout, stderr = process.communicate(timeout=_FOREGROUND_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
-            _terminate_process_group(process)
+            _terminate_process_group(process=process)
             try:
-                stdout, stderr = process.communicate(timeout=2)
+                process.communicate(timeout=2)
             except subprocess.TimeoutExpired:
-                _terminate_process_group(process, force=True)
+                _terminate_process_group(process=process, force=True)
                 process.communicate()
-            logger.warning("shell timeout {}s: {!r}", _EXECUTION_TIMEOUT, command[:200])
+
+            logger.warning(
+                f"Shell timed out after {_FOREGROUND_TIMEOUT_SECONDS} seconds: {command[:200]!r}"
+            )
             return ToolResult(
-                name=call.name,
+                name=call.tool_name,
                 status="error",
-                output=f"Timeout: {_EXECUTION_TIMEOUT}s",
+                output=f"Timeout: {_FOREGROUND_TIMEOUT_SECONDS}s",
                 exit_code=-1,
                 command=command,
             )
 
-        info(
-            "tool.shell.end",
+        debug(
+            event_name="tool.shell.end",
             exit_code=process.returncode,
-            stdout_len=len(stdout or ""),
-            stderr_len=len(stderr or ""),
+            stdout_len=len(stdout),
+            stderr_len=len(stderr),
         )
-
-        parts = []
+        parts: list[str] = []
         if stdout:
             parts.append(stdout)
         if stderr:
             parts.append(f"[stderr]\n{stderr}")
 
-        output = "\n".join(parts) if parts else "(no output)"
-
         return ToolResult(
-            name=call.name,
+            name=call.tool_name,
             status="ok" if process.returncode == 0 else "error",
-            output=output,
+            output="\n".join(parts) if parts else "(no output)",
             exit_code=process.returncode,
             command=command,
         )
-
-    except Exception as e:
-        logger.opt(exception=True).error("shell crashed: {}", e)
+    except Exception as error:
+        logger.opt(exception=True).warning(f"shell crashed: {error}")
         return ToolResult(
-            name=call.name,
+            name=call.tool_name,
             status="error",
-            output=f"Error: {e}",
+            output=f"Error: {error}",
             exit_code=-1,
             command=command,
         )

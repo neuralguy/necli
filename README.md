@@ -1,128 +1,108 @@
 # necli
 
-**Русский** | [English](README.en.md)
+[Русский](README.ru.md) | **English**
 
-**necli** — терминальный AI-агент с интерактивным TUI и headless-режимом для сценариев CI. Клиент обращается к LLM-провайдерам напрямую по HTTP, поддерживает потоковую выдачу, вызовы инструментов, сохранение сессий, MCP/LSP, фоновую работу, субагентов и нативные движки для `.docx` и `.pptx`.
+**necli** is a terminal AI agent for code and documents. One engine runs in three modes: an interactive CLI, a headless runner for CI, and a Telegram bridge. The client talks to LLM providers directly over HTTP: no intermediate servers, and your keys stay with you.
+
+## Highlights
+
+- **Any provider in a minute.** Onboarding presets for ChatGPT (browser OAuth sign-in), OpenAI, Anthropic, Google, OpenRouter, Groq, xAI, and Ollama. Any other OpenAI-compatible or Anthropic-compatible endpoint can be added through the `/api` menu.
+- **Automatic key rotation.** Multiple keys per provider, each with a name, balance, RPM limit, and optional proxy. On rate limits or exhausted balance, the request retries with the next key automatically.
+- **Model routers.** Group models from different providers into one entry in `/models`. Use sequential fallback with an optional response timer in seconds, or send requests simultaneously and keep the first responding model while cancelling the others
+- **A companion that talks back.** necli doesn't stay silent: short first-person phrases in the empty input field, reactions to long idle periods, and `/poke` — a question outside the dialogue history. One toggle turns it off if you prefer quiet.
+- **Native `.docx` and `.pptx` engines.** Create, edit, and analyze real Word and PowerPoint documents: styles and tables, headers and footers, footnotes, formulas, slide rendering.
+- **Image search.** The `image_search` tool finds images on the web and downloads them into the project's `assets/images/`.
+- **Agent plumbing.** Cost-aware swarm with helper-model investigation/implementation and independent main-model verification, parallel subagents (up to 100 tasks with optional git-worktree isolation), long-term project and global memory, custom skills, MCP and LSP, background tasks.
+- **Headless mode.** `run` reads a prompt from stdin and writes the answer to stdout — ready for pipes, cron, and CI.
+- **Localization and themes.** The interface is available in English and Russian and ships 8 themes.
 
 <img src="docs/img/1.png" width="800"/>
 <img src="docs/img/2.png" width="800"/>
 <img src="docs/img/3.png" width="800"/>
 <img src="docs/img/4.png" width="800"/>
 
-Проект не хранит ключи API в коде. Рабочее состояние, сессии, конфигурация провайдеров и загруженные файлы по умолчанию располагаются в каталоге `.data/`, который исключён из Git. Для переноса пользовательских данных можно задать переменную окружения `NECLI_HOME`.
+The project does not store API keys in its source code. Runtime state, sessions, provider configuration, and uploaded files are stored in `.data/` by default, which is excluded from Git. Set the `NECLI_HOME` environment variable to keep user data in a different location.
 
-## Требования
+## Requirements
 
-| Компонент | Требование |
+| Component | Requirement |
 |---|---|
 | Python | **3.10+** |
-| Менеджер окружения | [uv](https://docs.astral.sh/uv/) |
-| Авторизация LLM | Вход через ChatGPT в браузере или API-ключ совместимого провайдера |
-| Операционная система | Linux, macOS или Windows; повышение лимита файловых дескрипторов выполняется только на Unix |
+| Environment manager | [uv](https://docs.astral.sh/uv/) |
+| LLM authentication | Browser sign-in with ChatGPT or an API key for a compatible provider |
+| Operating system | Linux, macOS, or Windows; the file descriptor limit is raised only on Unix |
 
-## Установка
+## Installation
 
-Установите `uv`, затем создайте синхронизированное окружение из зафиксированного `uv.lock`:
+Install `uv`, then create a synchronized environment from the committed `uv.lock`:
 
 ```bash
 pip install uv
 uv sync
 ```
 
-Для запуска линтера и тестов установите дополнительную группу разработки:
+Install the development extras to run the linter and test suite:
 
 ```bash
 uv sync --extra dev
 ```
 
-После синхронизации CLI доступен как `uv run necli`. Запуск через исходный файл также поддерживается для совместимости: `uv run python src/main.py`.
+After synchronization, run the CLI straight from the source tree: `uv run python src/main.py`.
 
-## Первый запуск
+## First Run
 
-Запустите интерактивный клиент и выберите провайдера. Верхний пункт `/api` — «Войти через ChatGPT» — откроет браузер, примет callback только на `localhost:1455` и будет автоматически обновлять сессию. Каждый новый запуск входа закрывает предыдущий локальный callback перед повторной попыткой. После авторизации верхняя строка превращается в `ChatGPT OAuth` с действиями использования, управления моделями и выхода; отдельная копия ChatGPT в списке провайдеров не показывается. Диалог по умолчанию стримится отдельными SSE-запросами; экспериментальное постоянное WebSocket-соединение можно включить через `extra.websocket: true` в определении провайдера. Оставшийся недельный лимит запрашивается в фоне при запуске и после моментального открытия `/api` или `/models`, показывается в обоих меню и в строке над вводом, а после каждого ответа также обновляется в фоне. API-ключи, модели и роутеры настраиваются через встроенные меню `/api` и `/models`; секреты не требуется передавать через аргументы командной строки.
+Onboarding helps you pick a provider preset or sign in to ChatGPT through the browser. Providers, keys, models, and routers are configured later through the built-in `/api` and `/models` menus, so secrets never need to be passed as command-line arguments. The refresh action at the bottom of `/models` updates all configured API catalogs concurrently, with add-only or replace modes, a 5-second discovery deadline per provider, and per-provider results
 
 ```bash
-uv run necli cli
+uv run python src/main.py cli
 ```
 
-Главные параметры интерактивной команды:
+Main options for the interactive command:
 
-| Параметр | Назначение |
+| Option | Purpose |
 |---|---|
-| `--api`, `-A` | Временно выбрать провайдера для текущего запуска. |
-| `--model`, `-m` | Указать id или отображаемое имя модели. |
-| `--workdir`, `-w` | Задать рабочую директорию агента. |
-| `--resume`, `-r` | Продолжить сессию по id или его префиксу. |
+| `--api`, `-A` | Temporarily select a provider for this run. |
+| `--model`, `-m` | Specify a model ID or display name. |
+| `--workdir`, `-w` | Set the agent's working directory. |
+| `--resume`, `-r` | Resume a session by its ID or ID prefix. |
 
-Shell-команды всегда запускаются из `--workdir`; локальная `.venv`/`venv` активируется для дочернего процесса автоматически. В интерфейсе пути файлов внутри рабочей директории показываются относительно корня, сохраняя абсолютную кликабельную ссылку.
+Shell commands run from `--workdir`; any inherited virtual environment is cleared, then a local `.venv` or `venv` is activated automatically for child processes. If a turn takes longer than a minute while you are in another window, you get a desktop notification when it finishes (toggle under `/settings` → Interface). Everyday workflows are covered by slash commands: `/git` for paginated change review, selective commit/stash, and commit history; `/goal` for persistent acceptance criteria with automatic model review; `/compress`, `/stats`, `/models`, `/api`, `/settings`, and more — see [DOCS.md](DOCS.md) for the full list.
 
-Если ход агента затянулся дольше минуты, а вы переключились в другое окно, по завершении придёт системное уведомление (Linux — `notify-send`, macOS — `osascript`, Windows — toast). Фокус терминала отслеживается через focus reporting; если терминал его не поддерживает, уведомление всё равно придёт. Переключатель — `/settings` → Interface → «Уведомления на рабочем столе» (при включении приходит пробный тост). В `/settings` → Interface → «Полные блоки» отдельно выбираются блоки инструментов и мыслей, которые раскрываются в compact- и full-режимах; остальные остаются сжатыми. В `/settings` → Model → «Параметры» настраиваются параметры генерации и таймаут ожидания следующего stream-чанка (1–3600 секунд), а в «Промпт модели» можно посмотреть первые пять строк пользовательских инструкций, включить или отключить их подмешивание в системный промпт и открыть файл в `$EDITOR`. При отключении используется встроенная роль. В отдельном разделе Memory можно включить или отключить память, просматривать записи, редактировать их в `$EDITOR` (по умолчанию `nano`) и удалять; при отключении записи не подмешиваются в промпт, а инструмент `memory` недоступен.
+## Documents: DOCX and PPTX
 
-## Headless и CI
+Both office formats are handled by built-in engines — the agent works with a document as a semantic structure (blocks, slides, shapes), not as a ZIP of XML. The `docx` and `pptx` tools are available to the model alongside shell and files: just ask in the dialogue.
 
-Команда `run` принимает запрос из stdin, выводит результат в stdout и возвращает код завершения. Это подходит для pipe, cron и CI.
+**DOCX.** Creation from scratch and surgical edits of existing files:
 
-```bash
-printf 'Сосчитай строки в Python-файлах проекта' \
-  | uv run necli run --quiet --allow-all
-```
+- headings, paragraphs with mixed formatting (rich runs), lists, tables, images, charts;
+- sections, headers and footers, footnotes, comments, tracked changes;
+- formulas from LaTeX: fractions, roots, matrices, limits, math alphabets — converted to native OMML; an unknown command raises a loud error instead of silently corrupting the document;
+- edits are addressed by block IDs: only the referenced fragments change, while untouched parts of the package are preserved losslessly — the document is never rebuilt from scratch;
+- structure and metadata inspection without loading the whole file; document themes, watermarks, and protection.
 
-По завершении хода в сокращённом режиме на stderr выводится сводка `✓ Worked 2m ⎿ 5⟳ · 12⚒︎ · c8K ↑12K ↓4K`, а прогресс инструментов идёт туда же построчно — stdout остаётся чистым под ответ. Для машинной обработки используйте `--json`; для полного отчёта (все ответы модели и вызовы инструментов с аргументами и выводом, каждое событие по одному разу) — `--full-json`. В headless-режиме интерактивные действия, требующие ответа пользователя, не выполняются.
+**PPTX.** Create decks from scratch or edit existing ones, including third-party templates:
 
-## Данные и безопасность
+- slides, text, shapes, pictures, and tables; layout and style changes without rebuilding the file;
+- slide rendering to SVG/PNG for visual verification of the result;
+- `validate` checks package integrity before the file reaches you.
 
-> **Не добавляйте `.data/` в репозиторий.** В нём могут находиться ключи API, история диалогов, вложения, конфигурация MCP и другие пользовательские данные.
+Reading is token-efficient too: `read` returns a compact representation (DOCX blocks or a PPTX deck overview) instead of raw text, so the agent understands a document for hundreds of tokens rather than tens of thousands.
 
-| Путь | Содержимое |
-|---|---|
-| `.data/config.json` | Основные настройки интерфейса и агентного режима. |
-| `.data/apis.json` | Провайдеры, ключи и fallback-роутеры. |
-| `.data/chatgpt_auth.json` | OAuth-токены ChatGPT; файл создаётся с правами `0600`. |
-| `.data/sessions/` | История и статистика сессий. |
-| `.data/memory/` | Долговременная память проекта и глобальная память. |
-| `.data/skills/` | Пользовательские и встроенные скиллы. |
+## Headless Mode and CI
 
-Полное описание архитектуры, форматов вызова инструментов, режимов, сессий, MCP, LSP, Telegram-моста и офисных движков находится в [DOCS.md](DOCS.md).
-
-## Разработка
-
-В проекте зафиксированы зависимости, конфигурация тестов и правила статического анализа. Перед отправкой изменений запустите:
+The `run` command reads a prompt from stdin, writes the result to stdout, and returns an exit code. This makes it suitable for pipes, cron jobs, and CI.
 
 ```bash
-uv sync --extra dev
-uv run ruff format --check src tests
-uv run ruff check src tests --no-cache
-uv run pytest -q
+printf 'Count the lines in the project Python files' \
+  | uv run python src/main.py run --quiet --allow-all
 ```
 
-Автоматическое форматирование и безопасные исправления линтера:
+When the turn finishes, the short mode prints a `✓ Worked 2m ⎿ 5⟳ · 12⚒︎ · c8K ↑12K ↓4K` summary to stderr (per-tool progress lines go there too), keeping stdout clean for the answer. Use `--json` for machine-readable output, or `--full-json` for a full report (every model response and tool call with args and output, each event once). To run once against any OpenAI-compatible endpoint without configuring a provider, pass `--base-url`, `--model`, and `--key` (or set `NECLI_API_KEY`); nothing is written to config. `--key` alone overrides the key of the configured provider in memory. Interactive actions that require user input are unavailable in headless mode.
 
-```bash
-uv run ruff format src tests
-uv run ruff check src tests --fix
-```
+## Documentation
 
-## Структура
+Architecture, agent loop, tool-call format, providers and routers, subagents, memory, MCP/LSP, the Telegram bridge with buffered silent-mode delivery, and office document engines — see [DOCS.md](DOCS.md).
 
-```text
-src/
-├── agent/          # цикл агента, потоковая обработка, субагенты
-├── apis/           # провайдеры, адаптеры, MCP и LSP
-├── commands/       # CLI-команды, slash-команды и меню
-├── config/         # настройки, пути, локализация и темы
-├── docx_engine/    # создание, изменение и анализ DOCX
-├── pptx_engine/    # создание, изменение, анализ и рендер PPTX
-├── session/         # хранение сессий и статистики
-├── tools/           # файловые, shell, сетевые и офисные инструменты
-└── ui/              # prompt_toolkit-интерфейс
+## License
 
-tests/              # регрессионные и модульные тесты
-```
-
-## Документация для разработчиков
-
-Архитектура, агентный цикл, формат tool-calls, устройство субагентов/памяти и структура кода — в [DOCS.md](DOCS.md).
-
-## Лицензия
-
-Проект распространяется по лицензии [Apache License 2.0](LICENSE).
+This project is licensed under the [Apache License 2.0](LICENSE).

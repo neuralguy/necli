@@ -1,11 +1,23 @@
-"""Pinned session IDs — отдельный JSON под .data/pinned_sessions.json."""
+"""Persist pinned session identifiers
+
+Objects:
+    _PATH: Locates the pinned-session JSON file
+    _LOCK: Serializes pin toggles
+    _load_failed: Prevents writes after an unreadable file was replaced with empty state in memory
+
+Functions:
+    _load: Reads pinned session identifiers
+    _save: Persists pinned session identifiers
+    get_pinned: Returns pinned session identifiers
+    toggle: Toggles one session identifier and returns its persisted state
+"""
 
 import json
 import threading
 
-from config._atomic import atomic_write_json
+from config.atomic import atomic_write_json
+from config.logger import logger
 from config.paths import BASE_DIR
-from logger import logger
 
 _PATH = BASE_DIR / "pinned_sessions.json"
 _LOCK = threading.RLock()
@@ -13,6 +25,7 @@ _load_failed = False
 
 
 def _load() -> set[str]:
+    """Read pinned session identifiers without exposing mutable shared state"""
     global _load_failed
     if not _PATH.exists():
         _load_failed = False
@@ -23,37 +36,50 @@ def _load() -> set[str]:
             raise ValueError("root must be a JSON array")
         _load_failed = False
         return {str(x) for x in data}
-    except (json.JSONDecodeError, OSError, ValueError) as e:
+    except (json.JSONDecodeError, OSError, ValueError) as error:
         _load_failed = True
-        logger.warning("pinned.load failed: {}", e)
+        logger.warning(f"Pinned-session load failed: {error}")
         return set()
 
 
 def _save(ids: set[str]) -> bool:
+    """Persist pinned session identifiers unless the source file was unreadable"""
+
     if _load_failed:
-        logger.error("refusing to overwrite unreadable pinned sessions file: {}", _PATH)
+        logger.warning(f"Refusing to overwrite unreadable pinned-session file: {_PATH}")
         return False
     try:
         _PATH.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(_PATH, sorted(ids))
+        atomic_write_json(path=_PATH, data=sorted(ids))
         return True
-    except OSError as e:
-        logger.error("pinned.save failed: {}", e)
+    except OSError as error:
+        logger.warning(f"Pinned-session save failed: {error}")
         return False
 
 
 def get_pinned() -> set[str]:
+    """Return pinned session identifiers"""
     return _load()
 
 
 def toggle(sid: str) -> bool:
-    """Toggle pin для session_id. Возвращает новое состояние (True = pinned)."""
+    """Toggle one session identifier and return its persisted state"""
     with _LOCK:
         ids = _load()
         if _load_failed:
             return sid in ids
+
         if sid in ids:
             ids.discard(sid)
-            return False if _save(ids) else True
+
+            if _save(ids=ids):
+                return False
+
+            return True
+
         ids.add(sid)
-        return True if _save(ids) else False
+
+        if _save(ids=ids):
+            return True
+
+        return False

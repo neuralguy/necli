@@ -1,154 +1,222 @@
-"""Меню /skills: список навыков и карточка навыка.
+"""Manage discovered and user-defined skills through interactive command menus
 
-Карточка (описание, путь, начало текста) раньше печаталась в scrollback на
-каждом витке цикла и дублировалась там после каждого нажатия. Теперь она —
-часть виджета; события показываются динамическим notice.
+Functions:
+    _skill_detail_menu: Opens enablement, editing, and deletion actions for one skill
+    _skill_create_interactive: Collects fields for a new user skill and opens it for editing
+    skills_interactive: Opens the skill list and create action
 """
 
 from commands.menus._editor import editor_command, open_in_editor
 from commands.menus._style import card_menu, confirm_delete
-from config.i18n import t as _
+from config.i18n import t as tr
+from config.paths import USER_SKILLS_DIR
 from skills import (
     activate_skill,
     create_skill,
     deactivate_skill,
-    get_skills_dir,
+    discover_skills,
     is_skill_active,
-    list_skills,
+    is_user_skill,
     load_skill,
     remove_skill,
 )
+from skills.manager import SkillInfo
 from ui import overlays
 
 
-async def skills_interactive():
+async def _skill_detail_menu(skill: SkillInfo) -> None:
+    """Open enablement, editing, and deletion actions for one skill"""
+
     while True:
-        all_skills = list_skills()
-        if not all_skills:
-            choice = await card_menu(
-                [{"label": _("skills.create"), "action": True}],
-                title=_("skills.title"),
-                facts=[_("skills.no_skills", dir=get_skills_dir())],
-            )
-            if choice == 0:
-                await _skill_create_interactive()
-                continue
-            return
+        active = is_skill_active(name=skill.name)
+        body_lines = [
+            line for line in skill.body[:400].splitlines() if line.strip()
+        ][:6]
 
-        active_n = sum(1 for s in all_skills if is_skill_active(s.name))
-        items = [
-            {
-                "icon": "●" if is_skill_active(s.name) else "·",
-                "icon_style": "success" if is_skill_active(s.name) else "dim",
-                "label": s.name,
-                "hint": s.description or "—",
-                "badge": _("skills.active") if is_skill_active(s.name) else "",
-                "badge_style": "success",
-            }
-            for s in all_skills
-        ]
-        items.append(
-            {"label": _("skills.create"), "hint": str(get_skills_dir()), "action": True}
-        )
+        if active:
+            toggle_label = tr(key="skills.toggle_disable")
+            toggle_hint = tr(key="skills.toggle_hint_off")
+            toggle_icon = "○"
+            toggle_style = "warning"
+            status = tr(key="skills.active")
+            status_style = "success"
+        else:
+            toggle_label = tr(key="skills.toggle_enable")
+            toggle_hint = tr(key="skills.toggle_hint_on")
+            toggle_icon = "●"
+            toggle_style = "success"
+            status = tr(key="skills.inactive")
+            status_style = "muted"
 
-        choice = await card_menu(
-            items,
-            title=_("skills.title"),
-            facts=[f"{len(all_skills)} · {active_n} {_('skills.active')}"],
-        )
-        if choice is None:
-            return
-        if choice == len(all_skills):
-            await _skill_create_interactive()
-            continue
-
-        skill = all_skills[choice]
-        action = await _skill_detail_menu(skill)
-        if action == "back":
-            continue
-        return
-
-
-async def _skill_detail_menu(skill):
-    while True:
-        active = is_skill_active(skill.name)
-
-        # Начало текста навыка — часть карточки. Больше строк, чем влезает,
-        # CardMenu отбросит сам: список действий важнее превью.
-        body_lines = [ln for ln in skill.body[:400].splitlines() if ln.strip()][:6]
-        toggle = _("skills.toggle_disable") if active else _("skills.toggle_enable")
         actions = [
             {
-                "label": toggle,
-                "hint": _("skills.toggle_hint_off")
-                if active
-                else _("skills.toggle_hint_on"),
-                "icon": "○" if active else "●",
-                "icon_style": "warning" if active else "success",
-                "action": True,
-            },
-            {
-                "label": _("skills.edit"),
-                "hint": editor_command(),
-                "icon": "✎",
-                "icon_style": "dim",
-                "action": True,
-            },
-            {
-                "label": _("api.delete"),
-                "hint": _("api.delete_permanent"),
-                "icon": "✗",
-                "icon_style": "error",
-                "action": True,
-            },
-            {"label": _("common.back"), "icon": " "},
+                "label": toggle_label,
+                "hint": toggle_hint,
+                "icon": toggle_icon,
+                "icon_style": toggle_style,
+                "action": "toggle",
+            }
         ]
+
+        if is_user_skill(skill=skill):
+            actions.extend(
+                [
+                    {
+                        "label": tr(key="skills.edit"),
+                        "hint": editor_command(),
+                        "icon": "✎",
+                        "icon_style": "dim",
+                        "action": "edit",
+                    },
+                    {
+                        "label": tr(key="api.delete"),
+                        "hint": tr(key="api.delete_permanent"),
+                        "icon": "✗",
+                        "icon_style": "error",
+                        "action": "delete",
+                    },
+                ]
+            )
+
+        if skill.description:
+            description = skill.description
+        else:
+            description = tr(key="skills.no_description")
+
         choice = await card_menu(
-            actions,
+            items=actions,
             title=skill.name,
-            status=_("skills.active") if active else _("skills.inactive"),
-            status_style="success" if active else "muted",
+            status=status,
+            status_style=status_style,
             facts=[
-                skill.description or _("skills.no_description"),
+                description,
                 str(skill.path / "SKILL.md"),
                 *body_lines,
             ],
         )
 
-        if choice is None or choice == 3:
-            return "back"
+        if choice is None:
+            return
 
-        if choice == 0:
+        action = actions[choice]["action"]
+
+        if action == "toggle":
             if active:
-                deactivate_skill(skill.name)
+                deactivate_skill(name=skill.name)
             else:
-                activate_skill(skill.name)
-            return "back"
+                activate_skill(name=skill.name)
 
-        if choice == 1:
-            skill_file = str(skill.path / "SKILL.md")
-            try:
-                await open_in_editor(skill_file)
-                skill = load_skill(skill.name)
-                if skill is None:
-                    return "back"
-            except Exception:
-                pass
+            return
+
+        if action == "edit":
+            await open_in_editor(path=str(skill.path / "SKILL.md"))
+            reloaded = load_skill(name=skill.name)
+
+            if reloaded is None:
+                return
+
+            skill = reloaded
             continue
 
-        if choice == 2:
-            if await confirm_delete(_("skills.delete_q", name=skill.name)):
-                remove_skill(skill.name)
-                return "back"
-            continue
+        if await confirm_delete(question=tr(key="skills.delete_q", name=skill.name)):
+            remove_skill(name=skill.name)
+            return
 
 
-async def _skill_create_interactive():
-    name = await overlays.ask_text(f"{_('skills.field_name')}:")
+async def _skill_create_interactive() -> None:
+    """Collect fields for a new user skill and open it for editing"""
+    name = await overlays.ask_text(label=f"{tr(key='skills.field_name')}:")
+
     if not name:
         return
-    desc = await overlays.ask_text(f"{_('skills.field_description')}:")
-    if desc is None:
-        return  # esc в любом поле отменяет создание, как прежний Ctrl+C
-    skill = create_skill(name, desc or name, f"# {name}\n\nSkill instructions here.")
-    await open_in_editor(str(skill.path / "SKILL.md"))
+
+    description = await overlays.ask_text(
+        label=f"{tr(key='skills.field_description')}:"
+    )
+
+    if description is None:
+        return
+
+    if not description:
+        description = name
+
+    skill = create_skill(
+        name=name,
+        description=description,
+        content=f"# {name}\n\nSkill instructions here",
+    )
+    await open_in_editor(path=str(skill.path / "SKILL.md"))
+
+
+async def skills_interactive() -> None:
+    """Open the skill list and create action"""
+
+    while True:
+        skills = discover_skills()
+
+        if not skills:
+            choice = await card_menu(
+                items=[{"label": tr(key="skills.create"), "action": True}],
+                title=tr(key="skills.title"),
+                facts=[tr(key="skills.no_skills", dir=USER_SKILLS_DIR)],
+            )
+
+            if choice == 0:
+                await _skill_create_interactive()
+                continue
+
+            return
+
+        active_count = 0
+        items: list[dict] = []
+
+        for skill in skills:
+            active = is_skill_active(name=skill.name)
+
+            if active:
+                active_count += 1
+                icon = "●"
+                icon_style = "success"
+                badge = tr(key="skills.active")
+            else:
+                icon = "·"
+                icon_style = "dim"
+                badge = ""
+
+            if skill.description:
+                hint = skill.description
+            else:
+                hint = "—"
+
+            items.append(
+                {
+                    "icon": icon,
+                    "icon_style": icon_style,
+                    "label": skill.name,
+                    "hint": hint,
+                    "badge": badge,
+                    "badge_style": "success",
+                }
+            )
+
+        items.append(
+            {
+                "label": tr(key="skills.create"),
+                "hint": str(USER_SKILLS_DIR),
+                "action": True,
+            }
+        )
+        choice = await card_menu(
+            items=items,
+            title=tr(key="skills.title"),
+            facts=[f"{len(skills)} · {active_count} {tr(key='skills.active')}"],
+        )
+
+        if choice is None:
+            return
+
+        if choice == len(skills):
+            await _skill_create_interactive()
+            continue
+
+        await _skill_detail_menu(skill=skills[choice])

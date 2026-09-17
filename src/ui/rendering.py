@@ -1,27 +1,37 @@
-"""Conversion and layout helpers for terminal renderables."""
+"""Convert Rich renderables to terminal strings and inspect their layout
+
+Classes:
+    RichBridge - Converts Rich renderables into ANSI text for prompt-toolkit windows
+        __init__ - Stores the Rich color system used for conversions
+        to_ansi - Converts one renderable to ANSI text at a requested width
+
+Functions:
+    ansi_rows - Counts terminal rows in an ANSI string
+    _renderable_ends_blank - Reports whether a Rich renderable ends with a blank row
+    _raw_ends_blank - Reports whether raw terminal text ends with a blank row
+"""
 
 from __future__ import annotations
 
 import io
-import logging
 from typing import Any
 
 from rich.console import Console
 
-logger = logging.getLogger(__name__)
-
 
 class RichBridge:
-    """Рендерит Rich-объекты в ANSI-строки для показа внутри Application."""
+    """Convert Rich renderables into ANSI text for prompt-toolkit windows"""
 
     def __init__(self, color_system: str = "truecolor") -> None:
+        """Store the Rich color system used for conversions"""
         self.color_system = color_system
 
     def to_ansi(self, renderable: Any, width: int) -> str:
-        if renderable is None:
-            return ""
+        """Convert one renderable to ANSI text at a requested width"""
+
         if isinstance(renderable, str):
             return renderable
+
         buf = io.StringIO()
         con = Console(
             file=buf,
@@ -32,42 +42,44 @@ class RichBridge:
             legacy_windows=False,
             highlight=False,
         )
-        try:
-            con.print(renderable, end="")
-        except Exception:
-            logger.debug("rich→ansi failed", exc_info=True)
-            return ""
+
+        con.print(renderable, end="")
         return buf.getvalue()
 
 
 def ansi_rows(s: str) -> int:
-    """Сколько строк займёт готовый ANSI-текст."""
+    """Count terminal rows in an ANSI string"""
     s = s.rstrip("\n")
-    return s.count("\n") + 1 if s else 0
+
+    if not s:
+        return 0
+
+    return s.count("\n") + 1
 
 
 def _renderable_ends_blank(renderable: Any) -> bool:
-    """Оставит ли Rich-объект после себя пустую строку в scrollback.
+    """Report whether a Rich renderable ends with a blank row"""
 
-    Нужно, чтобы отбивка перед динамической зоной не удваивалась: агент сам
-    печатает пустую строку-разделитель перед каждым элементом хода, и своя
-    отбивка зоны поверх неё давала бы две пустые подряд.
-    """
-    if renderable is None:
-        return True
     if isinstance(renderable, str):
         return not renderable.strip()
-    plain = getattr(renderable, "plain", None)  # rich.text.Text
+
+    plain = getattr(renderable, "plain", None)
+
     if isinstance(plain, str):
         return not plain.strip()
-    parts = getattr(renderable, "renderables", None)  # rich.console.Group
+
+    parts = getattr(renderable, "renderables", None)
+
     if parts:
-        return _renderable_ends_blank(parts[-1])
+        return _renderable_ends_blank(renderable=parts[-1])
+
     return False
 
 
 def _raw_ends_blank(text: str) -> bool:
-    """То же для готовой строки с ANSI (её пишут байт в байт, без Rich)."""
+    """Report whether raw terminal text ends with a blank row"""
+
     if not text.endswith("\n"):
         return False
+
     return not text[:-1].rsplit("\n", 1)[-1].strip()

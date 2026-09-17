@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
-import hmac
 import os
 import struct
 
@@ -47,25 +45,3 @@ def hash_protection_password(
         "spinCount": spin_count,
         "algorithmSid": 14,
     }
-
-
-def verify_protection_password(password: str, protection: dict) -> bool:
-    if not isinstance(protection, dict):
-        return False
-    expected = protection.get("hash")
-    # Absence of a protection hash is not a successful password verification.
-    # Callers that want to know whether protection is enabled should test that
-    # separately instead of conflating "not protected" with "password valid".
-    if not expected:
-        return False
-    try:
-        if int(protection.get("algorithmSid", 14)) != 14:
-            return False
-        spin = _validated_spin(protection.get("spinCount", DEFAULT_SPIN_COUNT))
-        salt_text = protection.get("salt") or ""
-        salt = base64.b64decode(str(salt_text), validate=True) if salt_text else b""
-        expected_bytes = base64.b64decode(str(expected), validate=True)
-        h = _iterated_sha512(password, salt, spin)
-        return hmac.compare_digest(h, expected_bytes)
-    except (ValueError, TypeError, binascii.Error):
-        return False

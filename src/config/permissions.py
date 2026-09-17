@@ -1,16 +1,22 @@
-"""Система подтверждений для инструментов агента.
+"""Resolve and persist tool permission decisions by scope
 
-Три уровня хранения:
-- forever: в .data/config.json под ключом 'tool_permissions'
-- process: в памяти процесса CLI (живёт до выхода)
-- session: в памяти, сбрасывается по /new
+Objects:
+    Decision: Restricts permission decisions to ask, allow, or deny
+    Scope: Restricts permission storage to session, process, or permanent state
+    _PROCESS: Stores process-scoped decisions
+    _SESSION: Stores session-scoped decisions
+    _LOCK: Serializes permission reads and writes
 
-Значения:
-- 'ask'   — спрашивать каждый раз (дефолт для всех)
-- 'allow' — выполнять без подтверждения
-- 'deny'  — отказывать без подтверждения
-
-Приоритет проверки: session > process > forever > 'ask' (default).
+Functions:
+    _forever_all: Reads valid permanent permission decisions
+    _set_forever: Persists one permanent permission decision
+    _lookup: Resolves the highest-priority explicit or wildcard decision
+    get_decision: Returns the effective decision for a tool
+    get_scope: Returns the scope providing a tool's effective decision
+    set_decision: Stores or clears a decision in one scope
+    reset_tool: Clears one tool from every scope
+    reset_session: Clears session-scoped decisions
+    reset_all: Clears every permission scope
 """
 
 from __future__ import annotations
@@ -29,12 +35,12 @@ _SESSION: dict[str, Decision] = {}
 _LOCK = threading.RLock()
 
 
-# ── чтение/запись forever-уровня ──
 
 
 @synchronized(_LOCK)
 def _forever_all() -> dict[str, Decision]:
-    raw = config.get("tool_permissions", {})
+    """Read valid permanent permission decisions"""
+    raw = config.get(key="tool_permissions", default={})
     if not isinstance(raw, dict):
         return {}
     return {k: v for k, v in raw.items() if v in ("ask", "allow", "deny")}
@@ -42,30 +48,27 @@ def _forever_all() -> dict[str, Decision]:
 
 @synchronized(_LOCK)
 def _set_forever(tool: str, decision: Decision) -> None:
+    """Persist one permanent permission decision"""
     all_ = _forever_all()
     if decision == "ask":
         all_.pop(tool, None)
     else:
         all_[tool] = decision
-    config.set_value("tool_permissions", all_)
+    config.set_value(key="tool_permissions", value=all_)
 
 
-# ── публичное API ──
 
 
 @synchronized(_LOCK)
 def _lookup(tool: str) -> tuple[Decision, Scope] | None:
-    """Находит эффективное решение и его уровень.
-
-    Приоритет — scope-first, внутри уровня явный tool важнее "*":
-    session explicit, session *, process explicit, process *,
-    forever explicit, forever *. Возвращает None, если решения нет.
-    """
-    for scope, store in (
+    """Resolve the highest-priority explicit or wildcard decision"""
+    stores: tuple[tuple[Scope, dict[str, Decision]], ...] = (
         ("session", _SESSION),
         ("process", _PROCESS),
         ("forever", _forever_all()),
-    ):
+    )
+
+    for scope, store in stores:
         if tool in store:
             return store[tool], scope
         if "*" in store:
@@ -75,34 +78,37 @@ def _lookup(tool: str) -> tuple[Decision, Scope] | None:
 
 @synchronized(_LOCK)
 def get_decision(tool: str) -> Decision:
-    """Возвращает текущее эффективное решение для инструмента.
+    """Return the effective decision for a tool"""
+    found = _lookup(tool=tool)
 
-    Wildcard "*" в любом уровне действует как fallback для всех tools,
-    которые не имеют явного решения. Приоритет уровней сохраняется:
-    более высокий уровень (session) побеждает даже своей звездой более
-    низкий уровень (forever) с явным решением.
-    """
-    found = _lookup(tool)
-    return found[0] if found else "ask"
+    if found is None:
+        return "ask"
+
+    return found[0]
 
 
 @synchronized(_LOCK)
 def get_scope(tool: str) -> Scope | None:
-    """Возвращает уровень, на котором установлено решение (None если ask по дефолту)."""
-    found = _lookup(tool)
-    return found[1] if found else None
+    """Return the scope providing a tool's effective decision"""
+    found = _lookup(tool=tool)
+
+    if found is None:
+        return None
+
+    return found[1]
 
 
 @synchronized(_LOCK)
 def set_decision(tool: str, decision: Decision, scope: Scope) -> None:
+    """Store or clear a decision in one scope"""
+
     if decision == "ask":
-        # Сброс на указанном уровне
         if scope == "session":
             _SESSION.pop(tool, None)
         elif scope == "process":
             _PROCESS.pop(tool, None)
         else:
-            _set_forever(tool, "ask")
+            _set_forever(tool=tool, decision="ask")
         return
 
     if scope == "session":
@@ -110,26 +116,26 @@ def set_decision(tool: str, decision: Decision, scope: Scope) -> None:
     elif scope == "process":
         _PROCESS[tool] = decision
     else:
-        _set_forever(tool, decision)
+        _set_forever(tool=tool, decision=decision)
 
 
 @synchronized(_LOCK)
 def reset_tool(tool: str) -> None:
-    """Сбрасывает все три уровня → 'ask' для конкретного инструмента."""
+    """Clear one tool from every permission scope"""
     _SESSION.pop(tool, None)
     _PROCESS.pop(tool, None)
-    _set_forever(tool, "ask")
+    _set_forever(tool=tool, decision="ask")
 
 
 @synchronized(_LOCK)
 def reset_session() -> None:
-    """Очищает только session-уровень. Вызывается по /new."""
+    """Clear session-scoped permission decisions"""
     _SESSION.clear()
 
 
 @synchronized(_LOCK)
 def reset_all() -> None:
-    """Полный сброс всех уровней."""
+    """Clear every permission scope"""
     _SESSION.clear()
     _PROCESS.clear()
-    config.set_value("tool_permissions", {})
+    config.set_value(key="tool_permissions", value={})

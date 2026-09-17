@@ -1,13 +1,45 @@
-"""Чистый, иерархичный оверлей статистики команды /stats.
+"""Collect and render interactive and headless session, turn, and history statistics
 
-На первом экране остаются только четыре главных числа, заполнение контекста и
-разбивка токенов. Подробности вынесены в два соседних раздела: ходы текущего
-диалога и общая история. Так статистику можно прочитать за несколько секунд,
-а редкие данные не конкурируют с главным итогом.
+Constants:
+    GUTTER - Reserves terminal cells around rendered statistic rows
+    SECTIONS - Defines the selectable statistic sections
 
-Все токены и цены берутся из usage провайдера по тем же правилам, что и
-`Session._compute_cost`. Длительность хода считается по timestamp user →
-последний assistant: поле `Message.duration` в истории не заполняется.
+Classes:
+    Turn - Stores aggregated usage for one user turn
+    Snapshot - Stores a stable session-statistics snapshot
+    Body - Stores rendered section rows and selection metadata
+    StatsOverlay - Presents session, turn, and history statistics in the shell overlay
+        __init__ - Initializes the snapshot and active section selection
+        _stats - Returns the statistics object for the active section
+        _body - Builds the rendered body for the active section
+        _tabs - Renders section tabs for the overlay header
+        render - Renders the complete statistics overlay
+        version - Returns the render-cache key for current statistics state
+        _render - Renders the active statistics section into terminal rows
+        hint - Returns keyboard hints for statistics navigation
+        _move - Moves the current selection within the active statistics body
+        handle_key - Handles section navigation, selection movement, and closing
+
+Functions:
+    _cell - Clips and aligns one terminal table cell
+    _bar_plain - Builds an unstyled proportional usage bar
+    _bar - Builds a styled proportional usage bar
+    _plural - Formats a localized statistic count label
+    _dur - Formats a duration for statistics output
+    _money - Formats a statistic cost value
+    _metric_grid - Builds a compact metric grid for wide statistic sections
+    _inline_metrics - Builds wrapped inline statistic metrics
+    _body_rows - Converts rendered lines into selectable body rows
+    _usage_int - Reads an integer provider-usage field from a message
+    _msg_cost - Calculates billed assistant cost from normalized usage
+    _collect_turns - Aggregates session messages into user turns
+    collect - Builds a statistics snapshot for a session
+    _section_session - Builds the current-session summary section
+    _section_turns - Builds the current-session turn section
+    _section_history - Builds the persisted history section
+    _flat - Flattens a rendered body for headless output
+    _static_summary - Builds the headless statistics summary
+    stats_interactive - Opens the statistics overlay or prints the headless summary
 """
 
 from __future__ import annotations
@@ -15,12 +47,18 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-import models as app_models
-from config.i18n import format_duration, get_lang
+from rich.console import Console
+from rich.text import Text
+
+import apis.model_catalog as app_models
+from config.constants import DEFAULT_CONTEXT_LIMIT
+from config.i18n import format_duration
 from config.i18n import t as tr
-from logger import logger
-from session import Session, storage
+from config.logger import logger
+from session import storage
+from session.session import Session
 from ui.formatting import format_cost, format_tokens
+from ui.overlay import Overlay
 from ui.overlays import (
     BOLD,
     DIM,
@@ -39,52 +77,57 @@ from ui.overlays import (
     spacer,
     strip_ansi,
 )
-from ui.shell import Overlay, get_shell
+from ui.shell import get_shell
 
-# `row` занимает четыре ячейки слева и одну справа. Все внутренние колонки
-# считаются с тем же запасом, чтобы ни одна строка не переполняла терминал.
 GUTTER = 5
-NAME_CAP = 34
+SECTIONS = ("session", "turns", "history")
 
 
 def _cell(text: str, width: int, right: bool = False) -> str:
-    """Обрезать и выровнять строку в колонке с учётом ANSI и Unicode."""
-    return pad(clip(text, width), width, "right" if right else "left")
+    """Clip and align text within one terminal cell"""
+    alignment = "left"
+
+    if right:
+        alignment = "right"
+
+    return pad(s=clip(s=text, width=width), width=width, align=alignment)
 
 
 def _bar_plain(ratio: float, width: int) -> str:
+    """Build an unstyled proportional usage bar"""
     ratio = max(0.0, min(float(ratio), 1.0))
     filled = round(width * ratio)
+
     if ratio > 0 and filled == 0:
         filled = 1
+
     return "█" * filled + "░" * (width - filled)
 
 
 def _bar(ratio: float, width: int) -> str:
-    plain = _bar_plain(ratio, width)
+    """Build a styled proportional usage bar"""
+    plain = _bar_plain(ratio=ratio, width=width)
     filled = plain.count("█")
-    return f"{role_fg('bar_filled')}{'█' * filled}{RESET}{DIM}{'░' * (width - filled)}{RESET}"
+    return f"{role_fg(role='bar_filled')}{'█' * filled}{RESET}{DIM}{'░' * (width - filled)}{RESET}"
 
 
 def _plural(n: int, noun: str) -> str:
-    if get_lang() == "ru":
-        if n % 10 == 1 and n % 100 != 11:
-            form = "one"
-        elif n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
-            form = "few"
-        else:
-            form = "many"
-    else:
-        form = "one" if n == 1 else "many"
-    return tr(f"stats.count_{noun}_{form}", n=n)
+    """Format a localized statistic count label"""
+    return tr(key=f"stats.count_{noun}", n=n)
 
 
 def _dur(seconds: float) -> str:
-    return format_duration(seconds, decimal_seconds=True, milliseconds=True)
+    """Format a duration for statistics output"""
+    return format_duration(seconds=seconds, decimal_seconds=True, milliseconds=True)
 
 
 def _money(cost: float) -> str:
-    return "$0" if not cost else format_cost(cost)
+    """Format a statistic cost value"""
+
+    if not cost:
+        return "$0"
+
+    return format_cost(cost=cost)
 
 
 def _metric_grid(
@@ -93,53 +136,64 @@ def _metric_grid(
     *,
     max_columns: int,
 ) -> list[str]:
-    """Двухстрочная сетка: крупные значения сверху, тихие подписи снизу."""
+    """Build a compact metric grid for wide statistic sections"""
+
     if not metrics:
         return []
+
     inner = max(1, width - GUTTER)
     columns = min(len(metrics), max_columns, max(1, inner // 14))
     column_width = max(1, inner // columns)
     lines: list[str] = []
+
     for start in range(0, len(metrics), columns):
         chunk = metrics[start : start + columns]
         values = "".join(
-            _cell(paint(value, role, bold=True), column_width)
+            _cell(text=paint(text=value, role=role, bold=True), width=column_width)
             for _label, value, role in chunk
         )
         labels = "".join(
-            _cell(f"{DIM}{label}{RESET}", column_width)
-            for label, _value, _role in chunk
+            _cell(text=f"{DIM}{label}{RESET}", width=column_width) for label, _value, _role in chunk
         )
         lines.extend((values, labels))
+
     return lines
 
 
 def _inline_metrics(metrics: list[tuple[str, str, str]], width: int) -> list[str]:
-    """Компактные показатели `подпись значение`, с переносом целыми блоками."""
+    """Build wrapped inline statistic metrics"""
     separator = f"{DIM}  ·  {RESET}"
     lines: list[str] = []
     current = ""
+
     for label, value, role in metrics:
         label = label[:1].upper() + label[1:]
-        metric = f"{DIM}{label}{RESET} {paint(value, role, bold=True)}"
-        candidate = metric if not current else current + separator + metric
-        if current and cell_width(candidate) > width:
+        metric = f"{DIM}{label}{RESET} {paint(text=value, role=role, bold=True)}"
+        candidate = metric
+
+        if current:
+            candidate = current + separator + metric
+
+        if current and cell_width(s=candidate) > width:
             lines.append(current)
             current = metric
         else:
             current = candidate
+
     if current:
         lines.append(current)
+
     return lines
 
 
 def _body_rows(lines: list[str]) -> list[tuple[str, str]]:
-    return [(strip_ansi(line), line) for line in lines]
+    """Convert rendered lines into selectable body rows"""
+    return [(strip_ansi(s=line), line) for line in lines]
 
 
 @dataclass
 class Turn:
-    """User-реплика и все ответы модели до следующей user-реплики."""
+    """Store aggregated usage for one user turn"""
 
     num: int
     ts: float
@@ -157,12 +211,12 @@ class Turn:
 
 @dataclass
 class Snapshot:
-    """Снимок текущей сессии, который не пересчитывается на каждом кадре."""
+    """Store a stable session-statistics snapshot"""
 
     title: str = ""
     model: str = ""
     context_used: int = 0
-    context_limit: int = app_models.DEFAULT_CONTEXT_LIMIT
+    context_limit: int = DEFAULT_CONTEXT_LIMIT
     billed_input: int = 0
     output: int = 0
     reasoning: int = 0
@@ -173,38 +227,51 @@ class Snapshot:
 
 
 def _usage_int(msg, key: str) -> int:
-    usage = msg.usage if isinstance(msg.usage, dict) else None
+    """Read an integer provider-usage field from a message"""
+    usage = None
+
+    if isinstance(msg.usage, dict):
+        usage = msg.usage
+
     if not usage:
         return 0
+
     try:
         return int(usage.get(key) or 0)
     except (TypeError, ValueError):
         return 0
 
 
-def _msg_cost(msg, input_buffer: list[int]) -> tuple[float, int, int]:
-    price_in, price_out = app_models.get_pricing(msg.model or "unknown")
-    input_tokens = _usage_int(msg, "input")
-    output_tokens = _usage_int(msg, "output")
-    if not input_tokens and not output_tokens:
-        input_tokens = sum(input_buffer)
-        output_tokens = msg.tokens
-    elif not output_tokens:
-        output_tokens = msg.tokens
-    usage = msg.usage if isinstance(msg.usage, dict) else {}
-    cost = app_models.input_cost_with_cache(
-        input_tokens,
-        price_in,
-        cache_read_tokens=_usage_int(msg, "cache_read"),
-        cache_read_factor=usage.get("cache_read_factor", 0.1),
-    ) + output_tokens * price_out / 1_000_000
-    return cost, input_tokens, output_tokens
+def _msg_cost(
+    msg,
+    model: str | None,
+    input_tokens: int,
+    output_tokens: int,
+    usage: dict | None,
+) -> float:
+    """Calculate billed assistant cost from normalized usage"""
+    price_in, price_out = app_models.get_pricing(model=model or "unknown")
+    usage = usage or {}
+    cost = (
+        app_models.input_cost_with_cache(
+            input_tokens=input_tokens,
+            input_price=price_in,
+            cache_creation_tokens=_usage_int(msg=msg, key="cache_creation"),
+            cache_creation_factor=float(usage.get("cache_creation_factor", 1.25)),
+            cache_read_tokens=_usage_int(msg=msg, key="cache_read"),
+            cache_read_factor=float(usage.get("cache_read_factor", 0.1)),
+        )
+        + output_tokens * price_out / 1_000_000
+    )
+    return cost
 
 
 def _collect_turns(session: Session) -> list[Turn]:
+    """Aggregate session messages into user turns"""
     turns: list[Turn] = []
     current: Turn | None = None
-    input_buffer: list[int] = []
+    assistant_usage = iter(session.assistant_usage())
+
     for msg in session.messages:
         if msg.role == "user":
             current = Turn(
@@ -222,49 +289,57 @@ def _collect_turns(session: Session) -> list[Turn]:
                 replies=0,
             )
             turns.append(current)
-            input_buffer = [msg.tokens]
             continue
-        if msg.role in ("system", "tool_result"):
-            input_buffer.append(msg.tokens)
+
+        if msg.role != "assistant":
             continue
-        if msg.role != "assistant" or current is None:
+
+        model, input_tokens, output_tokens, usage = next(assistant_usage)
+
+        if current is None:
             continue
-        cost, input_tokens, output_tokens = _msg_cost(msg, input_buffer)
-        input_buffer = []
+
+        cost = _msg_cost(
+            msg=msg,
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            usage=usage,
+        )
         current.replies += 1
         current.cost += cost
         current.input_tokens += input_tokens
         current.output_tokens += output_tokens
         current.prompt_tokens = max(current.prompt_tokens, input_tokens)
-        current.reasoning += _usage_int(msg, "reasoning")
-        current.cache_read += _usage_int(msg, "cache_read")
-        current.model = msg.model or current.model
+        current.reasoning += _usage_int(msg=msg, key="reasoning")
+        current.cache_read += _usage_int(msg=msg, key="cache_read")
+        current.model = model or current.model
         current.wall = max(0.0, msg.timestamp - current.ts)
+
     return turns
 
 
 def collect(session: Session, active_model: str = "") -> Snapshot:
+    """Build a statistics snapshot for a session"""
     snap = Snapshot()
     snap.title = session.title or session.id
     snap.model = active_model or session.last_model or ""
     snap.context_used = session.context_tokens
-    snap.context_limit = (
-        app_models.get_context_limit(snap.model) or app_models.DEFAULT_CONTEXT_LIMIT
-    )
-    snap.turns = _collect_turns(session)
+    snap.context_limit = app_models.get_context_limit(model=snap.model)
+    snap.turns = _collect_turns(session=session)
 
     snap.total_cost = float(session.total_cost or 0.0)
-    snap.billed_input = sum(turn.input_tokens for turn in snap.turns)
-    snap.output = sum(turn.output_tokens for turn in snap.turns)
+    snap.billed_input = session.input_tokens
+    snap.output = session.output_tokens
     snap.reasoning = sum(turn.reasoning for turn in snap.turns)
-    snap.cache_read = sum(turn.cache_read for turn in snap.turns)
+    snap.cache_read = session.cache_read_tokens
     snap.elapsed = max(0.0, session.updated_at - session.created_at)
     return snap
 
 
 @dataclass
 class Body:
-    """Неподвижная шапка, прокручиваемые строки и деталь выбранной строки."""
+    """Store rendered section rows and selection metadata"""
 
     head: list[str] = field(default_factory=list)
     rows: list[tuple[str, str]] = field(default_factory=list)
@@ -272,171 +347,203 @@ class Body:
     selectable: bool = True
 
 
-SECTIONS = ("session", "turns", "history")
-SECTION_LABELS = {name: f"stats.tab_{name}" for name in SECTIONS}
-PERIODS: tuple[int | None, ...] = (None, 1, 7, 30)
-
-
-def _section_session(snap: Snapshot, width: int, _selected: int) -> Body:
-    """Компактный обзор, который не растягивается на весь широкий терминал."""
+def _section_session(snap: Snapshot, width: int) -> Body:
+    """Build the current-session summary section"""
     body = Body(selectable=False)
     total_tokens = snap.billed_input + snap.output
     inner = max(12, min(width - GUTTER, 64))
     lines = _inline_metrics(
-        [
-            (tr("stats.metric_cost"), _money(snap.total_cost), "accent"),
-            (tr("stats.metric_tokens"), format_tokens(total_tokens), ""),
-            (tr("stats.tab_turns"), str(len(snap.turns)), ""),
-            (tr("stats.metric_elapsed"), _dur(snap.elapsed), ""),
+        metrics=[
+            (tr(key="stats.metric_cost"), _money(cost=snap.total_cost), "accent"),
+            (tr(key="stats.metric_tokens"), format_tokens(n=total_tokens), ""),
+            (tr(key="stats.tab_turns"), str(len(snap.turns)), ""),
+            (tr(key="stats.metric_elapsed"), _dur(seconds=snap.elapsed), ""),
         ],
-        inner,
+        width=inner,
     )
 
     lines.append(spacer())
-    ratio = snap.context_used / snap.context_limit if snap.context_limit else 0.0
+    ratio = 0.0
+
+    if snap.context_limit:
+        ratio = snap.context_used / snap.context_limit
+
     lines.append(
         section(
-            tr("stats.metric_context").upper(),
-            right=paint(f"{ratio * 100:.0f}%", "accent", bold=True),
+            title=tr(key="stats.metric_context").upper(),
+            right=paint(text=f"{ratio * 100:.0f}%", role="accent", bold=True),
             width=inner,
             indent=0,
         )
     )
-    lines.append(_bar(ratio, inner))
+    lines.append(_bar(ratio=ratio, width=inner))
     context_free = max(0, snap.context_limit - snap.context_used)
     context_detail = tr(
-        "stats.context_detail",
-        used=format_tokens(snap.context_used),
-        limit=format_tokens(snap.context_limit),
-        free=format_tokens(context_free),
+        key="stats.context_detail",
+        used=format_tokens(n=snap.context_used),
+        limit=format_tokens(n=snap.context_limit),
+        free=format_tokens(n=context_free),
     )
-    model_suffix = f"  ·  {snap.model}" if snap.model else ""
-    if model_suffix and cell_width(context_detail + model_suffix) <= inner:
+    model_suffix = ""
+
+    if snap.model:
+        model_suffix = f"  ·  {snap.model}"
+
+    if model_suffix and cell_width(s=context_detail + model_suffix) <= inner:
         context_detail += f"{DIM}  ·  {snap.model}{RESET}"
-    lines.append(clip(context_detail, inner))
+
+    lines.append(clip(s=context_detail, width=inner))
 
     lines.append(spacer())
     usage = [
-        (tr("stats.col_input"), format_tokens(snap.billed_input), ""),
-        (tr("stats.col_output"), format_tokens(snap.output), ""),
+        (tr(key="stats.col_input"), format_tokens(n=snap.billed_input), ""),
+        (tr(key="stats.col_output"), format_tokens(n=snap.output), ""),
     ]
-    if snap.cache_read:
-        usage.append(
-            (tr("stats.metric_cache"), format_tokens(snap.cache_read), "success")
-        )
-    if snap.reasoning:
-        usage.append((tr("stats.metric_reasoning"), format_tokens(snap.reasoning), ""))
-    lines.extend(_inline_metrics(usage, inner))
 
-    body.rows = _body_rows(lines)
+    if snap.cache_read:
+        usage.append((tr(key="stats.metric_cache"), format_tokens(n=snap.cache_read), "success"))
+
+    if snap.reasoning:
+        usage.append((tr(key="stats.metric_reasoning"), format_tokens(n=snap.reasoning), ""))
+
+    lines.extend(_inline_metrics(metrics=usage, width=inner))
+
+    body.rows = _body_rows(lines=lines)
     return body
 
 
 def _section_turns(snap: Snapshot, width: int, selected: int) -> Body:
+    """Build the current-session turn section"""
     body = Body()
+
     if not snap.turns:
         body.selectable = False
-        body.head.append(section(tr("stats.no_data"), indent=GUTTER - 1))
+        body.head.append(section(title=tr(key="stats.no_data"), indent=GUTTER - 1))
         return body
 
     inner = max(20, width - GUTTER)
     show_tokens = inner >= 54
     number_width = 3
-    tokens_width = 8 if show_tokens else 0
+    tokens_width = 0
+
+    if show_tokens:
+        tokens_width = 8
+
     cost_width = 9
-    fixed = number_width + 1 + cost_width + (1 + tokens_width if show_tokens else 0)
+    fixed = number_width + 1 + cost_width
+
+    if show_tokens:
+        fixed += 1 + tokens_width
+
     prompt_width = max(8, inner - fixed - 1)
 
     def line(number: str, prompt: str, tokens: str, cost: str) -> str:
-        result = f"{_cell(number, number_width, True)} {_cell(prompt, prompt_width)}"
+        """Render one turn table line"""
+        result = f"{_cell(text=number, width=number_width, right=True)} {_cell(text=prompt, width=prompt_width)}"
+
         if show_tokens:
-            result += f" {_cell(tokens, tokens_width, True)}"
-        return result + f" {_cell(cost, cost_width, True)}"
+            result += f" {_cell(text=tokens, width=tokens_width, right=True)}"
+
+        return result + f" {_cell(text=cost, width=cost_width, right=True)}"
 
     body.head.append(
         " " * (GUTTER - 1)
         + paint(
-            f"{tr('stats.tab_turns').capitalize()}  {DIM}{len(snap.turns)}{RESET}",
-            "accent",
+            text=f"{tr(key='stats.tab_turns').capitalize()}  {DIM}{len(snap.turns)}{RESET}",
+            role="accent",
             bold=True,
         )
     )
+    tokens_label = ""
+
+    if show_tokens:
+        tokens_label = tr(key="stats.metric_tokens")
+
     body.head.append(
         section(
-            line(
+            title=line(
                 "#",
-                tr("stats.col_prompt"),
-                tr("stats.metric_tokens") if show_tokens else "",
-                tr("stats.col_cost"),
+                tr(key="stats.col_prompt"),
+                tokens_label,
+                tr(key="stats.col_cost"),
             ),
             indent=GUTTER - 1,
         )
     )
 
     peak = max((turn.cost for turn in snap.turns), default=0.0)
+
     for turn in snap.turns:
-        tokens = format_tokens(turn.input_tokens + turn.output_tokens)
-        cost = _money(turn.cost)
+        tokens = format_tokens(n=turn.input_tokens + turn.output_tokens)
+        cost = _money(cost=turn.cost)
         plain = line(str(turn.num), turn.prompt or "—", tokens, cost)
-        cost_color = role_fg("accent") if peak > 0 and turn.cost >= peak * 0.75 else ""
+        cost_color = ""
+
+        if peak > 0 and turn.cost >= peak * 0.75:
+            cost_color = role_fg(role="accent")
+
         styled = (
-            f"{DIM}{_cell(str(turn.num), number_width, True)}{RESET} "
-            f"{_cell(turn.prompt or '—', prompt_width)}"
+            f"{DIM}{_cell(text=str(turn.num), width=number_width, right=True)}{RESET} "
+            f"{_cell(text=turn.prompt or '—', width=prompt_width)}"
         )
+
         if show_tokens:
-            styled += f" {DIM}{_cell(tokens, tokens_width, True)}{RESET}"
-        styled += f" {cost_color}{_cell(cost, cost_width, True)}{RESET}"
+            styled += f" {DIM}{_cell(text=tokens, width=tokens_width, right=True)}{RESET}"
+
+        styled += f" {cost_color}{_cell(text=cost, width=cost_width, right=True)}{RESET}"
         body.rows.append((plain, styled))
 
     turn = snap.turns[max(0, min(selected, len(snap.turns) - 1))]
-    lead = " " * (GUTTER - 1) + paint("❯ ", "accent", bold=True)
-    body.foot.append(lead + clip(turn.prompt or "—", width - GUTTER - 2))
+    lead = " " * (GUTTER - 1) + paint(text="❯ ", role="accent", bold=True)
+    body.foot.append(lead + clip(s=turn.prompt or "—", width=width - GUTTER - 2))
     details = [
         turn.model or "—",
         time.strftime("%H:%M", time.localtime(turn.ts)),
-        _dur(turn.wall),
-        _plural(turn.replies, "step"),
-        tr("stats.prompt_tokens", n=format_tokens(turn.prompt_tokens)),
-        f"↓{format_tokens(turn.output_tokens)}",
+        _dur(seconds=turn.wall),
+        _plural(n=turn.replies, noun="step"),
+        tr(key="stats.prompt_tokens", n=format_tokens(n=turn.prompt_tokens)),
+        f"↓{format_tokens(n=turn.output_tokens)}",
     ]
+
     if turn.cache_read:
-        details.append(tr("stats.cached_tokens", n=format_tokens(turn.cache_read)))
+        details.append(tr(key="stats.cached_tokens", n=format_tokens(n=turn.cache_read)))
+
     body.foot.append(
-        section(clip(" · ".join(details), width - GUTTER - 2), indent=GUTTER + 1)
+        section(title=clip(s=" · ".join(details), width=width - GUTTER - 2), indent=GUTTER + 1)
     )
     return body
 
 
 def _section_history(
-    _snap: Snapshot,
     width: int,
     selected: int,
     period: int | None,
     stats: dict,
 ) -> Body:
+    """Build the persisted history section"""
     body = Body()
-    title = (
-        tr("stats.overall")
-        if period is None
-        else tr("stats.last_n_days", n=period, s="" if period == 1 else "s")
-    )
+    title = tr(key="stats.overall")
+
+    if period is not None:
+        title = tr(key="stats.last_n_days", n=period)
+
     if not stats or not stats.get("total_sessions"):
         body.selectable = False
-        body.head.append(section(f"{title} · {tr('stats.no_data')}", indent=GUTTER - 1))
+        body.head.append(section(title=f"{title} · {tr(key='stats.no_data')}", indent=GUTTER - 1))
         return body
 
     total_tokens = int(stats["total_input_tokens"]) + int(stats["total_output_tokens"])
-    body.head.append(" " * (GUTTER - 1) + paint(title, "accent", bold=True))
+    body.head.append(" " * (GUTTER - 1) + paint(text=title, role="accent", bold=True))
     body.head.extend(
         " " * (GUTTER - 1) + line
         for line in _metric_grid(
-            [
-                (tr("stats.metric_cost"), _money(stats["total_cost"]), "accent"),
-                (tr("stats.metric_tokens"), format_tokens(total_tokens), ""),
-                (tr("stats.col_sessions"), str(stats["total_sessions"]), ""),
-                (tr("stats.col_msgs"), str(stats["total_messages"]), ""),
+            metrics=[
+                (tr(key="stats.metric_cost"), _money(cost=stats["total_cost"]), "accent"),
+                (tr(key="stats.metric_tokens"), format_tokens(n=total_tokens), ""),
+                (tr(key="stats.col_sessions"), str(stats["total_sessions"]), ""),
+                (tr(key="stats.col_msgs"), str(stats["total_messages"]), ""),
             ],
-            width,
+            width=width,
             max_columns=4,
         )
     )
@@ -446,49 +553,64 @@ def _section_history(
         stats["by_model"].items(),
         key=lambda item: (
             -float(item[1].get("cost") or 0),
-            -(
-                int(item[1].get("input_tokens") or 0)
-                + int(item[1].get("output_tokens") or 0)
-            ),
+            -(int(item[1].get("input_tokens") or 0) + int(item[1].get("output_tokens") or 0)),
             item[0].casefold(),
         ),
     )
+
     if not items:
         body.selectable = False
         return body
+
     total_cost = sum(float(data.get("cost") or 0) for _name, data in items) or 1.0
     inner = max(20, width - GUTTER)
     show_bar = inner >= 58
     show_share = inner >= 38
-    bar_width = 10 if inner < 78 else 14
+    bar_width = 14
+
+    if inner < 78:
+        bar_width = 10
+
     tokens_width = 8
     cost_width = 8
     percent_width = 4
     fixed = 1 + tokens_width + 1 + cost_width
+
     if show_bar:
         fixed += bar_width + 1
+
     if show_share:
         fixed += percent_width + 1
-    name_width = max(6, min(NAME_CAP, inner - fixed))
+
+    name_width = max(6, min(34, inner - fixed))
 
     def line(name: str, tokens: str, cost: str, bar: str, percent: str) -> str:
+        """Render one model history table line"""
         result = (
-            f"{_cell(name, name_width)} {_cell(tokens, tokens_width, True)}"
-            f" {_cell(cost, cost_width, True)}"
+            f"{_cell(text=name, width=name_width)} {_cell(text=tokens, width=tokens_width, right=True)}"
+            f" {_cell(text=cost, width=cost_width, right=True)}"
         )
+
         if show_bar:
-            result += f" {_cell(bar, bar_width)}"
+            result += f" {_cell(text=bar, width=bar_width)}"
+
         if show_share:
-            result += f" {_cell(percent, percent_width, True)}"
+            result += f" {_cell(text=percent, width=percent_width, right=True)}"
+
         return result
+
+    share_label = ""
+
+    if show_bar:
+        share_label = tr(key="stats.col_share")
 
     body.head.append(
         section(
-            line(
-                tr("stats.col_model"),
-                tr("stats.metric_tokens"),
-                tr("stats.col_cost"),
-                tr("stats.col_share") if show_bar else "",
+            title=line(
+                tr(key="stats.col_model"),
+                tr(key="stats.metric_tokens"),
+                tr(key="stats.col_cost"),
+                share_label,
                 "",
             ),
             indent=GUTTER - 1,
@@ -496,40 +618,41 @@ def _section_history(
     )
 
     for name, data in items:
-        model_tokens = int(data.get("input_tokens") or 0) + int(
-            data.get("output_tokens") or 0
-        )
+        model_tokens = int(data.get("input_tokens") or 0) + int(data.get("output_tokens") or 0)
         cost_value = float(data.get("cost") or 0.0)
         share = cost_value / total_cost
-        tokens = format_tokens(model_tokens)
-        cost = _money(cost_value)
+        tokens = format_tokens(n=model_tokens)
+        cost = _money(cost=cost_value)
         percent = f"{share * 100:.0f}%"
-        plain = line(name, tokens, cost, _bar_plain(share, bar_width), percent)
+        plain = line(name, tokens, cost, _bar_plain(ratio=share, width=bar_width), percent)
         styled = (
-            f"{_cell(name, name_width)} {DIM}{_cell(tokens, tokens_width, True)}{RESET}"
-            f" {role_fg('accent')}{_cell(cost, cost_width, True)}{RESET}"
+            f"{_cell(text=name, width=name_width)} {DIM}{_cell(text=tokens, width=tokens_width, right=True)}{RESET}"
+            f" {role_fg(role='accent')}{_cell(text=cost, width=cost_width, right=True)}{RESET}"
         )
+
         if show_bar:
-            styled += f" {_bar(share, bar_width)}"
+            styled += f" {_bar(ratio=share, width=bar_width)}"
+
         if show_share:
-            styled += f" {DIM}{_cell(percent, percent_width, True)}{RESET}"
+            styled += f" {DIM}{_cell(text=percent, width=percent_width, right=True)}{RESET}"
+
         body.rows.append((plain, styled))
 
     _name, data = items[max(0, min(selected, len(items) - 1))]
     details = " · ".join(
         (
-            _plural(int(data.get("sessions") or 0), "session"),
-            _plural(int(data.get("messages") or 0), "message"),
-            f"↑{format_tokens(int(data.get('input_tokens') or 0))}",
-            f"↓{format_tokens(int(data.get('output_tokens') or 0))}",
+            _plural(n=int(data.get("sessions") or 0), noun="session"),
+            _plural(n=int(data.get("messages") or 0), noun="message"),
+            f"↑{format_tokens(n=int(data.get('input_tokens') or 0))}",
+            f"↓{format_tokens(n=int(data.get('output_tokens') or 0))}",
         )
     )
-    body.foot.append(section(clip(details, width - GUTTER), indent=GUTTER - 1))
+    body.foot.append(section(title=clip(s=details, width=width - GUTTER), indent=GUTTER - 1))
     return body
 
 
 class StatsOverlay(Overlay):
-    """Три уровня статистики в нижней зоне Shell."""
+    """Present session, turn, and history statistics in the shell overlay"""
 
     def __init__(
         self,
@@ -537,14 +660,21 @@ class StatsOverlay(Overlay):
         period: int | None = None,
         active_model: str = "",
     ) -> None:
+        """Initialize the statistics overlay snapshot and navigation state"""
         super().__init__()
-        self.snap = collect(session, active_model)
-        self.periods: list[int | None] = list(PERIODS)
+        self.snap = collect(session=session, active_model=active_model)
+        self.periods: list[int | None] = [None, 1, 7, 30]
+
         if period is not None and period not in self.periods:
             self.periods.insert(1, period)
+
         self.period = period
         self._stats_cache: dict[int | None, dict] = {}
-        start = "history" if (period is not None or not self.snap.turns) else "session"
+        start = "session"
+
+        if period is not None or not self.snap.turns:
+            start = "history"
+
         self.section = SECTIONS.index(start)
         self.sel = dict.fromkeys(SECTIONS, 0)
         self._page = 1
@@ -552,142 +682,195 @@ class StatsOverlay(Overlay):
         self._cache_text = ""
 
     def _stats(self) -> dict:
+        """Return cached persisted statistics for the selected period"""
+
         if self.period not in self._stats_cache:
             try:
-                self._stats_cache[self.period] = storage.get_statistics(
-                    days=self.period
-                )
+                self._stats_cache[self.period] = storage.get_statistics(days=self.period)
             except Exception:
                 logger.warning("stats: get_statistics failed", exc_info=True)
                 self._stats_cache[self.period] = {}
+
         return self._stats_cache[self.period]
 
     def _body(self, width: int) -> Body:
+        """Build the currently selected statistics section"""
         name = SECTIONS[self.section]
         selected = self.sel[name]
+
         if name == "session":
-            return _section_session(self.snap, width, selected)
+            return _section_session(snap=self.snap, width=width)
+
         if name == "turns":
-            return _section_turns(self.snap, width, selected)
-        return _section_history(self.snap, width, selected, self.period, self._stats())
+            return _section_turns(snap=self.snap, width=width, selected=selected)
+
+        return _section_history(
+            width=width,
+            selected=selected,
+            period=self.period,
+            stats=self._stats(),
+        )
 
     def _tabs(self, width: int) -> str:
-        selected_bg = role_bg("bg_select")
-        title = paint(tr("stats.title"), "accent", bold=True)
-        labels = [tr(SECTION_LABELS[name]) for name in SECTIONS]
-        cells = [
-            (
-                f"{selected_bg}{BOLD} {label} {RESET}"
-                if index == self.section
-                else f"{DIM} {label} {RESET}"
-            )
-            for index, label in enumerate(labels)
-        ]
+        """Render section tabs for the statistics overlay"""
+        selected_bg = role_bg(role="bg_select")
+        title = paint(text=tr(key="stats.title"), role="accent", bold=True)
+        labels = [tr(key=f"stats.tab_{name}") for name in SECTIONS]
+        cells = []
+
+        for index, label in enumerate(labels):
+            cell = f"{DIM} {label} {RESET}"
+
+            if index == self.section:
+                cell = f"{selected_bg}{BOLD} {label} {RESET}"
+
+            cells.append(cell)
+
         navigation = "  ".join(cells)
         line = f"  {title}   {navigation}"
-        return clip(line, max(1, width - 1))
+        return clip(s=line, width=max(1, width - 1))
 
     def render(self, width: int) -> str:
+        """Render the cached overlay content for the current viewport"""
         name = SECTIONS[self.section]
         key = (width, self.section, self.sel[name], self.period)
+
         if key != self._cache_key:
             self._cache_key = key
-            self._cache_text = self._render(width)
+            self._cache_text = self._render(width=width)
+
         return self._cache_text
 
     def version(self):
+        """Return the overlay state used to invalidate shell rendering"""
         name = SECTIONS[self.section]
         return self.section, self.sel[name], self.period
 
     def _render(self, width: int) -> str:
+        """Render the statistics overlay body"""
         budget = 20
+
         if self.shell is not None:
             try:
                 budget = self.shell.overlay_budget()
             except Exception:
                 logger.debug("overlay_budget failed", exc_info=True)
-        body = self._body(width)
+
+        body = self._body(width=width)
         name = SECTIONS[self.section]
 
         available = max(1, budget - 2 - len(body.head) - len(body.foot))
+
         if body.rows and available < 3 and body.foot:
             body.foot = []
             available = max(1, budget - 2 - len(body.head))
+
         self._page = max(1, available - 1)
 
-        selected = max(0, min(self.sel[name], len(body.rows) - 1)) if body.rows else 0
-        self.sel[name] = selected
-        start, end, above, below = scroll_window(len(body.rows), selected, available)
+        selected = 0
 
-        output = [self._tabs(width), spacer(), *body.head]
+        if body.rows:
+            selected = max(0, min(self.sel[name], len(body.rows) - 1))
+
+        self.sel[name] = selected
+        start, end, above, below = scroll_window(
+            total=len(body.rows), selected=selected, budget=available
+        )
+
+        output = [self._tabs(width=width), spacer(), *body.head]
+
         if above:
-            output.append(more_note(above, up=True))
+            output.append(more_note(n=above, up=True))
+
         for index in range(start, end):
             plain, styled = body.rows[index]
             picked = index == selected and body.selectable
-            output.append(
-                row(plain if picked else styled, selected=picked, width=width)
-            )
+            rendered = styled
+
+            if picked:
+                rendered = plain
+
+            output.append(row(label=rendered, selected=picked, width=width))
+
         if below:
-            output.append(more_note(below, up=False))
+            output.append(more_note(n=below, up=False))
+
         output.extend(body.foot)
         return "\n".join(output[: max(1, budget)])
 
     def hint(self) -> str:
+        """Render keyboard hints for the active statistics section"""
         name = SECTIONS[self.section]
-        pairs = [("←→", tr("stats.hint_section"))]
+        pairs = [("←→", tr(key="stats.hint_section"))]
+
         if name == "history":
-            pairs.extend((("↑↓", tr("stats.hint_row")), ("p", tr("stats.hint_period"))))
+            pairs.extend((("↑↓", tr(key="stats.hint_row")), ("p", tr(key="stats.hint_period"))))
         elif name == "turns":
             pairs.extend(
-                (("↑↓", tr("stats.hint_row")), ("pgup/pgdn", tr("stats.hint_page")))
+                (("↑↓", tr(key="stats.hint_row")), ("pgup/pgdn", tr(key="stats.hint_page")))
             )
-        pairs.append(("esc", tr("stats.hint_close")))
+
+        pairs.append(("esc", tr(key="stats.hint_close")))
         return key_hints(*pairs)
 
     def _move(self, delta: int) -> None:
+        """Move the selected row within the active statistics section"""
         name = SECTIONS[self.section]
         self.sel[name] = max(0, self.sel[name] + delta)
 
     def handle_key(self, key: str, event) -> bool:
+        """Handle navigation keys for the statistics overlay"""
+
         if key in ("escape", "c-c", "q", "Q"):
             self.finish(None)
             return True
+
         if key in ("left", "h"):
             self.section = (self.section - 1) % len(SECTIONS)
         elif key in ("right", "l", "tab"):
             self.section = (self.section + 1) % len(SECTIONS)
         elif key in ("up", "k"):
-            self._move(-1)
+            self._move(delta=-1)
         elif key in ("down", "j"):
-            self._move(1)
+            self._move(delta=1)
         elif key == "pageup":
-            self._move(-self._page)
+            self._move(delta=-self._page)
         elif key == "pagedown":
-            self._move(self._page)
+            self._move(delta=self._page)
         elif key == "home":
             self.sel[SECTIONS[self.section]] = 0
         elif key == "end":
-            self._move(10_000)
+            self._move(delta=10_000)
         elif key in ("p", "P") and SECTIONS[self.section] == "history":
-            index = (
-                self.periods.index(self.period) if self.period in self.periods else 0
-            )
+            index = 0
+
+            if self.period in self.periods:
+                index = self.periods.index(self.period)
+
             self.period = self.periods[(index + 1) % len(self.periods)]
             self.sel["history"] = 0
         elif len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(SECTIONS):
             self.section = int(key) - 1
+
         self._cache_key = None
         return True
 
 
 def _flat(body: Body) -> list[str]:
+    """Flatten a rendered body for headless output"""
     prefix = " " * (GUTTER - 1)
-    return [
-        *body.head,
-        *(prefix + styled if styled else "" for _plain, styled in body.rows),
-        *body.foot,
-    ]
+    lines = list(body.head)
+
+    for _plain, styled in body.rows:
+        line = ""
+
+        if styled:
+            line = prefix + styled
+
+        lines.append(line)
+
+    lines.extend(body.foot)
+    return lines
 
 
 def _static_summary(
@@ -695,9 +878,10 @@ def _static_summary(
     period: int | None,
     active_model: str = "",
 ) -> str:
-    """Короткий headless-свод без попытки напечатать все интерактивные детали."""
-    snap = collect(session, active_model)
+    """Build the headless statistics summary"""
+    snap = collect(session=session, active_model=active_model)
     width = 78
+
     try:
         stats = storage.get_statistics(days=period)
     except Exception:
@@ -705,10 +889,21 @@ def _static_summary(
         stats = {}
 
     lines: list[str] = []
+
     if snap.turns and period is None:
-        lines.extend(_flat(_section_session(snap, width, 0)))
+        lines.extend(_flat(body=_section_session(snap=snap, width=width)))
         lines.append("")
-    lines.extend(_flat(_section_history(snap, width, 0, period, stats)))
+
+    lines.extend(
+        _flat(
+            body=_section_history(
+                width=width,
+                selected=0,
+                period=period,
+                stats=stats,
+            )
+        )
+    )
     return "\n".join(lines)
 
 
@@ -717,15 +912,25 @@ async def stats_interactive(
     period: int | None = None,
     active_model: str = "",
 ) -> None:
-    """Открыть интерактивную статистику. Без Shell вывести короткий свод."""
+    """Open the statistics overlay or print the headless summary"""
     shell = get_shell()
+
     if shell is None:
-        from rich.console import Console
-        from rich.text import Text
-
-        Console().print(Text.from_ansi(_static_summary(session, period, active_model)))
+        Console().print(
+            Text.from_ansi(
+                _static_summary(
+                    session=session,
+                    period=period,
+                    active_model=active_model,
+                )
+            )
+        )
         return
-    await shell.run_overlay(StatsOverlay(session, period, active_model))
 
-
-__all__ = ["StatsOverlay", "collect", "stats_interactive"]
+    await shell.run_overlay(
+        overlay=StatsOverlay(
+            session=session,
+            period=period,
+            active_model=active_model,
+        )
+    )

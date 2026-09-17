@@ -1,7 +1,9 @@
-"""Меню /agents: пресеты субагентов и карточка пресета.
+"""Manage reusable subagent presets through interactive command menus
 
-Как и в /skills, карточка пресета живёт внутри виджета: печатать её в
-scrollback на каждом витке цикла означало плодить там копии.
+Functions:
+    agents_interactive: Opens the preset list and dispatches preset actions
+    _preset_detail_menu: Opens actions for one existing preset
+    _preset_create_interactive: Collects fields for a new preset and opens it for editing
 """
 
 from agent.agent_presets import (
@@ -17,23 +19,25 @@ from config.i18n import t as _
 from ui import overlays
 
 
-async def agents_interactive():
+async def agents_interactive() -> None:
+    """Open the preset list and dispatch preset actions"""
+
     while True:
         presets = list_presets()
+
         if not presets:
             choice = await card_menu(
-                [{"label": "Create preset...", "action": True}],
+                items=[{"label": "Create preset…", "action": True}],
                 title="Agent presets",
                 facts=[f"No agent presets yet · {get_agents_dir()}"],
             )
+
             if choice == 0:
                 await _preset_create_interactive()
                 continue
+
             return
 
-        # У AgentPreset есть только name/description/path/model — прежний код
-        # читал ещё .mode и .tools, которых в модели нет, и меню падало
-        # AttributeError на первом же пресете.
         items = [
             {
                 "label": p.name,
@@ -44,25 +48,26 @@ async def agents_interactive():
             for p in presets
         ]
         items.append(
-            {"label": "Create preset...", "hint": str(get_agents_dir()), "action": True}
+            {"label": "Create preset…", "hint": str(get_agents_dir()), "action": True}
         )
 
         choice = await card_menu(
-            items, title="Agent presets", facts=[f"{len(presets)} preset(s)"]
+            items=items, title="Agent presets", facts=[f"{len(presets)} preset(s)"]
         )
+
         if choice is None:
             return
+
         if choice == len(presets):
             await _preset_create_interactive()
             continue
 
-        action = await _preset_detail_menu(presets[choice])
-        if action == "back":
-            continue
-        return
+        await _preset_detail_menu(preset=presets[choice])
 
 
 async def _preset_detail_menu(preset):
+    """Open actions for one existing preset"""
+
     while True:
         body_lines = [ln for ln in preset.body[:400].splitlines() if ln.strip()][:6]
         actions = [
@@ -74,16 +79,15 @@ async def _preset_detail_menu(preset):
                 "action": True,
             },
             {
-                "label": _("api.delete"),
-                "hint": _("api.delete_permanent"),
+                "label": _(key="api.delete"),
+                "hint": _(key="api.delete_permanent"),
                 "icon": "✗",
                 "icon_style": "error",
                 "action": True,
             },
-            {"label": _("common.back"), "icon": " "},
         ]
         choice = await card_menu(
-            actions,
+            items=actions,
             title=preset.name,
             status=preset.model or "",
             status_style="accent",
@@ -94,38 +98,61 @@ async def _preset_detail_menu(preset):
             ],
         )
 
-        if choice is None or choice == 2:
-            return "back"
+        if choice is None:
+            return
 
         if choice == 0:
             preset_file = str(preset.path / "AGENT.md")
-            try:
-                await open_in_editor(preset_file)
-                reloaded = load_preset(preset.name)
-                if reloaded is None:
-                    return "back"
-                preset = reloaded
-            except Exception:
-                pass
+            await open_in_editor(path=preset_file)
+            reloaded = load_preset(name=preset.name)
+
+            if reloaded is None:
+                return
+
+            preset = reloaded
             continue
 
         if choice == 1:
-            if await confirm_delete(f"Delete preset '{preset.name}'?"):
-                remove_preset(preset.name)
-                return "back"
+            if await confirm_delete(question=f"Delete preset '{preset.name}'?"):
+                remove_preset(name=preset.name)
+                return
+
             continue
 
 
-async def _preset_create_interactive():
-    name = await overlays.ask_text("Name:")
+async def _preset_create_interactive() -> None:
+    """Collect fields for a new preset and open it for editing"""
+    name = await overlays.ask_text(label="Name:")
+
     if not name:
         return
-    desc = await overlays.ask_text("Description:")
+
+    desc = await overlays.ask_text(label="Description:")
+
     if desc is None:
         return
-    model = await overlays.ask_text("Model (optional):")
+
+    model = await overlays.ask_text(label="Model (optional):")
+
     if model is None:
         return
-    body = f"Your ROLE is {name}.\n\nDescribe the role instructions here."
-    preset = create_preset(name, desc or name, body, model=model or None)
-    await open_in_editor(str(preset.path / "AGENT.md"))
+
+    body = f"You are the {name} subagent.\n\nDescribe the instructions here"
+
+    if desc:
+        description = desc
+    else:
+        description = name
+
+    if model:
+        model_name = model
+    else:
+        model_name = None
+
+    preset = create_preset(
+        name=name,
+        description=description,
+        body=body,
+        model=model_name,
+    )
+    await open_in_editor(path=str(preset.path / "AGENT.md"))

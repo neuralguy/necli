@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from .models import GeneratedBlock, ParaFormat, Run
-from .xml_utils import escape_xml_attr, escape_xml_text, unescape_xml_text
+from .models import GeneratedBlock, ParaFormat, Run, normalize_note_ref
+from .xml_utils import escape_xml_attr, escape_xml_text
 
 EMU_PER_PX = 9525
 EMU_PER_PT = 12700
@@ -107,7 +107,6 @@ FORMAT_MANAGED = {
 }
 
 
-# ---------- splitXmlChildren ----------
 _TAG_RE = re.compile(r'<(/?)([A-Za-z0-9:._-]+)((?:"[^"]*"|\'[^\']*\'|[^"\'>])*)>')
 
 
@@ -129,7 +128,6 @@ def split_xml_children(xml: str) -> list[tuple[str, str]]:
     return out
 
 
-# ---------- форматные дети pPr ----------
 def _format_children(fmt: ParaFormat | None):
     if not fmt:
         return []
@@ -415,17 +413,6 @@ def merge_p_pr_format(raw_p_pr: str, fmt: ParaFormat | None) -> str:
     return f"{open_tag}{''.join(x for _, x in combined)}</w:pPr>"
 
 
-def strip_p_pr_change(raw_p_pr: str) -> str:
-    start = raw_p_pr.find("<w:pPrChange")
-    if start == -1:
-        return raw_p_pr
-    end = raw_p_pr.find("</w:pPrChange>", start)
-    if end == -1:
-        return raw_p_pr
-    return raw_p_pr[:start] + raw_p_pr[end + len("</w:pPrChange>") :]
-
-
-# ---------- rPr ----------
 def _model_rpr_children(run: Run, inside_link: bool):
     out = []
     if inside_link:
@@ -607,7 +594,6 @@ def merge_r_pr_model(raw_r_pr: str, run: Run, inside_link: bool) -> str:
     return f"{open_tag}{''.join(parts)}</w:rPr>"
 
 
-# ---------- закладки / комментарии ----------
 def _bookmark_id(name: str) -> int:
     h = 0
     for ch in name:
@@ -629,21 +615,17 @@ def _bookmarks_xml(names):
     return "".join(out)
 
 
-# ---------- runs ----------
 def _run_fragment_xml(run: Run, inside_link: bool) -> str:
     if run.math:
         return run.math["omml"]
     if run.ruby:
         return f"<w:r>{run.ruby['xml']}</w:r>"
     if run.note_ref:
-        tag = (
-            "w:footnoteReference"
-            if run.note_ref["kind"] == "footnote"
-            else "w:endnoteReference"
-        )
+        ref = normalize_note_ref(run.note_ref)
+        tag = "w:footnoteReference" if ref["kind"] == "footnote" else "w:endnoteReference"
         return (
             '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>'
-            f'<{tag} w:id="{escape_xml_attr(run.note_ref["id"])}"/></w:r>'
+            f'<{tag} w:id="{escape_xml_attr(ref["id"])}"/></w:r>'
         )
     if run.ref_field is not None:
         name = run.ref_field.replace('"', "")
@@ -874,7 +856,6 @@ def inline_runs_xml(runs: list[Run]) -> str:
     return _runs_xml(runs, None)
 
 
-# ---------- абзац ----------
 def generate_paragraph_xml(block: GeneratedBlock, ctx: dict | None = None) -> str:
     if block.type not in {"paragraph", "heading", "listItem"}:
         raise ValueError(f"unsupported paragraph block type: {block.type}")
@@ -968,7 +949,6 @@ def generate_paragraph_xml(block: GeneratedBlock, ctx: dict | None = None) -> st
     return f"<w:p>{p_pr}{content}</w:p>"
 
 
-# ---------- таблицы ----------
 def generate_table_xml(rows: int, cols: int, header_row: bool = False) -> str:
     try:
         rows = int(rows)
@@ -1088,6 +1068,89 @@ def generate_table_model_xml(model: dict, original_table_xml=None) -> str:
     return f"<w:tbl>{tbl_pr}{grid}{''.join(rows_xml)}</w:tbl>"
 
 
+_CELL_RUN_KEYS = {
+    "text",
+    "bold",
+    "italic",
+    "underline",
+    "strike",
+    "color",
+    "sizeHalfPoints",
+    "size_half_points",
+    "font",
+    "vertAlign",
+    "vert_align",
+    "math",
+}
+
+
+def _coerce_cell_run(r, context: str) -> Run:
+    if isinstance(r, Run):
+        return r
+    if not isinstance(r, dict):
+        raise ValueError(
+            f"table cell run must be an object, got {type(r).__name__}: {r!r}{context}"
+        )
+    unknown = sorted(set(r) - _CELL_RUN_KEYS)
+    if unknown:
+        raise ValueError(
+            f"unsupported key(s) {unknown} in table cell run; "
+            f"supported: {sorted(_CELL_RUN_KEYS)}{context}"
+        )
+    omml = r["math"].get("omml") if isinstance(r.get("math"), dict) else None
+    if r.get("math") is not None and not omml:
+        raise ValueError(f"table cell run.math must be {{'omml': str}}{context}")
+    return Run(
+        text=str(r.get("text", "")),
+        bold=bool(r.get("bold", False)),
+        italic=bool(r.get("italic", False)),
+        underline=bool(r.get("underline", False)),
+        strike=bool(r.get("strike", False)),
+        color=r.get("color"),
+        size_half_points=r.get("sizeHalfPoints", r.get("size_half_points")),
+        font=r.get("font"),
+        vert_align=r.get("vertAlign", r.get("vert_align")),
+        math=r.get("math"),
+    )
+
+
+def _cell_paragraph_xml(entry, cell: dict) -> str:
+    align = cell.get("align")
+    jc_val = "both" if align == "justify" else align
+    jc = f'<w:jc w:val="{escape_xml_attr(jc_val)}"/>' if jc_val else ""
+    p_pr = f"<w:pPr>{jc}</w:pPr>" if jc else ""
+    if isinstance(entry, str):
+        runs = (
+            []
+            if entry == ""
+            else [
+                Run(text=entry, bold=bool(cell.get("bold")), color=cell.get("color"))
+            ]
+        )
+    elif isinstance(entry, dict) and entry.get("runs") is not None:
+        entry_runs = entry["runs"]
+        if not isinstance(entry_runs, list):
+            raise ValueError(
+                f"table cell paragraph.runs must be an array, "
+                f"got {type(entry_runs).__name__}: {entry_runs!r}"
+            )
+        runs = [_coerce_cell_run(r, " in cell paragraph.runs") for r in entry_runs]
+    elif isinstance(entry, dict) and "text" in entry:
+        runs = [
+            Run(
+                text=str(entry["text"]),
+                bold=bool(entry.get("bold", cell.get("bold"))),
+                color=entry.get("color", cell.get("color")),
+            )
+        ]
+    else:
+        raise ValueError(
+            "table cell paragraph must be a string or {'text': str} or "
+            f"{{'runs': [run, ...]}}; got {entry!r}"
+        )
+    return f"<w:p>{p_pr}{_runs_xml(runs, None)}</w:p>"
+
+
 def _table_cell_xml(cell: dict, width: int) -> str:
     tc_pr = [f'<w:tcW w:w="{width}" w:type="dxa"/>']
     if cell.get("colSpan") and cell["colSpan"] > 1:
@@ -1102,243 +1165,26 @@ def _table_cell_xml(cell: dict, width: int) -> str:
         )
     if cell.get("vAlign") and cell["vAlign"] != "top":
         tc_pr.append(f'<w:vAlign w:val="{escape_xml_attr(cell["vAlign"])}"/>')
-    paras = cell.get("paras") or [""]
-    content = []
-    for text in paras:
-        align = cell.get("align")
-        jc_val = "both" if align == "justify" else align
-        jc = f'<w:jc w:val="{escape_xml_attr(jc_val)}"/>' if jc_val else ""
-        p_pr = f"<w:pPr>{jc}</w:pPr>" if jc else ""
-        if text == "":
-            content.append(f"<w:p>{p_pr}</w:p>")
-        else:
-            run = Run(text=text, bold=bool(cell.get("bold")), color=cell.get("color"))
-            content.append(f"<w:p>{p_pr}{_runs_xml([run], None)}</w:p>")
+    if "paras" in cell:
+        paras = cell["paras"]
+    elif "text" in cell:
+        paras = [str(cell["text"])]
+    elif cell.get("vMerge") == "continue":
+        paras = [""]
+    else:
+        keys = ", ".join(sorted(cell)) or "empty object"
+        raise ValueError(
+            "table cell requires 'paras' or 'text'; got keys: "
+            f"({keys}). Paragraph entries may be strings or objects: "
+            '{"text": str} or {"runs": [run, ...]} with run.math={"omml": str}. '
+            'A bare {"runs": [...]} cell is rejected instead of rendering empty'
+        )
+    if not isinstance(paras, list):
+        raise ValueError(
+            f"table cell 'paras' must be an array, got {type(paras).__name__}: {paras!r}"
+        )
+    content = [_cell_paragraph_xml(p, cell) for p in paras]
     return f"<w:tc><w:tcPr>{''.join(tc_pr)}</w:tcPr>{''.join(content)}</w:tc>"
-
-
-# ---------- патчи полей/формул/ячеек ----------
-def _decode(s):
-    return unescape_xml_text(s)
-
-
-def _text_nodes(xml, tag):
-    nodes = []
-    for m in re.finditer(rf"<{tag}(?:\s[^>]*)?>([\s\S]*?)</{tag}>", xml):
-        open_end = m.group(0).index(">") + 1
-        close_start = m.group(0).rfind(f"</{tag}>")
-        nodes.append(
-            {
-                "start": m.start(),
-                "end": m.end(),
-                "open": m.group(0)[:open_end],
-                "close": m.group(0)[close_start:],
-                "text": _decode(m.group(1)),
-            }
-        )
-    return nodes
-
-
-def _distribute(value, nodes):
-    if not nodes:
-        return []
-    parts, cursor = [], 0
-    for i, n in enumerate(nodes):
-        if i == len(nodes) - 1:
-            parts.append(value[cursor:])
-            break
-        parts.append(value[cursor : cursor + len(n["text"])])
-        cursor += len(n["text"])
-    return parts
-
-
-def _replace_text_nodes(xml, replacements):
-    out = xml
-    for node, text in sorted(replacements, key=lambda r: -r[0]["start"]):
-        rep = node["open"] + escape_xml_text(text) + node["close"]
-        out = out[: node["start"]] + rep + out[node["end"] :]
-    return out
-
-
-def patch_field_paragraph_xml(xml: str, patch: dict) -> str:
-    nodes = _text_nodes(xml, "w:t")
-    if not nodes:
-        return xml
-    tab = re.search(r"<w:tab(?:\s[^>]*)?/>", xml)
-    tab_index = tab.start() if tab else -1
-    if patch.get("right") is not None and tab_index == -1:
-        return xml
-    left = nodes if tab_index == -1 else [n for n in nodes if n["start"] < tab_index]
-    right = [] if tab_index == -1 else [n for n in nodes if n["start"] > tab_index]
-    if patch.get("left") is not None and not left:
-        return xml
-    if patch.get("right") is not None and not right:
-        return xml
-    reps = []
-    if patch.get("left") is not None:
-        reps.extend(zip(left, _distribute(patch["left"], left), strict=False))
-    if patch.get("right") is not None:
-        reps.extend(zip(right, _distribute(patch["right"], right), strict=False))
-    return _replace_text_nodes(xml, [(n, t) for n, t in reps])
-
-
-def patch_math_tokens(xml: str, tokens: list[str]) -> str:
-    nodes = _text_nodes(xml, "m:t")
-    if not nodes or len(nodes) != len(tokens):
-        return xml
-    return _replace_text_nodes(xml, [(n, tokens[i]) for i, n in enumerate(nodes)])
-
-
-# ---------- xmlSegments / патч ячеек ----------
-def xml_segments(xml: str, tag: str, frm: int, to: int):
-    open_prefix = "<" + tag
-    close_tag = f"</{tag}>"
-    segs, depth, seg_start = [], 0, -1
-    i = frm
-    while i < to:
-        o = xml.find(open_prefix, i)
-        c = xml.find(close_tag, i)
-        if c == -1 or c >= to:
-            break
-        if o != -1 and o < c:
-            after = xml[o + len(open_prefix) : o + len(open_prefix) + 1]
-            if after not in ("", ">", " ", "/"):
-                i = o + len(open_prefix)
-                continue
-            gt = xml.find(">", o)
-            if gt != -1 and xml[gt - 1] == "/":
-                if depth == 0:
-                    segs.append((o, gt + 1))
-                i = gt + 1
-                continue
-            if depth == 0:
-                seg_start = o
-            depth += 1
-            i = o + len(open_prefix)
-        else:
-            depth -= 1
-            if depth == 0:
-                segs.append((seg_start, c + len(close_tag)))
-            if depth < 0:
-                break
-            i = c + len(close_tag)
-    return segs
-
-
-def _patch_cell_xml(tc_xml: str, paras: list[str]):
-    if tc_xml.find("<w:tbl", 1) != -1:
-        return None
-    m = re.match(r"<w:tc(?: [^>]*)?>", tc_xml)
-    if not m:
-        return None
-    open_tag = m.group(0)
-    tc_pr = re.search(r"<w:tcPr[\s\S]*?</w:tcPr>|<w:tcPr[^>]*/>", tc_xml)
-    tc_pr = tc_pr.group(0) if tc_pr else ""
-    first_p = re.search(r"<w:p(?: [^>]*)?>[\s\S]*?</w:p>", tc_xml)
-    first_p = first_p.group(0) if first_p else ""
-    p_pr = re.search(r"<w:pPr[\s\S]*?</w:pPr>|<w:pPr[^>]*/>", first_p)
-    p_pr = p_pr.group(0) if p_pr else ""
-    first_run = re.search(r"<w:r(?: [^>]*)?>[\s\S]*?</w:r>", first_p)
-    first_run = first_run.group(0) if first_run else ""
-    r_pr = re.search(r"<w:rPr[\s\S]*?</w:rPr>", first_run)
-    r_pr = r_pr.group(0) if r_pr else ""
-    body = []
-    for t in paras:
-        if t == "":
-            body.append(f"<w:p>{p_pr}</w:p>")
-        else:
-            body.append(
-                f'<w:p>{p_pr}<w:r>{r_pr}<w:t xml:space="preserve">{escape_xml_text(t)}</w:t></w:r></w:p>'
-            )
-    return open_tag + tc_pr + "".join(body) + "</w:tc>"
-
-
-def patch_table_cell_texts(table_xml: str, texts) -> str:
-    tr_segs = xml_segments(table_xml, "w:tr", 0, len(table_xml))
-    out, cursor = "", 0
-    for r, tr in enumerate(tr_segs):
-        if r >= len(texts) or not texts[r]:
-            continue
-        tc_segs = xml_segments(table_xml, "w:tc", tr[0], tr[1])
-        for c, tc in enumerate(tc_segs):
-            if c >= len(texts[r]) or texts[r][c] is None:
-                continue
-            entry = texts[r][c]
-            if not isinstance(entry, list):
-                continue
-            patched = _patch_cell_xml(table_xml[tc[0] : tc[1]], entry)
-            if patched is None:
-                continue
-            out += table_xml[cursor : tc[0]] + patched
-            cursor = tc[1]
-    return out + table_xml[cursor:]
-
-
-# ---------- изображения ----------
-def patch_image_paragraph_xml(xml: str, patch: dict) -> str:
-    out = xml
-    if patch.get("widthPx") and patch.get("heightPx"):
-        cx = max(1, round(patch["widthPx"] * EMU_PER_PX))
-        cy = max(1, round(patch["heightPx"] * EMU_PER_PX))
-
-        def resize(m):
-            return re.sub(
-                r'cx="\d+"', f'cx="{cx}"', re.sub(r'cy="\d+"', f'cy="{cy}"', m.group(0))
-            )
-
-        out = re.sub(r"<wp:extent[^>]*/?>", resize, out, count=1)
-        out = re.sub(r"<a:ext[^>]*/>", resize, out, count=1)
-    if "align" in patch:
-        out = re.sub(r'<w:jc w:val="[^"]*"/>', "", out)
-        out = out.replace("<w:pPr/>", "<w:pPr></w:pPr>")
-        if patch["align"] not in (None, "left", "center", "right"):
-            raise ValueError("image align must be left, center, or right")
-        align = None if patch["align"] == "left" else patch["align"]
-        if align:
-            jc = f'<w:jc w:val="{escape_xml_attr(align)}"/>'
-            m = re.search(r"(<w:pPr[^>]*>)([\s\S]*?)</w:pPr>", out)
-            if m:
-                inner = m.group(2)
-                rpr_idx = inner.find("<w:rPr>")
-                patched = (
-                    inner + jc
-                    if rpr_idx == -1
-                    else inner[:rpr_idx] + jc + inner[rpr_idx:]
-                )
-                out = (
-                    out[: m.start()]
-                    + m.group(1)
-                    + patched
-                    + "</w:pPr>"
-                    + out[m.end() :]
-                )
-            else:
-                out = re.sub(
-                    r"(<w:p(?: [^>]*)?>)", r"\1<w:pPr>" + jc + "</w:pPr>", out, count=1
-                )
-    if patch.get("posOffsetX") is not None:
-        out = re.sub(
-            r"(<wp:positionH[^>]*>[\s\S]*?)<wp:posOffset>-?\d+</wp:posOffset>([\s\S]*?</wp:positionH>)",
-            lambda m: (
-                m.group(1)
-                + f"<wp:posOffset>{round(patch['posOffsetX'])}</wp:posOffset>"
-                + m.group(2)
-            ),
-            out,
-            count=1,
-        )
-    if patch.get("posOffsetY") is not None:
-        out = re.sub(
-            r"(<wp:positionV[^>]*>[\s\S]*?)<wp:posOffset>-?\d+</wp:posOffset>([\s\S]*?</wp:positionV>)",
-            lambda m: (
-                m.group(1)
-                + f"<wp:posOffset>{round(patch['posOffsetY'])}</wp:posOffset>"
-                + m.group(2)
-            ),
-            out,
-            count=1,
-        )
-    return out
 
 
 _WRAP_RE = re.compile(
@@ -1427,7 +1273,6 @@ def apply_image_wrap(xml: str, wrap, pos_offset=None, margin_align=None) -> str:
     return re.sub(r"(<a:graphic[\s>])", lambda m: wrap_el + m.group(0), out, count=1)
 
 
-# ---------- TOC / подписи / индекс ----------
 def generate_toc_field_xml(entries: list[dict]) -> list[str]:
     if not entries:
         return []
@@ -1506,33 +1351,6 @@ def generate_caption_xml(label: str, number: int, text: str) -> str:
     )
 
 
-def generate_index_field_xml(terms: list[str]) -> list[str]:
-    unique = sorted({t.strip() for t in terms if t.strip()})
-    if not unique:
-        return []
-    begin = (
-        '<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>'
-        '<w:r><w:instrText xml:space="preserve"> INDEX \\c "2" </w:instrText></w:r>'
-        '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
-    )
-    end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
-    p_pr = (
-        '<w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="4300"/></w:tabs>'
-        "<w:rPr><w:noProof/></w:rPr></w:pPr>"
-    )
-    out = []
-    for i, term in enumerate(unique):
-        first = begin if i == 0 else ""
-        last = end if i == len(unique) - 1 else ""
-        out.append(
-            f"<w:p>{p_pr}{first}"
-            f'<w:r><w:rPr><w:noProof/></w:rPr><w:t xml:space="preserve">{escape_xml_text(term)}</w:t></w:r>'
-            f"<w:r><w:rPr><w:noProof/></w:rPr><w:tab/></w:r>{last}</w:p>"
-        )
-    return out
-
-
-# ---------- DrawingML-генераторы (textbox / shape / wordart) ----------
 def build_textbox_paragraph_xml(
     width_emu=1800000, height_emu=1080000, id_=1, fill_hex="FFFFFF", border_hex="000000"
 ) -> str:

@@ -1,16 +1,34 @@
-"""Silent retry helper for API throttling."""
+"""Retries API requests and streams after failures
+
+Constants:
+    _RETRY_DELAYS - Defines the backoff schedule between API attempts
+    _MAX_RETRIES - Defines the total number of API attempts
+    _MAX_DELAY - Caps provider-requested retry delays
+    _MIN_RETRY_DELAY - Prevents ineffective immediate retries
+    _RETRY_AFTER_RE - Matches numeric Retry-After hints in API error text
+
+Classes:
+    StreamIdleTimeout - Reports a stream that stopped producing chunks
+    StreamIncompleteError - Reports a stream that ended without a terminal event
+
+Functions:
+    _stream_idle_timeout - Reads and validates the configured stream idle timeout
+    _retry_after_seconds - Extracts a provider-requested retry delay
+    _backoff_delay - Selects the delay before an API retry
+    with_throttle_retry - Executes a non-streaming API operation with retries
+    _merge_stream_text - Merges delta or cumulative stream text
+    stream_with_throttle_retry - Consumes an API stream with retries and partial recovery
+"""
 
 import asyncio
 import inspect
 import math
 import re
+from collections.abc import Awaitable
+from typing import cast
 
-import httpx
+from config.logger import error, logger, warning
 
-from logger import logger
-from tools._html_unescape import maybe_unescape
-
-_THROTTLE_CODE = 429
 _RETRY_DELAYS = (2.0, 3.0, 5.0, 10.0, 15.0)
 _MAX_RETRIES = len(_RETRY_DELAYS) + 1
 _MAX_DELAY = _RETRY_DELAYS[-1]
@@ -19,8 +37,6 @@ _MAX_DELAY = _RETRY_DELAYS[-1]
 # попытки сгорали впустую, сервер не успевал остыть → запрос всё равно падал.
 # Любую посчитанную паузу поднимаем минимум до этого значения.
 _MIN_RETRY_DELAY = 2.0
-_EMPTY_IDLE_RETRIES = 1
-_PARTIAL_IDLE_RETRIES = 1
 
 
 def _stream_idle_timeout() -> float:
@@ -43,98 +59,8 @@ class StreamIncompleteError(ConnectionError):
     """Транспорт завершил stream без терминального события провайдера."""
 
 
-_THROTTLE_KEYWORDS = (
-    "rate limit",
-    "rate-limit",
-    "ratelimit",
-    "too many requests",
-    "quota",
-    "throttle",
-    "throttled",
-    "overloaded",
-)
-
-_TRANSIENT_PROVIDER_KEYWORDS = (
-    "peer closed connection without sending complete message body",
-    "incomplete chunked read",
-    "remoteprotocolerror",
-    "readerror",
-    "protocolerror",
-    "connection reset",
-    "connection aborted",
-    "connection closed",
-    "server disconnected",
-    "stream closed",
-    "no live api keys available",
-    "please try again later",
-    "temporarily unavailable",
-    "service unavailable",
-    "bad gateway",
-    "gateway timeout",
-)
-_TRANSIENT_EXCEPTION_NAMES = (
-    "clientconnectionerror",
-    "clientconnectorerror",
-    "connectionclosed",
-    "connectionerror",
-    "connecterror",
-    "connecttimeout",
-    "incompleteread",
-    "pooltimeout",
-    "readtimeout",
-    "serverdisconnected",
-    "writetimeout",
-)
+# Matches a numeric delay in Retry-After error text with common separators
 _RETRY_AFTER_RE = re.compile(r"retry[- ]?after[\"'\s:=]+(\d+(?:\.\d+)?)", re.IGNORECASE)
-_HTTP_STATUS_RE = re.compile(r"\b(?:api error|http)\s*(\d{3})\b", re.IGNORECASE)
-
-
-# Статусы, которые ОДНОЗНАЧНО транзиентны (сервер просит подождать/недоступен).
-# Текстовое сопоставление по _THROTTLE_KEYWORDS применяем ТОЛЬКО как fallback,
-# когда статус неизвестен — иначе нерелевантная ошибка со словом "quota"
-# в сообщении (напр. валидационная) вызовет ложный ретрай.
-_RETRYABLE_STATUSES = frozenset(
-    {_THROTTLE_CODE, 408, 425, 500, 502, 503, 504, 520, 522, 524, 529}
-)
-
-
-def is_throttled(exc: Exception) -> bool:
-    status = getattr(exc, "status_code", None)
-    if status is None:
-        status = getattr(exc, "status", None)
-    if status is None:
-        response = getattr(exc, "response", None)
-        status = getattr(response, "status_code", None)
-    if isinstance(status, int):
-        # Известен явный статус — доверяем только ему, текст не смотрим.
-        return status in _RETRYABLE_STATUSES
-    if isinstance(
-        exc,
-        (
-            asyncio.TimeoutError,
-            ConnectionError,
-            EOFError,
-            httpx.TransportError,
-        ),
-    ):
-        return True
-    # Статус неизвестен (httpx TransportError и пр.) — fallback на ключевые слова.
-    s_lower = str(exc).lower()
-    exc_name = " ".join(cls.__name__.lower() for cls in type(exc).__mro__)
-    compact_name = re.sub(r"[^a-z0-9]", "", exc_name)
-    status_match = _HTTP_STATUS_RE.search(s_lower)
-    if status_match and int(status_match.group(1)) in _RETRYABLE_STATUSES:
-        return True
-    return (
-        any(k in s_lower for k in _THROTTLE_KEYWORDS)
-        or any(k in compact_name for k in _TRANSIENT_EXCEPTION_NAMES)
-        or any(
-            k in s_lower
-            or k in exc_name
-            or re.sub(r"[^a-z0-9]", "", k) in compact_name
-            for k in _TRANSIENT_PROVIDER_KEYWORDS
-        )
-    )
 
 
 def _retry_after_seconds(exc: Exception) -> float | None:
@@ -170,26 +96,31 @@ async def with_throttle_retry(coro_factory, on_retry=None, on_retry_attempt=None
         try:
             return await coro_factory()
         except Exception as e:
-            if is_throttled(e) and attempt < _MAX_RETRIES - 1:
-                delay = _backoff_delay(attempt, e)
-                from logger import warning
+            if attempt >= _MAX_RETRIES - 1:
+                error("api.request.error", exception=str(e), attempts=attempt + 1)
+                raise
 
-                warning(
-                    "api.request.retry", attempt=attempt + 1, reason=str(e), delay=delay
-                )
-                logger.warning(
-                    f"API throttled, retry in {delay:.1f}s (attempt {attempt + 1}/{_MAX_RETRIES}): {e}"
-                )
-                if on_retry_attempt:
-                    on_retry_attempt(attempt + 1, _MAX_RETRIES)
-                if on_retry:
-                    on_retry()
-                await asyncio.sleep(delay)
-                continue
-            from logger import error
+            delay = _backoff_delay(attempt, e)
+            warning("api.request.retry", attempt=attempt + 1, reason=str(e), delay=delay)
+            logger.warning(
+                f"API request failed, retry in {delay:.1f}s "
+                f"(attempt {attempt + 1}/{_MAX_RETRIES}): {e}"
+            )
 
-            error("api.request.error", exception=str(e), attempts=attempt + 1)
-            raise
+            if on_retry_attempt:
+                on_retry_attempt(attempt + 1, _MAX_RETRIES, e)
+
+            if on_retry:
+                on_retry()
+
+            try:
+                from ui import mascot_hooks
+
+                mascot_hooks.notify_retry()
+            except Exception:
+                pass
+
+            await asyncio.sleep(delay)
     # Защита от неявного возврата None (например, если _MAX_RETRIES <= 0):
     # вызывающий код ожидает результат корутины, иначе словит NoneType-дереф.
     raise RuntimeError("with_throttle_retry: retries exhausted without result")
@@ -341,8 +272,6 @@ async def stream_with_throttle_retry(
 
     async def _notify_retry(exc: Exception, current_attempt: int) -> None:
         delay = _backoff_delay(current_attempt, exc)
-        from logger import warning
-
         warning(
             "api.request.retry",
             attempt=current_attempt + 1,
@@ -357,7 +286,7 @@ async def stream_with_throttle_retry(
             exc,
         )
         if on_retry_attempt:
-            on_retry_attempt(current_attempt + 1, _MAX_RETRIES)
+            on_retry_attempt(current_attempt + 1, _MAX_RETRIES, exc)
         if on_retry:
             on_retry()
         await asyncio.sleep(delay)
@@ -367,8 +296,6 @@ async def stream_with_throttle_retry(
     # эмитим on_chunk только когда накопленный текст длиннее уже отданного.
     emitted_text_len = 0
     attempt = 0
-    empty_idle_retries = 0
-    partial_idle_retries = 0
     best_partial = None
     while attempt < _MAX_RETRIES:
         full_text = ""
@@ -387,26 +314,15 @@ async def stream_with_throttle_retry(
         try:
             while True:
                 try:
-                    chunk = await asyncio.wait_for(
-                        iterator.__anext__(), timeout=idle_timeout
-                    )
+                    chunk = await asyncio.wait_for(iterator.__anext__(), timeout=idle_timeout)
                 except StopAsyncIteration:
                     break
                 except asyncio.TimeoutError:
                     stream_idle = True
                     break
                 saw_chunk = True
-                # Unescape tool_call_chunks args ДО аккумуляции, чтобы
-                # on_tool_chunk и финальный tool_call видели одинаковые args.
                 tc_chunks = getattr(chunk, "tool_call_chunks", None)
                 if tc_chunks:
-                    for ch in tc_chunks:
-                        if isinstance(ch, dict):
-                            args = ch.get("args")
-                            if isinstance(args, str) and args:
-                                new_args = maybe_unescape(args)
-                                if new_args is not args:
-                                    ch["args"] = new_args
                     _accumulate_tool_chunks(tool_acc, tool_order, list(tc_chunks))
                 direct_tool_calls = getattr(chunk, "tool_calls", None) or []
                 if direct_tool_calls:
@@ -447,29 +363,20 @@ async def stream_with_throttle_retry(
                 elif not isinstance(content, str):
                     content = str(content)
                 if content:
-                    content = maybe_unescape(content)
                     full_text = _merge_stream_text(full_text, content)
                     if len(full_text) > emitted_text_len:
                         emitted_text_len = len(full_text)
                         callback_result = on_chunk(full_text)
                         if inspect.isawaitable(callback_result):
-                            await callback_result
+                            await cast(Awaitable, callback_result)
 
             if stream_idle:
                 aclose = getattr(iterator, "aclose", None)
                 if callable(aclose):
                     await aclose()
                 if not saw_chunk:
-                    if empty_idle_retries < _EMPTY_IDLE_RETRIES:
-                        empty_idle_retries += 1
-                        logger.warning(
-                            "API stream idle for {:.1f}s before first chunk; retrying once",
-                            idle_timeout,
-                        )
-                        continue
                     raise StreamIdleTimeout(
-                        f"API stream stalled: no chunks for "
-                        f"{idle_timeout:.0f}s after retry"
+                        f"API stream stalled: no chunks for {idle_timeout:.0f}s"
                     )
                 merged_response_metadata["stream_incomplete"] = True
                 logger.warning(
@@ -490,29 +397,27 @@ async def stream_with_throttle_retry(
             if not merged_response_metadata.get("stream_incomplete"):
                 return result
 
+            # Провайдер закрыл соединение чисто, но без терминального события.
+            # Контент доставлен полностью, транспортных проблем не было —
+            # перегенерация лишь дублировала запрос и выглядела как «стрим
+            # часто обрывается». Принимаем ответ как есть.
+            if merged_response_metadata.get("stream_eof_clean"):
+                logger.warning(
+                    "API stream ended cleanly without terminal event; accepting delivered response"
+                )
+                return result
+
             if best_partial is None or len(full_text) > len(best_partial.content or ""):
                 best_partial = result
-            can_retry = attempt < _MAX_RETRIES - 1
-            if stream_idle:
-                can_retry = can_retry and partial_idle_retries < _PARTIAL_IDLE_RETRIES
-                partial_idle_retries += 1
-            if not can_retry:
+            if attempt >= _MAX_RETRIES - 1:
                 return best_partial
 
-            incomplete = StreamIncompleteError(
-                "API stream ended without a terminal event"
-            )
+            incomplete = StreamIncompleteError("API stream ended without a terminal event")
             await _notify_retry(incomplete, attempt)
             attempt += 1
             continue
         except Exception as e:
-            if isinstance(e, StreamIdleTimeout):
-                from logger import error
-
-                error("api.request.error", exception=str(e), attempts=attempt + 1)
-                raise
-            retryable = is_throttled(e)
-            if retryable and saw_chunk:
+            if saw_chunk:
                 merged_response_metadata["stream_incomplete"] = True
                 partial = _result_chunk(
                     full_text=full_text,
@@ -529,16 +434,15 @@ async def stream_with_throttle_retry(
                     best_partial.content or ""
                 ):
                     best_partial = partial
-            if retryable and attempt < _MAX_RETRIES - 1:
+            if attempt < _MAX_RETRIES - 1:
                 await _notify_retry(e, attempt)
                 attempt += 1
                 continue
-            if retryable and best_partial is not None:
+
+            if best_partial is not None:
                 logger.warning(
                     "API stream retries exhausted; returning the longest partial response"
                 )
                 return best_partial
-            from logger import error
-
             error("api.request.error", exception=str(e), attempts=attempt + 1)
             raise
