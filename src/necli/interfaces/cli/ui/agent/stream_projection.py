@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import time
+from itertools import cycle
+
+from rich.console import Console, Group
+from rich.text import Text
+
+from necli.application.agent.stream_parser import _clean_display_text
+from necli.core.models.agent_events import (
+    NativeToolProgress,
+    StreamChunkReceived,
+    StreamLifecycleEvent,
+)
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
+from necli.interfaces.cli.ui.agent.stream_blocks import BlockStreamer
+from necli.interfaces.cli.ui.agent.stream_view import (
+    render_live_group,
+    render_partial_tool,
+    render_reasoning_panel,
+)
+from necli.interfaces.cli.ui.agent.tool_view import print_block, spinner_frames
+
+
+class StreamProjection:
+    """Render and store one model response stream"""
+
+    def __init__(self, projection) -> None:
+        """Initialize stream presentation state for one CLI projection"""
+        self.projection = projection
+        self.console = Console()
+        self.block_streamer = BlockStreamer(
+            console=self.console, diagnostics=getattr(projection, "diagnostics", None)
+        )
+        self.text = ""
+        self.reasoning = ""
+        self.native_tools: dict[int, NativeToolProgress] = {}
+        self.cancelled = False
+        self.show_final = True
+        self.started_at = time.monotonic()
+        self.reasoning_started_at = None
+        self.reasoning_printed = False
+        self.reasoning_item = None
+        self.stored_text_end = 0
+        self.dynamic = False
+        self._spinner = cycle(spinner_frames())
+        self._message_index = 1
+
+    def emit(self, event) -> None:
+        """Apply one stream event to presentation state and output"""
+        if isinstance(event, StreamLifecycleEvent):
+            if event.kind == "started":
+                self._message_index = event.index
+                self._start()
+            elif event.kind == "native_tools":
+                if self.block_streamer.has_active:
+                    self.block_streamer.finalize()
+                self._flush_reasoning()
+                self._stop_live()
+                shell = get_shell()
+                if shell is not None:
+                    shell.invalidate()
+            elif event.kind == "finished":
+                self.text = event.text
+                self.reasoning = event.reasoning
+                self.cancelled = event.cancelled
+                self.show_final = event.show_final
+                self._stop()
+        elif isinstance(event, StreamChunkReceived):
+            if event.kind == "reasoning":
+                if event.text != self.reasoning:
+                    if self.reasoning_started_at is None and event.text.strip():
+                        self.reasoning_started_at = time.monotonic()
+                    self.reasoning = event.text
+                    self._store_reasoning()
+                    self._render()
+            else:
+                self.text = event.text
+                self._render()
+        elif isinstance(event, NativeToolProgress):
+            if event.finished:
+                self.native_tools.pop(event.index, None)
+            else:
+                self.native_tools[event.index] = event
+            self._render_live()
+
+    def _start(self) -> None:
+        """Reset render state for a new response"""
+        self._stop_live()
+        self.text = ""
+        self.reasoning = ""
+        self.native_tools.clear()
+        self.cancelled = False
+        self.show_final = True
+        self.started_at = time.monotonic()
+        self.reasoning_started_at = None
+        self.reasoning_printed = False
+        self.reasoning_item = None
+        self.stored_text_end = 0
+        self.block_streamer.reset()
+
+    def _render(self) -> None:
+        """Render visible response and reasoning progress"""
+        if self.projection.context is not None and self.projection.context.silent_console:
+            return
+        display_text = _clean_display_text(text=self.text)
+
+        if display_text:
+            self._stop_live()
+            self._flush_reasoning()
+            self.block_streamer.update(display_text)
+        else:
+            self._render_live()
+
+    def _render_live(self) -> None:
+        """Build a dynamic reasoning and partial-tool frame"""
+        if self.projection.context is not None and self.projection.context.silent_console:
+            return
+        shell = get_shell()
+        if shell is None or self.block_streamer.has_active:
+            return
+        has_reasoning = not self.reasoning_printed and bool(self.reasoning.strip())
+        if not has_reasoning and self._active_tool() is None:
+            self._stop_live()
+            return
+
+        if not self.dynamic:
+            shell.set_dynamic(key="stream", renderable=self._live_renderable)
+            self.dynamic = True
+        else:
+            shell.invalidate()
+
+    def _live_renderable(self):
+        """Build the current dynamic reasoning and partial-tool frame"""
+        group = render_live_group(
+            reasoning_text=self.reasoning,
+            reasoning_elapsed=self._reasoning_elapsed(),
+        )
+        active = self._active_tool()
+        if active is not None:
+            partial = render_partial_tool(
+                body=active.arguments,
+                tool_name=active.name,
+                spinner_frame=next(self._spinner),
+                attrs_header="",
+            )
+            if partial is not None:
+                group = Group(group, partial)
+        return Group(Text(""), group)
+
+    def _flush_reasoning(self) -> None:
+        """Persist and render accumulated reasoning once"""
+        if self.reasoning_printed:
+            return
+        if not self.reasoning.strip():
+            self.reasoning_printed = True
+            return
+        self._store_reasoning()
+        if self.projection.context is None or not self.projection.context.silent_console:
+            print_block(
+                renderable=render_reasoning_panel(self.reasoning, elapsed=self._reasoning_elapsed())
+            )
+        self.reasoning_printed = True
+
+    def _store_reasoning(self) -> None:
+        """Persist the current raw reasoning replay item"""
+        if not self.reasoning.strip():
+            return
+        if self.reasoning_item is None:
+            self.reasoning_item = self.projection.render_store.add_reasoning(text=self.reasoning)
+        else:
+            self.projection.render_store.update_reasoning(
+                item=self.reasoning_item, text=self.reasoning
+            )
+
+    def _store_text(self) -> None:
+        """Persist newly rendered compact assistant response text"""
+        if len(self.text) <= self.stored_text_end:
+            return
+        segment = self.text[self.stored_text_end :]
+        if not segment.strip():
+            return
+        self.stored_text_end = len(self.text)
+        self.projection.render_store.add_assistant_block(
+            text=_clean_display_text(text=segment), subtitle="", message_num=self._message_index
+        )
+
+    def _stop(self) -> None:
+        """Finalize visible blocks and replay output"""
+        if not (self.projection.context is not None and self.projection.context.silent_console):
+            if _clean_display_text(text=self.text):
+                self._render()
+                self.block_streamer.finalize()
+        self._stop_live()
+        self._store_text()
+        self._flush_reasoning()
+
+    def _stop_live(self) -> None:
+        """Remove the stream dynamic area from the shell"""
+        if not self.dynamic:
+            return
+        self.dynamic = False
+        shell = get_shell()
+        if shell is not None:
+            shell.clear_dynamic(key="stream")
+
+    def _active_tool(self) -> NativeToolProgress | None:
+        """Return the earliest active non-scan native call"""
+        for index in sorted(self.native_tools):
+            tool = self.native_tools[index]
+            if tool.name not in {"read", "grep"}:
+                return tool
+        return None
+
+    def _elapsed(self) -> float:
+        """Return elapsed response time in seconds"""
+        return time.monotonic() - self.started_at
+
+    def _reasoning_elapsed(self) -> float:
+        """Return elapsed reasoning time in seconds"""
+        if self.reasoning_started_at is None:
+            return 0.0
+        return time.monotonic() - self.reasoning_started_at

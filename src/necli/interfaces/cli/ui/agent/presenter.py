@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import time
+
+from rich.panel import Panel
+from rich.text import Text
+
+from necli.core.models.agent_events import (
+    ActivityChanged,
+    AgentEvent,
+    AgentNotice,
+    BackgroundJobEvent,
+    PlanUpdated,
+    RoundProgressEvent,
+    StatusChanged,
+    StatusRefreshRequested,
+    StreamChunkReceived,
+    SubagentFinished,
+    SubagentProgressEvent,
+    SubagentRunFinished,
+    SubagentRunStarted,
+    SubagentStarted,
+    SubagentStatusChanged,
+    ToolBatchFinished,
+    ToolBatchStarted,
+    ToolCommandReceived,
+    ToolFinished,
+    ToolStarted,
+)
+from necli.core.models.events import ContextPruned
+from necli.core.models.streaming import ModelRetryScheduled
+from necli.interfaces.cli.ui.agent.background_view import (
+    attach_background_job,
+    detach_background_job,
+    update_background_job,
+)
+from necli.interfaces.cli.ui.agent.plan_view import handle_plan_update
+from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
+from necli.interfaces.cli.ui.agent.subagent_display import (
+    show_subagent_done,
+    show_subagent_start,
+    show_subagent_status,
+)
+from necli.interfaces.cli.ui.agent.tool_view import (
+    _w,
+    print_block,
+    print_static,
+    show_command,
+    show_plan_update,
+    show_scan_combined,
+    show_tool_combined,
+)
+from necli.interfaces.cli.ui.configuration.i18n import format_duration
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.shell import Shell
+
+
+class RichAgentPresenter:
+    """Render typed agent events through the CLI projection"""
+
+    def __init__(
+        self, *, projection: CliAgentProjection, shell: Shell, ui, processes, mascot_hooks=None
+    ) -> None:
+        """Initialize presentation dependencies and pending scan results"""
+        self.projection = projection
+        self.shell = shell
+        self.ui = ui
+        self.processes = processes
+        self.mascot_hooks = mascot_hooks
+        self._scan_pairs = None
+        self._scan_batch = False
+        self._tool_shell = None
+
+    def _color(self, role: str) -> str:
+        """Resolve a theme role against this presenter's settings."""
+        return t(role=role, settings=self.ui.settings)
+
+    def emit(self, event: AgentEvent) -> None:
+        """Route one factual event to its presentation owner"""
+        self.projection.stream.emit(event=event)
+        self._emit_bound(event=event)
+
+    def _emit_bound(self, event: AgentEvent) -> None:
+        """Render one event while its CLI projection is bound"""
+        if isinstance(event, StreamChunkReceived):
+            if self.mascot_hooks is not None:
+                self.mascot_hooks.notify_stream_chunk()
+        elif isinstance(event, ModelRetryScheduled):
+            if self.mascot_hooks is not None:
+                self.mascot_hooks.notify_retry()
+            self.projection.emit(
+                event=RoundProgressEvent(
+                    kind="retry", attempt=event.attempt, total=event.total, error=str(event.error)
+                )
+            )
+        elif isinstance(event, RoundProgressEvent):
+            self.projection.emit(event=event)
+        elif isinstance(event, (SubagentRunStarted, SubagentProgressEvent, SubagentRunFinished)):
+            self.projection.emit(event=event)
+        elif isinstance(event, ContextPruned):
+            self._render_status(
+                event=StatusChanged(
+                    message=tr(
+                        key=f"autoprune.applied_{event.feature}",
+                        blocks=event.blocks,
+                        saved=event.saved_chars,
+                    ),
+                    level="success",
+                    indent=0,
+                )
+            )
+        elif isinstance(event, ToolBatchStarted):
+            self._scan_batch = sum(call.tool_name in {"read", "grep"} for call in event.calls) >= 2
+            self._scan_pairs = []
+        elif isinstance(event, ToolBatchFinished):
+            if self._scan_pairs:
+                self._render_scan_batch()
+            self._scan_pairs = None
+            self._scan_batch = False
+        elif isinstance(event, ToolFinished):
+            if event.call.tool_name == "poll":
+                self._render_poll_answer(result=event.result)
+            elif self._scan_batch and event.call.tool_name in {"read", "grep"}:
+                self._scan_pairs.append((event.call, event.result, event.subtitle))
+            elif (
+                event.call.tool_name == "shell"
+                and event.call.args.get("background") is True
+                and event.result.status == "ok"
+            ):
+                pass
+            else:
+                self._render_tool_result(event=event)
+
+            self._clear_tool_zone()
+        elif isinstance(event, ToolStarted):
+            if event.call.tool_name not in {"poll", "shell", "subagent"}:
+                self._tool_shell = self._raise_tool_zone(
+                    call=event.call, detail=self._working_detail(call=event.call)
+                )
+        elif isinstance(event, ToolCommandReceived):
+            show_command(
+                cmd=event.call.command,
+                tool_name=event.call.tool_name,
+                args=event.call.args,
+                subtitle=event.subtitle,
+            )
+        elif isinstance(event, PlanUpdated):
+            self._on_plan_update(
+                plan=event.plan, action=event.action, focus_index=event.focus_index
+            )
+        elif isinstance(event, StatusChanged):
+            self._render_status(event=event)
+        elif isinstance(event, AgentNotice):
+            self._render_notice(event=event)
+        elif isinstance(event, BackgroundJobEvent):
+            if event.kind == "started":
+                manager = getattr(self.projection.context, "background_manager", None)
+                cancel_job = getattr(manager, "cancel_background", None)
+                attach_background_job(
+                    job=event.job,
+                    cancel_job=cancel_job,
+                    snapshot_output=getattr(manager, "snapshot_job_output", None),
+                )
+            elif event.kind == "updated":
+                update_background_job(job=event.job)
+            elif event.kind == "detached":
+                detach_background_job(job_id=event.job.id)
+        elif isinstance(event, StatusRefreshRequested):
+            if self.projection.refresh_status is not None:
+                self.projection.refresh_status()
+        elif isinstance(event, ActivityChanged):
+            if self.projection.refresh_activity is not None:
+                self.projection.refresh_activity(activity=event.activity)
+        elif isinstance(event, SubagentStarted):
+            show_subagent_start(
+                index=event.index,
+                total=event.total,
+                prompt=event.prompt,
+                model_label=event.model_label,
+            )
+            if event.total >= 2:
+                if self.mascot_hooks is not None:
+                    self.mascot_hooks.notify_subagents(total=event.total)
+        elif isinstance(event, SubagentStatusChanged):
+            show_subagent_status(index=event.index, message=event.message)
+        elif isinstance(event, SubagentFinished):
+            show_subagent_done(index=event.index, result=event.result)
+
+    def _raise_tool_zone(self, call, detail: str):
+        """Display the delayed shell indicator for an eligible running tool"""
+        shell = self.shell
+
+        started = time.monotonic()
+        name = call.tool_name or "tool"
+
+        def frame() -> Text | str:
+            """Render the current tool indicator frame"""
+            elapsed = time.monotonic() - started
+
+            if elapsed < 1.5:
+                return ""
+
+            indicator = Text()
+            indicator.append("⚒︎ ", style=self._color("dim_text"))
+            indicator.append(name, style=f"bold {self._color('accent')}")
+
+            if detail:
+                indicator.append(f" · {detail}", style=self._color("dim_text"))
+
+            indicator.append(
+                f" {format_duration(seconds=elapsed, decimal_seconds=True)}", style="dim"
+            )
+            return indicator
+
+        shell.set_dynamic(key="tool", renderable=frame)
+        return shell
+
+    def _working_detail(self, call) -> str:
+        """Build delayed tool detail from the original call arguments"""
+        if call.tool_name == "shell":
+            return call.args.get("command", call.command)
+        return call.args.get("path", call.args.get("pattern", ""))
+
+    def _clear_tool_zone(self) -> None:
+        """Remove the delayed shell indicator for a completed tool"""
+        if self._tool_shell is not None:
+            self._tool_shell.clear_dynamic(key="tool")
+            self._tool_shell = None
+
+    def _render_poll_answer(self, result) -> None:
+        """Render the prompt and answer rows for a completed poll result"""
+        text = Text()
+        for line in result.output.strip().split("\n"):
+            if line.startswith("Q: "):
+                text.append("  ❓ ", style=f"bold {self._color('accent')}")
+                text.append(line[3:], style=f"bold {self._color('accent')}")
+            elif line.startswith("A: "):
+                text.append("  → ", style=self._color("success"))
+                text.append(line[3:], style=f"bold {self._color('success')}")
+                text.append("\n")
+        if text.plain.strip():
+            print_block(
+                renderable=Panel(
+                    text, border_style=self._color("accent"), padding=(0, 1), width=_w()
+                )
+            )
+
+    def _render_scan_batch(self) -> None:
+        """Render and persist queued scan completions"""
+        pairs = [(call, result) for call, result, _ in self._scan_pairs]
+        show_scan_combined(pairs=pairs)
+        for _call, result, _subtitle in self._scan_pairs:
+            if self.mascot_hooks is not None:
+                self.mascot_hooks.notify_tool_result(result=result)
+        self._scan_pairs.clear()
+
+    def _render_notice(self, event: AgentNotice) -> None:
+        """Render a localized factual application notice"""
+        # The WorkingRound header already displays Stopped/Interrupted.  The
+        # application notice is still emitted for other sinks and diagnostics.
+        if event.code == "agent.interrupted":
+            return
+        message = tr(key=event.code, **event.parameters)
+        self._render_status(
+            event=StatusChanged(message=message, level=event.level, indent=event.indent)
+        )
+
+    def _render_tool_result(self, event: ToolFinished) -> None:
+        """Render a complete tool event and update mascot state"""
+
+        show_tool_combined(
+            call=event.call,
+            result=event.result,
+            subtitle=event.subtitle,
+        )
+        if self.mascot_hooks is not None:
+            self.mascot_hooks.notify_tool_result(result=event.result)
+
+    def _on_plan_update(self, plan, action: str = "", focus_index: int | None = None) -> None:
+        """Route plan changes through the live panel or static fallback renderer"""
+        if handle_plan_update(plan=plan, shell=self.shell, projection=self.projection, ui=self.ui):
+            return
+
+        show_plan_update(plan=plan, action=action, focus_index=focus_index)
+
+    def _render_status(self, event: StatusChanged) -> None:
+        """Render one status event with its requested indentation and level style"""
+        style = {
+            "info": "dim",
+            "warning": "dim yellow",
+            "error": "red",
+            "success": "green",
+        }.get(event.level, "dim")
+
+        print_static(renderable=f"{' ' * event.indent}[{style}]{event.message}[/{style}]")

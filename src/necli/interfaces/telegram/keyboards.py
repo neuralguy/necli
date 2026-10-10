@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+from necli.interfaces.shared.localization import Localization
+
+try:
+    from aiogram.types import (
+        InlineKeyboardButton,
+        InlineKeyboardMarkup,
+        KeyboardButton,
+        ReplyKeyboardMarkup,
+    )
+except ModuleNotFoundError as exc:
+    if exc.name != "aiogram" and not (exc.name or "").startswith("aiogram."):
+        raise
+    InlineKeyboardButton = InlineKeyboardMarkup = KeyboardButton = ReplyKeyboardMarkup = None
+
+
+def _require_aiogram() -> None:
+    if InlineKeyboardMarkup is None:
+        raise RuntimeError("Telegram keyboards require the optional aiogram package")
+
+
+_REPLY_BUTTONS = (
+    (("tgm.btn_silent", "/silent"),),
+    (("tgm.btn_new", "/new"),),
+    (("tgm.btn_settings", "/settings"), ("tgm.btn_status", "/status")),
+    (("tgm.btn_mode", "/mode"), ("tgm.btn_compress", "/compress")),
+    (("tgm.btn_control", "/control"),),
+    (("tgm.btn_stop", "/stop"),),
+)
+
+_CONTROL_BUTTONS = (
+    (("tgm.btn_screen", "/screen"),),
+    (("tgm.btn_lclick", "/lclick"), ("tgm.btn_rclick", "/rclick")),
+    (("tgm.btn_type", "/type"),),
+    (("tgm.back", "/control_back"),),
+)
+
+
+def build_inline_keyboard(rows: list):
+    """Build an inline keyboard from button rows"""
+    _require_aiogram()
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=text, callback_data=data) for text, data in row]
+            for row in rows
+        ]
+    )
+
+
+def back_row(target: str = "menu:settings", *, localization: Localization) -> list:
+    """Build the standard back and close row"""
+    return [
+        (localization.t(key="tgm.back"), target),
+        (localization.t(key="tgm.close"), "menu:close"),
+    ]
+
+
+def _labels(rows, *, localization: Localization) -> dict[str, str]:
+    """Return localized labels for the buttons of one layout"""
+    return {button[0]: localization.t(key=button[0]) for row in rows for button in row}
+
+
+def _aliases(rows, *, localization: Localization) -> dict[str, str]:
+    """Map localized labels of one layout to their bridge slash commands"""
+    labels = _labels(rows=rows, localization=localization)
+    return {labels[button[0]]: button[1] for row in rows for button in row}
+
+
+def _markup(rows, *, localization: Localization) -> ReplyKeyboardMarkup:
+    """Build one persistent reply keyboard layout"""
+    labels = _labels(rows=rows, localization=localization)
+    _require_aiogram()
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text=labels[button[0]]) for button in row] for row in rows],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
+
+
+def reply_aliases(*, localization: Localization) -> dict[str, str]:
+    """Map localized main-keyboard labels to their bridge slash commands"""
+    return _aliases(rows=_REPLY_BUTTONS, localization=localization)
+
+
+def control_aliases(*, localization: Localization) -> dict[str, str]:
+    """Map localized remote-control labels to their bridge slash commands"""
+    return _aliases(rows=_CONTROL_BUTTONS, localization=localization)
+
+
+def build_reply_keyboard(*, localization: Localization) -> ReplyKeyboardMarkup:
+    """Build the persistent main Telegram reply keyboard"""
+    return _markup(rows=_REPLY_BUTTONS, localization=localization)
+
+
+def build_control_keyboard(*, localization: Localization) -> ReplyKeyboardMarkup:
+    """Build the persistent remote-control Telegram reply keyboard"""
+    return _markup(rows=_CONTROL_BUTTONS, localization=localization)

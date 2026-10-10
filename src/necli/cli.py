@@ -1,0 +1,29 @@
+import click
+
+from necli.bootstrap.process import initialize_process
+from necli.bootstrap.terminal_entry import (
+    deferred_headless_invocation,
+    deferred_terminal_invocation,
+    interactive,
+    run_command,
+)
+
+
+@click.group()
+@click.pass_context
+def cli(ctx: click.Context) -> None:
+    """Run the AI coding agent for the terminal"""
+    initialize_process()
+    if ctx.obj is None:
+        if ctx.invoked_subcommand == "cli":
+            ctx.obj = deferred_terminal_invocation()
+        elif ctx.invoked_subcommand == "run":
+            ctx.obj = deferred_headless_invocation()
+
+
+cli.add_command(interactive)
+cli.add_command(run_command)
+
+
+if __name__ == "__main__":
+    cli()

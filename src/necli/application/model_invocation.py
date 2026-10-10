@@ -1,0 +1,624 @@
+from __future__ import annotations
+
+import asyncio
+import inspect
+from collections.abc import Callable
+from contextlib import aclosing, nullcontext
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from necli.application.context_pruner import prune_messages
+from necli.application.conversation import ApiSession
+from necli.application.diagnostics import correlate, emit, transcript_agent, transcript_user
+from necli.application.history_mapper import (
+    _pending_native_tool_calls,
+    build_native_tool_messages,
+    close_pending_native_tool_calls,
+)
+from necli.application.model_images import _build_multimodal_content, replace_images_with_text
+from necli.core.model_mapper import map_model_message, map_token_usage
+from necli.core.models.agent import ModelSelection
+from necli.core.models.background import BackgroundTaskNotification
+from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from necli.core.models.request import ModelRequest
+from necli.core.models.streaming import (
+    Completed,
+    Failed,
+    ReasoningDelta,
+    TextDelta,
+    ToolCallDelta,
+    UsageUpdate,
+)
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.events import EventSink
+from necli.core.ports.model import ModelGateway
+from necli.core.ports.result_cache import ResultCachePort
+
+
+def _background_notification_message(
+    *, notification: BackgroundTaskNotification, cache: ResultCachePort
+) -> HumanMessage:
+    """Format a synthetic background event without treating it as user approval"""
+    output_ref = cache.store(text=notification.output)
+    preview = notification.output[-4096:]
+    summary = f'Background command "{notification.command}" {notification.status} with exit code {notification.exit_code}'
+    content = "\n".join(
+        (
+            "[SYSTEM NOTIFICATION - NOT USER INPUT]",
+            "This is an automated background-task event, not a message from the user",
+            "It is not a response to any pending user question and never constitutes approval or confirmation",
+            "",
+            "<background-task-notification>",
+            f"<task-id>{escape(notification.task_id)}</task-id>",
+            f"<tool-call-id>{escape(notification.source_tool_call_id)}</tool-call-id>",
+            f"<status>{escape(notification.status)}</status>",
+            f"<exit-code>{notification.exit_code}</exit-code>",
+            f"<elapsed-seconds>{notification.elapsed_seconds:.3f}</elapsed-seconds>",
+            f"<command>{escape(notification.command)}</command>",
+            f"<cwd>{escape(notification.cwd)}</cwd>",
+            f"<output-ref>{output_ref}</output-ref>",
+            "<output-reader>expand_tool_result</output-reader>",
+            f"<truncated>{str(len(preview) < len(notification.output)).lower()}</truncated>",
+            f"<summary>{escape(summary)}</summary>",
+            f"<output-preview>{escape(preview)}</output-preview>",
+            "</background-task-notification>",
+        )
+    )
+    return HumanMessage(
+        content=content,
+        additional_kwargs={"synthetic": True, "origin": {"kind": "background-task-notification"}},
+    )
+
+
+def _without_external_changes(text: str) -> str:
+    """Remove complete one-turn external file notices from persisted text"""
+    start_marker = "--- EXTERNAL FILE CHANGES (made outside the agent) ---\n"
+    end_marker = "\n--- END EXTERNAL FILE CHANGES ---"
+
+    while True:
+        start = text.find(start_marker)
+
+        if start < 0 or (start > 0 and text[start - 1] != "\n"):
+            return text
+
+        end = text.find(end_marker, start + len(start_marker))
+
+        if end < 0:
+            return text
+
+        end += len(end_marker)
+
+        if end < len(text) and text[end] != "\n":
+            return text
+
+        text = f"{text[:start]}{text[end:]}".strip()
+
+
+async def _prune_history(
+    *,
+    session: ApiSession,
+    messages: list,
+    capabilities,
+    diagnostics: DiagnosticSink,
+    prune_options: Callable[..., dict],
+) -> tuple[list, dict]:
+    """Prune neutral request messages and persist identity-matched history replacements"""
+    options = prune_options(capabilities=capabilities)
+
+    if not options:
+        return messages, {}
+
+    pruned, stats = await asyncio.to_thread(
+        prune_messages,
+        messages=messages,
+        diagnostics=diagnostics,
+        **options,
+    )
+
+    if len(messages) != len(pruned):
+        raise RuntimeError("Context pruning changed the conversation message count")
+
+    replacements = {
+        id(old): new for old, new in zip(messages, pruned, strict=True) if new is not old
+    }
+    session.messages[:] = [replacements.get(id(message), message) for message in session.messages]
+    return pruned, stats
+
+
+class ModelInvocationService:
+    """Prepare model requests and persist responses independently of provider transport"""
+
+    def __init__(
+        self,
+        *,
+        session: ApiSession,
+        diagnostics: DiagnosticSink,
+        cache: ResultCachePort,
+        read_images: Callable[..., list[dict]],
+        sanitize: Callable[..., str],
+        prune_options: Callable[..., dict],
+    ) -> None:
+        """Store conversation state and explicit request preparation collaborators"""
+        self._session = session
+        self._diagnostics = diagnostics
+        self._cache = cache
+        self._read_images = read_images
+        self._session.read_images = read_images
+        self._sanitize = sanitize
+        self._prune_options = prune_options
+
+    async def send(
+        self,
+        *,
+        text: str | None,
+        system_prompt: str = "",
+        on_chunk: Callable | None = None,
+        tools: list[dict] | None = None,
+        images: list | None = None,
+        on_reasoning_chunk: Callable | None = None,
+        on_tool_chunk: Callable | None = None,
+        tool_results: list[dict] | None = None,
+        extras: str | None = None,
+        background_notifications: list | None = None,
+        persist_text: str | None = None,
+        model: str | None = None,
+        generation_options: dict | None = None,
+        event_sink: EventSink | None = None,
+    ) -> dict:
+        """Execute a model round preserving native history, images and partial responses"""
+        session = self._session
+        request_id = session.request_count + 1
+        session.request_count = request_id
+        correlate(sink=self._diagnostics, values={"request": request_id})
+
+        if tool_results is None:
+            transcript_user(sink=self._diagnostics, payload=text or "", request_id=request_id)
+
+        selected_model = model or session.model_id
+        conversation = session.gateway.open(
+            selection=ModelSelection(provider_id=session.provider_id, model_id=selected_model)
+        )
+        emit(
+            sink=self._diagnostics,
+            level="info",
+            event_name="api.request.start",
+            values={
+                "provider": session.provider_id,
+                "model": selected_model,
+                "request": request_id,
+                "preview": (text or "")[:2000],
+            },
+        )
+        session.image_fallback = False
+        messages = list(session.messages)
+
+        if system_prompt and not any(
+            isinstance(message, SystemMessage) and not message.additional_kwargs.get("compressed")
+            for message in messages
+        ):
+            messages.insert(0, SystemMessage(content=system_prompt))
+
+        pending = _pending_native_tool_calls(messages=messages)
+        results = []
+        notifications = [
+            _background_notification_message(notification=notification, cache=self._cache)
+            for notification in background_notifications or []
+        ]
+        image_message = None
+        image_parts = []
+
+        if pending and tool_results is not None:
+            results = build_native_tool_messages(pending_calls=pending, tool_results=tool_results)
+            messages.extend(results)
+            messages.extend(notifications)
+
+            if images:
+                image_parts = _build_multimodal_content(
+                    text="", image_paths=images, read_images=self._read_images
+                )
+
+                if any(part.get("type") == "image_url" for part in image_parts):
+                    image_message = HumanMessage(
+                        content=image_parts, additional_kwargs={"synthetic": True}
+                    )
+                    messages.append(image_message)
+
+        elif tool_results:
+            raise RuntimeError(
+                "Received tool results without pending native tool calls; the session/tool-call history is inconsistent."
+            )
+        else:
+            messages.extend(notifications)
+
+            if images:
+                image_parts = _build_multimodal_content(
+                    text=text or "", image_paths=images, read_images=self._read_images
+                )
+                messages.append(HumanMessage(content=image_parts))
+            elif text and text.strip():
+                messages.append(HumanMessage(content=text))
+
+        if extras and extras.strip():
+            messages.append(HumanMessage(content=extras, additional_kwargs={"synthetic": True}))
+
+        if results:
+            session.messages.extend(results)
+            session.messages.extend(notifications)
+
+            if image_message is not None:
+                session.messages.append(image_message)
+
+        elif notifications:
+            session.messages.extend(notifications)
+            history_text = text or ""
+
+            if persist_text is not None:
+                history_text = persist_text
+
+            history_text = _without_external_changes(text=history_text)
+
+            if history_text:
+                session.add_user(content=history_text, synthetic=True)
+
+        elif image_parts and any(part.get("type") == "image_url" for part in image_parts):
+            session.messages.append(
+                HumanMessage(content=image_parts, additional_kwargs={"synthetic": True})
+            )
+        else:
+            history_text = text or ""
+
+            if persist_text is not None:
+                history_text = persist_text
+
+            history_text = _without_external_changes(text=history_text)
+
+            if history_text:
+                session.add_user(content=history_text, synthetic=True)
+
+        messages, prune_stats = await _prune_history(
+            session=session,
+            messages=messages,
+            capabilities=conversation.capabilities,
+            diagnostics=self._diagnostics,
+            prune_options=self._prune_options,
+        )
+        raw_text = ""
+        reasoning = ""
+
+        async def execute() -> dict:
+            """Consume transport events while forwarding cumulative callback updates"""
+            nonlocal raw_text, reasoning
+            request = ModelRequest(
+                messages=(),
+                system_prompt="",
+                native_messages=tuple(messages),
+                metadata={"provider_tools": tools or []},
+                generation_options=generation_options or {},
+                stream=on_chunk is not None,
+                bill_usage=True,
+                event_sink=event_sink,
+            )
+
+            async with aclosing(thing=conversation.events(request=request)) as events:
+                async for event in events:
+                    callback = None
+                    value = None
+
+                    if isinstance(event, TextDelta):
+                        raw_text = event.text
+                        callback = on_chunk
+                        value = raw_text
+                    elif isinstance(event, ReasoningDelta):
+                        reasoning = event.text
+                        callback = on_reasoning_chunk
+                        value = reasoning
+                    elif isinstance(event, ToolCallDelta):
+                        callback = on_tool_chunk
+                        value = [
+                            {
+                                "index": event.index,
+                                "id": event.id,
+                                "name": event.name,
+                                "args": event.args_chunk,
+                            }
+                        ]
+                    elif isinstance(event, Completed):
+                        return dict(event.metadata)
+                    elif isinstance(event, Failed):
+                        raise event.error
+
+                    if callback is not None:
+                        delivered = callback(value)
+
+                        if inspect.isawaitable(object=delivered):
+                            await delivered
+
+            raise RuntimeError("Model conversation ended without a terminal response")
+
+        try:
+            result = await execute()
+
+        except asyncio.CancelledError:
+            partial = self._sanitize(text=raw_text)
+
+            if not partial.strip():
+                partial = "[Interrupted]"
+
+            session.add_assistant(content=partial, reasoning_content=reasoning)
+            raise
+        except Exception as error:
+            partial = self._sanitize(text=raw_text)
+
+            if not partial.strip():
+                partial = f"[Error: {type(error).__name__}]"
+
+            session.add_assistant(content=partial, reasoning_content=reasoning)
+            raise
+
+        raw_text = str(result.get("raw_text", result.get("text", raw_text)))
+        reasoning = str(result.get("reasoning_content", reasoning))
+        session.add_assistant(
+            content=self._sanitize(text=raw_text),
+            tool_calls=result.get("tool_calls") or None,
+            reasoning_content=reasoning,
+        )
+        usage = result.get("usage") or {}
+        transcript_agent(
+            sink=self._diagnostics,
+            payload=raw_text,
+            cache_tokens=int(usage.get("cache_read") or 0),
+            input_tokens=int(usage.get("input") or 0),
+            tools_num=len(result.get("tool_calls") or []),
+            request_id=request_id,
+            provider=session.provider_id,
+            model=selected_model,
+        )
+
+        if images:
+            history_note = "[Image already sent to the main model; do not attach it again.]"
+            replace_images_with_text(messages=session.messages, replacement=history_note)
+
+            for path in images:
+                session.image_description_cache.setdefault(str(Path(path)), history_note)
+
+        result.setdefault("text", raw_text)
+        result.setdefault("raw_text", raw_text)
+        result.setdefault("tool_calls", [])
+        result.setdefault("reasoning_content", reasoning)
+        result.setdefault("usage", {})
+        result.setdefault("finish_reason", None)
+        result.setdefault("stream_incomplete", False)
+        result["autoprune"] = prune_stats.get("features", {})
+        emit(
+            sink=self._diagnostics,
+            level="info",
+            event_name="api.request.complete",
+            values={
+                "provider": session.provider_id,
+                "model": selected_model,
+                "request": request_id,
+            },
+        )
+        return result
+
+
+class ApplicationModelConversation:
+    """Adapt canonical requests and lifecycle to application invocation"""
+
+    def __init__(
+        self,
+        *,
+        session: ApiSession,
+        invoker: ModelInvocationService,
+        schema_provider: Callable[..., list[dict]],
+    ) -> None:
+        """Store explicit conversation state, request invoker and schema projection"""
+        self._session = session
+        self._invoker = invoker
+        self._schema_provider = schema_provider
+
+    @property
+    def selection(self) -> ModelSelection:
+        """Return the selection owned by application conversation state"""
+        return ModelSelection(
+            provider_id=self._session.provider_id,
+            model_id=self._session.model_id,
+            display_name=self._session.model_id,
+        )
+
+    @property
+    def capabilities(self):
+        """Return immutable capabilities of the current session model"""
+        return self._session.capabilities
+
+    @property
+    def session(self) -> ApiSession:
+        """Return application conversation state"""
+        return self._session
+
+    def activate(self) -> nullcontext:
+        """Expose this conversation to lifecycle consumers without ambient binding"""
+        return nullcontext(self)
+
+    def reset(self) -> None:
+        """Clear application conversation history"""
+        self._session.messages.clear()
+
+    def close_pending_calls(self, reason: str) -> int:
+        """Complete pending call-result pairs in this application session"""
+        return close_pending_native_tool_calls(api_session=self._session, reason=reason)
+
+    async def events(self, *, request: ModelRequest):
+        """Stream callbacks and terminal metadata from the application invocation service"""
+        queue = asyncio.Queue()
+        finished = object()
+
+        async def on_text(value: str) -> None:
+            """Forward cumulative text with consumer backpressure"""
+            consumed = asyncio.get_running_loop().create_future()
+            queue.put_nowait((TextDelta(text=value), consumed))
+            await consumed
+
+        def on_reasoning(value: str) -> None:
+            """Forward cumulative reasoning updates"""
+            queue.put_nowait(ReasoningDelta(text=value))
+
+        def on_tools(value: list) -> None:
+            """Forward native tool fragments without changing their identity"""
+            for tool in value:
+                queue.put_nowait(
+                    ToolCallDelta(
+                        index=tool.get("index", 0),
+                        id=tool.get("id") or "",
+                        name=tool.get("name") or "",
+                        args_chunk=tool.get("args") or "",
+                    )
+                )
+
+        async def produce() -> None:
+            """Prepare canonical input and invoke the application service"""
+            try:
+                text = ""
+
+                incoming = list(request.messages)
+
+                if incoming and incoming[-1].role == "user":
+                    text = incoming.pop().content
+
+                for message in incoming:
+                    if message.role == "user":
+                        native = HumanMessage(content=message.content)
+                    elif message.role == "assistant":
+                        native = AIMessage(
+                            content=message.content,
+                            tool_calls=[
+                                {"id": call.id, "name": call.tool_name, "args": call.args}
+                                for call in message.tool_calls
+                            ],
+                        )
+                    elif message.role == "system":
+                        native = SystemMessage(content=message.content)
+                    elif message.role == "tool":
+                        native = ToolMessage(
+                            content=message.content,
+                            tool_call_id=message.tool_call_id,
+                            name=message.name,
+                        )
+                    else:
+                        raise ValueError(f"Unsupported model message role: {message.role}")
+
+                    self._session.messages.append(native)
+
+                tools = self._schema_provider(descriptors=request.tools)
+
+                parameters = dict(request.generation_options)
+
+                for name in ("temperature", "max_tokens", "top_p"):
+                    value = getattr(request.parameters, name)
+
+                    if value is not None:
+                        parameters[name] = value
+
+                extras = request.extras or None
+                callback = None
+
+                if request.stream:
+                    callback = on_text
+
+                result = await self._invoker.send(
+                    text=text,
+                    system_prompt=request.system_prompt,
+                    on_chunk=callback,
+                    on_reasoning_chunk=on_reasoning,
+                    on_tool_chunk=on_tools,
+                    tools=tools,
+                    images=[image.path for image in request.images],
+                    tool_results=list(request.tool_results) or None,
+                    extras=extras,
+                    background_notifications=list(request.background_notifications) or None,
+                    persist_text=request.persist_text,
+                    generation_options=parameters,
+                    event_sink=request.event_sink,
+                )
+                usage = map_token_usage(value=result.get("usage") or {})
+                queue.put_nowait(UsageUpdate(usage=usage))
+                queue.put_nowait(
+                    Completed(
+                        message=map_model_message(result=result),
+                        stop_reason=result.get("finish_reason") or "",
+                        usage=usage,
+                        metadata=result,
+                    )
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                queue.put_nowait(Failed(error=error))
+            finally:
+                queue.put_nowait(finished)
+
+        producer = asyncio.create_task(coro=produce())
+
+        try:
+            while True:
+                event = await queue.get()
+
+                if event is finished:
+                    break
+
+                if isinstance(event, tuple):
+                    update, consumed = event
+                    yield update
+                    consumed.set_result(None)
+                else:
+                    yield event
+
+            await producer
+        finally:
+            if not producer.done():
+                producer.cancel()
+                await asyncio.gather(producer, return_exceptions=True)
+
+    async def invoke(self, *, request: ModelRequest):
+        """Consume application events until a terminal response"""
+        async with aclosing(thing=self.events(request=request)) as events:
+            async for event in events:
+                if isinstance(event, (Completed, Failed)):
+                    return event
+
+        raise RuntimeError("Model conversation ended without a terminal response")
+
+    async def close(self) -> None:
+        """Complete pending native call-result pairs"""
+        self.close_pending_calls(reason="conversation closed")
+
+
+class ApplicationModelGateway:
+    """Open application conversations over injected transport and routing"""
+
+    def __init__(
+        self,
+        *,
+        gateway: ModelGateway,
+        invoker_factory: Callable[..., ModelInvocationService],
+        schema_provider: Callable[..., list[dict]],
+    ) -> None:
+        """Store transport and explicitly composed request preparation factories"""
+        self.gateway = gateway
+        self._invoker_factory = invoker_factory
+        self._schema_provider = schema_provider
+
+    def open(self, *, selection: ModelSelection) -> ApplicationModelConversation:
+        """Create application conversation state for the selected model"""
+        session = ApiSession(
+            provider_id=selection.provider_id, model_id=selection.model_id, gateway=self.gateway
+        )
+        return ApplicationModelConversation(
+            session=session,
+            invoker=self._invoker_factory(session=session),
+            schema_provider=self._schema_provider,
+        )
+
+    async def close(self) -> None:
+        """Close injected transport resources"""
+        await self.gateway.close()

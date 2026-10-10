@@ -1,0 +1,32 @@
+import necli.interfaces.cli.commands.definitions.interactive as interactive
+import necli.interfaces.cli.commands.definitions.session as session
+
+COMMAND_ACTIONS = {
+    "/new": session.new,
+    "/branch": session.branch,
+    "/commit": session.commit,
+    "/git": interactive.git,
+    "/mentor": interactive.mentor,
+    "/sessions": session.sessions,
+    "/export": session.export,
+    "/compress": session.compress,
+    "/reflect": session.reflect,
+    "/api": interactive.api,
+    "/models": interactive.models,
+    "/autoprune": interactive.autoprune,
+    "/proxy": interactive.proxy,
+    "/permissions": interactive.permissions,
+    "/tools": interactive.tools,
+    "/skills": interactive.skills,
+    "/agents": interactive.agents,
+    "/tasks": interactive.tasks,
+    "/themes": interactive.themes,
+    "/plan": interactive.plan,
+    "/help": interactive.help_command,
+    "/poke": interactive.poke,
+    "/settings": interactive.settings,
+    "/stats": interactive.stats,
+    "/insights": interactive.insights,
+    "/copy": session.copy,
+    "/tg": interactive.telegram,
+}

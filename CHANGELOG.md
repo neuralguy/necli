@@ -3,6 +3,65 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [3.0.0] — 2026-10-10
+
+Version 3.0 migrates the runtime to Clean Architecture, adds persistent mentor review and Telegram desktop control, replaces the bundled ChatGPT model catalog with live discovery, and improves subagent observability, provider configuration, and session reliability
+
+### Added
+
+- **Persistent mentor mode through `/mentor`** replaces the acceptance-goal workflow with automatic review of each completed task by a selected model, editable always-on instructions, task reset, review history, and a configurable review-round limit. Failed reviews return concrete findings to the agent for another fixing round, mentor settings survive restarts, and the live review row highlights accepted results
+- **Completed subagent history through `/tasks`** opens a full-screen paged viewer for archived runs in the current session, including complete model responses, tool arguments, and tool outputs
+- **Complete session export through `/export`** copies a Markdown transcript to the clipboard, including messages, model and duration metadata, full token accounting, and tool inputs and outputs, without creating an export file
+- **Per-provider streaming controls** are available in `/api` and Telegram provider cards alongside prompt-cache controls, allowing replies to be displayed as complete responses rather than streamed text
+- **Explicit subagent providers and dependency-context control** add a `provider` override and `include_dependency_context`, so dependencies can order execution without automatically injecting completed task results into the next prompt
+- **Telegram poll interaction** supports inline single-choice answers, multiple-choice toggles with confirmation, custom text answers, and automatic skipping of unanswered steps. Poll messages bypass silent-mode buffering
+- **Telegram remote desktop control on X11** adds `/control` and a reply-keyboard workflow for screenshots, left/right clicks on a marked screenshot, text input, and key combinations. Images are processed in memory, stale marks are rejected, and Wayland is not supported
+
+### Changed
+
+- **The source tree now follows Clean Architecture under `src/necli`** with domain models and ports in `core`, workflows and services in `application`, concrete adapters in `infrastructure`, CLI/Telegram/headless presentation in `interfaces`, dependency composition in `bootstrap`, and packaged prompts, locales, skills, and presets in `resources`. The old top-level packages and `src/main.py` entry point were replaced by the package and console entry points
+- **ChatGPT OAuth model discovery uses the authenticated live Codex catalog** instead of a hardcoded model list. Sign-in and refresh actions preserve server-provided names, priorities, and context limits, use zero API prices for subscription usage, remove stale models on replacement, repair unavailable defaults, and retain the saved catalog when discovery fails
+- **API credentials refresh on every request**, so keys edited through the UI or externally in `apis.json` apply immediately without restarting or discarding conversation history
+- **Statistics and context processing are faster** through cached pricing lookups, optimized history pruning, and token-count caching
+- **Subagent logs display complete responses** and group consecutive completed `read`/`grep` calls, with corrected scrolling indicators in task overlays
+- **Subagent execution uses shared runtime storage** instead of creating stray `.data` directories in workspaces and isolated worktrees. Subagent shell commands have a 300-second foreground timeout, and their instructions prohibit Git operations
+- **Plan state is delivered only through `plan` tool results**, rather than being injected into user messages or later tool-result context
+- **`patch_file` requires an exact, unique FIND match**, rejects absent or ambiguous matches, normalizes supplied line endings, preserves CRLF files, and refuses invalid UTF-8 instead of silently replacing bytes
+- **Image search downloads exactly one image per call**, with `skip` selecting another result for the same query and clearer result labels
+- **Terminal polls show an inactivity countdown** and skip unanswered steps after 30 seconds, while any user interaction dismisses the timer
+- **`/new` clears the terminal as well as starting a fresh conversation**, and slash-command suggestions prioritize `/new`, `/models`, and `/api`
+- **Telegram silent mode retains buffered events while background work is pending** and releases them only after the continuation finishes, with complete tool history and separate cache/input/output token counts
+- **Telegram compression starts immediately with a progress placeholder**, and task status cards refresh with current activity rather than stale summaries
+- **The Telegram reply keyboard hides after a selection** and places the silent-mode toggle first
+- **Agent, mentor, and subagent instructions were revised** around focused delegation, verification, tool usage, and task completion, including updates to the bundled subagents skill
+- **Repository ignore rules were updated** to ignore `pytest.ini` and stop ignoring `.prev_git` and `.claude` directories
+- **Release metadata and documentation were updated for 3.0.0**, including the package version and lockfile, the rewritten architecture and implementation guide in `DOCS.md`, the architecture summary in `README.md`, and package/console launch examples in both READMEs
+- **Tracked verification coverage was extended** with package installation and resource-boundary checks, headless execution and command-composition tests, shared contract checks, and MCP lifecycle, SDK stdio, and timeout integration tests
+- **Local verification fixtures were corrected outside the tracked release tree**: nested pytest explicitly selects the architecture test, MCP fixtures expose SDK 2.x Python field names, and the PTY timer test recognizes partial ANSI redraws. The architecture checker permits only the exact deferred Telegram frontend import, with tests rejecting broader exceptions. These files remain ignored by Git and are not included in the release commit
+
+### Fixed
+
+- **Subagent usage is now fully counted in statistics.** `/stats` history (all-time and period) aggregates per-model subagent input, output, and cache-read tokens from archived runs; legacy sessions without per-model accounting fall back to their persisted run archives. Live sessions track per-model subagent usage, include its cost in `total_cost`, and the session tab shows a separate subagent cost line.
+- Fixed subagent cache-token accounting in live totals, persisted sessions, status displays, and exported transcripts
+- Fixed compression failures losing conversation history, and restored automatic continuation when background shell tasks or subagents finish during `/compress`
+- Fixed mentor mode disabling itself after the first task, failed reviews not continuing the agent, and enable/disable actions closing the mentor menu
+- Fixed malformed native tool-call JSON handling and escape repair so valid backslashes, Unicode escapes, quoted strings, and HTML content are preserved, while invalid arguments return actionable validation errors. Added diagnostics for streamed argument parsing
+- Fixed provider SSE parsing for nullable fields and non-object events, including the initial empty-response failure with AnyModel
+- Fixed optional empty `grep` filters being rejected by shared argument validation, and corrected compact grep output rendering
+- Fixed Telegram truncating mirrored text, duplicating user messages in terminal scrollback, repeating plan/status symbols, and displaying tool arguments without proper formatting
+- Fixed the background color of file-creation previews and clarified shell timeout results for the agent
+- Fixed package installation after the source-tree migration by restoring the setuptools build backend, console script, package discovery, and bundled resource and Insights asset inclusion
+- Updated the MCP dependency and client integration for SDK 2.x compatibility
+- Fixed disabled Telegram loading aiogram during terminal and headless composition. Telegram frontend dependencies are now loaded only when the frontend is requested
+
+### Removed
+
+- Removed `/goal` and its acceptance-goal UI in favor of `/mentor`, and removed the mentor's separate BLOCKED verdict in favor of PASS/FAIL review outcomes
+- Removed fuzzy and whitespace-approximate matching from `patch_file`
+- Removed `promote_reasoning_fallback`, so provider reasoning is no longer promoted into the final answer when response content is empty
+- Removed the bundled ChatGPT OAuth model catalog and its hardcoded model names, context sizes, and reference API prices
+- Removed the top-level `tasks[]` form from the subagent tool schema and corrected action-specific schema requirements. Delegation now uses a single `prompt` or `phases[]`, with tasks nested inside each phase
+
 ## [2.0.0] — 2026-09-17
 
 Version 2.0 is a major internal and user-facing overhaul: the runtime now uses native function calling end to end, the terminal and Telegram interfaces share typed agent events, and the command, tool, prompt, session, and configuration layers have been reorganized around explicit ownership and smaller packages.

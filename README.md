@@ -13,6 +13,7 @@
 - **Native `.docx` and `.pptx` engines.** Create, edit, and analyze real Word and PowerPoint documents: styles and tables, headers and footers, footnotes, formulas, slide rendering.
 - **Image search.** The `image_search` tool finds images on the web and downloads them into the project's `assets/images/`.
 - **Agent plumbing.** Cost-aware swarm with helper-model investigation/implementation and independent main-model verification, parallel subagents (up to 100 tasks with optional git-worktree isolation), long-term project and global memory, custom skills, MCP and LSP, background tasks.
+- **Remote control from Telegram.** The `control` button in the Telegram chat turns the bridge into a remote desktop for an X11 machine: full screenshots, left/right clicks on a point you mark right on the screenshot photo, and typing text or key combinations like `ctrl+alt+t`. Everything runs over in-memory buffers, so no screenshots or photos are written to disk.
 - **Headless mode.** `run` reads a prompt from stdin and writes the answer to stdout — ready for pipes, cron, and CI.
 - **Localization and themes.** The interface is available in English and Russian and ships 8 themes.
 
@@ -47,14 +48,14 @@ Install the development extras to run the linter and test suite:
 uv sync --extra dev
 ```
 
-After synchronization, run the CLI straight from the source tree: `uv run python src/main.py`.
+After synchronization, run the installed CLI with `uv run necli` or the package entry point with `uv run python -m necli`
 
 ## First Run
 
-Onboarding helps you pick a provider preset or sign in to ChatGPT through the browser. Providers, keys, models, and routers are configured later through the built-in `/api` and `/models` menus, so secrets never need to be passed as command-line arguments. The refresh action at the bottom of `/models` updates all configured API catalogs concurrently, with add-only or replace modes, a 5-second discovery deadline per provider, and per-provider results
+Onboarding helps you pick a provider preset or sign in to ChatGPT through the browser. Providers, keys, models, and routers are configured later through the built-in `/api` and `/models` menus, so secrets never need to be passed as command-line arguments. ChatGPT models are fetched from the authenticated Codex catalog after browser sign-in rather than from a built-in model list. The refresh action at the bottom of `/models` updates all configured API catalogs, including ChatGPT OAuth, concurrently, with add-only or replace modes, a 5-second discovery deadline per provider, and per-provider results
 
 ```bash
-uv run python src/main.py cli
+uv run necli cli
 ```
 
 Main options for the interactive command:
@@ -66,7 +67,7 @@ Main options for the interactive command:
 | `--workdir`, `-w` | Set the agent's working directory. |
 | `--resume`, `-r` | Resume a session by its ID or ID prefix. |
 
-Shell commands run from `--workdir`; any inherited virtual environment is cleared, then a local `.venv` or `venv` is activated automatically for child processes. If a turn takes longer than a minute while you are in another window, you get a desktop notification when it finishes (toggle under `/settings` → Interface). Everyday workflows are covered by slash commands: `/git` for paginated change review, selective commit/stash, and commit history; `/goal` for persistent acceptance criteria with automatic model review; `/compress`, `/stats`, `/models`, `/api`, `/settings`, and more — see [DOCS.md](DOCS.md) for the full list.
+Shell commands run from `--workdir`; any inherited virtual environment is cleared, then a local `.venv` or `venv` is activated automatically for child processes. If a turn takes longer than a minute while you are in another window, you get a desktop notification when it finishes (toggle under `/settings` → Interface). Everyday workflows are covered by slash commands: `/git` for paginated change review, selective commit/stash, and commit history; `/mentor` to toggle mentor mode, clear the current task, or edit always-on instructions — the selected model reviews every completed task and reports defects back to the agent; `/compress`, `/stats`, `/models`, `/api`, `/settings`, and more — see [DOCS.md](DOCS.md) for the full list.
 
 ## Documents: DOCX and PPTX
 
@@ -94,12 +95,14 @@ The `run` command reads a prompt from stdin, writes the result to stdout, and re
 
 ```bash
 printf 'Count the lines in the project Python files' \
-  | uv run python src/main.py run --quiet --allow-all
+  | uv run necli run --quiet --allow-all
 ```
 
 When the turn finishes, the short mode prints a `✓ Worked 2m ⎿ 5⟳ · 12⚒︎ · c8K ↑12K ↓4K` summary to stderr (per-tool progress lines go there too), keeping stdout clean for the answer. Use `--json` for machine-readable output, or `--full-json` for a full report (every model response and tool call with args and output, each event once). To run once against any OpenAI-compatible endpoint without configuring a provider, pass `--base-url`, `--model`, and `--key` (or set `NECLI_API_KEY`); nothing is written to config. `--key` alone overrides the key of the configured provider in memory. Interactive actions that require user input are unavailable in headless mode.
 
 ## Documentation
+
+Version 3.0 organizes `src/necli` into domain contracts (`core`), workflows (`application`), concrete adapters (`infrastructure`), frontends (`interfaces`), composition (`bootstrap`), and packaged content (`resources`)
 
 Architecture, agent loop, tool-call format, providers and routers, subagents, memory, MCP/LSP, the Telegram bridge with buffered silent-mode delivery, and office document engines — see [DOCS.md](DOCS.md).
 

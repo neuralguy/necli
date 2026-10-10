@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import copy
+from collections.abc import Iterator
+from typing import Any
+
+
+def _walk_schema_nodes(node: Any) -> Iterator[dict]:
+    """Iterate over every dictionary contained in a JSON Schema"""
+    if isinstance(node, dict):
+        yield node
+
+        for value in node.values():
+            yield from _walk_schema_nodes(node=value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _walk_schema_nodes(node=item)
+
+
+def _is_strict_compatible(params: dict) -> bool:
+    """Report whether every object declares properties for strict conversion"""
+    for node in _walk_schema_nodes(node=params):
+        properties = node.get("properties")
+
+        if node.get("type") == "object" and not (isinstance(properties, dict) and properties):
+            return False
+
+    return True
+
+
+def _make_nullable(prop: dict) -> None:
+    """Make an optional property accept a provider null placeholder"""
+    declared_type = prop.get("type")
+
+    if isinstance(declared_type, str):
+        prop["type"] = [declared_type, "null"]
+    elif isinstance(declared_type, list) and "null" not in declared_type:
+        prop["type"] = [*declared_type, "null"]
+
+    if isinstance(prop.get("enum"), list) and None not in prop["enum"]:
+        prop["enum"] = [*prop["enum"], None]
+
+    branches = prop.get("anyOf") or prop.get("oneOf")
+
+    if isinstance(branches, list):
+        prop.pop("oneOf", None)
+        prop["anyOf"] = [*branches, {"type": "null"}]
+
+
+def _to_strict_params(params: dict) -> dict:
+    """Convert declared input parameters to provider structured-output constraints"""
+    schema = copy.deepcopy(x=params)
+
+    for node in _walk_schema_nodes(node=schema):
+        if not node:
+            node["type"] = "string"
+
+        branches = node.get("anyOf") or node.get("oneOf")
+        object_constraint_branches = isinstance(branches, list) and all(
+            isinstance(branch, dict)
+            and "type" not in branch
+            and ("required" in branch or "properties" in branch)
+            for branch in branches
+        )
+
+        if object_constraint_branches:
+            node.pop("anyOf", None)
+            node.pop("oneOf", None)
+        elif "oneOf" in node:
+            node["anyOf"] = node.pop("oneOf")
+
+        node.pop("allOf", None)
+        node.pop("uniqueItems", None)
+        node.pop("default", None)
+        properties = node.get("properties")
+        declared_type = node.get("type")
+        is_object = declared_type == "object" or (
+            isinstance(declared_type, list) and "object" in declared_type
+        )
+
+        if is_object and isinstance(properties, dict) and properties:
+            required = [name for name in node.get("required", []) if name in properties]
+
+            for name, prop in properties.items():
+                if name not in required:
+                    _make_nullable(prop=prop)
+
+            node["required"] = sorted({*required, *properties})
+            node["additionalProperties"] = False
+
+    return schema
+
+
+def _to_strict_tool(tool: dict[str, Any]) -> dict[str, Any]:
+    """Convert one compatible schema without mutating its registration"""
+    params = tool["function"]["parameters"]
+
+    if not _is_strict_compatible(params=params):
+        return copy.deepcopy(x=tool)
+
+    result = copy.deepcopy(x=tool)
+    result["function"]["parameters"] = _to_strict_params(params=params)
+    result["function"]["strict"] = True
+    return result

@@ -3,7 +3,6 @@
 
 # Python-generated files
 __pycache__/
-test.py
 *.py[oc]
 build/
 dist/
@@ -18,14 +17,13 @@ wheels/
 .data/*
 .ruff_cache/
 .pytest_cache/
-.prev_git/
-
+pytest.ini
+tests/
 
 logs/
 dist/
 *.zip
 scripts/
-.claude/
 AGENTS.md
-tests/
 observer
+test.py

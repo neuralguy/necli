@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.interfaces.shared.localization import Localization
+
+KIND_USER = "user"
+KIND_SLASH = "slash"
+KIND_TELEGRAM = "telegram"
+
+
+@dataclass
+class QueueItem:
+    """Store the kind and text of one queued item"""
+
+    kind: str
+    text: str
+
+
+class AgentQueue:
+    """Serialize agent turns and internal slash commands without merging user messages"""
+
+    def __init__(
+        self,
+        run_turn: Callable[[list[str]], Awaitable[None]],
+        run_slash: Callable[[str], Awaitable[None]],
+        on_change: Callable[[], None] | None = None,
+        run_telegram_turn: Callable[[list[str]], Awaitable[None]] | None = None,
+        on_error: Callable[[Exception], None] | None = None,
+        *,
+        localization: Localization,
+        diagnostics: DiagnosticSink,
+    ) -> None:
+        """Initialize callbacks, queue state, and worker synchronization"""
+        self._localization = localization
+        self._diagnostics = diagnostics
+        self._run_turn = run_turn
+        self._run_telegram_turn = run_telegram_turn or run_turn
+        self._run_slash = run_slash
+        self._on_change = on_change
+        self._on_error = on_error
+        self.pending: list[QueueItem] = []
+        self._claimed: list[QueueItem] = []
+        self.busy: bool = False
+        self.current_kind: str | None = None
+        self._wake = asyncio.Event()
+        self._stopped = False
+        self._worker_task: asyncio.Task | None = None
+
+    def submit_user(self, text: str) -> None:
+        """Enqueue one user message"""
+        self._push(item=QueueItem(kind=KIND_USER, text=text))
+
+    def submit_slash(self, text: str) -> None:
+        """Enqueue one internal slash command"""
+        self._push(item=QueueItem(kind=KIND_SLASH, text=text))
+
+    def submit_telegram(self, text: str) -> None:
+        """Enqueue one Telegram user message"""
+        self._push(item=QueueItem(kind=KIND_TELEGRAM, text=text))
+
+    def _push(self, item: QueueItem) -> None:
+        """Claim or queue one item and wake the worker"""
+
+        if not self.busy and self.current_kind is None and not self.pending:
+            self._claimed = [item]
+            self.current_kind = item.kind
+        else:
+            self.pending.append(item)
+
+        self.busy = True
+        self._wake.set()
+        self._notify()
+
+    def _notify(self) -> None:
+        """Invoke the optional queue-state callback and log callback failures"""
+
+        if self._on_change is not None:
+            try:
+                self._on_change()
+            except Exception as exc:
+                self._diagnostics.record(
+                    level="debug",
+                    event_name="queue.on_change_failed",
+                    message="Queue change callback failed",
+                    values={"error": repr(exc)},
+                )
+
+    def pending_message_texts(self) -> list[str]:
+        """Return queued user messages and commands that have not entered a running batch"""
+        return [item.text for item in self.pending if not item.text.startswith("\x00")]
+
+    def pop_next_message_for_edit(self) -> str | None:
+        """Remove and return the next queued user message or command for editing"""
+
+        for index in range(len(self.pending) - 1, -1, -1):
+            if self.pending[index].text.startswith("\x00"):
+                continue
+
+            text = self.pending.pop(index).text
+
+            if not self.pending and self.current_kind is None:
+                self.busy = False
+                self._wake.clear()
+
+            self._notify()
+            return text
+
+        return None
+
+    def status_text(self) -> str:
+        """Return the localized pending user-message count"""
+        n = sum(item.kind == KIND_USER for item in self.pending)
+
+        if not n:
+            return ""
+
+        return self._localization.t(key="queue.waiting", n=n)
+
+    async def _next_batch(self) -> list[QueueItem] | None:
+        """Wait for and return the next runnable queue batch"""
+
+        while True:
+            if self._stopped:
+                return None
+
+            if self._claimed:
+                batch = self._claimed
+                self._claimed = []
+                return batch
+
+            if self.pending:
+                first = self.pending[0]
+
+                if first.kind == KIND_SLASH:
+                    return [self.pending.pop(0)]
+
+                return [self.pending.pop(0)]
+
+            self.busy = False
+            self.current_kind = None
+            self._notify()
+            self._wake.clear()
+            await self._wake.wait()
+
+    async def worker(self) -> None:
+        """Run queued batches until cancellation or shutdown"""
+
+        while not self._stopped:
+            batch = await self._next_batch()
+
+            if batch is None:
+                return
+
+            self.busy = True
+            self.current_kind = batch[0].kind
+            self._notify()
+
+            try:
+                if batch[0].kind == KIND_SLASH:
+                    await self._run_slash(batch[0].text)
+                else:
+                    texts = [item.text for item in batch]
+
+                    if batch[0].kind == KIND_TELEGRAM:
+                        await self._run_telegram_turn(texts)
+                    else:
+                        await self._run_turn(texts)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._diagnostics.record(
+                    level="error",
+                    event_name="queue.turn_failed",
+                    message="Agent queue turn failed",
+                    values={"error": repr(exc)},
+                )
+                # Never hide an unhandled turn error in a diagnostics file while
+                # leaving the user staring at an idle prompt.
+                if self._on_error is not None:
+                    try:
+                        self._on_error(exc)
+                    except Exception as display_error:
+                        self._diagnostics.record(
+                            level="error",
+                            event_name="queue.error_display_failed",
+                            message="Could not show queue failure",
+                            values={"error": repr(display_error)},
+                        )
+            finally:
+                if not self.pending:
+                    self.busy = False
+                    self.current_kind = None
+
+                self._notify()
+
+    def start(self) -> asyncio.Task:
+        """Start the queue worker task"""
+        self._worker_task = asyncio.create_task(self.worker(), name="agent-queue")
+        return self._worker_task
+
+    async def stop(self) -> None:
+        """Cancel and join the queue worker task"""
+        self._stopped = True
+        self._wake.set()
+
+        if self._worker_task is not None:
+            self._worker_task.cancel()
+
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._worker_task

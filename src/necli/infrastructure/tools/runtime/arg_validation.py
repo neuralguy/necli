@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import copy
+import json
+from typing import Any
+
+from jsonschema.exceptions import SchemaError, best_match
+from jsonschema.validators import validator_for
+
+from necli.core.models.tools import ToolDescriptor
+
+
+def _schema_accepts(schema: dict[str, Any], json_type: str) -> bool:
+    """Report whether a property schema or one of its variants declares the given JSON type"""
+    if schema.get("type") == json_type:
+        return True
+
+    variants = [*schema.get("anyOf", []), *schema.get("oneOf", [])]
+
+    for variant in variants:
+        if isinstance(variant, dict) and variant.get("type") == json_type:
+            return True
+
+    return False
+
+
+def _remove_optional_nulls(
+    args: dict[str, Any],
+    schema: dict[str, Any],
+) -> dict[str, Any]:
+    """Recursively remove null placeholders, including the stringified form, for optional fields."""
+    properties = schema.get("properties", {})
+    required = set(schema.get("required", []))
+    normalized: dict[str, Any] = {}
+
+    for key, value in args.items():
+        property_schema = properties.get(key)
+
+        if key in required or not isinstance(property_schema, dict):
+            normalized[key] = value
+            continue
+
+        if value is None:
+            continue
+
+        if value == "null" and property_schema.get("type") != "string":
+            continue
+
+        if isinstance(value, dict):
+            value = _remove_optional_nulls(args=value, schema=property_schema)
+
+        elif isinstance(value, list):
+            item_schema = property_schema.get("items")
+
+            if isinstance(item_schema, dict):
+                value = [
+                    _remove_optional_nulls(args=item, schema=item_schema)
+                    if isinstance(item, dict)
+                    else item
+                    for item in value
+                ]
+
+        normalized[key] = value
+
+    return normalized
+
+
+def _parse_stringified_container(value: str, schema: dict[str, Any]) -> Any:
+    """Parse one stringified JSON array or object when the schema accepts the parsed type"""
+    if not value.startswith(("[", "{")):
+        return value
+
+    try:
+        parsed = json.loads(value)
+
+    except json.JSONDecodeError:
+        return value
+
+    if isinstance(parsed, list) and _schema_accepts(schema=schema, json_type="array"):
+        return parsed
+
+    if isinstance(parsed, dict) and _schema_accepts(schema=schema, json_type="object"):
+        return parsed
+
+    return value
+
+
+def _unwrap_stringified_json(
+    args: dict[str, Any],
+    schema: dict[str, Any],
+) -> dict[str, Any]:
+    """Recursively parse stringified JSON containers for properties that accept them"""
+    properties = schema.get("properties", {})
+    normalized: dict[str, Any] = {}
+
+    for key, value in args.items():
+        property_schema = properties.get(key)
+
+        if isinstance(value, str) and isinstance(property_schema, dict):
+            value = _parse_stringified_container(value=value, schema=property_schema)
+
+        if isinstance(value, dict) and isinstance(property_schema, dict):
+            value = _unwrap_stringified_json(args=value, schema=property_schema)
+        elif isinstance(value, list) and isinstance(property_schema, dict):
+            item_schema = property_schema.get("items")
+
+            if isinstance(item_schema, dict):
+                value = [
+                    _unwrap_stringified_json(args=item, schema=item_schema)
+                    if isinstance(item, dict)
+                    else item
+                    for item in value
+                ]
+
+        normalized[key] = value
+
+    return normalized
+
+
+def _coerce_scalar_strings(value: Any, schema: dict[str, Any]) -> Any:
+    """Convert boolean and integer strings to their declared scalar types"""
+    if isinstance(value, str):
+        if schema.get("type") == "integer":
+            try:
+                return int(value)
+            except ValueError:
+                return value
+
+        if schema.get("type") == "boolean":
+            normalized = value.lower()
+
+            if normalized == "true":
+                return True
+
+            if normalized == "false":
+                return False
+
+    properties = schema.get("properties")
+
+    if isinstance(value, dict) and isinstance(properties, dict):
+        return {
+            key: _coerce_scalar_strings(
+                value=item,
+                schema=properties.get(key, {}),
+            )
+            for key, item in value.items()
+        }
+
+    item_schema = schema.get("items")
+
+    if isinstance(value, list) and isinstance(item_schema, dict):
+        return [_coerce_scalar_strings(value=item, schema=item_schema) for item in value]
+
+    return value
+
+
+def _apply_defaults(
+    args: dict[str, Any],
+    schema: dict[str, Any],
+) -> dict[str, Any]:
+    """Fill missing arguments from default values declared in the schema"""
+    properties = schema.get("properties", {})
+
+    if not isinstance(properties, dict):
+        return dict(args)
+
+    normalized = dict(args)
+
+    for key, property_schema in properties.items():
+        if not isinstance(property_schema, dict):
+            continue
+
+        if key not in normalized:
+            if "default" in property_schema:
+                normalized[key] = copy.deepcopy(x=property_schema["default"])
+
+            continue
+
+        value = normalized[key]
+
+        if isinstance(value, dict) and isinstance(property_schema.get("properties"), dict):
+            normalized[key] = _apply_defaults(args=value, schema=property_schema)
+        elif isinstance(value, list) and isinstance(property_schema.get("items"), dict):
+            item_schema = property_schema["items"]
+
+            if isinstance(item_schema.get("properties"), dict):
+                filled_items: list[Any] = []
+
+                for item in value:
+                    if isinstance(item, dict):
+                        filled_items.append(_apply_defaults(args=item, schema=item_schema))
+                    else:
+                        filled_items.append(item)
+
+                normalized[key] = filled_items
+
+    return normalized
+
+
+def validate_and_normalize(
+    tool_name: str,
+    args: dict[str, Any],
+    *,
+    descriptor: ToolDescriptor | None,
+) -> tuple[dict[str, Any], str | None]:
+    """Validate tool arguments and return a handler-safe copy or a precise error."""
+    if isinstance(args, dict) and args.get("_invalid_json") is True:
+        raw_args = args.get("_raw_args", "")
+        parse_error = args.get("_parse_error", "parse error")
+
+        return args, (
+            f"Tool arguments for {tool_name} are not valid JSON: {parse_error}. "
+            f"Raw arguments: {str(raw_args)[:500]}. "
+            f"Re-emit the call with valid JSON escaping backslashes and quotes"
+        )
+
+    if descriptor is None:
+        return args, f"No argument schema is registered for tool '{tool_name}'"
+
+    schema = copy.deepcopy(x=dict(descriptor.input_schema))
+
+    normalized = _unwrap_stringified_json(args=args, schema=schema)
+    normalized = _remove_optional_nulls(args=normalized, schema=schema)
+    normalized = _coerce_scalar_strings(value=normalized, schema=schema)
+    normalized = _apply_defaults(args=normalized, schema=schema)
+    validator_class = validator_for(schema=schema)
+
+    try:
+        validator_class.check_schema(schema=schema)
+    except SchemaError as error:
+        return normalized, f"Invalid argument schema for tool '{tool_name}': {error.message}"
+
+    error = best_match(errors=validator_class(schema=schema).iter_errors(instance=normalized))
+
+    if error is not None:
+        return normalized, (
+            f"Invalid arguments for {tool_name} at {error.json_path}: {error.message}"
+        )
+
+    return normalized, None

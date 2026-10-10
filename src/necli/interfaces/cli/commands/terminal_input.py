@@ -1,0 +1,91 @@
+import asyncio
+
+from necli.interfaces.cli.commands.registry import is_immediate
+from necli.interfaces.cli.ui.submissions import (
+    SUBMIT_BG_RESUME,
+    SUBMIT_EOF,
+    SUBMIT_INTERRUPT,
+    SUBMIT_SLASH,
+    SUBMIT_TG,
+    SUBMIT_USER,
+)
+
+
+class InteractiveAdapter:
+    """Drive terminal submissions without owning domain workflows"""
+
+    def __init__(
+        self,
+        *,
+        shell,
+        queue,
+        background_command,
+        run_immediate,
+        interrupt,
+        mirror_user,
+        mark_working,
+        on_task_done,
+    ):
+        """Store queue, shell, and terminal action dependencies"""
+        self.shell = shell
+        self.queue = queue
+        self.background_command = background_command
+        self.run_immediate = run_immediate
+        self.interrupt = interrupt
+        self.mirror_user = mirror_user
+        self.mark_working = mark_working
+        self.on_task_done = on_task_done
+        self.immediate_tasks = set()
+
+    async def run(self):
+        """Route input, interrupts, and slash commands until end of input"""
+        while True:
+            kind, text = await self.shell.submissions.get()
+
+            if kind == SUBMIT_EOF:
+                return
+
+            if kind == SUBMIT_INTERRUPT:
+                self.interrupt()
+                continue
+
+            if kind == SUBMIT_BG_RESUME:
+                if not any(item.text == self.background_command for item in self.queue.pending):
+                    self.queue.submit_slash(text=self.background_command)
+
+                continue
+
+            if kind == SUBMIT_TG and text.startswith("/"):
+                kind = SUBMIT_SLASH
+
+            if kind == SUBMIT_SLASH:
+                parts = text.strip().split(maxsplit=1)
+
+                if not parts:
+                    continue
+
+                command_name = parts[0].lower()
+
+                if not is_immediate(name=command_name):
+                    self.queue.submit_slash(text=text)
+                    continue
+
+                task = asyncio.create_task(coro=self.run_immediate(text=text), name="slash-now")
+                self.immediate_tasks.add(task)
+                task.add_done_callback(self.on_task_done)
+                task.add_done_callback(self.immediate_tasks.discard)
+                continue
+
+            if kind in (SUBMIT_USER, SUBMIT_TG):
+                if not isinstance(text, str) or not text.strip():
+                    continue
+
+                if kind == SUBMIT_USER:
+                    self.mirror_user(text=text)
+
+                self.mark_working()
+
+                if kind == SUBMIT_TG:
+                    self.queue.submit_telegram(text=text)
+                else:
+                    self.queue.submit_user(text=text)

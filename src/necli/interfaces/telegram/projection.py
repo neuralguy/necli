@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+from necli.core.models.agent_events import (
+    RoundProgressEvent,
+    SubagentProgressEvent,
+    SubagentRunFinished,
+    SubagentRunStarted,
+)
+from necli.core.models.usage import cache_read_part, usage_parts
+
+
+@dataclass
+class TelegramWorkingRound:
+    """Record round metrics and activity without terminal rendering"""
+
+    started_at: float = field(default_factory=time.monotonic)
+    ended_at: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    estimated_output_tokens: int = 0
+    token_estimate: int = 0
+    ai_requests: int = 0
+    call_count: int = 0
+    current: str = ""
+    waiting: bool = False
+    retry_status: str = ""
+    accounted_usage: set[int] = field(default_factory=set)
+
+    @property
+    def elapsed(self) -> float:
+        """Return live or completed duration in seconds"""
+        end = self.ended_at
+
+        if end is None:
+            end = time.monotonic()
+
+        return end - self.started_at
+
+
+@dataclass
+class TelegramSubagentBuffer:
+    """Store one subagent's Telegram-visible execution facts"""
+
+    index: int
+    label: str
+    prompt: str
+    control: object
+    status: str = "queued"
+    elapsed: float = 0.0
+    total_tokens: int = 0
+    error: str = ""
+    streaming_text: str = ""
+    response_history: dict[int, str] = field(default_factory=dict)
+    tool_events: list = field(default_factory=list)
+    revision: int = 0
+    phase: str = ""
+    iteration: int = 0
+    accounted_usage: set[int] = field(default_factory=set)
+
+
+@dataclass
+class TelegramSubagentToolEvent:
+    """Store one Telegram-visible tool activity"""
+
+    status: str
+    emoji: str
+    command: str
+
+
+@dataclass
+class TelegramSubagentRun:
+    """Group buffers displayed by a Telegram run card"""
+
+    name: str
+    buffers: list[TelegramSubagentBuffer]
+    phased: bool
+    running: bool = True
+    started_at: float = field(default_factory=time.monotonic)
+    ended_at: float | None = None
+
+    def phase_names(self) -> list[str]:
+        """Return available phases in submission order"""
+        return list(dict.fromkeys(buffer.phase for buffer in self.buffers))
+
+    def phase_buffers(self, phase: str) -> list[TelegramSubagentBuffer]:
+        """Return tasks belonging to one phase"""
+        return [buffer for buffer in self.buffers if buffer.phase == phase]
+
+    def _total_elapsed(self) -> float:
+        """Return the run duration in seconds"""
+        end = self.ended_at
+
+        if end is None:
+            end = time.monotonic()
+
+        return end - self.started_at
+
+    def cancel_all(self) -> None:
+        """Request cancellation through each task's control port"""
+        for buffer in self.buffers:
+            buffer.control.request_cancel()
+
+
+class TelegramProjection:
+    """Apply events to Telegram-owned read models"""
+
+    def __init__(self) -> None:
+        """Initialize empty round and subagent state"""
+        self.working = None
+        self.subagent_runs = {}
+        self.active_subagent_run = None
+
+    def emit(self, event) -> None:
+        """Apply one factual round or subagent event"""
+        if isinstance(event, RoundProgressEvent):
+            if event.kind == "start":
+                self.working = TelegramWorkingRound()
+            elif event.kind == "continue" and self.working is None:
+                self.working = TelegramWorkingRound()
+
+            working = self.working
+
+            if working is None:
+                return
+
+            if event.kind in ("start", "continue"):
+                working.waiting = False
+                working.ai_requests += 1
+            elif event.kind == "usage" and event.index not in working.accounted_usage:
+                working.accounted_usage.add(event.index)
+                input_tokens, output_tokens = usage_parts(usage=event.usage)
+                working.input_tokens += input_tokens
+                working.output_tokens += output_tokens
+                working.cache_read_tokens += cache_read_part(usage=event.usage)
+            elif event.kind == "calls":
+                working.call_count += len(event.names)
+            elif event.kind == "call_started":
+                working.current = f"{event.call} {event.detail}".strip()
+            elif event.kind == "waiting":
+                working.waiting = True
+            elif event.kind == "retry":
+                working.retry_status = f"Retry {event.attempt}/{event.total}: {event.error}"
+            elif event.kind == "retry_cleared":
+                working.retry_status = ""
+            elif event.kind == "finish":
+                working.ended_at = time.monotonic()
+                working.waiting = False
+            elif event.kind == "subagent_usage":
+                working.input_tokens += event.input_tokens
+                working.output_tokens += event.output_tokens
+                working.cache_read_tokens += event.cache_read_tokens
+
+            return
+
+        if isinstance(event, SubagentRunStarted):
+            buffers = [
+                TelegramSubagentBuffer(
+                    index=index,
+                    label=task.label or f"Sub{index + 1}",
+                    prompt=task.prompt,
+                    control=event.controls[index],
+                    phase=task.phase or "",
+                )
+                for index, task in enumerate(event.tasks)
+            ]
+            run = TelegramSubagentRun(name=event.name, buffers=buffers, phased=event.phased)
+            self.subagent_runs[event.run_id] = run
+            self.active_subagent_run = run
+            return
+
+        if isinstance(event, SubagentProgressEvent):
+            buffer = self.subagent_runs[event.run_id].buffers[event.index]
+            buffer.revision += 1
+            buffer.elapsed = max(buffer.elapsed, event.elapsed)
+
+            if event.kind == "usage" and event.iteration not in buffer.accounted_usage:
+                buffer.accounted_usage.add(event.iteration)
+                input_tokens, output_tokens = usage_parts(usage=event.usage)
+                buffer.total_tokens += input_tokens + output_tokens
+            elif event.kind == "queued":
+                buffer.status = "queued"
+            elif event.kind == "started":
+                buffer.status = "starting"
+            elif event.kind == "iteration":
+                if buffer.streaming_text.strip():
+                    buffer.response_history[buffer.iteration] = buffer.streaming_text
+
+                buffer.iteration = event.iteration
+                buffer.streaming_text = ""
+            elif event.kind == "chunk":
+                buffer.status = "streaming"
+                buffer.streaming_text = event.text
+            elif event.kind == "done":
+                buffer.status = "done"
+                buffer.streaming_text = event.text
+                buffer.response_history[event.iteration] = event.text
+            elif event.kind == "error":
+                buffer.status = "error"
+                buffer.error = event.text
+            elif event.kind == "tool_started":
+                buffer.status = "tools"
+                buffer.tool_events.append(
+                    TelegramSubagentToolEvent(
+                        status="running", emoji="", command=event.call.command
+                    )
+                )
+            elif event.kind == "tool_finished":
+                tool = buffer.tool_events[-1]
+
+                if event.result.status == "ok":
+                    tool.status = "done"
+                else:
+                    tool.status = "error"
+
+            return
+
+        if isinstance(event, SubagentRunFinished):
+            run = self.subagent_runs[event.run_id]
+
+            for result in event.results:
+                buffer = run.buffers[result.task_index]
+
+                if result.error:
+                    buffer.status = "error"
+                    buffer.error = result.error
+                else:
+                    buffer.status = "done"
+                    buffer.streaming_text = result.response
+
+                buffer.elapsed = result.elapsed
+                buffer.response_history[result.iterations] = result.response
+                buffer.revision += 1
+
+            run.running = False
+            run.ended_at = time.monotonic()

@@ -1,0 +1,1270 @@
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import html
+import io
+from typing import cast
+
+from necli.core.models.telegram import IncomingMessage
+
+try:
+    from aiogram import Bot, Dispatcher, F
+    from aiogram.client.default import DefaultBotProperties
+    from aiogram.enums import ParseMode
+    from aiogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
+except ModuleNotFoundError as exc:
+    if exc.name != "aiogram" and not (exc.name or "").startswith("aiogram."):
+        raise
+    Bot = Dispatcher = F = None
+    DefaultBotProperties = ParseMode = None
+    BotCommand = InlineKeyboardButton = InlineKeyboardMarkup = None
+try:
+    from chatgpt_md_converter.html_splitter import split_html_for_telegram
+except ModuleNotFoundError as exc:
+    if exc.name != "chatgpt_md_converter" and not (exc.name or "").startswith(
+        "chatgpt_md_converter."
+    ):
+        raise
+    split_html_for_telegram = None
+
+from necli.application.frontend.dependencies import FrontendServices
+from necli.core.models.tools import ToolCall, ToolResult
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.interfaces.shared.formatting import format_tokens
+from necli.interfaces.shared.localization import Localization
+
+_SEND_INTERVAL = 0.2
+
+
+# Maps tool names to color emoji preferred in Telegram status history entries
+_TG_EMOJI_OVERRIDES = {
+    "poll": "📊",
+    "shell": "💻",
+    "read": "📖",
+    "grep": "🔍",
+    "patch_file": "✏️",
+    "create_file": "📄",
+    "web_search": "🌐",
+    "web_fetch": "🌐",
+    "image_search": "🖼️",
+    "subagent": "🤖",
+    "plan": "🗺️",
+    "skill": "✨",
+    "docx": "📝",
+    "pptx": "📽️",
+    "lsp_references": "🔗",
+    "expand_tool_result": "🔎",
+    "memory": "🧠",
+}
+
+
+def _tool_label_with_emoji(tool_name: str) -> str:
+    """Return the tool label and emoji preferred in Telegram status history"""
+    if tool_name.startswith("mcp__"):
+        rest = tool_name[5:]
+
+        if "__" in rest:
+            server, rest_tool_name = rest.split("__", 1)
+            return f"🔌 {server}.{rest_tool_name}"
+
+    emoji = _TG_EMOJI_OVERRIDES.get(tool_name, "●")
+    label = {"patch_file": "Patch", "create_file": "Create"}.get(
+        tool_name, tool_name.replace("_", " ").title()
+    )
+    return f"{emoji} {label}".strip()
+
+
+def _line_stats(result: ToolResult) -> str:
+    """Return a compact line-count summary from structured result data"""
+    data = result.data
+    parts = []
+    changed_lines = data.get("changed_lines")
+
+    if changed_lines is None and result.patch_changes:
+        changed_lines = len(result.patch_changes)
+
+    if changed_lines is not None:
+        parts.append(f"~{changed_lines}")
+
+    added_lines = data.get("added_lines")
+
+    if added_lines is not None:
+        parts.append(f"+{added_lines}")
+
+    removed_lines = data.get("removed_lines")
+
+    if removed_lines is not None:
+        parts.append(f"-{removed_lines}")
+
+    if parts:
+        return f" · {' '.join(parts)}"
+
+    if data.get("line_count") is not None:
+        return f" · {data['line_count']} lines"
+
+    return ""
+
+
+def _trunc(text: str, limit: int) -> str:
+    """Limit text length while preserving its beginning and end"""
+    if not text:
+        return ""
+
+    if len(text) <= limit:
+        return text
+
+    head = limit // 2
+    tail_length = max(0, limit - head - 20)  # Remaining output length in characters
+    return (
+        f"{text[:head]}\n…(truncated {len(text) - limit} chars)…\n{text[len(text) - tail_length :]}"
+    )
+
+
+class TelegramBridge:
+    """Own the Telegram bot, dispatcher, queues, and background tasks"""
+
+    def __init__(
+        self, *, services: FrontendServices, localization: Localization, diagnostics: DiagnosticSink
+    ) -> None:
+        """Initialize inactive transport state with injected dependencies"""
+        self.services = services
+        self.localization = localization
+        self.diagnostics = diagnostics
+        self._bot: Bot | None = None
+        self._dp: Dispatcher | None = None
+        self._polling_task: asyncio.Task | None = None
+        self._sender_task: asyncio.Task | None = None
+        self._send_queue: asyncio.Queue | None = None
+        self._silent_buffer: list[tuple[str, object | None]] = []
+        self._turn_active = False
+        self.incoming_queue: asyncio.Queue | None = None
+        self._chat_id: int | None = None
+        self._running = False
+        self._lock = asyncio.Lock()
+        self._typing_task: asyncio.Task | None = None
+        self._task_status_task: asyncio.Task | None = None
+        self._task_status_message_id: int | None = None
+        self._task_status_text = ""
+        self._task_status_data = self._empty_task_status_data()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._command_handlers: dict = {}
+        self._callback_handler = None
+        self._button_aliases: dict[str, str] = {}
+        self._text_listener = None
+        self._photo_handler = None
+        self.agent_busy: bool = False
+        self._pending_approvals: dict = {}
+        self._approval_seq: int = 0
+
+    @property
+    def is_running(self) -> bool:
+        """Report whether the transport accepts work"""
+        return self._running
+
+    @property
+    def chat_id(self) -> int | None:
+        """Return the configured Telegram chat identifier"""
+        return self._chat_id
+
+    async def start(self, token: str, chat_id: int) -> tuple[bool, str]:
+        """Connect the bot and start polling and queued delivery"""
+        if Bot is None or split_html_for_telegram is None:
+            missing = "aiogram" if Bot is None else "chatgpt-md-converter"
+            error = RuntimeError(f"Telegram support requires {missing}")
+            self.diagnostics.record(
+                level="warning",
+                event_name="telegram.bot.init_failed",
+                message=f"Telegram bot initialization failed: {error}",
+                values={"exception": error},
+            )
+            return False, f"connection error: {error}"
+
+        async with self._lock:
+            if self._running:
+                return True, "already running"
+
+            try:
+                self._bot = Bot(
+                    token=token,
+                    default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+                )
+                me = await self._bot.get_me()
+                self.diagnostics.record(
+                    level="info",
+                    event_name="telegram.bot.connected",
+                    message="Telegram bot connected",
+                    values={"username": me.username, "bot_id": me.id},
+                )
+            except Exception as error:
+                self.diagnostics.record(
+                    level="warning",
+                    event_name="telegram.bot.init_failed",
+                    message=f"Telegram bot initialization failed: {error}",
+                    values={"exception": error},
+                )
+
+                if self._bot is not None:
+                    await self._bot.session.close()
+
+                self._bot = None
+                return False, f"connection error: {error}"
+
+            self._chat_id = chat_id
+            self._dp = Dispatcher()
+            self._send_queue = asyncio.Queue(maxsize=1000)
+            self.incoming_queue = asyncio.Queue(maxsize=1000)
+
+            target_chat = self._chat_id
+
+            @self._dp.message(F.chat.id == target_chat)
+            async def _on_msg(message):  # type: ignore[no-redef]
+                """Handle one accepted Telegram message"""
+                if message.photo is not None and self._photo_handler is not None:
+                    try:
+                        if await self._photo_handler(message):
+                            return
+                    except Exception as error:
+                        self.diagnostics.record(
+                            level="warning",
+                            event_name="telegram.photo_handler.failed",
+                            message=f"Telegram photo handler failed: {error}",
+                            values={"exception": error},
+                        )
+                        await self.send_immediate(
+                            text=(f"❌ <i>photo: {html.escape(s=str(error), quote=False)}</i>")
+                        )
+                        return
+
+                text = (message.text or message.caption or "").strip()
+
+                if not text:
+                    return
+
+                alias = self._button_aliases.get(text)
+
+                if alias is not None:
+                    text = alias
+
+                listener = self._text_listener
+
+                if listener is not None:
+                    try:
+                        if await listener(text):
+                            return
+                    except Exception as error:
+                        self.diagnostics.record(
+                            level="error",
+                            event_name="telegram.text_listener.failed",
+                            message="Telegram text listener failed",
+                            values={"exception": error},
+                        )
+
+                if text.startswith("/"):
+                    parts = text.split(maxsplit=1)
+                    command = parts[0].split("@")[0].lower()
+
+                    if len(parts) > 1:
+                        argument = parts[1]
+                    else:
+                        argument = ""
+
+                    handler = self._command_handlers.get(command)
+
+                    if handler is not None:
+                        try:
+                            await handler(argument, message)
+                        except Exception as error:
+                            self.diagnostics.record(
+                                level="warning",
+                                event_name="telegram.command.failed",
+                                message=f"Telegram command {command} failed: {error}",
+                                values={"command": command, "exception": error},
+                            )
+                            self.send(
+                                text=(
+                                    f"❌ <i>cmd {html.escape(s=command, quote=False)}: "
+                                    f"{html.escape(s=str(error), quote=False)}</i>"
+                                )
+                            )
+                        return
+
+                if message.from_user is None:
+                    user_id = 0
+                    username = ""
+                else:
+                    user_id = message.from_user.id
+                    username = message.from_user.username or ""
+
+                await cast(asyncio.Queue, self.incoming_queue).put(
+                    IncomingMessage(
+                        text=text,
+                        chat_id=message.chat.id,
+                        user_id=user_id,
+                        username=username,
+                    )
+                )
+                self.diagnostics.record(
+                    level="info",
+                    event_name="telegram.input.received",
+                    message="Telegram input received",
+                    values={"text": text[:80]},
+                )
+
+            @self._dp.callback_query(F.message.chat.id == target_chat)
+            async def _on_cb(cb):  # type: ignore[no-redef]
+                """Handle one accepted Telegram callback"""
+                data = cb.data or ""
+
+                if data.startswith(("approve:", "deny:")):
+                    await self._resolve_approval(data=data, cb=cb)
+                    return
+
+                handler = self._callback_handler
+
+                if handler is not None:
+                    try:
+                        await handler(data, cb)
+                    except Exception as error:
+                        self.diagnostics.record(
+                            level="warning",
+                            event_name="telegram.callback.failed",
+                            message=f"Telegram callback {data} failed: {error}",
+                            values={"callback": data, "exception": error},
+                        )
+                        await cb.answer(
+                            text=f"Error: {error}",
+                            show_alert=True,
+                        )
+                else:
+                    await cb.answer()
+
+            self._running = True
+            self._loop = asyncio.get_running_loop()
+            self._polling_task = asyncio.create_task(
+                coro=self._run_polling(),
+                name="tg-polling",
+            )
+            self._sender_task = asyncio.create_task(
+                coro=self._run_sender(),
+                name="tg-sender",
+            )
+            return True, f"@{me.username}"
+
+    async def _run_polling(self) -> None:
+        """Run aiogram polling until cancellation or failure"""
+        try:
+            await cast(Dispatcher, self._dp).start_polling(
+                cast(Bot, self._bot),
+                handle_signals=False,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            self.diagnostics.record(
+                level="warning",
+                event_name="telegram.polling.crashed",
+                message=f"Telegram polling crashed: {error}",
+                values={"exception": error},
+            )
+            self._running = False
+
+    async def _run_sender(self) -> None:
+        """Deliver messages from the outbound queue"""
+        try:
+            while self._running:
+                queue = self._send_queue
+
+                if queue is None:
+                    break
+
+                item = await queue.get()
+
+                if item is None:
+                    break
+
+                if not self._running or self._bot is None:
+                    break
+
+                if isinstance(item, tuple):
+                    text, reply_markup = item
+                else:
+                    text = item
+                    reply_markup = None
+
+                chunks = split_html_for_telegram(text=text)
+
+                for index, chunk in enumerate(chunks):
+                    bot = self._bot
+
+                    if not self._running or bot is None:
+                        return
+
+                    if index == len(chunks) - 1:
+                        markup = reply_markup
+                    else:
+                        markup = None
+
+                    try:
+                        await bot.send_message(
+                            chat_id=cast(int, self._chat_id),
+                            text=chunk,
+                            disable_web_page_preview=True,
+                            reply_markup=markup,
+                        )
+                    except Exception as error:
+                        self.diagnostics.record(
+                            level="warning",
+                            event_name="telegram.send.failed",
+                            message=f"Telegram send failed: {error}",
+                            values={"exception": error},
+                        )
+                    await asyncio.sleep(delay=_SEND_INTERVAL)
+        except asyncio.CancelledError:
+            raise
+
+    @property
+    def is_silent_turn(self) -> bool:
+        """Report whether the active turn is buffering outbound messages"""
+        return self._turn_active and bool(
+            self.services.settings.get(key="telegram_silent_mode", default=False)
+        )
+
+    def begin_turn(self) -> None:
+        """Mark the start of a turn that may buffer outbound messages"""
+        self._turn_active = True
+
+    async def begin_task_status(self, text: str) -> None:
+        """Send and periodically refresh the active task status message"""
+        self._task_status_text = text
+        self._task_status_data = self._empty_task_status_data()
+        self._task_status_message_id = await self.send_immediate(text=text)
+
+        if self._task_status_message_id is not None:
+            self._task_status_task = asyncio.create_task(
+                coro=self._run_task_status_updates(),
+                name="tg-task-status",
+            )
+
+    def _empty_task_status_data(self) -> dict:
+        """Return a fresh accumulator for the active task status message"""
+        return {
+            "requests": 0,
+            "input_tokens": 0,
+            "cache_tokens": 0,
+            "output_tokens": 0,
+            "history": [],
+        }
+
+    def update_task_status(
+        self,
+        *,
+        request: bool = False,
+        input_tokens: int = 0,
+        cache_tokens: int = 0,
+        output_tokens: int = 0,
+    ) -> None:
+        """Record request and token counters for the next Telegram refresh"""
+        if request:
+            self._task_status_data["requests"] += 1
+
+        self._task_status_data["input_tokens"] += input_tokens
+        self._task_status_data["cache_tokens"] += cache_tokens
+        self._task_status_data["output_tokens"] += output_tokens
+
+    def record_tool_result(
+        self,
+        call: ToolCall | None,
+        result: ToolResult,
+    ) -> None:
+        """Append a finished tool call to the task status history"""
+        label = _tool_label_with_emoji(tool_name=result.name)
+        details = ""
+
+        if call is not None:
+            details = _summarize_call_args(call=call)
+
+        if result.status == "ok":
+            stats = _line_stats(result=result)
+        else:
+            stats = " ✗"
+
+        if stats:
+            if details:
+                details = f"{details}{stats}"
+            else:
+                details = stats.strip()
+
+        if details:
+            entry = f"{label}: {_trunc(text=details, limit=120)}"
+        else:
+            entry = label
+
+        self._task_status_data["history"].append(entry)
+
+    def _task_status_summary(self) -> str:
+        """Build the active task status message text with the injected language"""
+        data = self._task_status_data
+        summary = (
+            f"{self._task_status_text}\n\n"
+            f"<b>Requests:</b> {data['requests']}\n"
+            f"<b>Tokens:</b> "
+            f"in {format_tokens(tokens=data['input_tokens'])} · "
+            f"cache {format_tokens(tokens=data['cache_tokens'])} · "
+            f"out {format_tokens(tokens=data['output_tokens'])}"
+        )
+        history = data["history"]
+
+        if history:
+            items = history[-20:]
+            start = len(history) - len(items)
+            lines = []
+
+            if start > 0:
+                if self.localization.get_lang() == "ru":
+                    lines.append(f"<i>… ещё {start}</i>")
+                else:
+                    lines.append(f"<i>… {start} more</i>")
+
+            for offset, entry in enumerate(items):
+                lines.append(f"{start + offset + 1}. {html.escape(entry, quote=False)}")
+
+            summary = f"{summary}\n\n" + "\n".join(lines)
+
+        return summary
+
+    async def _run_task_status_updates(self) -> None:
+        """Refresh the active task status message at a fixed interval"""
+        try:
+            while self._task_status_message_id is not None:
+                await asyncio.sleep(delay=2.0)
+                await self.edit_message_text_by_id(
+                    message_id=self._task_status_message_id,
+                    text=self._task_status_summary(),
+                )
+        except asyncio.CancelledError:
+            raise
+
+    async def end_turn(self, waiting: bool = False) -> None:
+        """Mark turn completion and defer buffered delivery while background work runs"""
+        if self._task_status_task is not None:
+            self._task_status_task.cancel()
+
+            try:
+                await self._task_status_task
+            except asyncio.CancelledError:
+                pass
+
+        self._task_status_task = None
+        self._task_status_message_id = None
+        self._task_status_data = self._empty_task_status_data()
+        self._turn_active = False
+
+        if waiting or self.services.background.running():
+            return
+
+        await self._flush_silent_buffer()
+
+    async def set_silent_mode(self, enabled: bool) -> None:
+        """Persist silent mode and release buffered messages when disabling it"""
+        self.services.settings.set_value(key="telegram_silent_mode", value=enabled)
+
+        if not enabled:
+            await self._flush_silent_buffer()
+
+    async def _flush_silent_buffer(self) -> None:
+        """Move buffered messages to the delivery queue"""
+        queue = self._send_queue
+
+        if queue is None:
+            self._silent_buffer.clear()
+            return
+
+        pending = self._silent_buffer
+        self._silent_buffer = []
+
+        for item in pending:
+            await queue.put(item)
+
+    async def stop(self) -> None:
+        """Stop background work and release transport resources"""
+        async with self._lock:
+            if not self._running and self._bot is None:
+                return
+
+            self._running = False
+
+            try:
+                if self._dp is not None:
+                    await self._dp.stop_polling()
+            except Exception as error:
+                self.diagnostics.record(
+                    level="debug",
+                    event_name="telegram.polling.stop_failed",
+                    message="Telegram polling stop failed",
+                    values={"exception": error},
+                )
+
+            for task in (
+                self._polling_task,
+                self._sender_task,
+                self._typing_task,
+                self._task_status_task,
+            ):
+                if task and not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception as error:
+                        self.diagnostics.record(
+                            level="debug",
+                            event_name="telegram.task.stop_failed",
+                            message="Telegram task stop failed",
+                            values={"exception": error},
+                        )
+            self._typing_task = None
+            self._task_status_task = None
+            self._task_status_message_id = None
+
+            if self._bot is not None:
+                try:
+                    await self._bot.session.close()
+                except Exception as error:
+                    self.diagnostics.record(
+                        level="debug",
+                        event_name="telegram.bot.session_close_failed",
+                        message="Telegram bot session close failed",
+                        values={"exception": error},
+                    )
+            self._polling_task = None
+            self._sender_task = None
+            self._bot = None
+            self._dp = None
+            self._send_queue = None
+            self._silent_buffer = []
+            self._turn_active = False
+            self.incoming_queue = None
+            self._command_handlers = {}
+            self._callback_handler = None
+            self._button_aliases = {}
+            self._text_listener = None
+            self._photo_handler = None
+
+            for _approval_id, (future, _message_id) in list(self._pending_approvals.items()):
+                if not future.done():
+                    try:
+                        future.set_result(None)
+                    except Exception as error:
+                        self.diagnostics.record(
+                            level="debug",
+                            event_name="telegram.approval.cancel_failed",
+                            message="Telegram pending approval cancellation failed",
+                            values={"exception": error},
+                        )
+            self._pending_approvals = {}
+            self._loop = None
+            self.diagnostics.record(
+                level="info",
+                event_name="telegram.bridge.stopped",
+                message="Telegram bridge stopped",
+                values={},
+            )
+
+    def send(self, text: str, reply_markup=None) -> None:
+        """Add a message to the outbound queue"""
+
+        if not self._running or self._send_queue is None:
+            return
+
+        if not text or not text.strip():
+            return
+
+        if self.is_silent_turn:
+            self._silent_buffer.append((text, reply_markup))
+            return
+
+        try:
+            self._send_queue.put_nowait((text, reply_markup))
+        except asyncio.QueueFull:
+            self.diagnostics.record(
+                level="warning",
+                event_name="telegram.send_queue.full",
+                message="Telegram send queue is full",
+                values={},
+            )
+
+    async def send_photo(self, image: bytes, caption: str = "") -> int | None:
+        """Send one in-memory photo and return its message identifier"""
+        bot = self._bot
+
+        if not self._running or bot is None or self._chat_id is None:
+            return None
+
+        try:
+            message = await bot.send_photo(
+                chat_id=self._chat_id,
+                photo=io.BytesIO(initial_bytes=image),
+                caption=caption or None,
+            )
+            return message.message_id
+        except Exception as error:
+            self.diagnostics.record(
+                level="warning",
+                event_name="telegram.photo.send_failed",
+                message=f"Telegram photo send failed: {error}",
+                values={"exception": error},
+            )
+            return None
+
+    def register_command(self, cmd: str, handler) -> None:
+        """Register a slash-command handler"""
+
+        if not cmd.startswith("/"):
+            cmd = f"/{cmd}"
+
+        self._command_handlers[cmd.lower()] = handler
+
+    def register_button_aliases(self, aliases: dict) -> None:
+        """Register reply-button command aliases"""
+
+        for label, command in aliases.items():
+            if command.startswith("/"):
+                self._button_aliases[label] = command
+            else:
+                self._button_aliases[label] = f"/{command}"
+
+    def register_callback_handler(self, handler) -> None:
+        """Register the inline callback handler"""
+        self._callback_handler = handler
+
+    def register_text_listener(self, handler) -> None:
+        """Register the ordinary text listener"""
+        self._text_listener = handler
+
+    def register_photo_handler(self, handler) -> None:
+        """Register the photo listener"""
+        self._photo_handler = handler
+
+    async def set_bot_commands(self, commands: list) -> None:
+        """Publish command descriptions through Telegram"""
+
+        if not self._running or self._bot is None:
+            return
+
+        try:
+            await self._bot.set_my_commands(
+                [BotCommand(command=c.lstrip("/"), description=d) for c, d in commands]
+            )
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.bot_commands.update_failed",
+                message=f"Telegram command menu update failed: {error}",
+                values={"exception": error},
+            )
+
+    def set_bot_commands_sync(self, commands: list) -> None:
+        """Schedule command publication from synchronous code"""
+
+        if not self._running or self._loop is None:
+            return
+
+        try:
+            asyncio.run_coroutine_threadsafe(
+                coro=self.set_bot_commands(commands=commands),
+                loop=self._loop,
+            )
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.bot_commands.schedule_failed",
+                message=f"Telegram command menu scheduling failed: {error}",
+                values={"exception": error},
+            )
+
+    async def answer_callback(
+        self, callback_query, text: str = "", show_alert: bool = False
+    ) -> None:
+        """Answer one inline callback query"""
+        try:
+            await callback_query.answer(text=text or None, show_alert=show_alert)
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.callback.answer_failed",
+                message=f"Telegram callback answer failed: {error}",
+                values={"exception": error},
+            )
+
+    async def _resolve_approval(self, data: str, cb) -> None:
+        """Resolve an approval callback and its waiting future"""
+        verb, _, approval_id = data.partition(":")
+        allowed = verb == "approve"
+        entry = self._pending_approvals.pop(approval_id, None)
+
+        if allowed:
+            answer = "✅ allowed"
+        else:
+            answer = "✗ denied"
+
+        try:
+            await cb.answer(text=answer, show_alert=False)
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.approval.answer_failed",
+                message=f"Telegram approval answer failed: {error}",
+                values={"exception": error},
+            )
+
+        if entry is None:
+            return
+
+        future, message_id = entry
+
+        if not future.done():
+            future.set_result(allowed)
+
+        if message_id is not None:
+            try:
+                if allowed:
+                    mark = "✅ <b>Allowed</b>"
+                else:
+                    mark = "✗ <b>Denied</b>"
+                await cast(Bot, self._bot).edit_message_reply_markup(
+                    chat_id=self._chat_id,
+                    message_id=message_id,
+                    reply_markup=None,
+                )
+                await cast(Bot, self._bot).edit_message_text(
+                    chat_id=self._chat_id,
+                    message_id=message_id,
+                    text=mark,
+                    disable_web_page_preview=True,
+                )
+            except Exception as error:
+                self.diagnostics.record(
+                    level="debug",
+                    event_name="telegram.approval.update_failed",
+                    message=f"Telegram approval message update failed: {error}",
+                    values={"exception": error},
+                )
+
+    async def _send_approval_message(self, text: str, approval_id: str) -> int | None:
+        """Send an approval request with inline controls"""
+        markup = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(text="✅ Allow", callback_data=f"approve:{approval_id}"),
+                    InlineKeyboardButton(text="✗ Deny", callback_data=f"deny:{approval_id}"),
+                ]
+            ]
+        )
+        chunk = split_html_for_telegram(text=text)[0]
+
+        try:
+            message = await cast(Bot, self._bot).send_message(
+                chat_id=cast(int, self._chat_id),
+                text=chunk,
+                disable_web_page_preview=True,
+                reply_markup=markup,
+            )
+            return message.message_id
+        except Exception as error:
+            self.diagnostics.record(
+                level="warning",
+                event_name="telegram.approval.send_failed",
+                message=f"Telegram approval send failed: {error}",
+                values={"exception": error},
+            )
+            return None
+
+    def request_approval(self, text: str, timeout: float = 300.0) -> bool | None:
+        """Wait synchronously for a Telegram approval decision"""
+        if not self._running or self._loop is None or self._bot is None:
+            return None
+
+        self._approval_seq += 1
+        approval_id = str(self._approval_seq)
+        future: concurrent.futures.Future = concurrent.futures.Future()
+
+        async def _setup() -> None:
+            """Send the request and register its waiting future"""
+            message_id = await self._send_approval_message(
+                text=text,
+                approval_id=approval_id,
+            )
+            self._pending_approvals[approval_id] = (future, message_id)
+
+        try:
+            asyncio.run_coroutine_threadsafe(
+                coro=_setup(),
+                loop=self._loop,
+            ).result(timeout=10.0)
+        except Exception as error:
+            self.diagnostics.record(
+                level="warning",
+                event_name="telegram.approval.setup_failed",
+                message=f"Telegram approval setup failed: {error}",
+                values={"exception": error},
+            )
+            return None
+
+        try:
+            return future.result(timeout=timeout)
+        except concurrent.futures.TimeoutError:
+            self._pending_approvals.pop(approval_id, None)
+            self.diagnostics.record(
+                level="info",
+                event_name="telegram.approval.timed_out",
+                message=f"Telegram approval timed out: id={approval_id}",
+                values={"approval_id": approval_id},
+            )
+            return None
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.approval.wait_failed",
+                message=f"Telegram approval wait failed: {error}",
+                values={"exception": error},
+            )
+            return None
+
+    async def _bot_send(self, text: str, reply_markup=None) -> int | None:
+        """Send message chunks immediately and return the last identifier"""
+        bot = self._bot
+
+        if not self._running or bot is None or self._chat_id is None:
+            return None
+
+        chunks = split_html_for_telegram(text=text)
+        last_id: int | None = None
+
+        for index, chunk in enumerate(chunks):
+            if index == len(chunks) - 1:
+                markup = reply_markup
+            else:
+                markup = None
+            try:
+                message = await bot.send_message(
+                    chat_id=self._chat_id,
+                    text=chunk,
+                    disable_web_page_preview=True,
+                    reply_markup=markup,
+                )
+                last_id = message.message_id
+            except Exception as error:
+                self.diagnostics.record(
+                    level="warning",
+                    event_name="telegram.send.direct_failed",
+                    message=f"Telegram direct send failed: {error}",
+                    values={"exception": error},
+                )
+                return last_id
+
+            await asyncio.sleep(delay=_SEND_INTERVAL)
+
+        return last_id
+
+    async def send_immediate(self, text: str, reply_markup=None) -> int | None:
+        """Send a message outside the batching queue"""
+        return await self._bot_send(text=text, reply_markup=reply_markup)
+
+    async def download_photo(self, message) -> bytes:
+        """Download the largest photo of one message into memory"""
+        bot = self._bot
+
+        if not self._running or bot is None or not message.photo:
+            return b""
+
+        buffer = io.BytesIO()
+
+        try:
+            await bot.download(file=message.photo[-1], destination=buffer)
+        except Exception as error:
+            self.diagnostics.record(
+                level="warning",
+                event_name="telegram.photo.download_failed",
+                message=f"Telegram photo download failed: {error}",
+                values={"exception": error},
+            )
+            return b""
+
+        return buffer.getvalue()
+
+    async def edit_message_text_by_id(self, message_id: int, text: str, reply_markup=None) -> bool:
+        """Replace one sent message"""
+        bot = self._bot
+
+        if not self._running or bot is None or self._chat_id is None:
+            return False
+
+        chunk = split_html_for_telegram(text=text)[0]
+
+        try:
+            await bot.edit_message_text(
+                chat_id=self._chat_id,
+                message_id=message_id,
+                text=chunk,
+                disable_web_page_preview=True,
+                reply_markup=reply_markup,
+            )
+            return True
+        except Exception as error:
+            if "not modified" in str(error).lower():
+                return True
+
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.edit.failed",
+                message=f"Telegram edit failed: {error}",
+                values={"exception": error},
+            )
+            return False
+
+    async def replace_message_text(self, message_id: int, text: str) -> None:
+        """Replace one sent message and append overflow chunks as new messages"""
+        chunks = split_html_for_telegram(text=text)
+
+        if await self.edit_message_text_by_id(message_id=message_id, text=chunks[0]):
+            remainder = chunks[1:]
+        else:
+            remainder = chunks
+
+        for chunk in remainder:
+            await self.send_immediate(text=chunk)
+
+    async def pin_message_by_id(self, message_id: int) -> bool:
+        """Pin one sent message"""
+        bot = self._bot
+
+        if not self._running or bot is None or self._chat_id is None:
+            return False
+
+        try:
+            await bot.pin_chat_message(
+                chat_id=self._chat_id,
+                message_id=message_id,
+                disable_notification=True,
+            )
+            return True
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.pin.failed",
+                message=f"Telegram pin failed: {error}",
+                values={"exception": error},
+            )
+            return False
+
+    async def unpin_message_by_id(self, message_id: int) -> None:
+        """Unpin one sent message"""
+        bot = self._bot
+
+        if not self._running or bot is None or self._chat_id is None:
+            return
+
+        try:
+            await bot.unpin_chat_message(
+                chat_id=self._chat_id,
+                message_id=message_id,
+            )
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.unpin.failed",
+                message=f"Telegram unpin failed: {error}",
+                values={"exception": error},
+            )
+
+    def _report_scheduled(self, future) -> None:
+        """Report an exception raised by a scheduled coroutine"""
+        try:
+            error = future.exception(timeout=1.0)
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.coroutine.inspection_failed",
+                message=f"Telegram scheduled coroutine inspection failed: {error}",
+                values={"exception": error},
+            )
+            return
+
+        if error is not None:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.coroutine.failed",
+                message=f"Telegram scheduled coroutine failed: {error}",
+                values={"exception": error},
+            )
+
+    def schedule_coro(self, coro) -> None:
+        """Schedule bridge work from another thread"""
+        if not self._running or self._loop is None:
+            coro.close()
+            return
+
+        try:
+            asyncio.run_coroutine_threadsafe(
+                coro=coro,
+                loop=self._loop,
+            ).add_done_callback(fn=self._report_scheduled)
+        except Exception as error:
+            coro.close()
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.coroutine.schedule_failed",
+                message=f"Telegram coroutine scheduling failed: {error}",
+                values={"exception": error},
+            )
+
+    def run_on_loop(self, coro, timeout: float):
+        """Run one coroutine on the bridge loop and block for its result"""
+        if not self._running or self._loop is None:
+            coro.close()
+            return None
+
+        return asyncio.run_coroutine_threadsafe(
+            coro=coro,
+            loop=self._loop,
+        ).result(timeout=timeout)
+
+    async def edit_inline_message(self, callback_query, text: str, reply_markup=None) -> None:
+        """Replace the message associated with a callback"""
+        chunk = split_html_for_telegram(text=text)[0]
+
+        try:
+            await callback_query.message.edit_text(
+                text=chunk,
+                disable_web_page_preview=True,
+                reply_markup=reply_markup,
+            )
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.inline_edit.failed",
+                message=f"Telegram inline edit failed: {error}",
+                values={"exception": error},
+            )
+
+    async def _run_typing(self):
+        """Refresh the typing action while active"""
+        try:
+            while self._running:
+                try:
+                    await cast(Bot, self._bot).send_chat_action(
+                        chat_id=cast(int, self._chat_id),
+                        action="typing",
+                    )
+                except Exception as error:
+                    self.diagnostics.record(
+                        level="debug",
+                        event_name="telegram.typing.action_failed",
+                        message=f"Telegram typing action failed: {error}",
+                        values={"exception": error},
+                    )
+
+                await asyncio.sleep(delay=4)
+        except asyncio.CancelledError:
+            raise
+
+    def start_typing(self) -> None:
+        """Start the typing action task"""
+        if not self._running or self._loop is None or self.is_silent_turn:
+            return
+
+        self.agent_busy = True
+
+        if self._typing_task and not self._typing_task.done():
+            return
+
+        try:
+            asyncio.run_coroutine_threadsafe(
+                coro=self._spawn_typing(),
+                loop=self._loop,
+            )
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.typing.start_failed",
+                message=f"Telegram typing start scheduling failed: {error}",
+                values={"exception": error},
+            )
+
+    async def _spawn_typing(self) -> None:
+        """Create the typing action task on the bridge loop"""
+        self._typing_task = asyncio.create_task(coro=self._run_typing(), name="tg-typing")
+
+    def stop_typing(self) -> None:
+        """Stop the typing action task"""
+        self.agent_busy = False
+        task = self._typing_task
+
+        if task is None:
+            return
+        self._typing_task = None
+
+        if self._loop is None:
+            return
+
+        try:
+            self._loop.call_soon_threadsafe(task.cancel)
+        except Exception as error:
+            self.diagnostics.record(
+                level="debug",
+                event_name="telegram.typing.stop_failed",
+                message=f"Telegram typing stop failed: {error}",
+                values={"exception": error},
+            )
+
+    async def test_send(self, token: str, chat_id: int, text: str) -> tuple[bool, str]:
+        """Send a test message without starting polling"""
+        bot = Bot(
+            token=token,
+            default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        )
+        try:
+            await bot.send_message(
+                chat_id=chat_id,
+                text=text,
+                disable_web_page_preview=True,
+            )
+            return True, "ok"
+        except Exception as error:
+            return False, str(error)
+        finally:
+            try:
+                await bot.session.close()
+            except Exception as error:
+                self.diagnostics.record(
+                    level="debug",
+                    event_name="telegram.test.session_close_failed",
+                    message=f"Telegram test session close failed: {error}",
+                    values={"exception": error},
+                )
+
+
+def _summarize_call_args(call: ToolCall) -> str:
+    """Return a compact single-line summary of a tool invocation context"""
+    args = call.args
+    parts = []
+
+    for key in ("path", "command", "pattern", "query", "name", "goal", "label"):
+        value = args.get(key)
+
+        if value in (None, "", []):
+            continue
+
+        if isinstance(value, (list, tuple)):
+            value_text = f"{len(value)} items"
+        else:
+            value_text = str(value).split("\n", 1)[0]
+
+        parts.append(f"{key}={value_text}")
+
+        if len(parts) >= 2:
+            break
+
+    return ", ".join(parts)

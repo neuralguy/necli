@@ -1450,8 +1450,8 @@ wheels = [
 
 [[package]]
 name = "necli"
-version = "2.0.0"
-source = { virtual = "." }
+version = "3.0.0"
+source = { editable = "." }
 dependencies = [
     { name = "aiogram" },
     { name = "chatgpt-md-converter" },
@@ -1488,7 +1488,7 @@ requires-dist = [
     { name = "ddgs", specifier = ">=9.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "loguru", specifier = ">=0.7" },
-    { name = "mcp", specifier = ">=1.2" },
+    { name = "mcp", specifier = ">=2,<3" },
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "pdfplumber", specifier = ">=0.11" },
     { name = "pillow", specifier = ">=10.0" },
