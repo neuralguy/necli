@@ -259,7 +259,12 @@ class ModelHelperService:
             return "[No readable images were available for description.]"
 
         emit(sink=self._diagnostics, level="info", event_name="API image description", message=f"API image description: provider={route.provider_id} model={route.model_id} images={len(image_paths)}")
-        result = await self._invoke(route=route, content=content)
+
+        try:
+            result = await self._invoke(route=route, content=content)
+        except Exception as error:
+            raise RuntimeError(f"Image model {route.provider_id} / {route.model_id} failed: {error}") from error
+
         return str(result.metadata.get("text", "")).strip()
 
 

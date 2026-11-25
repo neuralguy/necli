@@ -33,7 +33,7 @@ from necli.interfaces.cli.commands import turn_execution
 
 def photo_runtime(*, monkeypatch, tmp_path, stream, configured=True):
     """Connect application image handling to the real HTTP provider and disk sessions"""
-    state = SimpleNamespace(reject_images=True, reject_status=503, text_failures=0, requests=[], events=[], stream=stream)
+    state = SimpleNamespace(reject_images=True, reject_status=503, image_stream_error=None, helper_status=None, text_failures=0, requests=[], events=[], stream=stream)
     image = tmp_path / "chart.png"
     image.write_bytes(data=b"original photo")
     newer_image = tmp_path / "diagram.png"
@@ -50,6 +50,9 @@ def photo_runtime(*, monkeypatch, tmp_path, stream, configured=True):
             for message in payload["messages"]
         )
 
+        if model == "main" and has_images and state.image_stream_error is not None:
+            return httpx.Response(status_code=200, headers={"content-type": "text/event-stream"}, text=state.image_stream_error)
+
         if model == "main" and state.reject_images and has_images:
             return httpx.Response(status_code=state.reject_status, json={"error": {"message": "images are not supported"}})
 
@@ -60,6 +63,9 @@ def photo_runtime(*, monkeypatch, tmp_path, stream, configured=True):
         text = "answer"
 
         if model == "helper":
+            if state.helper_status is not None:
+                return httpx.Response(status_code=state.helper_status, json={"error": {"message": "The requested model is not available"}})
+
             text = "a chart"
 
             if payload["messages"][0]["content"][-1]["image_url"]["url"].endswith("c2Vjb25kIHBob3Rv"):
@@ -152,6 +158,46 @@ async def test_first_image_error_calls_helper_before_transport_retry(*, monkeypa
         "role": "user", "content": "caption<image_descriptions>\na chart\n</image_descriptions>",
     }]
     assert runtime.active.image_description_cache == {str(object=runtime.image): "a chart"}
+    assert not any(isinstance(event, ModelRetryScheduled) for event in runtime.events)
+
+
+@pytest.mark.parametrize(argnames="body", argvalues=[
+    "",
+    'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n',
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":"read","arguments":"{"}}]}}]}\n\n',
+    'data: {"error":"upstream stream failed"}\n\n',
+])
+async def test_first_incomplete_photo_stream_calls_helper_without_retries(*, monkeypatch, tmp_path, body):
+    """Send a failed photo stream to the image helper before any transport replay"""
+    runtime = photo_runtime(monkeypatch=monkeypatch, tmp_path=tmp_path, stream=True)
+    runtime.image_stream_error = body
+    result = await send(runtime=runtime, text="caption", images=[runtime.image])
+    assert result["text"] == "answer"
+    assert [request["model"] for request in runtime.requests] == ["main", "helper", "main"]
+    assert not contains_images(messages=runtime.requests[-1]["messages"])
+    assert runtime.active.image_description_cache == {str(object=runtime.image): "a chart"}
+    assert not any(isinstance(event, ModelRetryScheduled) for event in runtime.events)
+
+
+@pytest.mark.parametrize(argnames="stream", argvalues=[False, True])
+@pytest.mark.parametrize(argnames="status", argvalues=[400, 401, 403, 404, 422])
+async def test_unavailable_image_helper_is_not_retried_and_surfaces_its_route(*, monkeypatch, tmp_path, stream, status):
+    """Surface the unavailable helper after one request without replaying the main model"""
+    runtime = photo_runtime(monkeypatch=monkeypatch, tmp_path=tmp_path, stream=stream)
+    runtime.helper_status = status
+
+    with pytest.raises(expected_exception=RuntimeError) as captured:
+        await send(runtime=runtime, text="caption", images=[runtime.image])
+
+    assert str(object=captured.value).startswith("Image model helper / helper failed: ")
+    assert "The requested model is not available" in str(object=captured.value)
+    assert "images are not supported" in str(object=captured.value.__cause__)
+    assert [request["model"] for request in runtime.requests] == ["main", "helper"]
+    assert runtime.requests[1].get("stream", False) is False
+    assert contains_images(messages=runtime.requests[0]["messages"])
+    assert contains_images(messages=runtime.requests[1]["messages"])
+    assert runtime.active.image_description_cache == {}
+    assert runtime.active.messages[0].additional_kwargs["image_paths"] == [str(object=runtime.image)]
     assert not any(isinstance(event, ModelRetryScheduled) for event in runtime.events)
 
 

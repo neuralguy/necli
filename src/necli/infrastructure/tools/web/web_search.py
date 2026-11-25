@@ -43,26 +43,26 @@ def execute_web_search(call: ToolCall) -> ToolResult:
     all_lines: list[str] = []
     structured_results = []
     for qidx, query in enumerate(queries):
+        all_lines.append(f"Query {qidx + 1}: {query}")
+
         try:
             results = _search_with_retry(query=query, max_results=max_results)
         except Exception as e:
             logger.warning(f"web_search failed | query={query!r} error={e}")
-            all_lines.append(f"[Query {qidx + 1}: {query}]")
-            all_lines.append(f"  Search failed: {e}")
+            all_lines.append(f"Search failed: {e}")
             all_lines.append("")
             continue
 
-        all_lines.append(f"[Query {qidx + 1}: {query}]")
         if not results:
-            all_lines.append("  No results found.")
+            all_lines.append("No results found.")
         else:
-            for i, r in enumerate(results):
+            for i, r in enumerate(results, start=1):
                 title = r.get("title", "")
                 result_url = r.get("href", r.get("link", ""))
                 snippet = r.get("body", "")
-                all_lines.append(f"  [{i}] {title}")
-                all_lines.append(f"      {result_url}")
-                all_lines.append(f"      {snippet}")
+                all_lines.append(f"{i}. Title - {title}")
+                all_lines.append(f"   Link - {result_url}")
+                all_lines.append(f"   Content - {snippet}")
                 structured_results.append({"query": query, "title": title, "url": result_url, "snippet": snippet})
         all_lines.append("")
 

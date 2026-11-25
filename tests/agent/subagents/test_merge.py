@@ -182,7 +182,7 @@ class WorkflowStore(Store):
     def initialize(self, *, total):
         self.run_directory.mkdir(exist_ok=True, parents=True)
 
-    async def append(self, *, result, total):
+    async def append(self, *, result):
         pass
 
 

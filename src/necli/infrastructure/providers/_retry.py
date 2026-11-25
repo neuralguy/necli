@@ -560,6 +560,9 @@ async def stream_with_throttle_retry(
             if confirmed_indexes:
                 return _confirmed_partial(exception=StreamIncompleteError("API stream ended after completed tool calls"))
 
+            if not retry_on_error:
+                raise StreamIncompleteError("API stream ended without a terminal event")
+
             if result.tool_calls or result.tool_call_chunks:
                 logger.warning("Discarding unconfirmed streamed tool calls")
                 if attempt >= _MAX_RETRIES - 1:
@@ -606,7 +609,7 @@ async def stream_with_throttle_retry(
             if isinstance(e, PermanentAPIError):
                 raise
 
-            if not retry_on_error and not isinstance(e, StreamIncompleteError):
+            if not retry_on_error:
                 raise
 
             if saw_chunk and not isinstance(e, ProxyResponseError):

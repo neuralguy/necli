@@ -134,38 +134,31 @@ def test_stream_retry_disabled_propagates_first_failure(partial):
 
 
 @pytest.mark.parametrize(argnames="tools", argvalues=[False, True])
-def test_incomplete_stream_retries_when_other_retries_are_disabled(zero_backoff, tools):
-    """Retry incomplete metadata responses without enabling general error retries"""
+def test_incomplete_stream_propagates_when_retries_are_disabled(tools):
+    """Return incomplete metadata failures without replaying a photo request"""
     attempts = []
     reported = []
 
     async def stream():
-        """End the first response without confirmation and complete the second"""
+        """End the response without text or tool-call confirmation"""
         attempts.append(True)
 
-        if len(attempts) == 1:
-            if tools:
-                yield AIMessageChunk(tool_call_chunks=[{"index": 0, "id": "call", "name": "read", "args": "{}"}])
-            else:
-                yield AIMessageChunk(content="partial")
+        if tools:
+            yield AIMessageChunk(tool_call_chunks=[{"index": 0, "id": "call", "name": "read", "args": "{}"}])
+        else:
+            yield AIMessageChunk(content="partial")
 
-            yield AIMessageChunk(response_metadata={"stream_incomplete": True})
-            return
+        yield AIMessageChunk(response_metadata={"stream_incomplete": True})
 
-        yield AIMessageChunk(content="recovered", response_metadata={"stream_complete": True})
+    with pytest.raises(expected_exception=StreamIncompleteError) as captured:
+        asyncio.run(main=stream_with_throttle_retry(
+            astream_factory=stream, on_chunk=lambda text: None, retry_on_error=False,
+            on_retry_attempt=lambda attempt, total, exc: reported.append((attempt, total, str(object=exc))),
+        ))
 
-    result = asyncio.run(main=stream_with_throttle_retry(
-        astream_factory=stream, on_chunk=lambda text: None, retry_on_error=False,
-        on_retry_attempt=lambda attempt, total, exc: reported.append((attempt, total, str(object=exc))),
-    ))
-    assert result.content == "recovered"
-    assert result.tool_calls == []
-    assert len(attempts) == 2
-
-    if tools:
-        assert reported == [(1, 6, "API stream ended before tool confirmation")]
-    else:
-        assert reported == [(1, 6, "API stream ended without a terminal event")]
+    assert str(object=captured.value) == "API stream ended without a terminal event"
+    assert len(attempts) == 1
+    assert reported == []
 
 
 def test_stream_retry_recovers_after_incomplete(zero_backoff):

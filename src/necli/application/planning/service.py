@@ -71,7 +71,7 @@ def apply_plan_command(plan: Plan | None, command: PlanCommand) -> PlanCommandRe
 
         plan = created
         plan.ensure_progress()
-        return PlanCommandResult(plan=plan, action=action, focus_index=plan.current_step_index, message=f"Plan created with {plan.total} steps", changed=True)
+        return PlanCommandResult(plan=plan, action=action, focus_index=plan.current_step_index, message=f"Plan created: {goal}", changed=True)
 
     if plan is None:
         return PlanCommandResult(plan=None, action=action, focus_index=None, message="No active plan exists", changed=False)
@@ -119,7 +119,7 @@ def apply_plan_command(plan: Plan | None, command: PlanCommand) -> PlanCommandRe
             plan.update_step(index=index, status=status)
             focus = index
 
-        message = "Plan updated"
+        message = "Plan updated: " + ", ".join(f"step {index + 1} is {status.value}" for index, status in resolved)
     elif action == "add_step":
         focus = data.get("index", plan.total + 1) - 1
 
@@ -133,7 +133,7 @@ def apply_plan_command(plan: Plan | None, command: PlanCommand) -> PlanCommandRe
 
         plan.add_step(title=title, index=focus, status=StepStatus(value=data.get("status", "pending")))
         plan.ensure_progress(preferred_start=focus)
-        message = "Plan step added"
+        message = f"Plan updated: step {focus + 1} added"
     elif action == "remove_step":
         focus = data["index"] - 1
 
@@ -141,7 +141,7 @@ def apply_plan_command(plan: Plan | None, command: PlanCommand) -> PlanCommandRe
             return PlanCommandResult(plan=plan, action=action, focus_index=None, message="Plan removal index is out of range", changed=False)
 
         plan.remove_step(index=focus)
-        message = "Plan step removed"
+        message = f"Plan updated: step {focus + 1} removed"
     else:
         return PlanCommandResult(plan=plan, action=action, focus_index=None, message="Plan action is invalid", changed=False)
 

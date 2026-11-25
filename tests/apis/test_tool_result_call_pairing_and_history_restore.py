@@ -179,8 +179,8 @@ def test_history_messages_pair_reordered_same_name_results_by_call_id(
 
     assert [message.tool_call_id for message in messages] == ["first-id", "second-id"]
     assert [message.content for message in messages] == [
-        "$ read\nfirst-output",
-        "$ read\nsecond-output",
+        "first-output",
+        "second-output",
     ]
     assert [
         message.additional_kwargs["execution_record"]["call"]["id"] for message in messages

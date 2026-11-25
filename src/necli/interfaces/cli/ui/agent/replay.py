@@ -484,6 +484,7 @@ def print_compressed_marker(summary: str = "", timestamp: float | None = None) -
                 style=f"{ui_for_render().get(path='styles.strong')} {theme(role='warning')}",
             ),
             ResponseMarkdown(summary),
+            Text(ui_for_render().get(path="symbols.horizontal") * _term_width(), style=theme(role="muted")),
             Text(""),
         )
     )

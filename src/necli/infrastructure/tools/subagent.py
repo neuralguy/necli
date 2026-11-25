@@ -192,7 +192,8 @@ class SubagentTool:
                 status = "error"
 
             merge_report = f"\n\n{orchestrator.merge_status}" if orchestrator.merge_status else ""
-            return ToolResult(name="subagent", status=status, output=f"Subagent run {summary}\n\n{format_subagent_results(results=results, run_dir=orchestrator.run_dir, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed])
+            done_count = sum(result.status == "ok" and not result.error for result in results)
+            return ToolResult(name="subagent", status=status, output=f"Subagent run {run_id} finished: {done_count} done, {len(results) - done_count} failed\n\n{format_subagent_results(results=results, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed])
 
         background_started = False
 
@@ -224,7 +225,8 @@ class SubagentTool:
                 status = "error"
 
             merge_report = f"\n\n{orchestrator.merge_status}" if orchestrator.merge_status else ""
-            self.background_supervisor.publish_external_result(result=ToolResult(name="subagent", status=status, output=f"[background subagents finished] Subagent run {summary}\n\n{format_subagent_results(results=results, run_dir=orchestrator.run_dir, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, source_call_id=call.id, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed]))
+            done_count = sum(result.status == "ok" and not result.error for result in results)
+            self.background_supervisor.publish_external_result(result=ToolResult(name="subagent", status=status, output=f"Subagent run {run_id} finished: {done_count} done, {len(results) - done_count} failed\n\n{format_subagent_results(results=results, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, source_call_id=call.id, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed]))
 
         self.background_supervisor.register_external_work()
 
@@ -258,12 +260,7 @@ class SubagentTool:
         return ToolResult(
             name="subagent", status="ok", exit_code=0, command=call.command, result_kind="subagent",
             data={"wait_for_background": True, "subagent_run_id": run_id},
-            output=(
-                f"Started subagent run {run_id} ({summary}) in background. "
-                "The main agent is automatically suspended in waiting status "
-                "until the run results are delivered or the user sends a new message. "
-                "Answer new user messages without duplicating delegated work, then wait for results"
-            ),
+            output=f"Started subagent run {run_id} ({summary}) in background",
         )
 
 

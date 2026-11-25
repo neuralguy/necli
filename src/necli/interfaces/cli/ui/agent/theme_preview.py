@@ -93,11 +93,11 @@ def render_theme_preview(
 
     shell_rows = []
 
-    for index, line in enumerate(("app.py", "test.py", "config.toml", "README.md", "tests/"), start=1):
-        if index == 1:
-            prefix = f"  {symbols['summary_prefix'].rstrip()} {index} "
+    for index, line in enumerate(("app.py", "test.py", "config.toml", "README.md", "tests/")):
+        if index == 0:
+            prefix = f"  {symbols['summary_prefix'].rstrip()} "
         else:
-            prefix = f"    {index} "
+            prefix = "    "
 
         shell_rows.append(Text(text=f"{prefix}{line}", style=colors["fg_primary"]))
 

@@ -63,9 +63,9 @@ class Store:
         """Record initialization before execution"""
         self.total = total
 
-    async def append(self, *, result, total):
-        """Record canonical results and matching task totals"""
-        assert self.total == total
+    async def append(self, *, result):
+        """Record canonical results after initialization"""
+        assert self.total is not None
         self.results.append(result)
 
 

@@ -111,7 +111,7 @@ def test_individual_results_and_unknown_calls_restore_model_context(service):
     api = ApiSession(provider_id="sample", model_id="sample", gateway=Mock())
     restore_api_session_history(session=loaded, api_session=api)
     results = [message for message in api.messages if isinstance(message, ToolMessage)]
-    assert [(message.tool_call_id, message.content) for message in results] == [("first", "$ pwd\n/project"), ("second", "$ shell [exit 1]\nInterrupted by process termination. Execution outcome is unknown. Do not retry automatically")]
+    assert [(message.tool_call_id, message.content) for message in results] == [("first", "/project"), ("second", "Interrupted by process termination. Execution outcome is unknown. Do not retry automatically\n[exit 1]")]
     service.save(session=loaded)
     assert [message.to_dict() for message in service.load(session_id=session.id).messages] == [message.to_dict() for message in loaded.messages]
 

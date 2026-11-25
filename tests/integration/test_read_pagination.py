@@ -31,11 +31,13 @@ def test_large_selected_range_reaches_main_and_subagent_messages(
     end = min(offset + limit - 1, len(lines))
 
     if offset == 1 and end == len(lines):
-        expected = f"[{path} · txt · 7 lines]\n" + "\n".join(lines)
+        header = f"Read file {path}, lines {offset}-{end}:"
     else:
-        expected = f"[{path} lines {offset}-{end} of 7]\n" + "\n".join(
-            f"{index}: {lines[index - 1]}" for index in range(offset, end + 1)
-        )
+        header = f"Read file {path}, lines {offset}-{end} of {len(lines)}:"
+
+    expected = f"{header}\n" + "\n".join(
+        f"{index}: {lines[index - 1]}" for index in range(offset, end + 1)
+    )
 
     assert result.status == "ok"
     assert result.output == expected
@@ -50,7 +52,7 @@ def test_large_selected_range_reaches_main_and_subagent_messages(
     )
     native_calls = [{"name": "read", "id": call.id, "args": call.args}]
     messages = build_native_tool_messages(pending_calls=native_calls, tool_results=structured)
-    assert messages[0].content == f"$ read\n{expected}"
+    assert messages[0].content == expected
     runner = SimpleNamespace(messages=[])
     _ApiSubagentRunner._append_tool_results_native(
         self=runner, tool_calls=native_calls, results=[result]
@@ -142,7 +144,7 @@ def test_directory_pagination_returns_sorted_requested_entries(tmp_path: Path) -
         )
     )
     assert result.status == "ok"
-    assert result.output == f"[{tmp_path} · directory lines 2-2 of 3]\n2: b/"
+    assert result.output == f"Read directory {tmp_path}, elements 2-2 of 3:\n2: b/"
     assert result.data["line_count"] == 1
     assert (result.effects[0].start, result.effects[0].end) == (2, 2)
 
@@ -163,6 +165,10 @@ def test_empty_sources_report_zero_lines(tmp_path: Path, directory: bool) -> Non
         )
     )
     assert result.status == "ok"
-    assert result.output.split("\n", 1)[1] == ""
+
+    if directory:
+        assert result.output == f"Read directory {path}, 0 elements:"
+    else:
+        assert result.output == f"Read file {path}, 0 lines:"
     assert result.data["line_count"] == 0
     assert (result.effects[0].start, result.effects[0].end) == (0, 0)

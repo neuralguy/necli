@@ -201,26 +201,21 @@ class Plan:
         return f"{self.done_count}/{self.total}"
 
     def render_for_context(self) -> str:
-        """Format model context"""
+        """Format the complete plan for model context"""
         if not self.steps:
             return ""
 
-        current_index = self.current_step_index
+        if self.current_step_index is None:
 
-        if current_index is None:
             if self.is_complete:
                 return f"Plan [{self.progress_str}] — complete"
 
             return ""
 
-        status_icons = {StepStatus.PENDING: "[ ]", StepStatus.IN_PROGRESS: "[•]", StepStatus.DONE: "[✓]", StepStatus.SKIPPED: "[–]"}
-        lines = [f"Plan [{self.progress_str}]"]
-
-        for index in range(max(0, current_index - 1), min(len(self.steps), current_index + 2)):
-            step = self.steps[index]
-            lines.append(f"  {index + 1}. {status_icons[step.status]} {step.title}")
-
-        return "\n".join(lines)
+        return "\n".join(
+            f"{index + 1}. [{step.status.value}] {step.title}"
+            for index, step in enumerate(self.steps)
+        )
 
 
 def plan_to_snapshot(plan: Plan) -> PlanSnapshot:

@@ -148,6 +148,7 @@ def _slice_lines(
     content: Iterable[str],
     offset: int,
     limit: int,
+    number_full: bool = False,
 ) -> tuple[str, int, int, int, bool]:
     """Count source lines while retaining only the requested interval"""
     selected: list[str] = []
@@ -168,7 +169,8 @@ def _slice_lines(
 
     end = min(offset + limit - 1, total)
     full_content = offset == 1 and end == total
-    if full_content:
+
+    if full_content and not number_full:
         body = "".join(selected)
     else:
         body = "\n".join(
@@ -224,12 +226,15 @@ def _read_file_content(
                 content=content,
                 offset=offset,
                 limit=limit,
+                number_full=True,
             )
 
-        if full_content:
-            output = f"[{path} · {file_format} · {total} lines]\n{body}"
+        if total == 0:
+            output = f"Read file {path}, 0 lines:"
+        elif full_content:
+            output = f"Read file {path}, lines {start}-{end}:\n{body}"
         else:
-            output = f"[{path} lines {start}-{end} of {total}]\n{body}"
+            output = f"Read file {path}, lines {start}-{end} of {total}:\n{body}"
 
         return ToolResult(
             name="read",
@@ -315,10 +320,12 @@ def read(call: ToolCall) -> ToolResult:
                 command=command,
             )
 
-        if full_content:
-            output = f"[{path_str} · directory]\n{listing}"
+        if total == 0:
+            output = f"Read directory {path_str}, 0 elements:"
+        elif full_content:
+            output = f"Read directory {path_str}, {total} elements:\n{listing}"
         else:
-            output = f"[{path_str} · directory lines {start}-{end} of {total}]\n{listing}"
+            output = f"Read directory {path_str}, elements {start}-{end} of {total}:\n{listing}"
 
         return ToolResult(
             name="read",

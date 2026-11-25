@@ -467,6 +467,10 @@ def _prune_native(
             result.append(msg)
             continue
 
+        if msg.name == "skill":
+            result.append(msg)
+            continue
+
         if record is None:
             reason = _should_evict_tool(
                 block_round=block_round,

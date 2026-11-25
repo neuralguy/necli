@@ -909,6 +909,7 @@ class BaseProvider:
             ) from e
 
     async def _http_post(self, params: dict[str, Any]) -> AIMessage:
+        """Send one non-streaming request with typed HTTP failure classification"""
         name = self._provider_name
         url = self._build_request_url()
         dynamic_timeout = self._calc_timeout(params)
@@ -931,11 +932,11 @@ class BaseProvider:
             if resp.status_code in (*self._CREDENTIAL_ROTATE_STATUS_CODES, *self._RETRYABLE_STATUS_CODES):
                 raise _RetryableStreamError(status_code=resp.status_code, message=error_text)
 
-            raise ValueError(error_text)
+            raise PermanentAPIError(error_text)
 
         content_type = (resp.headers.get("content-type") or "").lower()
         if "text/html" in content_type:
-            raise ValueError(
+            raise PermanentAPIError(
                 _format_api_error(
                     name,
                     resp.status_code,

@@ -85,20 +85,22 @@ def execute_grep(call: ToolCall) -> ToolResult:
             )
 
     limit = args["max_results"]
-    results: list[str] = []
-    matched_files = 0
+    file_matches: list[tuple[str, list[str]]] = []
+    listing: list[str] = []
     for file_path, relative in _visible_files(root=root):
         relative_text = relative.as_posix()
         if include and not any(fnmatch.fnmatch(name=relative_text, pat=mask) for mask in include):
             continue
 
         if regex is None:
-            results.append(relative_text)
-            if len(results) >= limit:
+            listing.append(relative_text)
+
+            if len(listing) >= limit:
                 break
+
             continue
 
-        file_matched = False
+        lines: list[str] = []
 
         try:
             with file_path.open(encoding="utf-8", errors="replace") as source:
@@ -109,26 +111,57 @@ def execute_grep(call: ToolCall) -> ToolResult:
                         number += 1
 
                         if regex.search(string=line):
-                            results.append(f"{relative_text}:{number}:{line}")
-                            file_matched = True
+                            lines.append(f"  Line {number}: {line}")
 
-                            if len(results) >= limit:
+                            if sum(len(group) for _relative, group in file_matches) + len(lines) >= limit:
                                 break
 
-                    if len(results) >= limit:
+                    if sum(len(group) for _relative, group in file_matches) + len(lines) >= limit:
                         break
 
         except OSError:
             continue
 
-        if file_matched:
-            matched_files += 1
+        if lines:
+            file_matches.append((relative_text, lines))
 
-        if len(results) >= limit:
+        if sum(len(group) for _relative, group in file_matches) >= limit:
             break
 
     effects = (ResourceEffect(kind="read", resource=path_arg, metadata={"resource_type": "filesystem"}),)
-    if not results:
+
+    if regex is None:
+        if not listing:
+            return ToolResult(
+                name="grep",
+                status="ok",
+                exit_code=0,
+                command=command,
+                output="No matches found",
+                result_kind="search_results",
+                data={"matches": 0, "files": []},
+                effects=effects,
+            )
+
+        summary = f"{len(listing)} file(s)"
+
+        if len(listing) >= limit:
+            summary += " (limited)"
+
+        return ToolResult(
+            name="grep",
+            status="ok",
+            exit_code=0,
+            command=command,
+            output=f"{summary}:\n" + "\n".join(listing),
+            result_kind="search_results",
+            data={"matches": len(listing), "files": listing},
+            effects=effects,
+        )
+
+    match_count = sum(len(group) for _relative, group in file_matches)
+
+    if not file_matches:
         return ToolResult(
             name="grep",
             status="ok",
@@ -136,24 +169,32 @@ def execute_grep(call: ToolCall) -> ToolResult:
             command=command,
             output="No matches found",
             result_kind="search_results",
-            data={"matches": 0, "results": []},
+            data={"matches": 0, "files": []},
             effects=effects,
         )
-    summary = f"{len(results)} result(s)"
-    if regex is not None:
-        summary += f" in {matched_files} file(s)"
 
-    if len(results) >= limit:
-        summary += f" (limited to {limit})"
+    summary = f"{match_count} matches"
+
+    if match_count >= limit:
+        summary += " (limited)"
+
+    blocks: list[str] = []
+
+    for relative_text, group in file_matches:
+        if blocks:
+            blocks.append("")
+
+        blocks.append(f"{relative_text}:")
+        blocks.extend(group)
 
     return ToolResult(
         name="grep",
         status="ok",
         exit_code=0,
         command=command,
-        output=f"{summary}:\n" + "\n".join(results),
+        output=f"{summary}:\n" + "\n".join(blocks),
         result_kind="search_results",
-        data={"matches": len(results), "results": results},
+        data={"matches": match_count, "files": blocks},
         effects=effects,
     )
 

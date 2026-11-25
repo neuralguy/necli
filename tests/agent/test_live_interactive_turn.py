@@ -431,7 +431,7 @@ def test_subagent_foreground_returns_orchestrator_result(interactive_engine, mon
 
     monkeypatch.setattr(subagent_tool, "SubagentOrchestrator", FakeOrchestrator)
     monkeypatch.setattr(
-        subagent_tool, "format_subagent_results", lambda results, run_dir, tasks=None: results[0].response
+        subagent_tool, "format_subagent_results", lambda results, tasks=None: results[0].response
     )
     call = ToolCall(
         command="subagent", tool_name="subagent", args={"label": "delegate", "prompt": "delegate", "role": "scout"}
@@ -462,7 +462,7 @@ def test_subagent_background_delivers_result(interactive_engine, monkeypatch, tm
 
     monkeypatch.setattr(subagent_tool, "SubagentOrchestrator", FakeOrchestrator)
     monkeypatch.setattr(
-        subagent_tool, "format_subagent_results", lambda results, run_dir, tasks=None: results[0].response
+        subagent_tool, "format_subagent_results", lambda results, tasks=None: results[0].response
     )
     call = ToolCall(
         command="subagent", tool_name="subagent", args={"label": "delegate", "prompt": "delegate", "role": "scout"}

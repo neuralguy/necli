@@ -29,9 +29,9 @@ class ProgressRepository:
         )
 
 
-    async def append(self, *, result: SubagentResult, total: int) -> None:
+    async def append(self, *, result: SubagentResult) -> None:
         """Append a completed subagent result to the progress log"""
-        block = format_subagent_block(result=result, total=total)
+        block = format_subagent_block(result=result)
 
         async with self._lock:
             (self.run_directory / "results" / f"{result.task_index + 1}.md").write_text(

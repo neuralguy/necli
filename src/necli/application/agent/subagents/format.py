@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from os import path
 from pathlib import Path
 
 from necli.application.agent.subagents.changes import changed_block
@@ -49,16 +48,12 @@ async def expand_scout_ranges(*, text: str, executor: ToolExecutor, working_dire
             continue
 
         body = result.output.partition("\n")[2]
+        source_lines: list[str] = []
 
-        if not result.full_content:
-            source_lines: list[str] = []
+        for number, source_line in enumerate(body.splitlines(), start=start):
+            source_lines.append(source_line.removeprefix(f"{number}: "))
 
-            for number, source_line in enumerate(body.splitlines(), start=start):
-                source_lines.append(source_line.removeprefix(f"{number}: "))
-
-            body = "\n".join(source_lines)
-
-        body = body.removesuffix("\n")
+        body = "\n".join(source_lines)
         fence = "```"
 
         while fence in body:
@@ -69,24 +64,34 @@ async def expand_scout_ranges(*, text: str, executor: ToolExecutor, working_dire
     return "\n".join(parts)
 
 
-def _heading(result: SubagentResult, total: int) -> str:
-    """Build the markdown heading for one completed subagent result"""
-    meta = ""
+def _format_duration(seconds: float) -> str:
+    """Render elapsed seconds as a compact wall-clock duration"""
+    minutes, secs = divmod(int(seconds), 60)
 
-    if result.phase:
-        meta = f" [{result.phase}]"
+    if minutes:
+        return f"{minutes}m {secs}s"
 
-    label = ""
+    return f"{secs}s"
 
-    if result.label:
-        label = f" {result.label}"
 
-    return (
-        f"## Subagent {result.task_index + 1}/{total}{meta}{label}\n"
-        f"iterations: {result.iterations}\n"
-        f"elapsed_seconds: {result.elapsed}\n"
-        f"status: {result.status if result.status != 'ok' else ('error' if result.error else 'ok')}"
-    )
+def _format_tokens(tokens: int) -> str:
+    """Render token counts compactly with thousands rounding"""
+    if tokens >= 1000:
+        thousands = round(tokens / 1000)
+        return f"{thousands}k"
+
+    return str(tokens)
+
+
+def _status_word(result: SubagentResult) -> str:
+    """Map a result status to a compact outcome word"""
+    if result.status == "skipped":
+        return "skipped"
+
+    if result.status != "ok" or result.error:
+        return "failed"
+
+    return "done"
 
 
 def _git_lines(result: SubagentResult) -> list[str]:
@@ -126,9 +131,15 @@ def _git_lines(result: SubagentResult) -> list[str]:
     return lines
 
 
-def format_subagent_block(result: SubagentResult, total: int) -> str:
-    """Format one completed subagent result as a markdown block"""
-    lines = [_heading(result=result, total=total)]
+def format_subagent_block(result: SubagentResult, name: str | None = None) -> str:
+    """Format one completed subagent result as a compact status block"""
+    worker = result.label or name or "worker"
+    heading = (
+        f"{result.task_index + 1}. {worker} — {_status_word(result=result)} "
+        f"(model {result.model_label or 'n/a'}, {_format_duration(seconds=result.elapsed)}, "
+        f"{_format_tokens(tokens=result.tokens)} tokens)"
+    )
+    lines = [heading]
 
     if result.error:
         lines.append(f"error: {result.error}")
@@ -148,34 +159,20 @@ def format_subagent_block(result: SubagentResult, total: int) -> str:
 
 def format_subagent_results(
     results: list[SubagentResult],
-    run_dir: str | None = None,
     tasks: list[SubagentTask] | None = None,
 ) -> str:
-    """Show all statuses, scout source reports and detailed outputs of terminal tasks"""
-    parts: list[str] = []
-    if run_dir:
-        parts.append(f"Progress log: {path.join(run_dir, 'progress.md')}")
+    """Show compact per-task statuses with detailed outputs of terminal tasks"""
+    if tasks is None:
+        return "\n\n".join(format_subagent_block(result=result) for result in results)
 
-    if tasks is not None:
-        parts.append("Task statuses (1-based indexes):")
-        for result in results:
-            index = result.task_index
-            role = tasks[index].preset or tasks[index].role
-            status = result.status if result.status != "ok" or not result.error else "error"
-            model = result.model_label or "n/a"
-            line = f"{index + 1}: {role} | {model} | {status}"
-            if result.error:
-                line += f" | {result.error}"
-            if run_dir:
-                line += f" | {path.join(run_dir, 'results', str(index + 1) + '.md')}"
-            parts.append(line)
+    predecessors = {dependency - 1 for task in tasks for dependency in task.depends_on}
+    terminal = {index for index in range(len(tasks)) if index not in predecessors}
+    blocks = []
 
-        predecessors = {dependency - 1 for task in tasks for dependency in task.depends_on}
-        terminal = {index for index in range(len(tasks)) if index not in predecessors}
-        for result in results:
-            if result.task_index in terminal or tasks[result.task_index].role == "scout" or (tasks[result.task_index].role == "verify" and result.status != "ok"):
-                parts.append(format_subagent_block(result=result, total=len(results)))
-    else:
-        for result in results:
-            parts.append(format_subagent_block(result=result, total=len(results)))
-    return "\n\n".join(parts)
+    for result in results:
+        index = result.task_index
+
+        if index in terminal or tasks[index].role == "scout" or (tasks[index].role == "verify" and result.status != "ok"):
+            blocks.append(format_subagent_block(result=result, name=tasks[index].role))
+
+    return "\n\n".join(blocks)

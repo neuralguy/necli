@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.33.0] — 2026-11-10
+
+Version 3.33 reformats tool output end to end so results are compact, grouped, and free of redundant metadata
+
+### Changed
+
+- **`grep` output is grouped by file** and `read` uses a new layout with the total line count in ranged headers
+- **`patch_file` reports compactly per patch**, `web_search` is flat per result, and `web_fetch` is numbered per URL
+- **Subagent messages use a compact format**
+- **Plan updates show the whole plan** together with a description of what changed
+- A bottom rule was added under compression text
+
+### Fixed
+
+- Fixed switching to the image helper after the first photo failure
+
+### Removed
+
+- Removed deletion of skill instructions during context cleanup
+- Removed automatic line numbering from shell output
+- Removed command echo from tool messages sent to the model
+
 ## [3.32.0] — 2026-11-09
 
 Version 3.32 adds a file tree and side-by-side review to `/git` and turns polls into a card

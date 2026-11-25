@@ -66,16 +66,17 @@ def close_pending_native_tool_calls(*, api_session: ApiSession, reason: str = "i
 
 
 def _structured_result_content(result: dict) -> str:
-    """Format a structured tool result as readable tool-message content"""
-    command = result.get("command") or result.get("name") or "tool"
-    output = result.get("output") or ""
+    """Format a structured tool result as tool-message content"""
+    content = (result.get("output") or "").rstrip()
     exit_code = result.get("exit_code", 0)
-    header = f"$ {command}"
 
     if exit_code and exit_code != 0:
-        header += f" [exit {exit_code}]"
 
-    content = f"{header}\n{output}".rstrip()
+        if content:
+            content = f"{content}\n[exit {exit_code}]"
+        else:
+            content = f"[exit {exit_code}]"
+
     return content or "(no output)"
 
 

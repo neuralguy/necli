@@ -46,3 +46,4 @@ class SubagentResult:
     has_changes: bool = False
     status: str = "ok"  # ok | failed | error | skipped
     changed_ranges: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    tokens: int = 0

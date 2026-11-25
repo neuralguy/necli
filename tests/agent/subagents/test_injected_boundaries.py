@@ -291,12 +291,11 @@ def test_finalization_releases_after_failure(tmp_path):
 
 
 def test_result_format_retains_error_and_output():
-    """Retain model output and canonical elapsed facts even when interrupted"""
+    """Retain model output, outcome and error facts even when interrupted"""
     text = format_subagent_block(
-        result=SubagentResult(task_index=0, response="partial", error="interrupted", elapsed=1.25),
-        total=1,
+        result=SubagentResult(task_index=0, response="partial", error="interrupted", elapsed=61.25, tokens=12000),
     )
-    assert "elapsed_seconds: 1.25" in text
+    assert "1. worker — failed (model n/a, 1m 1s, 12k tokens)" in text
     assert "error: interrupted" in text
     assert "partial" in text
 
@@ -352,4 +351,3 @@ def test_dependency_waves_persist_and_skip_failed_predecessors(tmp_path):
     assert results[1].phase == "second"
     assert results[2].response == "FINDINGS\nindependent\nCODE\nIMPORTS\nnone"
     assert [call.kwargs["result"].task_index for call in store.append.call_args_list] == [0, 2, 1]
-    assert all(call.kwargs["total"] == 3 for call in store.append.call_args_list)

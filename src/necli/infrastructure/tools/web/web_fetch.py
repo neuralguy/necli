@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -22,30 +23,30 @@ from necli.core.models.tools import ToolCall, ToolResult
 _MAX_RETRIES = 2
 
 
-_fetch_cache: OrderedDict[str, tuple[float, str]] = OrderedDict()
+_fetch_cache: OrderedDict[str, tuple[float, object]] = OrderedDict()
 _cache_lock = threading.Lock()
 
 
-def _cache_get(url: str) -> str | None:
-    """Return fresh cached content for a URL and update its recency."""
+def _cache_get(url: str) -> object | None:
+    """Return a fresh cached payload for a URL and update its recency."""
     with _cache_lock:
         item = _fetch_cache.get(url)
         if item is None:
             return None
 
-        ts, text = item
+        ts, payload = item
         if time.time() - ts > 3600:
             _fetch_cache.pop(url, None)
             return None
 
         _fetch_cache.move_to_end(url)
-        return text
+        return payload
 
 
-def _cache_put(url: str, text: str) -> None:
-    """Store fetched content and evict the least recently used entries."""
+def _cache_put(url: str, payload: object) -> None:
+    """Store a fetched payload and evict the least recently used entries."""
     with _cache_lock:
-        _fetch_cache[url] = (time.time(), text)
+        _fetch_cache[url] = (time.time(), payload)
         _fetch_cache.move_to_end(url)
         while len(_fetch_cache) > 100:
             _fetch_cache.popitem(last=False)
@@ -67,7 +68,7 @@ def _fetch_with_retry(url: str) -> str | None:
 def _fetch_raw_html(url: str) -> str | None:
     """Fetch raw HTML with trafilatura and cache the downloaded page."""
     cache_key = "raw::" + url
-    cached = _cache_get(url=cache_key)
+    cached: str | None = _cache_get(url=cache_key)
     if cached is not None:
         logger.debug(f"web_fetch raw cache hit | url={url!r}")
         return cached
@@ -79,41 +80,57 @@ def _fetch_raw_html(url: str) -> str | None:
         return f"[raw fetch error: {e}]"
 
     if downloaded:
-        _cache_put(url=cache_key, text=downloaded)
+        _cache_put(url=cache_key, payload=downloaded)
 
     return downloaded
 
 
-def _fetch_page(url: str) -> str | None:
-    """Fetch and extract readable text from a page, using the text cache."""
+# Matches an HTML title element with optional attributes, capturing its inner text across line breaks
+_HTML_TITLE_PATTERN = re.compile(pattern=r"(?is)<title[^>]*>(.*?)</title>")
+
+
+def _page_title(html: str) -> str | None:
+    """Extract and normalize the page title from raw HTML"""
+    match = _HTML_TITLE_PATTERN.search(string=html)
+    if match is None:
+        return None
+
+    title = re.sub(pattern=r"\s+", repl=" ", string=match.group(1)).strip()
+    return title or None
+
+
+def _fetch_page(url: str) -> tuple[str | None, str | None]:
+    """Fetch a page title with extracted readable text, using the payload cache."""
     if trafilatura is None:
-        return "[fetch error: web fetch requires the optional trafilatura package]"
+        return None, "[fetch error: web fetch requires the optional trafilatura package]"
+
     cached = _cache_get(url=url)
-    if cached is not None:
+    if isinstance(cached, tuple):
         logger.debug(f"web_fetch cache hit | url={url!r}")
         return cached
 
     try:
         downloaded = _fetch_with_retry(url=url)
         if not downloaded:
-            return None
+            return None, None
 
+        title = _page_title(html=downloaded)
         text = trafilatura.extract(
             filecontent=downloaded,
             include_links=False,
             include_tables=True,
         )
         if text:
-            _cache_put(url=url, text=text)
+            _cache_put(url=url, payload=(title, text))
 
-        return text
+        return title, text
     except Exception as e:
         logger.warning(f"web_fetch fetch failed | url={url!r} error={e}")
-        return f"[fetch error: {e}]"
+        return None, f"[fetch error: {e}]"
 
 
-def _fetch_pages(urls: list[str], raw: bool = False) -> dict[str, str | None]:
-    """Fetch pages concurrently and map each URL to its downloaded content."""
+def _fetch_pages(urls: list[str], raw: bool = False) -> dict[str, object | None]:
+    """Fetch pages concurrently and map each URL to its downloaded payload."""
     fetcher = _fetch_raw_html if raw else _fetch_page
     if len(urls) == 1:
         return {urls[0]: fetcher(urls[0])}
@@ -132,13 +149,23 @@ def execute_web_fetch(call: ToolCall) -> ToolResult:
     fetched = _fetch_pages(urls=urls, raw=raw)
 
     lines = []
-    for url in urls:
-        content = fetched.get(url)
-        lines.append(f"=== {url} ===")
+    for index, url in enumerate(urls, start=1):
+        payload = fetched.get(url)
+        lines.append(f"{index}. {url}:")
+
+        if raw:
+            title = None
+            content = payload
+        else:
+            title, content = payload
+
+        if title:
+            lines.append(f"Title - {title}")
+
         if not content:
             lines.append("[empty or fetch failed]")
         else:
-            lines.append(content[:limit])
+            lines.append(f"Content - {content[:limit]}")
             if len(content) > limit:
                 lines.append(f"... (truncated, {len(content)} chars total)")
 

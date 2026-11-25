@@ -67,7 +67,7 @@ def test_run_preserves_tool_protocol_and_reports(*, tmp_path, output_flag, raw_l
     assert len(requests) == 2
     tool_results = [message for message in requests[1]["messages"] if message["role"] == "tool"]
     assert tool_results[0]["tool_call_id"] == "call_1"
-    assert tool_results[0]["content"] == f"$ read\n[{tmp_path / 'input.txt'} · txt · 1 lines]\nsource contents"
+    assert tool_results[0]["content"] == f"Read file {tmp_path / 'input.txt'}, lines 1-1:\n1: source contents"
 
     if output_flag == "--quiet":
         assert result.stdout == ""
@@ -78,7 +78,7 @@ def test_run_preserves_tool_protocol_and_reports(*, tmp_path, output_flag, raw_l
         if output_flag == "--full-json":
             assert report["stats"]["model_calls"] == 2
             assert [tool["name"] for tool in report["tools"]] == ["read"]
-            assert report["tools"][0]["output"] == f"[{tmp_path / 'input.txt'} · txt · 1 lines]\nsource contents"
+            assert report["tools"][0]["output"] == f"Read file {tmp_path / 'input.txt'}, lines 1-1:\n1: source contents"
             assert len(report["responses"]) == 2
 
     raw_logs = [path.read_text(encoding="utf-8") for path in (tmp_path / "logs").rglob(pattern="api_raw.log")]

@@ -249,6 +249,36 @@ def test_prune_preserves_old_and_new_skill_instructions():
     assert result[4].content == messages[4].content
 
 
+def test_prune_preserves_skill_instructions_without_persistent_retention():
+    """Keep skill outputs with missing or normal execution metadata"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(
+        _generic_call(
+            call_id="recorded", name="skill", content="Recorded instructions " + "x" * 4000,
+            round_index=0,
+        )
+    )
+    messages.extend(
+        [
+            AIMessage(content="", tool_calls=[{"id": "unrecorded", "name": "skill", "args": {}}]),
+            ToolMessage(
+                content="Unrecorded instructions " + "y" * 4000,
+                tool_call_id="unrecorded", name="skill",
+            ),
+        ]
+    )
+    messages.extend(HumanMessage(content=f"q{number}") for number in range(2, 30))
+
+    result, stats = prune_messages(
+        messages=messages, age_eviction=True, tool_fold_rounds=1,
+        keep_recent_rounds=1, min_context_tokens=1,
+    )
+
+    assert stats["pruned_blocks"] == 0
+    assert result[2].content == messages[2].content
+    assert result[4].content == messages[4].content
+
+
 def test_prune_summarizes_runtime_tool_results_beyond_keep_window():
     """Assert old synthetic runtime result blocks collapse to summaries"""
 

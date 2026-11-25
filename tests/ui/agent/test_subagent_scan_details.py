@@ -156,7 +156,7 @@ def test_read_string_arguments_survive_progress_until_schema_validation(tmp_path
         call.args = normalized
         result = read(call=call)
         assert result.status == "ok"
-        assert result.output == f"[{path} · py · 3 lines]\none\ntwo\nthree\n"
+        assert result.output == f"Read file {path}, lines 1-3:\n1: one\n2: two\n3: three"
         projection.emit(event=SubagentProgressEvent(run_id="scan", index=0, kind="tool_finished", result=result))
         assert buffer.tool_events[0].command == f"{path}:1-3"
 

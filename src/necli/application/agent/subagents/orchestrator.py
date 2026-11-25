@@ -548,7 +548,7 @@ class SubagentOrchestrator:
                 for index, task in enumerate(tasks):
                     result = SubagentResult(task_index=index, response="", error=str(error), status="error", phase=task.phase or "", label=task.label or "")
                     self._event_sink.emit(event=SubagentProgressEvent(run_id=self._run_id, index=index, kind="error", text=result.error))
-                    await store.append(result=result, total=len(tasks))
+                    await store.append(result=result)
                     results.append(result)
 
                 return results

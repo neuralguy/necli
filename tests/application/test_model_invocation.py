@@ -296,8 +296,8 @@ def test_image_failure_without_describer_preserves_error_and_partial_response(em
 
 
 @pytest.mark.parametrize("emit_partial", [True, False])
-def test_image_description_failure_preserves_original_error_and_warns(emit_partial):
-    """Keep the main error and partial response when the helper fails"""
+def test_image_description_failure_surfaces_helper_error_and_chains_main_error(emit_partial):
+    """Expose the helper failure while retaining the main error and partial response"""
     async def describe(paths):
         """Fail the auxiliary description request"""
         assert paths == ["chart.png"]
@@ -306,16 +306,17 @@ def test_image_description_failure_preserves_original_error_and_warns(emit_parti
     error = ValueError("vision")
     invoker, session, conversation, diagnostics = make_invoker(outcomes=[error], describer=describe, emit_partial=emit_partial)
 
-    with pytest.raises(expected_exception=ValueError) as captured:
+    with pytest.raises(expected_exception=RuntimeError) as captured:
         asyncio.run(invoker.send(text="caption", images=["chart.png"]))
 
-    assert captured.value is error
+    assert str(object=captured.value) == "helper"
+    assert captured.value.__cause__ is error
     assert len(conversation.requests) == 1
 
     if emit_partial:
         assert session.messages[-1].content == "partial"
     else:
-        assert session.messages[-1].content == "[Error: ValueError]"
+        assert session.messages[-1].content == "[Error: RuntimeError]"
 
     assert has_images(messages=session.messages)
     assert session.image_description_cache == {}

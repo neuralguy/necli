@@ -37,7 +37,7 @@ class PlanTool:
         output = outcome.message
 
         if rendered_plan:
-            output = f"{output}\n\n{rendered_plan}"
+            output = f"{output}\n{rendered_plan}"
 
         return ToolResult(name=call.tool_name, status="ok", output=output, command=call.command, result_kind="plan", effects=(ResourceEffect(kind="modify", resource="agent plan", metadata={"resource_type": "plan"}),))
 

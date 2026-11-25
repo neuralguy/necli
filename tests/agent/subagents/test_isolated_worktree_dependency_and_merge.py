@@ -215,7 +215,7 @@ def test_orchestrator_isolate_verify_before_final_merge(monkeypatch, tmp_path):
         def initialize(self, *, total):
             self.run_directory.mkdir(exist_ok=True)
 
-        async def append(self, *, result, total):
+        async def append(self, *, result):
             pass
 
     monkeypatch.setattr(_ApiSubagentRunner, "_call_model", scripted)
@@ -258,7 +258,7 @@ def test_verifier_changes_are_rejected_and_not_committed(monkeypatch, tmp_path):
         shared_path = run_directory / "shared.md"
         def initialize(self, *, total):
             self.run_directory.mkdir(exist_ok=True)
-        async def append(self, *, result, total):
+        async def append(self, *, result):
             pass
 
     monkeypatch.setattr(_ApiSubagentRunner, "_call_model", scripted)
@@ -303,7 +303,7 @@ def test_verifier_writing_into_source_worktree_is_detected(monkeypatch, tmp_path
         shared_path = run_directory / "shared.md"
         def initialize(self, *, total):
             self.run_directory.mkdir(exist_ok=True)
-        async def append(self, *, result, total):
+        async def append(self, *, result):
             pass
 
     monkeypatch.setattr(_ApiSubagentRunner, "_call_model", scripted)

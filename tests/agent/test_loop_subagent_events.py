@@ -59,7 +59,7 @@ def test_subagent_foreground_emits_start_and_finished(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(
         "necli.infrastructure.tools.subagent.format_subagent_results",
-        lambda results, run_dir, tasks=None: results[0].response,
+        lambda results, tasks=None: results[0].response,
     )
     context = _context(tmp_path)
 
@@ -99,7 +99,7 @@ def test_subagent_background_publishes_result_and_emits_terminal(monkeypatch, tm
     )
     monkeypatch.setattr(
         "necli.infrastructure.tools.subagent.format_subagent_results",
-        lambda results, run_dir, tasks=None: results[0].response,
+        lambda results, tasks=None: results[0].response,
     )
     context = _context(tmp_path)
 

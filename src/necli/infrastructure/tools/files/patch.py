@@ -695,16 +695,6 @@ def _context_lines(
     return before_lines, after_lines
 
 
-def _reveal_ws(line: str) -> str:
-    """Make invisible whitespace characters visible in diagnostics"""
-    line = line.replace("\r", "↵")
-    stripped = line.rstrip(" \t")
-    trailing = line[len(stripped) :]
-    body = stripped.replace("\t", "»   ")
-    trailing = trailing.replace("\t", "»   ").replace(" ", "·")
-    return body + trailing
-
-
 def _line_of(text: str, needle: str) -> int:
     """Return the one-based line containing a text fragment"""
     idx = text.find(needle)
@@ -898,39 +888,6 @@ def _build_patch_changes(
     return changes, changed, added, removed
 
 
-def _close_match_hint(text: str, find: str) -> str:
-    """Build actionable nearest-match diagnostics for a failed patch"""
-    try:
-        find_lines = find.splitlines()
-        if not find_lines:
-            return ""
-        file_lines = text.splitlines()
-        matcher = difflib.get_close_matches(
-            word=find_lines[0],
-            possibilities=file_lines,
-            n=1,
-            cutoff=0.55,
-        )
-        if not matcher:
-            return ""
-        idx = file_lines.index(matcher[0])
-        ctx_start = max(0, idx - 1)
-        ctx_end = min(len(file_lines), idx + max(1, len(find_lines)) + 1)
-        ctx = "\n".join(
-            f"  {i + 1}: {_reveal_ws(line=ln)}"
-            for i, ln in enumerate(file_lines[ctx_start:ctx_end], start=ctx_start)
-        )
-        legend = "(whitespace shown: »=tab, ·=trailing space, ↵=CR)"
-        return (
-            f"\n\nClosest match in the current file (around line {idx + 1}) {legend}:\n{ctx}"
-            f"\n\nYour FIND starts with:\n  {_reveal_ws(line=find_lines[0])}"
-            f"\nClosest file line:\n  {_reveal_ws(line=matcher[0])}"
-        )
-    except Exception:
-        logger.debug("patch_file: close-match hint failed", exc_info=True)
-        return ""
-
-
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Assess the filesystem risk of applying file patches"""
     path = call.args["path"]
@@ -979,7 +936,7 @@ def patch_file(call: ToolCall) -> ToolResult:
 
     modified = base
     changes: list[str] = []
-    failures: list[str] = []
+    failed_count = 0
     patch_changes: list[dict] = []
     line_starts: list[int] = []
 
@@ -991,21 +948,14 @@ def patch_file(call: ToolCall) -> ToolResult:
         match_count = modified.count(find)
 
         if match_count == 0:
-            failures.append(
-                f"patches[{i}] could not be matched in the current file. "
-                f"Read the file again and retry with its exact current text:\n"
-                f"FIND:\n{patch['find']}\n\nREPLACE:\n{patch['replace']}"
-                f"{_close_match_hint(text=modified, find=find)}"
-            )
+            failed_count += 1
+            changes.append(f"  patches[{i}] - error: FIND not found in file")
             patch_changes.append({"patch_index": i, "failed": True})
             continue
 
         if match_count > 1:
-            failures.append(
-                f"patches[{i}] matched {match_count} locations in the current file. "
-                f"Add more surrounding lines to FIND so it matches exactly one location:\n"
-                f"FIND:\n{patch['find']}\n\nREPLACE:\n{patch['replace']}"
-            )
+            failed_count += 1
+            changes.append(f"  patches[{i}] - error: FIND matched {match_count} locations in file")
             patch_changes.append({"patch_index": i, "failed": True})
             continue
 
@@ -1021,18 +971,18 @@ def patch_file(call: ToolCall) -> ToolResult:
             change["patch_index"] = i
             patch_changes.append(change)
 
-        changes.append(f"  patches[{i}] find/replace: applied 1")
+        changes.append(f"  patches[{i}] - success")
 
     if modified == base:
-        if failures:
+        if failed_count:
             return ToolResult(
                 name="patch_file",
                 status="error",
-                output=(
-                    "PATCH FAILED — no patches could be applied. Re-read the affected lines and retry only these patches "
-                    "with smaller, unique FIND blocks copied from the current file:\n\n"
-                    + "\n\n".join(failures)
-                ),
+                output="\n".join([
+                    f"✗ {path_str} not modified",
+                    *changes,
+                    "Patch failed — re-read the affected lines and retry only the failed patches",
+                ]),
                 exit_code=1,
                 command=call.command,
                 patch_changes=patch_changes,
@@ -1091,12 +1041,8 @@ def patch_file(call: ToolCall) -> ToolResult:
 
     logger.info(f"patch_file: {path_str} (+{added} -{removed} ~{changed}, sections={len(changes)})")
 
-    if failures:
-        output_parts.append(
-            "PATCH FAILED — all matching patches were written. Re-read the affected lines and retry only these patches "
-            "with smaller, unique FIND blocks copied from the current file:\n\n"
-            + "\n\n".join(failures)
-        )
+    if failed_count:
+        output_parts.append("Patch failed — re-read the affected lines and retry only the failed patches")
 
     if not patch_changes:
         patch_changes = None
@@ -1105,7 +1051,7 @@ def patch_file(call: ToolCall) -> ToolResult:
     if not result_line_starts:
         result_line_starts = None
 
-    if failures:
+    if failed_count:
         status = "error"
         exit_code = 1
     else:
@@ -1129,7 +1075,7 @@ def patch_file(call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="patch_file",
-        description="Targeted file edits. FIND must match the current file exactly and be unique; a patch fails when FIND is absent or occurs more than once. Line endings in FIND and replace are converted automatically. Each patch is applied sequentially, and matching patches are written even if another patch fails. Failed patches are reported with their index and FIND/REPLACE content",
+        description="Targeted file edits. FIND must match the current file exactly and be unique; a patch fails when FIND is absent or occurs more than once. Line endings in FIND and replace are converted automatically. Each patch is applied sequentially, and matching patches are written even if another patch fails. Failed patches are reported with their index and a short reason",
         input_schema={"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "pattern": r"\S"}, "patches": {"type": "array", "minItems": 1, "description": "Each patch object MUST cover exactly one contiguous changed region. Use unchanged text only as minimal leading or trailing context. Any unchanged line between changes, including a blank line or setup code, requires separate patch objects. Never replace enclosing code to combine separated edits. But do NOT split patches when you need to just replace code. Just replace it in 1 patch, not 2 (add and delete)", "items": {"type": "object", "properties": {"find": {"type": "string", "minLength": 1}, "replace": {"type": "string"}}, "required": ["find", "replace"], "additionalProperties": False}}}, "required": ["path", "patches"], "additionalProperties": False},
         policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implement", "merge"}), streamed_write_capable=True),
         category="files",

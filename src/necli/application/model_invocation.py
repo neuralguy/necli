@@ -290,7 +290,7 @@ class ModelInvocationService:
 
                 except Exception as helper_error:
                     emit(sink=self._diagnostics, level="warning", event_name="API image fallback", message=f"API image fallback: image description failed: {type(helper_error).__name__}: {helper_error}", values={"exception": helper_error})
-                    raise error
+                    raise helper_error from error
 
                 image_fallback = False
                 raw_text = ""

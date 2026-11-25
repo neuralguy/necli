@@ -157,15 +157,14 @@ def test_main_receives_only_terminal_details_and_status_table(tmp_path):
     ]
     store = ProgressRepository(tmp_path / "subagents" / "run")
     store.initialize(total=2)
-    asyncio.run(store.append(result=results[0], total=2))
-    asyncio.run(store.append(result=results[1], total=2))
-    output = format_subagent_results(results, run_dir=str(store.run_directory), tasks=tasks)
-    assert "1: implement | main | ok" in output
-    assert "2: verify | helper | ok" in output
+    asyncio.run(store.append(result=results[0]))
+    asyncio.run(store.append(result=results[1]))
+    output = format_subagent_results(results, tasks=tasks)
+    assert "2. verify — done (model helper, 0s, 0 tokens)" in output
     assert "independent verification" in output
     assert "private work" not in output
     assert "private work" in (store.run_directory / "results" / "1.md").read_text()
-    assert "Progress log" in output
+    assert "implement" not in output
 
 
 def test_write_tracking_is_wired_to_real_worker_tool_dispatch(tmp_path):

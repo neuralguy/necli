@@ -356,6 +356,11 @@ class _ApiSubagentRunner:
         self.messages, _stats = prune_messages(messages=self.messages, diagnostics=self.diagnostics)
         return self.messages
 
+    @property
+    def spent_tokens(self) -> int:
+        """Total tokens billed to this worker across iterations"""
+        return self._spent_tokens
+
     def _track_usage(self, usage) -> None:
         """Record model usage and emit response usage facts"""
         self.event_sink.emit(event=SubagentProgressEvent(
@@ -781,7 +786,7 @@ async def run_api_subagents(
             except Exception as exc:
                 result.error = f"Workspace checkpoint failed: {type(exc).__name__}: {exc}"
                 result.status = "error"
-        await store.append(result=result, total=len(tasks))
+        await store.append(result=result)
         return result
 
     try:
@@ -826,6 +831,7 @@ async def run_api_subagents(
             files_changed=sorted(runner.files_changed),
             elapsed=time.monotonic() - runner.activity_start_time,
             model_label=runner.model_id, phase=task.phase or "", label=task.label or "",
+            tokens=runner.spent_tokens,
         )
 
         if emit_error:

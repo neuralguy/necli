@@ -50,12 +50,25 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
     )
 
 
+def _run_summary(tasks: list[SubagentTask]) -> str:
+    """Build the task label shown in started and finished run messages"""
+    labels = [task.label or task.role for task in tasks]
+
+    if len(labels) == 1:
+        return f"1 task: {labels[0]}"
+
+    if len(labels) > 10:
+        labels = [*labels[:10], f"+{len(labels) - 10} more"]
+
+    return f"{len(tasks)} tasks: {', '.join(labels)}"
+
+
 def build_subagent_task_specs(args: dict[str, Any], *, mode: str = "swarm",
                               presets: Mapping[str, AgentPreset] | None = None) -> tuple[list[SubagentTask], str]:
     """Build validated requests and check runtime roles and dependency coverage"""
     if mode == "agent":
         tasks = [_task(raw=args, location="task 1", phase="", phase_index=0, brief="", presets=presets)]
-        return tasks, "agent · 1 task"
+        return tasks, _run_summary(tasks=tasks)
 
     if mode != "swarm":
         raise ValueError(f"subagent is unavailable in mode {mode!r}")
@@ -85,4 +98,4 @@ def build_subagent_task_specs(args: dict[str, Any], *, mode: str = "swarm",
                     "Move the dependent task to a later phase. depends_on uses global 1-based task indices"
                 )
 
-    return tasks, f"{args.get('name', 'subagents').strip()} · phases · {len(tasks)} task(s)"
+    return tasks, _run_summary(tasks=tasks)

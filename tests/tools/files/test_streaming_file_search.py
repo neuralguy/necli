@@ -31,7 +31,7 @@ def test_search_prunes_excluded_directories_before_scanning(tmp_path, monkeypatc
     }))
     assert result.status == "ok"
     assert result.data["matches"] == 1
-    assert "src/source.txt:1:needle" in result.output
+    assert "src/source.txt:\n  Line 1: needle" in result.output
 
 
 def test_search_stops_reading_when_match_limit_is_reached(tmp_path, monkeypatch):
@@ -59,7 +59,7 @@ def test_search_stops_reading_when_match_limit_is_reached(tmp_path, monkeypatch)
     }))
     assert result.status == "ok"
     assert result.data["matches"] == 1
-    assert result.output == "1 result(s) in 1 file(s) (limited to 1):\nsource.txt:1:needle"
+    assert result.output == "1 matches (limited):\nsource.txt:\n  Line 1: needle"
 
 
 def test_ranged_text_read_does_not_retain_the_entire_source(tmp_path):
@@ -76,7 +76,7 @@ def test_ranged_text_read_does_not_retain_the_entire_source(tmp_path):
     finally:
         tracemalloc.stop()
 
-    assert result.output == f"[{path} lines 25000-25000 of 50000]\n25000: {'x' * 100}"
+    assert result.output == f"Read file {path}, lines 25000-25000 of 50000:\n25000: {'x' * 100}"
     assert peak < 1000000
 
 
@@ -97,9 +97,15 @@ def test_text_read_preserves_newlines_and_line_numbering(tmp_path, text, offset,
         assert result.output.endswith(f"Line offset {offset} is out of bounds for {len(lines)} lines")
         return
 
-    if offset == 1 and limit >= len(lines) or not lines:
-        assert result.output == f"[{path} · txt · {len(lines)} lines]\n{normalized}"
+    if not lines:
+        assert result.output == f"Read file {path}, 0 lines:"
     else:
         end = min(offset + limit - 1, len(lines))
+
+        if offset == 1 and end == len(lines):
+            header = f"Read file {path}, lines {offset}-{end}:"
+        else:
+            header = f"Read file {path}, lines {offset}-{end} of {len(lines)}:"
+
         body = "\n".join(f"{index}: {lines[index - 1]}" for index in range(offset, end + 1))
-        assert result.output == f"[{path} lines {offset}-{end} of {len(lines)}]\n{body}"
+        assert result.output == f"{header}\n{body}"

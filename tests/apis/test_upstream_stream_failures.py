@@ -84,11 +84,10 @@ def test_upstream_stream_failure_retries_and_recovers(monkeypatch, error_body, p
     assert isinstance(scheduled[0].error, StreamIncompleteError)
 
 
-@pytest.mark.parametrize(argnames="retry_on_error", argvalues=[False, True])
 @pytest.mark.parametrize(argnames="partial", argvalues=["", 'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'])
 @pytest.mark.parametrize(argnames="tools", argvalues=[False, True])
-def test_missing_terminal_event_retries_and_recovers(monkeypatch, retry_on_error, partial, tools):
-    """Recover incomplete SSE responses even when image fallback disables other retries"""
+def test_missing_terminal_event_retries_and_recovers(monkeypatch, partial, tools):
+    """Recover incomplete SSE responses through the enabled shared retry policy"""
     interrupted = partial
 
     if tools:
@@ -113,7 +112,6 @@ def test_missing_terminal_event_retries_and_recovers(monkeypatch, retry_on_error
         on_chunk=lambda text: None,
         on_tool_chunk=published.append,
         event_sink=SimpleNamespace(emit=publish),
-        retry_on_error=retry_on_error,
     ))
     assert result.content == "RECOVERED"
     assert len(requests) == 2
@@ -172,7 +170,11 @@ def test_upstream_failure_stops_after_shared_retry_budget(monkeypatch, retry_on_
         ))
 
     assert str(caught.value) == "mock stream error: upstream stream failed"
-    assert len(requests) == 7
+
+    if retry_on_error:
+        assert len(requests) == 7
+    else:
+        assert len(requests) == 1
 
 
 def test_upstream_failure_preserves_confirmed_tools_without_replay(monkeypatch):
