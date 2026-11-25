@@ -202,6 +202,23 @@ def test_round_progress_projection_supplies_status_working_state() -> None:
     assert "tgm.st_tokens_out: 7" in text
 
 
+def test_round_progress_does_not_follow_session_switches() -> None:
+    """Keep completed round reports within their originating session"""
+    runtime = SimpleNamespace(session=SimpleNamespace(id="old"))
+    projection = TelegramProjection(current_session=lambda: runtime.session)
+    projection.emit(event=RoundProgressEvent(kind="start"))
+    projection.emit(event=RoundProgressEvent(kind="continue"))
+    projection.emit(event=RoundProgressEvent(kind="finish"))
+    assert projection.working.ai_requests == 2
+
+    runtime.session = SimpleNamespace(id="new")
+    projection.emit(event=RoundProgressEvent(kind="finish"))
+    assert projection.working is None
+
+    projection.emit(event=RoundProgressEvent(kind="continue"))
+    assert projection.working.ai_requests == 1
+
+
 @pytest.mark.parametrize(("answer", "allowed"), ((True, True), (False, False)))
 def test_permission_broker_returns_approval_decision(answer, allowed) -> None:
     """Verify approval outcomes are returned as permission decisions"""

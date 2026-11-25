@@ -5,6 +5,7 @@ import copy
 import re
 import shlex
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -235,12 +236,12 @@ class _ApiSubagentRunner:
         proof: str, event_sink: EventSink, run_id: str, control: SubagentControlPort,
         lease: WorkspaceLease | None, role: str, project_root: str,
         model_access: ModelAccess, prompt_assembler: PromptContextAssembler,
-        prompt_builder: PromptBuilder, build_system_extension: Callable[..., str],
+        prompt_builder: PromptBuilder, build_system_extension: Callable[..., tuple[str, ...]],
         catalog: ToolCatalog, executor: ToolExecutor, store: SubagentStore,
         foreground_timeout_seconds: float, diagnostics: DiagnosticSink,
         dep_context: str = "", brief: str = "", goal_items: tuple[tuple[str, str], ...] = (),
         preset=None, allowed_verify_cwds: tuple[str, ...] = (), max_context_tokens: int = 500_000,
-        max_wall_sec: float = 3600.0, wave_size: int = 1, effort: str = "default", code: bool = False,
+        max_wall_sec: float = 3600.0, effort: str = "default", code: bool = False,
         first_response: asyncio.Event | None = None,
     ) -> None:
         """Store required model, prompt, tool, and cancellation collaborators"""
@@ -283,7 +284,6 @@ class _ApiSubagentRunner:
         self.allowed_verify_cwds = frozenset(str(Path(folder).resolve()) for folder in allowed_verify_cwds)
         self.max_context_tokens = max_context_tokens
         self.max_wall_sec = max_wall_sec
-        self.wave_size = wave_size
         self.iterations = 0
         self._last_input_tokens = 0
         self._spent_tokens = 0
@@ -299,14 +299,13 @@ class _ApiSubagentRunner:
         self._usage_sequence = 0
         self.emit_terminal_event = True
 
-    def _build_system_prompt(self) -> str:
-        """Build the prompt for the assigned workspace without scratch filesystem access"""
+    def _system_prompt_blocks(self) -> tuple[str, ...]:
+        """Build comparable instruction and environment blocks for the assigned workspace"""
         context = self.prompt_assembler.assemble_subagent(
             working_dir=self.working_dir,
         )
         preset_name = ""
         preset_body = ""
-        branch = None
 
         if self.preset is not None:
             preset_name = self.preset.name
@@ -314,16 +313,17 @@ class _ApiSubagentRunner:
             if not self.preset.system:
                 preset_body = self.preset.body
 
-        if self.lease is not None:
-            branch = self.lease.branch
-
         extension = self.build_system_extension(
-            working_dir=self.working_dir, branch=branch, preset_name=preset_name,
-            preset_body=preset_body, dependency_context=self.dep_context,
-            wave_size=self.wave_size, brief=self.brief, goal_items=self.goal_items, role=self.role,
+            preset_name=preset_name, preset_body=preset_body, dependency_context=self.dep_context,
+            brief=self.brief, goal_items=self.goal_items, role=self.role,
             foreground_timeout_seconds=self.foreground_timeout_seconds, code=self.code,
         )
-        return f"{self.prompt_builder.build(context=context)}\n\n{extension}"
+        environment, _, workspace = self.prompt_builder.build(context=context).rpartition("\n")
+        return (*extension, environment, workspace)
+
+    def _build_system_prompt(self) -> str:
+        """Build the system prompt for a worker running outside a dependency wave"""
+        return "\n\n".join(self._system_prompt_blocks())
 
     def _tools_schema(self) -> list[dict]:
         """Select role-enabled planning schemas without registry registration access"""
@@ -545,9 +545,12 @@ class _ApiSubagentRunner:
 
             self.messages.append(ToolMessage(content=content, tool_call_id=call.get("id") or "", name=name))
 
-    async def run(self) -> tuple[str, int, str | None]:
+    async def run(self, *, system_prompt: str | None = None) -> tuple[str, int, str | None]:
         """Initialize the prompt and execute the common model loop"""
-        self.messages.append(SystemMessage(content=self._build_system_prompt()))
+        if system_prompt is None:
+            system_prompt = self._build_system_prompt()
+
+        self.messages.append(SystemMessage(content=system_prompt))
         self.messages.append(HumanMessage(content=self.prompt))
         return await self._run_kernel()
 
@@ -725,7 +728,7 @@ async def run_api_subagents(
     scheduler: SubagentScheduler, store: SubagentStore, model_access: ModelAccess,
     routes: ModelRouteResolver, providers: ProviderService,
     prompt_assembler_factory: Callable[..., PromptContextAssembler],
-    prompt_builder: PromptBuilder, build_system_extension: Callable[..., str],
+    prompt_builder: PromptBuilder, build_system_extension: Callable[..., tuple[str, ...]],
     catalog: ToolCatalog, executor_factory: Callable[..., ToolExecutor],
     foreground_timeout_seconds: float, diagnostics: DiagnosticSink,
     merge_dependencies: Callable[[list[WorkspaceLease], list[SubagentResult]], Awaitable[WorkspaceLease]] | None = None,
@@ -810,7 +813,7 @@ async def run_api_subagents(
 
         return list(results.values())
 
-    async def run_one(*, runner: _ApiSubagentRunner, task: SubagentTask) -> SubagentResult:
+    async def run_one(*, runner: _ApiSubagentRunner, task: SubagentTask, system_prompt: str) -> SubagentResult:
         """Run one worker with cancellation, concurrency, and workspace cleanup"""
         emit_error = False
 
@@ -825,7 +828,7 @@ async def run_api_subagents(
 
             async with semaphore:
                 event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="started", model_label=runner.model_id))
-                text, iterations, error = await runner.run()
+                text, iterations, error = await runner.run(system_prompt=system_prompt)
         except asyncio.CancelledError:
             text, iterations, error = "", runner.iterations, "interrupted"
             emit_error = True
@@ -853,7 +856,7 @@ async def run_api_subagents(
         return await record(result=result)
 
     for wave in waves:
-        jobs = []
+        workers = []
 
         for index in wave.task_indexes:
             task = tasks[index]
@@ -951,11 +954,19 @@ async def run_api_subagents(
                 dep_context=dependency_context, brief=task.brief, goal_items=goal_items,
                 preset=preset, allowed_verify_cwds=verify_worktrees, effort=task.effort, code=task.code,
                 max_context_tokens=max_context_tokens,
-                max_wall_sec=max_wall_sec, wave_size=len(wave.task_indexes),
+                max_wall_sec=max_wall_sec,
                 foreground_timeout_seconds=foreground_timeout_seconds, diagnostics=diagnostics,
                 first_response=first_response,
             )
-            job = asyncio.create_task(run_one(runner=runner, task=task), name=f"subagent-{index + 1}")
+            workers.append((runner, task, runner._system_prompt_blocks()))
+
+        block_counts = Counter(block for _, _, blocks in workers for block in set(blocks))
+        jobs = []
+
+        for runner, task, blocks in workers:
+            index = runner.index
+            system_prompt = "\n\n".join(sorted(blocks, key=block_counts.__getitem__, reverse=True))
+            job = asyncio.create_task(run_one(runner=runner, task=task, system_prompt=system_prompt), name=f"subagent-{index + 1}")
 
             if index == 0:
                 job.add_done_callback(lambda completed: first_response.set())

@@ -1,4 +1,5 @@
 from io import StringIO
+from threading import get_ident
 from unittest.mock import Mock
 
 import pytest
@@ -6,13 +7,50 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.text import Text
 
-from necli.interfaces.cli.ui.agent import plan_view, stream_blocks
+from necli.interfaces.cli.ui.agent import plan_view, replay, stream_blocks
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.agent.shell_scope import bind_shell, reset_shell
 from necli.interfaces.cli.ui.agent.tool_view import render_md_panel
 from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
+
+
+@pytest.mark.asyncio
+async def test_live_compression_formats_full_summary_off_the_ui_loop(monkeypatch, bound_ui_settings):
+    """Render Markdown on another thread and publish finished text on the UI thread"""
+    loop_thread = get_ident()
+    render_threads = []
+    writes = []
+    render_markdown = ResponseMarkdown.__rich_console__
+
+    def record_render(self, console, options):
+        """Capture the thread performing actual Markdown layout"""
+        render_threads.append(get_ident())
+        yield from render_markdown(self, console=console, options=options)
+
+    class CompressionShell:
+        """Capture finished scrollback output without a physical terminal"""
+
+        def print_block_raw(self, *, text):
+            """Record the rendered text and the publishing thread"""
+            writes.append((get_ident(), text))
+
+    monkeypatch.setattr(target=ResponseMarkdown, name="__rich_console__", value=record_render)
+    monkeypatch.setattr(target=replay, name="_replay_color_system", value=lambda: None)
+    token = bind_shell(shell=CompressionShell())
+
+    try:
+        await replay.print_compressed_marker(summary="**Start of summary**\n\nEnd of summary")
+    finally:
+        reset_shell(token=token)
+
+    assert len(render_threads) == 1
+    assert render_threads[0] != loop_thread
+    [(write_thread, output)] = writes
+    assert write_thread == loop_thread
+    lines = [Text.from_ansi(line).plain.strip() for line in output.splitlines()]
+    assert [line for line in lines if line.endswith("of summary")] == ["Start of summary", "End of summary"]
 
 
 @pytest.mark.parametrize("destination", ["shell", "capture", "console"])

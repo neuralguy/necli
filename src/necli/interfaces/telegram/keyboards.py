@@ -24,7 +24,7 @@ _REPLY_BUTTONS = (
 _CONTROL_BUTTONS = (
     (("tgm.btn_screen", "/screen"),),
     (("tgm.btn_lclick", "/lclick"), ("tgm.btn_rclick", "/rclick")),
-    (("tgm.btn_type", "/type"),),
+    (("tgm.btn_lclick2", "/lclick2"), ("tgm.btn_type", "/type")),
     (("tgm.back", "/control_back"),),
 )
 

@@ -47,7 +47,7 @@ class SubagentTool:
         scheduler: SubagentScheduler, store_factory: SubagentStoreFactory,
         model_access: ModelAccess, routes: ModelRouteResolver, providers: ProviderService,
         prompt_assembler_factory: Callable[..., PromptContextAssembler],
-        prompt_builder: PromptBuilder, build_system_extension: Callable[..., str],
+        prompt_builder: PromptBuilder, build_system_extension: Callable[..., tuple[str, ...]],
         catalog: ToolCatalog, executor_factory: Callable[..., ToolExecutor],
         foreground_timeout_seconds: float, diagnostics: DiagnosticSink,
         mode: str = "swarm",

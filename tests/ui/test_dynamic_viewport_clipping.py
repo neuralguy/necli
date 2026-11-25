@@ -173,6 +173,55 @@ def test_dynamic_row_budget_subtracts_fixed_layout_rows():
     assert LayoutShell()._dynamic_row_budget() == 11
 
 
+async def test_input_stays_visible_as_terminal_shrinks_and_grows(appearance):
+    """Keep the focused draft and cursor on screen down to one terminal cell"""
+    shell = ActivityShell(count=4, kind="task", settings=appearance)
+    shell._queued_messages = ["Waiting message"]
+    draft = "\n".join(["First line", *[f"Draft line {index}" for index in range(8)], "Z"])
+    shell.input_buffer.text = draft
+    shell.input_buffer.cursor_position = len(draft) - 1
+    size = Size(rows=32, columns=80)
+    shell._width = lambda: size.columns
+    shell._term_rows = lambda: size.rows
+    output = Vt100_Output(stdout=StringIO(), get_size=lambda: size, enable_cpr=False)
+
+    with create_pipe_input() as pipe:
+        app = Application(layout=shell.layout, input=pipe, output=output)
+        shell.app = app
+
+        with set_app(app=app):
+            for size, expected_rows in [
+                (Size(rows=32, columns=80), 10),
+                (Size(rows=12, columns=18), 4),
+                (Size(rows=2, columns=18), 1),
+                (Size(rows=1, columns=1), 1),
+                (Size(rows=32, columns=80), 10),
+            ]:
+                app.render_counter += 1
+                app.renderer.render(app=app, layout=shell.layout)
+                screen = app.renderer._last_screen
+                assert shell.input_window in shell.layout.visible_windows
+                assert shell.input_window.render_info.window_height == expected_rows
+                assert screen.show_cursor
+                cursor = screen.get_cursor_position(shell.input_window)
+                assert 0 <= cursor.y < size.rows
+                assert 0 <= cursor.x < size.columns
+                assert screen.data_buffer[cursor.y][cursor.x].char == "Z"
+                assert shell.input_buffer.text == draft
+                assert shell.input_buffer.cursor_position == len(draft) - 1
+
+                if size.rows == 32:
+                    rendered = "\n".join(
+                        "".join(screen.data_buffer[y][x].char for x in range(size.columns))
+                        for y in range(screen.height)
+                    )
+                    assert "Waiting message" in rendered
+                    assert "activity 0" in rendered
+                    assert "First line" in rendered
+
+            await app.cancel_and_wait_for_background_tasks()
+
+
 @pytest.mark.parametrize("rows, columns", [(24, 80), (12, 40)])
 async def test_overflow_keeps_completion_menu_visible_after_resize(appearance, rows, columns):
     """Reserve completion candidates while a long dynamic block fills the terminal"""
@@ -216,6 +265,13 @@ async def test_overflow_keeps_completion_menu_visible_after_resize(appearance, r
                 )
                 assert "/help" in rendered
                 assert "ROW_099" in rendered
+
+            for size in (Size(rows=1, columns=2), Size(rows=30, columns=7)):
+                app.render_counter += 1
+                app.renderer.render(app=app, layout=shell.layout)
+                assert shell.input_window in shell.layout.visible_windows
+                assert shell._menu_max_height() == 0
+                assert shell.input_buffer.complete_state.completions[0].text == "/help"
 
             size = Size(rows=rows, columns=columns)
             shell.input_buffer.complete_state = None

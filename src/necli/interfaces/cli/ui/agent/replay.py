@@ -465,34 +465,50 @@ def _replay_item(
         return
 
     if kind == "compressed":
-        print_compressed_marker(
-            summary=p.get("summary", ""),
-            timestamp=p.get("timestamp") or item.ts,
-        )
+        tool_view.print_block(renderable=_compression_marker(
+            summary=p.get("summary", ""), timestamp=p.get("timestamp") or item.ts, width=_term_width(),
+        ))
         return
 
 
-def print_compressed_marker(summary: str = "", timestamp: float | None = None) -> float:
-    """Render a timestamped context-compression marker and its full summary"""
-    if timestamp is None:
-        ts = time.time()
-    else:
-        ts = float(timestamp)
-
-    tool_view.print_block(
-        renderable=Group(
-            Text(ui_for_render().get(path="symbols.horizontal") * _term_width(), style=theme(role="muted")),
-            Text(
-                f"{ui_for_render().get(path='symbols.compressed')} {tr(key='sh.compressed')}"
-                f"{ui_for_render().get(path='symbols.separator')}{format_local(ts=ts).rsplit(' ', 1)[-1]}",
-                style=f"{ui_for_render().get(path='styles.strong')} {theme(role='warning')}",
-            ),
-            ResponseMarkdown(summary),
-            Text(ui_for_render().get(path="symbols.horizontal") * _term_width(), style=theme(role="muted")),
-            Text(""),
-        )
+def _compression_marker(*, summary: str, timestamp: float, width: int) -> Group:
+    """Build the timestamped marker and full Markdown summary"""
+    return Group(
+        Text(ui_for_render().get(path="symbols.horizontal") * width, style=theme(role="muted")),
+        Text(
+            f"{ui_for_render().get(path='symbols.compressed')} {tr(key='sh.compressed')}"
+            f"{ui_for_render().get(path='symbols.separator')}{format_local(ts=timestamp).rsplit(' ', 1)[-1]}",
+            style=f"{ui_for_render().get(path='styles.strong')} {theme(role='warning')}",
+        ),
+        ResponseMarkdown(summary),
+        Text(ui_for_render().get(path="symbols.horizontal") * width, style=theme(role="muted")),
+        Text(""),
     )
-    return ts
+
+
+def _render_compression_marker(*, summary: str, timestamp: float, width: int, color_system: str | None) -> str:
+    """Render the complete marker without accessing terminal output"""
+    buffer = io.StringIO()
+    output = Console(file=buffer, width=width, force_terminal=True, color_system=color_system, soft_wrap=False)
+    output.print(_compression_marker(summary=summary, timestamp=timestamp, width=width))
+    return buffer.getvalue()
+
+
+async def print_compressed_marker(*, summary: str) -> float:
+    """Prepare live compression scrollback off the terminal event loop"""
+    timestamp = time.time()
+    shell = get_shell()
+
+    if shell is None:
+        tool_view.print_block(renderable=_compression_marker(summary=summary, timestamp=timestamp, width=_term_width()))
+        return timestamp
+
+    rendered = await asyncio.to_thread(
+        _render_compression_marker, summary=summary, timestamp=timestamp,
+        width=_term_width(), color_system=_replay_color_system(),
+    )
+    shell.print_block_raw(text=rendered)
+    return timestamp
 
 
 def print_session_history(

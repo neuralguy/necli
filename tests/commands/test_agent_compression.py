@@ -90,7 +90,7 @@ async def test_compression_preserves_pending_batch_and_rolls_back_failures(tmp_p
     monkeypatch.setattr(target=slash_handler, name="_print", value=Mock())
     monkeypatch.setattr(target=slash_handler, name="_tr", value=lambda state, key: key)
     monkeypatch.setattr(target=slash_handler, name="t", value=lambda *, role: "red")
-    monkeypatch.setattr(target=slash_handler, name="print_compressed_marker", value=Mock(return_value=12.0))
+    monkeypatch.setattr(target=slash_handler, name="print_compressed_marker", value=AsyncMock(return_value=12.0))
     state = SimpleNamespace(session=session, agent_run=run, pending_context="pending context", frontend_maintenance=SimpleNamespace(generate_compression=generate), frontend_sessions=frontend, frontend_services=SimpleNamespace(diagnostics=NullDiagnosticSink()), shell=None)
 
     async def compress(*, text):

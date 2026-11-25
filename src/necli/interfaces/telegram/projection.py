@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from necli.application.sessions.session import Session
 from necli.core.models.agent_events import (
     RoundProgressEvent,
     SubagentProgressEvent,
@@ -138,22 +139,46 @@ class TelegramSubagentRun:
 class TelegramProjection:
     """Apply events to Telegram-owned read models"""
 
-    def __init__(self, *, archive_payload: Callable | None = None) -> None:
+    def __init__(self, *, archive_payload: Callable | None = None, current_session: Callable[[], Session | None] | None = None) -> None:
         """Initialize empty round and subagent state"""
         self.archive_payload = archive_payload
-        self.working = None
+        self._current_session = current_session
+        self._round_session_id: str | None = None
+        self._working: TelegramWorkingRound | None = None
         self.subagent_runs = {}
         self.active_subagent_run = None
+
+    def _session_id(self) -> str | None:
+        """Return the identity of the active session when one is bound"""
+        if self._current_session is not None:
+            session = self._current_session()
+
+            if session is not None:
+                return session.id
+
+        return None
+
+    @property
+    def working(self) -> TelegramWorkingRound | None:
+        """Return round metrics only for the current session"""
+        if self._round_session_id == self._session_id():
+            return self._working
+
+        return None
+
+    def reset_round(self) -> None:
+        """Discard metrics when a new chat is requested"""
+        self._working = None
 
     def emit(self, event) -> None:
         """Apply one factual round or subagent event"""
         if isinstance(event, RoundProgressEvent):
-            if event.kind == "start":
-                self.working = TelegramWorkingRound()
-            elif event.kind == "continue" and self.working is None:
-                self.working = TelegramWorkingRound()
-
             working = self.working
+
+            if event.kind == "start" or (event.kind == "continue" and working is None):
+                working = TelegramWorkingRound()
+                self._working = working
+                self._round_session_id = self._session_id()
 
             if working is None:
                 return

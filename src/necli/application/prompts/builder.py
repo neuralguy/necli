@@ -47,16 +47,18 @@ class PromptBuilder:
 
 def _build_environment_block(context: PromptContext) -> str:
     """Build the runtime environment block"""
+    if context.for_subagent:
+        return f"# Environment\n- Platform: {context.platform_text}\n- Working directory: {context.working_directory}"
+
     lines = [
         "# Environment",
         f"- Working directory: {context.working_directory}",
         f"- Platform: {context.platform_text}",
     ]
 
-    if not context.for_subagent:
-        lines.extend((f"- Date: {context.date_text}", f"- Mode: {context.mode.value}"))
+    lines.extend((f"- Date: {context.date_text}", f"- Mode: {context.mode.value}"))
 
-    if context.git_branch and not context.for_subagent:
+    if context.git_branch:
         lines.append(f"- Git: branch={context.git_branch}")
 
     return "\n".join(lines)

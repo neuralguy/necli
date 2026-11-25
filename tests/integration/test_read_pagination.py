@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -109,6 +110,148 @@ def test_table_pagination_uses_all_rows(
     assert result.output.split("\n", 1)[1] == expected_body
     assert result.data["line_count"] == end - offset
     assert (result.effects[0].start, result.effects[0].end) == (start, end)
+
+
+@pytest.mark.parametrize(argnames="filename,format_name", argvalues=[("data.PRQ", ".prq"), (".unknown", ".unknown")])
+def test_read_returns_unknown_format_and_supported_formats_to_the_model(
+    tmp_path: Path, filename: str, format_name: str,
+) -> None:
+    """Return the format error instead of sending the contents of an unsupported file"""
+    path = tmp_path / filename
+    path.write_text(data="contents must not reach the model", encoding="utf-8")
+    args = {"path": str(path), "offset": 0, "limit": 1000}
+    result = TOOL.handler(call=ToolCall(command="read", tool_name="read", args=args))
+
+    assert (result.status, result.exit_code, result.effects) == ("error", 1, ())
+    error, formats, names = result.output.splitlines()
+    assert error == f"Unknown file format: {format_name}"
+    assert formats.startswith("Supported file formats: ")
+    available = formats.removeprefix("Supported file formats: ").split(", ")
+    assert available == sorted(set(available))
+    assert {".csv", ".docx", ".ipynb", ".pdf", ".png", ".pptx", ".py", ".service", ".svg", ".tsv", ".txt", ".xlsm", ".xlsx"} <= set(available)
+    assert format_name not in available
+    assert names.startswith("Also supported: directories, non-hidden files without an extension, and ")
+    assert {".env", ".env.example", ".gitignore"} <= set(names.split(", "))
+    runner = SimpleNamespace(messages=[])
+    _ApiSubagentRunner._append_tool_results_native(
+        self=runner, tool_calls=[{"name": "read", "id": "read-unknown", "args": args}], results=[result],
+    )
+    assert runner.messages[0].content == f"[error exit=1]\n{result.output}"
+
+
+@pytest.mark.parametrize(argnames="filename", argvalues=["Dockerfile", ".env", ".env.example", "script.PY", "icon.svg"])
+def test_read_keeps_supported_text_names(tmp_path: Path, filename: str) -> None:
+    """Read explicitly supported text and visible extensionless files without changing pagination"""
+    path = tmp_path / filename
+    path.write_text(data="source contents\n", encoding="utf-8")
+    result = TOOL.handler(call=ToolCall(
+        command="read", tool_name="read", args={"path": str(path), "offset": 0, "limit": 1000},
+    ))
+
+    assert result.status == "ok"
+    assert result.output == f"Read file {path}, lines 1-1:\n1: source contents"
+
+
+@pytest.mark.parametrize(argnames="suffix", argvalues=[".service", ".SERVICE"])
+def test_read_paginates_systemd_service_units(tmp_path: Path, suffix: str) -> None:
+    """Read service units as ordinary text with one-based output line numbers"""
+    path = tmp_path / f"worker{suffix}"
+    path.write_text(data="[Unit]\nDescription=Worker\n[Service]\nExecStart=/usr/bin/worker\n[Install]\n", encoding="utf-8")
+    result = TOOL.handler(call=ToolCall(
+        command="read", tool_name="read", args={"path": str(path), "offset": 2, "limit": 2},
+    ))
+
+    assert (result.status, result.exit_code) == ("ok", 0)
+    assert result.output == f"Read file {path}, lines 3-4 of 5:\n3: [Service]\n4: ExecStart=/usr/bin/worker"
+    assert (result.effects[0].start, result.effects[0].end) == (3, 4)
+
+
+def test_notebook_read_returns_cell_sources_to_the_model(tmp_path: Path) -> None:
+    """Return numbered cell blocks as the native read response without notebook outputs"""
+    path = tmp_path / "analysis.ipynb"
+    path.write_text(
+        data=json.dumps(
+            obj={
+                "nbformat": 4,
+                "nbformat_minor": 5,
+                "metadata": {"title": "private metadata"},
+                "cells": [
+                    {
+                        "cell_type": "markdown",
+                        "id": "intro",
+                        "metadata": {},
+                        "source": "# Анализ\n\nDescription\n",
+                    },
+                    {
+                        "cell_type": "code",
+                        "id": "code",
+                        "metadata": {},
+                        "source": ["if True:\n", "    print(", "42)\n"],
+                        "outputs": [{"output_type": "stream", "name": "stdout", "text": "42\n"}],
+                        "execution_count": 8,
+                    },
+                    {"cell_type": "raw", "id": "empty", "metadata": {}, "source": []},
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    args, error = validate_and_normalize(
+        tool_name="read", args={"path": str(path)}, descriptor=TOOL.descriptor
+    )
+    assert error is None
+    result = TOOL.handler(call=ToolCall(command="read", tool_name="read", args=args))
+    expected = (
+        f"Read file {path}, lines 1-10:\n"
+        "Cell 1:\n# Анализ\n\nDescription\n\nCell 2:\nif True:\n    print(42)\n\nCell 3:"
+    )
+
+    assert result.status == "ok"
+    assert result.output == expected
+    assert result.data["line_count"] == 10
+    assert (result.effects[0].start, result.effects[0].end) == (1, 10)
+    assert result.full_content is True
+    runner = SimpleNamespace(messages=[])
+    _ApiSubagentRunner._append_tool_results_native(
+        self=runner, tool_calls=[{"name": "read", "id": "read-notebook", "args": args}],
+        results=[result],
+    )
+    assert runner.messages[0].content == expected
+
+
+def test_notebook_read_paginates_rendered_lines(tmp_path: Path) -> None:
+    """Count cell headings and separators in the line interval without renumbering cells"""
+    path = tmp_path / "analysis.IPYNB"
+    path.write_text(data='{"cells": [{"source": "first"}, {"source": "second"}]}', encoding="utf-8")
+    result = TOOL.handler(
+        call=ToolCall(
+            command="read", tool_name="read", args={"path": str(path), "offset": 2, "limit": 2}
+        )
+    )
+
+    assert result.status == "ok"
+    assert result.output == f"Read file {path}, lines 3-4 of 5:\n\nCell 2:"
+    assert result.data["line_count"] == 2
+    assert (result.effects[0].start, result.effects[0].end) == (3, 4)
+    assert result.full_content is False
+
+
+def test_notebook_read_reports_malformed_json(tmp_path: Path) -> None:
+    """Return an error for malformed notebook JSON instead of reading it as plain text"""
+    path = tmp_path / "broken.ipynb"
+    path.write_text(data="{", encoding="utf-8")
+    result = TOOL.handler(
+        call=ToolCall(
+            command="read", tool_name="read", args={"path": str(path), "offset": 0, "limit": 1000}
+        )
+    )
+
+    assert result.status == "error"
+    assert result.exit_code == 1
+    assert result.output == (
+        "Error reading ipynb: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+    )
 
 
 @pytest.mark.parametrize("directory", [False, True])

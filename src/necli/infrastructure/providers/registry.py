@@ -10,7 +10,7 @@ from typing import Any
 
 from necli.infrastructure.providers.base import BaseProvider
 from necli.infrastructure.providers.config import ApiConfiguration, normalize_base_url
-from necli.infrastructure.providers.model_catalog import normalize_model_name
+from necli.infrastructure.providers.model_catalog import get_pricing, normalize_model_name
 from necli.core.models.provider_definitions import (
     API_FORMAT_WIRING,
     SUPPORTED_API_FORMATS,
@@ -87,8 +87,8 @@ def _normalize_provider_wire(*, plugins: ProviderPluginRegistry, provider_type: 
     return canonical_type, fmt, url
 
 
-def _parse_model(raw: dict) -> ApiModelInfo:
-    """Convert one raw model record into ApiModelInfo"""
+def _parse_model(*, raw: dict, provider_type: str) -> ApiModelInfo:
+    """Read model metadata and fill absent subscription price estimates"""
     raw_id = raw["id"]
     raw_dn = raw.get("display_name", "")
     display_name = raw_dn
@@ -96,12 +96,18 @@ def _parse_model(raw: dict) -> ApiModelInfo:
     if not raw_dn:
         display_name = normalize_model_name(raw_id)
 
+    input_price = raw.get("input_price", 0.0)
+    output_price = raw.get("output_price", 0.0)
+
+    if provider_type == "chatgpt" and input_price == 0.0 and output_price == 0.0:
+        input_price, output_price = get_pricing(model=raw_id)
+
     return ApiModelInfo(
         id=raw_id,
         display_name=display_name,
         context_window=raw.get("context_window", DEFAULT_CONTEXT_LIMIT),
-        input_price=raw.get("input_price", 0.0),
-        output_price=raw.get("output_price", 0.0),
+        input_price=input_price,
+        output_price=output_price,
     )
 
 
@@ -117,7 +123,6 @@ def _parse_streaming_flag(data: dict) -> bool:
 
 def _parse_definition(*, plugins: ProviderPluginRegistry, data: dict) -> ApiProviderDefinition:
     """Convert one raw definition record into a canonical ApiProviderDefinition"""
-    models = [_parse_model(raw=m) for m in data.get("models", [])]
     wire_type, wire_format, wire_url = _normalize_provider_wire(
         plugins=plugins,
         provider_type=data.get("type", "openai_compatible"),
@@ -130,7 +135,7 @@ def _parse_definition(*, plugins: ProviderPluginRegistry, data: dict) -> ApiProv
         type=wire_type,
         base_url=wire_url,
         api_format=wire_format,
-        models=models,
+        models=[_parse_model(raw=model, provider_type=wire_type) for model in data.get("models", [])],
         default_model=data.get("default_model", ""),
         default_headers=data.get("default_headers", {}),
         requires_auth=data.get("requires_auth", True),

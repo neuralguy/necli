@@ -98,8 +98,8 @@ def test_discovery_returns_fixed_catalog_without_network_or_token_refresh(monkey
         for model_id, display_name, input_price, output_price in (
             ("gpt-6-luna", "GPT-6 Luna", 0.1, 0.5),
             ("gpt-6.1-terra", "GPT-6.1 Terra", 1.0, 5.0),
-            ("gpt-6.2-sol", "GPT-6.2 Sol", 0.0, 0.0),
-            ("gpt-6.2-astra", "GPT-6.2 Astra", 0.0, 0.0),
+            ("gpt-6.2-sol", "GPT-6.2 Sol", 2.0, 10.0),
+            ("gpt-6.2-astra", "GPT-6.2 Astra", 8.0, 40.0),
         )
     ]
 

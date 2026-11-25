@@ -142,12 +142,12 @@ def test_integration_review_uses_verify_profile(monkeypatch, tmp_path):
     run = _ApiSubagentRunner.run
     reviewers = []
 
-    async def capture(worker):
+    async def capture(worker, *, system_prompt=None):
         """Record the automatic reviewer without replacing its execution path"""
         if worker.role == "verify" and worker.index == 3:
             reviewers.append((worker.provider_id, worker.model_id, worker.preset))
 
-        return await run(worker)
+        return await run(worker, system_prompt=system_prompt)
 
     monkeypatch.setattr(target=_ApiSubagentRunner, name="run", value=capture)
     results = asyncio.run(main=orch.run(tasks=_tasks()))

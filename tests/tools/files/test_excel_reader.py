@@ -3,21 +3,17 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def test_read_rejects_unsupported_excel_formats_without_parsing(tmp_path: Path, monkeypatch) -> None:
-    """Unsupported Excel formats fail clearly without invoking the xlsx parser."""
+def test_read_recommends_conversion_for_unsupported_excel_formats(tmp_path: Path) -> None:
+    """Return supported formats and a conversion hint for unsupported Excel workbooks"""
     from necli.application.workspace_context import use_working_dir
     from necli.core.models.tools import ToolCall
-    from necli.infrastructure.tools.files import read as reader
+    from necli.infrastructure.tools.files.read import TOOL
 
-    def unexpected_parser(*args, **kwargs):
-        raise AssertionError("openpyxl must not be called for unsupported formats")
-
-    monkeypatch.setattr(reader, "_read_excel", unexpected_parser)
     with use_working_dir(path=str(tmp_path)):
         for suffix in (".xls", ".xlsb"):
             path = tmp_path / f"unsupported{suffix}"
             path.write_bytes(b"not text")
-            result = reader.TOOL.handler(
+            result = TOOL.handler(
                 call=ToolCall(
                     command="read",
                     tool_name="read",
@@ -25,8 +21,9 @@ def test_read_rejects_unsupported_excel_formats_without_parsing(tmp_path: Path, 
                 )
             )
             assert result.status == "error"
-            assert "not supported" in result.output
-            assert "convert" in result.output and ".xlsx" in result.output
+            error, formats, _ = result.output.splitlines()
+            assert error == f"Unknown file format: {suffix}. Excel format {suffix} is not supported. To convert the file, use .xlsx"
+            assert {".xlsm", ".xlsx"} <= set(formats.removeprefix("Supported file formats: ").split(", "))
 
 
 def test_read_extracts_cells_from_xlsx_and_xlsm_workbooks(tmp_path: Path) -> None:

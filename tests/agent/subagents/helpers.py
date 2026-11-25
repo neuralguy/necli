@@ -121,7 +121,7 @@ def collaborators():
                 subagents_agent="Test guide",
             )
         ),
-        build_system_extension=lambda **kwargs: "",
+        build_system_extension=lambda **kwargs: (),
         catalog=Catalog(),
         executor_factory=lambda **kwargs: Executor(),
     )

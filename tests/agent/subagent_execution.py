@@ -57,7 +57,7 @@ async def execute_subagent(*, call, context, background=True, mode="agent"):
         providers=None,
         prompt_assembler_factory=None,
         prompt_builder=PromptBuilder(templates=templates),
-        build_system_extension=lambda **kwargs: "",
+        build_system_extension=lambda **kwargs: (),
         catalog=context.tool_catalog,
         executor_factory=None,
         foreground_timeout_seconds=30.0,

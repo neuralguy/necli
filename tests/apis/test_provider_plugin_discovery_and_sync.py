@@ -3,11 +3,13 @@ import asyncio
 import httpx
 import pytest
 
+from necli.application.sessions.accounting import UsageAccounting
 from necli.bootstrap.providers import create_provider_services
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.providers import ProviderCommand
 from necli.infrastructure.providers import chatgpt_plugin
 from necli.infrastructure.providers.config import ApiConfiguration
+from necli.infrastructure.providers.pricing import FrontendModelStatistics, ModelPricingCatalog
 from necli.infrastructure.providers.provider_plugins import ProviderPlugin
 
 
@@ -215,12 +217,12 @@ def test_compatible_http_catalogs(provider_service, monkeypatch, local):
     [
         ("gpt-6-luna", 0.1, 0.5),
         ("gpt-6.1-terra", 1.0, 5.0),
-        ("gpt-6.2-sol", 0.0, 0.0),
-        ("gpt-6.2-astra", 0.0, 0.0),
+        ("gpt-6.2-sol", 2.0, 10.0),
+        ("gpt-6.2-astra", 8.0, 40.0),
     ],
 )
 def test_chatgpt_sync_persists_catalog_prices(
-    provider_service, model_id, input_price, output_price
+    provider_service, tmp_path, model_id, input_price, output_price
 ):
     """Replace saved zero prices through built-in discovery and provider reload"""
     provider_service.execute(
@@ -233,6 +235,18 @@ def test_chatgpt_sync_persists_catalog_prices(
             provider_id="subscription", action="model_add", values={"model_id": model_id}
         )
     )
+    configuration = ApiConfiguration(file=tmp_path / "apis.json")
+    saved = next(model for provider in configuration.list_api_configs() if provider["id"] == "subscription" for model in provider["models"] if model["id"] == model_id)
+    assert (saved["input_price"], saved["output_price"]) == (0.0, 0.0)
+    usage = [(model_id, 1_000_000, 1_000_000, {})]
+
+    for catalog in (
+        FrontendModelStatistics(providers=provider_service, settings=DefaultSettings()),
+        ModelPricingCatalog(),
+    ):
+        cost = UsageAccounting(pricing=catalog).compute(usages=usage)[model_id]
+        assert (cost["input_cost"], cost["output_cost"]) == (input_price, output_price)
+
     stats = provider_service.sync_models(provider_id="subscription", replace=True)
     provider = provider_service.get_provider(provider_id="subscription")
     model = next(item for item in provider.models if item.model_id == model_id)
@@ -244,6 +258,8 @@ def test_chatgpt_sync_persists_catalog_prices(
     assert model.input_price == input_price
     assert model.output_price == output_price
     assert model.context_window == DEFAULT_CONTEXT_LIMIT
+    saved = next(model for provider in configuration.list_api_configs() if provider["id"] == "subscription" for model in provider["models"] if model["id"] == model_id)
+    assert (saved["input_price"], saved["output_price"]) == (input_price, output_price)
 
 
 def test_chatgpt_sync_repairs_default(provider_service):

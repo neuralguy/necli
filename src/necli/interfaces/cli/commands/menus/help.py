@@ -285,7 +285,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Проект и команды",
                     _item(
                         "read",
-                        "Читает текстовые файлы и каталоги, а также PDF, изображения, таблицы, DOCX и PPTX. offset задаёт число пропускаемых строк с нуля, limit — число возвращаемых строк полного содержимого или списка каталога. По умолчанию offset=0 и limit=1000. Номера строк в результате начинаются с 1. Выбранный диапазон передаётся агентам без вырезания середины",
+                        "Читает текстовые файлы и каталоги, а также PDF, изображения, таблицы, DOCX и PPTX. В блокнотах Jupyter (.ipynb) показывает исходный текст ячеек под заголовками Cell N: без результатов выполнения. offset задаёт число пропускаемых строк с нуля, limit — число возвращаемых строк полного содержимого или списка каталога. По умолчанию offset=0 и limit=1000. Номера строк в результате начинаются с 1. Выбранный диапазон передаётся агентам без вырезания середины",
                     ),
                     _item(
                         "grep",
@@ -574,7 +574,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Project tools",
-                    _item("read and grep", "Read supported files and sorted directories with a zero-based offset counting skipped lines and a limit counting returned lines. Defaults are offset=0 and limit=1000, while output line numbers start at 1. Preserve the entire selected range for main agents and subagents. Search project text and paths without scanning dependencies and caches"),
+                    _item("read and grep", "Read supported files and sorted directories with a zero-based offset counting skipped lines and a limit counting returned lines. Unknown file formats return an error listing supported formats. Jupyter notebooks (.ipynb) show cell sources under Cell N: headings without execution outputs. Defaults are offset=0 and limit=1000, while output line numbers start at 1. Preserve the entire selected range for main agents and subagents. Search project text and paths without scanning dependencies and caches"),
                     _item("patch_file and create_file", "Apply exact edits to an existing file or create and fully overwrite a file"),
                     _item("shell", "Run commands in the working directory using Bash on POSIX and PowerShell on Windows, with UTF-8 input/output and background execution for long builds and test suites"),
                     _item("tasks", "Inspect background jobs and current-session subagent runs. Use include_finished for history or id for details. Use action: cancel with id to stop a job or run, optionally selecting a public 1-based worker_index"),

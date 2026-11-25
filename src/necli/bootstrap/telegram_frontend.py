@@ -104,7 +104,10 @@ def create_telegram_frontend(
     """Create isolated transport, callbacks, event projection and owned tasks."""
     localization = Localization(settings=services.settings)
     bridge = TelegramBridge(services=services, localization=localization, diagnostics=diagnostics, pool=pool)
-    projection = TelegramProjection(archive_payload=lambda *, payload: services.runtime.session.archive_payload(payload=payload))
+    projection = TelegramProjection(
+        archive_payload=lambda *, payload: services.runtime.session.archive_payload(payload=payload),
+        current_session=lambda: services.runtime.session,
+    )
     menu = TelegramMenuState(
         runtime=services.runtime, projection=projection, diagnostics=diagnostics,
     )

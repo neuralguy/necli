@@ -221,7 +221,7 @@ def test_mentor_runner_review_builds_persistent_session(monkeypatch, tmp_path):
         model_access=SimpleNamespace(),
         prompt_assembler=SimpleNamespace(),
         prompt_builder=SimpleNamespace(),
-        build_system_extension=lambda **kw: "",
+        build_system_extension=lambda **kw: (),
         catalog=SimpleNamespace(descriptors=lambda **kw: ()),
         executor=SimpleNamespace(),
         store=SimpleNamespace(),

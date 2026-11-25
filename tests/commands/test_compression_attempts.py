@@ -47,7 +47,7 @@ async def test_compression_attempts_preserve_history_until_success(monkeypatch, 
     monkeypatch.setattr(slash_handler, "t", lambda *, role: "red")
     monkeypatch.setattr(slash_handler, "_busy", lambda **kwargs: nullcontext())
     monkeypatch.setattr(maintenance_tasks, "_busy", lambda **kwargs: nullcontext())
-    monkeypatch.setattr(slash_handler, "print_compressed_marker", lambda **kwargs: 1.0)
+    monkeypatch.setattr(slash_handler, "print_compressed_marker", AsyncMock(return_value=1.0))
     monkeypatch.setattr(slash_handler.CompressionService, "build_compress_text", lambda self: "original")
 
     if automatic:
@@ -167,7 +167,7 @@ async def test_terminal_interrupt_confirms_compression_cancellation(monkeypatch,
     monkeypatch.setattr(target=slash_handler, name="_busy", value=lambda **kwargs: nullcontext())
     monkeypatch.setattr(target=maintenance_tasks, name="_busy", value=lambda **kwargs: nullcontext())
     monkeypatch.setattr(target=slash_handler.CompressionService, name="build_compress_text", value=lambda self: "original")
-    monkeypatch.setattr(target=slash_handler, name="print_compressed_marker", value=lambda **kwargs: 1.0)
+    monkeypatch.setattr(target=slash_handler, name="print_compressed_marker", value=AsyncMock(return_value=1.0))
     adapter = InteractiveAdapter(
         shell=shell, queue=Mock(), background_command="resume", run_immediate=AsyncMock(),
         interrupt=controller.escalate, mirror_user=Mock(), mark_working=Mock(),
@@ -230,7 +230,7 @@ async def test_automatic_compression_applies_only_current_successful_summary(mon
     shell = Mock()
     shell.set_dynamic.side_effect = lambda *, key, renderable: dynamic.update({key: renderable})
     shell.clear_dynamic.side_effect = lambda *, key: dynamic.pop(key)
-    marker = Mock(return_value=123.0)
+    marker = AsyncMock(return_value=123.0)
     session = SimpleNamespace(
         id="session", compression_round_count=5, context_tokens=20,
         latest_compression=SimpleNamespace(summary="summary with current plan"),
@@ -290,7 +290,7 @@ async def test_automatic_compression_applies_only_current_successful_summary(mon
         commit.assert_awaited_once_with(
             agent_run=state.agent_run, session=session, compressed_text="summary", tail_index=1, model="model",
         )
-        marker.assert_called_once_with(summary="summary with current plan")
+        marker.assert_awaited_once_with(summary="summary with current plan")
         assert state.compressed_at == 123.0
         assert state.pending_context is None
     else:

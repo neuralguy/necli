@@ -49,6 +49,14 @@ from necli.interfaces.cli.ui.text_layout import (
 )
 
 
+_COMPLETION_MIN_COLUMNS = 8
+
+
+def _shrinkable_height(rows: int) -> Dimension:
+    """Allow a layout block to give up rows when the input needs space"""
+    return Dimension(preferred=rows, max=rows)
+
+
 class _MascotHintProcessor:
     """Inject mascot text into an empty input buffer"""
 
@@ -429,22 +437,15 @@ class ShellLayoutMixin:
             return []
 
         out = [("class:mode", self._mode_prompt() + " "), ("class:arrow", self.ui.settings.get(key="symbols.prompt") + " ")]
+        available = self._width() - 1 - sum(visible_width(s=text) for _style, text in out)
+
+        if available < 0:
+            return []
+
         hint = self._queue_edit_hint()
 
         if hint:
-            out.append(
-                (
-                    "class:queue.hint",
-                    clip_visible(
-                        s=hint,
-                        width=max(
-                            0,
-                            self._width()
-                            - sum(visible_width(s=text) for _style, text in out),
-                        ),
-                    ),
-                )
-            )
+            out.append(("class:queue.hint", clip_visible(s=hint, width=available)))
 
         return out
 
@@ -471,22 +472,31 @@ class ShellLayoutMixin:
 
         return term_size()[1]
 
-    def _fixed_layout_rows(self) -> int:
-        """Return rows consumed by layout parts other than the dynamic zone and the completion menu"""
+    def _surrounding_height(self) -> int:
+        """Return the requested height of the frame, queue, hints and spacers"""
         return (
             self._top_gap_rows()
             + self._queued_height()
             + self._status_height()
             + self._frame_height()
-            + self._input_height()
-            + self._mascot_answer_height()
-            + self._overlay_height()
             + self._below_height()
             + 1  # One trailing spacer row below the hint area
         )
 
+    def _fixed_layout_rows(self) -> int:
+        """Return rows reserved outside the dynamic zone and completion menu"""
+        return (
+            self._surrounding_height()
+            + self._input_height()
+            + self._mascot_answer_height()
+            + self._overlay_height()
+        )
+
     def _completion_height_limit(self) -> int:
         """Limit the completion menu to the available space and input lift"""
+        if self._width() < _COMPLETION_MIN_COLUMNS:
+            return 0
+
         rows = self._term_rows()
         lift_cap = (rows + 1) // 2 - self._input_height() - 1 - self._below_height() - 1
         return max(0, min(lift_cap, rows - self._fixed_layout_rows() - 1))
@@ -496,7 +506,10 @@ class ShellLayoutMixin:
         available = self._term_rows() - self._fixed_layout_rows()
 
         if has_completions() and not is_done():
-            available -= self._completion_height_limit() + 1
+            completion_height = self._completion_height_limit()
+
+            if completion_height:
+                available -= completion_height + 1
 
         return max(0, available)
 
@@ -720,8 +733,8 @@ class ShellLayoutMixin:
 
         return self._dynamic_gap_rows()
 
-    def _input_height(self) -> int:
-        """Return the wrapped height of the input field"""
+    def _desired_input_height(self) -> int:
+        """Return the wrapped input height before accounting for surrounding rows"""
         if self.overlay is not None:
             return 0
 
@@ -745,6 +758,14 @@ class ShellLayoutMixin:
 
         return max(1, min(rows, 10))
 
+    def _input_height(self) -> int:
+        """Keep at least one input row when the terminal cannot fit its surroundings"""
+        if self.overlay is not None:
+            return 0
+
+        available = max(1, self._term_rows() - self._surrounding_height())
+        return min(self._desired_input_height(), available)
+
     def _menu_max_height(self) -> int:
         """Return the maximum completion menu height"""
         used = ansi_rows(s=self._dynamic_ansi()) + self._fixed_layout_rows()
@@ -755,7 +776,7 @@ class ShellLayoutMixin:
         return ConditionalContainer(
             content=Window(
                 content=CompletionsMenuControl(),
-                width=Dimension(min=8),
+                width=Dimension(min=_COMPLETION_MIN_COLUMNS),
                 height=(lambda: Dimension(min=1, max=max(1, self._menu_max_height()))),
                 scroll_offsets=ScrollOffsets(top=1, bottom=1),
                 right_margins=[ScrollbarMargin(display_arrows=False)],
@@ -803,15 +824,15 @@ class ShellLayoutMixin:
                     height=(lambda: ansi_rows(s=self._dynamic_ansi())),
                     wrap_lines=False,
                 ),
-                Window(height=self._top_gap_rows),
+                Window(height=lambda: _shrinkable_height(rows=self._top_gap_rows())),
                 Window(
                     FormattedTextControl(self._queued_fragments),
-                    height=self._queued_height,
+                    height=lambda: _shrinkable_height(rows=self._queued_height()),
                     wrap_lines=False,
                 ),
                 Window(
                     FormattedTextControl(self._status_fragments),
-                    height=self._status_height,
+                    height=lambda: _shrinkable_height(rows=self._status_height()),
                     wrap_lines=True,
                 ),
                 VSplit(
@@ -827,11 +848,7 @@ class ShellLayoutMixin:
                 ),
                 Window(
                     FormattedTextControl(self._mascot_answer_fragments),
-                    height=lambda: Dimension(
-                        min=0,
-                        preferred=self._mascot_answer_height(),
-                        max=self._mascot_answer_height(),
-                    ),
+                    height=lambda: _shrinkable_height(rows=self._mascot_answer_height()),
                     wrap_lines=False,
                 ),
                 Window(
@@ -841,15 +858,15 @@ class ShellLayoutMixin:
                 ),
                 Window(
                     FormattedTextControl(self._line_fragments),
-                    height=self._frame_height,
+                    height=lambda: _shrinkable_height(rows=self._frame_height()),
                 ),
                 self._completions_menu(),
                 Window(
                     FormattedTextControl(self._below_fragments),
-                    height=self._below_height,
+                    height=lambda: _shrinkable_height(rows=self._below_height()),
                     wrap_lines=False,
                 ),
-                Window(height=1),
+                Window(height=_shrinkable_height(rows=1)),
             ]
         )
         self._shell_root = root

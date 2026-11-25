@@ -19,62 +19,51 @@ from necli.resources.prompts.base import ROLE
 
 
 def build_subagent_system_extension(
-    working_dir: str,
-    branch: str | None,
+    *,
     preset_name: str,
     preset_body: str,
     dependency_context: str,
-    wave_size: int,
     foreground_timeout_seconds: float,
     role: str = "implement",
     brief: str = "",
     goal_items: tuple[tuple[str, str], ...] = (),
     code: bool = False,
-) -> str:
-    """Assemble worker instructions independently of the main agent templates"""
-    prompt = subagents.WORKER
-
-    prompt += f"Working directory: {working_dir}\n"
+) -> tuple[str, ...]:
+    """Build independently reusable worker instruction blocks"""
+    blocks = [
+        subagents.WORKER, subagents.TOOL_CALL_FORMAT, subagents.COMPLETION,
+        f"{subagents.TOOLS}{subagents.SHELL_TIMEOUT}{foreground_timeout_seconds:g}s.",
+    ]
 
     if role not in {"merge", "verify"}:
-        prompt += subagents.GIT_RESTRICTION
-
-    prompt += subagents.TOOLS
-    prompt += f"{subagents.SHELL_TIMEOUT}{foreground_timeout_seconds:g}s.\n"
+        blocks.append(subagents.GIT_RESTRICTION)
 
     if role == "scout" and code:
-        prompt += subagents.SCOUT_CODE
+        blocks.append(subagents.SCOUT_CODE)
     else:
-        prompt += "\n" + files(package="necli.resources.bundle").joinpath("agents", role, "AGENT.md").read_text(encoding="utf-8")
-
-    prompt += "\n\n" + subagents.TOOL_CALL_FORMAT
+        blocks.append(files(package="necli.resources.bundle").joinpath("agents", role, "AGENT.md").read_text(encoding="utf-8"))
 
     if role == "implement":
-        prompt += "\n\n" + "\n\n".join([
-            subagents.OUTCOME_DISCIPLINE,
-            subagents.VERIFICATION,
-        ])
+        blocks.extend((subagents.OUTCOME_DISCIPLINE, subagents.VERIFICATION))
 
     if preset_body:
-        prompt += f"{subagents.PRESET}{preset_name} ━━━\n{preset_body}\n"
-
-    if goal_items:
-        prompt += "\nACCEPTANCE CRITERIA\n"
-
-        if role == "verify":
-            prompt += "Check each requirement and report exactly these IDs in GOAL:\n"
-
-        prompt += "".join(f"[{key}] {criterion}\n" for key, criterion in goal_items)
+        blocks.append(f"{subagents.PRESET}{preset_name} ━━━\n{preset_body}")
 
     if brief:
-        prompt += f"{subagents.BRIEF}{brief}\n"
+        blocks.append(f"{subagents.BRIEF}{brief}")
 
     if dependency_context:
-        prompt += f"{subagents.DEPENDENCIES}{dependency_context}\n"
+        blocks.append(f"{subagents.DEPENDENCIES}{dependency_context}")
 
-    prompt += subagents.COMPLETION
+    if goal_items:
+        criteria = "ACCEPTANCE CRITERIA\n"
 
-    return prompt
+        if role == "verify":
+            criteria += "Check each requirement and report exactly these IDs in GOAL:\n"
+
+        blocks.append(criteria + "\n".join(f"[{key}] {criterion}" for key, criterion in goal_items))
+
+    return tuple(block.strip() for block in blocks)
 
 
 def run_git_branch(cwd: str) -> str:

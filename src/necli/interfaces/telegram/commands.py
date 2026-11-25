@@ -87,9 +87,10 @@ async def cmd_settings(arg, message, *, bridge: TelegramBridge, localization: Lo
     )
 
 
-async def cmd_new(arg, message, *, bridge: TelegramBridge, services: FrontendServices) -> None:
+async def cmd_new(arg, message, *, bridge: TelegramBridge, services: FrontendServices, state: TelegramMenuState) -> None:
     """Handle the Telegram new chat command"""
     start_new_chat(runtime=services.runtime, bridge=bridge)
+    state.projection.reset_round()
 
 
 async def cmd_mode(arg, message, *, bridge: TelegramBridge, services: FrontendServices, localization: Localization) -> None:
@@ -137,7 +138,7 @@ def register_tg_menu(
         return
 
     bridge.register_command(cmd="/start", handler=lambda arg, message: cmd_start(arg, message, bridge=bridge, services=services, localization=localization))
-    bridge.register_command(cmd="/new", handler=lambda arg, message: cmd_new(arg, message, bridge=bridge, services=services))
+    bridge.register_command(cmd="/new", handler=lambda arg, message: cmd_new(arg=arg, message=message, bridge=bridge, services=services, state=state))
     bridge.register_command(cmd="/status", handler=lambda arg, message: cmd_status(arg, message, bridge=bridge, services=services, state=state, localization=localization))
     bridge.register_command(cmd="/plan", handler=lambda arg, message: cmd_plan(arg, message, bridge=bridge, services=services, localization=localization))
     bridge.register_command(cmd="/stop", handler=lambda arg, message: cmd_stop(arg, message, bridge=bridge, services=services, localization=localization))

@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.36.0] — 2026-11-19
+
+Version 3.36 extends reading to notebooks and service units and adds double-click to remote control
+
+### Added
+
+- **Native Jupyter notebook reading** and reading of systemd service files
+- **An explicit error for unknown formats in `read`** instead of a silent fallback
+- **Double-click in Telegram desktop control**
+
+### Changed
+
+- Common subagent request blocks were moved to the front of the prompt
+
+### Fixed
+
+- Fixed input field rendering in a small terminal
+- Removed interface blocking while compression output is printed
+- Fixed prices for `sol` and `astra 6.2` in statistics
+- Fixed new-chat statistics in Telegram
+
 ## [3.35.1] — 2026-11-18
 
 Version 3.35.1 collapses live previews to one line and makes log directories identifiable

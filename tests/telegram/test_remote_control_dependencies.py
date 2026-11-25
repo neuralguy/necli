@@ -12,7 +12,9 @@ class FakeBridge:
     def __init__(self):
         """Initialize recorded bridge state"""
         self.commands = {}
+        self.aliases = {}
         self.photos = []
+        self.reply_markup = None
         self.photo_handler = None
 
     def register_command(self, *, cmd, handler):
@@ -20,14 +22,16 @@ class FakeBridge:
         self.commands[cmd] = handler
 
     def register_button_aliases(self, *, aliases):
-        """Accept control aliases"""
+        """Record control aliases"""
+        self.aliases.update(aliases)
 
     def register_photo_handler(self, *, handler):
         """Store the photo handler"""
         self.photo_handler = handler
 
     async def send_immediate(self, *, text, reply_markup=None):
-        """Accept immediate Telegram content"""
+        """Record the active reply keyboard"""
+        self.reply_markup = reply_markup
 
     async def send_photo(self, *, image, caption=None):
         """Record photo content"""
@@ -109,6 +113,7 @@ def test_remote_handlers_use_instance_desktop_and_pending_state(monkeypatch):
             "/control",
             "/screen",
             "/lclick",
+            "/lclick2",
             "/rclick",
             "/type",
             "/control_back",
@@ -129,6 +134,32 @@ def test_remote_handlers_use_instance_desktop_and_pending_state(monkeypatch):
         assert desktop_two.clicks == []
 
     asyncio.run(run())
+
+
+async def test_double_left_click_button_clicks_the_mark_twice_before_refresh(monkeypatch):
+    """Verify the keyboard and the timed marked-photo click sequence"""
+    bridge, desktop, remote = make_remote()
+    delays = []
+
+    async def record_delay(delay):
+        """Record click and photo state at each requested delay"""
+        delays.append((delay, list(desktop.clicks), len(bridge.photos)))
+
+    monkeypatch.setattr(asyncio, "sleep", record_delay)
+    remote.register()
+    await bridge.commands["/control"](arg="", message=None)
+    row = next(row for row in bridge.reply_markup.keyboard if any(button.text == "tgm.btn_type" for button in row))
+    assert [button.text for button in row] == ["tgm.btn_lclick2", "tgm.btn_type"]
+    command = bridge.aliases[row[0].text]
+    assert command == "/lclick2"
+    await bridge.commands[command](arg="", message=None)
+    assert desktop.clicks == []
+    assert bridge.photos == [(b"original", "tgm.rc_mark_point")]
+    assert await bridge.photo_handler(message=None) is True
+    assert desktop.clicks == [(4, 5, 1), (4, 5, 1)]
+    assert delays == [(0.5, [(4, 5, 1)], 1), (3, [(4, 5, 1), (4, 5, 1)], 1)]
+    assert bridge.photos == [(b"original", "tgm.rc_mark_point"), (b"original", None)]
+    assert await bridge.photo_handler(message=None) is False
 
 
 async def test_failed_screenshot_delivery_reports_error_and_clears_pending_click():

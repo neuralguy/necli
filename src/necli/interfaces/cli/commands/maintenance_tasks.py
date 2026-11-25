@@ -253,7 +253,7 @@ async def _apply_pending_round_compress(state: InteractiveState) -> bool:
         state.pending_context = None
         state._last_compress_round = sess.compression_round_count
         state._round_compress_rounds = sess.compression_round_count
-        state.compressed_at = print_compressed_marker(summary=sess.latest_compression.summary)
+        state.compressed_at = await print_compressed_marker(summary=sess.latest_compression.summary)
         _diagnose(state=state, level="info", event_name="terminal.compress_applied", message="Round compression applied", rounds=sess.compression_round_count, context_tokens=sess.context_tokens)
 
         try:

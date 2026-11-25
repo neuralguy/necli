@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from contextlib import ExitStack
 from io import StringIO
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from necli.application.workspace_context import resolve_path
 from necli.core.models.effects import ResourceEffect
@@ -79,6 +79,28 @@ def _read_excel(path: Path) -> str:
         workbook.close()
 
 
+def _read_notebook(path: Path) -> str:
+    """Read the source of each notebook cell without its metadata or outputs"""
+    with path.open(encoding="utf-8") as file:
+        cells = json.load(fp=file)["cells"]
+
+    if not isinstance(cells, list):
+        raise ValueError("Notebook cells must be a list")
+
+    blocks: list[str] = []
+
+    for index, cell in enumerate(iterable=cells, start=1):
+        source = cell["source"]
+
+        if isinstance(source, list):
+            source = "".join(source)
+
+        lines = [f"Cell {index}:", *source.splitlines()]
+        blocks.append("\n".join(lines))
+
+    return "\n\n".join(blocks)
+
+
 def _read_pdf(path: Path) -> str:
     """Read PDF text with PyMuPDF and extracted tables with pdfplumber"""
     import pdfplumber
@@ -148,7 +170,7 @@ def _slice_lines(
     content: Iterable[str],
     offset: int,
     limit: int,
-    number_full: bool = False,
+    numbering: Literal["always", "partial", "none"] = "partial",
 ) -> tuple[str, int, int, int, bool]:
     """Count source lines while retaining only the requested interval"""
     selected: list[str] = []
@@ -171,7 +193,9 @@ def _slice_lines(
     end = min(offset + limit, total)
     full_content = offset == 0 and end == total
 
-    if full_content and not number_full:
+    if numbering == "none":
+        body = "\n".join(line.splitlines()[0] for line in selected)
+    elif full_content and numbering == "partial":
         body = "".join(selected)
     else:
         body = "\n".join(
@@ -182,52 +206,69 @@ def _slice_lines(
     return body, start, end, total, full_content
 
 
+_IMAGE_SUFFIXES = (".bmp", ".gif", ".ico", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp")
+_TEXT_SUFFIXES = (
+    ".asm", ".bat", ".c", ".cc", ".cfg", ".clj", ".cmake", ".conf", ".cpp", ".cs", ".css", ".cxx",
+    ".dart", ".diff", ".env", ".erl", ".ex", ".exs", ".fish", ".go", ".gradle", ".groovy", ".h", ".hpp",
+    ".hs", ".htm", ".html", ".ini", ".java", ".js", ".json", ".jsonc", ".jsonl", ".jsx", ".kt", ".kts",
+    ".lock", ".log", ".lua", ".m", ".md", ".mdx", ".mjs", ".mm", ".patch", ".php", ".pl", ".properties",
+    ".ps1", ".py", ".pyi", ".r", ".rb", ".rs", ".rst", ".scala", ".scss", ".service", ".sh", ".sql", ".srt",
+    ".svelte", ".svg", ".swift", ".tex", ".tf", ".toml", ".ts", ".tsx", ".txt", ".vue", ".xml", ".yaml", ".yml", ".zig",
+)
+_TEXT_FILENAMES = (
+    ".bashrc", ".dockerignore", ".editorconfig", ".env", ".env.example", ".env.local", ".gitattributes",
+    ".gitconfig", ".gitignore", ".npmrc", ".python-version", ".zshrc",
+)
+_EXTRACTORS = {
+    ".csv": _read_csv,
+    ".docx": read_docx_compact,
+    ".ipynb": _read_notebook,
+    ".pdf": _read_pdf,
+    ".pptx": read_pptx_compact,
+    ".tsv": _read_csv,
+    ".xlsm": _read_excel,
+    ".xlsx": _read_excel,
+}
+
+
 def _read_file_content(
     path: Path,
+    suffix: str,
     offset: int,
     limit: int,
     command: str,
 ) -> ToolResult:
-    """Read text or extracted file content with the reader selected from its extension"""
-    suffix = path.suffix.lower()
+    """Read text or extracted file content with the reader selected from its format"""
     file_format = "text"
+    numbering: Literal["always", "partial", "none"] = "always"
 
     if suffix:
         file_format = suffix[1:]
 
     try:
         with ExitStack() as stack:
-            match suffix:
-                case ".json" if path.name == "history.json" and (path.parent / "payloads").is_dir():
-                    data = json.loads(s=path.read_text(encoding="utf-8"))
-                    payloads = SessionPayloads(root=path.parent.parent)
-                    data = payloads.materialize(session_id=path.parent.name, value=data)
-                    content = StringIO(initial_value=json.dumps(obj=data, ensure_ascii=False, indent=2))
-                case ".csv" | ".tsv":
-                    content = StringIO(initial_value=_read_csv(path=path))
-                case ".xls" | ".xlsb":
-                    raise RuntimeError(
-                        f"Excel format {suffix} is not supported. To convert the file, use .xlsx"
-                    )
-                case ".xlsx" | ".xlsm":
+            extractor = _EXTRACTORS.get(suffix)
+
+            if path.name == "history.json" and (path.parent / "payloads").is_dir():
+                data = json.loads(s=path.read_text(encoding="utf-8"))
+                payloads = SessionPayloads(root=path.parent.parent)
+                data = payloads.materialize(session_id=path.parent.name, value=data)
+                content = StringIO(initial_value=json.dumps(obj=data, ensure_ascii=False, indent=2))
+            elif extractor is not None:
+                if extractor is _read_excel:
                     file_format = "excel"
-                    content = StringIO(initial_value=_read_excel(path=path))
-                case ".pdf":
-                    content = StringIO(initial_value=_read_pdf(path=path))
-                case ".docx":
-                    content = StringIO(initial_value=read_docx_compact(path=path))
-                case ".pptx":
-                    content = StringIO(initial_value=read_pptx_compact(path=path))
-                case _:
-                    content = stack.enter_context(
-                        cm=path.open(encoding="utf-8", errors="replace")
-                    )
+                elif extractor is _read_notebook:
+                    numbering = "none"
+
+                content = StringIO(initial_value=extractor(path=path))
+            else:
+                content = stack.enter_context(cm=path.open(encoding="utf-8", errors="replace"))
 
             body, start, end, total, full_content = _slice_lines(
                 content=content,
                 offset=offset,
                 limit=limit,
-                number_full=True,
+                numbering=numbering,
             )
 
         if total == 0:
@@ -342,17 +383,7 @@ def read(call: ToolCall) -> ToolResult:
 
     suffix = path.suffix.lower()
 
-    if suffix in {
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".webp",
-        ".bmp",
-        ".tiff",
-        ".tif",
-        ".ico",
-    }:
+    if suffix in _IMAGE_SUFFIXES:
         return ToolResult(
             name="read",
             status="ok",
@@ -366,8 +397,31 @@ def read(call: ToolCall) -> ToolResult:
             effects=(ResourceEffect(kind="read", resource=path_str, metadata={"resource_type": "filesystem"}),),
         )
 
+    if (
+        (suffix or path.name.startswith("."))
+        and suffix not in _EXTRACTORS
+        and suffix not in _TEXT_SUFFIXES
+        and path.name.lower() not in _TEXT_FILENAMES
+    ):
+        message = f"Unknown file format: {suffix or path.name}"
+
+        if suffix in (".xls", ".xlsb"):
+            message = f"{message}. Excel format {suffix} is not supported. To convert the file, use .xlsx"
+
+        return ToolResult(
+            name="read",
+            status="error",
+            output=(
+                f"{message}\nSupported file formats: {', '.join(sorted((*_EXTRACTORS, *_IMAGE_SUFFIXES, *_TEXT_SUFFIXES)))}"
+                f"\nAlso supported: directories, non-hidden files without an extension, and {', '.join(_TEXT_FILENAMES)}"
+            ),
+            exit_code=1,
+            command=command,
+        )
+
     result = _read_file_content(
         path=path,
+        suffix=suffix,
         offset=offset,
         limit=limit,
         command=command,
@@ -390,7 +444,7 @@ def read(call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="read",
-        description="Read files and directories, including images, DOCX, PPTX, CSV, TSV, .xlsx/.xlsm Excel workbooks, and PDF. .xls/.xlsb workbooks are unsupported and must be converted to .xlsx",
+        description="Read directories and supported files, including source code, images, DOCX, PPTX, Jupyter notebooks (.ipynb), CSV, TSV, .xlsx/.xlsm Excel workbooks, and PDF. Unknown formats return an error listing supported formats",
         input_schema={
             "type": "object",
             "properties": {

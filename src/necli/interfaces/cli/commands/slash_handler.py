@@ -422,7 +422,7 @@ async def _apply_compression(*, state: InteractiveState, compressed_text: str, m
     state.msg_num = state.session.message_count
     state._last_compress_round = state.session.compression_round_count
     state._round_compress_rounds = state.session.compression_round_count
-    state.compressed_at = print_compressed_marker(summary=compressed)
+    state.compressed_at = await print_compressed_marker(summary=compressed)
 
     return compressed
 

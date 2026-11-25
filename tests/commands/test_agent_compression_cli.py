@@ -96,7 +96,7 @@ def test_interactive_agent_compresses_and_continues(tmp_path):
                 except OSError:
                     break
 
-            if not sent and b"agent" in output and b"no sessions" in output.lower():
+            if not sent and not termios.tcgetattr(master)[3] & termios.ICANON:
                 os.write(master, b"Compress history, then continue\r")
                 sent = True
 
@@ -105,6 +105,7 @@ def test_interactive_agent_compresses_and_continues(tmp_path):
 
         assert sent, f"returncode={process.poll()} requests={len(requests)} output={output.decode(errors='replace')[-3000:]}"
         assert b"CONTINUED_AFTER_COMPRESSION" in output, output.decode(errors="replace")[-3000:]
+        assert b"COMPRESSION_SUMMARY_MARKER" in output
         followup = next(payload for payload in requests if any(message.get("tool_call_id") == "compress-1" for message in payload["messages"]))
         expected = (
             "COMPRESSION_SUMMARY_MARKER\n\n[Active plan]\nGoal: Keep plan through compression\n"

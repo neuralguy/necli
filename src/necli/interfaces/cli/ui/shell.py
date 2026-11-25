@@ -751,7 +751,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
     def print_exit_notice(self, text: str) -> None:
         """Replace the input frame with a final message"""
         rows = self._input_height() + self._status_height() + self._frame_height() + self._below_height() + 1
-        sys.__stdout__.write(f"\r\x1b[{max(1, rows)}A\x1b[J")
+        sys.__stdout__.write(f"\r\x1b[{max(1, min(rows, self._term_rows()))}A\x1b[J")
         sys.__stdout__.write(str(text) + "\n")
         sys.__stdout__.flush()
 

@@ -61,6 +61,7 @@ class PendingMark:
     button: int
     screenshot: DesktopScreenshot
     armed_at: float
+    second_click_delay: float | None
 
 
 def _largest_blob(mask):
@@ -149,6 +150,7 @@ class TelegramRemoteControl:
         self.bridge.register_command(cmd="/control", handler=self.cmd_control)
         self.bridge.register_command(cmd="/screen", handler=self.cmd_screen)
         self.bridge.register_command(cmd="/lclick", handler=self._click_command(button=1))
+        self.bridge.register_command(cmd="/lclick2", handler=self._click_command(button=1, second_click_delay=0.5))
         self.bridge.register_command(cmd="/rclick", handler=self._click_command(button=3))
         self.bridge.register_command(cmd="/type", handler=self.cmd_type)
         self.bridge.register_command(cmd="/control_back", handler=self.cmd_control_back)
@@ -172,23 +174,25 @@ class TelegramRemoteControl:
         if await self.bridge.send_photo(image=screenshot.png) is None:
             raise DesktopOperationError("screen photo could not be sent")
 
-    async def _begin_click(self, *, button: int) -> None:
+    async def _begin_click(self, *, button: int, second_click_delay: float | None) -> None:
         """Send a screenshot for marking and arm the pending click"""
         screenshot = await asyncio.to_thread(self.desktop.capture)
-        self._pending = PendingMark(button=button, screenshot=screenshot, armed_at=time.monotonic())
+        self._pending = PendingMark(
+            button=button, screenshot=screenshot, armed_at=time.monotonic(), second_click_delay=second_click_delay,
+        )
 
         if await self.bridge.send_photo(image=screenshot.png, caption=self.localization.t(key="tgm.rc_mark_point")) is None:
             self._clear_pending()
             raise DesktopOperationError("screen photo could not be sent")
 
-    def _click_command(self, *, button: int):
-        """Build one Telegram click command handler for a mouse button"""
+    def _click_command(self, *, button: int, second_click_delay: float | None = None):
+        """Build a Telegram mouse click handler with an optional second click"""
         async def handler(arg, message) -> None:
             """Handle one Telegram click command"""
             self._clear_pending()
 
             try:
-                await self._begin_click(button=button)
+                await self._begin_click(button=button, second_click_delay=second_click_delay)
             except DesktopOperationError as error:
                 await self._send_error(error=error)
 
@@ -277,6 +281,10 @@ class TelegramRemoteControl:
 
             try:
                 await asyncio.to_thread(self.desktop.click, x=x, y=y, button=pending.button)
+
+                if pending.second_click_delay is not None:
+                    await asyncio.sleep(delay=pending.second_click_delay)
+                    await asyncio.to_thread(self.desktop.click, x=x, y=y, button=pending.button)
             except DesktopOperationError as error:
                 await self._send_error(error=error)
                 return True

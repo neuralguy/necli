@@ -1450,7 +1450,7 @@ wheels = [
 
 [[package]]
 name = "necli"
-version = "3.35.1"
+version = "3.36.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiogram" },

@@ -356,7 +356,7 @@ class ShellOutputMixin:
     def _queued_capacity(self) -> int:
         """Return queued-message card capacity for the current terminal"""
         rows = self._term_rows()
-        reserved = self._input_height() + 2 + self._below_height() + 1
+        reserved = self._desired_input_height() + 2 + self._below_height() + 1
         return max(2, min(3, ((rows + 1) // 2 - reserved) // 2)) + 1
 
     def _visible_queued_messages(self) -> list[tuple[str, bool]]:

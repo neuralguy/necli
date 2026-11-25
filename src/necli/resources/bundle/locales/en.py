@@ -1331,12 +1331,14 @@ EN: dict[str, str] = {
     "tgm.btn_control": "🖥️ control",
     "tgm.btn_screen": "📸 screen",
     "tgm.btn_lclick": "🖱️ lmb",
+    "tgm.btn_lclick2": "🖱️ lmb 2",
     "tgm.btn_rclick": "🖱️ rmb",
     "tgm.btn_type": "⌨️ input",
     "tgm.ctrl_title": "Computer control",
     "tgm.ctrl_hint": (
         "screen — full screenshot\n"
-        "lmb/rmb — click: you get a screenshot, mark the point and send the photo back\n"
+        "lmb/rmb — one click, lmb 2 — two clicks 500 ms apart\n"
+        "to click, mark the point on the screenshot and send the photo back\n"
         "input — text or a key combination (for example ctrl+alt+t)\n"
         "back — main menu"
     ),

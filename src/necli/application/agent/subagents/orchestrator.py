@@ -41,7 +41,7 @@ class SubagentOrchestrator:
         scheduler: SubagentScheduler, store_factory: SubagentStoreFactory,
         model_access: ModelAccess, routes: ModelRouteResolver, providers: ProviderService,
         prompt_assembler_factory: Callable[..., PromptContextAssembler],
-        prompt_builder: PromptBuilder, build_system_extension: Callable[..., str],
+        prompt_builder: PromptBuilder, build_system_extension: Callable[..., tuple[str, ...]],
         catalog: ToolCatalog, executor_factory: Callable[..., ToolExecutor],
         foreground_timeout_seconds: float, diagnostics: DiagnosticSink, isolate: bool = False,
         start_from: str = "latest", aux_control_factory: Callable[[], SubagentControlPort] | None = None,
@@ -243,7 +243,7 @@ class SubagentOrchestrator:
             executor=self._executor_factory(control=control, role="verify", preset=preset),
             store=store, foreground_timeout_seconds=self._foreground_timeout_seconds,
             diagnostics=self._diagnostics, max_context_tokens=500_000,
-            max_wall_sec=3600, wave_size=1,
+            max_wall_sec=3600,
         )
         worker.emit_terminal_event = False
         self._register_worker(worker=worker, label="Integration verify", phase="Integration verify")
@@ -393,7 +393,7 @@ class SubagentOrchestrator:
             catalog=self._catalog, executor=self._executor_factory(control=control, role="merge", preset=preset),
             store=store, foreground_timeout_seconds=self._foreground_timeout_seconds,
             diagnostics=self._diagnostics, max_context_tokens=500_000,
-            max_wall_sec=3600, wave_size=1,
+            max_wall_sec=3600,
         )
         worker.emit_terminal_event = False
         return worker

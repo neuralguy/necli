@@ -16,7 +16,7 @@ from necli.core.models.mode import AgentMode
 from necli.core.models.prompts import PromptTemplates
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolDescriptor, ToolPolicy
-from necli.core.models.workspace import WorkspaceOutcome
+from necli.core.models.workspace import WorkspaceLease, WorkspaceOutcome
 from necli.resources.prompts import base, subagents
 from tests.agent.subagents.helpers import collaborators
 from tests.agent.subagents.helpers import control as SubagentControl
@@ -151,7 +151,7 @@ class ScriptedRepo:
     def initialize(self, total: int) -> None:
         """Record one initialization request"""
 
-    async def append(self, *, result: SubagentResult, total: int) -> None:
+    async def append(self, *, result: SubagentResult) -> None:
         """Record one appended result"""
         self.appended.append(result)
 
@@ -392,9 +392,12 @@ def test_runner_emits_iteration_with_zero_based_index(monkeypatch):
 
 
 def test_run_api_subagents_runs_waves_and_records_progress(monkeypatch, tmp_path):
-    """Verify dependency waves return final text and record completion"""
+    """Verify dependent workers share request prefixes without losing individual context"""
+    prompts = {}
 
     async def fake_call_model(runner):
+        """Capture the actual messages assembled for each worker request"""
+        prompts[runner.index] = tuple(message.content for message in runner.messages)
         return f"FINDINGS\nresult {runner.index}\nIMPORTS\nnone", []
 
     monkeypatch.setattr(_ApiSubagentRunner, "_call_model", fake_call_model)
@@ -402,8 +405,11 @@ def test_run_api_subagents_runs_waves_and_records_progress(monkeypatch, tmp_path
     repo = ScriptedRepo()
     tasks = [
         SubagentTask(prompt="first", role="scout"),
-        SubagentTask(prompt="second", role="scout", depends_on=[1]),
+        SubagentTask(prompt="second", role="scout", depends_on=[1], brief="Shared brief", acceptance=["Check second"]),
+        SubagentTask(prompt="third", role="scout", depends_on=[1], brief="Shared brief", acceptance=["Check third"]),
     ]
+    second_path = tmp_path / "worker-2"
+    third_path = tmp_path / "worker-3"
 
     results = asyncio.run(
         run_api_subagents(
@@ -413,9 +419,9 @@ def test_run_api_subagents_runs_waves_and_records_progress(monkeypatch, tmp_path
             default_model_id="dm",
             event_sink=sink,
             run_id="run",
-            controls=[SubagentControl(), SubagentControl()],
+            controls=[SubagentControl(), SubagentControl(), SubagentControl()],
             max_concurrency=1,
-            leases=[None, None],
+            leases=[None, WorkspaceLease(path=second_path), WorkspaceLease(path=third_path)],
             project_root=str(tmp_path),
             provisioner=FinalizingProvisioner(),
             preset_service=FakePresetService(),
@@ -428,9 +434,21 @@ def test_run_api_subagents_runs_waves_and_records_progress(monkeypatch, tmp_path
     assert [result.response for result in results] == [
         "FINDINGS\nresult 0\nIMPORTS\nnone",
         "FINDINGS\nresult 1\nIMPORTS\nnone",
+        "FINDINGS\nresult 2\nIMPORTS\nnone",
     ]
-    assert [result.task_index for result in repo.appended] == [0, 1]
-    assert [event.index for event in sink.events if event.kind == "done"] == [0, 1]
+    assert [result.task_index for result in repo.appended] == [0, 1, 2]
+    assert [event.index for event in sink.events if event.kind == "done"] == [0, 1, 2]
+    second_system, second_task = prompts[1]
+    third_system, third_task = prompts[2]
+    second_prefix, _, second_tail = second_system.partition("ACCEPTANCE CRITERIA\n")
+    third_prefix, _, third_tail = third_system.partition("ACCEPTANCE CRITERIA\n")
+    assert second_prefix == third_prefix
+    assert "Shared brief" in second_prefix
+    assert "FINDINGS\nresult 0\nIMPORTS\nnone" in second_prefix
+    assert "# Environment\n- Platform:" in second_prefix
+    assert second_tail == f"[2.1] Check second\n\n- Working directory: {second_path}"
+    assert third_tail == f"[3.1] Check third\n\n- Working directory: {third_path}"
+    assert (second_task, third_task) == ("second", "third")
 
 
 def test_run_api_subagents_dependency_failure_skips_dependents(monkeypatch, tmp_path):

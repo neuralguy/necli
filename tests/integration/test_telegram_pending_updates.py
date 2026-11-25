@@ -9,6 +9,7 @@ from aiohttp import web
 
 from necli.application.telegram_pool import TelegramPoolService
 from necli.bootstrap.telegram_frontend import create_telegram_frontend
+from necli.core.models.agent_events import RoundProgressEvent
 from necli.infrastructure.persistence.telegram_pool import SqliteTelegramPool
 from necli.interfaces.telegram import bridge as transport
 
@@ -141,6 +142,57 @@ async def test_reconnect_discards_offline_updates_and_routes_repeated_status(tmp
         assert drops == [{"drop_pending_updates": "true"}, {"drop_pending_updates": "true"}]
         methods = [method for method, _ in pending_api.calls]
         assert methods.index("deleteWebhook") < methods.index("getUpdates")
+    finally:
+        await instance.close()
+
+
+async def test_status_button_drops_previous_round_when_new_chat_is_requested(tmp_path, pending_api):
+    """Report only current-chat metrics before and after the queued session change"""
+    instance = frontend(directory=tmp_path)
+    runtime = instance.services.runtime
+    runtime.session = SimpleNamespace(id="old", context_tokens=10, message_count=3, total_cost=0.01)
+    runtime.agent_run = SimpleNamespace(model=SimpleNamespace(provider_id="provider", model_id="model"))
+    runtime.mode = "agent"
+    runtime.model_label = "model"
+    runtime.working_directory = "/test"
+    runtime.hard_stop = lambda: None
+    instance.services.providers = SimpleNamespace(get_provider=lambda *, provider_id: None)
+    localization = instance.localization
+    status_button = localization.t(key="tgm.btn_status")
+    projection = instance.presenter.projection
+    projection.emit(event=RoundProgressEvent(kind="start"))
+    projection.emit(event=RoundProgressEvent(kind="calls", names=("read",)))
+    projection.emit(event=RoundProgressEvent(kind="usage", usage={"input_tokens": 90, "output_tokens": 7}))
+    projection.emit(event=RoundProgressEvent(kind="finish"))
+
+    try:
+        assert (await instance.bridge.connect_pool())[0] is True
+        pending_api.pending.append(update(identifier=1, text=status_button))
+        before = await asyncio.wait_for(fut=pending_api.sent.get(), timeout=3)
+        assert before.splitlines()[8].strip() == "запросы: 1 · инструменты: 1"
+        assert before.splitlines()[9].split(" · ", maxsplit=1)[1] == "вход: 90 · выход: 7"
+
+        pending_api.pending.extend([
+            update(identifier=2, text=localization.t(key="tgm.btn_new")),
+            update(identifier=3, text=status_button),
+        ])
+        action = await asyncio.wait_for(fut=instance.bridge.incoming_queue.get(), timeout=3)
+        assert action.text == "__tg_action__:new_chat"
+        queued = await asyncio.wait_for(fut=pending_api.sent.get(), timeout=3)
+        assert queued.splitlines() == before.splitlines()[:7] + before.splitlines()[12:]
+
+        runtime.session = SimpleNamespace(id="new", context_tokens=0, message_count=0, total_cost=0)
+        pending_api.pending.append(update(identifier=4, text=status_button))
+        after = await asyncio.wait_for(fut=pending_api.sent.get(), timeout=3)
+        assert after.splitlines()[:-2] == queued.splitlines()[:-2]
+        assert after.splitlines()[-2] == "сообщений: 0 · стоимость: ≈$0.0000"
+
+        projection.emit(event=RoundProgressEvent(kind="start"))
+        projection.emit(event=RoundProgressEvent(kind="usage", usage={"input_tokens": 12, "output_tokens": 4}))
+        pending_api.pending.append(update(identifier=5, text=status_button))
+        next_round = await asyncio.wait_for(fut=pending_api.sent.get(), timeout=3)
+        assert next_round.splitlines()[8].strip() == "запросы: 1 · инструменты: 0"
+        assert next_round.splitlines()[9].split(" · ", maxsplit=1)[1] == "вход: 12 · выход: 4"
     finally:
         await instance.close()
 

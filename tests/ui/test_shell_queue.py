@@ -52,7 +52,7 @@ def queue_shell(*, messages, width=60, rows=40):
     shell.input_buffer = Buffer()
     shell._width = lambda: width
     shell._term_rows = lambda: rows
-    shell._input_height = lambda: 1
+    shell._desired_input_height = lambda: 1
     shell._below_height = lambda: 0
     return shell
 
@@ -119,7 +119,7 @@ def test_unchanged_queue_reuses_previews(monkeypatch):
 
 
 @pytest.mark.parametrize("change", [
-    "append", "remove", "edit", "width", "rows", "input_height", "below_height",
+    "append", "remove", "edit", "width", "rows", "desired_input_height", "below_height",
     "vertical", "ellipsis", "language", "overlay", "empty",
 ])
 def test_queue_cache_tracks_render_inputs(change, appearance, monkeypatch):
@@ -138,8 +138,8 @@ def test_queue_cache_tracks_render_inputs(change, appearance, monkeypatch):
         shell._width = lambda: 20
     elif change == "rows":
         shell._term_rows = lambda: 12
-    elif change == "input_height":
-        shell._input_height = lambda: 12
+    elif change == "desired_input_height":
+        shell._desired_input_height = lambda: 12
     elif change == "below_height":
         shell._below_height = lambda: 12
     elif change == "vertical":
@@ -156,7 +156,7 @@ def test_queue_cache_tracks_render_inputs(change, appearance, monkeypatch):
     reference = queue_shell(
         messages=list(shell._queued_messages), width=shell._width(), rows=shell._term_rows(),
     )
-    reference._input_height = shell._input_height
+    reference._desired_input_height = shell._desired_input_height
     reference._below_height = shell._below_height
     reference.overlay = shell.overlay
     expected = reference._queued_fragments()
@@ -200,7 +200,10 @@ def test_queue_hint_fits_remaining_prompt_width(appearance):
     shell._width = lambda: 18
     shell._queue_edit_hint = lambda: "↑ edit newest"
     fragments = shell._prompt_fragments()
-    assert sum(visible_width(s=text) for _style, text in fragments) <= 18
+    assert sum(visible_width(s=text) for _style, text in fragments) < 18
+
+    shell._width = lambda: 1
+    assert shell._prompt_fragments() == []
 
 
 def test_queue_renders_through_prompt_toolkit_screen(tmp_path):
