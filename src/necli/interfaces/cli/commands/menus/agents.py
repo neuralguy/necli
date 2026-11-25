@@ -1,160 +1,138 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from necli.application.agent.subagents.roles import ROLE_TOOLS
 from necli.application.presets.service import AgentPresetService
+from necli.application.tools.service import ToolService
+from necli.core.models.workspace import AgentPreset
 from necli.interfaces.cli.commands.menus._editor import editor_command, open_in_editor
 from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete
-from necli.core.models.workspace import AgentPreset
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 
 
-async def agents_interactive(*, service: AgentPresetService, shell: Shell, ui: UiDependencies) -> None:
-    """Open the preset list and dispatch preset actions"""
+async def _preset_create_interactive(*, service: AgentPresetService, shell: Shell, ui: UiDependencies) -> None:
+    """Create a user role with an explicit base contract"""
+    def validate_name(value: str) -> str | None:
+        """Reject unsafe, reserved or duplicate role names before creation"""
+        name = value.strip()
 
+        if not name or name in {".", ".."} or any(char in name for char in ("/", "\\", "\n", "\r", "\x00")):
+            return ui.localization.t(key="presets.invalid")
+
+        if name in ROLE_TOOLS or service.load(name=name) is not None:
+            return ui.localization.t(key="presets.name_reserved")
+
+        return None
+
+    name = await overlays.ask_text(label=ui.localization.t(key="presets.role_prompt"), validate=validate_name, shell=shell, ui=ui)
+
+    if name is None:
+        return
+
+    name = name.strip()
+
+    bases = ["scout", "implement", "verify"]
+    choice = await card_menu(items=[{"label": base} for base in bases], title=ui.localization.t(key="presets.base"), current=1, shell=shell, ui=ui)
+
+    if choice is None:
+        return
+
+    description = await overlays.ask_text(label=ui.localization.t(key="presets.description_prompt"), shell=shell, ui=ui)
+
+    if description is None:
+        return
+
+    preset = service.create(name=name, description=description, body="Describe the role instructions here", base=bases[choice])
+    await open_in_editor(path=str(preset.path / "AGENT.md"))
+
+
+async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetService, tools: ToolService, shell: Shell, ui: UiDependencies) -> None:
+    """Configure execution settings and expose editing only for user roles"""
     while True:
-        presets = service.list()
-
-        if not presets:
-            choice = await card_menu(
-                items=[{"label": ui.localization.t(key="presets.create"), "action": True}],
-                title=ui.localization.t(key="presets.title"),
-                facts=[f"{ui.localization.t(key='presets.empty')}{ui.settings.get(key='symbols.separator')}{service.repository.directory}"],
-                shell=shell, ui=ui,
-            )
-
-            if choice == 0:
-                await _preset_create_interactive(service=service, shell=shell, ui=ui)
-                continue
-
-            return
-
-        items = [
-            {
-                "label": p.name,
-                "hint": p.description or "—",
-                "badge": p.model or "",
-                "badge_style": "accent",
-            }
-            for p in presets
-        ]
-        items.append(
-            {
-                "label": ui.localization.t(key="presets.create"),
-                "hint": str(service.repository.directory),
-                "action": True,
-            }
-        )
-
-        choice = await card_menu(
-            items=items, title=ui.localization.t(key="presets.title"), facts=[ui.localization.t(key="presets.count", n=len(presets))], shell=shell, ui=ui
-        )
-
-        if choice is None:
-            return
-
-        if choice == len(presets):
-            await _preset_create_interactive(service=service, shell=shell, ui=ui)
-            continue
-
-        await _preset_detail_menu(preset=presets[choice], service=service, shell=shell, ui=ui)
-
-
-async def _preset_detail_menu(
-    preset: AgentPreset, *, service: AgentPresetService, shell: Shell, ui: UiDependencies
-) -> None:
-    """Open actions for one existing preset"""
-
-    while True:
-        body_lines = [ln for ln in preset.body[:400].splitlines() if ln.strip()][:6]
         actions = [
-            {
-                "label": ui.localization.t(key="presets.edit"),
-                "hint": editor_command(),
-                "icon": ui.settings.get(key="menu_icons.edit"),
-                "icon_style": "dim",
-                "action": True,
-            },
-            {
-                "label": ui.localization.t(key="api.delete"),
-                "hint": ui.localization.t(key="api.delete_permanent"),
-                "icon": ui.settings.get(key="menu_icons.deny"),
-                "icon_style": "error",
-                "action": True,
-            },
+            {"label": ui.localization.t(key="presets.model_prompt"), "badge": preset.model or "default"},
+            {"label": ui.localization.t(key="params.reasoning_effort_title"), "badge": preset.effort},
+            {"label": ui.localization.t(key="presets.tools")},
         ]
-        choice = await card_menu(
-            items=actions,
-            title=preset.name,
-            status=preset.model or "",
-            status_style="accent",
-            facts=[
-                preset.description or "—",
-                str(preset.path / "AGENT.md"),
-                *body_lines,
-            ],
-            shell=shell, ui=ui,
-        )
+
+        if not preset.system:
+            actions.extend([
+                {"label": ui.localization.t(key="presets.edit"), "hint": editor_command()},
+                {"label": ui.localization.t(key="api.delete"), "action": True},
+            ])
+
+        choice = await card_menu(items=actions, title=preset.name, facts=[preset.description, *preset.body[:400].splitlines()[:6]], shell=shell, ui=ui)
 
         if choice is None:
             return
 
         if choice == 0:
-            preset_file = str(preset.path / "AGENT.md")
-            await open_in_editor(path=preset_file)
-            reloaded = service.load(name=preset.name)
+            model = await overlays.ask_text(label=ui.localization.t(key="presets.model_prompt"), shell=shell, ui=ui)
 
-            if reloaded is None:
+            if model is None:
+                continue
+
+            model = model.strip()
+
+            if model == "default":
+                model = ""
+
+            preset = service.configure(name=preset.name, model=model or None, effort=preset.effort, tools=preset.tools)
+        elif choice == 1:
+            efforts = ["default", "low", "medium", "high", "xhigh", "max"]
+            selected = await card_menu(items=[{"label": effort} for effort in efforts], title=ui.localization.t(key="params.reasoning_effort_title"), current=efforts.index(preset.effort), shell=shell, ui=ui)
+
+            if selected is not None:
+                preset = service.configure(name=preset.name, model=preset.model, effort=efforts[selected], tools=preset.tools)
+        elif choice == 2:
+            available = sorted(descriptor.name for descriptor in tools.catalog.all_descriptors() if descriptor.policy.allowed_roles and descriptor.name not in {"plan", "poll", "subagent"})
+            enabled = preset.tools
+
+            if enabled is None:
+                enabled = ROLE_TOOLS[preset.base]
+
+            selected, checked = await card_menu(items=[{"label": name} for name in available], title=ui.localization.t(key="presets.tools"), multi=True, checked={index for index, name in enumerate(available) if name in enabled}, shell=shell, ui=ui)
+
+            if selected is not None:
+                preset = service.configure(name=preset.name, model=preset.model, effort=preset.effort, tools=tuple(available[index] for index in sorted(checked)))
+        elif choice == 3:
+            await open_in_editor(path=str(preset.path / "AGENT.md"))
+            preset = service.load(name=preset.name)
+
+            if preset is None:
                 return
-
-            preset = reloaded
-            continue
-
-        if choice == 1:
+        elif choice == 4:
             if await confirm_delete(question=ui.localization.t(key="presets.delete_confirm", name=preset.name), shell=shell, ui=ui):
                 service.remove(name=preset.name)
                 return
 
-            continue
 
+async def agents_interactive(*, service: AgentPresetService, tools: ToolService, shell: Shell, ui: UiDependencies) -> None:
+    """Show separate system and user role menus"""
+    while True:
+        group = await card_menu(items=[{"label": ui.localization.t(key="presets.system")}, {"label": ui.localization.t(key="presets.user")}], title=ui.localization.t(key="presets.title"), shell=shell, ui=ui)
 
-async def _preset_create_interactive(*, service: AgentPresetService, shell: Shell, ui: UiDependencies) -> None:
-    """Collect fields for a new preset and open it for editing"""
-    name = await overlays.ask_text(label=ui.localization.t(key="presets.role_prompt"), shell=shell, ui=ui)
+        if group is None:
+            return
 
-    if name not in {"scout", "implement", "verify", "merge"}:
-        return
+        while True:
+            presets = [preset for preset in service.list() if preset.system == (group == 0)]
+            items = [{"label": preset.name, "hint": preset.description, "badge": preset.model or "default"} for preset in presets]
 
-    desc = await overlays.ask_text(label=ui.localization.t(key="presets.description_prompt"), shell=shell, ui=ui)
+            if group == 1:
+                items.append({"label": ui.localization.t(key="presets.create"), "action": True})
 
-    if desc is None:
-        return
+            choice = await card_menu(items=items, title=ui.localization.t(key="presets.title"), shell=shell, ui=ui)
 
-    model = await overlays.ask_text(label=ui.localization.t(key="presets.model_prompt"), shell=shell, ui=ui)
+            if choice is None:
+                break
 
-    if model is None:
-        return
-
-    body = f"You are the {name} subagent.\n\nDescribe the instructions here"
-
-    if desc:
-        description = desc
-    else:
-        description = name
-
-    if model:
-        model_name = model
-    else:
-        model_name = None
-
-    preset = service.create(
-        name=name,
-        description=description,
-        body=body,
-        model=model_name,
-        base=name,
-    )
-    await open_in_editor(path=str(preset.path / "AGENT.md"))
+            if choice == len(presets):
+                await _preset_create_interactive(service=service, shell=shell, ui=ui)
+            else:
+                await _preset_detail_menu(preset=presets[choice], service=service, tools=tools, shell=shell, ui=ui)

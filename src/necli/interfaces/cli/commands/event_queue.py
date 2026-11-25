@@ -66,19 +66,6 @@ async def _tg_pump(state: InteractiveState, tg_bridge) -> None:
         if shell is None:
             continue
 
-        if not text.startswith("/"):
-            try:
-                tg_bridge.schedule_coro(
-                    tg_bridge.begin_task_status(
-                        text="📨 <i>task received — working…</i>"
-                    )
-                )
-            except Exception as exc:
-                state.frontend_services.diagnostics.record(
-                    level="debug", event_name="telegram.ack_failed",
-                    message="Telegram acknowledgment failed", values={"error": str(exc)},
-                )
-
         if msg.images:
             shell.submissions.put_nowait(item=(SUBMIT_TG, msg))
         else:

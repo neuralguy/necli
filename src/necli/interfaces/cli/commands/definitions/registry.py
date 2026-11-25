@@ -17,6 +17,7 @@ COMMAND_ACTIONS = {
     "/permissions": interactive.permissions,
     "/tools": interactive.tools,
     "/skills": interactive.skills,
+    "/plugin": interactive.plugin,
     "/agents": interactive.agents,
     "/tasks": interactive.tasks,
     "/plan": interactive.plan,

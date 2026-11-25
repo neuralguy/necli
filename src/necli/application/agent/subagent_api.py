@@ -158,6 +158,12 @@ def resolve_subagent_task_model(
     routes: ModelRouteResolver, providers: ProviderService,
 ) -> tuple[str, str]:
     """Resolve explicit task and preset overrides before route and role defaults"""
+    if requested_model == "default":
+        requested_model = None
+
+    if requested_provider == "default":
+        requested_provider = None
+
     requested = requested_model or preset_model
 
     if not requested_model and preset_model == "main":
@@ -192,7 +198,7 @@ class _ApiSubagentRunner:
         foreground_timeout_seconds: float, diagnostics: DiagnosticSink,
         dep_context: str = "", brief: str = "", goal_items: tuple[tuple[str, str], ...] = (),
         preset=None, allowed_verify_cwds: tuple[str, ...] = (), max_context_tokens: int = 500_000,
-        max_wall_sec: float = 3600.0, wave_size: int = 1,
+        max_wall_sec: float = 3600.0, wave_size: int = 1, effort: str = "default", code: bool = False,
     ) -> None:
         """Store required model, prompt, tool, and cancellation collaborators"""
         self.index = index
@@ -224,6 +230,12 @@ class _ApiSubagentRunner:
         self.brief = brief
         self.goal_items = goal_items
         self.preset = preset
+        self.effort = effort
+        self.code = code
+
+        if self.effort == "default" and preset is not None:
+            self.effort = preset.effort
+
         self.allowed_verify_cwds = frozenset(str(Path(folder).resolve()) for folder in allowed_verify_cwds)
         self.max_context_tokens = max_context_tokens
         self.max_wall_sec = max_wall_sec
@@ -258,7 +270,9 @@ class _ApiSubagentRunner:
 
         if self.preset is not None:
             preset_name = self.preset.name
-            preset_body = self.preset.body
+
+            if not self.preset.system:
+                preset_body = self.preset.body
 
         if self.lease is not None:
             branch = self.lease.branch
@@ -269,7 +283,7 @@ class _ApiSubagentRunner:
             wave_size=self.wave_size, progress_path=str(self.store.progress_path),
             brief=self.brief, goal_items=self.goal_items,
             scratchpad_path=str(self.store.shared_path), scratchpad_content="", role=self.role,
-            foreground_timeout_seconds=self.foreground_timeout_seconds,
+            foreground_timeout_seconds=self.foreground_timeout_seconds, code=self.code,
         )
         return self.prompt_builder.build(context=context) + extension
 
@@ -278,11 +292,7 @@ class _ApiSubagentRunner:
         schemas = []
 
         for descriptor in self.catalog.descriptors(mode=AgentMode.PLANNING):
-            if not role_has_tool(role=self.role, name=descriptor.name):
-                continue
-            # Investigation-only scouts cannot safely execute arbitrary shell
-            # commands: a read-only prompt is not a filesystem permission gate.
-            if self.role == "scout" and descriptor.category == "process":
+            if not role_has_tool(role=self.role, name=descriptor.name, preset=self.preset):
                 continue
 
             parameters = copy.deepcopy(x=dict(descriptor.input_schema))
@@ -337,6 +347,7 @@ class _ApiSubagentRunner:
             selection=ModelSelection(provider_id=self.provider_id, model_id=self.model_id),
             messages=self._pruned_messages(), tools=self._tools_schema(),
             on_chunk=on_chunk, event_sink=self.event_sink,
+            generation_options={"reasoning_effort": self.effort},
         )
         self._track_usage(usage=response.usage_metadata)
         return response.content, response.tool_calls
@@ -356,7 +367,7 @@ class _ApiSubagentRunner:
 
             descriptor = available.get(call.tool_name)
 
-            if descriptor is None or not role_has_tool(role=self.role, name=call.tool_name):
+            if descriptor is None or not role_has_tool(role=self.role, name=call.tool_name, preset=self.preset):
                 results.append(ToolResult(name=call.tool_name, status="error", output=f"Tool '{call.tool_name}' is not available for subagents", exit_code=1, command=call.command))
                 continue
 
@@ -529,7 +540,7 @@ class _ApiSubagentRunner:
             if runner.role == "verify":
                 goal_ids = [criterion_id for criterion_id, _ in runner.goal_items]
 
-            guard = FinalAnswerGuard(role=runner.role, goal_ids=goal_ids)
+            guard = FinalAnswerGuard(role=runner.role, goal_ids=goal_ids, code=runner.code)
 
         adapter = Adapter()
 
@@ -554,7 +565,7 @@ class _ApiSubagentRunner:
         elif guard is not None and guard.failed_reason:
             error = guard.failed_reason
 
-        if self.role == "scout":
+        if self.role == "scout" and self.code:
             final = await expand_scout_ranges(
                 text=final, executor=self.executor, working_directory=Path(self.working_dir),
             )
@@ -817,9 +828,9 @@ async def run_api_subagents(
                 lease=leases[index], role=task.role, project_root=project_root, model_access=model_access,
                 prompt_assembler=prompt_assembler_factory(model=ModelSelection(provider_id=provider_id, model_id=model_id)),
                 prompt_builder=prompt_builder, build_system_extension=build_system_extension,
-                catalog=catalog, executor=executor_factory(control=controls[index], role=task.role), store=store,
+                catalog=catalog, executor=executor_factory(control=controls[index], role=task.role, preset=preset), store=store,
                 dep_context=dependency_context, brief=task.brief, goal_items=goal_items,
-                preset=preset, allowed_verify_cwds=verify_worktrees,
+                preset=preset, allowed_verify_cwds=verify_worktrees, effort=task.effort, code=task.code,
                 max_context_tokens=max_context_tokens,
                 max_wall_sec=max_wall_sec, wave_size=len(wave.task_indexes),
                 foreground_timeout_seconds=foreground_timeout_seconds, diagnostics=diagnostics,

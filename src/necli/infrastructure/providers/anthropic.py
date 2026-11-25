@@ -310,6 +310,7 @@ class AnthropicProvider(BaseProvider):
         return None, updated
 
     def _build_params_anthropic(self, **kwargs: Any) -> dict[str, Any]:
+        """Build native generation parameters with optional reasoning effort"""
         max_tokens = kwargs.get("max_tokens", self.max_tokens) or 4096
         params: dict[str, Any] = {
             "model": self.model,
@@ -318,6 +319,12 @@ class AnthropicProvider(BaseProvider):
         temperature = kwargs.get("temperature", self.temperature)
         if temperature is not None:
             params["temperature"] = temperature
+
+        effort = kwargs.get("reasoning_effort", self.reasoning_effort)
+
+        if effort and effort != "default":
+            params["output_config"] = {"effort": effort}
+
         return params
 
     def _apply_cache_control(self, params: dict[str, Any]) -> None:
@@ -922,6 +929,7 @@ def create_anthropic_provider(
         configuration=configuration,
         model=actual_model,
         temperature=kwargs.get("temperature"),
+        reasoning_effort=kwargs.get("reasoning_effort"),
         max_tokens=kwargs.get("max_tokens", 4096),
         timeout=definition.timeout or 300,
     )

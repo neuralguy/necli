@@ -1,6 +1,8 @@
 """Single authoritative built-in subagent capability matrix."""
 from __future__ import annotations
 
+from necli.core.models.workspace import AgentPreset
+
 ROLE_TOOLS: dict[str, frozenset[str]] = {
     "scout": frozenset({"grep", "read", "web_search"}),
     "implement": frozenset({"grep", "read", "shell", "patch_file", "create_file", "expand_tool_result"}),
@@ -9,8 +11,11 @@ ROLE_TOOLS: dict[str, frozenset[str]] = {
 }
 
 
-def role_has_tool(*, role: str, name: str) -> bool:
-    """Decide tool exposure and execution by one matching rule."""
+def role_has_tool(*, role: str, name: str, preset: AgentPreset | None = None) -> bool:
+    """Apply configured tools or the base role defaults"""
+    if preset is not None and preset.tools is not None:
+        return name in preset.tools
+
     return name in ROLE_TOOLS.get(role, ())
 
 

@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.11.0] — 2026-10-23
+
+Version 3.11 adds a plugin system and per-task subagent generation settings
+
+### Added
+
+- **A plugin system**
+- **A default model for subagents** and a per-task `effort` setting in `/agents`
+- **A `code` parameter for the scout role**
+- User theme scanning
+
+### Changed
+
+- **The theme screen was reworked**
+- **`/tasks` renders like the live agent screen**
+- Git output wraps long lines, `brief: null` is accepted, and subagent call errors surface in the interface
+- The scout prompt targets complete logical blocks
+
+### Fixed
+
+- Fixed silent-mode toggling in Telegram
+- Fixed CLI messages not being mirrored to Telegram
+- Fixed thought rendering
+
 ## [3.10.0] — 2026-10-18
 
 Version 3.10 exposes compression to the agent and moves expensive preparation out of rendering

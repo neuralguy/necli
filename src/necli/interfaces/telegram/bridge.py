@@ -836,8 +836,8 @@ class TelegramBridge:
                 values={},
             )
 
-    def send(self, text: str, reply_markup=None) -> None:
-        """Add a message to the outbound queue"""
+    def send(self, text: str, reply_markup=None, *, bypass_silent: bool = False) -> None:
+        """Queue a message with optional bypass of silent turn buffering"""
 
         if not self._running or self._send_queue is None:
             return
@@ -845,7 +845,7 @@ class TelegramBridge:
         if not text or not text.strip():
             return
 
-        if self.is_silent_turn:
+        if self.is_silent_turn and not bypass_silent:
             self._silent_buffer.append((text, reply_markup))
             return
 

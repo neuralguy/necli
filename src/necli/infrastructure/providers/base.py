@@ -346,6 +346,9 @@ class BaseProvider:
 
         effort = kwargs.get("reasoning_effort", self.reasoning_effort)
 
+        if effort == "default":
+            effort = None
+
         if kwargs.get("pro", self.pro):
             params["reasoning"] = {"mode": "pro"}
 

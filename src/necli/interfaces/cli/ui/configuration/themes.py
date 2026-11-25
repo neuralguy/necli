@@ -39,8 +39,11 @@ def ansi_style(*, name: str, settings: SettingsPort | None = None) -> str:
 
 
 def set_theme(*, name: str, settings: SettingsPort) -> None:
-    """Select a built-in theme without removing personal overrides"""
-    settings.set_value(key="extend", value=f"builtin:themes/{name}.toml")
+    """Select a bundled or user theme without removing personal overrides"""
+    if name.startswith("themes/"):
+        settings.set_value(key="extend", value=f"{name}.toml")
+    else:
+        settings.set_value(key="extend", value=f"builtin:themes/{name}.toml")
 
 
 def get_active_theme_name(*, settings: SettingsPort) -> str:

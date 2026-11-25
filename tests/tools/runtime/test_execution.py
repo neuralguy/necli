@@ -1,11 +1,14 @@
 from contextlib import nullcontext
 from dataclasses import replace
+from io import StringIO
 from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from rich.console import Console
 
+from necli.application.agent.subagents.specs import build_subagent_task_specs
 from necli.application.workspace_context import use_working_dir
 from necli.core.models.agent_events import ActivityChanged, ToolFinished, ToolStarted
 from necli.core.models.mode import AgentMode
@@ -15,7 +18,13 @@ from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
 from necli.infrastructure.tools.files.create_file import TOOL
 from necli.infrastructure.tools.finish import TOOL as FINISH
+from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegistry
+from necli.infrastructure.tools.subagent import TOOL as SUBAGENT
+from necli.interfaces.cli.ui.agent import tool_view
+from necli.interfaces.cli.ui.agent.presenter import RichAgentPresenter
+from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
+from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 
 
 @pytest.fixture
@@ -199,6 +208,86 @@ async def test_rejected_calls(runtime, rejection, expected):
     runtime.permissions.decide.assert_not_called()
     runtime.hooks.run.assert_not_called()
     runtime.binding.assert_not_called()
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_optional_null_phase_brief_is_treated_as_omitted(count):
+    """Normalize optional nulls inside required phase and task containers"""
+    args = {"phases": [{"brief": None, "tasks": [
+        {"label": "inspect", "prompt": "Inspect code", "role": "scout", "acceptance": None}
+        for _ in range(count)
+    ]}]}
+    normalized, error = validate_and_normalize(tool_name="subagent", args=args, descriptor=SUBAGENT.descriptor)
+    assert error is None
+    tasks, _ = build_subagent_task_specs(args=normalized)
+    assert len(tasks) == count
+    assert all(task.brief == "" and task.acceptance == [] for task in tasks)
+    assert args["phases"][0]["brief"] is None
+    assert args["phases"][0]["tasks"][0]["acceptance"] is None
+
+
+@pytest.mark.parametrize("brief", [None, "", "   "])
+def test_large_phase_still_requires_nonempty_brief(brief):
+    """Reject absent or blank shared contracts when a phase requires one"""
+    args = {"phases": [{"brief": brief, "tasks": [
+        {"label": "inspect", "prompt": "Inspect code", "role": "scout"} for _ in range(4)
+    ]}]}
+    _, error = validate_and_normalize(tool_name="subagent", args=args, descriptor=SUBAGENT.descriptor)
+    assert error is not None
+    assert "brief" in error
+
+
+def test_required_null_is_not_removed():
+    """Keep required null containers so validation reports their invalid type"""
+    args = {"phases": None}
+    normalized, error = validate_and_normalize(tool_name="subagent", args=args, descriptor=SUBAGENT.descriptor)
+    assert normalized["phases"] is None
+    assert "not of type" in error
+
+
+@pytest.mark.asyncio
+async def test_invalid_subagent_renders_error_on_second_row(runtime, monkeypatch, bound_ui_settings):
+    """Render schema rejection through the actual executor and terminal presenter"""
+    runtime.registry.register(tool=SUBAGENT)
+    runtime.executor.mode = AgentMode.SWARM
+    projection = CliAgentProjection()
+    ui, _ = tool_view._render_dependencies()
+    assert ui.settings is bound_ui_settings
+    presenter = RichAgentPresenter(projection=projection, shell=SimpleNamespace(), ui=ui, processes=object())
+    runtime.events.emit.side_effect = presenter.emit
+    rendered = []
+    monkeypatch.setattr(target=tool_view, name="print_block", value=lambda *, renderable: rendered.append(renderable))
+    call = ToolCall(tool_name="subagent", command="", args={"phases": []}, id="invalid-subagent")
+
+    with use_cli_projection(projection=projection):
+        result = await runtime.executor.execute(call=call, working_directory=runtime.directory)
+
+    assert result.status == "error"
+    runtime.events.emit.assert_called_once()
+    event = runtime.events.emit.call_args.kwargs["event"]
+    assert isinstance(event, ToolFinished)
+    assert event.result is result
+    assert event.elapsed_seconds == 0.0
+    assert len(rendered) == 1
+    console = Console(file=StringIO(), width=240)
+    rows = "".join(segment.text for segment in console.render(renderable=rendered[0])).splitlines()
+    assert "subagent" in rows[0].lower()
+    assert rows[1].startswith("  ⎿ Invalid arguments for subagent at $.phases:")
+    runtime.permissions.decide.assert_not_called()
+    runtime.hooks.run.assert_not_called()
+    runtime.binding.assert_not_called()
+    assert projection.subagents == {}
+
+
+@pytest.mark.asyncio
+async def test_invalid_control_call_keeps_tool_presentation_hidden(runtime):
+    """Preserve control-tool suppression when schema validation rejects input"""
+    runtime.registry.register(tool=FINISH)
+    result = await runtime.executor.execute(
+        call=ToolCall(tool_name="finish", command="", args={}), working_directory=runtime.directory,
+    )
+    assert result.status == "error"
+    runtime.events.emit.assert_not_called()
 
 
 @pytest.mark.asyncio

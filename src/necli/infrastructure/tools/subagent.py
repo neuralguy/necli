@@ -96,11 +96,10 @@ class SubagentTool:
         try:
             tasks, summary = build_subagent_task_specs(
                 args=call.args, mode=self.mode,
-                presets={preset.name: preset for preset in self.preset_service.list()
-                         if preset.path is not None and preset.path.parent == self.preset_service.repository.directory},
+                presets={preset.name: preset for preset in self.preset_service.list()},
             )
             for index, task in enumerate(tasks, start=1):
-                if task.model:
+                if task.model and task.model != "default":
                     provider = self.providers.get_provider(provider_id=task.provider)
 
                     if provider is None or not provider.enabled:
@@ -276,19 +275,28 @@ def _subagent_task_schema(*, phased: bool) -> dict:
     """Expose only the public task contract for the current invocation mode."""
     properties = {
         "label": {"type": "string", "minLength": 1, "pattern": r"\S"},
-        "role": {"type": "string", "enum": ["scout", "implement", "verify"], "description": "Worker role. Merge is scheduled automatically"},
+        "role": {"type": "string", "minLength": 1, "description": "Built-in scout, implement, verify or a user role from /agents. Merge is scheduled automatically"},
+        "effort": {"type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"], "default": "default", "description": "Reasoning effort override. Default uses role settings and otherwise omits effort from provider requests"},
         "prompt": {"type": "string", "minLength": 1, "pattern": r"\S"},
+        "code": {"type": "boolean", "default": False, "description": "Scout only. True returns all source ranges and imports needed for implementation. False returns a detailed textual answer"},
         "acceptance": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": r"\S"}},
-        "model": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Concrete model ID. Specify together with provider or omit both to use role defaults"},
-        "provider": {"type": "string", "minLength": 1, "description": "Provider ID. Specify together with model or omit both"},
+        "model": {"type": "string", "minLength": 1, "pattern": r"\S", "default": "default", "description": "Always specify. Use default with provider default for role settings, or a concrete model ID with its provider"},
+        "provider": {"type": "string", "minLength": 1, "default": "default", "description": "Always specify. Use default with model default for role settings, or a concrete provider ID with its model"},
     }
     if phased:
         properties["depends_on"] = {
             "type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": True,
             "description": "Global 1-based task indices from earlier phases only",
         }
-    return {"type": "object", "properties": properties,
-            "required": ["label", "prompt"], "additionalProperties": False}
+    return {
+        "type": "object", "properties": properties,
+        "required": ["label", "prompt", "model", "provider"], "additionalProperties": False,
+        "oneOf": [
+            {"properties": {"model": {"const": "default"}, "provider": {"const": "default"}}},
+            {"properties": {"model": {"not": {"const": "default"}},
+                            "provider": {"not": {"const": "default"}}}},
+        ],
+    }
 
 
 def _subagent_phase_schema() -> dict:

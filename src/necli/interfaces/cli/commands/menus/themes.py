@@ -1,5 +1,6 @@
 from necli.application.frontend.dependencies import FrontendServices
 from necli.interfaces.cli.commands.menus._style import card_menu
+from necli.interfaces.cli.ui.agent.theme_preview import render_theme_preview
 from necli.interfaces.cli.ui.configuration.themes import get_active_theme_name, set_theme
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.shell import Shell
@@ -15,17 +16,25 @@ async def themes_interactive(*, services: FrontendServices, ui: UiDependencies, 
     if current in names:
         initial = names.index(current)
 
+    def preview(index: int, width: int) -> str:
+        """Preview the highlighted theme without changing persistent appearance"""
+        return render_theme_preview(
+            colors=themes[names[index]]["colors"],
+            width=width,
+            configuration=themes[names[index]],
+        )
+
     choice = await card_menu(
         items=[
             {
                 "label": name,
                 "active": name == current,
-                "swatch": [palette["colors"][role] for role in ("accent", "success", "warning", "error")],
             }
-            for name, palette in themes.items()
+            for name in names
         ],
         title=ui.localization.t(key="themes.title"),
         current=initial,
+        preview_fn=preview,
         shell=shell,
         ui=ui,
     )

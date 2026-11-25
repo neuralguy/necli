@@ -67,8 +67,9 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/proxy": "Открыть настройку общего прокси, сразу установить HTTP или SOCKS URL либо отключить прокси командой /proxy off",
             "/permissions": "Настроить, какие действия инструментов разрешать без вопроса, запрещать или каждый раз подтверждать",
             "/tools": "Посмотреть доступные агенту инструменты и включить или отключить каждый из них",
+            "/plugin": "Установка плагинов из Git и локальных каталогов, маркетплейсы, включение, обновление и удаление",
             "/skills": "Посмотреть и настроить дополнительные инструкции для специальных задач. Можно создавать свои навыки и отключать ненужные",
-            "/agents": "Пользовательские профили в .data/agents: дополнительные инструкции и модель без отображения встроенных ролей",
+            "/agents": "Системные и пользовательские роли: инструменты, модель и effort. Инструкции системных ролей защищены, пользовательские роли можно создавать, менять и удалять",
             "/ui": "Выбрать тему, настроить уведомления, полные блоки и вид изменений файлов",
             "/plan": "Свернуть или развернуть панель текущего плана. Сами шаги и их состояния команда не меняет",
             "/help": "Открыть эту справку. Сначала выберите раздел, затем переключайте его страницы стрелками ← и →",
@@ -101,8 +102,9 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/proxy": "Open proxy settings, set an HTTP or SOCKS URL directly, or disable the proxy with /proxy off",
             "/permissions": "Choose which tool actions run automatically, are denied, or require confirmation",
             "/tools": "Inspect registered tools and enable or disable each one",
+            "/plugin": "Install plugins from Git or local directories and manage marketplaces, enablement, updates and removal",
             "/skills": "Manage reusable instruction packages for specialized tasks and create your own skills",
-            "/agents": "Manage user profiles in .data/agents with supplemental instructions and an optional model, excluding bundled roles",
+            "/agents": "Separate system and user roles with tools, model and effort settings. System instructions are protected, user roles support creation, editing and deletion",
             "/ui": "Choose a theme and configure notifications, full blocks, and patch diffs",
             "/plan": "Expand or collapse the current task-plan panel without changing its steps",
             "/help": "Open this help. Choose a section first, then move through its pages with Left and Right",
@@ -240,7 +242,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Swarm — разделить большую работу",
-                        "Минимальная цепочка: разведка при необходимости и реализация через helper, независимая проверка через основную модель. Без helper используется основная модель. После PASS координатор не повторяет проверку",
+                        "Scout, implement и verify по умолчанию используют helper, автоматический merge — основную модель. Без доступного helper используется основная модель. Профиль роли переопределяет маршрут. После PASS координатор не повторяет проверку",
                     ),
                     _item(
                         "Переключение",
@@ -341,7 +343,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Пресеты и изоляция",
                     _item(
                         "/agents",
-                        "Редактирует инструкции и модель для фиксированных ролей scout, implement, verify и merge. Права и формат ответа роли не меняются",
+                        "Разделяет защищённые системные и редактируемые пользовательские роли. Для каждой настраиваются инструменты, модель и effort. Пользовательские роли наследуют конвейер и формат ответа scout, implement или verify. Пара model=default и provider=default использует настройки роли, конкретные ID переопределяют модель. Поле effort задачи переопределяет effort роли, default не передаётся провайдеру. Настройки verify применяются и к интеграционной проверке",
                     ),
                     _item(
                         "Общий рабочий каталог",
@@ -506,7 +508,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Внешний вид и Telegram",
                     _item(
                         "/ui",
-                        "Выбирает встроенную тему, меняя extend в ui.toml. Цвета, символы и остальные параметры оформления редактируются вручную в TOML-секциях. Личные переопределения сохраняются при смене темы",
+                        "Выбирает встроенную или пользовательскую тему без перезапуска, меняя extend в ui.toml. Пользовательские TOML-файлы из папки themes рядом с ui.toml обнаруживаются при открытии меню и отображаются как themes/имя. Цвета, символы и остальные параметры оформления редактируются вручную в TOML-секциях. Личные переопределения сохраняются при смене темы",
                     ),
                     _item(
                         "/tg",
@@ -563,7 +565,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Modes",
                     _item("Agent", "The default mode for inspecting the project, changing files, running commands, and checking the result"),
                     _item("Planning", "A read-only mode for investigation and planning before any project changes are made"),
-                    _item("Swarm", "Uses helper for optional scouting and implementation, then a fresh main-model verifier. Without helper, all roles use main. The coordinator accepts PASS without repeating review"),
+                    _item("Swarm", "Scout, implement and verify default to helper, automatic merge to main. An unavailable helper falls back to main. Role profiles override these defaults. The coordinator accepts PASS without repeating review"),
                     _item("Switch modes", "Tab cycles through modes and applies the selected mode to the next submitted message"),
                 ),
                 _page(
@@ -604,13 +606,13 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("Use them for large scopes", "Delegate a broad investigation or independent areas of work, not a small edit in one place"),
                     _item("Parallel tasks", "Tasks in the same wave must own different files because they write directly to the shared working directory by default"),
                     _item("Phases and dependencies", "Phases run in order, tasks inside a phase run in parallel, and depends_on waits for earlier tasks. Set include_dependency_context=true to pass their complete results forward"),
-                    _item("Presets", "/agents manages instructions and model choices for fixed scout, implement, verify and merge roles without changing permissions or output contracts"),
+                    _item("Presets", "/agents separates protected system roles from editable user roles. Configure tools, default model and effort for each role. User roles inherit a scout, implement or verify pipeline and answer contract. Use model=default and provider=default for role routing, or concrete IDs to override it. Task effort overrides role effort. Default effort is omitted from provider requests. Verify settings also apply to integration review"),
                 ),
                 _page(
                     "Isolation and progress",
                     _item("isolate=true", "Give every task a separate git worktree in the current project's Git directory and a branch when their changes could overlap"),
                     _item("Shared mode", "Without isolation, completed edits already exist in the current working directory and must not overlap"),
-                    _item("Live panel", "Phase and label names identify each task and let you inspect waiting, active, and completed work"),
+                    _item("Live panel", "Phase and label names identify each task and let you inspect waiting, active, and completed work. Invalid arguments appear on the second line of the tool block"),
                     _item("Automatic waiting", "Launching background subagents or phases suspends the main agent in waiting status until results arrive. No finish call is needed"),
                 ),
             ),
@@ -666,7 +668,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Interface and integrations",
                     _item("/helpers, /params, /prompts", "Configure helper models, generation parameters, and persistent model instructions"),
                     _item("/lsp, /mcp", "Manage language servers and external tool integrations"),
-                    _item("/ui, /lang", "Choose themes and configure notifications, blocks, and patch diffs in /ui. Edit appearance sections in ui.toml, with one parent file in extend. Menu icons, panel borders, spacing, animations, and text styles have dedicated TOML sections. ANSI emphasis reads styles.strong and styles.secondary. Preview widths, tool and subagent summary widths, reasoning gutter, and progress-bar width are in limits. Task-history indentation and plan indentation are in spacing. Theme selection preserves local overrides. Choose the language in /lang"),
+                    _item("/ui, /lang", "Choose themes and configure notifications, blocks, and patch diffs in /ui. Edit appearance sections in ui.toml, with one parent file in extend. Menu icons, panel borders, spacing, animations, and text styles have dedicated TOML sections. ANSI emphasis reads styles.strong and styles.secondary. Preview widths, tool and subagent summary widths, reasoning gutter, and progress-bar width are in limits. Task-history indentation and plan indentation are in spacing. Theme selection preserves local overrides and applies without restarting. The menu rescans user TOML files in the themes directory next to ui.toml and lists them as themes/name. Choose the language in /lang"),
                     _item("/poke, /memory, /insights", "Configure the mascot, manage persistent memory, and generate or manage reports"),
                     _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking. Send photos with or without captions for image analysis"),
                     _item("Runtime data", "Configuration, sessions, memory, skills, agent presets, and other persistent state live under .data"),

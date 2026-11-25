@@ -26,6 +26,7 @@ from necli.bootstrap.presets import create_preset_service
 from necli.core.ports.frontend_settings import PermissionSettings
 from necli.infrastructure.providers.pricing import FrontendModelStatistics
 from necli.bootstrap.skills import create_skill_service
+from necli.infrastructure.plugins import FilesystemPluginManager
 from necli.core.ports.events import CompositeEventSink, EventSink
 from necli.core.ports.permission import PermissionPolicy
 from necli.core.ports.hooks import HookPort
@@ -114,5 +115,6 @@ class ApplicationContainer:
             providers=providers, model_stats=FrontendModelStatistics(providers=providers, settings=settings),
             diagnostics=self.runtime.diagnostics, git=GitRepositoryAdapter(), tools=tools, sessions=frontend_sessions,
             runtime=frontend_runtime, integrations=integrations, settings=settings,
+            plugins=FilesystemPluginManager(),
             background=self.runtime.background, create_agent_run=self.create_agent_run, pinned=PinnedSessionsAdapter(), permissions=permissions, presets=create_preset_service(),
         )

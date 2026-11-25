@@ -118,6 +118,7 @@ class MainLifecycle:
                 system_prompt="",
                 images=tuple(ImageInput(path=str(image)) for image in request.request.images),
                 background_notifications=tuple(request.background_notifications or ()),
+                result_cache=ctx.result_cache,
             ),
             request=request,
             context=ctx,

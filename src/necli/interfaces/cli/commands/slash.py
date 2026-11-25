@@ -38,6 +38,12 @@ async def _handle_slash(cmd: str, model: str, session, *, skills, services: Fron
 
     definition = next((definition for definition in COMMAND_DEFINITIONS if definition.name == head), None)
 
+    if definition is None and ":" in head:
+        skill = skills.load(name=head.removeprefix("/"))
+
+        if skill is not None:
+            return SlashResult(plugin_prompt=f"{skill.body.replace('$ARGUMENTS', rest)}\n\n{rest}".strip())
+
     if definition is None:
         # Unknown slash commands must not disappear silently: the caller
         # already routed this submission away from the normal agent turn.

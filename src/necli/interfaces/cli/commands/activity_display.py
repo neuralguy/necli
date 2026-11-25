@@ -267,7 +267,7 @@ def _mirror_user_to_tg(text: str, tg_bridge, *, state: InteractiveState) -> None
             if len(text) > 1500:
                 tail = max(0, 1500 - 750 - 20)
                 text = f"{text[:750]}\n…(truncated {len(text) - 1500} chars)…\n{text[-tail:]}"
-            tg_bridge.send(text=f"👤 <b>User</b>\n{html.escape(text, quote=False)}")
+            tg_bridge.send(text=f"👤 <b>User</b>\n{html.escape(s=text, quote=False)}", bypass_silent=True)
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.telegram_mirror_failed", message="Mirroring user submission failed", error=exc)
 

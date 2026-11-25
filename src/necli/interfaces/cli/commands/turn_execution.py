@@ -181,6 +181,8 @@ async def _run_turn(
 
     if tg_bridge is not None and tg_bridge.is_running:
         tg_bridge.begin_turn()
+        await tg_bridge.begin_task_status(text="📨 <i>task received — working…</i>")
+
         if state.telegram_events is None:
             raise RuntimeError("Telegram event presenter is not composed for this run")
         sinks.append(state.telegram_events())

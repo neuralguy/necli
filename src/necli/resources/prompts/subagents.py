@@ -15,6 +15,7 @@ def build_subagent_system_extension(
     role: str = "implement",
     brief: str = "",
     goal_items: tuple[tuple[str, str], ...] = (),
+    code: bool = False,
 ) -> str:
     """Combine a bundled role prompt with the worker's runtime context"""
     if branch:
@@ -44,7 +45,26 @@ def build_subagent_system_extension(
         f"Shell commands time out at {foreground_timeout_seconds:g}s.\n"
     )
 
-    prompt += "\n" + files(package="necli.resources.bundle").joinpath("agents", role, "AGENT.md").read_text(encoding="utf-8")
+    if role == "scout" and code:
+        prompt += (
+            "\nROLE: SCOUT\n\n"
+            "Read-only reconnaissance. Find all related files, concrete line ranges, and import relationships. "
+            "Provide all context required to implement the task without repeating the investigation, including "
+            "every relevant source section, related tests, dependencies, contracts, arguments, constraints, and risks. "
+            "Do not omit important findings for brevity. "
+            "Select complete logical blocks, including decorators, full signatures, and complete bodies of relevant functions, "
+            "methods, classes, schemas, and control-flow blocks. Never cut a range inside a statement or definition. "
+            "For large classes, include the class declaration and relevant complete methods as separate ranges rather than unrelated methods. "
+            "Include the relevant callers and callees needed to trace the requested behavior end to end\n\n"
+            "Final answer with exactly these standalone headings, without alternate status headings:\n\n"
+            "FINDINGS\nBriefly describe what you found in a couple of sentences (max 5)\n\n"
+            "CODE\npath1 - N:M\npath1 - N:M\npath2 - N:M\n\n"
+            "IMPORTS\npath - imported module/file names\n\n"
+            "Write only paths and inclusive one-based ranges in CODE using the exact path - N:M format. "
+            "Do not write anything except these three blocks\n"
+        )
+    else:
+        prompt += "\n" + files(package="necli.resources.bundle").joinpath("agents", role, "AGENT.md").read_text(encoding="utf-8")
 
     if preset_body:
         prompt += f"\n━━━ AGENT PRESET: {preset_name} ━━━\n{preset_body}\n"

@@ -92,6 +92,7 @@ class CardMenu(overlays.SelectOverlay):
         checked: set[int] | None = None,
         split_focus: bool = False,
         wrap_facts: bool = False,
+        preview_fn: Callable[[int, int], str] | None = None,
     ) -> None:
         """Initialize menu content, display metadata, filtering state, and selection state"""
         self.shell = shell
@@ -115,6 +116,7 @@ class CardMenu(overlays.SelectOverlay):
         self.checked: set[int] = set(checked or ())
         self.split_focus = split_focus
         self.wrap_facts = wrap_facts
+        self.preview_fn = preview_fn
         self.search_focused = False
         self.wants_text = not split_focus
         self._widths: dict[int, tuple] = {}
@@ -438,6 +440,38 @@ class CardMenu(overlays.SelectOverlay):
         return lines
 
     def render(self, width: int) -> str:
+        """Render the menu beside a selection-driven preview when configured"""
+        if self.preview_fn is None or not self.items:
+            return self._render_list(width=width)
+
+        list_width = min(30, max(18, width // 4))
+        preview_width = width - list_width - 2
+
+        if preview_width < 54:
+            return self._render_list(width=width)
+
+        left = self._render_list(width=list_width).splitlines()
+        right = self.preview_fn(index=self._original_index(), width=preview_width).splitlines()
+        lines = []
+
+        for index in range(min(max(len(left), len(right)), overlay_rows(shell=self.shell))):
+            left_line = ""
+            right_line = ""
+
+            if index < len(left):
+                left_line = left[index]
+
+            if index < len(right):
+                right_line = right[index]
+
+            lines.append(
+                f"{cell(value=left_line, width=list_width)}  "
+                f"{clip(s=right_line, width=preview_width)}"
+            )
+
+        return "\n".join(lines)
+
+    def _render_list(self, *, width: int) -> str:
         """Render the visible menu rows and optional footer"""
         pal = Palette(ui=self.ui)
         total = len(self.items)
@@ -630,6 +664,7 @@ async def card_menu(
     checked: set[int] | None = None,
     split_focus: bool = False,
     wrap_facts: bool = False,
+    preview_fn: Callable[[int, int], str] | None = None,
 ) -> int | tuple[int | None, set[int]] | None:
     """Open a CardMenu through the supplied shell"""
 
@@ -656,6 +691,7 @@ async def card_menu(
         checked=checked,
         split_focus=split_focus,
         wrap_facts=wrap_facts,
+        preview_fn=preview_fn,
     )
     choice = await shell.run_overlay(overlay)
 

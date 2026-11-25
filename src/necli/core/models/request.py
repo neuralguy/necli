@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from necli.core.ports.events import EventSink
+from necli.core.ports.result_cache import ResultCachePort
 from necli.core.models.messages import ModelMessage
 from necli.core.models.provider_messages import BaseMessage
 from necli.core.models.tools import ToolDescriptor
@@ -36,6 +37,7 @@ class ModelRequest:
     tool_results: tuple[Mapping[str, object], ...] = ()
     extras: str | Mapping[str, object] = field(default_factory=dict)
     background_notifications: tuple[object, ...] = ()
+    result_cache: ResultCachePort | None = None
     persist_text: str | None = None
     native_messages: tuple[BaseMessage, ...] = ()
     generation_options: Mapping[str, Any] = field(default_factory=dict)

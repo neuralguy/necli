@@ -1,4 +1,5 @@
 """Fast terminal log views must not render invisible, unchanged history again."""
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -108,6 +109,38 @@ def test_tasks_reuses_selected_archive_and_layout(monkeypatch, bound_ui):
     assert len(calls) == 3
     assert overlay._buffer is not cached
     assert isinstance(panel, type(overlay.render(90)))
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_tasks_matches_compact_live_log(background, bound_ui):
+    """Render archived logs like live logs in both loading paths"""
+    buffer = sample_buffer(n=3)
+    buffer.tool_events.extend([
+        ToolEvent(tool_name="read", command="first.py", status="done", iteration=3),
+        ToolEvent(tool_name="grep", command="symbol", status="done", iteration=3),
+        ToolEvent(tool_name="shell", command="failed command", status="error",
+                  iteration=3, output="failure reason", full_output="failure reason"),
+    ])
+    overlay = TasksOverlay(
+        session=SimpleNamespace(subagent_runs=[{"name": "test", "buffers": [buffer.to_dict()]}]),
+        render_execution=rendered,
+    )
+    overlay.shell = SimpleNamespace(overlay_budget=lambda: 22, invalidate=lambda: None)
+
+    async def load():
+        """Wait for archive formatting before checking the displayed log"""
+        overlay.render(width=90)
+        await overlay._prepare_task
+        overlay.render(width=90)
+
+    if background:
+        asyncio.run(main=load())
+    else:
+        overlay.render(width=90)
+
+    assert text_signature(lines=overlay._lines) == text_signature(lines=rendered(buffer=buffer, width=84))
+    assert any("failure reason" in line.plain for line in overlay._lines)
+    assert not any("output 0" in line.plain for line in overlay._lines)
 
 
 def test_mentor_reuses_old_review_segments(monkeypatch, bound_ui):

@@ -109,7 +109,7 @@ async def cmd_mode(arg, message, *, bridge: TelegramBridge, services: FrontendSe
 
 async def cmd_silent(arg, message, *, bridge: TelegramBridge, localization: Localization) -> None:
     """Toggle buffered turn delivery from Telegram"""
-    enabled = not bridge.silent_mode
+    enabled = not bridge.services.settings.get(key="telegram_silent_mode", default=False)
     await bridge.set_silent_mode(enabled=enabled)
 
     if enabled:

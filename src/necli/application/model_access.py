@@ -29,6 +29,7 @@ class ApplicationModelAccess:
         tools: list[dict],
         on_chunk: Callable[[str], None] | None = None,
         event_sink: EventSink | None = None,
+        generation_options: dict | None = None,
     ) -> AIMessage:
         """Execute an unbilled request and forward cumulative text"""
         conversation = self._gateway.open(selection=selection)
@@ -39,6 +40,7 @@ class ApplicationModelAccess:
             metadata={"provider_tools": tuple(tools)},
             stream=on_chunk is not None,
             bill_usage=False,
+            generation_options=generation_options or {},
             event_sink=event_sink,
         )
         completed = None

@@ -62,15 +62,18 @@ class _SubagentCatalog:
 class _RoleExecutor:
     """Reject unavailable tools at the child executor boundary as well as schema."""
 
-    def __init__(self, *, delegate, catalog, role: str):
+    def __init__(self, *, delegate, catalog, role: str, preset=None):
+        """Bind execution to the snapshotted role configuration"""
         self._delegate = delegate
         self._catalog = catalog
         self._role = role
+        self._preset = preset
 
     async def execute(self, *, call: ToolCall, working_directory: Path) -> ToolResult:
+        """Execute only configured tools available in the child catalog"""
         allowed = {
             descriptor.name for descriptor in self._catalog.descriptors(mode=AgentMode.PLANNING)
-            if role_has_tool(role=self._role, name=descriptor.name)
+            if role_has_tool(role=self._role, name=descriptor.name, preset=self._preset)
         }
         if call.tool_name not in allowed:
             return ToolResult(name=call.tool_name, status="error", output="Tool unavailable for subagent role", exit_code=1)
@@ -95,7 +98,8 @@ def make_subagent_worker_resources(
         gateway=model_gateway,
     )
 
-    def make_worker_executor(*, control, role):
+    def make_worker_executor(*, control, role, preset=None):
+        """Build isolated handlers with the selected role settings"""
         # Never reuse the parent executor: its handlers capture the main
         # AgentContext (including its directory and cancellation scope).
         worker_registry = registry.copy()
@@ -135,7 +139,7 @@ def make_subagent_worker_resources(
             mode=AgentMode.PLANNING, handler_context=_handler_directory,
             bind_cancellation=lambda *, cancellation: None,
         )
-        return _RoleExecutor(delegate=worker_executor, catalog=worker_catalog, role=role)
+        return _RoleExecutor(delegate=worker_executor, catalog=worker_catalog, role=role, preset=preset)
 
     return child_catalog, model_access, make_worker_executor
 

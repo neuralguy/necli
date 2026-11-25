@@ -57,6 +57,9 @@ class AgentPreset:
     model: str | None = None
     path: Path | None = None
     base: str = "implement"
+    effort: str = "default"
+    tools: tuple[str, ...] | None = None
+    system: bool = False
 
 @dataclass(frozen=True, slots=True)
 class WorkspaceHandoff:

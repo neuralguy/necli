@@ -11,6 +11,7 @@ from necli.application.integrations.service import IntegrationService
 from necli.application.providers.service import ProviderService
 from necli.application.tools.service import ToolService
 from necli.core.ports.background import BackgroundManager
+from necli.core.ports.plugins import PluginManager
 from necli.core.ports.pricing import ModelStatisticsCatalog
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.git import GitRepository
@@ -37,3 +38,4 @@ class FrontendServices:
     pinned: PinnedSessions | None = None
     permissions: PermissionSettings | None = None
     presets: AgentPresetService | None = None
+    plugins: PluginManager | None = None

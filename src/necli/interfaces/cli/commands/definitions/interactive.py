@@ -12,6 +12,7 @@ from necli.interfaces.cli.commands.menus.routers import routers_interactive
 from necli.interfaces.cli.commands.menus.proxy import _validate as validate_proxy
 from necli.interfaces.cli.commands.menus.proxy import proxy_interactive
 from necli.interfaces.cli.commands.menus.skills import skills_interactive
+from necli.interfaces.cli.commands.menus.plugins import plugins_interactive
 from necli.interfaces.cli.commands.menus.stats import stats_interactive
 from necli.interfaces.cli.commands.menus.telegram import telegram_interactive
 from necli.interfaces.cli.commands.menus.tools import tools_interactive
@@ -173,6 +174,11 @@ async def insights(context: CommandContext) -> SlashResult:
     return SlashResult()
 
 
+async def plugin(context: CommandContext) -> SlashResult:
+    """Manage installed plugins or run a namespaced instruction"""
+    return await plugins_interactive(context=context)
+
+
 async def skills(context: CommandContext) -> SlashResult:
     """Open skill management using the active skill service"""
     await skills_interactive(service=context.skills, ui=context.shell.ui, shell=context.shell)
@@ -183,7 +189,7 @@ async def agents(context: CommandContext) -> SlashResult:
     """Open agent management"""
     if context.services.presets is None:
         raise RuntimeError("Agent preset service is not configured")
-    await agents_interactive(service=context.services.presets, shell=context.shell, ui=context.shell.ui)
+    await agents_interactive(service=context.services.presets, tools=context.services.tools, shell=context.shell, ui=context.shell.ui)
     return SlashResult()
 
 

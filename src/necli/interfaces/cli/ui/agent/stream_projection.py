@@ -50,8 +50,8 @@ class StreamProjection:
             elif event.kind == "native_tools":
                 if self.block_streamer.has_active:
                     self.block_streamer.finalize()
-                self._flush_reasoning()
                 self._stop_live()
+                self._flush_reasoning()
                 shell = get_shell()
                 if shell is not None:
                     shell.invalidate()
@@ -151,10 +151,13 @@ class StreamProjection:
     def _live_renderable(self):
         """Build the current dynamic reasoning and partial-tool frame"""
         with use_cli_projection(projection=self.projection):
-            group = render_live_group(
-                reasoning_text=self.reasoning,
-                reasoning_elapsed=self._reasoning_elapsed(),
-            )
+            group = Group()
+
+            if not self.reasoning_printed:
+                group = render_live_group(
+                    reasoning_text=self.reasoning,
+                    reasoning_elapsed=self._reasoning_elapsed(),
+                )
 
         active = self._active_tool()
 
@@ -167,8 +170,13 @@ class StreamProjection:
                 ],
                 attrs_header="",
             )
+
             if partial is not None:
-                group = Group(group, partial)
+                if not self.reasoning_printed and self.reasoning.strip():
+                    group = Group(group, Text(""), partial)
+                else:
+                    group = partial
+
         return Group(Text(""), group)
 
     def _flush_reasoning(self) -> None:

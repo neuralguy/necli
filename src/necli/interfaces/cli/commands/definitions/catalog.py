@@ -22,6 +22,7 @@ COMMAND_DEFINITIONS = (
     CommandDefinition(name="/permissions", category="tools", desc_key="help.permissions", handler=_unbound, immediate=True),
     CommandDefinition(name="/tools", category="tools", desc_key="help.tools", handler=_unbound, immediate=True),
     CommandDefinition(name="/skills", category="tools", desc_key="help.skills", handler=_unbound, immediate=True),
+    CommandDefinition(name="/plugin", category="tools", desc_key="help.plugin", handler=_unbound, args_hint="[install|list|enable|disable|update|remove|marketplace|run]"),
     CommandDefinition(name="/agents", category="tools", desc_key="help.agents", handler=_unbound, immediate=True),
     CommandDefinition(name="/tasks", category="tools", desc_key="help.tasks", handler=_unbound, immediate=True),
     CommandDefinition(name="/ui", category="display", desc_key="help.ui", handler=_unbound, immediate=True),

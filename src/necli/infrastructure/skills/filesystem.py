@@ -11,6 +11,7 @@ from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import safe_child_path
 from necli.core.models.skills import SkillInfo, SkillSummary
 from necli.core.ports.skills import SkillRepository
+from necli.infrastructure.plugins import FilesystemPluginManager
 
 SKILL_FILENAME = "SKILL.md"
 
@@ -115,6 +116,9 @@ class FilesystemSkillRepository(SkillRepository):
 
                 skill = self._load_skill_info(skill_dir=skill_directory)
                 skills_by_name[skill.name] = skill
+
+        for skill in FilesystemPluginManager().skills():
+            skills_by_name[skill.name] = skill
 
         return sorted(skills_by_name.values(), key=lambda skill: skill.name)
 

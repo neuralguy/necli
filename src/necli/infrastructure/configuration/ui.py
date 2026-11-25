@@ -312,10 +312,15 @@ class UiSettingsAdapter(SettingsPort):
             return deepcopy(self._default_template())
 
         if key == "ui.themes":
-            return {
+            themes = {
                 file.stem: self._resolve(file=file)
                 for file in sorted((self._builtin_directory() / "themes").glob(pattern="*.toml"))
             }
+
+            for file in sorted((self._file.parent / "themes").glob(pattern="*.toml")):
+                themes[f"themes/{file.stem}"] = self._resolve(file=file)
+
+            return themes
 
         if key in ("mascot.first_run_shown", "subagent.max_concurrency"):
             self._local()

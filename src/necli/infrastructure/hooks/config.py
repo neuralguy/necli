@@ -6,6 +6,7 @@ from typing import Any
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import HOOKS_FILE
 from necli.infrastructure.hooks.schema import HookMatcher, HookSpec
+from necli.infrastructure.plugins import FilesystemPluginManager
 
 _cache: dict[str, list[HookMatcher]] | None = None
 _cache_mtime: float = -1.0
@@ -40,7 +41,7 @@ def _normalize_event_value(raw: Any) -> list[HookMatcher]:
     return matchers
 
 
-def load_hooks() -> dict[str, list[HookMatcher]]:
+def _load_user_hooks() -> dict[str, list[HookMatcher]]:
     """Return hook matchers grouped by event with an mtime-based cache"""
     global _cache, _cache_mtime
 
@@ -82,6 +83,16 @@ def load_hooks() -> dict[str, list[HookMatcher]]:
                 result[event] = matchers
 
     _cache, _cache_mtime = result, mtime
+
+    return result
+
+
+def load_hooks() -> dict[str, list[HookMatcher]]:
+    """Merge user hooks with enabled plugin hooks without caching plugin state"""
+    result = {event: list(groups) for event, groups in _load_user_hooks().items()}
+
+    for event, raw in FilesystemPluginManager().hooks().items():
+        result.setdefault(event, []).extend(_normalize_event_value(raw=raw))
 
     return result
 

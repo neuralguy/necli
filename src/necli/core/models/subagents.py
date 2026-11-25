@@ -9,8 +9,8 @@ class SubagentTask:
 
     prompt: str
     role: str
-    model: str | None = None
-    provider: str | None = None
+    model: str | None = "default"
+    provider: str | None = "default"
     preset: str | None = None
     preset_snapshot: AgentPreset | None = None
     depends_on: list[int] = field(default_factory=list)
@@ -21,6 +21,8 @@ class SubagentTask:
     acceptance: list[str] = field(default_factory=list)
     phase_index: int = 0
     brief: str = ""
+    effort: str = "default"
+    code: bool = False
 
 
 @dataclass(slots=True)

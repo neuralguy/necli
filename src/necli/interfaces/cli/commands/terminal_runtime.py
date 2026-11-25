@@ -176,9 +176,6 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
 
                 def mirror_submission(*, text):
                     """Mirror a terminal submission before serial execution"""
-                    if bridge is not None and bridge.is_running:
-                        bridge.begin_turn()
-
                     if bridge is not None:
                         callbacks.mirror_user(text=text, tg_bridge=bridge, state=state)
 

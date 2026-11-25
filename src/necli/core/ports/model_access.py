@@ -21,6 +21,7 @@ class ModelAccess(Protocol):
         tools: list[dict],
         on_chunk: Callable[[str], None] | None = None,
         event_sink: EventSink | None = None,
+        generation_options: dict | None = None,
     ) -> AIMessage:
         """Execute a model request with optional cumulative text delivery"""
         ...

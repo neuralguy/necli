@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from collections.abc import Sequence
 
 ROLE_HEADINGS: dict[str, tuple[str, ...]] = {
-    "scout": ("FINDINGS", "CODE", "IMPORTS"),
+    "scout": ("FINDINGS",),
     "implement": ("IMPLEMENTATION", "CHANGED", "VERIFICATION"),
     "verify": ("CHECKED", "GOAL", "OUTSTANDING"),
     "merge": (),
@@ -47,16 +47,26 @@ def _sections(answer: str, headings: Sequence[str]) -> dict[str, list[str]]:
     return sections
 
 
+def required_headings(*, role: str, code: bool) -> tuple[str, ...]:
+    """Select the final-answer headings for the worker's role and source mode"""
+    if role == "scout" and code:
+        return ("FINDINGS", "CODE", "IMPORTS")
+
+    return ROLE_HEADINGS[role]
+
+
 def validate_final_answer(
     answer: str, *, role: str,
     goal_ids: Sequence[str] | None = None,
+    code: bool = False,
 ) -> tuple[str, ...]:
     """Validate structural headings and, when supplied, exact GOAL criterion coverage.
 
     Intentionally does not judge semantic correctness: a heading-only contract
     cannot prove that a verifier actually ran a command or found every defect.
     """
-    required = ROLE_HEADINGS[role]
+    required = required_headings(role=role, code=code)
+
     if not required:
         return ()
 
@@ -91,6 +101,7 @@ class FinalAnswerGuard:
     """Require a correctly formatted final answer, nudging at most three times."""
     role: str
     goal_ids: Sequence[str] | None = None
+    code: bool = False
     max_nudges: int = 3
     nudges: int = 0
     pending_message: str | None = None
@@ -102,14 +113,15 @@ class FinalAnswerGuard:
         if called_tools:
             self.nudges = 0
             return True
-        issues = validate_final_answer(answer=text, role=self.role, goal_ids=self.goal_ids)
+        issues = validate_final_answer(answer=text, role=self.role, goal_ids=self.goal_ids, code=self.code)
         if not issues:
             return False
         if self.nudges >= self.max_nudges:
             self.failed_reason = "invalid_final_answer: " + "; ".join(issues)
             return False
         self.nudges += 1
-        required = ROLE_HEADINGS[self.role]
+        required = required_headings(role=self.role, code=self.code)
+
         self.pending_message = (
             "Continue the task with the appropriate tool call, or return your final answer "
             "in the required format. Required standalone headings: " + ", ".join(required)

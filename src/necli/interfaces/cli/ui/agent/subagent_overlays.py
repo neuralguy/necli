@@ -15,7 +15,7 @@ from necli.interfaces.cli.ui.text_layout import clip_visible
 
 
 class TasksOverlay(Overlay):
-    """Restore and display complete archived execution logs"""
+    """Restore and display compact archived execution logs"""
 
     expand_height = True
     restore_input_to_bottom = True
@@ -83,7 +83,7 @@ class TasksOverlay(Overlay):
         async def prepare():
             try:
                 lines = await asyncio.to_thread(
-                    self.render_execution, buffer=buffer, width=max(20, width - 6), full=True
+                    self.render_execution, buffer=buffer, width=max(20, width - 6), full=False
                 )
                 if self._pending_key == key:
                     self._lines = lines
@@ -137,7 +137,7 @@ class TasksOverlay(Overlay):
                 if self._prepare_in_background(key=key, buffer=buffer, width=width):
                     lines = [Text(tr(key="tasks.loading"))]
                 else:
-                    self._lines = self.render_execution(buffer=buffer, width=max(20, width - 6), full=True)
+                    self._lines = self.render_execution(buffer=buffer, width=max(20, width - 6), full=False)
                     self._lines_key = key
                     lines = self._lines
             else:

@@ -2,11 +2,11 @@ from necli.core.models.workspace import AgentPreset
 
 
 def validate_preset(preset: AgentPreset) -> AgentPreset:
-    """Require a profile to use one fixed role without changing its contract"""
-    if preset.name not in {"scout", "implement", "verify", "merge"}:
-        raise ValueError(f"Unknown agent role: {preset.name}")
+    """Require user roles to inherit a supported worker contract"""
+    if preset.base not in {"scout", "implement", "verify"}:
+        raise ValueError(f"Unknown base role: {preset.base}")
 
-    if preset.base != preset.name:
-        raise ValueError(f"Agent profile {preset.name}: base must match its role")
+    if preset.name in {"scout", "implement", "verify", "merge"}:
+        raise ValueError(f"System role is read-only: {preset.name}")
 
     return preset

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 class SlashResult:
     """Store state transitions requested by one slash command"""
 
+    plugin_prompt: str | None = None
     do_new: bool = False
     do_branch: bool = False
     do_reflect: bool = False

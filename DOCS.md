@@ -389,7 +389,7 @@ Routers are managed under `/models` and persisted in `apis.json`. After streamin
 
 `application/model_routes.py:ModelRouteResolver` derives the effective route from settings and the current main model. Named actions such as compression, autoprune, recap, `/poke`, reflection and insights can choose main or helper independently. Missing/unavailable helper configuration falls back to the main model.
 
-For subagents, an explicit task or preset model takes precedence. `scout`, `implement` and `verify` default to the helper route, while automatic `merge` uses the main model. Tasks either omit both `model` and `provider` to use configured role defaults or specify both with concrete IDs. `main` and `help` are not valid task model choices. The image route supports fallback behavior or a mode that describes images before the main request. An image-model choice does not itself imply every model/API supports vision.
+For subagents, an explicit task or preset model takes precedence. `scout`, `implement` and `verify` default to the helper route, while automatic `merge` uses the main model. Tasks always specify `model` and `provider`: use `"default"` for both to select the role profile and default route, or provide both concrete IDs. Missing fields are filled with `"default"` by the shared validator. Default and concrete IDs cannot be mixed. `main` and `help` are not valid task model choices. The image route supports fallback behavior or a mode that describes images before the main request. An image-model choice does not itself imply every model/API supports vision
 
 ## 6. Agent execution, streaming, and events
 
@@ -417,6 +417,8 @@ Native function calling is the supported tool protocol. Schemas presented to a m
 ### 6.3 Live streaming and tool calls
 
 Completed inline `read` and `grep` calls appear immediately in an updating compact scan block across execution batches. The block is finalized before another tool, assistant text, or stream completion. A single scan remains a normal tool entry in the transcript
+
+Reasoning is committed to scrollback before native tool output and is not repeated in live tool previews. Preview resets within the same response retain that reasoning. Live reasoning and tool previews are separated by a blank row
 
 `application/agent/native_tool_stream.py`, `stream.py`, `stream_execution.py`, and related modules handle incremental assembly, live tool previews, inline execution of eligible sealed native calls, and deferred calls. Each `ToolPolicy` declares whether execution is inline or `after_stream` and whether scheduling is serial or parallel-safe. State-changing operations such as planning and subagent orchestration are deferred when their policy requires it.
 
@@ -475,7 +477,7 @@ In terminal-backed agent and swarm runs, `compress_history()` uses the exact `/c
 
 Server-provided MCP tools are named `mcp__<server_id>__<tool_name>` and registered dynamically. `subagent` is a normal catalog entry in this architecture, backed by run-specific collaborators. Unlike the old package layout, the registry is not a process-wide mutable `TOOL_REGISTRY` constant living inside the tools package.
 
-`bootstrap/run_tools.py` binds `expand_tool_result` to the same run-owned cache used when shortening tool outputs. Expansion returns the complete retained text without shortening it again. Identifiers absent from that run's cache return a tool error and cannot expose another run's retained output
+`bootstrap/run_tools.py` binds `expand_tool_result` to the same run-owned cache used when shortening tool outputs. Background notification requests also carry that run-owned cache, so changing or refreshing the model does not place their full outputs in a separate conversation cache. Expansion returns the complete retained text without shortening it again. Identifiers absent from that run's cache return a tool error and cannot expose another run's retained output
 
 ### 7.3 Argument validation and error handling
 
@@ -560,22 +562,24 @@ The `subagent` tool is implemented by `infrastructure/tools/subagent.py:Subagent
 
 Each task has its own model conversation, prompt, execution state, result and cancellation handle. It does not inherit the main dialogue history. A run can execute at most **100 tasks**, with concurrency limited by the configured cap (`subagent.max_concurrency`, historically 12 by default). Explicit dependencies automatically transfer completed reports to successors. Phase barriers only order execution and do not invent dependencies
 
-Scout reports require standalone `FINDINGS`, `CODE` and `IMPORTS` headings. `FINDINGS` contains the summary, while `CODE` contains only exact `path - N:M` entries with inclusive one-based ranges. Malformed CODE entries trigger a format correction. Before saving or delivering the final report, the runtime reads those ranges through the normal read-tool permission path in the scout workspace and replaces each reference with a `path - N:M` heading and a fenced source block. Read failures are shown explicitly instead of inventing code. The same expanded report reaches dependent workers and the main agent, including scouts whose results have already been consumed by successors
+Scout tasks accept an optional boolean `code`, defaulting to `false`, in both agent and swarm modes, including user roles based on scout. With `code:false`, the scout is instructed to provide a detailed textual answer without unnecessary source code. Only the standalone `FINDINGS` heading is required and checked. Instructions and format corrections do not mention the other mode's headings, and source expansion is disabled
+
+Use `code:true` to obtain all source code needed for an implementation task, including related tests and imports. The scout is instructed to select complete logical blocks with decorators, full signatures and bodies, without cutting statements or definitions, and to include relevant callers and callees for an end-to-end trace. Large classes can be represented by their declaration and relevant complete methods in separate ranges. This mode requires standalone `FINDINGS`, `CODE` and `IMPORTS` headings. `FINDINGS` is a brief summary of at most five sentences, while `CODE` contains only exact `path - N:M` entries with inclusive one-based ranges. Malformed CODE entries trigger a format correction. Before saving or delivering the final report, the runtime reads those ranges through the normal read-tool permission path in the scout workspace and replaces each reference with a `path - N:M` heading and a fenced source block. Read failures are shown explicitly instead of inventing code. The same expanded report reaches dependent workers and the main agent, including scouts whose results have already been consumed by successors
 
 ### 9.2 Roles and model routing
 
-A task selects `scout`, `implement` or `verify`. The default is `implement`. `merge` is scheduled automatically
+A task selects `scout`, `implement`, `verify` or a user role inheriting one of those base contracts. The default is `implement`. `merge` is scheduled automatically
 
 | Role | Goal | Default model route |
 |---|---|---|
-| `scout` | Investigate and return relevant findings with runtime-expanded source ranges | Helper, else main |
+| `scout` | Return detailed textual findings by default, or runtime-expanded source ranges with `code:true` | Helper, else main |
 | `implement` | Make changes against acceptance criteria | Helper, else main |
 | `verify` | Independently assess outcome and run checks | Helper, else main |
 | `merge` | Automatically integrate worker branches | Main |
 
-The shared role capability matrix controls exposed and executable tools. Scout has read, grep and web search. Implement has read, grep, shell, patch_file, create_file and expand_tool_result. Verify has read, grep, shell and expand_tool_result but no file-editing tools. Automatic merge has read, grep, patch and shell. Merge cannot be scheduled explicitly
+The shared role capability matrix supplies default tool sets, overridden by each role's configured tools for both schema exposure and execution. Scout has read, grep and web search. Implement has read, grep, shell, patch_file, create_file and expand_tool_result. Verify has read, grep, shell and expand_tool_result but no file-editing tools. Automatic merge has read, grep, patch and shell. Merge cannot be scheduled explicitly
 
-An explicit pair of concrete `model` and `provider` IDs overrides default routing. Omit both to use the configured role profile and default route. Task model shortcuts `"main"` and `"help"` are rejected. Only `scout`, `implement`, `verify` and automatic `merge` exist. Their prompts live in `resources/bundle/agents/<role>/AGENT.md`. `/agents` manages additional instructions and model choices for fixed roles, without changing their permissions or answer contracts. Load the mode-specific subagents skill before delegation and reload it after switching modes. The skill does not include a configured model or provider catalog
+An explicit pair of concrete `model` and `provider` IDs overrides default routing. Always specify `"model":"default","provider":"default"` to use the configured role profile and default route. Missing fields are filled by the shared validator. The automatic integration verifier also uses the verify role profile. Task model shortcuts `"main"` and `"help"` are rejected. System roles are `scout`, `implement`, `verify` and automatic `merge`, with immutable prompts in `resources/bundle/agents/<role>/AGENT.md`. User roles inherit a `scout`, `implement` or `verify` pipeline and answer contract and are selected by name in the task's `role` field. `/agents` separates system and user roles and configures tools, default model and reasoning effort for each role. Optional task `effort` accepts `default`, `low`, `medium`, `high`, `xhigh` or `max` and overrides role effort. With no explicit task or role effort, `default` is not sent to the provider, including when the main agent has a global effort configured. Load the mode-specific subagents skill before delegation and reload it after switching modes. The skill does not include a configured model or provider catalog
 
 ### 9.3 Input forms and dependencies
 
@@ -585,7 +589,9 @@ Agent mode accepts one task:
 {
   "prompt": "Inspect the authentication code and identify defects",
   "role": "scout",
-  "label": "Auth audit"
+  "label": "Auth audit",
+  "model": "default",
+  "provider": "default"
 }
 ```
 
@@ -599,26 +605,26 @@ Swarm mode accepts only phased workflows:
     {
       "name": "Discovery",
       "tasks": [
-        {"prompt": "Map provider creation", "role": "scout", "label": "Map providers"}
+        {"prompt": "Map provider creation", "role": "scout", "code": true, "label": "Map providers", "model": "default", "provider": "default"}
       ]
     },
     {
       "name": "Implementation",
       "tasks": [
-        {"prompt": "Refactor provider adapters", "role": "implement", "label": "Adapters", "acceptance": ["Provider behavior is preserved"], "depends_on": [1]}
+        {"prompt": "Refactor provider adapters", "role": "implement", "label": "Adapters", "model": "default", "provider": "default", "acceptance": ["Provider behavior is preserved"], "depends_on": [1]}
       ]
     },
     {
       "name": "Verification",
       "tasks": [
-        {"prompt": "Run architecture and provider tests", "role": "verify", "label": "Verify", "depends_on": [2]}
+        {"prompt": "Run architecture and provider tests", "role": "verify", "label": "Verify", "model": "default", "provider": "default", "depends_on": [2]}
       ]
     }
   ]
 }
 ```
 
-`label` and `prompt` are required. Optional task fields are `role`, `model`, `provider` and `acceptance`, plus `depends_on` in swarm mode. Specify `model` and `provider` together or omit both to use role defaults. Dependencies use global **1-based task indexes** from earlier phases. Every swarm implement task requires a directly dependent verify task. Implement tasks require nonempty acceptance criteria. Phases with more than three tasks require a shared `brief` of at most 12,000 characters
+`label`, `prompt`, `model` and `provider` are required in the public schema. The shared validator fills missing `model` and `provider` with `"default"`. Optional task fields are `role` and `acceptance`, plus `depends_on` in swarm mode. Always specify `model` and `provider` together, using either `"default"` for both or two concrete IDs. Dependencies use global **1-based task indexes** from earlier phases. Every swarm implement task requires a directly dependent verify task. Implement tasks require nonempty acceptance criteria. Phases with more than three tasks require a shared `brief` of at most 12,000 characters. For smaller phases, `brief: null` is treated as an omitted brief. Invalid tool arguments are shown in the terminal tool block, with the error on the second line
 
 The shared argument validator checks JSON Schema constraints before handlers run, including types, unknown fields, nonblank strings, duplicate dependencies and conditional requirements. The task parser resolves installed roles and checks cross-task semantics, including earlier-phase dependencies, verification coverage and the total task limit across phases. It does not repeat schema validation
 
@@ -707,9 +713,9 @@ Inspect changed files, run focused tests, and report concrete defects
 
 ### 11.3 Subagent presets
 
-`/agents` lists only user profiles stored in `.data/agents/<role>/AGENT.md` under the configured data root, with `name`, `description` and optional `model` in frontmatter. Bundled roles are not listed and remain available without a user profile. The list is empty until a user profile exists. Only profiles for `scout`, `implement`, `verify` and `merge` are listed. Old profiles with other names are ignored, not deleted
+`/agents` has separate system and user role menus. System roles always exist and cannot be edited or deleted. Their execution settings are saved in `.data/agents/<role>/settings.json` without modifying bundled instructions. User roles are stored in `.data/agents/<name>/AGENT.md` under the configured data root, with `name`, `description`, `base`, `effort`, optional `model` and optional comma-separated `tools` in frontmatter. An absent tool list uses base-role defaults, while an empty list disables all tools. Global tool availability still applies
 
-`/agents` creates or edits a profile for a fixed role. Profiles supplement the bundled role prompt and cannot override tool permissions, pipeline requirements or final-answer headings. The chosen profile is snapshotted before execution so later edits cannot change an active task's instructions
+`/agents` creates, edits and deletes user roles and configures model, tools and effort for both role groups. User instructions supplement the immutable base prompt. The selected tools apply to both schema exposure and execution, while pipeline requirements, Git restrictions and final-answer contracts remain enforced. The chosen role is snapshotted before execution so later edits cannot change an active task's settings
 
 ### 11.4 Custom model-role prompts
 
@@ -718,6 +724,36 @@ Named user instructions are persisted under `prompts/<name>.md` and selected thr
 ### 11.5 Project instructions
 
 The project's root `AGENTS.md` is an agent-facing instruction file. It describes repository structure, code conventions and architecture constraints. It is not a replacement for `tests/architecture/ownership.py` or unit/integration tests. Add or revise rules there when they represent a durable repository contract, and update docs separately when the behavior of the software actually changes.
+
+### Installed plugins
+
+`/plugin` opens an interactive manager for installed packages and marketplace catalogs. Packages are stored under `<data-root>/plugins`, with an atomically saved `registry.json` and isolated package snapshots. Installation copies local directories or clones Git repositories. It does not install package dependencies
+
+```text
+/plugin install /absolute/path/to/plugin
+/plugin install owner/repository
+/plugin install https://github.com/owner/repository.git
+/plugin marketplace add anthropics/claude-plugins-official
+/plugin marketplace list
+/plugin marketplace browse claude-plugins-official
+/plugin install name@claude-plugins-official
+/plugin list
+/plugin disable name
+/plugin enable name
+/plugin update name
+/plugin remove name
+/plugin marketplace remove claude-plugins-official
+/plugin run name:instruction arguments
+/name:instruction arguments
+```
+
+Supported package manifests are `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `plugin.json`. Skill-only repositories with `skills/` or a root `SKILL.md` also work. Conventional `skills/`, `commands/`, and `agents/` directories are discovered alongside manifest-declared component paths. Instructions use `plugin:instruction` namespaces and appear in `/skills`. Markdown agent definitions are exposed as instructions, not additional worker roles. `$ARGUMENTS` is substituted when an instruction is invoked
+
+Claude-style `.claude-plugin/marketplace.json` catalogs support relative package paths and unpinned GitHub or Git URL sources. A marketplace must be registered explicitly before installing `name@marketplace`. Updating a package re-reads its original source and retains its enabled state
+
+Enabled packages contribute stdio MCP servers from `.mcp.json` or manifest `mcpServers`, and hooks from `hooks/hooks.json` or manifest `hooks`. `${CLAUDE_PLUGIN_ROOT}` and `${PLUGIN_ROOT}` expand to the installed snapshot directory. Changes reconnect MCP integrations and affect subsequent skill discovery and hook execution. Disabling or removing a package does not retract instructions already present in conversation history
+
+Compatibility is component-based, not universal emulation of another agent. Unsupported hook events, non-stdio MCP transports, and pinned external marketplace revisions fail installation explicitly. LSP plugins, external agent execution semantics, installation scripts, and automatic dependency installation are not implemented
 
 ## 12. Terminal interface and commands
 
@@ -768,8 +804,9 @@ The authoritative command list is `interfaces/cli/commands/definitions/catalog.p
 | `/permissions` | Review and edit tool permissions |
 | `/tools` | View and control tool availability |
 | `/skills` | Browse/manage reusable skill instructions |
+| `/plugin` | Install, browse, enable, disable, update, remove and run plugins |
 | `/agents` | Manage subagent presets |
-| `/tasks` | Inspect completed subagent work |
+| `/tasks` | Inspect completed subagent work using the same compact log format as the live agent screen |
 | `/ui` | Choose themes and configure notifications, blocks, and patch diffs |
 | `/plan` | Inspect/expand the current plan |
 | `/help` | Open the command reference |
@@ -790,13 +827,15 @@ The menu implementation is split among `interfaces/cli/commands/menus/` modules.
 
 ### 12.4 Git, diffs and history
 
-The Git menu displays file status and diffs, allows selecting changes and provides repository operations such as commit/stash/reset. The source uses dedicated Git backend services, not ad hoc shell text parsing inside widgets. Patch-tool results can display structured changes with contextual source formatting; `Ctrl+O` changes replay detail without mutating files. Created-file previews and patch diffs preserve syntax context across lines, including JavaScript inside HTML `<script>` blocks. HTML patch results retain preceding source context for replay, and HTML Git diffs include full source context so isolated changes and paginated views retain embedded-language highlighting
+The Git menu displays file status and diffs, allows selecting changes and provides repository operations such as commit/stash/reset. Long diff lines wrap to the available width without truncation, preserving syntax highlighting and change backgrounds, with line numbers shown only on the first visual row. The source uses dedicated Git backend services, not ad hoc shell text parsing inside widgets. Patch-tool results can display structured changes with contextual source formatting; `Ctrl+O` changes replay detail without mutating files. Created-file previews and patch diffs preserve syntax context across lines, including JavaScript inside HTML `<script>` blocks. HTML patch results retain preceding source context for replay, and HTML Git diffs include full source context so isolated changes and paginated views retain embedded-language highlighting
 
 ### 12.5 Themes, localization and UI configuration
 
 The terminal ships semantic color themes (including Dracula, Monokai, Catppuccin, Nord, Gruvbox, Tokyo Night, Solarized and One Dark) as inherited TOML resources with per-role overrides Locale assets under `resources/bundle/locales/` provide English and Russian text. Translation and formatting for interfaces live in `interfaces/shared`, while terminal-specific theme/layout logic stays under `interfaces/cli/ui`.
 
 `ui.toml` is the entry point for appearance. Its `extend` value is a single path, such as `builtin:themes/nord.toml` or `themes/personal.toml`. Relative paths are resolved from the containing file. Parent tables are merged recursively, arrays are replaced, and the current file wins. Multiple parents are not supported. Cycles, missing parents, unknown fields and invalid values raise errors instead of silently falling back
+
+Place custom theme files in the `themes/` directory next to `ui.toml`, normally `.data/themes/` or `$NECLI_HOME/themes/`. Each time the theme menu opens, `/ui` scans both built-in themes and user `*.toml` files. User themes appear as `themes/name`, so a user file can share a name with a built-in theme without hiding it. The theme screen has a list on the left and a live grid of read, grep, create, patch, shell, working, thinking and plan samples on the right. Samples use tool-style headers, summary markers and numbered output. Create and grep show three output rows, shell and thinking show five, and Working includes main/sub usage rows. Navigation only updates the preview. Enter applies the highlighted theme and Escape cancels. Narrow terminals show the list alone. Selecting a user theme saves `extend = "themes/name.toml"` and applies the appearance without restarting. Existing local overrides remain in effect. Previously printed terminal history is not recolored. A custom theme can start with `extend = "builtin:base.toml"` or inherit a built-in theme
 
 The complete defaults and commented sections live in `resources/bundle/ui/base.toml`. Built-in themes inherit this base. Sections include `colors`, `symbols`, `menu_icons`, `menu_permission_roles`, `spacing`, `borders`, `animation`, `tools`, `tool_categories`, `terminal_styles`, `styles`, `syntax`, `limits`, `paddings`, `spinner`, `diff`, `diff_colors`, `live_stream`, `subagent`, `activity_icons` and `mascot`. Terminal styles reference semantic colors using braces, such as `"bold {accent}"`. Syntax token styles use Pygments notation. Border names use Rich box names such as `SIMPLE`, `SQUARE`, or `ROUNDED`. Unknown box and Rich spinner names are rejected. Repeated border, cursor, password and bar glyphs must occupy one terminal cell. Padding arrays accept one, two or four nonnegative entries. Menu icon overrides apply directly where menu rows are produced. ANSI emphasis uses the same `styles.strong` and `styles.secondary` settings as Rich text. `symbols.ellipsis` controls clipping markers. Preview, compact tool-summary, and subagent-summary widths, reasoning-gutter width, onboarding layout dimensions, and progress-bar width are configured under `limits`. Task-history and plan indentation are configured under `spacing`. Markdown emphasis retains its semantic formatting. Terminal reset, cursor movement and internal progress markers are protocol controls, not appearance settings. Empty diff color strings use the corresponding semantic palette role
 
@@ -836,7 +875,7 @@ Instances must run on the same machine and share the same runtime home (`NECLI_H
 
 Editing and deleting entries require an unowned bot. Chat discovery also takes an exclusive reservation and never runs alongside an active polling transport. Switching reserves and checks the target before stopping the old connection. Old queues, pending interactions and frontend tasks are finished before the new transport starts. Restrict access to every authorized chat because the bridge can trigger real tool execution and, when enabled, desktop control
 
-The bridge sends progress and final results through the event projection. Silent mode buffers routine turn delivery while allowing urgent/interactive prompts and specific controls to bypass the buffer. Long messages and tool details may be represented through separate messages or interactive cards rather than raw terminal ANSI output.
+The bridge sends progress and final results through the event projection. Terminal user submissions are mirrored immediately, including while silent mode is enabled or another turn is active. User turns started from either the terminal or Telegram create an immediate task status message with periodically refreshed request, token and tool counters. Silent mode buffers routine turn delivery while allowing user submissions, task status, urgent/interactive prompts and specific controls to bypass the buffer. Long messages and tool details may be represented through separate messages or interactive cards rather than raw terminal ANSI output
 
 The SQLite catalog file is stored with owner-only permissions inside a private pool directory. Keep the runtime home private because bot tokens are stored there
 

@@ -111,7 +111,7 @@ class ModelInvocationService:
         self._sanitize = sanitize
         self._prune_options = prune_options
 
-    async def send(self, *, text: str | None, system_prompt: str = "", on_chunk: Callable | None = None, tools: list[dict] | None = None, images: list | None = None, on_reasoning_chunk: Callable | None = None, on_tool_chunk: Callable | None = None, tool_results: list[dict] | None = None, extras: str | None = None, background_notifications: list | None = None, persist_text: str | None = None, model: str | None = None, generation_options: dict | None = None, event_sink: EventSink | None = None) -> dict:
+    async def send(self, *, text: str | None, system_prompt: str = "", on_chunk: Callable | None = None, tools: list[dict] | None = None, images: list | None = None, on_reasoning_chunk: Callable | None = None, on_tool_chunk: Callable | None = None, tool_results: list[dict] | None = None, extras: str | None = None, background_notifications: list | None = None, result_cache: ResultCachePort | None = None, persist_text: str | None = None, model: str | None = None, generation_options: dict | None = None, event_sink: EventSink | None = None) -> dict:
         """Execute a model round preserving native history, images and partial responses"""
         session = self._session
         request_id = session.request_count + 1
@@ -132,7 +132,11 @@ class ModelInvocationService:
 
         pending = _pending_native_tool_calls(messages=messages)
         results = []
-        notifications = [_background_notification_message(notification=notification, cache=self._cache) for notification in background_notifications or []]
+
+        if result_cache is None:
+            result_cache = self._cache
+
+        notifications = [_background_notification_message(notification=notification, cache=result_cache) for notification in background_notifications or []]
         image_message = None
         image_parts = []
 
@@ -378,7 +382,7 @@ class ApplicationModelConversation:
                 if request.stream:
                     callback = on_text
 
-                result = await self._invoker.send(text=text, system_prompt=request.system_prompt, on_chunk=callback, on_reasoning_chunk=on_reasoning, on_tool_chunk=on_tools, tools=tools, images=[image.path for image in request.images], tool_results=list(request.tool_results) or None, extras=extras, background_notifications=list(request.background_notifications) or None, persist_text=request.persist_text, generation_options=parameters, event_sink=request.event_sink)
+                result = await self._invoker.send(text=text, system_prompt=request.system_prompt, on_chunk=callback, on_reasoning_chunk=on_reasoning, on_tool_chunk=on_tools, tools=tools, images=[image.path for image in request.images], tool_results=list(request.tool_results) or None, extras=extras, background_notifications=list(request.background_notifications) or None, result_cache=request.result_cache, persist_text=request.persist_text, generation_options=parameters, event_sink=request.event_sink)
                 usage = map_token_usage(value=result.get("usage") or {})
                 queue.put_nowait(UsageUpdate(usage=usage))
                 queue.put_nowait(Completed(message=map_model_message(result=result), stop_reason=result.get("finish_reason") or "", usage=usage, metadata=result))

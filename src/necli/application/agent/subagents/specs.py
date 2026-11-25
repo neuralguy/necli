@@ -11,9 +11,6 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
     """Resolve a schema-validated task and its runtime role contract"""
     role = raw.get("role", "implement").strip()
 
-    if role == "merge":
-        raise ValueError(f"{location}: merge is reserved for automatic orchestration")
-
     preset = None
     preset_name = None
 
@@ -22,14 +19,21 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
 
         if preset is not None:
             preset_name = role
+            role = preset.base
+
+    if role == "merge":
+        raise ValueError(f"{location}: merge is reserved for automatic orchestration")
+
+    if role not in {"scout", "implement", "verify"}:
+        raise ValueError(f"{location}: unknown role {role!r}")
 
     acceptance = [item.strip() for item in raw.get("acceptance", [])]
 
     if role == "implement" and not acceptance:
         raise ValueError(f"{location}: implement requires acceptance criteria")
 
-    model = raw.get("model")
-    provider = raw.get("provider")
+    model = raw.get("model", "default")
+    provider = raw.get("provider", "default")
 
     if model is not None:
         model = model.strip()
@@ -37,14 +41,12 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
         if model in ("main", "help"):
             raise ValueError(f"{location}: model {model!r} is reserved for internal routing")
 
-    if (model is None) != (provider is None):
-        raise ValueError(f"{location}: model and provider must be specified together")
-
     return SubagentTask(
         prompt=raw["prompt"].strip(), label=raw["label"].strip(),
         role=role, model=model, provider=provider, preset=preset_name, preset_snapshot=preset,
         depends_on=list(raw.get("depends_on", [])), acceptance=acceptance,
-        phase=phase, phase_index=phase_index, brief=brief,
+        phase=phase, phase_index=phase_index, brief=brief, effort=raw.get("effort", "default"),
+        code=raw.get("code", False),
     )
 
 

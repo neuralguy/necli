@@ -184,8 +184,18 @@ class SubagentOrchestrator:
             for index, (task, result) in enumerate(zip(tasks, results))
             if task.role == "implement"
         )
+        preset = self._preset_service.load(name="verify")
+
+        if preset is not None and preset.path.parent != self._preset_service.repository.directory:
+            preset = None
+
+        preset_model = None
+
+        if preset is not None:
+            preset_model = preset.model
+
         provider_id, model_id = resolve_subagent_task_model(
-            requested_model=None, requested_provider=None, preset_model=None,
+            requested_model=None, requested_provider=None, preset_model=preset_model,
             role="verify", model_route=None,
             default_provider_id=self._model.provider_id, default_model_id=self._model.model_id,
             routes=self._routes, providers=self._providers,
@@ -195,7 +205,7 @@ class SubagentOrchestrator:
         index = self._next_worker_index
         self._next_worker_index += 1
         worker = _ApiSubagentRunner(
-            index=index, role="verify", lease=review_lease,
+            index=index, role="verify", lease=review_lease, preset=preset,
             prompt=(
                 "INTEGRATION REVIEW. Independently test the FINAL combined code in your "
                 "assigned worktree. Focus on cross-component behavior and regressions "
@@ -212,7 +222,7 @@ class SubagentOrchestrator:
             prompt_builder=self._prompt_builder,
             build_system_extension=self._build_system_extension,
             catalog=self._catalog,
-            executor=self._executor_factory(control=control, role="verify"),
+            executor=self._executor_factory(control=control, role="verify", preset=preset),
             store=store, foreground_timeout_seconds=self._foreground_timeout_seconds,
             diagnostics=self._diagnostics, max_context_tokens=500_000,
             max_wall_sec=3600, wave_size=1,
@@ -362,7 +372,7 @@ class SubagentOrchestrator:
             )),
             prompt_builder=self._prompt_builder,
             build_system_extension=self._build_system_extension,
-            catalog=self._catalog, executor=self._executor_factory(control=control, role="merge"),
+            catalog=self._catalog, executor=self._executor_factory(control=control, role="merge", preset=preset),
             store=store, foreground_timeout_seconds=self._foreground_timeout_seconds,
             diagnostics=self._diagnostics, max_context_tokens=500_000,
             max_wall_sec=3600, wave_size=1,

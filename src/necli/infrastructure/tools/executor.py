@@ -77,7 +77,12 @@ class RegistryToolExecutor:
         normalized, error = validate_and_normalize(tool_name=call.tool_name, args=call.args, descriptor=descriptor)
 
         if error:
-            return ToolResult(name=call.tool_name, status="error", output=error, exit_code=1, command=call.command, source_call_id=call.id)
+            result = ToolResult(name=call.tool_name, status="error", output=error, exit_code=1, command=call.command, source_call_id=call.id)
+
+            if descriptor.category != "control":
+                self.event_sink.emit(event=ToolFinished(call=call, result=result, elapsed_seconds=0.0))
+
+            return result
 
         call.args = normalized
 

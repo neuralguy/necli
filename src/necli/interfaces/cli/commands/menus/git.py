@@ -263,6 +263,7 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
     lexer = _lexer_for(path=path)
     output: list[str] = []
     highlighted: dict[tuple[int, str], Text] = {}
+    console = Console(width=width)
 
     for side, excluded in (("old", "add"), ("new", "delete")):
         source = [
@@ -323,11 +324,7 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
             body.append_text(highlighted[index, side])
 
         body_width = max(1, width - gutter.cell_len)
-        body.truncate(
-            body_width,
-            overflow="ellipsis",
-            pad=kind in ("add", "delete"),
-        )
+        wrapped = body.wrap(console=console, width=body_width, overflow="fold", no_wrap=False)
 
         if kind in ("add", "delete"):
             background_role = "diff_del_bg"
@@ -336,11 +333,16 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
                 background_role = "diff_add_bg"
 
             bg_color = t(role=background_role)
-            body.stylize(f"on {bg_color}")
 
-        row = gutter + body
-        row.no_wrap = True
-        output.append(bridge.to_ansi(row, max(8, width + 1)).rstrip("\n"))
+            for part in wrapped:
+                part.pad_right(count=body_width - part.cell_len)
+                part.stylize(style=f"on {bg_color}")
+
+        for part in wrapped:
+            row = gutter + part
+            row.no_wrap = True
+            output.append(bridge.to_ansi(renderable=row, width=max(8, width + 1)).rstrip("\n"))
+            gutter = Text(" " * gutter.cell_len)
 
     return output
 

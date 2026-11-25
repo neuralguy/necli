@@ -86,8 +86,11 @@ class AgentPresetRepository(Protocol):
     def load(self, name: str) -> AgentPreset | None:
         """Loads an agent preset by name"""
 
-    def create(self, *, name: str, description: str, body: str, model: str | None = None, base: str = "implement") -> AgentPreset:
+    def create(self, *, name: str, description: str, body: str, model: str | None = None, base: str = "implement", effort: str = "default", tools: tuple[str, ...] | None = None) -> AgentPreset:
         """Writes and returns a new agent preset"""
 
+    def configure(self, *, name: str, model: str | None, effort: str, tools: tuple[str, ...] | None) -> AgentPreset:
+        """Persist execution settings without changing role instructions"""
+
     def remove(self, *, name: str) -> bool:
-        """Deletes an agent preset and reports whether it existed"""
+        """Deletes a user preset and reports whether it existed"""

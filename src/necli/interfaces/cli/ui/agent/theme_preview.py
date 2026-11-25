@@ -1,179 +1,199 @@
 from io import StringIO
 
+from pygments.style import Style as PygmentsStyle
+from pygments.token import string_to_tokentype
+from rich.cells import cell_len
 from rich.console import Console, Group
+from rich.syntax import PygmentsSyntaxTheme, Syntax
+from rich.table import Table
 from rich.text import Text
 
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui.configuration.i18n import t as _i18n
-from necli.interfaces.cli.ui.text_layout import visible_width
 
 
-def _darken(color: str, factor: float) -> str:
-    """Scale one hexadecimal color for the preview animation frame"""
-    raw = str(color).removeprefix("#")
+def render_theme_preview(
+    colors: dict, width: int = 76, *, configuration: dict | None = None,
+) -> str:
+    """Render a compact grid of tool and agent blocks without applying a theme"""
+    if configuration is None:
+        configuration = {
+            key: ui_for_render().get(path=key)
+            for key in ("tools", "styles", "symbols", "syntax", "diff_colors")
+        }
 
-    if len(raw) == 3:
-        raw = "".join(char * 2 for char in raw)
+    columns = max(1, min(3, width // 26))
+    column_width = (width - (columns - 1)) // columns
+    styles = configuration["styles"]
+    symbols = configuration["symbols"]
+    syntax = configuration["syntax"]
+    syntax_style = type(
+        "PreviewStyle",
+        (PygmentsStyle,),
+        {
+            "background_color": syntax["background"],
+            "highlight_color": syntax["highlight"],
+            "styles": {
+                string_to_tokentype(s=token): value
+                for token, value in syntax["tokens"].items()
+            },
+        },
+    )
 
-    if len(raw) != 6:
-        return color
+    def header(*, tool: str, argument: str = "") -> Text:
+        """Build one configured sample header"""
+        entry = configuration["tools"][tool]
+        label = f"{entry['emoji']} {entry['label']}".strip()
 
-    if not all(character in "0123456789abcdefABCDEF" for character in raw):
-        return color
+        if argument:
+            label = f"{label}({argument})"
 
-    channels = [int(raw[index : index + 2], 16) for index in (0, 2, 4)]
+        title = Text(text=label, style=f"{styles['strong']} {colors[entry['color_role']]}")
+        title.append(text=f"  {symbols['done']}", style=colors["success"])
+        return title
 
-    return "#" + "".join(f"{round(channel * factor):02x}" for channel in channels)
+    def summary(*, text: str, role: str = "info") -> Text:
+        """Render the shared tool summary indentation and marker"""
+        return Text(text=f"  {symbols['summary_prefix'].rstrip()} {text}", style=colors[role])
 
+    def code(*, source: str) -> Group:
+        """Render numbered source rows with the same gutter and background as tool output"""
+        highlighted = Syntax(
+            code=source, lexer="python", theme=PygmentsSyntaxTheme(theme=syntax_style),
+        ).highlight(code=source)
+        rows = []
 
-def _tool_disp(tool: str) -> tuple[str, str]:
-    """Return the configured display label and palette role for a tool"""
-    info = ui_for_render().tool(name=tool)
-    emoji = info["emoji"].strip()
-    label = info["label"]
-    role = info["color_role"]
-    return f"{emoji} {label}".strip(), role
+        for index, line in enumerate(highlighted.split(separator="\n"), start=1):
+            row = Text(text=f"      {index} ", style=colors["fg_primary"])
+            line.set_length(new_length=max(1, column_width - 8))
+            line.stylize(style=f"on {colors['bg_thinking']}")
+            row.append_text(text=line)
+            rows.append(row)
 
+        return Group(*rows)
 
-def _hdr(
-    tool: str,
-    arg: str,
-    colors: dict,
-    *,
-    status: tuple[str, str] | None = None,
-    status_color: str | None = None,
-) -> Text:
-    """Build one compact tool header for the preview"""
-    name, role = _tool_disp(tool=tool)
-    color = colors[role]
-    txt = Text()
-    txt.append(f"{name}(", style=f"{ui_for_render().get(path='styles.strong')} {color}")
-    txt.append(arg, style=f"{ui_for_render().get(path='styles.strong')} {color}")
-    txt.append(")", style=f"{ui_for_render().get(path='styles.strong')} {color}")
+    patch = [
+        header(tool="patch_file", argument="test.py"),
+        summary(text="1 changed, +1 added, -1 removed", role="warning"),
+    ]
 
-    if status:
-        icon, elapsed = status
-        txt.append("  ", style=ui_for_render().get(path="styles.plain"))
-        txt.append(icon, style=status_color or colors.get("success"))
-
-        if elapsed:
-            txt.append(f" {elapsed}", style=ui_for_render().get(path="styles.secondary"))
-
-    return txt
-
-
-def render_theme_preview(colors: dict, width: int = 76) -> str:
-    """Render representative compact terminal blocks with a supplied palette"""
-    accent = colors["accent"]
-    success = colors["success"]
-    warning = colors["warning"]
-    info = colors["info"]
-    dim_text = colors["dim_text"]
-    fg_primary = colors["fg_primary"]
-
-    parts: list = []
-
-    response = Text()
-    response.append(ui_for_render().get(path="symbols.active") + " ", style=f"{ui_for_render().get(path='styles.strong')} {success}")
-    response.append("Done: renamed old_handler → new_handler", style=ui_for_render().get(path="styles.plain"))
-    parts.append(response)
-    parts.append(Text(""))
-
-    parts.append(_hdr(tool="read", arg="main.py", colors=colors))
-    read_sum = Text()
-    read_sum.append("  " + ui_for_render().get(path="symbols.summary_prefix"), style=info)
-    read_sum.append("main.py lines 1-42", style=info)
-    parts.append(read_sum)
-    parts.append(Text(""))
-
-    parts.append(_hdr(tool="shell", arg="ls -la src/", colors=colors, status=(ui_for_render().get(path="symbols.done"), "0.1s")))
-    shell_line = Text("      1 ", style=colors["fg_primary"])
-    shell_line.append("total 24", style=ui_for_render().get(path="styles.plain"))
-    parts.append(shell_line)
-    parts.append(
-        Text(
-            "        " + _i18n(key="compact.more_lines", n=7),
-            style=f"{ui_for_render().get(path='styles.emphasis')} {dim_text}",
+    for number, prefix, source, role in (
+        (1, configuration["diff_colors"]["prefix_delete"], "old = True", "del"),
+        (1, configuration["diff_colors"]["prefix_add"], "new = True", "add"),
+        (2, configuration["diff_colors"]["prefix_delete"], "count = 1", "del"),
+        (2, configuration["diff_colors"]["prefix_add"], "count = 2", "add"),
+    ):
+        row = Text(text=f"      {number} ", style=colors["fg_primary"])
+        content = f"{prefix}{source}"
+        content += " " * max(0, column_width - 8 - cell_len(content))
+        row.append(
+            text=content,
+            style=f"{colors[f'diff_{role}_fg']} on {colors[f'diff_{role}_bg']}",
         )
-    )
-    parts.append(Text(""))
+        patch.append(row)
 
-    parts.append(_hdr(tool="patch_file", arg="main.py", colors=colors, status=(ui_for_render().get(path="symbols.done"), "0.3s")))
-    patch_sum = Text("  " + ui_for_render().get(path="symbols.summary_prefix"), style=warning)
-    patch_sum.append("1 changed", style=warning)
-    parts.append(patch_sum)
+    shell_rows = []
 
-    bg_del = colors["diff_del_bg"]
-    bg_add = colors["diff_add_bg"]
-    fg_del = colors["diff_del_fg"]
-    fg_add = colors["diff_add_fg"]
-    pref_del = ui_for_render().get(path="diff_colors.prefix_delete")
-    pref_add = ui_for_render().get(path="diff_colors.prefix_add")
-    # Available diff-body width in terminal cells
-    body_w = max(8, width - 6 - 1 - len(pref_del) - 2)
+    for index, line in enumerate(("app.py", "test.py", "config.toml", "README.md", "tests/"), start=1):
+        if index == 1:
+            prefix = f"  {symbols['summary_prefix'].rstrip()} {index} "
+        else:
+            prefix = f"    {index} "
 
-    def _diff_row(num: str, sign: str, text: str, fg: str, bg: str) -> Text:
-        """Build one fixed-width diff row for the preview"""
-        prefix = Text(f"      {num} ", style=colors["fg_primary"])
-        sign_t = Text(sign, style=f"{ui_for_render().get(path='styles.strong')} {fg} on {bg}")
-        body = Text(text, style=f"{fg} on {bg}")
-        pad = body_w - visible_width(s=text)
+        shell_rows.append(Text(text=f"{prefix}{line}", style=colors["fg_primary"]))
 
-        if pad > 0:
-            body.append(" " * pad, style=f"on {bg}")
+    thoughts = []
 
-        return prefix + sign_t + body
+    for index, line in enumerate(("Inspect the input", "Find the handler", "Check return values", "Update the code", "Run focused tests")):
+        prefix = "     "
 
-    parts.append(_diff_row("12", pref_del, "return req.data", fg_del, bg_del))
-    parts.append(_diff_row("12", pref_add, "return req.data.strip()", fg_add, bg_add))
-    parts.append(Text(""))
+        if index == 0:
+            prefix = f"   {symbols['summary_prefix']}"
 
-    parts.append(
-        _hdr(
-            tool="create_file",
-            arg="new_handler.py",
-            colors=colors,
-            status=(ui_for_render().get(path="symbols.done"), ""),
-            status_color=success,
+        row = Text(text=prefix, style=colors["dim_text"])
+        content = line + " " * max(0, column_width - cell_len(prefix) - cell_len(line))
+        row.append(text=content, style=f"{styles['thought']} {colors['dim_text']} on {colors['bg_thinking']}")
+        thoughts.append(row)
+
+    working_rows = []
+
+    for branch, label, requests, calls in (
+        (symbols["summary_branch"], "main", 2, 3),
+        (symbols["summary_last"], "sub", 1, 2),
+    ):
+        row = Text(text=branch, style=colors["dim_text"])
+        row.append(
+            text=f"{label} {requests} {symbols['requests']}{symbols['separator']}"
+            f"{calls} {symbols['calls']}{symbols['separator']}"
+            f"{symbols['cache_tokens']}0 {symbols['input_tokens']}128 {symbols['output_tokens']}64",
+            style=colors["fg_primary"],
         )
+        working_rows.append(row)
+
+    samples = [
+        Group(
+            header(tool="read", argument="test.py"),
+            summary(text="test.py · 1 line"),
+            code(source="value = 42"),
+        ),
+        Group(
+            header(tool="grep", argument="value"),
+            summary(text="3 results in 1 file"),
+            Text(text="  test.py:1: value = 42", style=colors["info"]),
+            Text(text="  test.py:2: value += 1", style=colors["info"]),
+            Text(text="  test.py:3: print(value)", style=colors["info"]),
+        ),
+        Group(
+            header(tool="create_file", argument="app.py"),
+            summary(text="3 lines"),
+            code(source='def greet():\n    return "hello"\ngreet()'),
+        ),
+        Group(*patch),
+        Group(
+            header(tool="shell", argument="ls"),
+            *shell_rows,
+        ),
+        Group(
+            Text(text=f"{symbols['thinking_emoji']} Thinking", style=colors["dim_alt"]),
+            *thoughts,
+        ),
+        Group(
+            Text(text="Working  3s", style=f"{styles['strong']} {colors['accent']}"),
+            *working_rows,
+        ),
+        Group(
+            Text(
+                text=f"{configuration['tools']['plan']['emoji']} Plan [1/3]  Ctrl+O",
+                style=f"{styles['strong']} {colors['info']}",
+            ),
+            Text(text=f"   1. {symbols['plan_done']} Read", style=colors["success"]),
+            Text(text=f"   2. {symbols['plan_active']} Update", style=colors["info"]),
+            Text(text=f"   3. {symbols['plan_pending']} Test", style=styles["secondary"]),
+        ),
+    ]
+    output = StringIO()
+    console = Console(
+        file=output, highlight=False, force_terminal=True,
+        width=width, color_system="truecolor",
     )
-    parts.append(Text(""))
+    rows = []
 
-    parts.append(_hdr(tool="grep", arg="new_handler -> src/", colors=colors, status=(ui_for_render().get(path="symbols.done"), "0.1s")))
-    grep_sum = Text("  " + ui_for_render().get(path="symbols.summary_prefix"), style=info)
-    grep_sum.append("main.py:42: def new_handler(req):", style=info)
-    parts.append(grep_sum)
-    parts.append(Text(""))
+    for start in range(0, len(samples), columns):
+        grid = Table.grid(padding=(0, 1), expand=False)
+        row_samples = samples[start : start + columns]
 
-    working_hdr = Text()
-    factors = ui_for_render().get(path="animation.preview_brightness")
+        for index, sample in enumerate(row_samples):
+            cell_width = column_width
 
-    for index, char in enumerate("Working"):
-        factor = factors[index % len(factors)]
-        color = _darken(color=accent, factor=factor)
-        working_hdr.append(char, style=f"{ui_for_render().get(path='styles.strong')} {color}")
+            if columns == 3 and index == 1:
+                cell_width = min(column_width, console.measure(renderable=sample).maximum)
 
-    working_hdr.append(" 3s", style=ui_for_render().get(path="styles.secondary"))
-    parts.append(working_hdr)
-    working_sum = Text("  " + ui_for_render().get(path="symbols.summary_prefix"), style=ui_for_render().get(path="styles.secondary"))
-    working_sum.append(f"2 calls{ui_for_render().get(path='symbols.separator')}8.4k tokens", style=fg_primary)
-    parts.append(working_sum)
-    parts.append(Text(""))
+            grid.add_column(width=cell_width, overflow="crop", no_wrap=True)
 
-    prompt = Text()
-    prompt.append(ui_for_render().get(path="symbols.mode_agent") + " ", style=f"{ui_for_render().get(path='styles.strong')} {accent}")
-    prompt.append(ui_for_render().get(path="symbols.prompt"), style=f"{ui_for_render().get(path='styles.strong')} {success}")
-    parts.append(prompt)
+        grid.add_row(*row_samples)
+        rows.append(grid)
 
-    body = Group(*parts)
+        if columns >= 3 and start + columns < len(samples):
+            rows.append(Text(text=""))
 
-    buf = StringIO()
-    render_console = Console(
-        file=buf,
-        highlight=False,
-        force_terminal=True,
-        width=width,
-        color_system="truecolor",
-    )
-    render_console.print(body)
-    return buf.getvalue()
+    console.print(Group(*rows))
+    return output.getvalue()

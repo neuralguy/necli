@@ -36,15 +36,16 @@ def _remove_optional_nulls(
     for key, value in args.items():
         property_schema = properties.get(key)
 
-        if key in required or not isinstance(property_schema, dict):
+        if not isinstance(property_schema, dict):
             normalized[key] = value
             continue
 
-        if value is None:
-            continue
+        if key not in required:
+            if value is None:
+                continue
 
-        if value == "null" and property_schema.get("type") != "string":
-            continue
+            if value == "null" and property_schema.get("type") != "string":
+                continue
 
         if isinstance(value, dict):
             value = _remove_optional_nulls(args=value, schema=property_schema)

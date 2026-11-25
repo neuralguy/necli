@@ -9,6 +9,7 @@ from necli.infrastructure.configuration._sync import synchronized
 from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import BASE_DIR
+from necli.infrastructure.plugins import FilesystemPluginManager
 
 MCP_FILE = BASE_DIR / "mcp_servers.json"
 _load_failed = False
@@ -61,7 +62,7 @@ def _save(data: dict) -> None:
 @synchronized(_LOCK)
 def list_servers() -> list[dict]:
     """Return isolated server configurations"""
-    return copy.deepcopy(_load().get("servers", []))
+    return copy.deepcopy(_load().get("servers", [])) + FilesystemPluginManager().mcp_servers()
 
 
 @synchronized(_LOCK)
