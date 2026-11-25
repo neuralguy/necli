@@ -12,6 +12,7 @@ from necli.core.models.providers import (
     ProviderDescriptor,
     ProviderTemplate,
 )
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram import models_menu, providers, status
 
 
@@ -150,33 +151,30 @@ def test_model_selection_rejects_stale_index():
 
 
 @pytest.mark.parametrize(
-    "active_router,expected,other",
-    [
-        ("first-router", "12.5", "80"),
-        ("second-router", "80", "12.5"),
-    ],
+    ("active_router", "expected"),
+    [("first-router", "12.5"), ("second-router", "80")],
 )
-def test_status_balance_uses_active_router(active_router, expected, other):
+def test_status_balance_uses_active_router(active_router, expected):
     """Balance lookups use the selected route rather than another run's route."""
     provider = SimpleNamespace(
         descriptor=ProviderDescriptor(
-            id=active_router, name="Router", capabilities=ProviderCapabilities(composite=True)
+            id="routers", name="Router", capabilities=ProviderCapabilities(composite=True)
         ),
         models=(),
     )
     provider_service = SimpleNamespace(
-        get_provider=lambda *, provider_id: provider if provider_id == active_router else None,
+        get_provider=lambda *, provider_id: provider if provider_id == "routers" else None,
         execute=Mock(
             side_effect=lambda *, command: {"first-router": 12.5, "second-router": 80.0}[
                 command.provider_id
             ]
         ),
     )
-    session = SimpleNamespace(context_tokens=150, message_count=1, total_cost=0.5)
+    session = SimpleNamespace(context_tokens=150, message_count=0, total_cost=0, messages=[])
     runtime = SimpleNamespace(
         session=session,
         agent_run=SimpleNamespace(
-            model=SimpleNamespace(provider_id=active_router, model_id="model")
+            model=SimpleNamespace(provider_id="routers", model_id=active_router)
         ),
         mode="agent",
         model_label="router model",
@@ -187,8 +185,9 @@ def test_status_balance_uses_active_router(active_router, expected, other):
         services=services,
         bridge=SimpleNamespace(agent_busy=False),
         projection=SimpleNamespace(working=None),
-        localization=SimpleNamespace(t=loc),
+        localization=Localization(settings=Settings()),
     )
-    assert expected in result
-    assert other not in result
+    assert [line for line in result.splitlines() if line.startswith("<b>Balance:")] == [
+        f"<b>Balance:</b> {expected}$",
+    ]
     assert provider_service.execute.call_args.kwargs["command"].provider_id == active_router

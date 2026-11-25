@@ -81,9 +81,8 @@ def test_display_preferences_persist_and_control_file_rendering(tmp_path: Path, 
 
     with use_ui_settings(settings=restored):
         tool_view.show_tool_combined(call=call, result=result)
-
-    output = StringIO()
-    Console(file=output, width=100).print(rendered[0])
+        output = StringIO()
+        Console(file=output, width=100).print(rendered[0])
     assert "marker_00" in output.getvalue()
     assert ("marker_19" in output.getvalue()) is expanded
 

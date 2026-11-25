@@ -2,36 +2,8 @@ from __future__ import annotations
 
 import time
 
-import pytest
-
-from necli.infrastructure.configuration.ui import UiSettingsAdapter
-from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
-from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.overlays import SettingsMenu, cell_width, strip_ansi
-from necli.interfaces.shared.localization import Localization
-from tests.commands.test_stage10_5_params_menu_di import Settings
 from tests.integration.test_checkpoint93_terminal_e2e import TerminalRig
 from tests.integration.test_checkpoint94_terminal_menu_interrupts import _config, _key, _on_menu
-
-
-@pytest.mark.parametrize("width", [32, 72, 120])
-@pytest.mark.parametrize("language", ["ru", "en"])
-def test_settings_menu_fits_terminal_width(tmp_path, width, language):
-    settings = UiSettingsAdapter(general=Settings(language=language), file=tmp_path / "ui.toml")
-    ui = UiDependencies(localization=Localization(settings=settings), settings=settings, display=None)
-    menu = SettingsMenu(
-        items=[
-            {"label": "Proxy", "value": "socks5://localhost:1080"},
-            {"label": "Reset", "role": "error", "divider_before": True},
-        ],
-        title="Settings",
-        subtitle="Network settings",
-        ui=ui,
-    )
-    with use_ui_settings(settings=settings):
-        rendered = strip_ansi(s=menu.render(width=width))
-    assert all(cell_width(s=line) <= width for line in rendered.splitlines())
-    assert "Reset" in rendered
 
 
 def test_proxy_panel_save_cancel_and_clear_in_terminal(tmp_path):

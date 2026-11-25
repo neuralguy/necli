@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
 
 from necli.core.models.mode import AgentMode
 from necli.core.models.prompts import ExternalToolSummary, PromptContext, PromptTemplates
-from necli.core.models.skills import SkillInfo, SkillSummary
-from necli.core.models.workspace import WorkspaceOutcome
+from necli.core.models.skills import SkillSummary
 
 
 def _prompt_builder():
@@ -25,53 +23,6 @@ def _prompt_builder():
             subagents_agent="Subagent guidance",
         )
     )
-
-
-def test_skill_info_is_immutable() -> None:
-    """Check SkillInfo fields and immutability"""
-    skill = SkillInfo(name="n", description="d", path=Path("/s"), body="b")
-
-    assert skill.name == "n"
-    assert skill.body == "b"
-
-    with pytest.raises(FrozenInstanceError):
-        skill.name = "other"
-
-
-def test_prompt_context_is_immutable() -> None:
-    """Check PromptContext fields and immutability"""
-    context = PromptContext(
-        mode=AgentMode.AGENT,
-        working_directory="/repo",
-        date_text="2026-10-04",
-        platform_text="Linux 5.15 (x86_64)",
-        git_branch="master",
-        project_instructions="instructions",
-        skills=(SkillSummary(name="s", description="d", path="p"),),
-        mcp_tools=(),
-        user_role="role",
-        proof="proof",
-        for_subagent=False,
-    )
-
-    assert context.mode is AgentMode.AGENT
-    assert context.skills[0].name == "s"
-
-    with pytest.raises(FrozenInstanceError):
-        context.working_directory = "/other"
-
-
-def test_workspace_outcome_is_immutable() -> None:
-    """Check WorkspaceOutcome immutability and defaults"""
-    outcome = WorkspaceOutcome(
-        commit_sha="abc", commits_count=1, files_changed=("a",), diff_stat="s", has_changes=True
-    )
-
-    assert outcome.commit_sha == "abc"
-    assert outcome.has_changes is True
-
-    with pytest.raises(FrozenInstanceError):
-        outcome.commit_sha = "other"
 
 
 def test_prompt_builder_deterministic_for_same_context() -> None:

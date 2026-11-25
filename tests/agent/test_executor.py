@@ -197,14 +197,18 @@ async def test_execution_events_effects_and_directory(tmp_path):
 
 @pytest.mark.asyncio
 async def test_finish_is_not_counted_as_a_work_tool(tmp_path):
-    """Preserve completion results without counting or displaying a tool invocation"""
+    """Preserve completion checkpoints without counting finish as task work"""
     context, events, _ = execution(tmp_path=tmp_path, policy=Policy(allowed=True))
     context.tool_executor.registry.register(tool=FINISH)
     context._turn_stats = Mock()
     results = await execute_and_show_async(calls=[ToolCall(command="finish", tool_name="finish", args={"text": "Hello"}, id="end")], event_handler=context.event_handler, context=context)
     assert results[0].output == "Hello"
     context._turn_stats.add_tool_call.assert_not_called()
-    assert [type(event).__name__ for event in events] == ["ToolBatchStarted", "ToolBatchFinished"]
+    assert [type(event).__name__ for event in events] == [
+        "ToolBatchStarted", "ToolCheckpoint", "ToolCheckpoint", "ToolBatchFinished",
+    ]
+    assert events[1].result is None
+    assert events[2].result is results[0]
 
 
 @pytest.mark.asyncio
@@ -239,7 +243,9 @@ async def test_policy_failure_finishes_batch(tmp_path):
             context=context,
         )
 
-    assert [type(event).__name__ for event in events] == ["ToolBatchStarted", "ToolBatchFinished"]
+    assert [type(event).__name__ for event in events] == [
+        "ToolBatchStarted", "ToolCheckpoint", "ToolBatchFinished",
+    ]
 
 
 @pytest.mark.asyncio
@@ -266,7 +272,9 @@ async def test_cancellation_finishes_batch(tmp_path):
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    assert [type(event).__name__ for event in events] == ["ToolBatchStarted", "ToolBatchFinished"]
+    assert [type(event).__name__ for event in events] == [
+        "ToolBatchStarted", "ToolCheckpoint", "ToolBatchFinished",
+    ]
 
 
 @pytest.mark.asyncio

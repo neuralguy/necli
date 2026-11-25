@@ -89,7 +89,8 @@ def test_reflect_executes_request_with_state_projection(monkeypatch):
     from necli.application.agent.requests import AgentRunRequest
 
     received = []
-    session = SimpleNamespace(add_system_message=lambda **kwargs: None)
+    recorded = []
+    session = SimpleNamespace(add_runtime_event=lambda *, content, model: recorded.append((content, model)))
 
     async def execute(*, request):
         received.append(request)
@@ -116,6 +117,7 @@ def test_reflect_executes_request_with_state_projection(monkeypatch):
         shell=None,
         interrupt_controller=object(),
         model_routes=SimpleNamespace(action_uses_helper=lambda **kwargs: False),
+        telegram_interactions=None,
     )
 
     async def interrupt(**kwargs):
@@ -127,7 +129,9 @@ def test_reflect_executes_request_with_state_projection(monkeypatch):
     asyncio.run(slash_handler._handle_reflect(state=state))
     assert len(received) == 1
     assert isinstance(received[0], AgentRunRequest)
-    assert received[0].request.text == slash_handler.REFLECT_PROMPT
+    expected = f"[NECLI EVENT: reflect_task]\n{slash_handler.REFLECT_PROMPT.strip()}\n[END NECLI EVENT]"
+    assert recorded == [(expected, "model")]
+    assert received[0].request.text == expected
     assert received[0].event_sink.projection is state.projection
 
 

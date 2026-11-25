@@ -69,7 +69,7 @@ from necli.interfaces.telegram.routers_menu import (
 from necli.interfaces.telegram.sessions_menu import handle_session_callback
 from necli.interfaces.telegram.settings_panel import SettingsPanel, run_settings_action
 from necli.interfaces.telegram.skill_settings import show_skills
-from necli.interfaces.telegram.status import apply_mode, hard_stop, show_mode
+from necli.interfaces.telegram.status import apply_mode, hard_stop, queue_telegram_action, show_mode
 from necli.interfaces.telegram.subagent_views import TelegramSubagentViews
 from necli.interfaces.telegram.tool_settings import show_permissions, show_tools
 
@@ -95,6 +95,24 @@ async def route_callback(
 ) -> None:
     """Dispatch a Telegram inline callback to its menu handler"""
     if data == "noop":
+        return
+
+    if data in ("compress:confirm", "compress:cancel"):
+        message_id = cb.message.message_id
+
+        if message_id != state.compression_prompt_id:
+            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+            return
+
+        state.compression_prompt_id = None
+        await bridge.answer_callback(callback_query=cb)
+
+        if data == "compress:confirm":
+            await bridge.edit_message_text_by_id(message_id=message_id, text=f"<i>{localization.t(key='tgm.compress_running')}</i>")
+            queue_telegram_action(action="compress", placeholder_id=message_id, bridge=bridge)
+        else:
+            await bridge.edit_message_text_by_id(message_id=message_id, text=localization.t(key="tgm.compress_cancelled"))
+
         return
 
     if data.startswith("confirm:"):

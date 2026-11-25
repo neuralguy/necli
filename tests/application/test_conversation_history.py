@@ -10,7 +10,7 @@ from necli.application.history_mapper import (
     restore_api_session_history,
 )
 from necli.application.model_images import _build_multimodal_content, replace_images_with_text
-from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
 from necli.core.models.providers import ModelCapabilities
 
 
@@ -105,7 +105,7 @@ def test_build_native_tool_messages_preserves_canonical_call_identity():
     assert len(messages) == 1
     assert messages[0].tool_call_id == "call-2"
     assert messages[0].additional_kwargs["execution_record"] is record
-    assert messages[0].content == "$ pwd\n/tmp"
+    assert messages[0].content == "/tmp"
 
 
 def test_restore_keeps_system_order_tool_pairs_and_attachment_descriptions():

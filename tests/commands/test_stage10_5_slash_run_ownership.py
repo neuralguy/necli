@@ -120,6 +120,10 @@ async def test_compress_uses_owned_services_and_does_not_discard_history_on_fail
         session=session,
         agent_run=run,
         frontend_maintenance=SimpleNamespace(generate_compression=generate),
+        interrupt_controller=SimpleNamespace(
+            run_compression=lambda *, coroutine, shell: coroutine
+        ),
+        shell=None,
         frontend_sessions=SimpleNamespace(compress=save),
         frontend_services=SimpleNamespace(
             diagnostics=SimpleNamespace(record=lambda **kwargs: None)

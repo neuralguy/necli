@@ -87,7 +87,6 @@ def test_automatic_workers_are_visible_and_accounted_once(monkeypatch, tmp_path,
     assert [buffer.role for buffer in buffers] == ["implement", "verify", "merge", "verify"]
     assert [buffer.status for buffer in buffers] == ["done"] * 4
     assert [buffer.total_tokens for buffer in buffers[-2:]] == [29, 29]
-    assert [buffer.model_label for buffer in buffers[-2:]] == ["m", "m"]
     assert cli.session.subagent_input_tokens == 0
     telegram_buffers = telegram.subagent_runs[orchestrator._run_id].buffers
     assert [buffer.status for buffer in telegram_buffers] == ["done"] * 4

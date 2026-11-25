@@ -20,6 +20,7 @@ from necli.core.models.prompts import PromptTemplates
 from necli.core.models.providers import ModelCapabilities
 from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.persistence.plans import MarkdownPlanRepository
+from necli.infrastructure.tools.finish import TOOL as FINISH_TOOL, execute_finish
 from necli.infrastructure.tools.runtime.background import BackgroundSupervisor
 from necli.resources.prompts import base
 
@@ -53,7 +54,7 @@ class TestCatalog:
 
     def __init__(self):
         """Initialize descriptors used by agent tests"""
-        self.tools = {}
+        self.tools = {"finish": FINISH_TOOL.descriptor}
 
         for name in ("shell", "read", "grep", "create_file", "patch_file"):
             self.tools[name] = ToolDescriptor(
@@ -85,7 +86,10 @@ class UnusedExecutor:
     """Reject unexpected execution in tests that inject batch execution"""
 
     async def execute(self, *, call, working_directory):
-        """Raise when a test crosses an unspecified execution boundary"""
+        """Execute turn completion and reject unexpected work tools"""
+        if call.tool_name == "finish":
+            return execute_finish(call=call)
+
         raise AssertionError(f"Unexpected execution of {call.tool_name} in {working_directory}")
 
 

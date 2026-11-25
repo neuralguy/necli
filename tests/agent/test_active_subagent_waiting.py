@@ -21,7 +21,12 @@ async def test_shell_completion_cannot_resume_main_agent_with_active_subagent(tm
     """Keep unrelated notifications queued and block model and tool execution during delegation"""
     events = []
     context = AgentContext(working_dir=str(tmp_path), event_handler=SimpleNamespace(emit=lambda *, event: events.append(event)))
-    conversation = ScriptedConversation(scripts=[[Completed(message=ModelMessage(role="assistant", content="resumed"))]])
+    completion = Completed(message=ModelMessage(
+        role="assistant", content="",
+        tool_calls=(ToolCall(command="finish", tool_name="finish", args={"text": "resumed"}),),
+    ))
+    conversation = ScriptedConversation(scripts=[[completion], [completion]])
+    conversation.record_tool_results = lambda *, results: None
     run = make_run(context=context, conversation=conversation, background=True)
     released = asyncio.Event()
 
@@ -54,13 +59,14 @@ async def test_shell_completion_cannot_resume_main_agent_with_active_subagent(tm
         result = await run.execute(request=AgentRunRequest(request=UserRequest(text="What is happening?")))
         assert result.state is TurnState.COMPLETED
         assert result.text == "resumed"
-        assert context.waiting_for_background
         assert not task.done()
         assert run.runtime.background.has_pending_finished()
+        assert not await _resume_agent_for_background(state=state)
         assert len(conversation.requests) == 1
-        assert "What is happening?" in conversation.requests[0].messages[-1].content
-        assert "without duplicating their work" in conversation.requests[0].messages[-1].content
-        conversation.scripts.append([Completed(message=ModelMessage(role="assistant", content="resumed"))])
+        messages = conversation.requests[0].messages
+        assert messages[-1].content == "What is happening?"
+        assert messages[-2].content.startswith("[NECLI EVENT: subagents_working]\n")
+        assert "without duplicating their work" in messages[-2].content
 
         assert any(isinstance(event, RoundProgressEvent) and event.kind == "waiting" for event in events)
         released.set()

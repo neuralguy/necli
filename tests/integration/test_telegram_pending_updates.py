@@ -153,7 +153,10 @@ async def test_status_button_drops_previous_round_when_new_chat_is_requested(tmp
     """Report only current-chat metrics before and after the queued session change"""
     instance = frontend(directory=tmp_path)
     runtime = instance.services.runtime
-    runtime.session = SimpleNamespace(id="old", context_tokens=10, message_count=3, total_cost=0.01)
+    runtime.session = SimpleNamespace(
+        id="old", context_tokens=10, message_count=3, total_cost=0.01,
+        messages=[SimpleNamespace(role="assistant"), SimpleNamespace(role="tool_call", tool_calls=[{"name": "read"}])],
+    )
     runtime.agent_run = SimpleNamespace(model=SimpleNamespace(provider_id="provider", model_id="model"))
     runtime.mode = "agent"
     runtime.model_label = "model"
@@ -172,8 +175,9 @@ async def test_status_button_drops_previous_round_when_new_chat_is_requested(tmp
         assert (await instance.bridge.connect_pool())[0] is True
         pending_api.pending.append(update(identifier=1, text=status_button))
         before = await asyncio.wait_for(fut=pending_api.sent.get(), timeout=3)
-        assert before.splitlines()[8].strip() == "запросы: 1 · инструменты: 1"
-        assert before.splitlines()[9].split(" · ", maxsplit=1)[1] == "вход: 90 · выход: 7"
+        assert "запросы: 1" in before.splitlines()
+        assert "инструменты: 1" in before.splitlines()
+        assert "вход: 90 · выход: 7" in before
 
         pending_api.pending.extend([
             update(identifier=2, text=localization.t(key="tgm.btn_new")),
@@ -182,20 +186,24 @@ async def test_status_button_drops_previous_round_when_new_chat_is_requested(tmp
         action = await asyncio.wait_for(fut=instance.bridge.incoming_queue.get(), timeout=3)
         assert action.text == "__tg_action__:new_chat"
         queued = await asyncio.wait_for(fut=pending_api.sent.get(), timeout=3)
-        assert queued.splitlines() == before.splitlines()[:7] + before.splitlines()[12:]
+        assert not any(line.startswith("запросы:") for line in queued.splitlines())
+        assert "запросов за сессию: 1" in queued.splitlines()
 
-        runtime.session = SimpleNamespace(id="new", context_tokens=0, message_count=0, total_cost=0)
+        runtime.session = SimpleNamespace(id="new", context_tokens=0, message_count=0, total_cost=0, messages=[])
         pending_api.pending.append(update(identifier=4, text=status_button))
         after = await asyncio.wait_for(fut=pending_api.sent.get(), timeout=3)
-        assert after.splitlines()[:-2] == queued.splitlines()[:-2]
-        assert after.splitlines()[-2] == "сообщений: 0 · стоимость: ≈$0.0000"
+        assert not any(line.startswith("запросы:") for line in after.splitlines())
+        assert "сообщений: 0" in after.splitlines()
+        assert "запросов за сессию: 0" in after.splitlines()
+        assert "стоимость: ≈$0.0000" in after.splitlines()
 
         projection.emit(event=RoundProgressEvent(kind="start"))
         projection.emit(event=RoundProgressEvent(kind="usage", usage={"input_tokens": 12, "output_tokens": 4}))
         pending_api.pending.append(update(identifier=5, text=status_button))
         next_round = await asyncio.wait_for(fut=pending_api.sent.get(), timeout=3)
-        assert next_round.splitlines()[8].strip() == "запросы: 1 · инструменты: 0"
-        assert next_round.splitlines()[9].split(" · ", maxsplit=1)[1] == "вход: 12 · выход: 4"
+        assert "запросы: 1" in next_round.splitlines()
+        assert "инструменты: 0" in next_round.splitlines()
+        assert "вход: 12 · выход: 4" in next_round
     finally:
         await instance.close()
 

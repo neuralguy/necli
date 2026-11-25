@@ -20,7 +20,7 @@ async def show_tools(*, panel: SettingsPanel, services: FrontendServices, page: 
         status = panel.status(enabled=services.tools.is_enabled(name=name))
         await panel.show(title=name, detail=str(tool.get("description", "")), buttons=[(f"⚙ {name}: {status}", partial(toggle, name=name))], back=partial(render, page=page))
 
-    buttons = [(f"🛠 {tool['name']}: {panel.status(enabled=bool(tool['enabled']))}", partial(detail, tool=tool)) for tool in services.tools.list_tools()]
+    buttons = [(f"🛠 {tool['name']}: {panel.status(enabled=bool(tool['enabled']))}", partial(detail, tool=tool)) for tool in services.tools.list_tools(configurable_only=True)]
     await panel.show(title=panel.t(key="tools.title"), detail=panel.t(key="tgm.tools_guide"), buttons=buttons, back="menu:settings", page=page, layout=render)
 
 

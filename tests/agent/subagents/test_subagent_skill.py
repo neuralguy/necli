@@ -25,6 +25,7 @@ from necli.infrastructure.tools.runtime.cancellation import CancellationScope
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegistry
 from necli.infrastructure.tools.shell import TOOL as SHELL
 from necli.resources.prompts import base
+from tests.agent.explicit_services import MemoryCache
 
 
 def builder():
@@ -95,6 +96,7 @@ async def test_swarm_inspection_tools_execute_with_permissions(tmp_path, tool, a
         event_handler=events,
         permission_policy=permissions,
         tool_cancel_scope=None,
+        result_cache=MemoryCache(),
     )
     factory = RegistryRunToolServicesFactory(
         registry=registry,

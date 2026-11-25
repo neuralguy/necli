@@ -116,9 +116,11 @@ def test_api_switch_and_refresh_preserve_history_and_background_output(monkeypat
                 content = next(
                     message.content
                     for message in provider.calls[-1][0]
-                    if f"<task-id>job-{index}</task-id>" in message.content
+                    if f"Task: job-{index}" in message.content.splitlines()
                 )
-                result_id = content.split("<output-ref>")[1].split("</output-ref>")[0]
+                assert content.splitlines()[0] == "[NECLI EVENT: background_task]"
+                reference = next(line for line in content.splitlines() if line.startswith("Output reference: "))
+                result_id = reference.removeprefix("Output reference: ").removesuffix(" (expand_tool_result)")
                 tools = run.run_tools(
                     context=run.context,
                     model=run.model,

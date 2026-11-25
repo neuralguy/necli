@@ -3,6 +3,12 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+from necli.application.tools.service import ToolService
+from necli.core.models.mode import AgentMode
+from necli.infrastructure.tools.catalog import RegistryToolCatalog
+from necli.infrastructure.tools.files.read import TOOL as READ_TOOL
+from necli.infrastructure.tools.finish import TOOL as FINISH_TOOL
+from necli.infrastructure.tools.runtime.catalog import ToolRegistry
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.shared.localization import Localization
 
@@ -201,22 +207,26 @@ def test_router_jev_key_is_masked(monkeypatch):
 
 
 def test_tools_toggle_directly_with_enter():
-    """Toggle twice in the same overlay and invalidate its render cache"""
+    """Hide the finish tool and toggle a configurable tool in the same overlay"""
     from necli.interfaces.cli.commands.menus import tools
 
-    state = {"name": "read", "description": "Read", "enabled": True}
-    calls = []
-    service = SimpleNamespace(
-        list_tools=lambda: [state.copy()],
-        set_enabled=lambda *, name, enabled: (calls.append((name, enabled)), state.update(enabled=enabled)),
-    )
+    settings = Settings()
+    registry = ToolRegistry()
+    registry.register(tool=FINISH_TOOL)
+    registry.register(tool=READ_TOOL)
+    catalog = RegistryToolCatalog(registry=registry, settings=settings)
+    service = ToolService(catalog=catalog, settings=settings)
     ui = SimpleNamespace(localization=SimpleNamespace(t=lambda *, key, **kwargs: key), settings=SimpleNamespace(get=lambda *, key: " · "))
     overlay = tools.ToolsMenu(services=SimpleNamespace(tools=service), shell=object(), ui=ui)
+    assert [item["label"] for item in overlay.items] == ["read"]
     initial_version = overlay.version()
     overlay.handle_key(key="enter", event=None)
     assert overlay.version() != initial_version
+    assert settings.get(key="disabled_tools") == ["read"]
+    assert [item["label"] for item in overlay.items] == ["read"]
+    assert [item.name for item in catalog.descriptors(mode=AgentMode.AGENT)] == ["finish"]
     overlay.handle_key(key="enter", event=None)
-    assert calls == [("read", False), ("read", True)]
+    assert settings.get(key="disabled_tools") == []
 
 
 def test_router_picker_toggles_filtered_model_using_original_indices(tmp_path):

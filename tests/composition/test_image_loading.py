@@ -19,11 +19,13 @@ def test_read_svg_returns_source(*, tmp_path, suffix):
     path.write_text(data=content, encoding="utf-8")
     result = read(call=ToolCall(
         command="read", tool_name="read",
-        args={"path": str(object=path), "offset": 1, "limit": 20},
+        args={"path": str(object=path), "offset": 0, "limit": 20},
     ))
 
     assert result.status == "ok"
-    assert result.output.split(sep="\n", maxsplit=1)[1] == content
+    assert result.output.partition("\n")[2] == "\n".join(
+        f"{number}: {line}" for number, line in enumerate(content.splitlines(), start=1)
+    )
     assert result.full_content
     assert result.image_path is None
     assert not result.image_paths
@@ -35,7 +37,7 @@ def test_read_svg_respects_line_range(*, tmp_path):
     path.write_text(data='<svg>\n<text>Привет</text>\n</svg>', encoding="utf-8")
     result = read(call=ToolCall(
         command="read", tool_name="read",
-        args={"path": str(object=path), "offset": 2, "limit": 1},
+        args={"path": str(object=path), "offset": 1, "limit": 1},
     ))
 
     assert result.status == "ok"
@@ -79,12 +81,19 @@ def test_read_returns_invalid_svg_source(*, tmp_path, content):
     path.write_text(data=content, encoding="utf-8")
     result = read(call=ToolCall(
         command="read", tool_name="read",
-        args={"path": str(object=path), "offset": 1, "limit": 20},
+        args={"path": str(object=path), "offset": 0, "limit": 20},
     ))
 
     assert result.status == "ok"
     assert result.exit_code == 0
-    assert result.output.split(sep="\n", maxsplit=1)[1] == content
+    header, _, body = result.output.partition("\n")
+
+    if content:
+        assert body == f"1: {content}"
+    else:
+        assert header == f"Read file {path}, 0 lines:"
+        assert body == ""
+
     assert result.full_content
     assert result.image_path is None
     assert not result.image_paths

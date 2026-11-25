@@ -3,8 +3,10 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
+from threading import Lock
 
 from necli.application.workspace_context import resolve_path
 from necli.core.models.effects import ResourceEffect
@@ -14,6 +16,9 @@ from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 from necli.infrastructure.filesystem.policy import is_ignored_dir
 from necli.core.models.tools import ToolCall, ToolResult
+
+
+_regex_compile_lock = Lock()
 
 
 def _visible_files(root: Path) -> Iterator[tuple[Path, Path]]:
@@ -69,13 +74,16 @@ def execute_grep(call: ToolCall) -> ToolResult:
 
     regex = None
     if pattern is not None:
-        # Matches user-supplied regular expressions against content lines
+        flags = 0
+
+        if not args["case_sensitive"]:
+            flags = re.IGNORECASE
+
         try:
-            flags = 0
-            if not args["case_sensitive"]:
-                flags = re.IGNORECASE
-            regex = re.compile(pattern=pattern, flags=flags)
-        except re.error as exc:
+            with _regex_compile_lock, warnings.catch_warnings():
+                warnings.filterwarnings(action="error", category=FutureWarning, module=re.escape(pattern=__name__))
+                regex = re.compile(pattern=pattern, flags=flags)
+        except (re.error, FutureWarning) as exc:
             return ToolResult(
                 name="grep",
                 status="error",
@@ -203,7 +211,7 @@ TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="grep",
         description="Search file contents with a regular expression or list files by include globs. Path may be a file or directory. Directories are searched recursively while automatically excluding hidden directories, dependencies, caches, build output, and other project junk",
-        input_schema={"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Regular expression to find in file contents"}, "path": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "File or directory to search", "default": "."}, "include": {"oneOf": [{"type": "string", "minLength": 1, "pattern": r"\S"}, {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1, "pattern": r"\S"}}], "description": "File glob(s), such as '*.py' or 'src/**/*.ts'. This can also specify a file path"}, "case_sensitive": {"type": "boolean", "description": "Match case exactly, default false", "default": False}, "max_results": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum results, default 100", "default": 100}}, "anyOf": [{"required": ["pattern"]}, {"required": ["include"]}], "additionalProperties": False},
+        input_schema={"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Python regular expression to find in file contents"}, "path": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "File or directory to search", "default": "."}, "include": {"oneOf": [{"type": "string", "minLength": 1, "pattern": r"\S"}, {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1, "pattern": r"\S"}}], "description": "File glob(s), such as '*.py' or 'src/**/*.ts'. This can also specify a file path"}, "case_sensitive": {"type": "boolean", "description": "Match case exactly, default false", "default": False}, "max_results": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum results, default 100", "default": 100}}, "anyOf": [{"required": ["pattern"]}, {"required": ["include"]}], "additionalProperties": False},
         policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implement", "scout", "verify", "merge"})),
         category="files",
         result_kind="search_results",

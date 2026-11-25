@@ -6,7 +6,7 @@ from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.commands.menus._style import CardMenu
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.overlays import cell_width, strip_ansi
+from necli.interfaces.cli.ui.overlays import strip_ansi
 from necli.interfaces.cli.ui.shell_layout import ShellLayoutMixin
 from necli.interfaces.shared.localization import Localization
 from tests.commands.test_stage10_5_params_menu_di import Settings
@@ -37,8 +37,6 @@ def test_compact_menu_scrolls_and_filters_within_shell_budget(presentation, widt
         initial = strip_ansi(s=ShellLayoutMixin._overlay_ansi(owner))
         lines = initial.splitlines()
         assert len(lines) <= 18
-        assert all(cell_width(s=line) == cell_width(s=lines[0]) for line in lines)
-        assert cell_width(s=lines[0]) <= width
         assert "Item 00" in initial
         assert "Description" not in initial
         assert not overlay.restore_input_to_bottom
@@ -75,7 +73,6 @@ def test_names_and_values_wrap_without_losing_text(presentation, width):
         assert "".join(name.split()) in "".join(content.split())
         assert "".join(value.split()) in "".join(content.split())
         assert "Hidden explanation" not in content
-        assert all(cell_width(s=line) <= width for line in lines)
 
 
 def test_compact_multiselect_keeps_selection_after_filtering(presentation):

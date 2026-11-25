@@ -25,4 +25,3 @@ def test_special_markers_are_counted_as_ordinary_text(model, encoding_name, leng
     counter = LocalTokenCounter()
 
     assert counter.count(text=text, model=model) == expected
-    assert counter.count(text=text, model=model) == expected

@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.38.2] — 2026-11-24
+
+Version 3.38.2 cleans up Telegram status output, subagent tool formatting, and the settings and test surface
+
+### Added
+
+- **Compression confirmation in Telegram** before history is compressed remotely
+
+### Changed
+
+- **Telegram status output was updated**, subagent `grep` output changed format, and the duplicated role label was removed from the bottom subagent panel
+- **Non-disableable tools are hidden from settings**, so the toggle list only shows real choices
+- The Python test suite was cleaned and outdated scenarios updated
+
+### Fixed
+
+- Fixed text input through Telegram on X11
+- Fixed warnings produced by ambiguous `grep` patterns
+
+### Removed
+
+- Removed zero counters from the patch summary
+- Removed cosmetic assertions from the Python tests
+
 ## [3.38.1] — 2026-11-24
 
 Version 3.38.1 is a transport and rendering performance pass across model calls, background work, and live output

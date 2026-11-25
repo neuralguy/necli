@@ -74,6 +74,11 @@ class ToolServiceTests(unittest.TestCase):
                 {"name": "protected", "description": "Protected tool", "enabled": True},
             ],
         )
+        self.assertEqual(
+            service.list_tools(configurable_only=True),
+            [{"name": "ordinary", "description": "Ordinary tool", "enabled": False}],
+        )
+        self.assertTrue(service.is_enabled(name="protected"))
         service.set_enabled(name="protected", enabled=False)
         self.assertEqual(settings.values["disabled_tools"], ["ordinary"])
         self.assertEqual(settings.written, [["ordinary"]])

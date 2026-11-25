@@ -11,6 +11,7 @@ import necli.infrastructure.hooks.config as config_hooks
 from necli.application.agent.context import AgentContext
 from necli.application.agent.requests import AgentRunRequest
 from necli.application.model_invocation import ModelInvocationService
+from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, OUTPUT_LIMIT_CONTINUATION, STOP_HOOK_CONTINUATION
 from necli.core.models.agent import AgentMode, TokenUsage, UserRequest
 from necli.core.models.messages import ModelMessage
 from necli.core.models.permission import PermissionDecision
@@ -34,6 +35,11 @@ class AllowPolicy:
     async def decide(self, *, request: PermissionRequest) -> PermissionDecision:
         """Approve one requested operation"""
         return PermissionDecision(allowed=True)
+
+
+def finish_response(*, text):
+    """Represent a provider turn that calls the completion tool"""
+    return {"tool_calls": [{"id": "finish-1", "name": "finish", "args": {"text": text}}]}
 
 
 class FakeApi:
@@ -126,8 +132,8 @@ def engine(tmp_path: Path, isolated_config):
     ["plain answer", "<think>reasoning</think>\nanswer", "<think>unfinished reasoning"],
 )
 def test_simple_answer_returns_final_text(engine, response_text):
-    """Assert a plain provider answer returns its sanitized final text"""
-    fake = FakeApi(responses=[{"text": response_text}])
+    """Preserve the provider answer when finish supplies no replacement text"""
+    fake = FakeApi(responses=[{"text": response_text}, finish_response(text="")])
     engine.conversation = fake
 
     final = asyncio.run(
@@ -135,7 +141,7 @@ def test_simple_answer_returns_final_text(engine, response_text):
     )
 
     assert final == response_text
-    assert len(fake.calls) == 1
+    assert [call["text"] for call in fake.calls] == ["hello", FINISH_REQUIRED_CONTINUATION]
     assert fake.calls[0]["request"].system_prompt
     assert fake.calls[0]["request"].tool_results == ()
     assert fake.calls[0]["request"].tools == tuple(
@@ -149,7 +155,7 @@ def test_public_entrypoint_composes_active_conversation(engine, monkeypatch):
 
     async def respond(self, *, text, **kwargs):
         """Return a native response through the actual composition bridge"""
-        return {"text": "composed answer", "tool_calls": [], "usage": {"input": 2}}
+        return {**finish_response(text="composed answer"), "usage": {"input": 2}}
 
     monkeypatch.setattr(ModelInvocationService, "send", respond)
     engine.conversation = make_conversation(model_id="model")
@@ -166,7 +172,7 @@ def test_public_entrypoint_composes_active_conversation(engine, monkeypatch):
 
 def test_headless_on_chunk_receives_streamed_text(engine):
     """Assert streamed chunk callbacks receive the provider text"""
-    fake = FakeApi(responses=[{"text": "final text", "chunks": ["part-one ", "part-two"]}])
+    fake = FakeApi(responses=[{"text": "final text", "chunks": ["part-one ", "part-two"]}, finish_response(text="")])
     engine.conversation = fake
     chunks: list[str] = []
 
@@ -327,7 +333,7 @@ def test_stop_hook_continuation_then_completion(engine, monkeypatch, isolated_ne
     config_hooks._cache_mtime = -1.0
     monkeypatch.setenv("STOP_LOG", str(isolated_necli_home / "stop_hits"))
     (isolated_necli_home / "stop_hits").write_text(data="0", encoding="utf-8")
-    fake = FakeApi(responses=[{"text": "first draft"}, {"text": "final after hook"}])
+    fake = FakeApi(responses=[finish_response(text="first draft"), finish_response(text="final after hook")])
     engine.conversation = fake
 
     final = asyncio.run(
@@ -337,10 +343,8 @@ def test_stop_hook_continuation_then_completion(engine, monkeypatch, isolated_ne
     )
 
     assert final == "final after hook"
-    assert [call["text"] for call in fake.calls] == [
-        "stop hook",
-        "The Stop hook blocked completion. Continue the current task",
-    ]
+    assert [call["text"] for call in fake.calls] == ["stop hook", ""]
+    assert fake.calls[1]["request"].extras == STOP_HOOK_CONTINUATION
     assert (isolated_necli_home / "stop_hits").read_text(encoding="utf-8") == "2"
 
 
@@ -357,7 +361,7 @@ def test_stop_hook_limit_ends_round(engine, isolated_necli_home):
     )
     config_hooks._cache = None
     config_hooks._cache_mtime = -1.0
-    fake = FakeApi(responses=[{"text": "draft"} for _ in range(4)])
+    fake = FakeApi(responses=[finish_response(text="draft") for _ in range(4)])
     engine.conversation = fake
 
     final = asyncio.run(
@@ -372,8 +376,7 @@ def test_stop_hook_limit_ends_round(engine, isolated_necli_home):
 
 def test_truncated_response_requests_continuation(engine):
     """Assert a likely truncated response requests one continuation"""
-    truncated = "y" * 46000 + ","
-    fake = FakeApi(responses=[{"text": truncated}, {"text": "done"}])
+    fake = FakeApi(responses=[{"text": "cut-off answer", "finish_reason": "length"}, finish_response(text="done")])
     engine.conversation = fake
 
     final = asyncio.run(
@@ -385,7 +388,7 @@ def test_truncated_response_requests_continuation(engine):
     assert final == "done"
     assert [call["text"] for call in fake.calls] == [
         "truncated",
-        "Your previous reply was cut off by the token limit. Continue from where you stopped",
+        OUTPUT_LIMIT_CONTINUATION,
     ]
 
 
@@ -395,8 +398,9 @@ def test_tool_round_sends_structured_results(engine, monkeypatch):
 
     async def execute_and_show(calls, event_handler=None, permission_policy=None, **kwargs):
         """Record dependencies and return one synthetic result"""
-        observed["permission_policy"] = kwargs["context"].permission_policy
-        observed["concurrency"] = kwargs["context"].subagent_max_concurrency
+        if calls[0].tool_name != "finish":
+            observed["permission_policy"] = kwargs["context"].permission_policy
+            observed["concurrency"] = kwargs["context"].subagent_max_concurrency
         return [ToolResult(name=calls[0].tool_name, status="ok", output=calls[0].args.get("text", "ok"))]
 
     monkeypatch.setattr(runner, "execute_and_show_async", execute_and_show)

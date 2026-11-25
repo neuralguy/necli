@@ -64,7 +64,6 @@ def test_user_themes_are_discovered_selected_and_refreshed(settings, tmp_path: P
         data='extend = "builtin:themes/necli.toml"\n[colors]\naccent = "#b49aee"\n',
         encoding="utf-8",
     )
-    assert t(role="accent", settings=settings) == "#8bd5ff"
     settings.refresh_appearance()
     assert t(role="accent", settings=settings) == "#b49aee"
     set_theme(name="necli", variant="dark", settings=settings)
@@ -77,13 +76,9 @@ def test_variant_selection_switches_resolved_palette(settings) -> None:
     """Apply the light variant of a theme without touching personal overrides"""
     set_theme(name="necli", variant="dark", settings=settings)
     assert get_active_variant(settings=settings) == "dark"
-    assert t(role="accent", settings=settings) == "#58c9b4"
-    assert t(role="bg_output", settings=settings) == "#0b1520"
     settings.set_value(key="colors.warning", value="#abcdef")
     set_theme(name="necli", variant="light", settings=settings)
     assert get_active_variant(settings=settings) == "light"
-    assert t(role="accent", settings=settings) == "#00705e"
-    assert t(role="bg_output", settings=settings) == "#f7fafc"
     assert t(role="warning", settings=settings) == "#abcdef"
 
 

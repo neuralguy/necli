@@ -30,7 +30,7 @@ def test_tool_input_counts_model_output_and_preserves_complete_result(name, full
         pending_calls=[{"name": name, "id": call.id}], tool_results=structured,
     )
     assert structured[0]["output"] == prepared
-    assert messages[0].content == f"$ {name}\n{prepared}".rstrip()
+    assert messages[0].content == prepared.rstrip()
     assert result.output == output
     assert structured[0]["execution_record"]["result"]["output"] == output
 

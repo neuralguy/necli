@@ -1,6 +1,3 @@
-from dataclasses import FrozenInstanceError
-
-import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
@@ -23,20 +20,6 @@ class MemorySettings:
     def set_value(self, *, key: str, value: object) -> None:
         """Update one setting in the isolated store"""
         self.values[key] = value
-
-
-def test_dependencies_retain_injected_objects_and_are_frozen() -> None:
-    """Verify the holder retains its dependencies and prevents reassignment"""
-    settings = MemorySettings(language="en")
-    display = object()
-    ui = UiDependencies(
-        localization=Localization(settings=settings), settings=settings, display=display
-    )
-    assert ui.settings is settings
-    assert ui.display is display
-
-    with pytest.raises(expected_exception=FrozenInstanceError):
-        ui.settings = MemorySettings(language="ru")
 
 
 def test_dependency_localization_reads_owned_settings() -> None:

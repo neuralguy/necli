@@ -42,6 +42,15 @@ class FakeBridge:
 
     is_running = False
 
+    def clear_queued_message(self, **kwargs):
+        """Accept the terminal queue's pending-message callback"""
+
+    def show_queued_message(self, **kwargs):
+        """Accept the terminal queue's queued-message callback"""
+
+    def send(self, **kwargs):
+        """Accept lifecycle status notices"""
+
 
 class FakeLifecycle:
     """Provide terminal integrations and owned maintenance resources"""

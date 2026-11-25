@@ -37,7 +37,7 @@ from necli.core.ports.telegram_pool import TelegramLease
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
-from necli.interfaces.telegram.event_mirror import format_assistant, format_task_provider_status, format_task_status, task_status_header, task_tool_entry
+from necli.interfaces.telegram.event_mirror import format_assistant, format_provider_status, format_task_status, task_status_header, task_tool_entry
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
 from necli.interfaces.telegram.session_history import session_history, task_preview_path
 from necli.interfaces.telegram.view_helpers import escape_html
@@ -537,7 +537,7 @@ class TelegramBridge:
             if provider is not None and provider.can_refresh_authenticated_usage:
                 self.services.providers.schedule_usage_refresh(provider_id=model.provider_id)
 
-            status = format_task_provider_status(providers=self.services.providers, provider=provider, model=model, localization=self.localization)
+            status = format_provider_status(providers=self.services.providers, provider=provider, model=model, localization=self.localization)
 
             if status:
                 text = f"{text}\n{status}"
@@ -595,7 +595,7 @@ class TelegramBridge:
         if model is not None:
             providers = self.services.providers
             provider = providers.get_provider(provider_id=model.provider_id)
-            status = format_task_provider_status(providers=providers, provider=provider, model=model, localization=self.localization)
+            status = format_provider_status(providers=providers, provider=provider, model=model, localization=self.localization)
 
         return format_task_status(
             header=self._task_status_text, requests=data["requests"], input_tokens=data["input_tokens"],

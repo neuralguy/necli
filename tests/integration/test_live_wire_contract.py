@@ -32,8 +32,13 @@ def test_headless_ephemeral_provider_sends_auth_and_normalized_endpoint(tmp_path
                     "choices": [
                         {
                             "index": 0,
-                            "delta": {"role": "assistant", "content": "WIRE_OK_91"},
-                            "finish_reason": "stop",
+                            "delta": {"role": "assistant", "tool_calls": [{
+                                "index": 0,
+                                "id": "finish-wire",
+                                "type": "function",
+                                "function": {"name": "finish", "arguments": json.dumps(obj={"text": "WIRE_OK_91"})},
+                            }]},
+                            "finish_reason": "tool_calls",
                         }
                     ],
                 }
@@ -125,9 +130,17 @@ def test_headless_classifies_sse_error_events(tmp_path, error_event, recovers):
             self.end_headers()
 
             if recovers and len(received) > 1:
-                self.wfile.write(
-                    b'data: {"choices":[{"delta":{"content":"UPSTREAM_RECOVERED"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
-                )
+                event = {"choices": [{
+                    "index": 0,
+                    "delta": {"tool_calls": [{
+                        "index": 0,
+                        "id": "finish-upstream",
+                        "type": "function",
+                        "function": {"name": "finish", "arguments": json.dumps(obj={"text": "UPSTREAM_RECOVERED"})},
+                    }]},
+                    "finish_reason": "tool_calls",
+                }]}
+                self.wfile.write(f"data: {json.dumps(obj=event)}\n\ndata: [DONE]\n\n".encode())
             else:
                 self.wfile.write(error_event)
 

@@ -17,7 +17,7 @@ from necli.interfaces.shared.localization import t
 @pytest.mark.parametrize("directory", [False, True])
 @pytest.mark.parametrize(
     "total,offset,limit,interval",
-    [(1001, 1, 500, "1–500"), (1001, 501, 500, "501–1000"), (7, 6, 500, "6–7"), (1, 1, 500, "1–1"), (0, 1, 500, "")],
+    [(1001, 1, 500, "2–501"), (1001, 501, 500, "502–1001"), (7, 6, 500, "7–7"), (1, 0, 500, "1–1"), (0, 0, 500, "")],
 )
 def test_read_summary_displays_actual_range(
     tmp_path: Path,
@@ -97,7 +97,7 @@ def test_read_range_reaches_rendered_tool_block(
     expected = (
         f"{tool_view._relative_display_path(path=str(path), workdir=tool_view.get_working_dir())}"
         f"{ui.settings.get(key='symbols.separator')}"
-        f"{ui.localization.t(key='compact.line_range', start=2, end=3)}"
+        f"{ui.localization.t(key='compact.line_range', start=3, end=3)}"
     )
     assert len(blocks) == 1
     assert blocks[0].renderables[1].plain.strip().endswith(expected)

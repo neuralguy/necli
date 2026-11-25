@@ -10,6 +10,7 @@ from necli.bootstrap.container import ApplicationContainer
 from necli.core.models.agent import UserRequest
 from necli.core.models.messages import ModelMessage
 from necli.core.models.streaming import Completed
+from necli.core.models.tools import ToolCall
 from tests.agent.test_agent_run_injection_and_lifecycle import Conversation, RecordingServices
 
 
@@ -20,9 +21,18 @@ def test_container_keeps_workspace_separate_from_saved_session(tmp_path) -> None
     workspace.mkdir()
     services = RecordingServices()
     conversation = Conversation(
-        scripts=[Completed(message=ModelMessage(role="assistant", content="done"))]
+        scripts=[
+            Completed(
+                message=ModelMessage(
+                    role="assistant",
+                    content="",
+                    tool_calls=(ToolCall(command="finish", tool_name="finish", args={"text": "done"}),),
+                )
+            )
+        ]
     )
     runtime = Mock(spec=AgentRuntime)
+    runtime.background.consume_interruptions.return_value = []
     runtime.event_sink = services
     runtime.diagnostics = services
     session_service = Mock()
@@ -41,6 +51,7 @@ def test_container_keeps_workspace_separate_from_saved_session(tmp_path) -> None
         file_state=services,
     )
     session = Mock()
+    session.task_runs = []
 
     run = container.create_agent_run(
         provider_id="test",
@@ -52,7 +63,7 @@ def test_container_keeps_workspace_separate_from_saved_session(tmp_path) -> None
     )
     result = asyncio.run(run.execute(request=AgentRunRequest(request=UserRequest(text="hello"))))
 
-    assert result.text == "done"
+    assert result.text == "contents"
     assert run.context.working_dir == workspace.as_posix()
     assert run.working_directory == workspace
     assert run.context.plan_service.repository.directory == session_dir

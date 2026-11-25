@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from necli.application.model_access import ApplicationModelAccess
+from necli.application.prompts.runtime_events import format_runtime_event
 from necli.core.models.agent_events import SubagentProgressEvent
 from necli.core.models.tools import ToolResult
 from necli.infrastructure.providers.base import BaseProvider
@@ -174,11 +175,16 @@ def test_worker_recovers_native_calls_or_reports_protocol_error_over_http(tmp_pa
             headings = "CHECKED, GOAL, OUTSTANDING"
             issues = "missing heading CHECKED; missing heading GOAL; missing heading OUTSTANDING"
 
+        reminder = (
+            "Continue the task with the appropriate tool call, or return your final answer in the required format. "
+            f"Required standalone headings: {headings}. Format warnings: {issues}"
+        )
+
         for payload in requests[1:]:
             assert payload["tools"] == requests[0]["tools"]
             assert payload["messages"][-1] == {
                 "role": "user",
-                "content": f"Continue the task with the appropriate tool call, or return your final answer in the required format. Required standalone headings: {headings}. Format warnings: {issues}",
+                "content": format_runtime_event(kind="final_answer_format", content=reminder),
             }
 
         warnings = [
@@ -187,7 +193,7 @@ def test_worker_recovers_native_calls_or_reports_protocol_error_over_http(tmp_pa
         ]
         assert len(warnings) == 6
         assert all(warning["level"] == "WARNING" for warning in warnings)
-        assert all(warning["message"] == requests[1]["messages"][-1]["content"] for warning in warnings)
+        assert all(warning["message"] == reminder for warning in warnings)
         return
 
     expected_requests = 3
@@ -199,7 +205,10 @@ def test_worker_recovers_native_calls_or_reports_protocol_error_over_http(tmp_pa
     assert requests[0]["tools"][0]["function"]["name"] == "read"
     assert requests[1]["messages"][-1] == {
         "role": "user",
-        "content": "Your previous response printed tool-call markup or a JSON envelope as text instead of calling a tool. Call the available functions through the native tool-call channel. Do not print XML tags, tool JSON or invented batching wrappers. If the task is complete, return ordinary text with the required final-answer headings",
+        "content": format_runtime_event(
+            kind="tool_call_format",
+            content="Your previous response printed tool-call markup or a JSON envelope as text instead of calling a tool. Call the available functions through the native tool-call channel. Do not print XML tags, tool JSON or invented batching wrappers. If the task is complete, return ordinary text with the required final-answer headings",
+        ),
     }
     events = [call.kwargs["event"] for call in runner.event_sink.emit.call_args_list]
     chunks = [event.text for event in events if isinstance(event, SubagentProgressEvent) and event.kind == "chunk"]

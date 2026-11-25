@@ -503,14 +503,14 @@ class XTestController:
         self._flush()
 
     def _keysym_for_char(self, *, ch: str) -> int:
-        """Return the keysym for one character or zero when none exists"""
-        keysym = self._x11.XStringToKeysym(ch.encode())
+        """Use native Latin-1 keysyms and Unicode keysyms for higher codepoints"""
+        codepoint = ord(ch)
 
-        if keysym != 0:
-            return keysym
+        if 0x20 <= codepoint <= 0x7E or 0xA0 <= codepoint <= 0xFF:
+            return codepoint
 
-        if ord(ch) >= 0x100:
-            return 0x01000000 | ord(ch)
+        if codepoint >= 0x100:
+            return 0x01000000 | codepoint
 
         return 0
 
@@ -527,7 +527,7 @@ class XTestController:
         return columns
 
     def _press_remapped(self, *, keysym: int) -> None:
-        """Type one keysym through a temporarily remapped keycode"""
+        """Keep the temporary mapping available while the focused client reads the keypress"""
         keycode = self._unused_keycode()
 
         if keycode == 0:
@@ -540,7 +540,8 @@ class XTestController:
         self._x11.XChangeKeyboardMapping(self._display, keycode, width, patched, 1)
         self._flush()
         self._xtst.XTestFakeKeyEvent(self._display, keycode, 1, 0)
-        self._xtst.XTestFakeKeyEvent(self._display, keycode, 0, 0)
+        key_release_delay_ms = 30
+        self._xtst.XTestFakeKeyEvent(self._display, keycode, 0, key_release_delay_ms)
         self._flush()
         restored = (c_ulong * width)(*columns)
         self._x11.XChangeKeyboardMapping(self._display, keycode, width, restored, 1)

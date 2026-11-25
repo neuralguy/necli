@@ -169,8 +169,9 @@ def task_tool_entry(*, call: ToolCall | None, result: ToolResult) -> str:
     return emoji
 
 
-def format_task_provider_status(*, providers: ProviderService, provider: ProviderView | None, model: ModelSelection, localization: Localization) -> str:
-    """Render a task's current subscription quota or configured monetary balance"""
+def format_provider_status(*, providers: ProviderService, provider: ProviderView | None, model: ModelSelection, localization: Localization) -> str:
+    """Render the selected model's subscription quota or configured monetary balance"""
+
     if provider is None:
         return ""
 
@@ -179,22 +180,22 @@ def format_task_provider_status(*, providers: ProviderService, provider: Provide
         windows = []
 
         for field, label_key in (
-            ("five_hour_remaining_percent", "tgm.task_quota_5h"),
-            ("remaining_percent", "tgm.task_quota_week"),
+            ("five_hour_remaining_percent", "tgm.provider_quota_5h"),
+            ("remaining_percent", "tgm.provider_quota_week"),
         ):
             remaining = usage.get(field)
 
             if remaining is not None:
                 windows.append(f"{localization.t(key=label_key)}: {remaining:g}%")
 
-        return f"<b>{localization.t(key='tgm.task_quota')}:</b> " + (" · ".join(windows) or "—")
+        return f"<b>{localization.t(key='tgm.provider_quota')}:</b> " + (" · ".join(windows) or "—")
 
     if provider.descriptor.capabilities.composite:
         balance = providers.execute(command=ProviderCommand(provider_id=model.model_id, action="router_balance"))
     else:
         balance = providers.usage(provider_id=model.provider_id).values["balance"]
 
-    return f"<b>{localization.t(key='tgm.task_balance')}:</b> {balance:g}$"
+    return f"<b>{localization.t(key='tgm.provider_balance')}:</b> {balance:g}$"
 
 
 def format_task_status(*, header: str, requests: int, input_tokens: int, cache_tokens: int, output_tokens: int, history: list[str], localization: Localization, provider_status: str = "") -> str:

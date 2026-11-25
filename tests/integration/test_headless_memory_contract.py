@@ -26,7 +26,7 @@ def test_run_preserves_tool_protocol_and_reports(*, tmp_path, output_flag, raw_l
             payload = json.loads(s=self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(payload)
             name = "read"
-            arguments = {"path": "input.txt", "offset": 1, "limit": 10}
+            arguments = {"path": "input.txt", "offset": 0, "limit": 10}
 
             if len(requests) > 1:
                 name = "finish"

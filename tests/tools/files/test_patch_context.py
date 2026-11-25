@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from necli.application.workspace_context import use_working_dir
-from necli.core.models.tools import ToolCall
+from necli.core.models.tools import ToolCall, ToolResult
 from necli.infrastructure.tools.files.patch import _build_patch_changes, patch_file
 from necli.interfaces.cli.ui.agent import tool_view
 
@@ -76,8 +76,8 @@ def test_large_construct_uses_local_window(expression):
 
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("at_end", [False, True])
-def test_insertion_and_deletion_at_file_boundaries(tmp_path: Path, reverse, at_end):
-    """Preserve line counts in metadata but omit them from the patch output"""
+def test_insertion_and_deletion_at_file_boundaries(tmp_path: Path, bound_ui_settings, reverse, at_end):
+    """Show only the line count for the operation in the terminal preview"""
     original = "import httpx\n"
 
     if at_end:
@@ -111,10 +111,26 @@ def test_insertion_and_deletion_at_file_boundaries(tmp_path: Path, reverse, at_e
     assert changes[0]["before_start"] >= 1
     assert changes[0]["before_new_start"] >= 1
 
+    rows = tool_view._compact_patch_preview(args={"path": "sample.py"}, result=result)
+
     if reverse:
         assert result.data["removed_lines"] == 1
+        assert rows[0].plain.split(maxsplit=1)[1] == "-1"
     else:
         assert result.data["added_lines"] == 1
+        assert rows[0].plain.split(maxsplit=1)[1] == "+1"
+
+
+def test_patch_preview_omits_summary_when_all_counts_are_zero():
+    """Leave the preview empty when there are no line changes or hunks"""
+    result = ToolResult(
+        name="patch_file",
+        output="",
+        status="ok",
+        data={"added_lines": 0, "removed_lines": 0, "changed_lines": 0},
+    )
+
+    assert tool_view._compact_patch_preview(args={"path": "sample.py"}, result=result) == []
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -247,7 +263,7 @@ def test_patch_persistence_and_preview(tmp_path: Path, bound_ui_settings, mode, 
 
     rows = tool_view._compact_patch_preview(args={"path": "sample.py"}, result=result)
     preview = "\n".join(row.plain for row in rows)
-    assert rows[0].plain == "  ⎿ +0 -0 ~2"
+    assert rows[0].plain.split(maxsplit=1)[1] == "~2"
 
     for name in ("first", "second"):
         assert f"{name} = 10" in preview

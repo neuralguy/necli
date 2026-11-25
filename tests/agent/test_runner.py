@@ -11,6 +11,7 @@ from necli.application.agent.turn import current_agent_turn
 from necli.core.models.agent import ModelSelection, TurnResult, TurnState, UserRequest
 from necli.core.models.messages import ModelMessage
 from necli.core.models.streaming import Completed
+from necli.core.models.tools import ToolCall
 from tests.agent.explicit_services import make_run
 
 
@@ -32,7 +33,11 @@ class Conversation:
     async def events(self, *, request):
         """Publish one canonical completion"""
         self.requests.append(request)
-        yield Completed(message=ModelMessage(role="assistant", content=self.text))
+        call = ToolCall(command="finish", tool_name="finish", args={"text": self.text})
+        yield Completed(message=ModelMessage(role="assistant", content="", tool_calls=(call,)))
+
+    def record_tool_results(self, *, results):
+        """Accept the final native tool batch"""
 
     async def close(self):
         """Record conversation cleanup"""
@@ -193,7 +198,13 @@ def test_concurrent_real_loops_keep_independent_skills(tmp_path):
 
                 await barrier.wait()
                 assert run.context.skills.active == {f"skill-{index}"}
-                yield Completed(message=ModelMessage(role="assistant", content=f"answer-{index}"))
+                yield Completed(
+                    message=ModelMessage(
+                        role="assistant",
+                        content="",
+                        tool_calls=(ToolCall(command="finish", tool_name="finish", args={"text": f"answer-{index}"}),),
+                    )
+                )
 
             run.conversation.events = events
 

@@ -37,6 +37,7 @@ class TelegramMenuState:
     session_title_query: str = ""
     session_date: date | None = None
     confirmation: tuple | None = None
+    compression_prompt_id: int | None = None
     settings_actions: dict[str, Callable[[], Awaitable[None]]] = field(default_factory=dict)
     settings_busy: bool = False
     router_filter: str = ""

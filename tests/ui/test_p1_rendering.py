@@ -7,7 +7,6 @@ from rich.console import Console
 from rich.text import Text
 
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
-from necli.interfaces.cli.commands import git_status
 from necli.interfaces.cli.ui import prompt as prompt_module
 from necli.interfaces.cli.ui.agent import replay, stream_blocks, working_view
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
@@ -200,34 +199,21 @@ def test_working_states_runtime(monkeypatch, width, state_name):
     assert all(visible_width(s=line) <= width for line in output.getvalue().splitlines())
 
 
-@pytest.mark.parametrize("width", [40, 60, 80, 120])
-def test_status_displays_model_and_usage(monkeypatch, width, appearance):
-    """Render model and usage sections at different terminal widths"""
-    monkeypatch.setattr(git_status, "_git_section", lambda **kwargs: "branch")
-    session = SimpleNamespace(message_count=1, cache_read_tokens=10, input_tokens=100, output_tokens=50, context_tokens=100,
-                              total_cost=3.0, subagent_cost=2.0, subagent_input_tokens=200, subagent_output_tokens=70, subagent_cache_read_tokens=20)
-    state = SimpleNamespace(session=session, mascot_hooks=None, cur_model="long-model-" * 20, mode_state={"mode": "swarm"}, shell=RenderShell(width=width),
-                            frontend_services=SimpleNamespace(settings=appearance, providers=Mock(), diagnostics=Mock()))
-    monkeypatch.setattr(git_status.shutil, "get_terminal_size", lambda **kwargs: SimpleNamespace(columns=width, lines=24))
-    long_line = git_status.build_status_line(state=state)
-    assert state.cur_model in long_line
-    state.cur_model = "model"
-    line = git_status.build_status_line(state=state)
-    assert "model" in line
-    monkeypatch.setattr(git_status.shutil, "get_terminal_size", lambda **kwargs: SimpleNamespace(columns=240, lines=24))
-    wide = git_status.build_status_line(state=state)
-    assert "main" in wide and "sub" in wide
-
-
-@pytest.mark.parametrize("width", [40, 60, 80, 120])
-def test_subagent_panels_fit_runtime(monkeypatch, width):
-    """Render the actual tracker with narrow and wide phase panels"""
+def test_subagent_role_appears_only_in_worker_list(monkeypatch):
+    """Show the role once while keeping the selected worker details visible"""
+    width = 120
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.subagent_view._w", lambda: width)
-    buffers = [SubagentBuffer(index=index, prompt="Inspect rendering 世界", label=f"Worker {index}", role="research", phase="Inspect") for index in range(3)]
-    tracker = SubagentTracker(buffers=buffers, name="Rendering", phased=True)
+    buffer = SubagentBuffer(index=0, prompt="Inspect the rendering", label="Rendering worker", role="scout", model_label="test-model", phase="Inspection")
+    tracker = SubagentTracker(buffers=[buffer], name="Rendering", phased=True)
     output = StringIO()
-    Console(file=output, width=width, color_system=None).print(tracker.render_view(width=width, selected=0))
-    assert all(visible_width(s=line) <= width for line in output.getvalue().splitlines())
+    Console(file=output, width=width, color_system=None).print(tracker.render_view(width=width, selected=0, detail=True))
+
+    lines = output.getvalue().splitlines()
+    worker_rows = [line for line in lines if buffer.label in line]
+    assert len(worker_rows) == 2
+    assert [buffer.role in row for row in worker_rows] == [True, False]
+    assert all(buffer.model_label in row for row in worker_rows)
+    assert any(buffer.prompt in line for line in lines)
 
 
 def test_stream_preserves_markdown_and_refreshes_changed_content(monkeypatch):

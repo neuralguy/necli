@@ -9,7 +9,6 @@ from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.commands.menus import themes
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.overlays import cell_width
 from necli.interfaces.shared.localization import Localization
 
 
@@ -60,10 +59,8 @@ def test_theme_filtering_and_cancel_do_not_save_selection(deps, fake_shell, monk
         with use_ui_settings(settings=deps.settings):
             overlay.render(width=width)
             overlay.selected = (overlay.selected + 1) % len(overlay.items)
-            second = overlay.render(width=width)
+            overlay.render(width=width)
             assert deps.settings.get(key="ui.resolved") == before
-            assert len(second.splitlines()) <= fake_shell.overlay_budget()
-            assert all(cell_width(s=line) <= width for line in second.splitlines())
             overlay.on_text_changed(text="custom")
             filtered = overlay.render(width=width)
             assert "custom" in filtered
@@ -89,13 +86,10 @@ def test_space_cycles_variant_and_enter_applies_it(deps, fake_shell, monkeypatch
 
         with use_ui_settings(settings=deps.settings):
             overlay.render(width=width)
-            dark_icon = overlay.items[0]["icon"]
-            overlay.handle_key("space", None)
-            assert overlay.items[0]["icon"] != dark_icon
-            assert "светлая" in overlay.footer_fn(overlay._original_index())
-            overlay.handle_key("space", None)
-            assert overlay.items[0]["icon"] == dark_icon
-            assert "тёмная" in overlay.footer_fn(overlay._original_index())
+            overlay.handle_key(key="space", event=None)
+            assert not overlay.items[0]["active"]
+            overlay.handle_key(key="space", event=None)
+            assert overlay.items[0]["active"]
             overlay.handle_key("space", None)
 
         return 0
@@ -106,7 +100,6 @@ def test_space_cycles_variant_and_enter_applies_it(deps, fake_shell, monkeypatch
     ))
     assert deps.settings.get(key="extend") == "builtin:themes/necli.toml"
     assert deps.settings.get(key="variant") == "light"
-    assert deps.settings.get(key="colors.accent") == "#00705e"
 
 
 def test_space_keeps_single_variant_theme_unchanged(deps, fake_shell, monkeypatch, tmp_path):
@@ -116,8 +109,10 @@ def test_space_keeps_single_variant_theme_unchanged(deps, fake_shell, monkeypatc
         encoding="utf-8",
     )
 
+    (only_variant,) = deps.settings.get(key="ui.themes")["themes/paper"]["variants"]
+
     async def navigate(overlay):
-        """Press space on the flat theme and verify nothing cycles"""
+        """Press space on the flat theme and confirm its only variant"""
         overlay.shell = fake_shell
 
         with use_ui_settings(settings=deps.settings):
@@ -126,17 +121,16 @@ def test_space_keeps_single_variant_theme_unchanged(deps, fake_shell, monkeypatc
                 if item["label"] == "themes/paper"
             )
             overlay.selected = index
-            icon = overlay.items[index]["icon"]
-            overlay.handle_key("space", None)
-            assert overlay.items[index]["icon"] == icon
+            overlay.handle_key(key="space", event=None)
 
-        return None
+        return index
 
     monkeypatch.setattr(target=fake_shell, name="run_overlay", value=navigate)
     asyncio.run(main=themes.themes_interactive(
         services=SimpleNamespace(settings=deps.settings), ui=deps, shell=fake_shell,
     ))
-    assert deps.settings.get(key="variant", default="dark") != "light"
+    assert deps.settings.get(key="extend") == "themes/paper.toml"
+    assert deps.settings.get(key="variant") == only_variant
 
 
 

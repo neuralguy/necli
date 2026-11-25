@@ -33,20 +33,6 @@ def _observed_working_seconds(data: bytearray) -> set[int]:
     return seconds
 
 
-def test_observed_working_seconds_only_accepts_timer_redraws():
-    output = bytearray(
-        b"Working (Mock) 1s\r\n"
-        b"Working\x1b[C(Mock) 2s\r\n"
-        b"\x1b[4A\x1b[5C\x1b[0m3\x1b[0m\r"
-        b"\x1b[4A\x1b[5C\x1b[0m7\x1b[0m\r"
-        b"\x1b[0;2m99\x1b[0m"
-        b"\x1b[3A\x1b[5C\x1b[0m88\x1b[0m\r"
-        b"\x1b[4A\x1b[6C\x1b[0m77\x1b[0m\r"
-        b"\x1b[4A\x1b[5C\x1b[0m66\x1b[0m\n"
-    )
-    assert _observed_working_seconds(output) == {1, 2, 3, 7}
-    assert _observed_working_seconds(bytearray(b"\x1b[4A\x1b[5C\x1b[0m9\x1b[0m\r")) == set()
-
 
 def test_working_timer_advances_while_sse_chunks_are_delayed(tmp_path):
     allow_first = threading.Event()

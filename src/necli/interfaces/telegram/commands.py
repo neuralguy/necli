@@ -16,7 +16,6 @@ from necli.interfaces.telegram.sessions_menu import show_sessions
 from necli.interfaces.telegram.status import (
     format_status,
     mode_view,
-    queue_telegram_action,
     soft_stop,
     start_new_chat,
 )
@@ -120,12 +119,18 @@ async def cmd_silent(arg, message, *, bridge: TelegramBridge, localization: Loca
     await bridge.send_immediate(text=f"<b>{status}</b>")
 
 
-async def cmd_compress(arg, message, *, bridge: TelegramBridge, localization: Localization) -> None:
-    """Send a compression placeholder and queue the compression action"""
-    placeholder_id = await bridge.send_immediate(
-        text=f"🗜 <i>{localization.t(key='tgm.compress_running')}</i>"
+async def cmd_compress(*, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
+    """Ask for confirmation before queuing history compression"""
+    message_id = await bridge.send_immediate(
+        text=localization.t(key="tgm.compress_confirm"),
+        reply_markup=build_inline_keyboard(rows=[[
+            (localization.t(key="tgm.btn_compress"), "compress:confirm"),
+            (localization.t(key="tgm.cancel_btn"), "compress:cancel"),
+        ]]),
     )
-    queue_telegram_action(action="compress", placeholder_id=placeholder_id, bridge=bridge)
+
+    if message_id is not None:
+        state.compression_prompt_id = message_id
 
 
 def register_tg_menu(
@@ -151,7 +156,7 @@ def register_tg_menu(
     bridge.register_command(cmd="/status", handler=lambda arg, message: cmd_status(arg, message, bridge=bridge, services=services, state=state, localization=localization))
     bridge.register_command(cmd="/plan", handler=lambda arg, message: cmd_plan(arg, message, bridge=bridge, services=services, localization=localization))
     bridge.register_command(cmd="/stop", handler=lambda arg, message: cmd_stop(arg, message, bridge=bridge, services=services, localization=localization))
-    bridge.register_command(cmd="/compress", handler=lambda arg, message: cmd_compress(arg, message, bridge=bridge, localization=localization))
+    bridge.register_command(cmd="/compress", handler=lambda arg, message: cmd_compress(bridge=bridge, state=state, localization=localization))
     bridge.register_command(cmd="/settings", handler=lambda arg, message: cmd_settings(arg, message, bridge=bridge, localization=localization))
     bridge.register_command(cmd="/menu", handler=lambda arg, message: cmd_settings(arg, message, bridge=bridge, localization=localization))
     bridge.register_command(cmd="/mode", handler=lambda arg, message: cmd_mode(arg, message, bridge=bridge, services=services, localization=localization))
@@ -176,7 +181,7 @@ def register_tg_menu(
 
     async def on_callback(data: str, cb):
         """Acknowledge and dispatch one inline callback"""
-        if not data.startswith("sessions:"):
+        if not data.startswith(("sessions:", "compress:")):
             await bridge.answer_callback(callback_query=cb)
 
         try:

@@ -629,10 +629,15 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
     """Build a patch_file diff preview that preserves each applied hunk as a unit"""
     out: list = []
 
-    added_lines = result.data.get("added_lines", 0)
-    removed_lines = result.data.get("removed_lines", 0)
-    changed_lines = result.data.get("changed_lines", 0)
-    summary = f"+{added_lines} -{removed_lines} ~{changed_lines}"
+    summary_parts = []
+
+    for sign, key in (("+", "added_lines"), ("-", "removed_lines"), ("~", "changed_lines")):
+        count = result.data.get(key)
+
+        if count:
+            summary_parts.append(f"{sign}{count}")
+
+    summary = " ".join(summary_parts)
 
     if summary:
         out.append(

@@ -316,7 +316,7 @@ async def test_historical_photo_description_is_saved_after_a_text_only_turn(*, m
 
     async def execute_agent(*, request):
         """Execute the actual invocation with the restored image and no new attachment"""
-        await send(runtime=runtime, text=request.request.text)
+        await send(runtime=runtime, text=request.request.text, extras="\n\n".join(request.runtime_events))
 
     async def execute(*, coroutine, **kwargs):
         """Save the turn before the frontend synchronizes attachment descriptions"""
@@ -350,16 +350,18 @@ async def test_historical_photo_description_is_saved_after_a_text_only_turn(*, m
     restore_api_session_history(session=reloaded, api_session=runtime.active)
     expected = "old caption\n\n<image_descriptions>\na chart\n</image_descriptions>"
 
-    if continuation == "background":
-        expected = f"{expected}\n\nnext"
-    elif continuation == "mentor":
-        expected = (
-            f"{expected}\n\n[SYSTEM NOTIFICATION - MENTOR REVIEW]\n"
-            "This is an automated mentor report, not user input. Address every finding and continue "
-            "working on the user task. Do not stop until the mentor accepts the result\n\n"
-            "USER TASK:\noriginal task\n\nnext"
-        )
-
     assert runtime.active.messages[0].content == expected
+
+    if continuation == "background":
+        assert runtime.requests[-1]["messages"][-1]["content"] == (
+            "[NECLI EVENT: runtime_context]\nnext\n[END NECLI EVENT]"
+        )
+    elif continuation == "mentor":
+        assert runtime.active.messages[1].content == (
+            "[NECLI EVENT: mentor_review]\n"
+            "Address every finding and continue working on the user task. "
+            "Do not stop until the mentor accepts the result\n\n"
+            "User task:\noriginal task\n\nnext\n[END NECLI EVENT]"
+        )
     assert [request["model"] for request in runtime.requests] == ["main", "main", "helper", "main"]
     assert runtime.image.read_bytes() == b"original photo"

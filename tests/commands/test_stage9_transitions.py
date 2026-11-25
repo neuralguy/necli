@@ -42,7 +42,7 @@ def test_tools_enter_toggles_without_submenu(tmp_path):
     state = {"name": "read", "description": "Read", "enabled": True}
     calls = []
     service = SimpleNamespace(
-        list_tools=lambda: [state.copy()],
+        list_tools=lambda **kwargs: [state.copy()],
         set_enabled=lambda *, name, enabled: (calls.append((name, enabled)), state.update(enabled=enabled)),
     )
 

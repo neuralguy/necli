@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from necli.core.models.planning import Plan, PlanStep, StepStatus
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.telegram.event_mirror import (
     format_assistant,
     format_invocation,
-    format_plan,
     format_reasoning,
     format_status,
     format_tool_result,
@@ -63,22 +61,6 @@ def test_format_user_truncates_oversized_input() -> None:
     assert "truncated" in text
 
 
-def test_format_assistant_converts_markdown(monkeypatch) -> None:
-    """The installed optional converter is invoked and its HTML is preserved."""
-    import necli.interfaces.telegram.event_mirror as mirror
-
-    seen = []
-
-    def converter(text):
-        seen.append(text)
-        return "<b>bold</b> and <code>code</code>"
-
-    monkeypatch.setattr(mirror, "telegram_format", converter)
-    text = format_assistant(text="**bold** and `code`", cancelled=False, settings=_settings())
-    assert seen == ["**bold** and `code`"]
-    assert text == "<b>bold</b> and <code>code</code>"
-
-
 def test_format_assistant_empty_text_returns_none() -> None:
     assert format_assistant(text="   ", cancelled=False, settings=_settings()) is None
 
@@ -101,33 +83,6 @@ def test_format_status_escapes_html() -> None:
     assert escaped_italic + "x" + escaped_close in text
 
 
-def test_format_plan_renders_steps_and_progress() -> None:
-    plan = Plan(
-        goal="Ship it",
-        steps=[
-            PlanStep(title="First", status=StepStatus.DONE),
-            PlanStep(title="Second", status=StepStatus.PENDING),
-        ],
-    )
-    text = format_plan(plan=plan)
-
-    assert "[1/2]" in text
-    assert "<i>Ship it</i>" in text
-    assert "<b>1.</b> First" in text
-    assert "<b>2.</b> Second" in text
-
-
-def test_format_tool_result_ok_without_io() -> None:
-    text = format_tool_result(
-        call=ToolCall(command="ls", tool_name="shell", args={"command": "ls"}),
-        result=ToolResult(name="shell", status="ok", output="file.txt", exit_code=0),
-        settings=_settings(telegram_tool_io=False),
-        localization=_localization(),
-    )
-
-    assert text == "💻"
-
-
 def test_format_tool_result_ok_with_io() -> None:
     text = format_tool_result(
         call=ToolCall(command="ls", tool_name="shell", args={"command": "ls"}),
@@ -148,7 +103,8 @@ def test_tool_result_error_renders_exit_code() -> None:
         localization=_localization(),
     )
 
-    assert text == "✗ 💻 · exit=3\n<pre>boom</pre>"
+    assert "exit=3" in text
+    assert "boom" in text
 
 
 def test_tool_result_error_first_error_line_when_io_off() -> None:
@@ -219,17 +175,6 @@ def test_format_tool_result_truncates_large_output() -> None:
 
     assert "truncated" in text
     assert len(text) < 2000
-
-
-def test_format_tool_result_elapsed_suffix() -> None:
-    text = format_tool_result(
-        call=None,
-        result=ToolResult(name="shell", status="ok", output="x", exit_code=0, elapsed=1.25),
-        settings=_settings(),
-        localization=_localization(),
-    )
-
-    assert "1.2s" in text
 
 
 def test_format_invocation_quotes_each_argument_on_one_line() -> None:

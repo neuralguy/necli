@@ -10,8 +10,8 @@ class ToolService:
         self.catalog = catalog
         self.settings = settings
 
-    def list_tools(self) -> list[dict[str, object]]:
-        """List registered tool information for configuration menus"""
+    def list_tools(self, *, configurable_only: bool = False) -> list[dict[str, object]]:
+        """List registered tools, optionally only those with configurable availability"""
         disabled = self.settings.get(key="disabled_tools", default=[])
         return [
             {
@@ -20,6 +20,7 @@ class ToolService:
                 "enabled": descriptor.policy.always_enabled or descriptor.name not in disabled,
             }
             for descriptor in sorted(self.catalog.all_descriptors(), key=lambda item: item.name)
+            if not configurable_only or not descriptor.policy.always_enabled
         ]
 
     def is_enabled(self, *, name: str) -> bool:

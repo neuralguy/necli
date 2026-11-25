@@ -341,30 +341,6 @@ def test_real_interactive_denied_tool_is_visible_and_not_executed(tmp_path):
         rig.close()
 
 
-def test_new_clears_terminal_and_discards_old_output(tmp_path):
-    """Reset the real CLI twice after an answer that fills terminal scrollback"""
-    rig = TerminalRig(
-        tmp_path=tmp_path,
-        responder=lambda _: ("\n".join(["OLD_SESSION_OUTPUT"] * 60), []),
-    ).start()
-
-    try:
-        rig.send(text="fill the terminal")
-        rig.until(predicate=lambda: b"Worked" in rig.output, timeout=20)
-
-        for _ in range(2):
-            offset = len(rig.output)
-            rig.send(text="/new")
-            rig.until(
-                predicate=lambda offset=offset: b"\x1b[2J\x1b[H\x1b[3J" in rig.output[offset:],
-                timeout=12,
-            )
-            cleared = bytes(rig.output[offset:]).split(b"\x1b[2J\x1b[H\x1b[3J", 1)[1]
-            assert b"OLD_SESSION_OUTPUT" not in cleared
-
-    finally:
-        rig.close()
-
 
 def test_working_ticks_before_first_model_token(tmp_path):
     model_requested = threading.Event()

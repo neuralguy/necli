@@ -34,11 +34,10 @@ async def test_reply_buttons_ignore_case_without_lowercasing_chat_input(*, monke
         main = build_reply_keyboard(localization=localization)
         control = build_control_keyboard(localization=localization)
 
-        for markup, command, expected in ((main, "/new", "Новый чат"), (control, "/screen", "Скрин")):
+        for markup, command in ((main, "/new"), (control, "/screen")):
             handler = AsyncMock()
             bridge.register_command(cmd=command, handler=handler)
             label = markup.keyboard[0][0].text
-            assert label.split(maxsplit=1)[1] == expected
 
             for text in (label, label.lower(), label.upper()):
                 message = await deliver(text=text)

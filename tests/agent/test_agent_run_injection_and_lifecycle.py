@@ -126,6 +126,10 @@ class RecordingServices:
         """Return no undelivered background output"""
         return ()
 
+    def consume_interruptions(self):
+        """Return no pending interruption notices"""
+        return ()
+
     def close(self):
         """Record shared background closure"""
         self.closed += 1
@@ -267,7 +271,7 @@ def test_replace_session_forgets_external_change_baselines(tmp_path):
         scripts=[Completed(message=ModelMessage(role="assistant", content="first"))]
     )
     run = build_run(tmp_path=tmp_path, services=services, conversation=conversation)
-    run.session_service = SimpleNamespace(location=lambda *, session, create=False: tmp_path, track=lambda *, session: None)
+    run.session_service = SimpleNamespace(location=lambda *, session, create=False: tmp_path, track=lambda *, session: None, save=lambda *, session: None)
     tracked = tmp_path / "tracked.txt"
     tracked.write_text(data="before", encoding="utf-8")
     run.context.file_state = WorkspaceFileStateReader()
@@ -277,7 +281,7 @@ def test_replace_session_forgets_external_change_baselines(tmp_path):
     )
 
     tracked.write_text(data="edited outside", encoding="utf-8")
-    run.replace_session(session=SimpleNamespace(id="replacement"))
+    run.replace_session(session=SimpleNamespace(id="replacement", task_runs=[]))
 
     assert run.context.step_tracker.files_used == set()
     assert run.context.step_tracker.file_states == {}
@@ -294,9 +298,9 @@ def test_rebinding_same_session_preserves_plan_and_progress(tmp_path, completed)
     """Keep active and completed plans when the terminal rebinds its current session"""
     services = RecordingServices()
     run = build_run(tmp_path=tmp_path, services=services, conversation=Conversation(scripts=[]))
-    run.session_service = SimpleNamespace(location=lambda *, session, create=False: tmp_path, track=lambda *, session: None)
+    run.session_service = SimpleNamespace(location=lambda *, session, create=False: tmp_path, track=lambda *, session: None, save=lambda *, session: None)
     run.context.plan_service = PlanService(repository=MarkdownPlanRepository(directory=tmp_path))
-    session = SimpleNamespace(id="current")
+    session = SimpleNamespace(id="current", task_runs=[])
     run.replace_session(session=session)
     tool = PlanTool(service=run.context.plan_service, event_sink=services)
     created = tool.execute(call=ToolCall(command="plan", tool_name="plan", args={
@@ -313,7 +317,7 @@ def test_rebinding_same_session_preserves_plan_and_progress(tmp_path, completed)
         assert result.status == "ok"
 
     plan = run.context.plan
-    run.replace_session(session=SimpleNamespace(id="current"))
+    run.replace_session(session=SimpleNamespace(id="current", task_runs=[]))
 
     assert run.context.plan is plan
     assert run.context.plan.is_complete == completed
@@ -333,11 +337,12 @@ def test_continuation_restores_only_current_session_plan(tmp_path, background_re
     run.session_service = SimpleNamespace(
         location=lambda *, session, create=False: tmp_path / session.id,
         track=lambda *, session: None,
+        save=lambda *, session: None,
     )
     run.context.plan_service = PlanService(
         repository=MarkdownPlanRepository(directory=tmp_path / "original"),
     )
-    run.replace_session(session=SimpleNamespace(id="original"))
+    run.replace_session(session=SimpleNamespace(id="original", task_runs=[]))
     command = plan_command_from_args(args={
         "action": "create", "goal": "Original plan", "steps": [
             {"title": "First"}, {"title": "Second"}, {"title": "Third"},
@@ -349,9 +354,9 @@ def test_continuation_restores_only_current_session_plan(tmp_path, background_re
         run.context.plan_service = PlanService(
             repository=MarkdownPlanRepository(directory=tmp_path / "original"),
         )
-        session = SimpleNamespace(id="original")
+        session = SimpleNamespace(id="original", task_runs=[])
     else:
-        session = SimpleNamespace(id=target)
+        session = SimpleNamespace(id=target, task_runs=[])
 
         if target == "saved":
             service = PlanService(repository=MarkdownPlanRepository(directory=tmp_path / target))
@@ -396,8 +401,9 @@ def test_continuation_restores_only_current_session_plan(tmp_path, background_re
 def test_turn_factory_observes_replaced_state_and_sink(tmp_path):
     """Bind current model, context, interaction and sink on every turn"""
     services = RecordingServices()
+    finish = ToolCall(command="finish", tool_name="finish")
     conversation = Conversation(
-        scripts=[Completed(message=ModelMessage(role="assistant", content="first"))]
+        scripts=[Completed(message=ModelMessage(role="assistant", content="first", tool_calls=(finish,)))]
     )
     observed = []
 
@@ -412,7 +418,7 @@ def test_turn_factory_observes_replaced_state_and_sink(tmp_path):
     asyncio.run(run.execute(request=AgentRunRequest(request=UserRequest(text="one"))))
     selection = ModelSelection(provider_id="other", model_id="new")
     replacement = Conversation(
-        scripts=[Completed(message=ModelMessage(role="assistant", content="second"))],
+        scripts=[Completed(message=ModelMessage(role="assistant", content="second", tool_calls=(finish,)))],
         selection=selection,
     )
     run.replace_conversation(conversation=replacement)

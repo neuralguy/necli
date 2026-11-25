@@ -29,6 +29,7 @@ def test_working_animation_recomputes_without_model_tokens():
         _dynamic_row_budget=lambda: 24,
         _frame_id=lambda: 0,
         _resolve=lambda *, value: value() if callable(value) else value,
+        _clip_dynamic_rows=lambda *, body: body,
         bridge=SimpleNamespace(to_ansi=lambda renderable, width: renderable, color_system=None),
     )
     for _ in range(3):

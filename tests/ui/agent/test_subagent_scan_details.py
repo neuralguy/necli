@@ -36,9 +36,9 @@ pytestmark = pytest.mark.usefixtures("bound_ui_settings")
         ("read", {"path": "module.py", "offset": "1", "limit": {"bad": 1}}, "module.py"),
         ("read", {"path": "module.py", "offset": None, "limit": None}, "module.py:1-1000"),
         ("read", {"path": "module.py"}, "module.py:1-1000"),
-        ("grep", {"path": "src", "pattern": "class Worker"}, "src /class Worker/"),
-        ("grep", {"path": None, "pattern": "Worker"}, ". /Worker/"),
-        ("grep", {"path": "src", "pattern": None, "include": ["*.py", "*.toml"]}, "src /*.py, *.toml/"),
+        ("grep", {"path": "src", "pattern": "class Worker"}, "class Worker -> src"),
+        ("grep", {"path": None, "pattern": "Worker"}, "Worker -> ."),
+        ("grep", {"path": "src", "pattern": None, "include": ["*.py", "*.toml"]}, "*.py, *.toml -> src"),
     ],
 )
 def test_scan_activity_includes_each_calls_parameters(tool_name, arguments, expected):
@@ -51,7 +51,7 @@ def test_scan_activity_includes_each_calls_parameters(tool_name, arguments, expe
 def test_consecutive_scan_calls_remain_separate_in_compact_logs(status):
     """Render each consecutive read and search without combining their history rows"""
     buffer = SubagentBuffer(index=0, prompt="Task")
-    expected = ["first.py:2-4", "src /Worker/", "second.py:10-12"]
+    expected = ["first.py:2-4", "Worker -> src", "second.py:10-12"]
 
     for tool_name, command in zip(("read", "grep", "read"), expected, strict=True):
         buffer.on_tool_start(tool_name=tool_name, command=command)
@@ -68,7 +68,7 @@ def test_consecutive_scan_calls_remain_separate_in_compact_logs(status):
 @pytest.mark.parametrize(argnames="width", argvalues=[20, 24, 28, 40, 80])
 def test_scan_details_wrap_without_losing_paths_ranges_or_patterns(width):
     """Preserve all scan parameters even when the panel is narrow"""
-    detail = "src/long_directory_name/example.py:100-120 /important_search_expression/"
+    detail = "important_search_expression -> src/long_directory_name/example.py"
     buffer = SubagentBuffer(index=0, prompt="Task")
     buffer.on_tool_start(tool_name="grep", command=detail)
     lines = execution_lines(
@@ -115,7 +115,7 @@ def test_read_result_range_reaches_live_and_archived_panels(tmp_path, content):
         console.print(live.render(width=200))
 
     assert expected in captured.get()
-    assert "src /Worker/" in captured.get()
+    assert "Worker -> src" in captured.get()
 
     def render_execution(*, buffer, width, full):
         """Use the shared execution renderer for archived task content"""
@@ -130,9 +130,9 @@ def test_read_result_range_reaches_live_and_archived_panels(tmp_path, content):
     )
     archived.shell = SimpleNamespace(overlay_budget=lambda: 22)
     archived.render(width=200)
-    assert [event.command for event in archived._buffer.tool_events] == [expected, "src /Worker/"]
+    assert [event.command for event in archived._buffer.tool_events] == [expected, "Worker -> src"]
     assert any(expected in line.plain for line in archived._lines)
-    assert any("src /Worker/" in line.plain for line in archived._lines)
+    assert any("Worker -> src" in line.plain for line in archived._lines)
 
 
 @pytest.mark.parametrize(argnames="offset", argvalues=["0", "bad"])

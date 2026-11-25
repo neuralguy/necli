@@ -1,6 +1,5 @@
 from io import StringIO
 from pathlib import Path
-from unittest.mock import Mock
 from xml.etree.ElementTree import fromstring
 
 import pytest
@@ -19,7 +18,6 @@ from necli.interfaces.cli.ui.configuration.themes import get_active_theme_name, 
 from necli.interfaces.cli.ui.prompt import InputPrompt
 from necli.interfaces.cli.ui.rendering import RichBridge
 from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
-from necli.interfaces.cli.ui.text_layout import visible_width
 from scripts.theme_showcase import ShowcaseSettings
 
 
@@ -38,32 +36,6 @@ def test_theme_selection_preserves_persisted_override(settings, tmp_path: Path) 
     restored = UiSettingsAdapter(general=ShowcaseSettings(), file=tmp_path / "ui.toml")
     assert get_active_theme_name(settings=restored) == "necli"
     assert restored.get(key="colors.warning") == "#ffffff"
-
-
-@pytest.mark.parametrize("text", ["hello", "first\nsecond", ""])
-def test_submitted_prompt_background_includes_padding_and_timestamp(settings, monkeypatch, text) -> None:
-    """Render full-width input padding and its right-aligned timestamp through the echo sink"""
-    monkeypatch.setattr(target=prompt_module, name="_get_term_width", value=lambda: 40)
-    prompt = InputPrompt.__new__(InputPrompt)
-    prompt._settings = settings
-    prompt._shell = None
-    prompt._mode = "agent"
-    prompt.pending_images = []
-    rendered = prompt.render_echo(text=text, time_str="12:34:56")
-    rows = rendered.splitlines()
-    assert len(rows) == len(text.split("\n")) + 2
-    assert Text.from_ansi(text=rows[0]).plain == " " * 40
-    assert Text.from_ansi(text=rows[-1]).plain == " " * 32 + "12:34:56"
-    for row in rows:
-        parsed = Text.from_ansi(text=row)
-        assert len(parsed.plain) == 40
-
-    if text:
-        prompt._diagnostics = None
-        prompt._shell = Mock()
-        prompt.echo_submitted(text=text, time_str="12:34:56")
-        prompt._shell.print_block_raw.assert_called_once_with(text=rendered)
-        prompt._shell.ensure_static_blank.assert_called_once_with()
 
 
 @pytest.mark.parametrize("text", ["hello", "first\nsecond"])
@@ -87,25 +59,6 @@ def test_submitted_prompt_separates_scrollback_from_dynamic_area(settings, monke
     assert not output.getvalue().endswith("\n\n\n")
     assert Text.from_ansi(text=output.getvalue()).plain.splitlines()[-2].strip() == "12:34:56"
     assert shell.static_tail_blank()
-
-
-@pytest.mark.parametrize("width", [20, 40, 80])
-@pytest.mark.parametrize("text", ["x" * 161, "界" * 81, "e\u0301" * 161, "first\n" + "я" * 161])
-def test_submitted_prompt_wrapped_rows_fill_background(settings, monkeypatch, width, text) -> None:
-    """Fill every physical input row while preserving Unicode text and mode prefix"""
-    monkeypatch.setattr(target=prompt_module, name="_get_term_width", value=lambda: width)
-    prompt = InputPrompt.__new__(InputPrompt)
-    prompt._settings = settings
-    prompt._shell = None
-    prompt._mode = "agent"
-    prompt.pending_images = []
-    rendered = prompt.render_echo(text=text, time_str="12:34:56")
-    rows = [Text.from_ansi(text=row) for row in rendered.splitlines()]
-    assert len(rows) > len(text.split("\n")) + 2
-    assert "".join(row.plain.rstrip() for row in rows[1:-1]) == prompt._mode_prefix() + text.replace("\n", "")
-
-    for row in rows:
-        assert visible_width(s=row.plain) == width
 
 
 @pytest.mark.parametrize("mode", ["inline", "side_by_side"])

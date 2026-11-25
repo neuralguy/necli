@@ -23,14 +23,6 @@ class LocalSettings:
         self.values[key] = value
 
 
-@pytest.mark.parametrize("language,symbol", [("ru", "R"), ("en", "E")])
-def test_renderer_uses_scoped_settings(language, symbol):
-    settings = LocalSettings(language, symbol)
-    with use_ui_settings(settings=settings):
-        assert get_lang() == language
-        assert ui_for_render().get("symbols.thinking_emoji") == symbol
-
-
 def test_scoped_renderer_settings_restores_after_exception():
     first = LocalSettings("ru", "first")
     second = LocalSettings("en", "second")

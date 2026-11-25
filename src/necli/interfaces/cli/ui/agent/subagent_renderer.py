@@ -70,7 +70,7 @@ def tool_activity(*, call):
         if isinstance(pattern, list):
             pattern = ", ".join(pattern)
 
-        hint = f"{path} /{pattern}/"
+        hint = f"{pattern} -> {path}"
     elif call.tool_name == "shell":
         command = args.get("command") or call.command
 
@@ -362,7 +362,7 @@ class SubagentRenderer:
         text = Text(text=f"{glyph} ", style=style)
         text.append(text=buffer.label or tr(key="subagent.short_n", n=buffer.index + 1), style=style)
 
-        for value in (buffer.phase, buffer.preset, buffer.role, buffer.model_label):
+        for value in (buffer.phase, buffer.preset, buffer.model_label):
             if value:
                 text.append(
                     text=f"{ui_for_render().get(path='symbols.separator')}{value}",

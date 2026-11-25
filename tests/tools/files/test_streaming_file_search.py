@@ -34,6 +34,41 @@ def test_search_prunes_excluded_directories_before_scanning(tmp_path, monkeypatc
     assert "src/source.txt:\n  Line 1: needle" in result.output
 
 
+@pytest.mark.parametrize(
+    ("pattern", "error"),
+    [
+        (r"^needle[[:space:]]+end$", "Possible nested set at position 8"),
+        (r"[a&&b]", "Possible set intersection at position 2"),
+        (r"[", "unterminated character set at position 0"),
+    ],
+)
+def test_search_returns_regex_diagnostics_as_tool_errors(tmp_path, pattern, error, recwarn):
+    """Return compiler diagnostics without emitting runtime warnings"""
+    path = tmp_path / "source.txt"
+    path.write_text(data="needle end\n", encoding="utf-8")
+    result = execute_grep(call=ToolCall(command="grep", tool_name="grep", args={
+        "path": str(path), "pattern": pattern, "case_sensitive": True,
+        "max_results": 10,
+    }))
+    assert result.status == "error"
+    assert result.exit_code == 1
+    assert result.output == f"Invalid regular expression: {error}"
+    assert list(recwarn) == []
+
+
+def test_search_matches_whitespace_and_escaped_brackets(tmp_path):
+    """Keep valid Python character classes and bracket escapes searchable"""
+    path = tmp_path / "source.txt"
+    path.write_text(data="needle [end]\nneedlex[end]\n", encoding="utf-8")
+    result = execute_grep(call=ToolCall(command="grep", tool_name="grep", args={
+        "path": str(path), "pattern": r"^needle\s+\[end\]$", "case_sensitive": True,
+        "max_results": 10,
+    }))
+    assert result.status == "ok"
+    assert result.data["matches"] == 1
+    assert result.output == "1 matches:\nsource.txt:\n  Line 1: needle [end]"
+
+
 def test_search_stops_reading_when_match_limit_is_reached(tmp_path, monkeypatch):
     """Return the first match without consuming remaining source lines"""
     path = tmp_path / "source.txt"

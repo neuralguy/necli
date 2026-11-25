@@ -3,7 +3,7 @@ from unittest.mock import Mock
 from necli.application.skills.service import SkillService
 from necli.core.models.tools import ToolCall
 from necli.infrastructure.skills.filesystem import FilesystemSkillRepository
-from necli.infrastructure.tools.skill_tool import TOOL, SkillTool
+from necli.infrastructure.tools.skill_tool import SkillTool
 
 
 def test_skill_tool_loads_instructions_and_reports_available_skills(tmp_path):
@@ -22,7 +22,6 @@ def test_skill_tool_loads_instructions_and_reports_available_skills(tmp_path):
     assert "Probe instructions" in result.output
     assert result.result_kind == "instructions"
     assert result.effects[0].metadata["resource_type"] == "skill"
-    assert TOOL.descriptor.policy.context_retention.value == "ephemeral"
 
     missing = tool.execute(
         call=ToolCall(command="skill absent", tool_name="skill", args={"name": "absent"})

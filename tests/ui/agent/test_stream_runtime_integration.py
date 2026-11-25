@@ -226,7 +226,7 @@ def test_live_tool_render_matches_persisted_replay(tmp_path, monkeypatch, missin
 @pytest.mark.parametrize("args", [
     {"path": "notes.txt", "limit": None, "offset": None},
     {"path": "notes.txt"},
-    {"path": "notes.txt", "limit": "10", "offset": "1"},
+    {"path": "notes.txt", "limit": "10", "offset": "0"},
 ])
 @pytest.mark.parametrize("missing", [False, True])
 def test_normalized_inline_read_executes_and_renders_once(tmp_path, monkeypatch, args, missing, bound_ui_settings):

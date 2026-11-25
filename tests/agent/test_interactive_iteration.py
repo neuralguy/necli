@@ -33,6 +33,7 @@ class SessionRecorder:
         self.dir = directory
         self.id = "interactive-test"
         self.records = []
+        self.task_runs = []
 
     def add_assistant_message(self, *, content, **fields):
         """Record one assistant message and provide its event identifier"""
@@ -192,7 +193,10 @@ def test_actual_engine_hook_port(tmp_path, monkeypatch):
     assert result == "answer 3"
     assert len(conversation.requests) == 4
     assert len(runs) == 1
-    assert "injected context" in conversation.requests[0].messages[-1].content
+    assert [message.content for message in conversation.requests[0].messages] == [
+        "[NECLI EVENT: user_prompt_hook]\ninjected context\n[END NECLI EVENT]",
+        "allowed",
+    ]
     assert [call[1]["stop_hook_count"] for call in hooks.calls if call[0] == "Stop"] == [0, 1, 2, 3]
     assert all(call[2] == tmp_path for call in hooks.calls)
     # Stop-hook retries are not independently persisted; only the final answer is recorded.
@@ -462,8 +466,7 @@ def test_interactive_cancel_records_partial_once(tmp_path, monkeypatch, later):
     assert conversation.closed == list(range(len(scripts)))
     assistants = [record for record in recorder.records if record[0] == "assistant"]
     assert len(assistants) == len(scripts)
-    assert "partial" in assistants[-1][1]
-    assert assistants[-1][1] != "partial"
+    assert assistants[-1][1] == "partial"
 
 
 def test_interactive_background_followup(tmp_path, monkeypatch):
@@ -546,7 +549,7 @@ def test_interactive_inline_only_results(tmp_path, monkeypatch):
         "calls",
         "results",
         "assistant",
-        "system",
+        "runtime_event",
         "assistant",
         "calls",
         "results",
@@ -611,7 +614,7 @@ def test_repeated_turns_resolve_current_state(tmp_path, monkeypatch):
     assert conversation.closed == [0, 1]
     assert replacement.closed == [0, 1]
     assert recorder.records[0][1] == "normal"
-    assert "partial" in recorder.records[-1][1]
+    assert any(record[0] == "assistant" and "partial" in record[1] for record in recorder.records)
     assert [record[1] for record in new_recorder.records] == ["resumed", "replacement final"]
     assert len(runs) == 3
 
@@ -672,7 +675,10 @@ def test_actual_engine_recomposes_delivery_and_recording(tmp_path, monkeypatch):
         [Completed(message=ModelMessage(role="assistant", content="recorded"))],
         [
             TextDelta(text="unrecorded"),
-            Completed(message=ModelMessage(role="assistant", content="unrecorded")),
+            Completed(message=ModelMessage(
+                role="assistant", content="unrecorded",
+                tool_calls=(ToolCall(command="finish", tool_name="finish"),),
+            )),
         ],
     ]
     result, conversation, recorder, runs, _ = run_turn(

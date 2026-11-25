@@ -7,6 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION
+
 
 @pytest.mark.parametrize("completion", ["chat", "text", "retained", "empty"])
 def test_headless_completion_and_finish_recovery_over_http(tmp_path, completion):
@@ -29,6 +31,9 @@ def test_headless_completion_and_finish_recovery_over_http(tmp_path, completion)
 
             if completion == "empty":
                 delta = {"tool_calls": [{"index": 0, "id": "finish-empty", "type": "function", "function": {"name": "finish", "arguments": "{}"}}]}
+                reason = "tool_calls"
+            elif completion == "chat" and len(requests) == 2:
+                delta = {"tool_calls": [{"index": 0, "id": "finish-chat", "type": "function", "function": {"name": "finish", "arguments": "{}"}}]}
                 reason = "tool_calls"
             elif completion != "chat" and len(requests) != 2:
                 args = {"text": []}
@@ -69,12 +74,12 @@ def test_headless_completion_and_finish_recovery_over_http(tmp_path, completion)
         assert json.loads(s=process.stdout)["text"] == "Explicit final answer"
 
         if completion == "chat":
-            assert len(requests) == 1
+            assert len(requests) == 2
+            assert any(message["role"] == "user" and message["content"] == FINISH_REQUIRED_CONTINUATION for message in requests[1]["messages"])
             return
 
         assert len(requests) == 3
-        assert any(tool["function"]["name"] == "finish" for tool in requests[0]["tools"])
-        assert any(message["role"] == "user" and message["content"] == "Continue executing the task or end the turn by calling finish. If you already gave the answer in your previous response, call finish with no arguments ({}) and do not repeat the answer" for message in requests[2]["messages"])
+        assert any(message["role"] == "user" and message["content"] == FINISH_REQUIRED_CONTINUATION for message in requests[2]["messages"])
         assert [message["content"] for message in requests[2]["messages"] if message["role"] == "assistant" and message["content"] == "Explicit final answer"] == ["Explicit final answer"]
         assert any(message["role"] == "tool" and message["tool_call_id"] == "finish-1" for message in requests[2]["messages"])
     finally:

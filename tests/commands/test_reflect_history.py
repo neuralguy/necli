@@ -70,12 +70,14 @@ def test_reflect_prints_full_prompt_before_model_execution(monkeypatch, use_help
             create_agent_run=lambda **kwargs: run,
             settings=SimpleNamespace(get=lambda **kwargs: kwargs["default"]),
             sessions=object(),
+            diagnostics=SimpleNamespace(record=Mock()),
         ),
         workdir="/tmp",
         mode_state={"mode": "agent"},
         permission_policy=object(),
         interaction_port=object(),
         interrupt_controller=object(),
+        telegram_interactions=None,
     )
     console = SimpleNamespace(print=lambda renderable: print_static(renderable=renderable))
     monkeypatch.setattr(target=slash_handler, name="Console", value=lambda: console)

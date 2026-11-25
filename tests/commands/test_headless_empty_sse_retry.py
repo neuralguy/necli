@@ -26,8 +26,16 @@ def test_headless_cli_retries_after_empty_sse_response(tmp_path):
                 "choices": [
                     {
                         "index": 0,
-                        "delta": {"role": "assistant", "content": "RETRY_SUCCEEDED_88"},
-                        "finish_reason": "stop",
+                        "delta": {
+                            "role": "assistant",
+                            "tool_calls": [{
+                                "index": 0,
+                                "id": "finish-retry",
+                                "type": "function",
+                                "function": {"name": "finish", "arguments": json.dumps(obj={"text": "RETRY_SUCCEEDED_88"})},
+                            }],
+                        },
+                        "finish_reason": "tool_calls",
                     }
                 ]
             }

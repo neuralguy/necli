@@ -52,7 +52,7 @@ class ToolsMenu(CardMenu):
     def __init__(self, *, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
         """Initialize the catalog from the current tool states"""
         self.services = services
-        self.tools = services.tools.list_tools()
+        self.tools = services.tools.list_tools(configurable_only=True)
         self.revision = 0
         super().__init__(
             items=[_tool_item(tool=tool, ui=ui) for tool in self.tools],
@@ -89,7 +89,7 @@ class ToolsMenu(CardMenu):
                 index = self._original_index()
                 tool = self.tools[index]
                 self.services.tools.set_enabled(name=str(tool["name"]), enabled=not bool(tool["enabled"]))
-                self.tools = self.services.tools.list_tools()
+                self.tools = self.services.tools.list_tools(configurable_only=True)
                 item = _tool_item(tool=self.tools[index], ui=self.ui)
                 self._all_items[index] = item
                 self._search_values[index] = self._haystack(item=item)

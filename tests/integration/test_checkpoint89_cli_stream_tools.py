@@ -53,8 +53,13 @@ def test_cli_streamed_tool_execution_and_error_retry(tmp_path, mode):
                     ]
                 else:
                     events = [
-                        _sse_chunk({"role": "assistant", "content": "RECOVERED_89"}),
-                        _sse_chunk({}, "stop"),
+                        _sse_chunk(delta={"role": "assistant", "tool_calls": [{
+                            "index": 0,
+                            "id": "finish_89",
+                            "type": "function",
+                            "function": {"name": "finish", "arguments": json.dumps(obj={"text": "RECOVERED_89"})},
+                        }]}),
+                        _sse_chunk(delta={}, finish="tool_calls"),
                     ]
             else:
                 events = [

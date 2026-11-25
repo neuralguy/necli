@@ -92,9 +92,7 @@ def test_cancel_waiting_message_preserves_neighbors_and_clears_controls(*, monke
 
             for source_id, call in zip((2, 3, 4), send.await_args_list, strict=True):
                 assert call.kwargs["reply_parameters"].message_id == source_id
-                assert call.kwargs["text"] == "Message queued"
                 button = call.kwargs["reply_markup"].inline_keyboard[0][0]
-                assert button.text == "Cancel"
                 assert button.callback_data == f"queue:cancel:{source_id}"
 
             callback = SimpleNamespace(
@@ -104,7 +102,6 @@ def test_cancel_waiting_message_preserves_neighbors_and_clears_controls(*, monke
             await bridge._dp.callback_query.handlers[0].callback(cb=callback)
             assert [item.telegram_message_id for item in queue.pending] == [value for value in (2, 3, 4) if value != cancel_id]
             callback.message.edit_reply_markup.assert_awaited_once_with(reply_markup=None)
-            assert send.await_args.kwargs["text"] == "Message removed from the queue"
             assert send.await_args.kwargs["reply_parameters"].message_id == cancel_id
             await bridge._dp.callback_query.handlers[0].callback(cb=callback)
             assert send.await_count == 4

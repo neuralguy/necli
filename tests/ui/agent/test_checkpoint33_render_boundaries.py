@@ -22,10 +22,10 @@ class _RenderSettings:
 
 class _RecordingSession:
     def __init__(self):
-        self.runs = []
+        self.subagent_runs = []
 
     def add_subagent_run(self, data):
-        self.runs.append(data)
+        self.subagent_runs.append(data)
 
 
 def test_tracker_persists_once_through_its_own_callback():
@@ -47,9 +47,8 @@ def test_tracker_persists_once_through_its_own_callback():
     t2.stop()
     t1.stop()
     assert first_saved == [first] and second_saved == [second]
-    assert len(first.runs) == len(second.runs) == 1
-    assert first.runs[0]["name"] == "first"
-    assert second.runs[0]["name"] == "second"
+    assert [run["name"] for run in first.subagent_runs] == ["first"]
+    assert [run["name"] for run in second.subagent_runs] == ["second"]
 
 
 def test_tracker_fails_explicitly_if_persistence_was_not_composed():

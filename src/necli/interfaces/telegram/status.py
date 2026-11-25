@@ -3,11 +3,11 @@ from __future__ import annotations
 import asyncio
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.interfaces.shared.formatting import format_tokens
 from necli.application.frontend.runtime import FrontendRuntimeService
-from necli.core.models.providers import ProviderCommand
+from necli.interfaces.shared.formatting import format_tokens
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import IncomingMessage, TelegramBridge
+from necli.interfaces.telegram.event_mirror import format_provider_status
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
 from necli.interfaces.telegram.projection import TelegramProjection
 from necli.interfaces.telegram.view_helpers import clip, escape_html
@@ -53,12 +53,11 @@ def format_status(*, services: FrontendServices, bridge: TelegramBridge, project
         activity_marker = "⚙️ " + localization.t(key="tgm.st_working")
 
     lines = [
-        f"📊 <b>{localization.t(key='tgm.status_title')}</b>",
         activity_marker,
-        f"  {localization.t(key='tgm.st_mode')}: <code>{escape_html(value=runtime.mode)}</code>",
-        f"  {localization.t(key='tgm.st_model')}: <code>{escape_html(value=runtime.model_label)}</code>",
-        f"  {localization.t(key='tgm.st_provider')}: <code>{escape_html(value=api_id)}</code>",
-        f"  {localization.t(key='tgm.st_workdir')}: <code>{escape_html(value=clip(text=str(runtime.working_directory), limit=40))}</code>",
+        f"{localization.t(key='tgm.st_mode')}: <code>{escape_html(value=runtime.mode)}</code>",
+        f"{localization.t(key='tgm.st_model')}: <code>{escape_html(value=runtime.model_label)}</code>",
+        f"{localization.t(key='tgm.st_provider')}: <code>{escape_html(value=api_id)}</code>",
+        f"{localization.t(key='tgm.st_workdir')}: <code>{escape_html(value=clip(text=str(runtime.working_directory), limit=40))}</code>",
         "",
     ]
 
@@ -81,26 +80,34 @@ def format_status(*, services: FrontendServices, bridge: TelegramBridge, project
 
         lines += [
             f"⏱ <b>{localization.t(key='tgm.st_round')}</b> · {localization.format_duration(seconds=working.elapsed)}",
-            f"  {localization.t(key='tgm.st_requests')}: {working.ai_requests} · {localization.t(key='tgm.st_calls')}: {working.call_count}",
-            f"  ♻{format_tokens(tokens=working.cache_read_tokens)} · {localization.t(key='tgm.st_tokens_in')}: {format_tokens(tokens=working.input_tokens - working.cache_read_tokens)} · {localization.t(key='tgm.st_tokens_out')}: {out_prefix}{format_tokens(tokens=output_tokens)}",
-            f"  {localization.t(key='tgm.st_activity')}: {escape_html(value=clip(text=activity, limit=60))}",
+            f"{localization.t(key='tgm.st_requests')}: {working.ai_requests}",
+            f"{localization.t(key='tgm.st_calls')}: {working.call_count}",
+            f"♻{format_tokens(tokens=working.cache_read_tokens)} · {localization.t(key='tgm.st_tokens_in')}: {format_tokens(tokens=working.input_tokens - working.cache_read_tokens)} · {localization.t(key='tgm.st_tokens_out')}: {out_prefix}{format_tokens(tokens=output_tokens)}",
+            f"{localization.t(key='tgm.st_activity')}: {escape_html(value=clip(text=activity, limit=60))}",
             "",
         ]
 
+    requests = 0
+    tool_calls = 0
+
+    for message in session.messages:
+        if message.role == "assistant":
+            requests += 1
+        elif message.role == "tool_call":
+            tool_calls += len(message.tool_calls)
+
     lines += [
-        f"{localization.t(key='tgm.st_messages')}: {session.message_count} · {localization.t(key='tgm.st_cost')}: ≈${session.total_cost:.4f}",
-        f"{localization.t(key='tgm.st_context')}: <code>{_progress_bar(value=context_tokens, limit=ctx_limit)}</code> {format_tokens(tokens=context_tokens)}/{format_tokens(tokens=ctx_limit)}",
+        f"{localization.t(key='tgm.st_messages')}: {session.message_count}",
+        f"{localization.t(key='tgm.st_session_requests')}: {requests}",
+        f"{localization.t(key='tgm.st_session_calls')}: {tool_calls}",
+        f"{localization.t(key='tgm.st_cost')}: ≈${session.total_cost:.4f}",
     ]
+    provider_status = format_provider_status(providers=services.providers, provider=provider, model=selection, localization=localization)
 
-    balance = 0.0
+    if provider_status:
+        lines.append(provider_status)
 
-    if provider is not None and provider.descriptor.capabilities.composite:
-        balance = services.providers.execute(command=ProviderCommand(provider_id=provider_id, action="router_balance"))
-    elif provider is not None:
-        balance = services.providers.usage(provider_id=provider_id).values.get("balance", 0.0)
-
-    if balance:
-        lines.append(f"\n{localization.t(key='tgm.st_balance')}: {balance:g}$")
+    lines.append(f"{localization.t(key='tgm.st_context')}: <code>{_progress_bar(value=context_tokens, limit=ctx_limit)}</code> {format_tokens(tokens=context_tokens)}/{format_tokens(tokens=ctx_limit)}")
 
     return "\n".join(lines)
 

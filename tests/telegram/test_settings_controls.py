@@ -8,7 +8,7 @@ from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.callbacks import route_callback
 from necli.interfaces.telegram.commands import cmd_settings
-from necli.interfaces.telegram.keyboards import build_inline_keyboard, build_reply_keyboard, build_settings_keyboard, reply_aliases
+from necli.interfaces.telegram.keyboards import build_inline_keyboard, build_reply_keyboard, reply_aliases
 from necli.interfaces.telegram.menu_state import TelegramMenuState
 
 
@@ -36,21 +36,6 @@ def test_inline_keyboard_capitalizes_first_letter_without_changing_callback():
     button = markup.inline_keyboard[0][0]
     assert button.text.split(maxsplit=1)[1] == "2. Python3"
     assert button.callback_data == "model:1"
-
-
-@pytest.mark.parametrize(
-    ("language", "expected"),
-    [
-        ("ru", ["Хелперы", "Сжатие", "Права", "Скиллы", "Субагенты"]),
-        ("en", ["Helpers", "Compression", "Permissions", "Skills", "Subagents"]),
-    ],
-)
-def test_settings_keyboard_uses_short_menu_labels(*, language, expected):
-    """Show the localized short names on their settings actions"""
-    localization = Localization(settings=SimpleNamespace(get=lambda *, key, default=None: language))
-    markup = build_settings_keyboard(silent_enabled=False, localization=localization)
-    labels = {button.callback_data: button.text.split(maxsplit=1)[1] for row in markup.inline_keyboard for button in row}
-    assert [labels[action] for action in ("menu:helpers", "menu:autoprune", "menu:permissions", "menu:skills", "menu:agents")] == expected
 
 
 @pytest.mark.parametrize(

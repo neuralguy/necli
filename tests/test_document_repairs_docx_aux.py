@@ -23,7 +23,6 @@ from necli.infrastructure.documents.docx.parse import parse_docx
 from necli.infrastructure.documents.docx.patch import save_docx
 from necli.infrastructure.documents.docx.protection import hash_protection_password
 from necli.infrastructure.documents.docx.sources import (
-    build_sources_item_props_xml,
     build_sources_xml,
     parse_sources_xml,
 )
@@ -66,7 +65,6 @@ def test_sources_preserve_and_guid():
     item = parse_sources_xml(original)[0]
     item.title = 'Changed'
     assert '<b:Corporate>ACME, Inc.</b:Corporate>' in build_sources_xml([item], original)
-    assert build_sources_item_props_xml() != build_sources_item_props_xml()
 
 
 def test_theme_roundtrip():

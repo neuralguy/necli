@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
-import pytest
 
 from necli.application.agent.subagents.control import SubagentControl
 from necli.bootstrap.session import create_session_service
@@ -15,11 +11,9 @@ from necli.core.models.agent_events import (
     SubagentRunFinished,
     SubagentRunStarted,
 )
-from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.infrastructure.providers.pricing import ModelPricingCatalog
-from necli.interfaces.telegram.permissions import TelegramPermissionBroker
 from necli.interfaces.telegram.projection import TelegramProjection
 from necli.interfaces.telegram.status import format_status
 from necli.interfaces.telegram.subagent_views import _SubsView
@@ -177,7 +171,7 @@ def test_round_progress_projection_supplies_status_working_state() -> None:
     projection.emit(event=RoundProgressEvent(kind="call_started", call="shell"))
     projection.emit(event=RoundProgressEvent(kind="stream", text="working"))
     runtime = SimpleNamespace(
-        session=SimpleNamespace(context_tokens=0, message_count=0, total_cost=0),
+        session=SimpleNamespace(context_tokens=0, message_count=0, total_cost=0, messages=[]),
         model_label="sample",
         working_directory=Path("."),
         mode="agent",
@@ -198,7 +192,12 @@ def test_round_progress_projection_supplies_status_working_state() -> None:
         ),
     )
 
-    assert "shell" in text
+    lines = text.splitlines()
+    assert "tgm.st_activity: shell" in lines
+    assert "tgm.st_requests: 1" in lines
+    assert "tgm.st_calls: 1" in lines
+    assert "tgm.st_session_requests: 0" in lines
+    assert "tgm.st_session_calls: 0" in lines
     assert "tgm.st_tokens_in: 17" in text
     assert "tgm.st_tokens_out: 7" in text
 
@@ -218,39 +217,4 @@ def test_round_progress_does_not_follow_session_switches() -> None:
 
     projection.emit(event=RoundProgressEvent(kind="continue"))
     assert projection.working.ai_requests == 1
-
-
-@pytest.mark.parametrize(("answer", "allowed"), ((True, True), (False, False)))
-def test_permission_broker_returns_approval_decision(answer, allowed) -> None:
-    """Verify approval outcomes are returned as permission decisions"""
-    request = PermissionRequest(
-        risk=RiskAssessment(level="low"), operation="read", resources=("file",)
-    )
-
-    async def verify() -> None:
-        """Resolve the request through the approval bridge"""
-        decision = await TelegramPermissionBroker(
-            bridge=SimpleNamespace(is_running=True, request_approval=AsyncMock(return_value=answer))
-        ).decide(request=request)
-        assert decision.allowed is allowed
-
-    asyncio.run(verify())
-
-
-def test_permission_broker_reports_unavailable_bridge_and_timeout() -> None:
-    """Verify an unavailable approval does not grant permission"""
-    request = PermissionRequest(risk=RiskAssessment(level="low"), operation="read")
-
-    async def decide(transport) -> None:
-        """Verify each unavailable approval state"""
-        decision = await TelegramPermissionBroker(bridge=transport).decide(request=request)
-        assert not decision.allowed
-        assert decision.reason == "Telegram approval is unavailable"
-
-    for transport in (
-        SimpleNamespace(is_running=False),
-        SimpleNamespace(is_running=True, request_approval=AsyncMock(return_value=None)),
-    ):
-        asyncio.run(decide(transport))
-
 

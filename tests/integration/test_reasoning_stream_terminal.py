@@ -135,8 +135,10 @@ def test_double_interrupt_with_buffered_text_allows_next_request(tmp_path):
         histories = list((rig.home / "sessions").glob(pattern="*/history.json"))
         assert len(histories) == 1
         messages = json.loads(s=histories[0].read_text())["messages"]
-        partials = [message["content"] for message in messages if message.get("role") == "assistant" and "[Interrupted]" in message["content"]]
-        assert partials == ["VISIBLE_FIRST_TEXT\n\n[Interrupted]"]
+        partials = [message["content"] for message in messages if message.get("role") == "assistant" and message["content"].startswith("VISIBLE_FIRST_TEXT")]
+        assert partials == ["VISIBLE_FIRST_TEXT"]
+        interruptions = [message["content"] for message in messages if message["content"].startswith("[NECLI EVENT: response_interrupted]")]
+        assert interruptions == ["[NECLI EVENT: response_interrupted]\nInterrupted by user\n[END NECLI EVENT]"]
     finally:
         release.set()
         rig.close()

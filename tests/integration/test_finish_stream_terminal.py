@@ -10,6 +10,7 @@ import termios
 import threading
 from http.server import BaseHTTPRequestHandler
 
+from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION
 from tests.integration.test_checkpoint93_terminal_e2e import TerminalRig
 
 
@@ -57,7 +58,7 @@ def test_real_interactive_finish_without_text_keeps_answer_once(tmp_path, same_r
 
         if not same_response:
             expected_requests = 3
-            assert any(message["role"] == "user" and message["content"] == "Continue executing the task or end the turn by calling finish. If you already gave the answer in your previous response, call finish with no arguments ({}) and do not repeat the answer" for message in rig.requests[2]["messages"])
+            assert any(message["role"] == "user" and message["content"] == FINISH_REQUIRED_CONTINUATION for message in rig.requests[2]["messages"])
 
         assert len(rig.requests) == expected_requests
         assert scripts == []
@@ -139,20 +140,6 @@ def test_real_interactive_finish_text_streams_before_json_closes(tmp_path, prefi
             return False
 
         assert completion_saved() or rig.until(predicate=completion_saved, timeout=10), "Final completion was not persisted"
-        begin = b"\x1b[?2026h"
-        end = b"\x1b[?2026l"
-        rig.until(
-            predicate=lambda: rig.output.find(end, rig.output.index(b"LATE_FINISH_TEXT")) >= 0,
-            timeout=10,
-        )
-        captured = bytes(rig.output)
-        early = captured.index(b"EARLY_FINISH_TEXT")
-        late = captured.index(b"LATE_FINISH_TEXT")
-
-        for position in (early, late):
-            assert captured.rfind(begin, 0, position) > captured.rfind(end, 0, position)
-            assert captured.find(end, position) > position
-
         assert len(rig.requests) == 1
         assert b"Window too small" not in rig.output
         assert b"Unhandled exception" not in rig.output

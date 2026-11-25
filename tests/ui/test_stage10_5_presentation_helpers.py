@@ -28,8 +28,8 @@ def test_clipboard_copy_preserves_unicode(monkeypatch):
     monkeypatch.setattr(
         clipboard_copy.subprocess,
         "run",
-        lambda command, **kwargs: (
-            captured.update(command=command, **kwargs) or SimpleNamespace(returncode=0)
+        lambda *, args, **kwargs: (
+            captured.update(command=args, **kwargs) or SimpleNamespace(returncode=0)
         ),
     )
 

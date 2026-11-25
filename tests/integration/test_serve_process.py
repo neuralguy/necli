@@ -44,7 +44,17 @@ def test_serve_process_executes_json_and_streams_before_model_finishes(tmp_path)
                     stalled.set()
                     release.wait(timeout=10)
 
-                self.wfile.write(b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+                completed = {"choices": [{
+                    "index": 0,
+                    "delta": {"tool_calls": [{
+                        "index": 0,
+                        "id": "finish-answer",
+                        "type": "function",
+                        "function": {"name": "finish", "arguments": "{}"},
+                    }]},
+                    "finish_reason": "tool_calls",
+                }]}
+                self.wfile.write(f"data: {json.dumps(obj=completed)}\n\ndata: [DONE]\n\n".encode())
                 self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError) as exc:
                 provider_errors.append(str(exc))

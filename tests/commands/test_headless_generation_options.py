@@ -39,7 +39,16 @@ def test_headless_generation_options_reach_http_without_persistence(tmp_path, ar
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            response = {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "OPTIONS_OK"}, "finish_reason": "stop"}]}
+            response = {"choices": [{
+                "index": 0,
+                "delta": {"role": "assistant", "tool_calls": [{
+                    "index": 0,
+                    "id": "finish-options",
+                    "type": "function",
+                    "function": {"name": "finish", "arguments": json.dumps(obj={"text": "OPTIONS_OK"})},
+                }]},
+                "finish_reason": "tool_calls",
+            }]}
             self.wfile.write(("data: " + json.dumps(response) + "\n\ndata: [DONE]\n\n").encode())
 
     home = tmp_path / "home"

@@ -100,7 +100,10 @@ def test_reflect_helper_uses_injected_model_factory_and_permission_policy(monkey
     interaction = object()
     state = SimpleNamespace(
         msg_num=0,
-        session=SimpleNamespace(add_system_message=lambda **kw: None),
+        session=SimpleNamespace(
+            add_system_message=lambda **kw: None,
+            add_runtime_event=lambda **kw: None,
+        ),
         cur_model="main-model",
         agent_run=main_run,
         frontend_services=SimpleNamespace(
@@ -140,7 +143,10 @@ def test_reflect_fail_closed_without_composed_helper_factory(monkeypatch, bound_
     created = []
     state = SimpleNamespace(
         msg_num=0,
-        session=SimpleNamespace(add_system_message=lambda **kw: None),
+        session=SimpleNamespace(
+            add_system_message=lambda **kw: None,
+            add_runtime_event=lambda **kw: None,
+        ),
         cur_model="main-model",
         agent_run=SimpleNamespace(
             model=SimpleNamespace(provider_id="main", model_id="main-model"),

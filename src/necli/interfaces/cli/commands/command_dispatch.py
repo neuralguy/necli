@@ -109,13 +109,13 @@ async def _apply_tg_action(*, state: InteractiveState, action: str) -> None:
         elif name == "compress":
             summary = await _handle_compress(state=state)
 
-            if summary:
-                text = html.escape(summary, quote=False)
-            else:
-                text = f"🗜 <i>{tr(key='tgm.compress_failed')}</i>"
-
             if bridge is None or not bridge.is_running:
                 return
+
+            if summary:
+                text = html.escape(s=summary, quote=False)
+            else:
+                text = f"<i>{bridge.localization.t(key='tgm.compress_failed')}</i>"
 
             if placeholder:
                 await bridge.replace_message_text(message_id=int(placeholder), text=text)

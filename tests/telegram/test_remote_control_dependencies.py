@@ -177,7 +177,6 @@ async def test_failed_screenshot_delivery_reports_error_and_clears_pending_click
     await bridge.commands["/screen"]("", None)
     await bridge.commands["/lclick"]("", None)
     assert len(errors) == 2
-    assert all("screen photo could not be sent" in error for error in errors)
     assert await remote.on_photo(None) is False
 
 

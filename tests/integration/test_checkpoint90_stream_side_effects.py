@@ -57,7 +57,12 @@ def test_abandoned_stream_cannot_execute_native_write(tmp_path, failure):
                 elif failure == "sse422":
                     events.append({"error": {"code": 422, "message": "invalid request"}})
             else:
-                events = [_chunk({"role": "assistant", "content": "RECOVERED_90"}, "stop")]
+                events = [_chunk(delta={"role": "assistant", "tool_calls": [{
+                    "index": 0,
+                    "id": "finish-recovery",
+                    "type": "function",
+                    "function": {"name": "finish", "arguments": json.dumps(obj={"text": "RECOVERED_90"})},
+                }]}, finish="tool_calls")]
             for event in events:
                 self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
                 self.wfile.flush()

@@ -34,7 +34,7 @@ class FakeRuntime:
         self.agent_run = SimpleNamespace(
             model=SimpleNamespace(provider_id="provider", model_id="m1", display_name="Model")
         )
-        self.session = SimpleNamespace(context_tokens=50, message_count=3, total_cost=0.25)
+        self.session = SimpleNamespace(context_tokens=50, message_count=0, total_cost=0, messages=[])
         self.working_directory = "/work"
         self.model_label = "Model"
         self.stops = []
@@ -59,13 +59,13 @@ class FakeProviders:
     def get_provider(self, *, provider_id):
         """Return the configured provider view"""
         return SimpleNamespace(
-            descriptor=SimpleNamespace(capabilities=SimpleNamespace(composite=False)),
+            descriptor=SimpleNamespace(capabilities=SimpleNamespace(composite=False, usage_reporting=False)),
             models=(SimpleNamespace(model_id="m1", context_window=100),),
         )
 
     def usage(self, *, provider_id):
         """Return provider usage"""
-        return SimpleNamespace(values={"balance": 2.5})
+        return SimpleNamespace(values={"balance": 0.0})
 
 
 class FakeBridge:
@@ -103,8 +103,9 @@ def test_status_includes_session_model_context_limit_and_balance():
         localization=FakeLocalization(),
     )
     assert "Model" in status
-    assert "2.5" in status
-    assert "100" in status
+    assert "50" in status and "100" in status
+    balance = next(line for line in status.splitlines() if "tgm.provider_balance" in line)
+    assert "0$" in balance
 
 
 def test_mode_controls_and_selection_update_runtime():

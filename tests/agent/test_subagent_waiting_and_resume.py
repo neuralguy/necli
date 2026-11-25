@@ -24,6 +24,12 @@ async def test_headless_delegation_suspends_turn_and_failed_launch_continues(tmp
     args = {"label": "worker", "prompt": "work"}
     delegate = ToolCall(command="subagent", tool_name="subagent", args=args, id="delegate")
     later = ToolCall(command="read", tool_name="read", args={"path": "unused"}, id="later")
+    answer = "resumed"
+
+    if status == "error":
+        answer = "recovered"
+
+    finish = ToolCall(command="finish", tool_name="finish", id="finish", args={"text": answer})
     conversation = ScriptedConversation(
         scripts=[
             [
@@ -33,7 +39,7 @@ async def test_headless_delegation_suspends_turn_and_failed_launch_continues(tmp
                     )
                 )
             ],
-            [Completed(message=ModelMessage(role="assistant", content="resumed"))],
+            [Completed(message=ModelMessage(role="assistant", content="", tool_calls=(finish,)))],
         ]
     )
     conversation.record_tool_results = lambda *, results: recorded.append(results)
@@ -69,22 +75,11 @@ async def test_headless_delegation_suspends_turn_and_failed_launch_continues(tmp
                 )
 
             if call.tool_name == "finish":
-                return ToolResult(name="finish", status="ok", output="recovered")
+                return ToolResult(name="finish", status="ok", output=call.args["text"])
 
             return ToolResult(name=call.tool_name, status="ok", output="read")
 
     context.tool_executor = Executor()
-
-    if status == "error":
-        conversation.scripts[1] = [
-            Completed(
-                message=ModelMessage(
-                    role="assistant",
-                    content="",
-                    tool_calls=(ToolCall(command="finish", tool_name="finish", id="finish"),),
-                )
-            )
-        ]
 
     try:
         result = await run.execute(request=AgentRunRequest(request=UserRequest(text="delegate")))

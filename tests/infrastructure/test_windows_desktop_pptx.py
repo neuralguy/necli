@@ -1,5 +1,4 @@
 import ctypes
-from pathlib import Path
 from unittest.mock import Mock
 
 from necli.infrastructure import desktop
@@ -83,37 +82,59 @@ def test_win32_input_structure_uses_pointer_width_for_extra_info():
         assert ctypes.sizeof(desktop._MouseInput) == 24
 
 
-def test_font_candidates_cover_windows_styles(monkeypatch, tmp_path):
+def test_font_candidates_cover_windows_styles(monkeypatch, request, tmp_path):
     """Resolve real Windows font filenames for each supported style"""
     font_dir = tmp_path / "Fonts"
-    font_dir.mkdir()
-
-    for filename in ("arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf", "consola.ttf", "consolab.ttf", "consolai.ttf", "consolabi.ttf"):
-        (font_dir / filename).touch()
-
     loader = Mock()
     monkeypatch.setenv("WINDIR", str(tmp_path))
+    monkeypatch.setattr(render.shutil, "which", lambda *, cmd: None)
     monkeypatch.setattr(render.ImageFont, "truetype", loader)
+    render._font.cache_clear()
+    request.addfinalizer(render._font.cache_clear)
 
-    for bold, italic, mono, filename in (
-        (False, False, False, "arial.ttf"),
-        (True, False, False, "arialbd.ttf"),
-        (False, True, False, "ariali.ttf"),
-        (True, True, False, "arialbi.ttf"),
-        (False, False, True, "consola.ttf"),
-        (True, False, True, "consolab.ttf"),
-        (False, True, True, "consolai.ttf"),
-        (True, True, True, "consolabi.ttf"),
+    for family, bold, italic, filename in (
+        ("arial", False, False, "arial.ttf"),
+        ("arial", True, False, "arialbd.ttf"),
+        ("arial", False, True, "ariali.ttf"),
+        ("arial", True, True, "arialbi.ttf"),
+        ("consolas", False, False, "consolas.ttf"),
+        ("consolas", True, False, "consolab.ttf"),
+        ("consolas", False, True, "consolai.ttf"),
+        ("consolas", True, True, "consolabi.ttf"),
     ):
-        render._font(size=12, bold=bold, italic=italic, mono=mono)
-        loader.assert_called_with(font=str(font_dir / filename), size=12)
+        loader.reset_mock()
+        expected = str(font_dir / filename)
+        loaded = object()
+
+        def load(*, font, size):
+            """Simulate a system with only the selected face installed"""
+            if font == expected:
+                return loaded
+
+            raise OSError(font)
+
+        loader.side_effect = load
+        assert render._font(size=12, family=family, bold=bold, italic=italic) is loaded
+        loader.assert_called_with(font=expected, size=12)
 
 
-def test_font_discovery_preserves_existing_linux_regular_font(monkeypatch):
+def test_font_discovery_preserves_existing_linux_regular_font(monkeypatch, request):
     """Retain the existing DejaVu regular font discovery path"""
-    expected = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
-    monkeypatch.setattr(Path, "is_file", lambda self: self == expected)
-    loader = Mock()
+    expected = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    loaded = object()
+
+    def load(*, font, size):
+        """Simulate a system with only a fallback font installed"""
+        if font == expected:
+            return loaded
+
+        raise OSError(font)
+
+    monkeypatch.setattr(render.shutil, "which", lambda *, cmd: None)
+    monkeypatch.setenv("WINDIR", "/missing")
+    loader = Mock(side_effect=load)
     monkeypatch.setattr(render.ImageFont, "truetype", loader)
-    render._font(size=12)
-    loader.assert_called_once_with(font=str(expected), size=12)
+    render._font.cache_clear()
+    request.addfinalizer(render._font.cache_clear)
+    assert render._font(size=12, family="DejaVu Sans") is loaded
+    loader.assert_called_with(font=expected, size=12)
