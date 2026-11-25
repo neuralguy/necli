@@ -158,7 +158,7 @@ class HeadlessTurnState:
         background_notice = ""
         background_notifications = []
 
-        if finish_text(results=self.results) is None and not any(result.data.get("wait_for_background") for result in self.results):
+        if not self.context.has_running_subagents() and finish_text(results=self.results) is None and not any(result.data.get("wait_for_background") for result in self.results):
             background_notice, background_notifications = partition_background_results(results=self.background.drain(), context=self.context)
 
         extras = _build_result_extras(working_dir=self.context.working_dir, step_tracker=self.context.step_tracker, ctx=self.context)

@@ -34,16 +34,16 @@ When a phase contains **more than 3 tasks**, supply its shared `brief`. Main wri
 
 ```text
 # BRIEF: <phase>
-## Цель
+## Goal
 <overall measurable result>
-## Общие контракты
+## Shared contracts
 <signatures, names, boundary conditions, shared invariants>
-## Задачи
-### Задача 4: <label>
-Владение: <files that may be changed; others read-only>
-Что сделать: <one concrete change>
-Критерии приёмки: <observable conditions>
-Зависит от: <1-based task numbers or none>
+## Tasks
+### Task 1: <label>
+Ownership: <files that may be changed; others read-only>
+What to do: <one concrete change>
+Done critiria: <observable conditions>
+Depends on: <1-based task numbers or none>
 ```
 
 Write a separate numbered task clause for **every** worker in the phase. State disjoint write ownership, shared types and interfaces, inputs/outputs and acceptance criteria. Do not repeat system instructions. Contracts are defined by main before workers run, not retroactively by scouts.
@@ -51,6 +51,8 @@ Write a separate numbered task clause for **every** worker in the phase. State d
 ## 6. Worker pipeline
 
 Choose roles according to need, typically **scout → implement → verify** per logical task or group. Scout tasks accept an optional boolean `code`, defaulting to `false`, including user roles based on scout. Use `code:false` for a detailed textual answer to a question, with only FINDINGS required and without unnecessary source code. Use `code:true` to obtain all source code needed for an implementation task, including related tests and imports. In that mode FINDINGS stays brief (at most five sentences), followed by CODE and IMPORTS. The runtime expands standalone source references into actual code blocks before saving and delivering the report to dependent workers, so the implementer can act without rereading those ranges or repeating the investigation. An implementer receives complete final replies of explicit predecessors, and the runtime also reports changed files and line ranges from implementation tasks. The implementer makes a targeted fix, adds relevant regression tests, and runs targeted checks. A verifier receives the acceptance criteria, implementation result, and runtime change ranges. It checks actual behavior independently rather than recreating the entire investigation. Assign a verifier per implementer or per coherent group; **every implement must have a later `verify` directly depending on it**
+
+Scout-only workflows do not require a `verify` task or a final integration verifier. Read the scout findings directly. Verification requirements apply to workflows that include implementation tasks, not research-only calls
 
 ## 7. Isolation, merge and integration verification
 

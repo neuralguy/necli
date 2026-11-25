@@ -181,6 +181,10 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "Поле ввода не блокируется во время ответа. Сообщения ставятся в очередь, а команды быстрого доступа, включая /tools, выполняются сразу. Над вводом видны до четырёх ожидающих сообщений с номерами",
                     ),
                     _item(
+                        "Очистить ввод или выйти",
+                        "Ctrl+D стирает весь текст основного поля ввода. Если поле пустое, нажмите дважды для подтверждения выхода",
+                    ),
+                    _item(
                         "Остановить работу",
                         "Ctrl+C останавливает задачу и не меняет поле ввода. Первое нажатие просит агента остановиться, повторное отменяет текущую работу жёстко. Если выбрана строка задачи или субагента, Ctrl+X останавливает выбранную задачу. При фокусе на поле ввода Ctrl+X вырезает весь его текст в системный буфер обмена. Если копирование не удалось, текст сохраняется. В окне подробностей задачи Ctrl+X останавливает эту задачу",
                     ),
@@ -355,7 +359,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Панель выполнения",
-                        "У каждой задачи есть короткая метка и название фазы. Панель показывает активные, ожидающие и завершённые задачи и позволяет открыть их вывод. Запуск фоновых субагентов или фаз автоматически переводит главного агента в waiting до получения результатов без вызова finish",
+                        "У каждой задачи есть короткая метка и название фазы. Панель показывает активные, ожидающие и завершённые задачи и позволяет открыть их вывод. Запуск фоновых субагентов или фаз автоматически переводит главного агента в waiting без вызова finish. Новое сообщение пользователя будит агента для ответа без дублирования делегированной работы, после чего ожидание результатов продолжается",
                     ),
                 ),
             ),
@@ -548,6 +552,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 ),
                 _page(
                     "Clipboard and output",
+                    _item("Clear input or exit", "Ctrl+D clears all text in the main input. When it is empty, press twice to confirm exit"),
                     _item("Cut input", "Ctrl+X cancels the selected task or subagent when a task row has focus. When an input field has focus, it cuts the entire field to the system clipboard. If copying fails, the input is preserved"),
                     _item("Paste text", "Ctrl+V reads text from the system clipboard. Pastes above 5,000 characters stay compact in recalled history and history suggestions after restart but are expanded when sent"),
                     _item("Paste an image", "Ctrl+V or Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model"),
@@ -613,7 +618,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("isolate=true", "Give every task a separate git worktree in the current project's Git directory and a branch when their changes could overlap"),
                     _item("Shared mode", "Without isolation, completed edits already exist in the current working directory and must not overlap"),
                     _item("Live panel", "Phase and label names identify each task and let you inspect waiting, active, and completed work. Invalid arguments appear on the second line of the tool block"),
-                    _item("Automatic waiting", "Launching background subagents or phases suspends the main agent in waiting status until results arrive. No finish call is needed"),
+                    _item("Automatic waiting", "Launching background subagents or phases suspends the main agent in waiting status without a finish call. A new user message wakes the agent to respond without duplicating delegated work, then waiting for results continues"),
                 ),
             ),
         ),
@@ -646,7 +651,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Context and reports",
                     _item("/autoprune", "Configure repeated-read deduplication, old tool-result folding, context compaction, and model-based history compression"),
-                    _item("/stats", "Inspect tokens and cost by period, session, and model with separate main-agent and subagent usage"),
+                    _item("/stats", "Inspect tokens and cost by period, session, and model with separate main-agent and subagent usage. Input excludes cached tokens shown with ♻"),
                     _item("/insights", "Analyze stored conversations and generate a standalone HTML report"),
                     _item("/copy [N]", "Copy the latest N assistant responses to the system clipboard"),
                 ),

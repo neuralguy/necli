@@ -165,7 +165,12 @@ class InteractiveServices:
             self.truncated_retries += 1
             return self.retry(text=TOKEN_LIMIT_CONTINUATION, detail="response_truncated", save_text=text, system=True)
 
-        notice, notifications = self.partition_background(results=self.background.drain(), context=ctx)
+        background_results = []
+
+        if not ctx.has_running_subagents():
+            background_results = self.background.drain()
+
+        notice, notifications = self.partition_background(results=background_results, context=ctx)
 
         if notice or notifications:
             self.save_assistant(text=self.clean(text=text).strip())
@@ -260,7 +265,7 @@ class InteractiveServices:
         notice = ""
         notifications = []
 
-        if finish_text(results=results) is None and not any(result.data.get("wait_for_background") for result in results):
+        if not ctx.has_running_subagents() and finish_text(results=results) is None and not any(result.data.get("wait_for_background") for result in results):
             notice, notifications = self.partition_background(results=self.background.drain(), context=ctx)
 
         for addition in (notice, self.repeat_tool_notice):

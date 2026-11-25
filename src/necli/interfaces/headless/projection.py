@@ -2,7 +2,7 @@ from typing import Any
 
 from necli.core.models.agent_events import ModelResponseReceived, ToolFinished
 from necli.core.models.events import AgentEvent
-from necli.core.models.usage import usage_parts
+from necli.core.models.usage import cache_read_part, usage_parts
 
 
 class HeadlessProjection:
@@ -14,6 +14,7 @@ class HeadlessProjection:
         self._outputs: list[str] = []
         self.model_calls = 0
         self.input_tokens = 0
+        self.cache_read_tokens = 0
         self.output_tokens = 0
         self.tool_calls = 0
         self.responses: list[dict[str, Any]] = []
@@ -26,9 +27,12 @@ class HeadlessProjection:
         if isinstance(event, ModelResponseReceived):
             self.model_calls += 1
             input_tokens, output_tokens = usage_parts(usage=event.usage)
+            cache_tokens = cache_read_part(usage=event.usage)
             self.input_tokens += input_tokens
+            self.cache_read_tokens += cache_tokens
             self.output_tokens += output_tokens
-            self.responses.append({"text": event.text, "input_tokens": input_tokens, "output_tokens": output_tokens})
+            self.responses.append({"text": event.text, "input_tokens": input_tokens - cache_tokens,
+                                   "cache_read_tokens": cache_tokens, "output_tokens": output_tokens})
 
         if isinstance(event, ToolFinished):
             self.tool_calls += 1

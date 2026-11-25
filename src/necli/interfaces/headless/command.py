@@ -69,7 +69,7 @@ class _HeadlessEventHandler(HeadlessProjection):
 
     def summary_line(self, duration: float) -> str:
         """Format the final duration and usage summary"""
-        return summary_line(duration=duration, model_calls=self.model_calls, tool_calls=self.tool_calls, input_tokens=self.input_tokens, output_tokens=self.output_tokens)
+        return summary_line(duration=duration, model_calls=self.model_calls, tool_calls=self.tool_calls, input_tokens=self.input_tokens, output_tokens=self.output_tokens, cache_read_tokens=self.cache_read_tokens)
 
 
 def _read_stdin_if_piped(*, has_prompt: bool = False) -> str:
@@ -235,7 +235,8 @@ def run_command(ctx: click.Context, prompt: tuple[str, ...], model: str | None, 
         payload = {
             "ok": True, "model": metadata["model"], "workdir": metadata["workdir"],
             "stats": {"duration_sec": round(metadata["duration"], 3), "model_calls": handler.model_calls,
-                      "tool_calls": handler.tool_calls, "input_tokens": handler.input_tokens, "output_tokens": handler.output_tokens},
+                      "tool_calls": handler.tool_calls, "input_tokens": handler.input_tokens - handler.cache_read_tokens,
+                      "cache_read_tokens": handler.cache_read_tokens, "output_tokens": handler.output_tokens},
             "text": text, "responses": handler.responses, "tools": handler.tools,
         }
         sys.stdout.write(f"{json.dumps(payload, ensure_ascii=False, default=str)}\n")

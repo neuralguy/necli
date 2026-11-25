@@ -14,7 +14,7 @@ const labels = {
   total: ['Total', 'Всего'], mean: ['Mean', 'Среднее'], median: ['Median', 'Медиана'],
   min: ['Minimum', 'Минимум'], max: ['Maximum', 'Максимум'], requests: ['Archived responses', 'Архивные ответы'],
   input_tokens: ['Input tokens', 'Входные токены'], output_tokens: ['Output tokens', 'Выходные токены'],
-  cache_read_tokens: ['Cache-read · part of input', 'Cache-read · часть входа'], duration: ['Recorded response duration · seconds', 'Записанное время ответов · секунды'],
+  cache_read_tokens: ['♻ Cached tokens', '♻ Кэшированные токены'], duration: ['Recorded response duration · seconds', 'Записанное время ответов · секунды'],
   search: ['Search model name', 'Поиск по имени модели'], sort: ['Sort', 'Сортировка'],
   count: ['By sessions', 'По сессиям'], name: ['By name', 'По имени'], all: ['All models', 'Все модели'],
   light: ['Light theme', 'Светлая тема'], dark: ['Dark theme', 'Тёмная тема'], print: ['Print / PDF', 'Печать / PDF'],
@@ -214,7 +214,13 @@ const datedTokens = (report.daily || []).reduce((sum, row) => sum + row[3], 0);
 resources.push([text('dated'), format(datedTokens)]);
 
 if (metrics.input_tokens && metrics.output_tokens && metrics.input_tokens[0] && metrics.output_tokens[0]) {
-  resources.push([text('difference'), format(metrics.input_tokens[1] + metrics.output_tokens[1] - datedTokens)]);
+  let cachedTokens = 0;
+
+  if (metrics.cache_read_tokens) {
+    cachedTokens = metrics.cache_read_tokens[1];
+  }
+
+  resources.push([text('difference'), format(metrics.input_tokens[1] + cachedTokens + metrics.output_tokens[1] - datedTokens)]);
 }
 
 let subInput = null;

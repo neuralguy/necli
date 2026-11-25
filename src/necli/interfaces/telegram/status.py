@@ -82,7 +82,7 @@ def format_status(*, services: FrontendServices, bridge: TelegramBridge, project
         lines += [
             f"⏱ <b>{localization.t(key='tgm.st_round')}</b> · {localization.format_duration(seconds=working.elapsed)}",
             f"  {localization.t(key='tgm.st_requests')}: {working.ai_requests} · {localization.t(key='tgm.st_calls')}: {working.call_count}",
-            f"  {localization.t(key='tgm.st_cache')}: {format_tokens(tokens=working.cache_read_tokens)} · {localization.t(key='tgm.st_tokens_in')}: {format_tokens(tokens=working.input_tokens)} · {localization.t(key='tgm.st_tokens_out')}: {out_prefix}{format_tokens(tokens=output_tokens)}",
+            f"  ♻{format_tokens(tokens=working.cache_read_tokens)} · {localization.t(key='tgm.st_tokens_in')}: {format_tokens(tokens=working.input_tokens - working.cache_read_tokens)} · {localization.t(key='tgm.st_tokens_out')}: {out_prefix}{format_tokens(tokens=output_tokens)}",
             f"  {localization.t(key='tgm.st_activity')}: {escape_html(value=clip(text=activity, limit=60))}",
             "",
         ]

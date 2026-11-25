@@ -932,7 +932,7 @@ EN: dict[str, str] = {
     "stats.metric_tokens": "tokens",
     "stats.metric_elapsed": "elapsed",
     "stats.metric_reasoning": "reasoning",
-    "stats.metric_cache": "cache",
+    "stats.metric_cache": "♻ cache",
     "stats.metric_context": "context",
     "stats.metric_headroom": "headroom",
     "stats.metric_pace": "pace",

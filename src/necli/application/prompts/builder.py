@@ -11,6 +11,9 @@ class PromptBuilder:
 
     def build(self, *, context: PromptContext) -> str:
         """Build the complete system prompt for one context"""
+        if context.for_subagent:
+            return _build_environment_block(context=context)
+
         if context.user_role:
             role = context.user_role
         else:
@@ -23,8 +26,7 @@ class PromptBuilder:
         elif context.mode == AgentMode.SWARM:
             parts.append(self.templates.mode_swarm)
 
-        if not context.for_subagent:
-            parts.append(self.templates.subagents_guide)
+        parts.append(self.templates.subagents_guide)
 
         text = "\n\n".join(parts)
         environment_block = _build_environment_block(context=context)
@@ -36,9 +38,6 @@ class PromptBuilder:
 
         text = text.replace("{externals}", externals_text)
         text += _build_project_instructions_block(instructions=context.project_instructions)
-
-        if context.for_subagent:
-            return text
 
         text += _build_skills_block(skills=context.skills)
         text += _build_mcp_tools_block(tools=context.mcp_tools)

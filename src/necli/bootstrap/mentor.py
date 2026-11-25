@@ -12,7 +12,7 @@ from necli.bootstrap.subagents import make_subagent_worker_resources
 from necli.core.models.agent import ModelSelection
 from necli.resources.prompts.mentor import MENTOR_SYSTEM_PROMPT
 from necli.core.ports.events import NullEventSink
-from necli.resources.prompts.subagents import build_subagent_system_extension
+from necli.bootstrap.prompts import build_subagent_system_extension
 from necli.infrastructure.tools.shell import SUBAGENT_FOREGROUND_TIMEOUT_SECONDS
 
 

@@ -34,7 +34,7 @@ def cache_read_part(usage: dict | None) -> int:
     """Extract cache-read tokens from provider usage"""
     values = usage or {}
 
-    for key in ("cache_read", "cache_read_input_tokens", "cached_tokens"):
+    for key in ("cache_read", "cache_read_input_tokens", "cache_read_tokens", "cached_tokens"):
         try:
             value = int(values.get(key, 0) or 0)
         except (TypeError, ValueError):

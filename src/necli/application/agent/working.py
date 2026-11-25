@@ -50,8 +50,8 @@ def finish_working_round(
 
     if not force and running:
         ctx.waiting_for_background = True
-        ctx.event_handler.emit(RoundProgressEvent(kind="waiting", outcome=outcome))
+        ctx.event_handler.emit(event=RoundProgressEvent(kind="waiting", outcome=outcome))
         return
 
     ctx.waiting_for_background = False
-    ctx.event_handler.emit(RoundProgressEvent(kind="finish", outcome=outcome))
+    ctx.event_handler.emit(event=RoundProgressEvent(kind="finish", outcome=outcome))

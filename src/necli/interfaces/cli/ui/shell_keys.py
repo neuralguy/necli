@@ -218,11 +218,17 @@ class ShellKeyBindings:
 
         @kb.add("c-d", eager=True)
         def ctrl_d(event) -> None:
-            """Confirm end of input when the main input is empty"""
+            """Clear main input or confirm exit when it is empty"""
             if overlay_takes(key="c-d", event=event):
                 return
 
-            if shell.overlay is None and not shell.input_buffer.text:
+            if shell.overlay is None and shell.input_buffer.text:
+                shell.input_buffer.text = ""
+                shell._confirm_exit_until = None
+                shell.invalidate()
+                return
+
+            if shell.overlay is None:
                 if shell._confirm_exit_active():
                     shell._confirm_exit_until = None
                     shell.submissions.put_nowait(item=(SUBMIT_EOF, None))

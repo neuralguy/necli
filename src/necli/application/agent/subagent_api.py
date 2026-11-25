@@ -47,8 +47,8 @@ def _is_git_shell_command(command: str) -> bool:
     return re.search(r"(?<![\w])git(?![\w])", command, flags=re.IGNORECASE) is not None
 
 
-def _safe_merge_git_command(command: str) -> bool:
-    """Allow explicit integration operations without shell expansion or history rewriting"""
+def _safe_merge_git_command(command: str, *, read_only: bool = False) -> bool:
+    """Allow inspection or integration operations without shell expansion or history rewriting"""
     if any(token in command for token in ("\n", "\r", ";", "&", "|", "`", "$", ">", "<", "(", ")")):
         return False
 
@@ -62,6 +62,9 @@ def _safe_merge_git_command(command: str) -> bool:
 
     operation = parts[1]
     arguments = parts[2:]
+
+    if read_only and operation in {"merge", "commit", "add"}:
+        return False
 
     if operation == "merge":
         return (
@@ -254,15 +257,8 @@ class _ApiSubagentRunner:
 
     def _build_system_prompt(self) -> str:
         """Build the prompt for the assigned workspace without scratch filesystem access"""
-        proof_lines = self.proof.splitlines()
-
-        for index, line in enumerate(proof_lines):
-            if line.startswith("Working directory:"):
-                proof_lines[index] = f"Working directory: {self.working_dir}"
-                break
-
         context = self.prompt_assembler.assemble_subagent(
-            proof="\n".join(proof_lines), working_dir=self.working_dir, project_dir=self.project_root,
+            working_dir=self.working_dir,
         )
         preset_name = ""
         preset_body = ""
@@ -280,12 +276,10 @@ class _ApiSubagentRunner:
         extension = self.build_system_extension(
             working_dir=self.working_dir, branch=branch, preset_name=preset_name,
             preset_body=preset_body, dependency_context=self.dep_context,
-            wave_size=self.wave_size, progress_path=str(self.store.progress_path),
-            brief=self.brief, goal_items=self.goal_items,
-            scratchpad_path=str(self.store.shared_path), scratchpad_content="", role=self.role,
+            wave_size=self.wave_size, brief=self.brief, goal_items=self.goal_items, role=self.role,
             foreground_timeout_seconds=self.foreground_timeout_seconds, code=self.code,
         )
-        return self.prompt_builder.build(context=context) + extension
+        return f"{self.prompt_builder.build(context=context)}\n\n{extension}"
 
     def _tools_schema(self) -> list[dict]:
         """Select role-enabled planning schemas without registry registration access"""
@@ -372,10 +366,17 @@ class _ApiSubagentRunner:
                 continue
 
             if descriptor.category == "process" and _is_git_shell_command(command=call.args.get("command", "")):
-                if (self.role != "merge" or self.lease is None
-                        or Path(self.working_dir).resolve() != self.lease.path.resolve()
-                        or not _safe_merge_git_command(call.args.get("command", ""))):
-                    results.append(ToolResult(name=call.tool_name, status="error", output="Git is restricted to safe merge-role operations", exit_code=1, command=call.command))
+                if self.role == "verify":
+                    allowed = _safe_merge_git_command(command=call.args.get("command", ""), read_only=True)
+                else:
+                    allowed = (
+                        self.role == "merge" and self.lease is not None
+                        and Path(self.working_dir).resolve() == self.lease.path.resolve()
+                        and _safe_merge_git_command(command=call.args.get("command", ""))
+                    )
+
+                if not allowed:
+                    results.append(ToolResult(name=call.tool_name, status="error", output="Git is restricted to read-only verify operations and safe merge-role operations", exit_code=1, command=call.command))
                     continue
 
             if descriptor.policy.background_capable:

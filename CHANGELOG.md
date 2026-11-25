@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.12.0] — 2026-10-23
+
+Version 3.12 restructures the delegation prompt and keeps the main agent interactive during subagent work
+
+### Added
+
+- **Git access for the `verify` role**
+- **`Ctrl+D` clears the input**
+
+### Changed
+
+- **The main agent reacts to user messages while subagents are running**
+- **The main prompt was renamed to `base`** and subagents no longer receive it in full
+- **Input token counts no longer include cached tokens**
+- Scouts are no longer asked to add verification
+
+### Removed
+
+- Removed the symbol before the provider name
+
 ## [3.11.0] — 2026-10-23
 
 Version 3.11 adds a plugin system and per-task subagent generation settings

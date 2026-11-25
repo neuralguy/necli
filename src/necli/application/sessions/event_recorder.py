@@ -8,7 +8,7 @@ from necli.application.sessions.session import Session
 from necli.core.models.agent_events import SubagentProgressEvent
 from necli.core.models.events import AgentEvent, BackgroundJobEvent
 from necli.core.models.tools import ToolCall, ToolResult
-from necli.core.models.usage import usage_parts
+from necli.core.models.usage import cache_read_part, usage_parts
 
 
 class TypedEventRecorder:
@@ -74,6 +74,7 @@ class TypedEventRecorder:
                 "index": event.index,
                 "model": event.model_label,
                 "input_tokens": 0,
+                "cache_read_tokens": 0,
                 "output_tokens": 0,
                 "calls": [],
             }
@@ -85,6 +86,7 @@ class TypedEventRecorder:
         if event.kind == "usage":
             input_tokens, output_tokens = usage_parts(usage=event.usage)
             worker["input_tokens"] += input_tokens
+            worker["cache_read_tokens"] = worker.get("cache_read_tokens", 0) + cache_read_part(usage=event.usage)
             worker["output_tokens"] += output_tokens
         elif event.kind == "tool_started":
             worker["calls"].append({

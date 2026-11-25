@@ -159,6 +159,7 @@ def _add_subagent_model_stats(
         )
         model_stats = _ensure_model_stats(stats=stats, model=model)
         model_stats["input_tokens"] += tokens["input_tokens"]
+        model_stats["cache_read_tokens"] += tokens["cache_read_tokens"]
         model_stats["output_tokens"] += tokens["output_tokens"]
         model_stats["cost"] += cost
         subagent_stats = stats["subagents_by_model"].setdefault(
@@ -173,6 +174,7 @@ def _add_subagent_model_stats(
         stats["subagent_cache_read_tokens"] += tokens["cache_read_tokens"]
         stats["subagent_cost"] += cost
         stats["total_input_tokens"] += tokens["input_tokens"]
+        stats["total_cache_read_tokens"] += tokens["cache_read_tokens"]
         stats["total_output_tokens"] += tokens["output_tokens"]
         stats["total_cost"] += cost
 
@@ -767,6 +769,7 @@ def _empty_statistics(days: int | None = None) -> dict:
         "total_sessions": 0,
         "total_messages": 0,
         "total_input_tokens": 0,
+        "total_cache_read_tokens": 0,
         "total_output_tokens": 0,
         "total_cost": 0.0,
         "subagent_input_tokens": 0,
@@ -791,6 +794,7 @@ def _ensure_model_stats(stats: dict, model: str) -> dict:
             "sessions": 0,
             "messages": 0,
             "input_tokens": 0,
+            "cache_read_tokens": 0,
             "output_tokens": 0,
             "cost": 0.0,
         }
@@ -958,10 +962,12 @@ def _get_period_statistics_from_history(days: int, *, root: Path, usage_iterator
 
             model_stats = _ensure_model_stats(stats=stats, model=model)
             model_stats["input_tokens"] += input_tokens
+            model_stats["cache_read_tokens"] += int(usage.get("cache_read") or 0)
             model_stats["output_tokens"] += output_tokens
             model_stats["cost"] += cost
 
             stats["total_input_tokens"] += input_tokens
+            stats["total_cache_read_tokens"] += int(usage.get("cache_read") or 0)
             stats["total_output_tokens"] += output_tokens
             stats["total_cost"] += cost
             session_models.add(model)
@@ -1053,6 +1059,7 @@ def _get_statistics(*, root: Path, usage_iterator: Callable, token_counter: Toke
             session_total_cost += m_cost
             model_stats = _ensure_model_stats(stats=stats, model=model)
             model_stats["input_tokens"] += m_input
+            model_stats["cache_read_tokens"] += mdata.get("cache_read_tokens", 0)
             model_stats["output_tokens"] += m_output
             model_stats["cost"] += m_cost
 
@@ -1069,6 +1076,7 @@ def _get_statistics(*, root: Path, usage_iterator: Callable, token_counter: Toke
             session_output = data.get("output_tokens", 0)
 
         stats["total_input_tokens"] += session_input
+        stats["total_cache_read_tokens"] += data.get("cache_read_tokens", 0)
         stats["total_output_tokens"] += session_output
 
         for model in session_models:

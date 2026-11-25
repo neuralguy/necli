@@ -47,14 +47,11 @@ def _assistant_meta(message: Message) -> str:
     cache_tokens = int(usage.get("cache_read") or 0)
     token_parts: list[str] = []
 
-    if input_tokens:
+    if cache_tokens:
+        token_parts.append(f"♻{format_tokens(n=cache_tokens)}")
 
-        if cache_tokens:
-            token_parts.append(
-                f"↑c{format_tokens(n=cache_tokens)}/{format_tokens(n=input_tokens)}"
-            )
-        else:
-            token_parts.append(f"↑{format_tokens(n=input_tokens)}")
+    if input_tokens:
+        token_parts.append(f"↑{format_tokens(n=input_tokens - cache_tokens)}")
 
     if output_tokens:
         token_parts.append(f"↓{format_tokens(n=output_tokens)}")
@@ -98,9 +95,9 @@ def build_export_markdown(session: Session) -> str:
     sub_cache = int(getattr(session, "subagent_cache_read_tokens", 0) or 0)
     tokens_line = " · ".join(
         (
-            f"↑{format_tokens(n=session.input_tokens + sub_input)} in",
+            f"↑{format_tokens(n=session.input_tokens + sub_input - session.cache_read_tokens - sub_cache)} in",
             f"↓{format_tokens(n=session.output_tokens + sub_output)} out",
-            f"~{format_tokens(n=session.cache_read_tokens + sub_cache)} cache",
+            f"♻{format_tokens(n=session.cache_read_tokens + sub_cache)} cache",
             f"{format_tokens(n=session.total_tokens + sub_input + sub_output)} total",
         )
     )
@@ -166,7 +163,7 @@ def build_export_markdown(session: Session) -> str:
     for worker in session.subagent_activity:
         meta = _assistant_meta(message=Message(
             role="assistant", content="", model=worker["model"],
-            usage={"input": worker["input_tokens"], "output": worker["output_tokens"]},
+            usage={"input": worker["input_tokens"], "output": worker["output_tokens"], "cache_read": worker.get("cache_read_tokens", 0)},
         ))
 
         for activity in worker["calls"]:

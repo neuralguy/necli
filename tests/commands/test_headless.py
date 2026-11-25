@@ -244,6 +244,27 @@ def test_run_projection_collects_typed_tool_facts() -> None:
     assert handler.tools[0]["output"] == "hi\n"
 
 
+def test_run_summary_and_responses_exclude_cached_input() -> None:
+    """Display fresh input while preserving the full usage counters"""
+    handler = _HeadlessEventHandler()
+    handler.emit(event=ModelResponseReceived(
+        text="answer", usage={"input_tokens": 1_580_000, "output_tokens": 6, "cache_read_tokens": 1_460_000},
+    ))
+
+    assert handler.input_tokens == 1_580_000
+    assert handler.cache_read_tokens == 1_460_000
+    assert handler.responses[0]["input_tokens"] == 120_000
+    assert handler.responses[0]["cache_read_tokens"] == 1_460_000
+    assert "♻1.46M ↑120.0K ↓6" in handler.summary_line(duration=1.0)
+
+    handler.emit(event=ModelResponseReceived(
+        text="cached", usage={"input_tokens": 100, "output_tokens": 2, "cache_read": 100},
+    ))
+
+    assert handler.responses[1]["input_tokens"] == 0
+    assert handler.cache_read_tokens == 1_460_100
+
+
 def test_run_headless_denies_ask_tools_without_allow_all() -> None:
     """Assert ask-mode tools are denied in headless runs"""
     permissions = Mock()

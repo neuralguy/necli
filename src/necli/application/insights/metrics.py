@@ -157,7 +157,10 @@ def collect_metrics(loaded: list[dict]) -> dict:
 
         metadata = item["meta"]
 
-        for key in ("input_tokens", "output_tokens", "cache_read_tokens"):
+        if "input_tokens" in metadata:
+            samples["input_tokens"].append(metadata["input_tokens"] - metadata.get("cache_read_tokens", 0))
+
+        for key in ("output_tokens", "cache_read_tokens"):
             if key in metadata:
                 samples[key].append(metadata[key])
 
@@ -173,7 +176,7 @@ def collect_metrics(loaded: list[dict]) -> dict:
         for model in session_models:
             models[model] = models.get(model, 0) + 1
 
-        subagent_input += metadata.get("subagent_input_tokens", 0)
+        subagent_input += metadata.get("subagent_input_tokens", 0) - metadata.get("subagent_cache_read_tokens", 0)
         subagent_output += metadata.get("subagent_output_tokens", 0)
 
         if delegated:

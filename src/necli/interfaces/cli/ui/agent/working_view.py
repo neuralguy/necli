@@ -418,7 +418,7 @@ class WorkingRound:
 
         details.append(f"{ui_for_render().get(path='symbols.cache_tokens')}{_fmt_tokens(n=self.cache_read_tokens)}", style=t(role="fg_primary"))
         details.append(" ", style=ui_for_render().get(path="styles.secondary"))
-        details.append(f"{ui_for_render().get(path='symbols.input_tokens')}{_fmt_tokens(n=self.input_tokens)}", style=t(role="fg_primary"))
+        details.append(f"{ui_for_render().get(path='symbols.input_tokens')}{_fmt_tokens(n=self.input_tokens - self.cache_read_tokens)}", style=t(role="fg_primary"))
         details.append(" ", style=ui_for_render().get(path="styles.secondary"))
         details.append(f"{ui_for_render().get(path='symbols.output_tokens')}{output_prefix}{_fmt_tokens(n=output_tokens)}", style=t(role="fg_primary"))
 
@@ -430,7 +430,7 @@ class WorkingRound:
                 f"{separator}"
                 f"{ui_for_render().get(path='symbols.cache_tokens')}{_fmt_tokens(n=self.subagent_cache_read_tokens)} "
                 f"{ui_for_render().get(path='symbols.input_tokens')}"
-                f"{_fmt_tokens(n=self.subagent_input_tokens)} "
+                f"{_fmt_tokens(n=self.subagent_input_tokens - self.subagent_cache_read_tokens)} "
                 f"{ui_for_render().get(path='symbols.output_tokens')}"
                 f"{_fmt_tokens(n=self.subagent_output_tokens)}",
                 style=t(role="fg_primary"),

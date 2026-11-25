@@ -75,7 +75,7 @@ from necli.infrastructure.skills.filesystem import FilesystemSkillRepository
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
 from necli.infrastructure.update import RepositoryUpdateService
-from necli.resources.prompts import native
+from necli.resources.prompts import base
 from necli.infrastructure.persistence.user_prompts import FileUserPromptRepository
 from necli.infrastructure.session.notes import FileSessionNotesRepository
 from necli.infrastructure.tools.runtime.background import BackgroundSupervisor
@@ -132,9 +132,9 @@ def _build_invocation(*, headless: bool):
     skills = FilesystemSkillRepository()
     user_prompts = FileUserPromptRepository(directory=USER_PROMPTS_DIR, legacy_path=USER_PROMPT_FILE, settings=settings)
     prompt_builder = PromptBuilder(templates=PromptTemplates(
-        role=native.ROLE, role_enforcement=native.ROLE_ENFORCEMENT,
-        base=native.BASE, mode_planning=native.MODE_PLANNING,
-        mode_swarm=native.MODE_SWARM, subagents_guide=native.SUBAGENTS_GUIDE,
+        role=base.ROLE, role_enforcement=base.ROLE_ENFORCEMENT,
+        base=base.BASE, mode_planning=base.MODE_PLANNING,
+        mode_swarm=base.MODE_SWARM, subagents_guide=base.SUBAGENTS_GUIDE,
     ))
     assembler_factory = partial(
         create_prompt_context_assembler, settings=settings, user_prompts=user_prompts,

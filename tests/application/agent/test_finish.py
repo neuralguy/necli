@@ -270,6 +270,7 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
 
     adapter = SimpleNamespace(canonical_request=ModelRequest(messages=(), system_prompt=""), request=request, conversation=conversation, ctx=None, model="sample", session=None, execution_state=StreamExecutionState())
     context = SimpleNamespace(working_dir=".", step_tracker=SimpleNamespace(reset=Mock()), event_handler=Mock(), conversation=conversation, background_manager=SimpleNamespace(running=lambda: True), waiting_for_background=False, interrupted=False, api_session=None, tool_catalog=SimpleNamespace(get=lambda **kwargs: TOOL.descriptor), result_cache=MemoryCache())
+    context.has_running_subagents = lambda: False
     adapter.ctx = context
     background = SimpleNamespace(drain=Mock(return_value=[]))
     hook_results = [{}, {}]
@@ -373,7 +374,7 @@ def test_subagent_completes_with_text(monkeypatch, role, text, malformed):
     assert f"Working directory: {runner.working_dir}" in system_prompt
     assert "Never use cd: the tool already starts in your working directory" in system_prompt
 
-    if role == "merge":
+    if role in {"merge", "verify"}:
         assert "Git is forbidden in every form" not in system_prompt
     else:
         assert "Git is forbidden in every form" in system_prompt

@@ -254,7 +254,8 @@ class SubagentTool:
             output=(
                 f"Started subagent run {run_id} ({summary}) in background. "
                 "The main agent is automatically suspended in waiting status "
-                "until the run results are delivered"
+                "until the run results are delivered or the user sends a new message. "
+                "Answer new user messages without duplicating delegated work, then wait for results"
             ),
         )
 

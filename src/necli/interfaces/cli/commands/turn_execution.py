@@ -144,7 +144,7 @@ async def _run_turn(
     agent_message = user
     background_notifications = []
 
-    if state.agent_run.runtime.background.has_pending_finished():
+    if not state.agent_run.context.has_running_subagents() and state.agent_run.runtime.background.has_pending_finished():
         background_notice, background_notifications = partition_background_results(results=state.agent_run.runtime.background.drain(), context=state.agent_run.context)
 
         if background_notice:

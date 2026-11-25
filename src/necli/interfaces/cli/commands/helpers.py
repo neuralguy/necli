@@ -456,8 +456,9 @@ def _build_left_content(
         metadata.append(
             f"{current_ui_settings().get(key='symbols.metric_separator')}{session.message_count} msg" 
             f"{current_ui_settings().get(key='symbols.metric_separator')}"
-            f"{current_ui_settings().get(key='symbols.input_tokens')}{format_tokens(session.raw_input_tokens)} "
-            f"{current_ui_settings().get(key='symbols.output_tokens')}{format_tokens(session.output_tokens)}",
+            f"{current_ui_settings().get(key='symbols.cache_tokens')}{format_tokens(n=session.cache_read_tokens)} "
+            f"{current_ui_settings().get(key='symbols.input_tokens')}{format_tokens(n=session.input_tokens - session.cache_read_tokens)} "
+            f"{current_ui_settings().get(key='symbols.output_tokens')}{format_tokens(n=session.output_tokens)}",
             style=current_ui_settings().get(key="styles.secondary"),
         )
 

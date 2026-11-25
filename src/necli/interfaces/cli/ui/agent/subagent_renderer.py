@@ -299,7 +299,7 @@ class SubagentRenderer:
     def token_metrics(self):
         """Format cache, input, and output token counts"""
         buffer = self.buffer
-        return f"{ui_for_render().get(path='symbols.cache_tokens')}{format_tokens(tokens=buffer.cache_read_tokens)} {ui_for_render().get(path='symbols.input_tokens')}{format_tokens(tokens=buffer.input_tokens)} {ui_for_render().get(path='symbols.output_tokens')}{format_tokens(tokens=buffer.output_tokens)}"
+        return f"{ui_for_render().get(path='symbols.cache_tokens')}{format_tokens(tokens=buffer.cache_read_tokens)} {ui_for_render().get(path='symbols.input_tokens')}{format_tokens(tokens=buffer.input_tokens - buffer.cache_read_tokens)} {ui_for_render().get(path='symbols.output_tokens')}{format_tokens(tokens=buffer.output_tokens)}"
 
     def head_left(self):
         """Build the detail heading from task identity and current status"""

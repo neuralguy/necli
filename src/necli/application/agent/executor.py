@@ -23,7 +23,7 @@ async def execute_and_show_async(
             descriptor = context.tool_catalog.get(name=call.tool_name)
             inspecting_background = descriptor is not None and descriptor.policy.background_inspection
 
-            if (has_subagents and call.tool_name != "subagent") or (context.has_running_subagents() and not inspecting_background) or any(result.status == "ok" and result.data.get("wait_for_background") for result in results):
+            if (has_subagents and call.tool_name != "subagent") or (context.has_running_subagents() and not inspecting_background and call.tool_name != "finish") or any(result.status == "ok" and result.data.get("wait_for_background") for result in results):
                 results.append(ToolResult(
                     name=call.tool_name, status="error", exit_code=1, command=call.command,
                     source_call_id=call.id,

@@ -648,8 +648,8 @@ class TelegramBridge:
             f"{self._task_status_text}\n\n"
             f"<b>Requests:</b> {data['requests']}\n"
             f"<b>Tokens:</b> "
-            f"in {format_tokens(tokens=data['input_tokens'])} · "
-            f"cache {format_tokens(tokens=data['cache_tokens'])} · "
+            f"in {format_tokens(tokens=data['input_tokens'] - data['cache_tokens'])} · "
+            f"♻{format_tokens(tokens=data['cache_tokens'])} · "
             f"out {format_tokens(tokens=data['output_tokens'])}"
         )
         history = data["history"]

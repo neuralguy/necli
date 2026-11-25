@@ -3,19 +3,83 @@ import platform
 import subprocess
 from datetime import datetime
 from functools import partial
+from importlib.resources import files
 
+from necli.application.integrations.service import IntegrationService
 from necli.application.memory.service import format_memory_block
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.core.models.agent import AgentMode, ModelSelection
 from necli.core.models.prompts import ExternalToolSummary
 from necli.core.models.skills import SkillSummary
-from necli.application.integrations.service import IntegrationService
 from necli.core.ports.memory import MemoryRepository
 from necli.core.ports.settings import SettingsPort
 from necli.core.ports.skills import SkillRepository
 from necli.core.ports.tools import ToolCatalog
 from necli.core.ports.user_prompts import UserPromptRepository
-from necli.resources.prompts.native import ROLE
+from necli.resources.prompts import subagents
+from necli.resources.prompts.base import ROLE
+
+
+def build_subagent_system_extension(
+    working_dir: str,
+    branch: str | None,
+    preset_name: str,
+    preset_body: str,
+    dependency_context: str,
+    wave_size: int,
+    foreground_timeout_seconds: float,
+    role: str = "implement",
+    brief: str = "",
+    goal_items: tuple[tuple[str, str], ...] = (),
+    code: bool = False,
+) -> str:
+    """Assemble worker instructions independently of the main agent templates"""
+    prompt = subagents.WORKER
+
+    if branch:
+        prompt += f"Working directory: {working_dir} (isolated worktree: {branch}). "
+        prompt += subagents.ISOLATED_WORKSPACE
+    else:
+        prompt += f"Working directory: {working_dir}\n"
+        prompt += subagents.SHARED_WORKSPACE
+
+    if role not in {"merge", "verify"}:
+        prompt += subagents.GIT_RESTRICTION
+
+    prompt += subagents.TOOLS
+    prompt += f"{subagents.SHELL_TIMEOUT}{foreground_timeout_seconds:g}s.\n"
+
+    if role == "scout" and code:
+        prompt += subagents.SCOUT_CODE
+    else:
+        prompt += "\n" + files(package="necli.resources.bundle").joinpath("agents", role, "AGENT.md").read_text(encoding="utf-8")
+
+    if role == "implement":
+        prompt += "\n\n".join([
+            subagents.TOOL_CALL_FORMAT,
+            subagents.OUTCOME_DISCIPLINE,
+            subagents.VERIFICATION,
+        ])
+
+    if preset_body:
+        prompt += f"{subagents.PRESET}{preset_name} ━━━\n{preset_body}\n"
+
+    if role == "verify" and goal_items:
+        prompt += subagents.ACCEPTANCE
+        prompt += "".join(f"[{key}] {criterion}\n" for key, criterion in goal_items)
+
+    if brief:
+        prompt += f"{subagents.BRIEF}{brief}\n"
+
+    if dependency_context:
+        prompt += f"{subagents.DEPENDENCIES}{dependency_context}\n"
+
+    prompt += subagents.COMPLETION
+
+    if wave_size <= 1:
+        prompt += subagents.SINGLE_WORKER
+
+    return prompt
 
 
 def run_git_branch(cwd: str) -> str:

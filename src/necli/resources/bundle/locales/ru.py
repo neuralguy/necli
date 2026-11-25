@@ -909,7 +909,7 @@ RU: dict[str, str] = {
     "stats.metric_tokens": "токены",
     "stats.metric_elapsed": "время",
     "stats.metric_reasoning": "рассуждения",
-    "stats.metric_cache": "кэш",
+    "stats.metric_cache": "♻ кэш",
     "stats.metric_context": "контекст",
     "stats.metric_headroom": "запас",
     "stats.metric_pace": "темп",

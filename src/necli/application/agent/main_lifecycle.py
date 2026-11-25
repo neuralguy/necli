@@ -10,7 +10,7 @@ from necli.application.agent.interactive_services import InteractiveServices
 from necli.application.sessions.service import SessionService
 from necli.application.sessions.session import Session
 from necli.application.agent.turn import mark_background_wait
-from necli.application.agent.working import begin_working_round, continue_working_round
+from necli.application.agent.working import begin_working_round, continue_working_round, finish_working_round
 from necli.application.agent.engine import PreparedAgentTurn
 from necli.application.agent.loop_kernel import LoopOutcome, RunBudget, ToolCatalogView
 from necli.application.agent.requests import AgentRunRequest
@@ -54,7 +54,7 @@ class MainLifecycle:
         """Prepare current context and one canonical request for the shared kernel"""
         ctx = self.context
 
-        if ctx.has_running_subagents():
+        if request.background_resume and ctx.has_running_subagents():
             mark_background_wait()
             ctx.waiting_for_background = True
             ctx.event_handler.emit(event=RoundProgressEvent(kind="waiting"))
@@ -85,6 +85,14 @@ class MainLifecycle:
 
             if extra_context:
                 user_message = f"{user_message}\n\n{extra_context}"
+
+        if ctx.has_running_subagents():
+            user_message = (
+                f"{user_message}\n\n"
+                "[Runtime context: Delegated subagents are still working. Respond to the user's "
+                "new message without duplicating their work. Prefer one direct answer. "
+                "The tasks tool can inspect progress. After answering, wait for their results]"
+            )
 
         if not request.is_continuation and ctx.plan_service is not None and ctx.plan is None:
             loaded_plan = ctx.plan_service.load()
@@ -131,7 +139,12 @@ class MainLifecycle:
 
     def finish(self, *, request: AgentRunRequest, outcome: LoopOutcome) -> TurnResult:
         """Return the prepared policy's completed turn result"""
-        return self.services.finish(request=request, outcome=outcome)
+        result = self.services.finish(request=request, outcome=outcome)
+
+        if self.context.has_running_subagents() and not self.context.waiting_for_background:
+            finish_working_round(ctx=self.context)
+
+        return result
 
     def cancel(self) -> TurnResult:
         """Apply the prepared policy's interruption recording and propagation"""

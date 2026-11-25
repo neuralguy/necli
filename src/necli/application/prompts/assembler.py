@@ -65,8 +65,8 @@ class PromptContextAssembler:
             for_subagent=False,
         )
 
-    def assemble_subagent(self, *, proof: str, working_dir: str, project_dir: str) -> PromptContext:
-        """Build one subagent prompt context without catalog and memory blocks"""
+    def assemble_subagent(self, *, working_dir: str) -> PromptContext:
+        """Acquire only the worker's runtime environment without main agent instructions"""
         working_directory = self._working_directory(working_dir)
 
         return PromptContext(
@@ -75,8 +75,5 @@ class PromptContextAssembler:
             date_text=self._clock().strftime("%Y-%m-%d"),
             platform_text=self._platform_text(),
             git_branch=self._git_branch(working_directory),
-            project_instructions=self._project_instructions(project_dir or working_directory),
-            user_role=self._user_role(),
-            proof=proof,
             for_subagent=True,
         )

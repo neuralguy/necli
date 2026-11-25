@@ -429,7 +429,7 @@ def _replay_item(
         details.append(ui_for_render().get(path="symbols.separator"), style=ui_for_render().get(path="styles.secondary"))
         details.append(f"{ui_for_render().get(path='symbols.cache_tokens')}{format_tokens(n=cache_read_tokens)}", style=theme(role="fg_primary"))
         details.append(" ", style=ui_for_render().get(path="styles.secondary"))
-        details.append(f"{ui_for_render().get(path='symbols.input_tokens')}{format_tokens(n=input_tokens)}", style=theme(role="fg_primary"))
+        details.append(f"{ui_for_render().get(path='symbols.input_tokens')}{format_tokens(n=input_tokens - cache_read_tokens)}", style=theme(role="fg_primary"))
         details.append(" ", style=ui_for_render().get(path="styles.secondary"))
         details.append(f"{ui_for_render().get(path='symbols.output_tokens')}{output_prefix}{format_tokens(n=output_tokens)}", style=theme(role="fg_primary"))
         _out().print(header)
@@ -442,7 +442,7 @@ def _replay_item(
                 f"{ui_for_render().get(path='symbols.separator')}{subagent_calls} "
                 f"{ui_for_render().get(path='symbols.calls')}"
                 f"{ui_for_render().get(path='symbols.separator')}{ui_for_render().get(path='symbols.cache_tokens')}{format_tokens(n=subagent_cache)} "
-                f"{ui_for_render().get(path='symbols.input_tokens')}{format_tokens(n=subagent_input)} {ui_for_render().get(path='symbols.output_tokens')}{format_tokens(n=subagent_output)}",
+                f"{ui_for_render().get(path='symbols.input_tokens')}{format_tokens(n=subagent_input - subagent_cache)} {ui_for_render().get(path='symbols.output_tokens')}{format_tokens(n=subagent_output)}",
                 style=theme(role="fg_primary"),
             ))
 

@@ -15,7 +15,8 @@ Only one subagent can be active at a time. later tasks may run sequentially
 - Assign one concrete objective with a bounded scope. For implementations, include measurable acceptance criteria.
 - `scout` researches a question or gathers source context, depending on `code`
 - `implement` makes and tests the change
-- `verify` checks independently 
+- `verify` checks independently
+- Scout-only research does not require `verify`. Read the scout findings directly without scheduling a verifier
 - Default roles: `scout`, `implement`, `verify`. If you see another - it is user's custom roles, use it when needed
 - Default tool sets: scout `grep, read, web_search`. implement `grep, read, shell, patch_file, create_file, expand_tool_result`. verify `grep, read, shell, expand_tool_result`. Each role's configured tool selection in `/agents` overrides these defaults
 - Subagents cannot use Git. No subagent uses `cd`

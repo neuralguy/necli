@@ -45,7 +45,7 @@ necli.interfaces.telegram necli.interfaces.telegram.background_views necli.inter
 necli.bootstrap necli.bootstrap.agent necli.bootstrap.run_tools necli.bootstrap.subagents necli.bootstrap.mentor necli.bootstrap.context_pruning necli.bootstrap.tool_registry necli.bootstrap.container necli.bootstrap.frontend necli.bootstrap.insights necli.bootstrap.settings_menu necli.bootstrap.terminal_shell necli.bootstrap.terminal_launcher necli.bootstrap.terminal_entry necli.bootstrap.terminal_root necli.bootstrap.telegram_frontend necli.bootstrap.terminal_actions necli.bootstrap.integrations necli.bootstrap.lifecycle necli.bootstrap.memory necli.bootstrap.model_access necli.bootstrap.model_invocation necli.bootstrap.model_routes necli.bootstrap.model_selection necli.bootstrap.observability necli.bootstrap.planning necli.bootstrap.presets necli.bootstrap.process necli.bootstrap.prompts necli.bootstrap.providers necli.bootstrap.session necli.bootstrap.skills necli.bootstrap.workspace necli.bootstrap.interactive_bootstrap
 """,
     "RESOURCE": """
-necli.resources necli.resources.prompts necli.resources.bundle necli.resources.prompts.insights necli.resources.prompts.memory necli.resources.prompts.mentor necli.resources.prompts.native necli.resources.prompts.notices necli.resources.prompts.session necli.resources.prompts.skills necli.resources.prompts.subagents
+necli.resources necli.resources.prompts necli.resources.bundle necli.resources.prompts.insights necli.resources.prompts.memory necli.resources.prompts.mentor necli.resources.prompts.base necli.resources.prompts.notices necli.resources.prompts.session necli.resources.prompts.skills necli.resources.prompts.subagents
 """,
     "LIBRARY": """
 """,

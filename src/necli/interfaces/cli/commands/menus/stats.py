@@ -386,7 +386,7 @@ def _section_session(snap: Snapshot, width: int) -> Body:
     main_lines = [section(title=tr(key="stats.metric_main"), width=column_width, indent=0)]
     usage = [
         (tr(key="stats.metric_cost"), _money(cost=snap.total_cost - snap.subagent_cost), "accent"),
-        (tr(key="stats.col_input"), format_tokens(n=snap.billed_input), ""),
+        (tr(key="stats.col_input"), format_tokens(n=snap.billed_input - snap.cache_read), ""),
         (tr(key="stats.col_output"), format_tokens(n=snap.output), ""),
     ]
 
@@ -409,7 +409,7 @@ def _section_session(snap: Snapshot, width: int) -> Body:
                         _money(cost=snap.subagent_cost),
                         "accent",
                     ),
-                    (tr(key="stats.col_input"), format_tokens(n=snap.subagent_input), ""),
+                    (tr(key="stats.col_input"), format_tokens(n=snap.subagent_input - snap.subagent_cache_read), ""),
                     (tr(key="stats.col_output"), format_tokens(n=snap.subagent_output), ""),
                     (tr(key="stats.metric_cache"), format_tokens(n=snap.subagent_cache_read), "success"),
                 ],
@@ -580,20 +580,23 @@ def _section_history(
     body.head.append(spacer())
 
     subagent_input = int(stats.get("subagent_input_tokens", 0))
+    subagent_cache = int(stats.get("subagent_cache_read_tokens", 0))
     subagent_output = int(stats.get("subagent_output_tokens", 0))
     subagent_cost = float(stats.get("subagent_cost", 0.0))
 
-    for label, input_tokens, output_tokens, cost in (
+    for label, input_tokens, cache_tokens, output_tokens, cost in (
         (tr(key="stats.metric_main"), int(stats["total_input_tokens"]) - subagent_input,
+         int(stats.get("total_cache_read_tokens", 0)) - subagent_cache,
          int(stats["total_output_tokens"]) - subagent_output, stats["total_cost"] - subagent_cost),
-        (tr(key="stats.metric_subagents"), subagent_input, subagent_output, subagent_cost),
+        (tr(key="stats.metric_subagents"), subagent_input, subagent_cache, subagent_output, subagent_cost),
     ):
         body.head.append(section(title=label, indent=current_ui_settings().get(key="spacing.stats_gutter") - 1))
         body.head.extend(
             " " * (current_ui_settings().get(key="spacing.stats_gutter") - 1) + line
             for line in _inline_metrics(
                 metrics=[
-                    (tr(key="stats.col_input"), format_tokens(n=input_tokens), ""),
+                    (tr(key="stats.col_input"), format_tokens(n=input_tokens - cache_tokens), ""),
+                    (tr(key="stats.metric_cache"), format_tokens(n=cache_tokens), "success"),
                     (tr(key="stats.col_output"), format_tokens(n=output_tokens), ""),
                     (tr(key="stats.metric_cost"), _money(cost=cost), "accent"),
                 ],
@@ -612,6 +615,7 @@ def _section_history(
             for key in ("input_tokens", "output_tokens", "cost"):
                 main_values[key] -= subagent_values[key]
 
+            main_values["cache_read_tokens"] = main_values.get("cache_read_tokens", 0) - subagent_values.get("cache_read_tokens", 0)
             model_rows.append((f"{tr(key='stats.metric_subagents')}{current_ui_settings().get(key='symbols.separator')}{model}", subagent_values))
 
         if main_values["input_tokens"] or main_values["output_tokens"] or main_values["cost"] or main_values.get("sessions"):
@@ -711,7 +715,8 @@ def _section_history(
         (
             _plural(n=int(data.get("sessions") or 0), noun="session"),
             _plural(n=int(data.get("messages") or 0), noun="message"),
-            f"{current_ui_settings().get(key='symbols.input_tokens')}{format_tokens(n=int(data.get('input_tokens') or 0))}",
+            f"{current_ui_settings().get(key='symbols.cache_tokens')}{format_tokens(n=int(data.get('cache_read_tokens') or 0))}",
+            f"{current_ui_settings().get(key='symbols.input_tokens')}{format_tokens(n=int(data.get('input_tokens') or 0) - int(data.get('cache_read_tokens') or 0))}",
             f"{current_ui_settings().get(key='symbols.output_tokens')}{format_tokens(n=int(data.get('output_tokens') or 0))}",
         )
     )

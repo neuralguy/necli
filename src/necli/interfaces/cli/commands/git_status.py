@@ -214,7 +214,7 @@ def build_status_line(state, extra: str = "") -> str:
     session = state.session
     message_count = session.message_count
     cache_tokens = session.cache_read_tokens
-    input_tokens = session.input_tokens
+    input_tokens = session.input_tokens - cache_tokens
     output_tokens = session.output_tokens
     context_tokens = session.context_tokens
     # Model metadata and the selected provider must come from this terminal run,
@@ -255,7 +255,7 @@ def build_status_line(state, extra: str = "") -> str:
     provider_prefix = ""
 
     if api_id:
-        provider_prefix = f"{settings.get(key='symbols.provider')} {api_id}{settings.get(key='symbols.separator')}"
+        provider_prefix = f"{api_id}{settings.get(key='symbols.separator')}"
 
     provider_section = f"{provider_prefix}{state.cur_model}{provider_balance}"
     context = (
@@ -275,7 +275,7 @@ def build_status_line(state, extra: str = "") -> str:
     if session.subagent_input_tokens or session.subagent_output_tokens or session.subagent_cache_read_tokens:
         subagent_text = (
             f"sub {settings.get(key='symbols.cache_tokens')}{format_tokens(n=session.subagent_cache_read_tokens)} "
-            f"{settings.get(key='symbols.input_tokens')}{format_tokens(n=session.subagent_input_tokens)} {settings.get(key='symbols.output_tokens')}{format_tokens(n=session.subagent_output_tokens)} "
+            f"{settings.get(key='symbols.input_tokens')}{format_tokens(n=session.subagent_input_tokens - session.subagent_cache_read_tokens)} {settings.get(key='symbols.output_tokens')}{format_tokens(n=session.subagent_output_tokens)} "
             f"{settings.get(key='symbols.estimate')}{format_cost(cost=subagent_cost)}"
         )
 

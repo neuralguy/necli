@@ -16,7 +16,7 @@ from necli.core.ports.events import CompositeEventSink, NullEventSink
 from necli.infrastructure.presets.filesystem import FilesystemAgentPresetRepository
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
-from necli.resources.prompts.subagents import build_subagent_system_extension
+from necli.bootstrap.prompts import build_subagent_system_extension
 from necli.infrastructure.tools.memory_tool import MemoryTool
 from necli.infrastructure.tools.shell import ShellTool, SUBAGENT_FOREGROUND_TIMEOUT_SECONDS
 from necli.infrastructure.tools.skill_tool import SkillTool
