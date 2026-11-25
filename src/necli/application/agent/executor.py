@@ -20,7 +20,10 @@ async def execute_and_show_async(
 
     try:
         for call in calls:
-            if (has_subagents and call.tool_name != "subagent") or context.has_running_subagents() or any(result.status == "ok" and result.data.get("wait_for_background") for result in results):
+            descriptor = context.tool_catalog.get(name=call.tool_name)
+            inspecting_background = descriptor is not None and descriptor.policy.background_inspection
+
+            if (has_subagents and call.tool_name != "subagent") or (context.has_running_subagents() and not inspecting_background) or any(result.status == "ok" and result.data.get("wait_for_background") for result in results):
                 results.append(ToolResult(
                     name=call.tool_name, status="error", exit_code=1, command=call.command,
                     source_call_id=call.id,
@@ -33,8 +36,6 @@ async def execute_and_show_async(
             result.source_call_id = call.id
             context.step_tracker.record(result=result, working_dir=context.working_dir, file_state=context.file_state)
             results.append(result)
-
-            descriptor = context.tool_catalog.get(name=call.tool_name)
 
             if context._turn_stats is not None and (descriptor is None or descriptor.category != "control"):
                 context._turn_stats.add_tool_call(duration=result.elapsed)

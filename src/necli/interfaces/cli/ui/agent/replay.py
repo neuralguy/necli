@@ -495,7 +495,7 @@ def build_session_render_store(session: Session) -> RenderStore:
             pending_calls.extend(message_tool_calls(message=message))
             continue
 
-        if message.role != "tool_result":
+        if message.role not in {"tool_result", "background_result"}:
             continue
 
         pairs: list[tuple[ToolCall, ToolResult]] = []
@@ -508,7 +508,12 @@ def build_session_render_store(session: Session) -> RenderStore:
         else:
             results = parse_tool_results(text=content)
 
-        pairs = pair_tool_results(pending_calls=pending_calls, results=results)
+        if message.role == "background_result":
+            calls = message_tool_calls(message=message)
+        else:
+            calls = pending_calls
+
+        pairs = pair_tool_results(pending_calls=calls, results=results)
 
         _append_tool_pairs(store=store, pairs=pairs)
 
@@ -524,6 +529,9 @@ def _append_tool_pairs(
     scans = [(call, result) for call, result in pairs if call.tool_name in {"read", "grep"}]
 
     for call, result in pairs:
+        if call.tool_name == "finish":
+            continue
+
         if len(scans) >= 2 and call.tool_name in {"read", "grep"}:
             continue
 
@@ -536,6 +544,9 @@ def _append_tool_pairs(
 def _flush_pending(pending_calls: list[ToolCall], store: RenderStore) -> None:
     """Append native tool calls that have no matching result"""
     for call in pending_calls:
+        if call.tool_name == "finish":
+            continue
+
         store.add_command_only(call=call)
 
     pending_calls.clear()

@@ -132,7 +132,7 @@ from necli.interfaces.cli.ui.agent.tool_renderer import (
     file_link_style as _renderer_file_link_style,
     format_elapsed as _renderer_format_elapsed,
     format_tool_tokens as _renderer_format_tokens,
-    result_list_preview,
+    tasks_preview,
 )
 
 
@@ -436,6 +436,10 @@ def _compact_preview_content(
 
         return out
 
+    if tool_name == "tasks" and result is not None and result.status == "ok":
+        ui, _ = _render_dependencies()
+        return tasks_preview(result=result, expanded=is_block_expanded(block_name=tool_name), ui=ui)
+
     if tool_name == "shell" and result is not None:
         output = (result.output or "").rstrip("\n")
 
@@ -540,9 +544,6 @@ def _compact_preview_content(
             out.append(Text(f"{indent}{prefix}{query}", style=t(role="info")))
 
         return out
-
-    if tool_name == "lsp_references" and result is not None and result.status == "ok":
-        return result_list_preview(result=result, expanded=is_block_expanded(block_name="lsp_references"), ui=_render_dependencies()[0])
 
     if tool_name == "memory" and result is not None and result.status == "ok":
         if args.get("action") == "list":

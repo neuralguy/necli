@@ -56,7 +56,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/branch": "Создать отдельную копию текущего диалога. Подходит для эксперимента, который не должен менять дальнейшую историю исходной сессии",
             "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset",
             "/sessions": "Найти и открыть диалог текущей папки. Ctrl+A показывает или скрывает остальные проекты. Сессии можно закреплять",
-            "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown: сообщения, ответы ассистента с моделью, временем и токенами, а также вызовы инструментов с их входными данными и выводом, включая субагентов: завершённые вызовы по времени окончания, работающие — в конце",
+            "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown: сообщения, ответы ассистента с моделью, временем и токенами, а также вызовы инструментов с их входными данными и выводом, включая результаты фоновых команд и субагентов: завершённые вызовы по времени окончания, работающие — в конце",
             "/compress": "Сжать старую часть контекста для модели, когда диалог стал слишком длинным. Полная история на диске не удаляется",
             "/reflect": "Попросить модель найти полезные выводы из текущей сессии и предложить обновление AGENTS.md для следующих запусков",
             "/mentor": "Включить режим наставника, выбрать его модель и автоматически проверять каждое завершённое задание до принятия результата",
@@ -84,7 +84,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/branch": "Create an independent copy of the current conversation before exploring a different direction",
             "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset",
             "/sessions": "Search, pin, and reopen conversations in the current folder. Ctrl+A shows or hides other projects",
-            "/export": "Copy the complete current conversation to the clipboard as Markdown: messages, assistant replies with model, duration, and tokens, plus tool calls with their inputs and outputs, including subagents: completed calls by completion time and running calls at the end",
+            "/export": "Copy the complete current conversation to the clipboard as Markdown: messages, assistant replies with model, duration, and tokens, plus tool calls with their inputs and outputs, including background command results and subagents: completed calls by completion time and running calls at the end",
             "/compress": "Summarize old active context when a conversation becomes too long without deleting the complete stored history",
             "/reflect": "Analyze the current session and propose reusable project guidance for AGENTS.md",
             "/mentor": "Enable mentor mode, choose its model, and review every completed task automatically until accepted",
@@ -223,7 +223,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Planning — сначала разобраться",
-                        "Используйте, когда сначала нужен план без изменений в проекте. Доступны чтение файлов, поиск, вопросы пользователю, LSP и чтение памяти",
+                        "Используйте, когда сначала нужен план без изменений в проекте. Доступны чтение файлов, поиск, вопросы пользователю и чтение памяти",
                     ),
                     _item(
                         "Swarm — разделить большую работу",
@@ -266,6 +266,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "shell",
                         "Запускает команды в рабочем каталоге. Долгие сборки и тесты могут работать в фоне, а результат придёт отдельным уведомлением",
                     ),
+                    _item("tasks", "Inspect background jobs and current-session subagent runs, phases, dependencies, models, timing, cancellation, usage, tool calls, output and results. Use include_finished for retained history or id for a specific job or run"),
                 ),
                 _page(
                     "Интернет и документы",
@@ -291,10 +292,6 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item(
                         "/permissions",
                         "Позволяет разрешить, запретить или каждый раз подтверждать действия инструментов. Правило действует до конца сессии, до выхода из программы или постоянно",
-                    ),
-                    _item(
-                        "LSP",
-                        "После настройки языкового сервера lsp_references находит места, где используется выбранный символ. Это точнее обычного текстового поиска",
                     ),
                     _item(
                         "MCP",
@@ -481,7 +478,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Инструменты",
-                        "Настройка LSP и MCP-серверов, которые добавляют анализ кода и внешние функции",
+                        "Управление конфигурацией LSP-серверов и подключение внешних инструментов через MCP",
                     ),
                     _item(
                         "Интерфейс",
@@ -571,6 +568,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("read and grep", "Read supported files and directories or search project text and paths without scanning dependencies and caches"),
                     _item("patch_file and create_file", "Apply exact edits to an existing file or create and fully overwrite a file"),
                     _item("shell", "Run commands in the working directory, with background execution for long builds and test suites"),
+                    _item("tasks", "Inspect background jobs and current-session subagent runs, phases, dependencies, models, timing, cancellation, usage, tool calls, output and results. Use include_finished for retained history or id for a specific job or run"),
                     _item("expand_tool_result", "Retrieve the complete text of a result that was shortened to protect the active context"),
                 ),
                 _page(

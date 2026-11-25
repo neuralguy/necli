@@ -232,7 +232,7 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
         role = message.role
         content = message.content
 
-        if role == "worked":
+        if role in {"worked", "background_result"}:
             continue
 
         if not content and role not in {"tool_result", "tool_call"}:
@@ -319,7 +319,10 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
 
         elif role == "tool_result":
             seen_user = True
-            pending_inline_system.clear()
+
+            if pending_inline_system:
+                attach_inline_system(prefix="\n\n".join(pending_inline_system))
+                pending_inline_system.clear()
 
             if pending_restore_calls:
                 structured_results = getattr(message, "tool_results", [])
@@ -349,7 +352,10 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
 
         elif role == "tool_call":
             seen_user = True
-            pending_inline_system.clear()
+
+            if pending_inline_system:
+                attach_inline_system(prefix="\n\n".join(pending_inline_system))
+                pending_inline_system.clear()
 
             calls = message.tool_calls
 

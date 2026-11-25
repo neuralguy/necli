@@ -82,6 +82,7 @@ class ToolPolicy:
     scheduling: Literal["parallel_safe", "serial"]
     stream_phase: Literal["inline", "after_stream"]
     background_capable: bool = False
+    background_inspection: bool = False
     context_retention: ContextRetention = ContextRetention.NORMAL
     read_only: bool = False
     allowed_roles: frozenset[str] = frozenset()

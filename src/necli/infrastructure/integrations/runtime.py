@@ -1,10 +1,8 @@
-from functools import partial
-
 from necli.infrastructure.configuration import mcp as mcp_config
 from necli.infrastructure.configuration import lsp as lsp_config
-from necli.infrastructure.tools.lsp_client import LSPManager, TOOL as LSP_REFERENCES_TOOL, init_lsp_from_config, execute_lsp_references
+from necli.infrastructure.tools.lsp_client import LSPManager, init_lsp_from_config
 from necli.infrastructure.tools.mcp_client import MCPManager, register_mcp_tools
-from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegistry
+from necli.infrastructure.tools.runtime.catalog import ToolRegistry
 
 
 class IntegrationRuntime:
@@ -21,20 +19,9 @@ class IntegrationRuntime:
         self._mcp.connect_all(configs=mcp_config.list_servers())
         register_mcp_tools(manager=self._mcp, registry=self._registry)
         lsp_count = init_lsp_from_config(manager=self._lsp, configs=lsp_config.list_servers())
-        self.register_lsp_tools()
         return (
             lsp_count,
             sum(server.status == "connected" for server in self._mcp.servers.values()),
-        )
-
-    def register_lsp_tools(self) -> None:
-        """Register the LSP reference tool against the owned manager"""
-        self._registry.register(
-            tool=RegisteredTool(
-                descriptor=LSP_REFERENCES_TOOL.descriptor,
-                handler=partial(execute_lsp_references, manager=self._lsp),
-                permission_assessor=LSP_REFERENCES_TOOL.permission_assessor,
-            )
         )
 
     def reconnect_mcp(self, *, server_id: str | None = None) -> int:

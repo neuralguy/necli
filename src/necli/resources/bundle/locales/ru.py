@@ -997,7 +997,6 @@ RU: dict[str, str] = {
     "tools.description.memory": "Управлять постоянной памятью",
     "tools.description.subagent": "Запустить субагентов и согласованные процессы",
     "tools.description.skill": "Загрузить специализированные инструкции",
-    "tools.description.lsp_references": "Найти ссылки на символ через LSP",
     "tools.description.plan": "Управлять планом многоэтапной задачи",
     "skills.title": "Навыки",
     "skills.no_skills": "Нет навыков. Директория: {dir}",

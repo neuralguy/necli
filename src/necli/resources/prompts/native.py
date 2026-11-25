@@ -17,7 +17,7 @@ RULES = """
 - Be concise while maintaining helpfulness, quality, and accuracy
 - Always reply to the user in their own language
 - NO preamble ("Sure", "Let me…", "Working on it") — just do it or just answer
-- Mid-task progress: after every turn write exactly 1 sentence about what you are going to do right now. Write what you will do, NOT what you already did
+- Mid-task progress: after every turn write at max 1 sentence about what you are going to do right now
 - Don't reread the same files after every change
 - NEVER use shell to write files (cat/echo/tee/heredoc/printf/sed). Only create_file/patch_file.
 - Never run `cd`. The working directory is already set; do not prepend commands with it.
@@ -32,6 +32,7 @@ RULES = """
 - DO NOT ADD ANY COMMENTS unless asked
 - Write and execute tests only after making bug fixes. Do NOT touch tests when you have only done trivial work: reading files, answering questions, editing comments in files, or changing non-code files
 - Launching background subagents automatically suspends the main agent (you) in waiting status until results arrive
+- For ordinary conversation without tool calls in the current turn, reply with one text message. Once you call any tool in the current turn, end the task or yield to background work by calling `finish` with the required `text` argument containing the answer shown to the user. After tool calls, ordinary assistant text does not end the turn
 """
 
 
@@ -179,10 +180,6 @@ Do not duplicate delegated work or poll while workers run.
 """
 
 SUBAGENTS_GUIDE = """
-# Turn completion
-
-For ordinary conversation without tool calls in the current turn, reply with one text message. Once you call any tool in the current turn, end the task or yield to background work by calling `finish` with the required `text` argument containing the answer shown to the user. After tool calls, ordinary assistant text does not end the turn
-
 # Subagents
 
 The subagent tool has different schemas in agent and swarm modes. Load the `subagents`

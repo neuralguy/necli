@@ -136,7 +136,7 @@ def build_export_markdown(session: Session) -> str:
             pending_calls.extend(message_tool_calls(message=message))
             continue
 
-        if message.role != "tool_result":
+        if message.role not in {"tool_result", "background_result"}:
             continue
 
         if message.tool_results:
@@ -146,7 +146,12 @@ def build_export_markdown(session: Session) -> str:
         else:
             results = parse_tool_results(text=message.content)
 
-        for call, result in pair_tool_results(pending_calls=pending_calls, results=results):
+        if message.role == "background_result":
+            calls = message_tool_calls(message=message)
+        else:
+            calls = pending_calls
+
+        for call, result in pair_tool_results(pending_calls=calls, results=results):
             blocks.append(
                 (message.timestamp, message_index, _tool_block(
                     call=call,

@@ -79,7 +79,7 @@ def _partial_tool_primary_argument(
             key = "command"
         case "grep":
             key = "pattern"
-        case "create_file" | "patch_file" | "lsp_references":
+        case "create_file" | "patch_file":
             key = "path"
         case _:
             key = tool_title_arg(tool_name=tool_name)

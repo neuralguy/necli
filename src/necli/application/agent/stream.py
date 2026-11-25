@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+from dataclasses import replace
 
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.application.agent.context import AgentContext
@@ -277,7 +278,7 @@ class LiveStream:
         native_calls, tool_calls = zip(*pending, strict=True)
         call_keys = [tool_call_identity(call=tool_call) for tool_call in tool_calls]
         results = await execute_and_show_async(
-            calls=list(tool_calls),
+            calls=[replace(tool_call, args=dict(tool_call.args)) for tool_call in tool_calls],
             event_handler=self.ctx.event_handler,
             context=self.ctx,
         )

@@ -1,9 +1,72 @@
 from __future__ import annotations
 
 from os import path
+from pathlib import Path
 
-from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.application.agent.subagents.changes import changed_block
+from necli.application.agent.subagents.contracts import parse_scout_reference
+from necli.core.models.subagents import SubagentResult, SubagentTask
+from necli.core.models.tools import ToolCall
+from necli.core.ports.tools import ToolExecutor
+
+
+async def expand_scout_ranges(*, text: str, executor: ToolExecutor, working_directory: Path) -> str:
+    """Replace standalone scout file references with source read from the worker workspace"""
+    parts: list[str] = []
+    section = ""
+
+    for line in text.splitlines():
+        heading = line.strip().lstrip("#").strip().strip("*:")
+
+        if heading in {"FINDINGS", "CODE", "IMPORTS"}:
+            section = heading
+            parts.append(line)
+            continue
+
+        if section != "CODE":
+            parts.append(line)
+            continue
+
+        reference = parse_scout_reference(line=line)
+
+        if reference is None:
+            parts.append(line)
+            continue
+
+        filename, start, end = reference
+        header = f"{filename} - {start}:{end}"
+
+        result = await executor.execute(
+            call=ToolCall(
+                command=f"read {filename}", tool_name="read",
+                args={"path": filename, "offset": start, "limit": end - start + 1},
+            ),
+            working_directory=working_directory,
+        )
+
+        if result.status == "error":
+            parts.append(f"{header}\n[source unavailable: {result.output}]")
+            continue
+
+        body = result.output.partition("\n")[2]
+
+        if not result.full_content:
+            source_lines: list[str] = []
+
+            for number, source_line in enumerate(body.splitlines(), start=start):
+                source_lines.append(source_line.removeprefix(f"{number}: "))
+
+            body = "\n".join(source_lines)
+
+        body = body.removesuffix("\n")
+        fence = "```"
+
+        while fence in body:
+            fence += "`"
+
+        parts.append(f"{header}\n{fence}\n{body}\n{fence}")
+
+    return "\n".join(parts)
 
 
 def _heading(result: SubagentResult, total: int) -> str:
@@ -87,11 +150,7 @@ def format_subagent_results(
     run_dir: str | None = None,
     tasks: list[SubagentTask] | None = None,
 ) -> str:
-    """Show statuses for all tasks, and detailed outputs only for terminal tasks.
-
-    The runtime owns the full responses and saves them to results/<index>.md.
-    A worker's final answer is not repeated to main when verify consumes it.
-    """
+    """Show all statuses, scout source reports and detailed outputs of terminal tasks"""
     parts: list[str] = []
     if run_dir:
         parts.append(f"Progress log: {path.join(run_dir, 'progress.md')}")
@@ -113,7 +172,7 @@ def format_subagent_results(
         predecessors = {dependency - 1 for task in tasks for dependency in task.depends_on}
         terminal = {index for index in range(len(tasks)) if index not in predecessors}
         for result in results:
-            if result.task_index in terminal or (tasks[result.task_index].role == "verify" and result.status != "ok"):
+            if result.task_index in terminal or tasks[result.task_index].role == "scout" or (tasks[result.task_index].role == "verify" and result.status != "ok"):
                 parts.append(format_subagent_block(result=result, total=len(results)))
     else:
         for result in results:

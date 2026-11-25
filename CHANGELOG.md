@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.5.0] — 2026-10-13
+
+Version 3.5 fixes context loss on session restore and adds live task tracking
+
+### Added
+
+- **The `tasks` tool** for tracking running agent work
+
+### Fixed
+
+- **Fixed two context-loss bugs on session restore**: a leading service system message blocked the main system prompt, including project instructions, role, and memory; and service messages before tool calls or results were dropped
+- Fixed the `finish` block being rendered on session restore
+- Fixed repeated tool calls
+- Fixed the scout contract
+- Fixed an HTML rendering bug
+- Fixed background command display and background task crashes
+
+### Removed
+
+- Removed the `lsp_references` tool
+
 ## [3.4.0] — 2026-10-13
 
 Version 3.4 streams completion text, removes `/commit`, and rebuilds cancellation and background presentation

@@ -127,7 +127,7 @@ class ModelInvocationService:
         session.image_fallback = False
         messages = list(session.messages)
 
-        if system_prompt and not any(isinstance(message, SystemMessage) and not message.additional_kwargs.get("compressed") for message in messages):
+        if system_prompt:
             messages.insert(0, SystemMessage(content=system_prompt))
 
         pending = _pending_native_tool_calls(messages=messages)

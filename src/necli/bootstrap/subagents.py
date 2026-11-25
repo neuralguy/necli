@@ -12,7 +12,7 @@ from necli.application.model_access import ApplicationModelAccess
 from necli.application.presets.service import AgentPresetService
 from necli.core.models.mode import AgentMode
 from necli.core.models.tools import ToolCall, ToolResult
-from necli.core.ports.events import NullEventSink
+from necli.core.ports.events import CompositeEventSink, NullEventSink
 from necli.infrastructure.presets.filesystem import FilesystemAgentPresetRepository
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
@@ -177,7 +177,7 @@ def make_subagent_handler_factory(
 
         tool = SubagentTool(
             model=model, working_directory=Path(context.working_dir),
-            event_sink=context.event_handler,
+            event_sink=CompositeEventSink(sinks=(context.subagent_activity, context.event_handler)),
             max_concurrency=context.subagent_max_concurrency,
             background_tasks=context.background_tasks, background=background,
             background_supervisor=context.background_manager,

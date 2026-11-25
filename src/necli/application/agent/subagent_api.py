@@ -12,6 +12,7 @@ from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.subagents.scheduler import SubagentScheduler, subagent_budgets
 from necli.application.agent.subagents.changes import TaskChanges
 from necli.application.agent.subagents.contracts import FinalAnswerGuard
+from necli.application.agent.subagents.format import expand_scout_ranges
 from necli.application.agent.subagents.roles import role_has_tool, verification_check_tool
 from necli.application.agent.loop_kernel import LoopPolicy, LoopStop, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView
 from necli.application.context_pruner import prune_messages
@@ -557,6 +558,11 @@ class _ApiSubagentRunner:
             error = f"budget:{outcome.stop_reason}"
         elif guard is not None and guard.failed_reason:
             error = guard.failed_reason
+
+        if self.role == "scout":
+            final = await expand_scout_ranges(
+                text=final, executor=self.executor, working_directory=Path(self.working_dir),
+            )
 
         if self.emit_terminal_event:
             self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind="done", text=final, iteration=max(0, outcome.iterations - 1), elapsed=time.monotonic() - self.activity_start_time, model_label=self.model_id))

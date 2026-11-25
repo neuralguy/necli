@@ -9,16 +9,10 @@ import threading
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import unquote, urlparse
 from necli.application.workspace_context import resolve_path
 from typing import Any
 
 from necli.infrastructure.configuration.logger import logger
-from necli.core.models.effects import ResourceEffect
-from necli.core.models.mode import AgentMode
-from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolDescriptor, ToolPolicy
-from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 from necli.core.models.tools import ToolCall, ToolResult
 
 _EXT_TO_LANG = {
@@ -51,15 +45,6 @@ def _lang_id_for_path(path: Path) -> str:
 
 def _uri_for_path(path: Path) -> str:
     return path.resolve().as_uri()
-
-
-def _path_from_uri(uri: str) -> str:
-    if uri.startswith("file://"):
-        p = urlparse(uri)
-        return unquote(p.path)
-    return uri
-
-
 
 
 @dataclass
@@ -245,9 +230,6 @@ class LSPManager:
             "rootPath": server.root_path,
             "capabilities": {
                 "textDocument": {
-                    "definition": {"linkSupport": False},
-                    "references": {},
-                    "hover": {"contentFormat": ["plaintext", "markdown"]},
                     "synchronization": {"didSave": True},
                 },
                 "workspace": {"workspaceFolders": True},
@@ -443,7 +425,7 @@ class LSPManager:
             )
         try:
             text = self._submit(
-                self._action_async(server, path, line, character, action), timeout=20.0
+                self._action_async(server=server, path=path, action=action), timeout=20.0
             )
             return ToolResult(
                 name=f"lsp_{action}",
@@ -463,31 +445,11 @@ class LSPManager:
             )
 
     async def _action_async(
-        self, server: LSPServer, path: Path, line: int, character: int, action: str
+        self, server: LSPServer, path: Path, action: str
     ) -> str:
+        """Read diagnostics for an opened source document"""
         await self._ensure_open(server, path)
-        # LSP использует 0-индексы для строк и колонок; пользователь даёт 1-based строку.
-        pos = {"line": max(0, line - 1), "character": max(0, character)}
-        params = {
-            "textDocument": {"uri": _uri_for_path(path)},
-            "position": pos,
-        }
-        if action == "definition":
-            res = await self._request(
-                server, "textDocument/definition", params, timeout=15.0
-            )
-            return _format_locations(res, "definition")
-        if action == "references":
-            params["context"] = {"includeDeclaration": True}
-            res = await self._request(
-                server, "textDocument/references", params, timeout=20.0
-            )
-            return _format_locations(res, "references")
-        if action == "hover":
-            res = await self._request(
-                server, "textDocument/hover", params, timeout=15.0
-            )
-            return _format_hover(res)
+
         if action == "diagnostics":
             uri = _uri_for_path(path)
             # Если файл только что открыли — ждём publishDiagnostics.
@@ -631,32 +593,6 @@ class LSPManager:
 
 
 
-def _format_locations(res: Any, kind: str) -> str:
-    if not res:
-        return f"{kind}: ничего не найдено"
-    if isinstance(res, dict):
-        res = [res]
-    lines = []
-    for loc in res:
-        if not isinstance(loc, dict):
-            continue
-        uri = loc.get("uri") or loc.get("targetUri") or ""
-        rng = (
-            loc.get("range")
-            or loc.get("targetSelectionRange")
-            or loc.get("targetRange")
-            or {}
-        )
-        start = rng.get("start") or {}
-        ln = start.get("line", 0) + 1
-        ch = start.get("character", 0)
-        path = _path_from_uri(uri)
-        lines.append(f"{path}:{ln}:{ch}")
-    if not lines:
-        return f"{kind}: пустой результат"
-    return "\n".join(lines)
-
-
 def _read_proc_rss(pid: int) -> int | None:
     """Linux: читает RSS процесса в килобайтах из /proc/<pid>/status."""
     try:
@@ -692,32 +628,6 @@ def _format_diagnostics(diags: list[dict], path: Path) -> str:
     return "\n".join(lines)
 
 
-def _format_hover(res: Any) -> str:
-    if not res or not isinstance(res, dict):
-        return "hover: ничего не найдено"
-    contents = res.get("contents")
-    if contents is None:
-        return "[lsp] hover: пустой контент"
-    parts: list[str] = []
-
-    def _add(v):
-        if isinstance(v, str):
-            parts.append(v)
-        elif isinstance(v, dict):
-            val = v.get("value")
-            if isinstance(val, str):
-                parts.append(val)
-        elif isinstance(v, list):
-            for item in v:
-                _add(item)
-
-    _add(contents)
-    text = "\n\n".join(p.strip() for p in parts if p and p.strip())
-    return text or "hover: пустой контент"
-
-
-
-
 def _exec_action(*, call: ToolCall, action: str, manager: LSPManager) -> ToolResult:
     """Execute a validated language server request on the supplied manager"""
     args = call.args
@@ -739,48 +649,6 @@ def _exec_action(*, call: ToolCall, action: str, manager: LSPManager) -> ToolRes
     return manager._run_action(
         file_path_str=path, line=line, character=character, action=action,
     )
-
-
-def assess_permission(*, call: ToolCall) -> PermissionRequest:
-    """Describe symbol-reference lookup without frontend-specific formatting"""
-    return PermissionRequest(
-        risk=RiskAssessment(level="read_only", facts=("Finds symbol references",)),
-        operation=call.tool_name, resources=(call.args["path"],), parameters=call.args,
-    )
-
-
-def execute_lsp_references(*, call: ToolCall, manager: LSPManager) -> ToolResult:
-    """Find references and record the source file actually inspected"""
-    result = _exec_action(call=call, action="references", manager=manager)
-    result.result_kind = "search_results"
-
-    if result.status == "ok":
-        result.effects = (ResourceEffect(kind="read", resource=call.args["path"], metadata={"resource_type": "filesystem"}),)
-
-    return result
-
-
-def execute_unbound_lsp(*, call: ToolCall) -> ToolResult:
-    """Reject execution without an injected language server manager"""
-    raise RuntimeError(f"Tool '{call.tool_name}' requires an injected LSP manager")
-
-
-TOOL = RegisteredTool(
-    descriptor=ToolDescriptor(
-        name="lsp_references", description="Find all references to a symbol via LSP",
-        input_schema={
-            "type": "object",
-            "properties": {"path": {"type": "string"}, "line": {"type": "integer"}, "character": {"type": "integer"}},
-            "required": ["path", "line", "character"], "additionalProperties": False,
-        },
-        policy=ToolPolicy(
-            allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline",
-            read_only=True, allowed_roles=frozenset({"implement", "scout", "verify"}),
-        ),
-        category="filesystem", result_kind="search_results",
-    ),
-    handler=execute_unbound_lsp, permission_assessor=assess_permission,
-)
 
 
 def execute_lsp_diagnostics(*, call: ToolCall, manager: LSPManager) -> ToolResult:

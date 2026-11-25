@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from necli.core.models.planning import Plan
 from necli.application.planning.service import PlanService
 from necli.application.agent.project_stats import StepTracker
+from necli.application.agent.subagents.activity import SubagentActivity
 from necli.core.ports.events import EventSink, NullEventSink
 from necli.core.ports.permission import PermissionPolicy
 from necli.core.ports.background import BackgroundManager
@@ -62,6 +63,7 @@ class AgentContext:
     file_state: FileStateReader | None = None
     prompt_assembler: PromptContextAssembler | None = None
     prompt_builder: PromptBuilder | None = None
+    subagent_activity: SubagentActivity = field(default_factory=SubagentActivity)
     background_tasks: set[asyncio.Task] = field(default_factory=set)
     background_manager: BackgroundManager | None = None
     waiting_for_background: bool = False

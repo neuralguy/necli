@@ -4,6 +4,7 @@ import asyncio
 import threading
 import time
 from contextlib import suppress
+from contextvars import copy_context
 
 from rich import box
 from rich.console import Group
@@ -55,6 +56,7 @@ class BackgroundTaskView:
 
     def __init__(self, job, *, cancel_job=None, snapshot_output=None) -> None:
         """Initialize view state for one background job"""
+        self.context = copy_context()
         self.job = job
         self.cancel_job = cancel_job
         self.snapshot_output = snapshot_output
@@ -359,9 +361,9 @@ def _schedule_view(view: BackgroundTaskView, action) -> None:
         loop = None
 
     if loop is not None and loop.is_running():
-        loop.call_soon_threadsafe(action)
+        loop.call_soon_threadsafe(action, context=view.context.copy())
     else:
-        action()
+        view.context.copy().run(action)
 
 
 def attach_background_job(job, *, cancel_job=None, snapshot_output=None) -> None:
@@ -387,6 +389,10 @@ def update_background_job(job) -> None:
     """Update or finalize the registered view for a background job"""
     with _VIEWS_LOCK:
         view = _VIEWS.get(job.id)
+
+        if view is not None:
+            view.job = job
+
         finished = job.status != "running"
 
         if view is not None and finished:

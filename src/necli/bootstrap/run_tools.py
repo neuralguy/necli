@@ -20,6 +20,7 @@ from necli.infrastructure.tools.poll import PollTool
 from necli.infrastructure.tools.skill_tool import SkillTool
 from necli.infrastructure.tools.memory_tool import MemoryTool
 from necli.infrastructure.tools.shell import ShellTool
+from necli.infrastructure.tools.tasks import TasksTool
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry
 
 if TYPE_CHECKING:
@@ -115,6 +116,12 @@ class RegistryRunToolServicesFactory:
             bind("shell", lambda *, call: shell.execute(
                 call=call, working_directory=Path(context.working_dir), cancel_source=context.tool_cancel_scope,
             ))
+
+        if registry.get(name="tasks") is not None:
+            if self.background_process_control is None:
+                raise RuntimeError("tasks tool requires an injected background process controller")
+
+            bind("tasks", TasksTool(background=self.background_process_control, subagents=context.subagent_activity).execute)
 
         if registry.get(name="subagent") is not None:
             if self.subagent_handler_factory is None:

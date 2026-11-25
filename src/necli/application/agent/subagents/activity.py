@@ -1,0 +1,129 @@
+import time
+from copy import deepcopy
+from dataclasses import asdict
+from threading import RLock
+
+from necli.core.models.agent_events import (
+    SubagentProgressEvent,
+    SubagentRunFinished,
+    SubagentRunStarted,
+    SubagentWorkerRegistered,
+)
+from necli.core.models.events import AgentEvent
+from necli.core.ports.cancellation import SubagentControlPort
+
+
+class SubagentActivity:
+    """Project delegation events into session-owned inspectable run state"""
+
+    def __init__(self) -> None:
+        """Initialize run ownership and synchronized event projection"""
+        self._runs: dict[str, dict] = {}
+        self._controls: dict[tuple[str, int], SubagentControlPort] = {}
+        self._lock = RLock()
+
+    def emit(self, *, event: AgentEvent) -> None:
+        """Update run and worker facts from lifecycle events"""
+        with self._lock:
+            if isinstance(event, SubagentRunStarted):
+                workers = []
+
+                for index, task in enumerate(event.tasks):
+                    worker = asdict(obj=task)
+                    worker.pop("preset_snapshot")
+                    worker.update(index=index + 1, status="pending", model_label=event.model_labels[index], calls=[], started_at=None, finished_at=None, iteration=0, usage={}, output="")
+                    workers.append(worker)
+                    self._controls[(event.run_id, index)] = event.controls[index]
+
+                self._runs[event.run_id] = dict(id=event.run_id, name=event.name, phased=event.phased, status="running", started_at=time.time(), finished_at=None, workers=workers, results=[])
+                return
+
+            if not isinstance(event, (SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished)):
+                return
+
+            run = self._runs.get(event.run_id)
+
+            if run is None:
+                return
+
+            if isinstance(event, SubagentRunFinished):
+                run["status"] = "finished"
+                run["finished_at"] = time.time()
+                run["results"] = [asdict(obj=result) for result in event.results]
+
+                for worker in run["workers"]:
+                    if worker["status"] in {"pending", "queued", "running"}:
+                        worker["status"] = "cancelled"
+                        worker["finished_at"] = run["finished_at"]
+
+                for result in event.results:
+                    worker = next(item for item in run["workers"] if item["index"] == result.task_index + 1)
+                    worker["status"] = result.status
+                    worker["output"] = result.response
+                    worker["error"] = result.error
+
+                return
+
+            if isinstance(event, SubagentWorkerRegistered):
+                run["workers"].append(dict(index=event.index + 1, label=event.label, role=event.role, phase=event.phase, model_label=event.model_label, prompt=event.prompt, status="pending", calls=[], started_at=None, finished_at=None, iteration=0, usage={}, output=""))
+                self._controls[(event.run_id, event.index)] = event.control
+                return
+
+            worker = next(item for item in run["workers"] if item["index"] == event.index + 1)
+
+            if event.model_label:
+                worker["model_label"] = event.model_label
+
+            worker["iteration"] = max(worker["iteration"], event.iteration)
+
+            if event.kind == "queued":
+                worker["status"] = "queued"
+            elif event.kind == "started":
+                worker["status"] = "running"
+                worker["started_at"] = time.time()
+            elif event.kind == "chunk":
+                worker["output"] += event.text
+            elif event.kind == "usage":
+                for key, value in (event.usage or {}).items():
+                    if isinstance(value, (int, float)):
+                        worker["usage"][key] = worker["usage"].get(key, 0) + value
+
+            elif event.kind == "tool_started":
+                worker["calls"].append(dict(call=asdict(obj=event.call), started_at=time.time(), finished_at=None, result=None))
+            elif event.kind == "tool_finished":
+                activity = next(item for item in reversed(worker["calls"]) if item["call"]["id"] == event.call.id and item["finished_at"] is None)
+                activity.update(finished_at=time.time(), elapsed_seconds=event.elapsed, result=event.result.to_dict())
+            elif event.kind in {"done", "error"}:
+                worker.update(status=event.kind, finished_at=time.time(), elapsed_seconds=event.elapsed, output=event.text)
+
+    def snapshots(self) -> list[dict]:
+        """Read isolated run snapshots with live cancellation and phase facts"""
+        with self._lock:
+            runs = deepcopy(x=list(self._runs.values()))
+
+            for run in runs:
+                phases = {}
+
+                for worker in run["workers"]:
+                    control = self._controls[(run["id"], worker["index"] - 1)]
+                    worker["cancel_requested"] = control.cancel_requested
+                    worker["in_tool_thread"] = control.in_tool_thread
+                    phase = worker.get("phase") or "default"
+                    phases.setdefault(phase, []).append(worker)
+
+                run["phases"] = []
+
+                for name, workers in phases.items():
+                    states = {worker["status"] for worker in workers}
+                    status = "finished"
+
+                    if states & {"running", "queued"}:
+                        status = "running"
+                    elif "pending" in states:
+                        status = "pending"
+                    elif states & {"error", "failed", "cancelled"}:
+                        status = "failed"
+
+                    run["phases"].append(dict(name=name, status=status, workers=[worker["index"] for worker in workers]))
+
+            return runs

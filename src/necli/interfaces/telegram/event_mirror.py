@@ -30,7 +30,6 @@ _TG_EMOJI_OVERRIDES = {
     "skill": "✨",
     "docx": "📝",
     "pptx": "📽️",
-    "lsp_references": "🔗",
     "expand_tool_result": "🔎",
     "memory": "🧠",
 }

@@ -1025,7 +1025,6 @@ EN: dict[str, str] = {
     "tools.description.memory": "Manage persistent memory",
     "tools.description.subagent": "Run subagents and coordinated workflows",
     "tools.description.skill": "Load specialized instructions",
-    "tools.description.lsp_references": "Find symbol references through LSP",
     "tools.description.plan": "Manage a multi-step task plan",
     # /skills
     "skills.title": "Skills",

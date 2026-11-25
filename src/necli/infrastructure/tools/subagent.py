@@ -251,9 +251,9 @@ class SubagentTool:
         # when the user stops only one queued task in a later phase.
         return ToolResult(
             name="subagent", status="ok", exit_code=0, command=call.command, result_kind="subagent",
-            data={"wait_for_background": True},
+            data={"wait_for_background": True, "subagent_run_id": run_id},
             output=(
-                f"Started subagent run {summary} in background. "
+                f"Started subagent run {run_id} ({summary}) in background. "
                 "The main agent is automatically suspended in waiting status "
                 "until the run results are delivered"
             ),

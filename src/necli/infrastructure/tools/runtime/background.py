@@ -246,6 +246,11 @@ class BackgroundSupervisor:
 
             return self._snapshot_locked(job=job)
 
+    def snapshots(self) -> tuple[BackgroundJobSnapshot, ...]:
+        """Read all retained job facts under the state lock"""
+        with self._lock:
+            return tuple(self._snapshot_locked(job=job) for job in self._jobs.values())
+
     def snapshot_job_output(self, *, job_id: str, max_chars: int | None = None) -> str:
         """Read bounded output under lock"""
         with self._lock:

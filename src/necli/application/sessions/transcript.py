@@ -146,7 +146,7 @@ def parse_tool_results(text: str) -> list[ToolResult]:
         words = command.split(maxsplit=1)
         name = "shell"
 
-        if words and words[0] in {"shell", "read", "grep", "patch_file", "create_file", "docx", "pptx", "poll", "skill", "subagent", "web_search", "web_fetch", "expand_tool_result", "memory", "lsp_references"}:
+        if words and words[0] in {"shell", "read", "grep", "patch_file", "create_file", "docx", "pptx", "poll", "skill", "subagent", "web_search", "web_fetch", "expand_tool_result", "memory"}:
             name = words[0]
 
         status = "ok"

@@ -6,42 +6,10 @@ from necli.core.ports.tokens import TokenCounter
 from necli.interfaces.shared.localization import Localization
 from rich.text import Text
 
-from necli.interfaces.cli.ui.configuration.settings import UIConfig
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.formatting import format_tokens
 from necli.interfaces.cli.ui.text_layout import clip_visible
-from necli.interfaces.cli.ui.text_styles import styled_count_text
-
-
-def result_list_preview(*, result: ToolResult, expanded: bool, ui: UiDependencies) -> list[Text] | None:
-    """Build bounded Rich preview rows for a result list"""
-    rows = [line for line in result.output.rstrip("\n").split("\n") if line.strip()]
-
-    if not rows:
-        return None
-
-    if expanded:
-        shown = rows
-    else:
-        shown = rows[:2]
-
-    out = []
-
-    for index, line in enumerate(shown):
-        if index == 0:
-            prefix = f"  {UIConfig(settings=ui.settings).get(path='symbols.summary_prefix', default='⎿ ').rstrip()} "
-        else:
-            prefix = "      "
-
-        out.append(Text(text=f"{prefix}{line.strip()}", style=t(role="dim_text", settings=ui.settings)))
-
-    remaining = len(rows) - len(shown)
-
-    if remaining:
-        out.append(styled_count_text(message=ui.localization.t(key="compact.more_lines", n=remaining), n=remaining, prefix="        ", base_style=f"italic {t(role='dim_text', settings=ui.settings)}", number_style=f"bold {t(role='info', settings=ui.settings)}"))
-
-    return out
 
 
 def file_link_style(raw_path: str, base_color: str, *, resolve_path) -> str:
@@ -65,7 +33,6 @@ def format_tool_tokens(call: ToolCall | None, result: ToolResult, *, token_count
     read_tools = {
         "read",
         "grep",
-        "lsp_references",
         "web_search",
         "web_fetch",
         "skill",
@@ -108,6 +75,71 @@ def format_tool_tokens(call: ToolCall | None, result: ToolResult, *, token_count
         f" ↑{format_tokens(n=token_counter.count(text=result.output))}"
         f" ↓{format_tokens(n=token_counter.count(text=payload))}"
     )
+
+
+def tasks_preview(*, result: ToolResult, expanded: bool, ui: UiDependencies) -> list[Text]:
+    """Render task snapshots as readable job, phase and worker rows"""
+    jobs = result.data["shell_jobs"]
+    runs = result.data["subagent_runs"]
+    rows = []
+    summary = f"{len(jobs)} shell jobs · {len(runs)} subagent runs"
+
+    if not jobs and not runs:
+        summary = "No matching tasks"
+
+        if ui.localization.get_lang() == "ru":
+            summary = "Нет подходящих задач"
+
+    rows.append(Text(f"  ⎿ {summary}", style=t(role="info", settings=ui.settings)))
+
+    for job in jobs:
+        duration = ui.localization.format_duration(seconds=job["elapsed_seconds"], decimal_seconds=True)
+        rows.append(Text(f"      {job['id']}  [{job['status']}]  {duration}", style=t(role="info", settings=ui.settings)))
+        rows.append(Text(f"        {job['command']}", style=t(role="fg_primary", settings=ui.settings)))
+
+        if expanded:
+            rows.append(Text(f"        cwd: {job['cwd']} · exit: {job['exit_code']} · cancel: {job['cancel_requested']}", style=t(role="dim_text", settings=ui.settings)))
+
+            for line in job["output"].splitlines():
+                rows.append(Text(f"        {line}"))
+
+    for run in runs:
+        duration = ui.localization.format_duration(seconds=run["elapsed_seconds"], decimal_seconds=True)
+        rows.append(Text(f"      {run['name'] or run['id']}  [{run['status']}]  {duration}", style=t(role="info", settings=ui.settings)))
+        rows.append(Text(f"        ID: {run['id']}", style=t(role="dim_text", settings=ui.settings)))
+
+        for phase in run["phases"]:
+            rows.append(Text(f"        {phase['name']}  [{phase['status']}]", style=f"bold {t(role='fg_primary', settings=ui.settings)}"))
+
+            for worker in run["workers"]:
+                if worker["index"] not in phase["workers"]:
+                    continue
+
+                label = worker.get("label") or worker["role"]
+                rows.append(Text(f"          #{worker['index']} {label}  [{worker['status']}]  {worker['role']} · {worker['model_label']}", style=t(role="fg_primary", settings=ui.settings)))
+
+                if expanded:
+                    dependencies = worker.get("depends_on", [])
+                    rows.append(Text(f"            dependencies: {dependencies} · iteration: {worker['iteration']} · cancel: {worker['cancel_requested']}", style=t(role="dim_text", settings=ui.settings)))
+                    rows.append(Text(f"            {worker['prompt']}"))
+
+                    for call in worker["calls"]:
+                        state = "running"
+
+                        if call["finished_at"] is not None:
+                            state = call["result"]["status"]
+
+                        rows.append(Text(f"            {call['call']['tool_name']}  [{state}]  {call['call']['command']}"))
+
+                    for line in worker["output"].splitlines():
+                        rows.append(Text(f"            {line}"))
+
+    if not expanded and len(rows) > 9:
+        hidden = len(rows) - 9
+        rows = rows[:9]
+        rows.append(Text(f"      {hidden} more rows · Ctrl+O", style=t(role="dim_text", settings=ui.settings)))
+
+    return rows
 
 
 def compact_title_text(

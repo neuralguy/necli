@@ -200,18 +200,18 @@ def _highlight_code(code: str, lexer: str, *, diagnostics: DiagnosticSink) -> Te
     selected_lexer = lexer
 
     if lexer == "html":
-        selected_lexer = HtmlContextLexer()
+        selected_lexer = HtmlContextLexer(stripnl=False, ensurenl=False)
 
     try:
         rendered = Syntax(
-            code=code or " ",
+            code=code + "\n",
             lexer=selected_lexer,
             theme="monokai",
             line_numbers=False,
             padding=(0, 0),
             background_color="default",
             word_wrap=False,
-        ).highlight(code=code or " ")
+        ).highlight(code=code + "\n")
 
         if rendered.plain.endswith("\n"):
             rendered.right_crop(1)

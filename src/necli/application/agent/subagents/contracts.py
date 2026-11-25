@@ -6,13 +6,30 @@ from dataclasses import dataclass
 from collections.abc import Sequence
 
 ROLE_HEADINGS: dict[str, tuple[str, ...]] = {
-    "scout": ("FINDINGS", "IMPORTS"),
+    "scout": ("FINDINGS", "CODE", "IMPORTS"),
     "implement": ("IMPLEMENTATION", "CHANGED", "VERIFICATION"),
     "verify": ("CHECKED", "GOAL", "OUTSTANDING"),
     "merge": (),
 }
 _HEADING = re.compile(r"^\s*(?:#{1,6}\s+)?(?:\*\*([A-Z][A-Z0-9_ ]*):?\*\*|([A-Z][A-Z0-9_ ]*))\s*:?\s*$")
 _GOAL_ID = re.compile(r"^\s*(?:[-*]\s*)?\[(\d+\.\d+)\](?:\s|$)")
+
+
+def parse_scout_reference(*, line: str) -> tuple[str, int, int] | None:
+    """Parse an exact source path and inclusive one-based range from a CODE entry"""
+    filename, separator, location = line.rpartition(" - ")
+    start, colon, end = location.partition(":")
+
+    if not separator or not filename or not colon or not start.isdecimal() or not end.isdecimal():
+        return None
+
+    first = int(start)
+    last = int(end)
+
+    if first < 1 or last < first:
+        return None
+
+    return filename, first, last
 
 
 def _sections(answer: str, headings: Sequence[str]) -> dict[str, list[str]]:
@@ -45,6 +62,12 @@ def validate_final_answer(
 
     sections = _sections(answer, required)
     issues = [f"missing heading {header}" for header in required if header not in sections]
+
+    if role == "scout" and "CODE" in sections:
+        for line in sections["CODE"]:
+            if line.strip() and parse_scout_reference(line=line) is None:
+                issues.append(f"CODE requires path - N:M without prose: {line}")
+
     if goal_ids is not None and role == "verify" and "GOAL" in sections:
         observed = [_GOAL_ID.match(line) for line in sections["GOAL"]]
         actual = [match.group(1) for match in observed if match]

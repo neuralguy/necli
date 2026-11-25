@@ -62,6 +62,9 @@ class BackgroundProcessControl(Protocol):
     def snapshot(self, *, job_id: str) -> BackgroundJobSnapshot | None:
         """Read the current immutable job state or report absence"""
 
+    def snapshots(self) -> tuple[BackgroundJobSnapshot, ...]:
+        """Read immutable snapshots of all managed jobs"""
+
     def snapshot_job_output(self, *, job_id: str, max_chars: int | None = None) -> str:
         """Read retained output for one managed job"""
 

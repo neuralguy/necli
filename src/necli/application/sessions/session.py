@@ -4,8 +4,11 @@ from copy import deepcopy
 from datetime import datetime
 
 from necli.application.sessions.accounting import UsageAccounting
+from necli.application.sessions.transcript import serialize_tool_result
+from necli.core.models.session import CompressionBoundary as CompressionRecord
+from necli.core.models.session import Message
+from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.pricing import PricingCatalog
-from necli.core.models.session import CompressionBoundary as CompressionRecord, Message
 from necli.core.ports.tokens import TokenCounter
 
 
@@ -357,6 +360,20 @@ class Session:
         self._cost_cache = None
         self.updated_at = time.time()
         return msg
+
+    def add_background_result(self, *, call: ToolCall, result: ToolResult) -> Message:
+        """Append a background completion for replay without adding model-context tokens"""
+        message = Message(
+            role="background_result",
+            content=result.output,
+            id=self._next_message_id(),
+            tool_calls=[{"id": call.id, "name": call.tool_name, "args": call.args}],
+            tool_results=[serialize_tool_result(result=result)],
+            tokens=0,
+        )
+        self.messages.append(message)
+        self.updated_at = message.timestamp
+        return message
 
     def add_worked_message(self, content: str, model: str = "") -> Message:
         """Append replay metadata for a completed working round"""

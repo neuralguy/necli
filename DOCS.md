@@ -48,7 +48,7 @@ These files own workflows and policies, independent of concrete HTTP clients, fi
 
 - **`application/`** — context pruning, conversation and model services: `__init__.py`, `autoprune_policy.py`, `context_pruner.py`, `conversation.py`, `diagnostics.py`, `history_mapper.py`, `model_access.py`, `model_helpers.py`, `model_images.py`, `model_invocation.py`, `model_routes.py`, `workspace_context.py`
 - **`application/agent/`** — agent turn ownership, streaming, execution and lifecycle: `__init__.py`, `context.py`, `dependencies.py`, `engine.py`, `executor.py`, `file_changes.py`, `headless_services.py`, `interactive_lifecycle.py`, `interactive_services.py`, `lifecycle_operations.py`, `loop_kernel.py`, `main_lifecycle.py`, `main_policies.py`, `messages.py`, `model_request.py`, `native_tool_stream.py`, `project_stats.py`, `requests.py`, `runner.py`, `runtime.py`, `sanitizer.py`, `stream.py`, `stream_execution.py`, `stream_parser.py`, `stream_request.py`, `streaming.py`, `subagent_api.py`, `telemetry.py`, `turn.py`, `working.py`
-- **`application/agent/subagents/`** — task execution graph, role capabilities, answer contracts, change reports and integration review: `__init__.py`, `changes.py`, `contracts.py`, `control.py`, `format.py`, `integration_review.py`, `orchestrator.py`, `roles.py`, `scheduler.py`, `specs.py`
+- **`application/agent/subagents/`** — task execution graph, role capabilities, answer contracts, change reports and integration review: `__init__.py`, `changes.py`, `contracts.py`, `control.py`, `format.py`, `integration_review.py`, `orchestrator.py`, `roles.py`, `scheduler.py`, `specs.py`, `activity.py`
 - **`application/frontend/`** — frontend-facing application services, contracts and maintenance: `contracts.py`, `dependencies.py`, `maintenance.py`, `runtime.py`, `session_service.py`
 - **`application/insights/`** — session analytics and report generation: `__init__.py`, `metrics.py`, `schema.py`, `service.py`, `sessions.py`
 - **`application/integrations/`** — integration workflows: `service.py`
@@ -98,7 +98,7 @@ These directories contain concrete integrations, storage implementations, extern
 - **`infrastructure/session/`** — `__init__.py`, `notes.py`, `token_counter.py`, `tokens.py`; token counting and notes
 - **`infrastructure/skills/`** — `__init__.py`, `filesystem.py`; skill repository
 - **`infrastructure/subagents/`** — `__init__.py`, `progress.py`; subagent progress integration
-- **`infrastructure/tools/`** — `__init__.py`, `catalog.py`, `executor.py`, `lsp_client.py`, `mcp_client.py`, `memory_tool.py`, `plan.py`, `poll.py`, `finish.py`, `shell.py`, `skill_tool.py`, `subagent.py`; built-in handlers, dynamic integrations and execution adapters
+- **`infrastructure/tools/`** — `__init__.py`, `catalog.py`, `executor.py`, `lsp_client.py`, `mcp_client.py`, `memory_tool.py`, `plan.py`, `poll.py`, `finish.py`, `shell.py`, `skill_tool.py`, `subagent.py`, `tasks.py`; built-in handlers, dynamic integrations and execution adapters
 - **`infrastructure/tools/files/`** — `__init__.py`, `create_file.py`, `docx_tool.py`, `grep.py`, `patch.py`, `permission.py`, `pptx_tool.py`, `read.py`; file and document tools
 - **`infrastructure/tools/runtime/`** — `__init__.py`, `arg_validation.py`, `background.py`, `cancellation.py`, `catalog.py`, `expand_result.py`, `result_cache.py`; tool registry, validation, cancellation and background services
 - **`infrastructure/tools/web/`** — `__init__.py`, `web_fetch.py`, `web_search.py`; web search and page fetching
@@ -460,11 +460,11 @@ The `shell` tool accepts `background=true`. The agent receives an initial job re
 | `web_fetch` | Retrieve and extract web pages | `infrastructure/tools/web/web_fetch.py` |
 | `docx` | Create, inspect and edit Word documents | `infrastructure/tools/files/docx_tool.py` |
 | `pptx` | Create, inspect, edit, render and validate slides | `infrastructure/tools/files/pptx_tool.py` |
-| `lsp_references` | Query language-server references and related source information | `infrastructure/tools/lsp_client.py` |
 | `memory` | Read, write, list and delete persistent memory | `infrastructure/tools/memory_tool.py` |
 | `skill` | Load skill instructions | `infrastructure/tools/skill_tool.py` |
 | `plan` | Maintain a structured plan | `infrastructure/tools/plan.py` |
 | `subagent` | Launch one or many auxiliary agents | `infrastructure/tools/subagent.py` |
+| `tasks` | Show readable terminal job, phase, and worker rows with Ctrl+O details. Inspect active background shell jobs and session-owned subagent runs, phases, dependencies, models, timing, cancellation, usage, tool calls, output and results without waiting or consuming notifications. Use `include_finished: true` for retained history or `id` for a specific job or run, including completed work | `infrastructure/tools/tasks.py` |
 | `poll` | Ask the user for a structured choice | `infrastructure/tools/poll.py` |
 | `expand_tool_result` | Read a retained result too long for the original response | `infrastructure/tools/runtime/expand_result.py` |
 
@@ -551,13 +551,15 @@ The `subagent` tool is implemented by `infrastructure/tools/subagent.py:Subagent
 
 Each task has its own model conversation, prompt, execution state, result and cancellation handle. It does not inherit the main dialogue history. A run can execute at most **100 tasks**, with concurrency limited by the configured cap (`subagent.max_concurrency`, historically 12 by default). Explicit dependencies automatically transfer completed reports to successors. Phase barriers only order execution and do not invent dependencies
 
+Scout reports require standalone `FINDINGS`, `CODE` and `IMPORTS` headings. `FINDINGS` contains the summary, while `CODE` contains only exact `path - N:M` entries with inclusive one-based ranges. Malformed CODE entries trigger a format correction. Before saving or delivering the final report, the runtime reads those ranges through the normal read-tool permission path in the scout workspace and replaces each reference with a `path - N:M` heading and a fenced source block. Read failures are shown explicitly instead of inventing code. The same expanded report reaches dependent workers and the main agent, including scouts whose results have already been consumed by successors
+
 ### 9.2 Roles and model routing
 
 A task selects `scout`, `implement` or `verify`. The default is `implement`. `merge` is scheduled automatically
 
 | Role | Goal | Default model route |
 |---|---|---|
-| `scout` | Investigate and return relevant findings | Helper, else main |
+| `scout` | Investigate and return relevant findings with runtime-expanded source ranges | Helper, else main |
 | `implement` | Make changes against acceptance criteria | Main |
 | `verify` | Independently assess outcome and run checks | Helper, else main |
 | `merge` | Automatically integrate worker branches | Main |
@@ -635,7 +637,7 @@ Results and progress are persisted per run under the resolved data root's `subag
 
 `application/sessions/` owns the session aggregate, transcript and usage accounting. `infrastructure/persistence/sessions.py` implements the stored-session repository. Session directories are created under the runtime data root and contain history and summary data; optional planning and note files belong with the session.
 
-Each record carries a role and content plus execution metadata where appropriate. Message records and canonical tool events remain distinct from the provider's active message buffer. The interactive frontend can resume stored sessions via `--resume` or `/sessions`; `/branch` forks conversation history into a separate session and `/new` starts fresh. Restored tool results support replay without rerunning historical commands.
+Each record carries a role and content plus execution metadata where appropriate. Message records and canonical tool events remain distinct from the provider's active message buffer. The interactive frontend can resume stored sessions via `--resume` or `/sessions`; `/branch` forks conversation history into a separate session and `/new` starts fresh. Restored tool results support replay without rerunning historical commands. Each outgoing request includes the current system prompt independently of historical system notices and compression summaries. Historical notices before tool calls or results remain in the restored context
 
 ### 10.2 History compression
 
@@ -657,7 +659,7 @@ The active working view, provider/model status, `/stats`, session previews and r
 
 ### 10.5 Session notes and exports
 
-`infrastructure/session/notes.py` manages session-local notes used to retain task context across turns. `/export` copies a Markdown snapshot of the conversation and subagent tool calls. Completed calls are interleaved by completion time, with each subagent block showing its model, token usage, arguments, output, and start/end times. Running calls are included immediately at the end of the snapshot in start-time order. Tool activity is persisted independently of the bounded UI history and does not enter the main model context. Previously copied snapshots do not update automatically. Older subagent archives without recorded tool timestamps cannot provide this timeline. `/reflect` asks a model to review the current session and propose project-instruction improvements; applying changes to an `AGENTS.md` should remain a deliberate reviewed edit
+`infrastructure/session/notes.py` manages session-local notes used to retain task context across turns. `/export` copies a Markdown snapshot of the conversation, completed background shell output, and subagent tool calls. Background shell completions are persisted independently of model notification delivery and remain available in restored terminal history and exports. Completed calls are interleaved by completion time, with each subagent block showing its model, token usage, arguments, output, and start/end times. Running calls are included immediately at the end of the snapshot in start-time order. Tool activity is persisted independently of the bounded UI history and does not enter the main model context. Previously copied snapshots do not update automatically. Older subagent archives without recorded tool timestamps cannot provide this timeline. `/reflect` asks a model to review the current session and propose project-instruction improvements; applying changes to an `AGENTS.md` should remain a deliberate reviewed edit
 
 ## 11. Persistent memory, skills, agent presets, and prompts
 
@@ -839,9 +841,9 @@ MCP server availability is external. A configured server may not start, its tool
 
 ### 14.2 Language Server Protocol
 
-`infrastructure/tools/lsp_client.py:LSPManager` starts/configures language servers, tracks source-document state and exchanges LSP JSON-RPC requests. The exposed built-in tool is `lsp_references`, used for symbol references and related source navigation. Language servers are configured under `lsp_servers.json` and associated menu settings; they must be installed or otherwise executable on the host.
+`infrastructure/tools/lsp_client.py:LSPManager` configures language servers and supports internal diagnostics through LSP JSON-RPC requests. No built-in LSP tool is exposed to the model. Language servers are configured under `lsp_servers.json` and associated menu settings and must be installed or otherwise executable on the host
 
-The LSP manager locates project roots, maps file paths to URIs, opens documents and returns source locations or useful diagnostics. It provides language-aware inspection but does not supersede unit tests, static code analysis, or architecture tests. An unsupported language or missing server should result in a clear unavailability/error response, not a silent guessed reference list.
+The LSP manager locates project roots, maps file paths to URIs, opens documents and returns diagnostics. It does not supersede unit tests, static code analysis, or architecture tests. Use `grep` and `read` for source navigation
 
 ## 15. Native document engines
 
@@ -901,7 +903,7 @@ Logs are stored under a complete source checkout's `logs/`, or under the appropr
 | Provider timeouts | Model endpoint, configured proxy, stream idle timeout, provider retry logs |
 | Unexpected tool block | Current mode, disabled tools, per-tool permission scope, hook result |
 | Missing MCP tool | MCP server status and dynamic registration, not the static tool list alone |
-| Missing symbol references | LSP server availability, project root, file language |
+| Missing LSP diagnostics | LSP server availability, project root, file language |
 | Subagents modify the same file | Shared workspace (`isolate=false`) and overlapping task ownership |
 | Isolated subagent changes missing from main tree | Integration is published on a separate branch and does not update the user checkout. Inspect the integration report and branch before merging |
 | Memory not injected | `memory_enabled`, current working-directory scope, selected relevant entries |

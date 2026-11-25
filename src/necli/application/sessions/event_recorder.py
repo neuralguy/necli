@@ -6,12 +6,13 @@ from copy import deepcopy
 
 from necli.application.sessions.session import Session
 from necli.core.models.agent_events import SubagentProgressEvent
-from necli.core.models.events import AgentEvent
+from necli.core.models.events import AgentEvent, BackgroundJobEvent
+from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.models.usage import usage_parts
 
 
 class TypedEventRecorder:
-    """Record ordered events and persist live subagent tool activity"""
+    """Record ordered events and persist background and subagent tool activity"""
 
     def __init__(self, *, session: Session | None = None, save_session: Callable | None = None) -> None:
         """Initialize the recorder with optional session persistence"""
@@ -20,10 +21,42 @@ class TypedEventRecorder:
         self._save_session = save_session
 
     def emit(self, *, event: AgentEvent) -> None:
-        """Record one event and update its subagent transcript immediately"""
+        """Record one event and persist completed background or live subagent activity"""
         self._events.append(event)
 
-        if self._session is None or not isinstance(event, SubagentProgressEvent):
+        if self._session is None:
+            return
+
+        if isinstance(event, BackgroundJobEvent):
+            job = event.job
+
+            if event.kind != "updated" or job.status == "running" or job.delivered or not job.deliver_result:
+                return
+
+            if job.status == "done":
+                status = "ok"
+            else:
+                status = "error"
+
+            self._session.add_background_result(
+                call=ToolCall(
+                    id=job.source_tool_call_id, command=job.command, tool_name="shell",
+                    args={"command": job.command, "background": True},
+                ),
+                result=ToolResult(
+                    name="shell", status=status, output=job.output,
+                    command=job.command, exit_code=job.exit_code,
+                    elapsed=max(0.0, job.finished_at - job.started_at),
+                    source_call_id=job.source_tool_call_id,
+                ),
+            )
+
+            if self._save_session is not None:
+                self._save_session(session=self._session)
+
+            return
+
+        if not isinstance(event, SubagentProgressEvent):
             return
 
         if event.kind not in {"usage", "tool_started", "tool_finished"}:
