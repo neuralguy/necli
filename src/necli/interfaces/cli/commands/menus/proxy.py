@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.interfaces.cli.commands.menus._style import card_menu, facts_line
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 
@@ -40,31 +39,26 @@ async def proxy_interactive(
 
         if current:
             shown = current
-            status_style = "warning"
         else:
             shown = translate(key="proxy.none")
-            status_style = "muted"
 
         items = [
             {
                 "label": translate(key="proxy.set"),
                 "hint": translate(key="proxy.set_hint"),
-                "icon": ui.settings.get(key="menu_icons.edit"),
-                "icon_style": "accent",
+                "value": shown,
             },
             {
                 "label": translate(key="proxy.clear"),
                 "hint": translate(key="proxy.clear_hint"),
-                "icon": ui.settings.get(key="menu_icons.deny"),
-                "icon_style": "error",
+                "role": "error",
+                "divider_before": True,
             },
         ]
-        choice = await card_menu(
+        choice = await overlays.settings_menu(
             items=items,
             title=translate(key="proxy.title"),
-            status=shown,
-            status_style=status_style,
-            facts=[facts_line(translate(key="proxy.header"), translate(key="proxy.schemes_hint"), ui=ui)],
+            subtitle=translate(key="proxy.header"),
             shell=shell,
             ui=ui,
         )

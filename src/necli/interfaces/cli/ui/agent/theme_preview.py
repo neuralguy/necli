@@ -107,7 +107,7 @@ def render_theme_preview(
         prefix = "     "
 
         if index == 0:
-            prefix = f"   {symbols['summary_prefix']}"
+            prefix = f"   {symbols['thinking_emoji']} "
 
         row = Text(text=prefix, style=colors["dim_text"])
         content = line + " " * max(0, column_width - cell_len(prefix) - cell_len(line))
@@ -152,10 +152,7 @@ def render_theme_preview(
             header(tool="shell", argument="ls"),
             *shell_rows,
         ),
-        Group(
-            Text(text=f"{symbols['thinking_emoji']} Thinking", style=colors["dim_alt"]),
-            *thoughts,
-        ),
+        Group(*thoughts),
         Group(
             Text(text="Working  3s", style=f"{styles['strong']} {colors['accent']}"),
             *working_rows,

@@ -88,7 +88,12 @@ def tasks_preview(*, result: ToolResult, expanded: bool, ui: UiDependencies) -> 
     if not jobs and not runs:
         summary = ui.localization.t(key="tasks.no_matches")
 
-    rows.append(Text(f"  {ui.settings.get(key='symbols.summary_prefix')}{summary}", style=t(role="info", settings=ui.settings)))
+    rows.append(
+        Text(
+            f"  {ui.settings.get(key='symbols.summary_prefix').rstrip()} {summary}",
+            style=t(role="info", settings=ui.settings),
+        )
+    )
 
     for job in jobs:
         duration = ui.localization.format_duration(seconds=job["elapsed_seconds"], decimal_seconds=True)
@@ -264,9 +269,15 @@ def compact_title_text(
                 link_path = path_disp
 
         if link_path:
-            txt.append(arg_disp, style=link_style(raw_path=link_path, base_color=color))
+            txt.append(
+                arg_disp,
+                style=link_style(
+                    raw_path=link_path,
+                    base_color=t(role="dim_text", settings=ui.settings),
+                ),
+            )
         else:
-            txt.append(arg_disp, style=f"{ui.settings.get(key='styles.strong')} {color}")
+            txt.append(arg_disp, style=t(role="dim_text", settings=ui.settings))
 
         txt.append(")", style=f"{ui.settings.get(key='styles.strong')} {color}")
     else:

@@ -24,6 +24,10 @@ class Overlay:
         """Produce the overlay body as a Rich object or ANSI string"""
         raise NotImplementedError
 
+    def background_color(self) -> str | None:
+        """Return a temporary terminal background while this overlay is active"""
+        return None
+
     def hint(self) -> str:
         """Produce the key-hint line shown beneath the overlay"""
         return ""

@@ -33,7 +33,11 @@ from necli.interfaces.cli.ui.shell_keys import ShellKeyBindings
 from necli.interfaces.cli.ui.shell_layout import ShellLayoutMixin
 from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
 from necli.interfaces.cli.ui.submissions import SUBMIT_SLASH, SUBMIT_USER
-from necli.interfaces.cli.ui.terminal import color_system_for, detect_color_depth
+from necli.interfaces.cli.ui.terminal import (
+    TerminalBackground,
+    color_system_for,
+    detect_color_depth,
+)
 
 
 def _prune_history_file(
@@ -277,6 +281,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self.submissions: asyncio.Queue[tuple[str, str | None]] = asyncio.Queue()
         self._stopped = asyncio.Event()
         self._ticker_task: asyncio.Task | None = None
+        self._terminal_background: TerminalBackground | None = None
 
         self._dynamic: dict[str, Any] = {}
         self._dynamic_order: list[str] = []
@@ -623,6 +628,17 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
     async def _ticker(self) -> None:
         """Drive time-dependent shell updates"""
         while not self._stopped.is_set():
+            if self._terminal_background is not None and self.app.is_running:
+                color = None
+
+                if self.overlay is not None:
+                    color = self.overlay.background_color()
+
+                if color is None:
+                    color = self.ui.settings.get(key="colors.bg_output")
+
+                self._terminal_background.update(color=color)
+
             if self._confirm_exit_until is not None:
                 if time.monotonic() >= self._confirm_exit_until:
                     self._confirm_exit_until = None
@@ -672,6 +688,24 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         if base_input is not None and self._diagnostics is not None:
             bind_focus_reporting_to_raw_mode(base_input=base_input, diagnostics=self._diagnostics)
 
+        if base_input is not None:
+            self._terminal_background = TerminalBackground(output=sys.__stdout__)
+            parser = base_input.vt100_parser
+            inner_feed = parser.feed
+            inner_flush = parser.flush
+
+            def feed(data: str) -> None:
+                """Remove terminal background replies before keyboard parsing"""
+                self._terminal_background.feed(data=data, forward=inner_feed)
+
+            def flush() -> None:
+                """Preserve Escape key handling when an OSC prefix is incomplete"""
+                self._terminal_background.flush(forward=inner_feed)
+                inner_flush()
+
+            parser.feed = feed
+            parser.flush = flush
+
         self.app = Application(
             layout=self.layout,
             key_bindings=self.kb,
@@ -690,8 +724,16 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self.app.timeoutlen = 0.12
         self._loop = asyncio.get_event_loop()
         self._ticker_task = asyncio.create_task(self._ticker(), name="shell-ticker")
-        app_task = asyncio.create_task(self.app.run_async(), name="shell-app")
+        app_task = asyncio.create_task(self._run_app(), name="shell-app")
         return app_task
+
+    async def _run_app(self) -> None:
+        """Restore the terminal background even when the application fails or is cancelled"""
+        try:
+            await self.app.run_async()
+        finally:
+            if self._terminal_background is not None:
+                self._terminal_background.restore()
 
     def print_exit_notice(self, text: str) -> None:
         """Replace the input frame with a final message"""
@@ -703,6 +745,10 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
     async def stop(self) -> None:
         """Stop ticker and application tasks"""
         self._stopped.set()
+
+        if self._terminal_background is not None:
+            self._terminal_background.restore()
+
         self.clear_mascot()
 
         if self._ticker_task is not None:

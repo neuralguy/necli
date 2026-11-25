@@ -21,7 +21,7 @@ from necli.resources.prompts.mentor import (
 )
 from necli.interfaces.cli.ui.agent.subagent_view import SubagentBuffer
 from necli.interfaces.cli.ui.menu import select_api_model_menu
-from necli.interfaces.cli.ui.overlays import ask_text
+from necli.interfaces.cli.ui.overlays import settings_menu
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,8 +314,31 @@ def _resolve_saved_model(*, services: FrontendServices) -> tuple[str, str, str] 
     return provider_id, model_id, f"{provider.descriptor.name} / {model.display_name}"
 
 
+async def mentor_menu(*, enabled: bool, rounds: int, shell, ui) -> int | None:
+    """Open the mentor settings panel using the existing shell overlay lifecycle"""
+    translate = ui.localization.t
+
+    if enabled:
+        value = translate(key="mentor.auto_on")
+    else:
+        value = translate(key="mentor.auto_off")
+
+    return await settings_menu(
+        title=translate(key="mentor.title"),
+        subtitle=translate(key="mentor.subtitle"),
+        shell=shell,
+        items=[
+            {"label": translate(key="mentor.auto_review"), "value": value},
+            {"label": translate(key="mentor.rounds"), "value": str(rounds)},
+            {"label": translate(key="mentor.instructions_edit"), "value": "›"},
+            {"label": translate(key="mentor.clear"), "value": "", "role": "error", "divider_before": True},
+        ],
+        ui=ui,
+    )
+
+
 async def configure_mentor(*, services: FrontendServices, shell, ui) -> Mentor | None:
-    """Open mentor model selection and instruction input without starting agent work"""
+    """Select the mentor model without changing persistent instructions"""
     saved = _resolve_saved_model(services=services)
     translate = ui.localization.t
     items: list[dict] = []
@@ -370,14 +393,8 @@ async def configure_mentor(*, services: FrontendServices, shell, ui) -> Mentor |
         model_id = models[model_choice].model_id
         model_label = f"{services.providers.get_provider(provider_id=provider_id).descriptor.name} / {models[model_choice].display_name}"
 
-    text = await ask_text(label=translate(key="mentor.instructions"), shell=shell, ui=ui)
-
-    if text is None:
-        text = str(services.settings.get(key="mentor_instructions", default=""))
-
     services.settings.set_value(key="mentor_provider", value=provider_id)
     services.settings.set_value(key="mentor_model", value=model_id)
-    services.settings.set_value(key="mentor_instructions", value=" ".join(text.split()))
     return Mentor(
         provider_id=provider_id,
         model_id=model_id,

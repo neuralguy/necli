@@ -93,6 +93,7 @@ class CardMenu(overlays.SelectOverlay):
         split_focus: bool = False,
         wrap_facts: bool = False,
         preview_fn: Callable[[int, int], str] | None = None,
+        background_fn: Callable[[int], str] | None = None,
     ) -> None:
         """Initialize menu content, display metadata, filtering state, and selection state"""
         self.shell = shell
@@ -117,6 +118,7 @@ class CardMenu(overlays.SelectOverlay):
         self.split_focus = split_focus
         self.wrap_facts = wrap_facts
         self.preview_fn = preview_fn
+        self.background_fn = background_fn
         self.search_focused = False
         self.wants_text = not split_focus
         self._widths: dict[int, tuple] = {}
@@ -134,6 +136,13 @@ class CardMenu(overlays.SelectOverlay):
         for index in range(len(self.items)):
             prefix.append(prefix[-1] + (not self._is_skipped(index)))
         self._selectable_prefix = prefix
+
+    def background_color(self) -> str | None:
+        """Resolve the highlighted item's temporary terminal background"""
+        if self.background_fn is None or not self.items:
+            return None
+
+        return self.background_fn(self._original_index())
 
     def hint(self) -> str:
         """Return the keyboard hint for the current menu mode"""
@@ -665,6 +674,7 @@ async def card_menu(
     split_focus: bool = False,
     wrap_facts: bool = False,
     preview_fn: Callable[[int, int], str] | None = None,
+    background_fn: Callable[[int], str] | None = None,
 ) -> int | tuple[int | None, set[int]] | None:
     """Open a CardMenu through the supplied shell"""
 
@@ -692,6 +702,7 @@ async def card_menu(
         split_focus=split_focus,
         wrap_facts=wrap_facts,
         preview_fn=preview_fn,
+        background_fn=background_fn,
     )
     choice = await shell.run_overlay(overlay)
 

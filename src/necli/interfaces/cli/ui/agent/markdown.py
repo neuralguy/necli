@@ -9,6 +9,7 @@ from rich.markup import escape as rich_escape
 from rich.segment import Segment
 from rich.style import Style
 from rich.table import Table
+from rich.theme import Theme
 
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t
@@ -94,6 +95,17 @@ class ResponseMarkdown(Markdown):
         super().__init__(markup=markup, **kwargs)
         self.code_theme = syntax_theme()
         self.inline_code_theme = self.code_theme
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        """Render inline code with the configured style instead of the Rich default"""
+        with console.use_theme(
+            theme=Theme(
+                styles={"markdown.code": ui_for_render().get(path="styles.inline_code")}
+            )
+        ):
+            yield from super().__rich_console__(console=console, options=options)
 
 
 class ThoughtMarkdown(ResponseMarkdown):

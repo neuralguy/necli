@@ -543,7 +543,10 @@ class SubagentTracker:
         shown = self._buffers[:4]
 
         for buffer in shown:
-            row = Text("  " + ui_for_render().get(path="symbols.summary_prefix"), style=ui_for_render().get(path="styles.secondary"))
+            row = Text(
+                "  " + ui_for_render().get(path="symbols.summary_prefix").rstrip() + " ",
+                style=ui_for_render().get(path="styles.secondary"),
+            )
             row.append(self.agent_row_label(buffer=buffer), style=t(role="dim_text"))
             rows.append(row)
 

@@ -310,10 +310,10 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
 
             if kind == "add":
                 marker = "+"
-                marker_role = "success"
+                marker_role = "diff_add_fg"
             elif kind == "delete":
                 marker = "-"
-                marker_role = "error"
+                marker_role = "diff_del_fg"
 
             body = Text(f"{marker} ", style=f"{current_ui_settings().get(key='styles.strong')} {t(role=marker_role)}")
             side = "new"
@@ -392,6 +392,7 @@ class GitOverlay(Overlay):
         self._bridge = RichBridge()
         self._diff_cache: dict[tuple[str, int, int], list[str]] = {}
         self._diff_task: asyncio.Task[None] | None = None
+        self._action_task: asyncio.Task[None] | None = None
         self._diff_request: tuple[str, int, int] | None = None
         self._diff_revision = 0
         self._rows_cache: list[_TreeNode] | None = None
@@ -1144,10 +1145,79 @@ class GitOverlay(Overlay):
             self._diff_revision,
         )
 
+    async def _apply_worktree_action(self, *, action: GitAction) -> None:
+        """Apply a worktree action and refresh the attached screen without closing it"""
+        try:
+            if not action.files:
+                raise GitError(tr(key="git.error.no_files"))
+
+            if action.name == "commit":
+                await asyncio.to_thread(
+                    self.git.commit_files,
+                    workdir=self.snapshot.root,
+                    files=list(action.files),
+                    message=action.message,
+                )
+            else:
+                await asyncio.to_thread(
+                    self.git.stash_files,
+                    workdir=self.snapshot.root,
+                    files=list(action.files),
+                )
+
+            snapshot, commits = await _load_view(workdir=self.snapshot.root, git=self.git)
+
+            if self._diff_task is not None and not self._diff_task.done():
+                self._diff_task.cancel()
+
+            self._diff_task = None
+            self._diff_request = None
+            self.snapshot = snapshot
+            self.commits = commits
+            self._roots = _build_tree(files=list(snapshot.files))
+            self.selected_paths = {file.path for file in snapshot.files}
+            self.collapsed.clear()
+            self.file_index = 0
+            self.diff_top = 0
+            self._rows_cache = None
+            self._rows_collapsed = None
+            self._selection_revision += 1
+            self._diff_cache.clear()
+            self._diff_pages.clear()
+            self._diff_complete.clear()
+            self._diff_revision += 1
+            self._static_frame = None
+            self.focus = "files"
+            self.wants_text = False
+            self.text = ""
+            self.notice = ""
+            self.error = ""
+        except GitError as exc:
+            self.error = str(exc)
+        except Exception as exc:
+            if self.future is not None and not self.future.done():
+                self.future.set_exception(exc)
+            else:
+                raise
+        finally:
+            self._action_task = None
+            self.invalidate()
+
     def finish(self, result) -> None:
-        """Discard an unfinished preview when leaving this Git screen."""
+        """Keep worktree actions on screen and discard previews when leaving"""
+        if self._action_task is not None:
+            return
+
+        if isinstance(result, GitAction) and result.name in ("commit", "stash"):
+            self.error = ""
+            self._action_task = asyncio.get_running_loop().create_task(
+                coro=self._apply_worktree_action(action=result), name="git-worktree-action"
+            )
+            return
+
         if self._diff_task is not None and not self._diff_task.done():
             self._diff_task.cancel()
+
         super().finish(result)
 
     def _toggle_collapse(self) -> None:
@@ -1221,6 +1291,9 @@ class GitOverlay(Overlay):
 
     def handle_key(self, key: str, event) -> bool:
         """Handle keyboard input for the Git overlay"""
+
+        if self._action_task is not None:
+            return True
 
         if self.mode == "reset_method":
             if key in ("escape", "left", "h"):
@@ -1502,26 +1575,10 @@ async def git_interactive(*, workdir: str, git: GitRepository, shell: Shell | No
             return
 
         try:
-            if action.name == "commit":
-                if not action.files:
-                    raise GitError(tr(key="git.error.no_files"))
+            snapshot = overlay.snapshot
+            commits = overlay.commits
 
-                await asyncio.to_thread(
-                    git.commit_files,
-                    workdir=snapshot.root,
-                    files=list(action.files),
-                    message=action.message,
-                )
-            elif action.name == "stash":
-                if not action.files:
-                    raise GitError(tr(key="git.error.no_files"))
-
-                await asyncio.to_thread(
-                    git.stash_files,
-                    workdir=snapshot.root,
-                    files=list(action.files),
-                )
-            elif action.name == "show":
+            if action.name == "show":
                 chosen = next((item for item in commits if item.sha == action.sha), None)
 
                 if chosen is None:

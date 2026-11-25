@@ -921,10 +921,10 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
     else:
         remaining = max(0, int(limit))
 
-    bg_del = ui_for_render().get("diff_colors.bg_delete") or t(role="diff_del_bg")
-    bg_add = ui_for_render().get("diff_colors.bg_add") or t(role="diff_add_bg")
-    fg_del = ui_for_render().get("diff_colors.fg_delete") or t(role="diff_del_fg")
-    fg_add = ui_for_render().get("diff_colors.fg_add") or t(role="diff_add_fg")
+    bg_del = t(role="diff_del_bg")
+    bg_add = t(role="diff_add_bg")
+    fg_del = t(role="diff_del_fg")
+    fg_add = t(role="diff_add_fg")
     prefix_del = str(ui_for_render().get(path="diff_colors.prefix_delete"))
     prefix_add = str(ui_for_render().get(path="diff_colors.prefix_add"))
     hunk_separator = str(ui_for_render().get(path="symbols.patch_hunk_separator"))
@@ -1042,9 +1042,6 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                         style=old_background,
                     )
 
-                if unchanged:
-                    old_body.stylize(style=ui_for_render().get(path="styles.secondary"))
-
                 row.append_text(old_body)
 
             row.append(separator, style=ui_for_render().get(path="styles.secondary"))
@@ -1070,9 +1067,6 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                         " " * (cell_width - visible_width(s=new_body.plain)),
                         style=new_background,
                     )
-
-                if unchanged:
-                    new_body.stylize(style=ui_for_render().get(path="styles.secondary"))
 
                 row.append_text(new_body)
 
@@ -1101,8 +1095,6 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         for index, body in enumerate(
             _wrap_styled_text(text=new_line.copy(), width=body_width, console=console)
         ):
-            body.stylize(style=ui_for_render().get(path="styles.secondary"))
-
             if index == 0:
                 rows.append(prefix + body)
             else:

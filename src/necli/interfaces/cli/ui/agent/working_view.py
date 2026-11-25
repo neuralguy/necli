@@ -409,7 +409,10 @@ class WorkingRound:
             details = Text(ui_for_render().get(path="symbols.summary_branch"), style=t(role="dim_text"))
             details.append(f"{tr(key='status.main')} ", style=t(role="fg_primary"))
         else:
-            details = Text("  " + ui_for_render().get(path="symbols.summary_prefix"), style=t(role="dim_text"))
+            details = Text(
+                "  " + ui_for_render().get(path="symbols.summary_prefix").rstrip() + " ",
+                style=t(role="dim_text"),
+            )
 
         details.append(f"{self.ai_requests} {ui_for_render().get(path='symbols.requests')}", style=t(role="fg_primary"))
         details.append(separator, style=ui_for_render().get(path="styles.secondary"))
@@ -462,7 +465,8 @@ class WorkingRound:
 
         if shell is not None and not getattr(self.projection.context, "silent_console", False):
             shell.clear_dynamic(key="working")
-            shell.print_block(self.render(final=True))
+            shell.ensure_static_blank()
+            shell.print_static(renderable=Group(Text(""), self.render(final=True)))
 
         output_tokens = self.output_tokens + self.estimated_output_tokens + self.token_estimate
         output_estimated = bool(self.estimated_output_tokens or self.token_estimate)

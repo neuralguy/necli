@@ -251,9 +251,8 @@ class UiSettingsAdapter(SettingsPort):
             if not isinstance(data, dict):
                 raise ValueError(f"UI settings file must contain a JSON object: {legacy}")
 
-        theme = self._general.get(key="theme", default="dracula")
         document = tomlkit.document()
-        document["extend"] = f"builtin:themes/{theme}.toml"
+        document["extend"] = "builtin:themes/necli.toml"
         colors = self._general.get(key="theme_custom", default={})
 
         if colors:

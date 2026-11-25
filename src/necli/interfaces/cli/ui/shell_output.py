@@ -173,9 +173,9 @@ class ShellOutputMixin:
             if not part:
                 continue
 
-            if (dynamic_key == "working" and chunks) or (
-                dynamic_key == "plan" and "working" in self._dynamic and chunks
-            ):
+            if dynamic_key == "working" and chunks:
+                chunks.append("\n\n")
+            elif dynamic_key == "plan" and "working" in self._dynamic and chunks:
                 chunks.append("\n")
 
             if part.endswith("\n"):
@@ -189,6 +189,9 @@ class ShellOutputMixin:
             body = body.lstrip("\n")
 
             if not self._static_tail_blank:
+                body = "\n" + body
+
+            if ordered[0] == "working":
                 body = "\n" + body
 
         self._dyn_cache = (key, body)

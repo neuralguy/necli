@@ -4,10 +4,9 @@ import math
 from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.interfaces.cli.commands.menus._style import card_menu, facts_line
-from necli.interfaces.shared.localization import Localization
-from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui import overlays
+from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.shared.localization import Localization
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -133,64 +132,49 @@ async def params_interactive(*, services: FrontendServices, ui: UiDependencies, 
         else:
             fast_badge = localization.t(key="params.fast_off")
 
-        choice = await card_menu(
+        choice = await overlays.settings_menu(
             items=[
                 {
                     "label": localization.t(key="params.temperature"),
                     "hint": localization.t(key="params.temp_hint"),
                     "badge": _fmt_temp(value=temperature, localization=localization),
-                    "badge_style": "warning",
                     "action": True,
                 },
                 {
                     "label": localization.t(key="params.max_tokens"),
                     "hint": localization.t(key="params.max_tokens_hint"),
                     "badge": _fmt_max_tokens(value=max_tokens, localization=localization),
-                    "badge_style": "warning",
                     "action": True,
                 },
                 {
                     "label": localization.t(key="params.stream_idle_timeout"),
                     "hint": localization.t(key="params.stream_idle_timeout_hint"),
                     "badge": _fmt_timeout(value=idle_timeout),
-                    "badge_style": "warning",
                     "action": True,
                 },
                 {
                     "label": localization.t(key="params.reasoning_effort"),
                     "hint": localization.t(key="params.reasoning_effort_hint"),
                     "badge": _fmt_reasoning_effort(value=effort, localization=localization),
-                    "badge_style": "warning",
                     "action": True,
                 },
                 {
                     "label": localization.t(key="params.pro"),
                     "hint": localization.t(key="params.pro_hint"),
                     "badge": pro_badge,
-                    "badge_style": "warning",
                     "action": True,
                 },
                 {
                     "label": localization.t(key="params.fast"),
                     "hint": localization.t(key="params.fast_hint"),
                     "badge": fast_badge,
-                    "badge_style": "warning",
                     "action": True,
                 },
             ],
             shell=shell,
             ui=ui,
             title=localization.t(key="params.title"),
-            facts=[
-                facts_line(
-                    localization.t(key="params.header"),
-                    f"temperature={_fmt_temp(value=temperature, localization=localization)}",
-                    f"max_tokens={_fmt_max_tokens(value=max_tokens, localization=localization)}",
-                    f"idle_timeout={_fmt_timeout(value=idle_timeout)}",
-                    f"effort={_fmt_reasoning_effort(value=effort, localization=localization)}",
-                    ui=ui,
-                )
-            ],
+            subtitle=localization.t(key="params.header"),
         )
 
         if choice is None:
@@ -274,7 +258,7 @@ async def params_interactive(*, services: FrontendServices, ui: UiDependencies, 
             else:
                 current = 0
 
-            sub_choice = await card_menu(
+            sub_choice = await overlays.settings_menu(
                 items=[
                     {
                         "label": localization.t(key="params.effort_default"),

@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.13.0] — 2026-10-23
+
+Version 3.13 makes `necli` the single bundled theme and normalizes code and text presentation
+
+### Added
+
+- **The `necli` theme**
+- **Live background-color switching** while browsing themes
+
+### Changed
+
+- **Syntax highlighting covers whole code blocks**, not only changed lines
+- Tool argument color is less prominent, the thought block was restyled, and duplicate values were removed from `ui.toml`
+- Spacing was normalized around user messages, thoughts, the working block, and table pipes
+
+### Fixed
+
+- Fixed the black background on inline code
+- Fixed menu lag during commit
+
+### Removed
+
+- Removed all bundled themes except `necli`
+
 ## [3.12.0] — 2026-10-23
 
 Version 3.12 restructures the delegation prompt and keeps the main agent interactive during subagent work

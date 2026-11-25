@@ -32,7 +32,6 @@ class StreamProjection:
         self.cancelled = False
         self.show_final = True
         self.started_at = time.monotonic()
-        self.reasoning_started_at = None
         self.reasoning_printed = False
         self.reasoning_item = None
         self.stored_text_end = 0
@@ -77,8 +76,6 @@ class StreamProjection:
 
             if event.kind == "reasoning":
                 if event.text != self.reasoning:
-                    if self.reasoning_started_at is None and event.text.strip():
-                        self.reasoning_started_at = time.monotonic()
                     self.reasoning = event.text
                     self._store_reasoning()
                     self._render()
@@ -110,7 +107,6 @@ class StreamProjection:
 
         if not preserve_reasoning:
             self.reasoning = ""
-            self.reasoning_started_at = None
             self.reasoning_printed = False
             self.reasoning_item = None
 
@@ -156,7 +152,6 @@ class StreamProjection:
             if not self.reasoning_printed:
                 group = render_live_group(
                     reasoning_text=self.reasoning,
-                    reasoning_elapsed=self._reasoning_elapsed(),
                 )
 
         active = self._active_tool()
@@ -188,7 +183,7 @@ class StreamProjection:
             return
         self._store_reasoning()
         if self.projection.context is None or not self.projection.context.silent_console:
-            print_block(renderable=render_reasoning_panel(self.reasoning, elapsed=self._reasoning_elapsed()))
+            print_block(renderable=render_reasoning_panel(text=self.reasoning))
         self.reasoning_printed = True
 
     def _store_reasoning(self) -> None:
@@ -240,9 +235,3 @@ class StreamProjection:
     def _elapsed(self) -> float:
         """Return elapsed response time in seconds"""
         return time.monotonic() - self.started_at
-
-    def _reasoning_elapsed(self) -> float:
-        """Return elapsed reasoning time in seconds"""
-        if self.reasoning_started_at is None:
-            return 0.0
-        return time.monotonic() - self.reasoning_started_at

@@ -17,7 +17,7 @@ from necli.interfaces.cli.commands.menus.stats import stats_interactive
 from necli.interfaces.cli.commands.menus.telegram import telegram_interactive
 from necli.interfaces.cli.commands.menus.tools import tools_interactive
 from necli.interfaces.cli.commands.menus._style import card_menu
-from necli.interfaces.cli.commands.mentor import configure_mentor
+from necli.interfaces.cli.commands.mentor import configure_mentor, mentor_menu
 from necli.application.frontend.dependencies import FrontendServices
 from necli.core.models.providers import ModelConfigurationView
 from necli.interfaces.cli.ui.agent.plan_view import toggle_plan
@@ -284,17 +284,13 @@ async def mentor(context: CommandContext) -> SlashResult:
     enabled = bool(context.services.settings.get(key="mentor_enabled", default=False))
 
     while True:
-        if enabled:
-            status = tr(key="mentor.disable")
-        else:
-            status = tr(key="mentor.enable")
         current_rounds = int(context.services.settings.get(key="mentor_max_rounds", default=10))
-        choice = await card_menu(items=[
-            {"label": status, "hint": tr(key="mentor.toggle_hint"), "action": True},
-            {"label": tr(key="mentor.clear"), "hint": tr(key="mentor.clear_hint"), "action": True},
-            {"label": tr(key="mentor.instructions_edit"), "hint": tr(key="mentor.instructions_edit_hint"), "action": True},
-            {"label": tr(key="mentor.rounds"), "hint": tr(key="mentor.rounds_hint", current=current_rounds), "action": True},
-        ], title=tr(key="mentor.title"), shell=context.shell, ui=context.shell.ui)
+        choice = await mentor_menu(
+            enabled=enabled,
+            rounds=current_rounds,
+            shell=context.shell,
+            ui=context.shell.ui,
+        )
 
         if choice is None:
             return result
@@ -317,13 +313,18 @@ async def mentor(context: CommandContext) -> SlashResult:
 
             continue
 
-        if choice == 1:
+        if choice == 3:
             result.mentor_action = "clear"
             return result
 
         if choice == 2:
+            instructions = await ask_text(label=tr(key="mentor.instructions"), shell=context.shell, ui=context.shell.ui)
+
+            if instructions is None:
+                continue
+
             result.mentor_action = "instructions"
-            result.mentor_text = (await ask_text(label=tr(key="mentor.instructions"), shell=context.shell, ui=context.shell.ui)) or ""
+            result.mentor_text = instructions
             return result
 
         rounds_text = await ask_text(label=tr(key="mentor.rounds_prompt", current=current_rounds), shell=context.shell, ui=context.shell.ui)

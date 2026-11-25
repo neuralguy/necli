@@ -1,11 +1,8 @@
-import os
 import re
 
 from rich.cells import cell_len, chop_cells
-from rich.console import Group
 from rich.text import Text
 
-from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as _i18n
 from necli.interfaces.cli.ui.configuration.themes import t as _theme
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
@@ -105,47 +102,3 @@ def compact_thought_preview(
         preview = ""
 
     return preview, suffix
-
-
-def render_thinking_summary(
-    text: str,
-    *,
-    elapsed: float | None = None,
-    label: str | None = None,
-) -> Group:
-    """Render a streaming thought summary without thought content"""
-    header = Text()
-    emoji = ui_for_render().get(path="symbols.thinking_emoji")
-
-    if label is None:
-        label = _i18n(key="status.thinking")
-
-    header.append(f"{emoji} {label}", style=_theme(role="dim_alt"))
-
-    if elapsed is not None:
-        header.append("  ")
-        header.append(format_duration(max(1, elapsed)), style=_theme(role="success"))
-
-    try:
-        terminal_width = os.get_terminal_size().columns
-    except OSError:
-        terminal_width = 80
-
-    formatted = collapsed_thought_text(text=text, base_style=ui_for_render().get(path="styles.thought"))
-    lines = _wrapped_lines(
-        text=formatted.plain,
-        width=max(20, terminal_width - 6),
-    )
-    summary = Text(
-        "  " + ui_for_render().get(path="symbols.summary_prefix"),
-        style=_theme(role="dim_text"),
-    )
-    summary.append_text(
-        styled_count_text(
-            _i18n(key="compact.reasoning_stream", n=lines),
-            lines,
-            base_style=f"{ui_for_render().get(path='styles.emphasis')} {_theme(role='dim_text')}",
-            number_style=f"{ui_for_render().get(path='styles.strong')} {_theme(role='info')}",
-        )
-    )
-    return Group(header, summary)

@@ -24,6 +24,10 @@ async def themes_interactive(*, services: FrontendServices, ui: UiDependencies, 
             configuration=themes[names[index]],
         )
 
+    def background(index: int) -> str:
+        """Read the highlighted theme's terminal background without persisting it"""
+        return themes[names[index]]["colors"]["bg_output"]
+
     choice = await card_menu(
         items=[
             {
@@ -35,6 +39,7 @@ async def themes_interactive(*, services: FrontendServices, ui: UiDependencies, 
         title=ui.localization.t(key="themes.title"),
         current=initial,
         preview_fn=preview,
+        background_fn=background,
         shell=shell,
         ui=ui,
     )

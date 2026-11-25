@@ -11,12 +11,9 @@ from necli.interfaces.cli.ui.agent.think_view import (
     append_expand_hint,
     collapsed_thought_text,
     compact_thought_preview,
-    render_thinking_summary,
 )
 from necli.interfaces.cli.ui.configuration.legacy_read import is_block_full_for_render as is_block_full
-from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import plural as _plural
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.agent.markdown import ThoughtMarkdown
@@ -198,18 +195,15 @@ def render_partial_tool(
 
     if primary and primary[1]:
         header.append("(", style=f"{ui_for_render().get(path='styles.strong')} {color}")
-        header.append(primary[1], style=f"{ui_for_render().get(path='styles.strong')} {color}")
+        header.append(primary[1], style=t(role="dim_text"))
         header.append(")", style=f"{ui_for_render().get(path='styles.strong')} {color}")
 
     return Group(header)
 
 
-def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | None = None):
+def render_reasoning_panel(text: str):
     """Build collapsed or expanded reasoning output"""
     muted = t(role="dim_text")
-    emoji = ui_for_render().get(path="symbols.thinking_emoji")
-    label = tr(key="status.thinking")
-
     raw = text
 
     if not raw.strip():
@@ -217,13 +211,8 @@ def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | 
 
     full = latex_to_unicode(text=raw.strip(), convert_fragment=latex_converter_for_render())
 
-    if streaming:
-        return render_thinking_summary(text=full, elapsed=elapsed)
-
     expanded = is_block_full(block_name="reasoning", compact=not is_expanded_preview())
-    header = Text()
-    header.append(f"{emoji} {label}", style=t(role="dim_alt"))
-    prefix = ui_for_render().get(path="symbols.summary_prefix")
+    prefix = ui_for_render().get(path="symbols.thinking_emoji") + " "
 
     try:
         terminal_width = os.get_terminal_size().columns
@@ -234,15 +223,6 @@ def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | 
     available = max(20, terminal_width - 6)
 
     if not expanded:
-        if elapsed is not None:
-            header.append(" ")
-            header.append(
-                Text(
-                    format_duration(seconds=max(1, elapsed)),
-                    style=t(role="success"),
-                )
-            )
-
         formatted = collapsed_thought_text(text=full, base_style=ui_for_render().get(path="styles.thought"))
         preview, expand_hint = compact_thought_preview(
             text=formatted.plain,
@@ -250,7 +230,7 @@ def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | 
             terminal_width=terminal_width,
             available=available,
         )
-        summary = Text("  " + prefix, style=muted)
+        summary = Text(prefix, style=muted)
         summary.append_text(formatted[: len(preview)])
 
         if expand_hint is not None:
@@ -263,7 +243,7 @@ def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | 
                 base_style=ui_for_render().get(path="styles.thought"),
             )
 
-        return Group(header, summary)
+        return summary
 
     body = ThoughtMarkdown(markup=raw, style=muted)
     lead = Text("   " + prefix, style=muted)
@@ -271,12 +251,11 @@ def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | 
     content.add_column(width=ui_for_render().get(path="limits.reasoning_gutter_width"))
     content.add_column(ratio=1)
     content.add_row(lead, body)
-    return Group(header, content)
+    return content
 
 
 def render_live_group(
     reasoning_text: str = "",
-    reasoning_elapsed: float | None = None,
 ) -> Group:
     """Build the live reasoning group"""
     parts = []
@@ -285,8 +264,6 @@ def render_live_group(
         parts.append(
             render_reasoning_panel(
                 text=reasoning_text,
-                streaming=True,
-                elapsed=reasoning_elapsed,
             )
         )
 

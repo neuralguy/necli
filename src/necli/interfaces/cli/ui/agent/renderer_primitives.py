@@ -1,11 +1,11 @@
 from rich.color import Color
 from rich.console import Console
-from rich.segment import Segment, Segments
+from rich.segment import ControlType, Segment, Segments
 from rich.text import Text
 from wcwidth import iter_graphemes
 
-from necli.interfaces.cli.ui.text_layout import visible_width
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.text_layout import visible_width
 
 
 def normalize_grapheme_styles(text: Text, *, console: Console) -> Text:
@@ -39,7 +39,10 @@ def create_background_row(prefix: Text, text: Text, *, width: int, console: Cons
     return Segments(
         [
             *row.render(console=console),
-            Segment(f"\x1b[48;2;{rgb.red};{rgb.green};{rgb.blue}m\x1b[0K\x1b[0m", control=()),
+            Segment(
+                f"\x1b[48;2;{rgb.red};{rgb.green};{rgb.blue}m\x1b[0K\x1b[0m",
+                control=((ControlType.ERASE_IN_LINE, 0),),
+            ),
             Segment.line(),
         ]
     )

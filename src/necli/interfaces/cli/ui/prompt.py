@@ -515,7 +515,7 @@ class InputPrompt:
         w = _get_term_width()
         mode_prefix = prefix + self._mode_prefix()
 
-        bg = theme_color(role="bg_code", settings=self._settings)
+        bg = theme_color(role="bg_input", settings=self._settings)
         bg_seq = ""
 
         if isinstance(bg, str) and bg.startswith("#") and len(bg) == 7:
@@ -548,6 +548,11 @@ class InputPrompt:
 
         out: list[str] = []
 
+        if bg_seq:
+            out.append(f"\033[{bg_seq}m{' ' * w}\033[0m\n")
+        else:
+            out.append(f"{' ' * w}\n")
+
         for i, ln in enumerate(text.split("\n")):
             if i == 0:
                 prefix = mode_prefix
@@ -564,7 +569,12 @@ class InputPrompt:
 
         now = time_str or datetime.now().strftime("%H:%M:%S")
         timestamp_color = ansi_24bit(color=theme_color(role="dim_alt", settings=self._settings))
-        out.append(f"\033[{timestamp_color}m{' ' * max(0, w - _vw(s=now))}{now}\033[0m\n")
+
+        if bg_seq:
+            out.append(f"\033[{timestamp_color};{bg_seq}m{' ' * max(0, w - _vw(s=now))}{now}\033[0m\n")
+        else:
+            out.append(f"\033[{timestamp_color}m{' ' * max(0, w - _vw(s=now))}{now}\033[0m\n")
+
         return "".join(out)
 
     def echo_submitted(

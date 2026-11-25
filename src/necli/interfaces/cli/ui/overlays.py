@@ -2,19 +2,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from wcwidth import clip as clip_cells
 from wcwidth import width as terminal_width
 
 from necli.core.ports.settings import SettingsPort
-from necli.interfaces.shared.localization import Localization
-from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style, t
 from necli.interfaces.cli.ui.configuration.i18n import t as translate
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style, t
 from necli.interfaces.cli.ui.constants import RESET
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlay import Overlay
-from typing import TYPE_CHECKING
+from necli.interfaces.shared.localization import Localization
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -798,6 +798,80 @@ class SelectOverlay(Overlay):
                 self.finish(n - 1)
 
         return True
+
+
+class SettingsMenu(SelectOverlay):
+    """Present compact settings with a shared frame and right-aligned values"""
+
+    def __init__(self, *, items: list[dict], title: str, subtitle: str, ui: UiDependencies, current: int = 0) -> None:
+        """Bind setting rows and panel headings to the current interface"""
+        super().__init__(items=items, title=title, current=current, ui=ui)
+        self.subtitle = subtitle
+
+    def render(self, width: int) -> str:
+        """Render settings and separated destructive actions inside one frame"""
+        panel_width = max(1, min(width, 72) - 2)
+        content_width = max(1, panel_width - 2)
+        settings = self.ui.settings
+        lines = [paint(text=self.title, role="accent", bold=True, settings=settings)]
+
+        if self.subtitle:
+            lines.append(paint(text=self.subtitle, role="muted", settings=settings))
+
+        lines.append("")
+
+        for index, item in enumerate(self.items):
+            if item.get("divider_before"):
+                lines.extend(["", paint(text="─" * content_width, role="muted", settings=settings)])
+
+            right = str(item.get("value", item.get("badge", "")))
+
+            right_role = "dim_text"
+
+            if item.get("active"):
+                right = self.ui.settings.get(key="menu_icons.back")
+                right_role = "success"
+
+            right = clip(s=right, width=max(1, content_width // 2))
+            label_width = max(1, content_width - cell_width(s=right) - 5)
+            lines.append(
+                row(
+                    label=pad(s=clip(s=item["label"], width=label_width), width=label_width),
+                    selected=index == self.selected,
+                    width=content_width,
+                    role=item.get("role", ""),
+                    right=right,
+                    right_role=right_role,
+                    indent=0,
+                    gap=2,
+                    settings=settings,
+                )
+            )
+
+        border = paint(text="│", role="muted", settings=settings)
+        rendered = [paint(text=f"╭{'─' * panel_width}╮", role="muted", settings=settings)]
+
+        for line in lines:
+            content = clip(s=line, width=content_width)
+            rendered.append(f"{border} {content}{' ' * max(0, content_width - cell_width(s=content))} {border}{RESET}")
+
+        rendered.append(paint(text=f"╰{'─' * panel_width}╯", role="muted", settings=settings))
+        return "\n".join(rendered)
+
+    def hint(self) -> str:
+        """Show shared selection, confirmation, and cancellation bindings"""
+        translate = self.ui.localization.t
+        return f"{translate(key='menu.card_select')}  {translate(key='menu.card_confirm')}  {translate(key='menu.card_cancel')}"
+
+
+async def settings_menu(
+    *, items: list[dict], title: str, subtitle: str = "", current: int = 0,
+    shell: Shell, ui: UiDependencies,
+) -> int | None:
+    """Open a compact settings panel through the active shell"""
+    return await shell.run_overlay(
+        overlay=SettingsMenu(items=items, title=title, subtitle=subtitle, current=current, ui=ui)
+    )
 
 
 class PanelOverlay(Overlay):
