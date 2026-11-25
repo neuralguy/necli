@@ -139,11 +139,13 @@ class TelegramBridge:
         self._polling_task: asyncio.Task | None = None
         self._sender_task: asyncio.Task | None = None
         self._send_queue: asyncio.Queue | None = None
+        self._stream: dict | None = None
         self._silent_buffer: list[tuple[str, object | None]] = []
         self._turn_active = False
         self.incoming_queue: asyncio.Queue | None = None
         self._chat_id: int | None = None
         self._running = False
+        self._stopping = False
         self._lock = asyncio.Lock()
         self._typing_task: asyncio.Task | None = None
         self._task_status_task: asyncio.Task | None = None
@@ -332,7 +334,7 @@ class TelegramBridge:
 
             self._chat_id = chat_id
             self._dp = Dispatcher()
-            self._send_queue = asyncio.Queue(maxsize=1000)
+            self._send_queue = asyncio.Queue()
             self.incoming_queue = asyncio.Queue(maxsize=1000)
 
             target_chat = self._chat_id
@@ -351,12 +353,7 @@ class TelegramBridge:
                             message=f"Telegram photo handler failed: {error}",
                             values={"exception": error},
                         )
-                        await self.send_immediate(
-                            text=(
-                                f"❌ <i>photo: "
-                                f"{html.escape(s=str(error), quote=False)}</i>"
-                            )
-                        )
+                        await self.send_immediate(text=html.escape(s=self.localization.t(key="tgm.photo_download_failed"), quote=False))
                         return
 
                 text = (message.text or message.caption or "").strip()
@@ -367,11 +364,17 @@ class TelegramBridge:
                     try:
                         images.append(await self.download_photo(message=message))
                     except Exception as error:
-                        await self.send_immediate(text=f"<i>Photo download failed: {html.escape(s=str(error), quote=False)}</i>")
+                        await self.send_immediate(text=html.escape(s=self.localization.t(key="tgm.photo_download_failed"), quote=False))
                         return
 
                     if not text:
                         text = "[image]"
+
+                if not message.photo and any(getattr(message, name, None) for name in (
+                    "document", "audio", "voice", "video", "video_note", "animation", "sticker"
+                )):
+                    await self.send_immediate(text=html.escape(s=self.localization.t(key="tgm.attachment_unsupported"), quote=False))
+                    return
 
                 if not text:
                     return
@@ -526,6 +529,10 @@ class TelegramBridge:
 
                 if not self._running or self._bot is None:
                     break
+
+                if isinstance(item, dict):
+                    await self._deliver_stream(item)
+                    continue
 
                 if isinstance(item, tuple):
                     text, reply_markup = item
@@ -731,7 +738,7 @@ class TelegramBridge:
             if not self._running and self._bot is None and self._lease is None:
                 return
 
-            self._running = False
+            self._stopping = True
             polling_task = self._polling_task
             self._polling_task = None
 
@@ -745,6 +752,40 @@ class TelegramBridge:
                     message="Telegram polling stop failed",
                     values={"exception": error},
                 )
+
+            queue = self._send_queue
+            sender = self._sender_task
+
+            if queue is not None and self._bot is not None and sender is not None and not sender.done():
+                self._running = True
+                queue.put_nowait(item=None)
+
+                try:
+                    await asyncio.wait_for(fut=asyncio.shield(arg=sender), timeout=5.0)
+                except Exception as error:
+                    self.diagnostics.record(
+                        level="warning",
+                        event_name="telegram.send_queue.drain_failed",
+                        message="Telegram queued output could not be fully delivered during shutdown",
+                        values={"exception": error, "queued": queue.qsize()},
+                    )
+            elif queue is not None and not queue.empty():
+                self.diagnostics.record(
+                    level="warning",
+                    event_name="telegram.send_queue.drain_failed",
+                    message="Telegram queued output could not be delivered during shutdown",
+                    values={"queued": queue.qsize()},
+                )
+
+            if self._silent_buffer:
+                self.diagnostics.record(
+                    level="warning",
+                    event_name="telegram.silent_buffer.discarded",
+                    message="Telegram silent output discarded during shutdown",
+                    values={"count": len(self._silent_buffer)},
+                )
+
+            self._running = False
 
             for task in (
                 polling_task,
@@ -797,8 +838,10 @@ class TelegramBridge:
             self._bot = None
             self._dp = None
             self._send_queue = None
+            self._stream = None
             self._silent_buffer = []
             self._turn_active = False
+            self._stopping = False
             self.incoming_queue = None
             self._command_handlers = {}
             self._callback_handler = None
@@ -839,7 +882,7 @@ class TelegramBridge:
     def send(self, text: str, reply_markup=None, *, bypass_silent: bool = False) -> None:
         """Queue a message with optional bypass of silent turn buffering"""
 
-        if not self._running or self._send_queue is None:
+        if not self._running or self._stopping or self._send_queue is None:
             return
 
         if not text or not text.strip():
@@ -849,15 +892,62 @@ class TelegramBridge:
             self._silent_buffer.append((text, reply_markup))
             return
 
-        try:
-            self._send_queue.put_nowait((text, reply_markup))
-        except asyncio.QueueFull:
-            self.diagnostics.record(
-                level="warning",
-                event_name="telegram.send_queue.full",
-                message="Telegram send queue is full",
-                values={},
-            )
+        self._send_queue.put_nowait(item=(text, reply_markup))
+
+    def stream_text(self, text: str) -> None:
+        """Coalesce accumulated model snapshots into one queued preview update"""
+        if not text.strip() or not self._running or self._stopping or self._send_queue is None or self.is_silent_turn:
+            return
+
+        if self._stream is None:
+            self._stream = {"text": "", "message_id": None, "pending": False}
+
+        state = self._stream
+        state["text"] = text
+
+        if not state["pending"]:
+            state["pending"] = True
+            self._send_queue.put_nowait(item={"state": state, "final": False})
+
+    def finish_stream(self, text: str | None) -> bool:
+        """Queue the authoritative final rendering after all earlier events"""
+        state, self._stream = self._stream, None
+
+        if state is None or self._stopping or self._send_queue is None:
+            return False
+
+        self._send_queue.put_nowait(item={"state": state, "final": True, "text": text})
+        return True
+
+    async def _deliver_stream(self, item: dict) -> None:
+        """Deliver a preview or its authoritative final rendering"""
+        state = item["state"]
+
+        if item["final"]:
+            text = item["text"]
+
+            if state["message_id"] is not None:
+                if text:
+                    await self.replace_message_text(message_id=state["message_id"], text=text)
+                else:
+                    try:
+                        await self._bot.delete_message(chat_id=self._chat_id, message_id=state["message_id"])
+                    except Exception as error:
+                        self.diagnostics.record(level="warning", event_name="telegram.stream.delete_failed", message="Telegram preview deletion failed", values={"exception": error})
+            elif text:
+                await self._bot_send(text=text)
+
+            return
+
+        state["pending"] = False
+        text = html.escape(s=state["text"], quote=False)
+        chunk = split_html_for_telegram(text=text)[0]
+
+        if state["message_id"] is None:
+            state["message_id"] = await self._bot_send(text=chunk)
+        else:
+            await self.edit_message_text_by_id(message_id=state["message_id"], text=chunk)
+            await asyncio.sleep(delay=_SEND_INTERVAL)
 
     async def send_photo(self, image: bytes, caption: str = "") -> int | None:
         """Send one in-memory photo and return its message identifier"""
@@ -1026,16 +1116,30 @@ class TelegramBridge:
                 ]
             ]
         )
-        chunk = split_html_for_telegram(text=text)[0]
-
         try:
-            message = await cast(Bot, self._bot).send_message(
-                chat_id=cast(int, self._chat_id),
-                text=chunk,
-                disable_web_page_preview=True,
-                reply_markup=markup,
-            )
-            return message.message_id
+            chunks = split_html_for_telegram(text=text)
+            message = None
+
+            for index, chunk in enumerate(chunks):
+                if index == len(chunks) - 1:
+                    reply_markup = markup
+                else:
+                    reply_markup = None
+
+                message = await cast(Bot, self._bot).send_message(
+                    chat_id=cast(int, self._chat_id),
+                    text=chunk,
+                    disable_web_page_preview=True,
+                    reply_markup=reply_markup,
+                )
+
+                if index < len(chunks) - 1:
+                    await asyncio.sleep(delay=_SEND_INTERVAL)
+
+            if message is not None:
+                return message.message_id
+
+            return None
         except Exception as error:
             self.diagnostics.record(
                 level="warning",

@@ -3,13 +3,17 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from necli.application.agent.subagents.roles import ROLE_TOOLS
+from necli.application.frontend.dependencies import FrontendServices
 from necli.application.presets.service import AgentPresetService
 from necli.application.tools.service import ToolService
+from necli.core.models.providers import ModelConfigurationView
 from necli.core.models.workspace import AgentPreset
 from necli.interfaces.cli.commands.menus._editor import editor_command, open_in_editor
 from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete
+from necli.interfaces.cli.commands.menus.helpers import _available_models
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.menu import select_api_model_menu
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -51,7 +55,7 @@ async def _preset_create_interactive(*, service: AgentPresetService, shell: Shel
     await open_in_editor(path=str(preset.path / "AGENT.md"))
 
 
-async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetService, tools: ToolService, shell: Shell, ui: UiDependencies) -> None:
+async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetService, tools: ToolService, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
     """Configure execution settings and expose editing only for user roles"""
     cursor = 0
 
@@ -76,17 +80,32 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
         cursor = choice
 
         if choice == 0:
-            model = await overlays.ask_text(label=ui.localization.t(key="presets.model_prompt"), shell=shell, ui=ui)
+            models, _, labels = _available_models(services=services, ui=ui)
+            default_index = len(models)
+            models.append(ModelConfigurationView(provider_id="", model_id="", display_name="default", context_window=0, input_price=0, output_price=0))
+            labels.append("default")
+            current_provider = ""
 
-            if model is None:
-                continue
+            if preset.model:
+                resolved = services.providers.resolve_model(query=preset.model)
 
-            model = model.strip()
+                if resolved is not None:
+                    current_provider = resolved[0]
 
-            if model == "default":
-                model = ""
+            selected = await select_api_model_menu(
+                api_models=models,
+                current_id=preset.model or "",
+                current_provider_id=current_provider,
+                group_labels=labels,
+                title=ui.localization.t(key="presets.model_prompt"),
+                action_indices=(default_index,),
+                catalog=True,
+                shell=shell,
+                ui=ui,
+            )
 
-            preset = service.configure(name=preset.name, model=model or None, effort=preset.effort, tools=preset.tools)
+            if selected is not None:
+                preset = service.configure(name=preset.name, model=models[selected].model_id or None, effort=preset.effort, tools=preset.tools)
         elif choice == 1:
             efforts = ["default", "low", "medium", "high", "xhigh", "max"]
             selected = await card_menu(items=[{"label": effort} for effort in efforts], title=ui.localization.t(key="params.reasoning_effort_title"), current=efforts.index(preset.effort), shell=shell, ui=ui)
@@ -116,7 +135,7 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
                 return
 
 
-async def agents_interactive(*, service: AgentPresetService, tools: ToolService, shell: Shell, ui: UiDependencies) -> None:
+async def agents_interactive(*, service: AgentPresetService, tools: ToolService, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
     """Show separate system and user role menus"""
     group_cursor = 0
 
@@ -146,4 +165,4 @@ async def agents_interactive(*, service: AgentPresetService, tools: ToolService,
             if choice == len(presets):
                 await _preset_create_interactive(service=service, shell=shell, ui=ui)
             else:
-                await _preset_detail_menu(preset=presets[choice], service=service, tools=tools, shell=shell, ui=ui)
+                await _preset_detail_menu(preset=presets[choice], service=service, tools=tools, services=services, shell=shell, ui=ui)

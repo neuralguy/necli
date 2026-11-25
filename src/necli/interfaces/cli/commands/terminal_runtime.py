@@ -70,7 +70,6 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
         bridge = state.telegram_bridge
         shell = None
         lsp_count, mcp_count = await lifecycle.start()
-        tool_count = sum(server["tool_count"] for server in lifecycle.integrations.mcp_status() if server["status"] == "connected")
 
         providers = state.frontend_services.providers
         usage_providers = tuple(provider.descriptor.id for provider in providers.list_providers() if provider.descriptor.capabilities.usage_reporting and provider.authenticated)
@@ -97,7 +96,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                     console.print(f"[{t(role='warning', settings=state.frontend_services.settings)}]Telegram: {escape(telegram_info)}[/{t(role='warning', settings=state.frontend_services.settings)}]")
 
         with console.capture() as captured:
-            _print_welcome(model=state.cur_model, session=state.session, workdir=workdir, n_lsp=lsp_count, n_mcp=mcp_count, mcp_tools=tool_count, tg_info=telegram_info, sessions=state.frontend_services.sessions, localization=localization, diagnostics=state.agent_run.runtime.diagnostics, colors=partial(t, settings=state.frontend_services.settings), active_api=state.frontend_services.settings.get(key="active_api", default=""))
+            _print_welcome(model=state.cur_model, session=state.session, workdir=workdir, n_lsp=lsp_count, n_mcp=mcp_count, tg_info=telegram_info, sessions=state.frontend_services.sessions, localization=localization, diagnostics=state.agent_run.runtime.diagnostics, colors=partial(t, settings=state.frontend_services.settings), active_api=state.frontend_services.settings.get(key="active_api", default=""))
 
         welcome = captured.get()
 
@@ -105,7 +104,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
             console.print(welcome, end="", highlight=False, markup=False)
 
         set_welcome_capture(capture=welcome, projection=state.projection)
-        state.welcome_meta = {"n_lsp": lsp_count, "n_mcp": mcp_count, "mcp_tools": tool_count, "tg_info": telegram_info}
+        state.welcome_meta = {"n_lsp": lsp_count, "n_mcp": mcp_count, "tg_info": telegram_info}
         shell = make_shell(working_dir=workdir)
         shell_scope = bind_shell(shell=shell)
         state.shell = shell

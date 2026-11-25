@@ -17,6 +17,11 @@ async def ask_value(
     """Wait for user text and cancel when a command or reply button arrives"""
     future: asyncio.Future = asyncio.get_running_loop().create_future()
     pending = PendingInput(future=future)
+    previous = state.pending
+
+    if previous is not None and not previous.future.done():
+        previous.future.set_result(None)
+
     state.pending = pending
 
     try:

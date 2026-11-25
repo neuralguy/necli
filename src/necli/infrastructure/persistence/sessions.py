@@ -953,23 +953,24 @@ def _get_period_statistics_from_history(days: int, *, root: Path, usage_iterator
                 continue
 
             price_in, price_out = _cached_pricing(prices=prices, model=model)
+            cache_params = app_models.cache_cost_params(usage=usage)
             cost = (
                 app_models.input_cost_with_cache(
                     input_tokens=input_tokens,
                     input_price=price_in,
-                    **app_models.cache_cost_params(usage=usage),
+                    **cache_params,
                 )
                 + output_tokens * price_out / 1_000_000
             )
 
             model_stats = _ensure_model_stats(stats=stats, model=model)
             model_stats["input_tokens"] += input_tokens
-            model_stats["cache_read_tokens"] += int(usage.get("cache_read") or 0)
+            model_stats["cache_read_tokens"] += cache_params["cache_read_tokens"]
             model_stats["output_tokens"] += output_tokens
             model_stats["cost"] += cost
 
             stats["total_input_tokens"] += input_tokens
-            stats["total_cache_read_tokens"] += int(usage.get("cache_read") or 0)
+            stats["total_cache_read_tokens"] += cache_params["cache_read_tokens"]
             stats["total_output_tokens"] += output_tokens
             stats["total_cost"] += cost
             session_models.add(model)

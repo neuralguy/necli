@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.15.1] — 2026-10-26
+
+Version 3.15.1 stabilizes plugins, statistics, SVG reading, and Telegram delivery
+
+### Changed
+
+- The plugin menu, welcome panel, and stats menu were improved
+
+### Fixed
+
+- Fixed SVG reading
+- Completed built-in tool catalog localization
+- Fixed plugin management opening without waiting for the agent queue
+- Resolved four confirmed audit defects
+- Fixed empty statistics
+- Fixed ChatGPT OAuth prices
+- Fixed model selection in `/agents` roles
+- Improved Telegram interaction safety and response delivery
+
 ## [3.15.0] — 2026-10-25
 
 Version 3.15 adds session search and headless generation options

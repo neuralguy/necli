@@ -24,6 +24,26 @@ class ModelDefinition:
 
 MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
     ModelDefinition(
+        display_name="GPT-6 Astra",
+        identifiers=("gpt-6-astra",),
+        pricing=ModelPricing(input_price=10.0, output_price=50.0),
+    ),
+    ModelDefinition(
+        display_name="GPT-6.1 Sol",
+        identifiers=("gpt-6.1-sol",),
+        pricing=ModelPricing(input_price=2.0, output_price=10.0),
+    ),
+    ModelDefinition(
+        display_name="GPT-6.1 Terra",
+        identifiers=("gpt-6.1-terra",),
+        pricing=ModelPricing(input_price=1.0, output_price=5.0),
+    ),
+    ModelDefinition(
+        display_name="GPT-6 Luna",
+        identifiers=("gpt-6-luna",),
+        pricing=ModelPricing(input_price=0.1, output_price=0.5),
+    ),
+    ModelDefinition(
         display_name="GPT-5.6 Sol",
         identifiers=("gpt-5.6-sol", "gpt-5.6"),
         pricing=ModelPricing(input_price=4.0, output_price=20.0),

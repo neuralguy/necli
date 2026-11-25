@@ -37,9 +37,6 @@ retry_reason_width = 80 # Maximum width of the retry reason text.
 progress_bar_width = 10 # Progress bar width in terminal cells.
 tool_argument_width = 120 # Maximum width of displayed tool arguments.
 subagent_response_width = 200 # Maximum width of subagent response or error text.
-welcome_divider_lines = 10 # Number of lines in the welcome screen's vertical divider.
-welcome_columns_threshold = 118 # Minimum terminal width for a multi-column welcome screen.
-welcome_column_width = 50 # Width of each welcome column in terminal cells.
 compact_preview_lines = 8 # Maximum number of lines in a compact preview of tool content.
 compact_preview_lines_shell = 5 # Maximum number of lines in a compact preview of shell command output.
 reasoning_gutter_width = 6 # Width of the left gutter beside the displayed reasoning text.
@@ -77,7 +74,6 @@ subagent_frame = [0, 0] # Subagent content frame padding: 0 vertically and horiz
 subagent_grid = [0, 1] # Spacing between subagent grid cells: 0 vertically and 1 horizontally.
 welcome = [1, 2] # Welcome panel padding: 1 line vertically and 2 spaces horizontally.
 onboarding = [0, 1] # Onboarding panel padding: 0 vertically and 1 horizontally.
-welcome_grid = [0, 2] # Spacing between welcome grid cells: 0 vertically and 2 horizontally.
 notice = [0, 1] # Notice block padding and margin: 0 vertically and 1 horizontally.
 stream = [0, 0] # Streaming output content padding: none on either axis.
 

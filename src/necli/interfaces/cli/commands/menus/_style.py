@@ -83,6 +83,7 @@ class CardMenu(overlays.SelectOverlay):
         status: str = "",
         status_style: str = "muted",
         facts: Sequence[str] = (),
+        facts_style: str | None = None,
         current: int = 0,
         hint_text: str | None = None,
         footer_fn: Callable[[int], str] | None = None,
@@ -113,6 +114,7 @@ class CardMenu(overlays.SelectOverlay):
         self.status = status
         self.status_style = status_style
         self.facts = list(facts)
+        self.facts_style = facts_style
         self.hint_text = hint_text
         self.footer_fn = footer_fn
         self.framed = framed
@@ -465,7 +467,11 @@ class CardMenu(overlays.SelectOverlay):
 
         for text, role in [(self.card_title, "accent"), (self.status, self.status_style), *((fact, "muted") for fact in self.facts)]:
             if text:
-                lines.extend(overlays.paint(text=line, role=role, bold=role == "accent", settings=self.ui.settings) for line in overlays.wrap_text(text=text, width=width))
+                for line in overlays.wrap_text(text=text, width=width):
+                    if role == "muted" and self.facts_style is not None:
+                        lines.append(f"{ansi_style(name=self.facts_style, settings=self.ui.settings)}{line}{RESET}")
+                    else:
+                        lines.append(overlays.paint(text=line, role=role, bold=role == "accent", settings=self.ui.settings))
 
         lines.append("")
 
@@ -509,11 +515,15 @@ class CardMenu(overlays.SelectOverlay):
         start = min(start, selected_start)
         return lines[start:start + room]
 
+    def _catalog_sizing_items(self) -> list[dict]:
+        """Return the items that determine the catalog frame width"""
+        return self._all_items
+
     def render(self, width: int) -> str:
         """Render the menu beside a selection-driven preview when configured"""
         if self.catalog:
             content_width = max(
-                (sum(cell_width(s=str(item.get(key, ""))) for key in ("icon", "label", "hint", "badge")) + 16 for item in self._all_items),
+                (sum(cell_width(s=str(item.get(key, ""))) for key in ("icon", "label", "hint", "badge")) + sum(cell_width(s=str(value)) + 2 for value in item.get('cols', ())) + 16 for item in self._catalog_sizing_items()),
                 default=0,
             )
             width = min(width, max(content_width + 4, cell_width(s=self.card_title) + 8, 32) + self.catalog_padding)
@@ -757,6 +767,7 @@ async def card_menu(
     status: str = "",
     status_style: str = "muted",
     facts: Sequence[str] = (),
+    facts_style: str | None = None,
     current: int = 0,
     hint_text: str | None = None,
     footer_fn: Callable[[int], str] | None = None,
@@ -788,6 +799,7 @@ async def card_menu(
         status=status,
         status_style=status_style,
         facts=facts,
+        facts_style=facts_style,
         current=current,
         hint_text=hint_text,
         footer_fn=footer_fn,

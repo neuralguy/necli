@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import secrets
+from copy import deepcopy
+
 from necli.application.frontend.dependencies import FrontendServices
 from necli.core.ports.user_prompts import UserPromptRepository
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.credentials import add_key_flow, key_action_flow, show_keys
 from necli.interfaces.telegram.menu_state import TelegramMenuState
+from necli.interfaces.telegram.keyboards import build_inline_keyboard
 from necli.interfaces.telegram.models_menu import flow_model_filter, select_model, show_models
 from necli.interfaces.telegram.parameters import (
     create_role_flow,
@@ -58,6 +62,13 @@ from necli.interfaces.telegram.status import apply_mode, hard_stop, show_mode
 from necli.interfaces.telegram.subagent_views import TelegramSubagentViews
 
 
+async def _confirm_removal(*, cb, kind, target, identity, bridge, state, localization):
+    """Bind a removal confirmation to a snapshot of its target"""
+    token = secrets.token_hex(8)
+    state.confirmation = (token, kind, target, deepcopy(identity))
+    await bridge.edit_inline_message(callback_query=cb, text=localization.t(key="tgm.confirm_removal"), reply_markup=build_inline_keyboard(rows=[[(localization.t(key="tgm.confirm_btn"), f"confirm:yes:{token}"), (localization.t(key="tgm.cancel_btn"), f"confirm:no:{token}")]]))
+
+
 async def route_callback(
     *,
     data: str,
@@ -73,6 +84,59 @@ async def route_callback(
     """Dispatch a Telegram inline callback to its menu handler"""
     if data == "noop":
         return
+
+    if data.startswith("confirm:"):
+        parts = data.split(":")
+        pending = state.confirmation
+
+        if len(parts) != 3 or pending is None or parts[2] != pending[0] or parts[1] not in ("yes", "no"):
+            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+            return
+
+        state.confirmation = None
+        _, kind, target, identity = pending
+
+        if kind == "router":
+            router = next((item for item in services.providers.routers() if item["id"] == target[0]), None)
+
+            if router != identity:
+                await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+                return
+
+            if parts[1] == "yes":
+                await delete_router(cb=cb, router_id=target[0], services=services, bridge=bridge, state=state, localization=localization)
+            else:
+                await show_router_detail(cb=cb, router_id=target[0], services=services, bridge=bridge, state=state, localization=localization)
+        elif kind == "model":
+            provider_id, index = target
+            defn = services.providers.get_provider(provider_id=provider_id)
+
+            if defn is None or not 0 <= index < len(defn.models) or defn.models[index] != identity:
+                await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+                return
+
+            if parts[1] == "yes":
+                await delete_provider_model(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
+            else:
+                await show_provider_model_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
+        else:
+            provider_id, index = target
+            credentials = services.providers.credentials(provider_id=provider_id)
+
+            if not 0 <= index < len(credentials) or credentials[index] != identity:
+                await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+                return
+
+            action = "menu"
+
+            if parts[1] == "yes":
+                action = "delete"
+
+            await key_action_flow(cb=cb, provider_id=provider_id, index=index, action=action, services=services, bridge=bridge, state=state, localization=localization)
+
+        return
+
+    state.confirmation = None
 
     if data == "menu:close":
         await cb.message.delete()
@@ -104,14 +168,35 @@ async def route_callback(
 
         return
 
+    if data == "mdlback":
+        target = state.route_pick_for
+        state.route_pick_for = None
+        state.model_generation = ""
+
+        if isinstance(target, str):
+            await show_routes(cb=cb, router_id=target, services=services, bridge=bridge, state=state, localization=localization)
+        else:
+            await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+        return
+
     if data.startswith("mdlsel:"):
-        index = int(data.split(":", 1)[1])
+        parts = data.split(":")
+        purpose = "m"
 
         if state.route_pick_for is not None:
-            state.spawn(coro=append_selected_route(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization))
-        else:
-            state.spawn(coro=select_model(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization))
+            purpose = "r"
 
+        if len(parts) != 4 or parts[1] != purpose or parts[1] != state.model_purpose or parts[2] != state.model_generation or not parts[3].isdigit() or int(parts[3]) >= len(state.model_entries):
+            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+            return
+
+        index = int(parts[3])
+        state.model_generation = ""
+
+        if purpose == "r":
+            await append_selected_route(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization)
+        else:
+            await select_model(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data == "menu:routers":
@@ -151,7 +236,14 @@ async def route_callback(
         return
 
     if data.startswith("rtrdel:"):
-        state.spawn(coro=delete_router(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization))
+        router_id = data.split(":", 1)[1]
+        router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
+
+        if router is None:
+            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+            return
+
+        await _confirm_removal(cb=cb, kind="router", target=(router_id,), identity=router, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("rtroutes:"):
@@ -205,6 +297,15 @@ async def route_callback(
 
     if data.startswith("prka:"):
         provider_id, index, action = data.split(":", 3)[1:]
+
+        if action == "delete":
+            credentials = services.providers.credentials(provider_id=provider_id)
+
+            if 0 <= int(index) < len(credentials):
+                await _confirm_removal(cb=cb, kind="credential", target=(provider_id, int(index)), identity=credentials[int(index)], bridge=bridge, state=state, localization=localization)
+
+            return
+
         await key_action_flow(
             cb=cb,
             provider_id=provider_id,
@@ -236,17 +337,17 @@ async def route_callback(
         )
         return
 
-    if data.startswith("prmdel:"):
+    if data.startswith("prmdelask:"):
         provider_id, index = data.split(":")[1:]
-        await delete_provider_model(
-            cb=cb,
-            provider_id=provider_id,
-            index=int(index),
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        defn = services.providers.get_provider(provider_id=provider_id)
+
+        if defn is not None and 0 <= int(index) < len(defn.models):
+            await _confirm_removal(cb=cb, kind="model", target=(provider_id, int(index)), identity=defn.models[int(index)], bridge=bridge, state=state, localization=localization)
+
+        return
+
+    if data.startswith("prmdel:"):
+        await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
         return
 
     if data.startswith("prmadd:"):

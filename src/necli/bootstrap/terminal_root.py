@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pymupdf
 from rich.console import Console
 
 from necli.infrastructure.filesystem.watcher import WorkspaceFileStateReader
@@ -85,15 +86,26 @@ from necli.infrastructure.tools.runtime.result_cache import ResultCache
 
 
 def _read_images(*, image_paths: list) -> list[dict]:
-    """Read user-approved image paths as provider-compatible data URLs."""
+    """Read user-approved images, rasterizing SVG as provider-compatible PNG"""
     result = []
+
     for image_path in image_paths:
         path = Path(image_path)
         mime = mimetypes.guess_type(path.name)[0]
-        if mime not in {"image/png", "image/jpeg", "image/gif", "image/webp"}:
+
+        if mime == "image/svg+xml":
+            with pymupdf.open(filename=path) as document:
+                image_data = document[0].get_pixmap(alpha=True).tobytes(output="png")
+
+            mime = "image/png"
+        elif mime in {"image/png", "image/jpeg", "image/gif", "image/webp"}:
+            image_data = path.read_bytes()
+        else:
             raise ValueError(f"Unsupported image: {path}")
-        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+
+        encoded = base64.b64encode(s=image_data).decode(encoding="ascii")
         result.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}})
+
     return result
 
 

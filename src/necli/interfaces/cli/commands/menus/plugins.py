@@ -1,9 +1,10 @@
-import asyncio
 import shlex
+from functools import partial
 
 from necli.interfaces.cli.commands.definitions.contracts import CommandContext, SlashResult
-from necli.interfaces.cli.commands.menus._style import card_menu
-from necli.interfaces.cli.ui.overlays import ask_text
+from necli.interfaces.cli.commands.menus._style import CardMenu, card_menu, with_spinner
+from necli.interfaces.cli.ui.configuration.themes import ansi_style
+from necli.interfaces.cli.ui.overlays import RESET, ask_text, role_bg
 
 
 async def _execute(*, context: CommandContext, arguments: list[str]) -> SlashResult:
@@ -49,11 +50,11 @@ async def _execute(*, context: CommandContext, arguments: list[str]) -> SlashRes
         operation, value = arguments[1:]
 
         if operation == 'add':
-            await asyncio.to_thread(manager.add_marketplace, source=value)
+            await with_spinner(label=translate(key='plugin.adding_marketplace'), fn=partial(manager.add_marketplace, source=value), shell=context.shell, ui=context.shell.ui)
         elif operation == 'remove':
-            await asyncio.to_thread(manager.remove_marketplace, name=value)
+            await with_spinner(label=translate(key='plugin.marketplace_remove'), fn=partial(manager.remove_marketplace, name=value), shell=context.shell, ui=context.shell.ui)
         elif operation == 'browse':
-            entries = await asyncio.to_thread(manager.discover, name=value)
+            entries = await with_spinner(label=translate(key='plugin.loading_marketplace'), fn=partial(manager.discover, name=value), shell=context.shell, ui=context.shell.ui)
 
             for entry in entries:
                 context.shell.print_block(renderable=f"{entry['name']}@{value} — {entry.get('description', '')}")
@@ -68,13 +69,13 @@ async def _execute(*, context: CommandContext, arguments: list[str]) -> SlashRes
         value = arguments[1]
 
         if action == 'install':
-            await asyncio.to_thread(manager.install, source=value)
+            await with_spinner(label=translate(key='plugin.installing'), fn=partial(manager.install, source=value), shell=context.shell, ui=context.shell.ui)
         elif action == 'update':
-            await asyncio.to_thread(manager.update, name=value)
+            await with_spinner(label=translate(key='plugin.updating'), fn=partial(manager.update, name=value), shell=context.shell, ui=context.shell.ui)
         elif action == 'remove':
-            await asyncio.to_thread(manager.remove, name=value)
+            await with_spinner(label=translate(key='plugin.remove'), fn=partial(manager.remove, name=value), shell=context.shell, ui=context.shell.ui)
         elif action in {'enable', 'disable'}:
-            await asyncio.to_thread(manager.set_enabled, name=value, enabled=action == 'enable')
+            await with_spinner(label=translate(key=f'plugin.{action}'), fn=partial(manager.set_enabled, name=value, enabled=action == 'enable'), shell=context.shell, ui=context.shell.ui)
         else:
             raise ValueError(f"Unknown plugin operation: {action}")
 
@@ -83,10 +84,120 @@ async def _execute(*, context: CommandContext, arguments: list[str]) -> SlashRes
                 if name.startswith(f'{value}:'):
                     context.skills.deactivate(name=name)
 
-        await asyncio.to_thread(context.services.integrations.reconnect_mcp)
+        await with_spinner(label=translate(key='mcp.reconnecting'), fn=context.services.integrations.reconnect_mcp, shell=context.shell, ui=context.shell.ui)
 
-    context.shell.print_block(renderable=translate(key='plugin.done'))
     return SlashResult()
+
+
+def _repository_url(*, entry: dict, marketplace_source: str) -> str:
+    """Resolve the repository link from catalog metadata or its marketplace source"""
+    source = entry.get('repository') or entry.get('homepage')
+
+    if not source:
+        location = entry['source']
+
+        if isinstance(location, dict):
+            source = location.get('repo') or location.get('url')
+        else:
+            source = marketplace_source
+
+    if source.startswith('git@github.com:'):
+        source = f"https://github.com/{source.removeprefix('git@github.com:')}"
+    elif '://' not in source and not source.startswith(('/', '.', '~')) and source.count('/') == 1:
+        source = f'https://github.com/{source}'
+
+    return source.removesuffix('.git')
+
+
+class PluginCatalog(CardMenu):
+    """Present searchable plugin and marketplace tabs with separate add actions"""
+
+    def __init__(self, *, installed: list[dict], markets: list[dict], tab: int, current: int, shell, ui) -> None:
+        """Build both catalogs and restore the active tab selection"""
+        self.tab = tab
+        self.positions = [0, 0]
+        self.queries = ['', '']
+        self.labels = [ui.localization.t(key='plugin.title'), ui.localization.t(key='plugin.marketplaces')]
+        self.catalogs = [[], []]
+
+        for entry in installed:
+            status = ui.localization.t(key='plugin.disabled')
+
+            if entry['enabled']:
+                status = ui.localization.t(key='plugin.enabled')
+
+            marketplace = ui.localization.t(key='plugin.direct_source')
+
+            if '@' in entry['source'] and not entry['source'].startswith('git@'):
+                marketplace = entry['source'].rsplit('@', maxsplit=1)[1]
+
+            self.catalogs[0].append({'label': entry['name'], 'hint': entry['description'], 'cols': [marketplace], 'badge': status, 'search': f"{entry['version']} {entry['source']}"})
+
+        for entry in markets:
+            self.catalogs[1].append({'label': entry['name'], 'hint': entry['source']})
+
+        self.actions = [ui.localization.t(key='plugin.install'), ui.localization.t(key='plugin.marketplace_add')]
+        super().__init__(items=self._tab_items(), current=current, title=self._title(ui=ui), catalog=True, shell=shell, ui=ui)
+
+    def _title(self, *, ui) -> str:
+        """Highlight the active catalog tab using the theme selection background"""
+        labels = []
+
+        for index, label in enumerate(self.labels):
+            if index == self.tab:
+                labels.append(f"{role_bg(role='bg_select', settings=ui.settings)}{ansi_style(name='strong', settings=ui.settings)} {label} {RESET}")
+            else:
+                labels.append(f"{ansi_style(name='secondary', settings=ui.settings)} {label} {RESET}")
+
+        return f'← {labels[0]}  {labels[1]} →'
+
+    def _tab_items(self) -> list[dict]:
+        """Append a separated add action to the active catalog"""
+        return [*self.catalogs[self.tab], {'separator': True}, {'label': self.actions[self.tab], 'action': True}]
+
+    def _catalog_sizing_items(self) -> list[dict]:
+        """Size both tabs against their combined catalog entries and add actions"""
+        return [*self.catalogs[0], *self.catalogs[1], *({'label': label} for label in self.actions)]
+
+    def on_text_changed(self, text: str) -> None:
+        """Filter catalog entries while keeping the add action available"""
+        super().on_text_changed(text=text)
+        count = len(self.catalogs[self.tab])
+        indices = [index for index in self._visible_indices if index < count]
+        self._visible_indices = [*indices, count, count + 1]
+        self.items = [self._all_items[index] for index in self._visible_indices]
+        self.selected = 0
+
+        if not indices:
+            self.selected = 1
+
+        self._refresh_selectable_prefix()
+
+    def version(self) -> tuple:
+        """Invalidate rendered catalog content when the selected tab changes"""
+        return (*super().version(), self.tab)
+
+    def handle_key(self, key: str, event) -> bool:
+        """Switch tabs with horizontal arrows and retain each tab's search"""
+        if key in {'left', 'right'}:
+            self.positions[self.tab] = self.selected
+            self.queries[self.tab] = self.text
+            self.tab = 1 - self.tab
+            self.card_title = self._title(ui=self.ui)
+            self._all_items = self._tab_items()
+            self._search_values = [self._haystack(item=item) for item in self._all_items]
+            self._widths.clear()
+            self.text = self.queries[self.tab]
+            self.on_text_changed(text=self.text)
+            self.selected = min(self.positions[self.tab], len(self.items) - 1)
+
+            if self._is_skipped(idx=self.selected):
+                self.selected = len(self.items) - 1
+
+            self.shell.overlay_buffer.cursor_position = len(self.text)
+            return True
+
+        return super().handle_key(key=key, event=event)
 
 
 async def plugins_interactive(*, context: CommandContext) -> SlashResult:
@@ -102,67 +213,79 @@ async def plugins_interactive(*, context: CommandContext) -> SlashResult:
     ui = context.shell.ui
     translate = ui.localization.t
     cursor = 0
+    tab = 0
 
     while True:
         installed = manager.list()
         markets = manager.marketplaces()
-        items = [{'label': translate(key='plugin.install')}, {'label': translate(key='plugin.marketplace_add')}]
-
-        for entry in installed:
-            status = translate(key='plugin.disabled')
-
-            if entry['enabled']:
-                status = translate(key='plugin.enabled')
-
-            items.append({'label': entry['name'], 'hint': f"{status} {entry['version']} {entry['description']}"})
-
-        for entry in markets:
-            items.append({'label': f"{translate(key='plugin.marketplace')}: {entry['name']}", 'hint': entry['source']})
-
-        choice = await card_menu(current=cursor, items=items, title=translate(key='plugin.title'), ui=ui, shell=context.shell, framed=True)
+        catalog = PluginCatalog(installed=installed, markets=markets, tab=tab, current=cursor, shell=context.shell, ui=ui)
+        choice = await context.shell.run_overlay(catalog)
+        tab = catalog.tab
 
         if choice is None:
             return SlashResult()
 
         cursor = choice
 
-        if choice in {0, 1}:
+        entries_count = len(installed)
+
+        if tab == 1:
+            entries_count = len(markets)
+
+        if choice == entries_count + 1:
             source = await ask_text(label=translate(key='plugin.source'), ui=ui, shell=context.shell)
 
             if source:
                 arguments = ['install', source]
 
-                if choice == 1:
+                if tab == 1:
                     arguments = ['marketplace', 'add', source]
 
                 await _execute(context=context, arguments=arguments)
 
             continue
 
-        index = choice - 2
-
-        if index >= len(installed):
-            market = markets[index - len(installed)]
-            entries = await asyncio.to_thread(manager.discover, name=market['name'])
+        if tab == 1:
+            market = markets[choice]
+            entries = await with_spinner(label=translate(key='plugin.loading_marketplace'), fn=partial(manager.discover, name=market['name']), shell=context.shell, ui=ui)
             catalog_items = [{'label': entry['name'], 'hint': entry.get('description', '')} for entry in entries]
             catalog_items.append({'label': translate(key='plugin.marketplace_remove')})
-            selected = await card_menu(items=catalog_items, title=market['name'], ui=ui, shell=context.shell)
+            catalog_cursor = 0
 
-            if selected == len(entries):
-                await _execute(context=context, arguments=['marketplace', 'remove', market['name']])
-            elif selected is not None:
-                await _execute(context=context, arguments=['install', f"{entries[selected]['name']}@{market['name']}"])
+            while True:
+                selected = await card_menu(current=catalog_cursor, items=catalog_items, title=market['name'], ui=ui, shell=context.shell, catalog=True)
+
+                if selected is None:
+                    break
+
+                catalog_cursor = selected
+
+                if selected == len(entries):
+                    await _execute(context=context, arguments=['marketplace', 'remove', market['name']])
+                    break
+
+                plugin = entries[selected]
+                repository = _repository_url(entry=plugin, marketplace_source=market['source'])
+                facts = [plugin.get('description', ''), f"{translate(key='plugin.repository')}: {repository}"]
+
+                if plugin.get('version'):
+                    facts.append(f"{translate(key='plugin.version')}: {plugin['version']}")
+
+                install = await card_menu(items=[{'label': translate(key='plugin.install')}], title=plugin['name'], facts=facts, facts_style='secondary', wrap_facts=True, framed=True, ui=ui, shell=context.shell)
+
+                if install == 0:
+                    await _execute(context=context, arguments=['install', f"{plugin['name']}@{market['name']}"])
 
             continue
 
-        entry = installed[index]
+        entry = installed[choice]
         toggle = 'enable'
 
         if entry['enabled']:
             toggle = 'disable'
 
         actions = ['run', toggle, 'update', 'remove']
-        selected = await card_menu(items=[{'label': translate(key=f'plugin.{action}')} for action in actions], title=entry['name'], facts=[entry['description'], entry['source']], ui=ui, shell=context.shell)
+        selected = await card_menu(items=[{'label': translate(key=f'plugin.{action}')} for action in actions], title=entry['name'], facts=[entry['description'], entry['source']], wrap_facts=True, ui=ui, shell=context.shell)
 
         if selected is None:
             continue
@@ -173,7 +296,6 @@ async def plugins_interactive(*, context: CommandContext) -> SlashResult:
             skills = [skill for skill in context.skills.list() if skill.name.startswith(f"{entry['name']}:")]
 
             if not skills:
-                context.shell.print_block(renderable=translate(key='plugin.no_instructions'))
                 continue
 
             selected_skill = await card_menu(items=[{'label': skill.name, 'hint': skill.description} for skill in skills], title=entry['name'], ui=ui, shell=context.shell)

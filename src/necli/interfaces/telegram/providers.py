@@ -156,7 +156,7 @@ async def show_provider_detail(
     lines = [
         f"🛰 <b>{escape_html(value=defn.descriptor.name)}</b> {active_marker}",
         f"<code>{escape_html(value=clip(text=defn.base_url, limit=60))}</code>",
-        f"type: <code>{escape_html(value=defn.configuration['type'])}</code> · models: {len(defn.models)}",
+        f"{_(key='tgm.provider_type')}: <code>{escape_html(value=defn.configuration['type'])}</code> · {_(key='tgm.provider_models')}: {len(defn.models)}",
     ]
     rows = []
 

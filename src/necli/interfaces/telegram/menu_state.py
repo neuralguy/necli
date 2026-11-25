@@ -27,6 +27,9 @@ class TelegramMenuState:
     projection: TelegramProjection | None = None
     model_filter: str = ""
     model_entries: list = field(default_factory=list)
+    model_generation: str = ""
+    model_purpose: str = ""
+    confirmation: tuple | None = None
     router_filter: str = ""
     route_pick_for: str | tuple[str, str] | None = None
     pending: PendingInput | None = None

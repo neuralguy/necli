@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from base64 import b64decode
-from pathlib import Path
 from typing import Any
 
+from necli.application.workspace_context import resolve_path
 from necli.infrastructure.documents.pptx.engine import PptxDocument, PptxError
 
 
@@ -35,7 +35,7 @@ def apply_operation(document: PptxDocument, op: dict[str, Any]) -> dict[str, Any
 
     if name == "add_picture":
         if "image_path" in op:
-            image_path = Path(op["image_path"])
+            image_path = resolve_path(path=op["image_path"])
             data = image_path.read_bytes()
             extension = image_path.suffix.lstrip(".") or op.get(
                 "extension", "png"

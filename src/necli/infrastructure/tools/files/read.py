@@ -255,7 +255,11 @@ def _read_file_content(
         match suffix:
             case ".csv" | ".tsv":
                 content = _read_csv(path=path)
-            case ".xlsx" | ".xls" | ".xlsm" | ".xlsb":
+            case ".xls" | ".xlsb":
+                raise RuntimeError(
+                    f"Excel format {suffix} is not supported. To convert the file, use .xlsx"
+                )
+            case ".xlsx" | ".xlsm":
                 file_format = "excel"
                 content = _read_excel(path=path)
             case ".pdf":
@@ -411,7 +415,7 @@ def read(call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="read",
-        description="Read a file or directory with support for images, DOCX, PPTX, CSV, TSV, Excel, and PDF",
+        description="Read files and directories, including images, DOCX, PPTX, CSV, TSV, .xlsx/.xlsm Excel workbooks, and PDF. .xls/.xlsb workbooks are unsupported and must be converted to .xlsx",
         input_schema={
             "type": "object",
             "properties": {

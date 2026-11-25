@@ -94,7 +94,13 @@ class InteractiveServices:
         if session is None:
             return None
 
-        return session.add_assistant_message(content=text, model=self.adapter.model or "", usage=self.response.usage_metadata, reasoning=self.response.response_metadata.get("reasoning_content", ""))
+        usage_metadata = self.response.usage_metadata
+        usage = {
+            "input": usage_metadata.get("input_tokens", 0),
+            "output": usage_metadata.get("output_tokens", 0),
+            "cache_read": usage_metadata.get("cache_read_tokens", 0),
+        }
+        return session.add_assistant_message(content=text, model=self.adapter.model or "", usage=usage, reasoning=self.response.response_metadata.get("reasoning_content", ""))
 
     def next_request(self, *, text, images=(), tool_results=(), extras=None, background_notifications=()):
         """Replace follow-up fields on the adapter's single canonical request source"""

@@ -8,7 +8,7 @@ from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT, PAGINATED_PAGE_SIZE
-from necli.interfaces.telegram.input import input_sequence
+from necli.interfaces.telegram.input import ask_value, input_sequence
 from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard
 from necli.interfaces.telegram.menu_helpers import clamp_page
 from necli.interfaces.telegram.menu_state import TelegramMenuState
@@ -42,7 +42,7 @@ def _parse_model_values(
     else:
         parsed_output_price = default_output_price
 
-    if parsed_context <= 0 or parsed_input_price < 0 or parsed_output_price < 0:
+    if parsed_context <= 0 or not math.isfinite(parsed_input_price) or not math.isfinite(parsed_output_price) or parsed_input_price < 0 or parsed_output_price < 0:
         raise ValueError("Model context must be positive and prices cannot be negative")
 
     return parsed_context, parsed_input_price, parsed_output_price
@@ -113,8 +113,8 @@ async def show_provider_model_actions(cb, provider_id: str, index: int, *, servi
     ]
     rows = [
         [(_(key="tgm.pm_edit"), f"prmedit:{provider_id}:{index}")],
-        [(_(key="tgm.pm_remove"), f"prmdel:{provider_id}:{index}")],
-        back_row(target=f"prms:{provider_id}", localization=localization),
+        [(_(key="tgm.pm_remove"), f"prmdelask:{provider_id}:{index}")],
+        back_row(target=f"prms:{provider_id}:{index // PAGINATED_PAGE_SIZE}", localization=localization),
     ]
     await bridge.edit_inline_message(
         callback_query=cb,
@@ -137,7 +137,42 @@ async def delete_provider_model(cb, provider_id: str, index: int, *, services: F
         )
         await refresh_active_session(services=services)
 
-    await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+    await show_provider_models(cb=cb, provider_id=provider_id, page=index // PAGINATED_PAGE_SIZE, services=services, bridge=bridge, state=state, localization=localization)
+
+
+async def _correct_model_values(*, answers, start, defaults, bridge, state, localization):
+    """Re-prompt only invalid numeric fields, retaining the remaining answers"""
+    hints = ("tgm.pm_ctx_hint", "tgm.pm_in_hint", "tgm.pm_out_hint")
+
+    for offset, hint in enumerate(hints):
+        while True:
+            raw = answers[start + offset]
+
+            try:
+                value = defaults[offset]
+
+                if raw and raw != "-":
+                    if offset == 0:
+                        value = int(raw)
+                    else:
+                        value = float(raw.replace(",", "."))
+
+                if offset == 0:
+                    if value <= 0:
+                        raise ValueError
+                elif not math.isfinite(value) or value < 0:
+                    raise ValueError
+
+                break
+            except (ValueError, OverflowError):
+                replacement = await ask_value(hint_html=f"{localization.t(key='params.invalid_number')}\n{localization.t(key=hint)}", bridge=bridge, state=state, localization=localization)
+
+                if replacement is None:
+                    return None
+
+                answers[start + offset] = replacement
+
+    return answers
 
 
 async def add_provider_model_flow(cb, provider_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
@@ -155,6 +190,12 @@ async def add_provider_model_flow(cb, provider_id: str, *, services: FrontendSer
         state=state,
         localization=localization,
     )
+
+    if answers is None:
+        await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+        return
+
+    answers = await _correct_model_values(answers=list(answers), start=2, defaults=(DEFAULT_CONTEXT_LIMIT, 0.0, 0.0), bridge=bridge, state=state, localization=localization)
 
     if answers is None:
         await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
@@ -228,6 +269,13 @@ async def edit_provider_model_flow(cb, provider_id: str, index: int, *, services
         state=state,
         localization=localization,
     )
+
+    if answers is None:
+        await show_provider_model_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
+        return
+
+    answers = await _correct_model_values(answers=list(answers), start=1, defaults=(model.context_window, model.input_price, model.output_price), bridge=bridge, state=state, localization=localization)
+
     if answers is None:
         await show_provider_model_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return

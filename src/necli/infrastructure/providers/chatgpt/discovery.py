@@ -6,6 +6,7 @@ from necli.infrastructure.providers.config import ApiConfiguration
 from necli.core.models.provider_definitions import ApiProviderDefinition
 from necli.infrastructure.providers.chatgpt.auth import get_chatgpt_access
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.infrastructure.providers.model_catalog import get_pricing
 
 
 async def _fetch_chatgpt(*, base_url: str, timeout: int, proxy: str) -> list[dict]:
@@ -44,6 +45,8 @@ async def _fetch_chatgpt(*, base_url: str, timeout: int, proxy: str) -> list[dic
         if item.get("visibility") != "list":
             continue
 
+        input_price, output_price = get_pricing(model=item["slug"])
+
         result.append(
             {
                 "id": item["slug"],
@@ -51,8 +54,8 @@ async def _fetch_chatgpt(*, base_url: str, timeout: int, proxy: str) -> list[dic
                 "context_window": item.get("context_window")
                 or item.get("max_context_window")
                 or DEFAULT_CONTEXT_LIMIT,
-                "input_price": 0.0,
-                "output_price": 0.0,
+                "input_price": input_price,
+                "output_price": output_price,
             }
         )
 

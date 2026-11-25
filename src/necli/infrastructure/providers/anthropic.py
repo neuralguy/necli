@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import json
 import os
 import uuid
@@ -542,9 +543,10 @@ class AnthropicProvider(BaseProvider):
                 )
 
             line_buffer = ""
+            decoder = codecs.getincrementaldecoder("utf-8")()
             finish_reason = "stop"
             async for raw_bytes in resp.aiter_bytes():
-                line_buffer += raw_bytes.decode("utf-8", errors="ignore")
+                line_buffer += decoder.decode(raw_bytes)
                 while "\n" in line_buffer:
                     line, line_buffer = line_buffer.split("\n", 1)
                     line = line.strip()
@@ -710,9 +712,10 @@ class AnthropicProvider(BaseProvider):
                         )
                     raise ValueError(f"{self._provider_name} HTTP {resp.status}: {text[:400]}")
                 line_buffer = ""
+                decoder = codecs.getincrementaldecoder("utf-8")()
                 finish_reason = "stop"
                 async for raw_bytes in resp.content:
-                    line_buffer += raw_bytes.decode("utf-8", errors="ignore")
+                    line_buffer += decoder.decode(raw_bytes)
                     while "\n" in line_buffer:
                         line, line_buffer = line_buffer.split("\n", 1)
                         line = line.strip()

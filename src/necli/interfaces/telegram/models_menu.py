@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import secrets
 
 from necli.application.frontend.dependencies import FrontendServices
 from necli.interfaces.shared.localization import Localization
@@ -42,6 +43,12 @@ def _models_view(page: int, *, services: FrontendServices, state: TelegramMenuSt
         haystack_of=lambda item: f"{item[0]} {item[1].model_id} {item[1].display_name}",
     )
     state.model_entries = entries
+    state.model_generation = secrets.token_hex(8)
+    state.model_purpose = "m"
+
+    if state.route_pick_for is not None:
+        state.model_purpose = "r"
+
     total_pages = max(1, math.ceil(len(entries) / MODEL_PAGE_SIZE))
     return clamp_page(page=page, total_pages=total_pages), total_pages
 
@@ -71,7 +78,7 @@ def models_keyboard(page: int, total_pages: int, *, services: FrontendServices, 
         filter_label += f": {clip(text=state.model_filter, limit=12)}"
 
     if state.route_pick_for is not None:
-        rows = [[(_(key="tgm.back"), "menu:settings")]]
+        rows = [[(_(key="tgm.back"), "mdlback")]]
     else:
         rows = [
             [
@@ -99,7 +106,7 @@ def models_keyboard(page: int, total_pages: int, *, services: FrontendServices, 
                         text=f"{provider_id}:{model.display_name}",
                         limit=BUTTON_LABEL_LIMIT - 2,
                     ),
-                    f"mdlsel:{index}",
+                    f"mdlsel:{state.model_purpose}:{state.model_generation}:{index}",
                 )
             )
 

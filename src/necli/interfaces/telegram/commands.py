@@ -177,6 +177,8 @@ def register_tg_menu(
     bridge.register_callback_handler(handler=on_callback)
     bridge.set_bot_commands_sync(
         commands=[
+            ("start", localization.t(key="tgm.cmd_start")),
+            ("plan", localization.t(key="tgm.cmd_plan")),
             ("new", localization.t(key="tgm.btn_new")),
             ("settings", localization.t(key="tgm.btn_settings")),
             ("status", localization.t(key="tgm.btn_status")),

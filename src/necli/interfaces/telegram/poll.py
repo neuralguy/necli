@@ -39,6 +39,7 @@ class _PendingPoll:
     multiple: bool
     message_id: int | None = None
     checked: set[int] = field(default_factory=set)
+    custom_task: asyncio.Task | None = None
 
 
 class TelegramPollInteraction:
@@ -107,9 +108,19 @@ class TelegramPollInteraction:
             reply_markup=None,
         )
 
+    async def _cancel_custom(self, *, pending: _PendingPoll) -> None:
+        """Stop and drain the input listener owned by this step"""
+        task = pending.custom_task
+
+        if task is not None:
+            pending.custom_task = None
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def _settle(self, *, poll_id: str, pending: _PendingPoll, answer: str | list[str]) -> None:
         """Resolve one waiting poll step and report its answer"""
         self._pending.pop(poll_id, None)
+        await self._cancel_custom(pending=pending)
 
         if not pending.future.done():
             pending.future.set_result(answer)
@@ -118,6 +129,7 @@ class TelegramPollInteraction:
 
         if isinstance(answer, list):
             shown = ", ".join(answer)
+
         await self._note_final(pending=pending, suffix_html=self._localization.t(key="tgm.poll_answered", answer=escape_html(value=shown)))
 
     async def _run_step(self, *, question: str, options: list[str], step_info: str, multiple: bool) -> tuple[str | list[str], bool]:
@@ -146,6 +158,7 @@ class TelegramPollInteraction:
                 answer = await asyncio.wait_for(fut=pending.future, timeout=_STEP_TIMEOUT)
             except asyncio.TimeoutError:
                 self._pending.pop(poll_id, None)
+                await self._cancel_custom(pending=pending)
                 await self._note_final(pending=pending, suffix_html=f"<i>{self._localization.t(key='tgm.poll_skipped')}</i>")
                 return _SKIPPED, True
 
@@ -153,6 +166,8 @@ class TelegramPollInteraction:
         finally:
             if self._pending.get(poll_id) is pending:
                 self._pending.pop(poll_id)
+
+            await self._cancel_custom(pending=pending)
 
     async def poll(self, *, request: PollRequest) -> tuple[PollAnswer, ...]:
         """Collect answers for a canonical poll request"""
@@ -213,7 +228,26 @@ class TelegramPollInteraction:
 
         if action == "custom":
             await self._bridge.answer_callback(callback_query=callback_query, text=self._localization.t(key="tgm.poll_type_answer"))
-            raw = await ask_value(hint_html=f"✏ <b>{escape_html(value=pending.question)}</b>", bridge=self._bridge, state=self._state, localization=self._localization)
+
+            if self._pending.get(poll_id) is not pending:
+                return
+
+            if pending.custom_task is not None:
+                pending.custom_task.cancel()
+
+            task = asyncio.create_task(coro=ask_value(hint_html=f"✏ <b>{escape_html(value=pending.question)}</b>", bridge=self._bridge, state=self._state, localization=self._localization))
+            pending.custom_task = task
+
+            try:
+                raw = await task
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling():
+                    raise
+
+                return
+            finally:
+                if pending.custom_task is task:
+                    pending.custom_task = None
 
             if self._pending.get(poll_id) is not pending:
                 return

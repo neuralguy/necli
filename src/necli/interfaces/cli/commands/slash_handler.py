@@ -506,7 +506,6 @@ async def _handle_new_chat(state: InteractiveState) -> None:
         workdir=state.workdir,
         n_lsp=meta.get("n_lsp", 0),
         n_mcp=meta.get("n_mcp", 0),
-        mcp_tools=meta.get("mcp_tools", 0),
         tg_info=meta.get("tg_info", ""),
         sessions=state.frontend_services.sessions,
         localize=Localization(settings=state.frontend_services.settings).t,

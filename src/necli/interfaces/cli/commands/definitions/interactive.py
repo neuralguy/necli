@@ -194,7 +194,7 @@ async def agents(context: CommandContext) -> SlashResult:
     """Open agent management"""
     if context.services.presets is None:
         raise RuntimeError("Agent preset service is not configured")
-    await agents_interactive(service=context.services.presets, tools=context.services.tools, shell=context.shell, ui=context.shell.ui)
+    await agents_interactive(service=context.services.presets, tools=context.services.tools, services=context.services, shell=context.shell, ui=context.shell.ui)
     return SlashResult()
 
 

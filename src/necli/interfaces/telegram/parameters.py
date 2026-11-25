@@ -84,7 +84,7 @@ async def set_effort(
 ) -> None:
     """Store and display a reasoning effort value"""
     if value not in _EFFORT_VALUES:
-        await bridge.answer_callback(callback_query=cb, text="Unknown reasoning effort", show_alert=True)
+        await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.unknown_effort"), show_alert=True)
         return
 
     services.settings.set_value(key="reasoning_effort", value=value)
@@ -96,7 +96,7 @@ async def set_effort(
 async def _set_param(
     cb, parameter: str, raw: str, *, services: FrontendServices, bridge: TelegramBridge,
     state: TelegramMenuState, localization: Localization,
-) -> None:
+) -> bool:
     """Validate, store, and display one numeric generation parameter"""
     normalized = raw.strip().lower()
     reset_requested = not normalized or normalized in ("off", "-", "x", "none")
@@ -132,8 +132,7 @@ async def _set_param(
 
     if error is not None:
         await bridge.answer_callback(callback_query=cb, text=error, show_alert=True)
-        await show_params(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
-        return
+        return False
 
     services.settings.set_value(key=parameter, value=value)
     await services.runtime.refresh_active_model()
@@ -143,6 +142,7 @@ async def _set_param(
         shown = localization.t(key="params.default_provider")
     await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.saved", setting=parameter, value=shown))
     await show_params(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+    return True
 
 
 async def flow_param_input(
@@ -151,13 +151,16 @@ async def flow_param_input(
 ) -> None:
     """Read and apply one numeric generation parameter"""
     hints = {"temperature": localization.t(key="tgm.temp_hint"), "max_tokens": localization.t(key="tgm.tokens_hint")}
-    raw = await ask_value(hint_html=f"🎚 <b>{parameter}</b>\n{hints[parameter]}", bridge=bridge, state=state, localization=localization)
 
-    if raw is None:
-        await show_params(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
-        return
+    while True:
+        raw = await ask_value(hint_html=f"🎚 <b>{parameter}</b>\n{hints[parameter]}", bridge=bridge, state=state, localization=localization)
 
-    await _set_param(cb=cb, parameter=parameter, raw=raw, services=services, bridge=bridge, state=state, localization=localization)
+        if raw is None:
+            await show_params(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+            return
+
+        if await _set_param(cb=cb, parameter=parameter, raw=raw, services=services, bridge=bridge, state=state, localization=localization):
+            return
 
 
 def _role_preview(text: str, *, localization: Localization) -> str:

@@ -8,7 +8,7 @@ from necli.interfaces.cli.commands.activity_display import _diagnose, _refresh_s
 from necli.interfaces.cli.commands.maintenance_tasks import _schedule_recap_output
 from necli.interfaces.cli.commands.event_queue import BACKGROUND_COMMAND, TELEGRAM_ACTION_PREFIX, _queue_background_resume
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
-from necli.interfaces.cli.commands.turn_execution import _resume_agent_for_background, _run_turn
+from necli.interfaces.cli.commands.turn_execution import _resume_agent_for_background
 from necli.interfaces.cli.commands.slash import _handle_slash
 from necli.interfaces.cli.commands.slash_handler import _handle_compress, _handle_new_chat, handle_slash_result
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
@@ -72,7 +72,7 @@ async def _run_slash(*, state: InteractiveState, text: str, console) -> None:
             _diagnose(state=state, level="debug", event_name="terminal.slash_render_failed", message="Rendering slash output failed", error=exc)
 
         if action.plugin_prompt is not None:
-            await _run_turn(state=state, texts=[action.plugin_prompt], tg_bridge=state.telegram_bridge)
+            state.agent_queue.submit_user(text=action.plugin_prompt)
 
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.slash_failed", message="Slash command failed", error=exc, command=text.split(maxsplit=1)[0])

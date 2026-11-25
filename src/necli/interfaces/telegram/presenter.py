@@ -64,6 +64,10 @@ class TelegramEventHandler:
 
         if isinstance(event, StreamChunkReceived):
             self.bridge.start_typing()
+
+            if event.kind == "text":
+                self.bridge.stream_text(text=event.text)
+
             return
 
         if isinstance(event, ModelResponseReceived):
@@ -81,7 +85,11 @@ class TelegramEventHandler:
             if event.reasoning and self.settings.get(key="telegram_show_thinking", default=True):
                 self.mirror_reasoning(text=event.reasoning)
 
-            self.mirror_assistant(text=event.text, cancelled=event.cancelled)
+            message = format_assistant(text=event.text, cancelled=event.cancelled, settings=self.settings)
+
+            if not self.bridge.finish_stream(text=message) and message is not None:
+                self.bridge.send(text=message)
+
             return
 
         if isinstance(event, ToolFinished):

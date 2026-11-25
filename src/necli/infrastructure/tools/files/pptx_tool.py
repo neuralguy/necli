@@ -288,7 +288,12 @@ def _result(call: ToolCall, output: str, *, effects=(), artifacts=(), data=None)
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Assess filesystem risk for a requested presentation operation"""
     action = call.args.get("action", "")
-    paths = tuple(str(call.args[key]) for key in ("path", "out") if call.args.get(key))
+    paths = [str(call.args[key]) for key in ("path", "out") if call.args.get(key)]
+    paths.extend(
+        str(operation["image_path"])
+        for operation in call.args.get("operations", [])
+        if operation.get("op") == "add_picture" and operation.get("image_path")
+    )
     risk = "read_only"
     facts = [f"PPTX action: {action}"]
 
@@ -304,7 +309,7 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
                 facts.append("The target is outside the workspace or in a protected location")
                 break
 
-    return PermissionRequest(risk=RiskAssessment(level=risk, facts=tuple(facts)), operation="pptx", resources=paths, parameters={"action": action})
+    return PermissionRequest(risk=RiskAssessment(level=risk, facts=tuple(facts)), operation="pptx", resources=tuple(paths), parameters={"action": action})
 
 
 def read_pptx_compact(path: Path) -> str:

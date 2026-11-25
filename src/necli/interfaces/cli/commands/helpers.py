@@ -8,6 +8,8 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 from functools import partial
+from dataclasses import dataclass
+from importlib.metadata import version
 from traceback import format_exception
 from necli.core.ports.settings import SettingsPort
 
@@ -17,9 +19,9 @@ except ImportError:
     _termios = None
 
 from rich import box
-from rich.align import Align
-from rich.console import Console, Group
+from rich.console import Console, ConsoleOptions, Group, RenderResult
 from rich.markup import escape
+from rich.measure import Measurement
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -33,6 +35,7 @@ from necli.application.sessions.session import Session
 from necli.interfaces.shared.localization import Localization
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.formatting import format_tokens
+from necli.interfaces.cli.commands.git_status import _query_git
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -382,24 +385,21 @@ def _format_relative_time(timestamp: float) -> str:
     if not timestamp:
         return ""
 
-    delta = time.time() - timestamp
-
-    if delta < 60:
-        return "just now"
+    delta = max(0, time.time() - timestamp)
 
     if delta < 3_600:
-        return f"{int(delta // 60)}m ago"
+        return f"{int(delta // 60)}m"
 
     if delta < 86_400:
-        return f"{int(delta // 3_600)}h ago"
+        return f"{int(delta // 3_600)}h"
 
     if delta < 1_209_600:
-        return f"{int(delta // 86_400)}d ago"
+        return f"{int(delta // 86_400)}d"
 
     if delta < 5_184_000:
-        return f"{int(delta // 604_800)}w ago"
+        return f"{int(delta // 604_800)}w"
 
-    return f"{int(delta // 2_592_000)}mo ago"
+    return f"{int(delta // 2_592_000)}mo"
 
 
 def _build_left_content(
@@ -408,41 +408,64 @@ def _build_left_content(
     display_workdir: str,
     n_lsp: int = 0,
     n_mcp: int = 0,
-    mcp_tools: int = 0,
     telegram_info: str = "",
-    *, localize: Callable[..., str], active_api: str, colors: Callable[..., str],
+    *, localize: Callable[..., str], active_api: str, colors: Callable[..., str], git_summary: str,
 ) -> Group:
     """Build model, workspace, integration, and session welcome metadata"""
-    heading = Text()
-    heading.append(current_ui_settings().get(key="symbols.welcome") + "  ", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
-    heading.append(localize(key="welcome.tagline"), style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='success')}")
-    heading.append("\n")
-    heading.append(model, style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
-    api_id = active_api
-
-    if api_id:
-        heading.append(f"{current_ui_settings().get(key='symbols.metric_separator')}{api_id}", style=current_ui_settings().get(key="styles.secondary"))
-
+    heading = Text(
+        "███╗   ██╗███████╗ ██████╗██╗     ██╗\n"
+        "████╗  ██║██╔════╝██╔════╝██║     ██║\n"
+        "██╔██╗ ██║█████╗  ██║     ██║     ██║\n"
+        "██║╚██╗██║██╔══╝  ██║     ██║     ██║\n"
+        "██║ ╚████║███████╗╚██████╗███████╗██║\n"
+        "╚═╝  ╚═══╝╚══════╝ ╚═════╝╚══════╝╚═╝",
+        style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}",
+        no_wrap=True,
+        overflow="crop",
+    )
     metadata = Text("\n\n")
+    metadata.append(text=model, style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+
+    if active_api:
+        metadata.append(text=f" · {active_api}", style=current_ui_settings().get(key="styles.secondary"))
+
+    if git_summary:
+        metadata.append(text="\n")
+        metadata.append(text=git_summary, style=current_ui_settings().get(key="styles.secondary"))
+        changes_offset = len(git_summary)
+
+        for marker in (" +", " ~", " -"):
+            marker_offset = git_summary.find(marker)
+
+            if marker_offset >= 0:
+                changes_offset = min(changes_offset, marker_offset)
+
+        metadata.stylize(
+            style=colors(role="success"),
+            start=len(metadata) - len(git_summary) + changes_offset,
+            end=len(metadata),
+        )
+
+    metadata.append(text="\n")
     metadata.append("cwd  ", style=current_ui_settings().get(key="styles.secondary"))
     metadata.append(display_workdir, style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='success')}")
-
-    if n_lsp > 0:
-        metadata.append("\n")
-        metadata.append("lsp  ", style=current_ui_settings().get(key="styles.secondary"))
-        metadata.append(
-            localize(key="welcome.lsp_ready", n=n_lsp),
-            style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='success')}",
-        )
-        metadata.append(" (lazy)", style=current_ui_settings().get(key="styles.secondary"))
 
     if n_mcp > 0:
         metadata.append("\n")
         metadata.append("mcp  ", style=current_ui_settings().get(key="styles.secondary"))
         metadata.append(
-            localize(key="welcome.mcp_ready", n=n_mcp, tools=mcp_tools),
+            localize(key="welcome.mcp_ready", n=n_mcp),
             style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='success')}",
         )
+
+    if n_lsp > 0:
+        metadata.append(text="\n")
+        metadata.append(text="lsp  ", style=current_ui_settings().get(key="styles.secondary"))
+        metadata.append(
+            text=localize(key="welcome.lsp_ready", n=n_lsp),
+            style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='success')}",
+        )
+        metadata.append(text=" (lazy)", style=current_ui_settings().get(key="styles.secondary"))
 
     if telegram_info:
         metadata.append("\n")
@@ -462,25 +485,28 @@ def _build_left_content(
             style=current_ui_settings().get(key="styles.secondary"),
         )
 
-    return Group(Align.center(heading), metadata)
+    return Group(heading, metadata)
 
 
 def _build_right_content(*, sessions: FrontendSessionService, localize: Callable[..., str], colors: Callable[..., str], diagnostics: DiagnosticSink) -> Group:
     """Build welcome tips and recent-session information"""
     tips = Text()
     tips.append(localize(key="welcome.tips_title") + "\n", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
-    tips.append(localize(key="welcome.tip_type") + " ")
+    tips.append("  " + localize(key="welcome.tip_type") + " ")
     tips.append("/help", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
     tips.append(" " + localize(key="welcome.tip_help") + "\n", style=current_ui_settings().get(key="styles.secondary"))
-    tips.append(localize(key="welcome.tip_use") + " ")
+    tips.append("  " + localize(key="welcome.tip_use") + " ")
     tips.append("@file", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
     tips.append(" " + localize(key="welcome.tip_at") + "\n", style=current_ui_settings().get(key="styles.secondary"))
-    tips.append(localize(key="welcome.tip_press") + " ")
-    tips.append("Tab", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+    tips.append("  " + localize(key="welcome.tip_press") + " ")
+    tips.append("tab", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
     tips.append(" " + localize(key="welcome.tip_tab") + "\n", style=current_ui_settings().get(key="styles.secondary"))
-    tips.append(localize(key="welcome.tip_press") + " ")
-    tips.append("Ctrl+C", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
-    tips.append(" " + localize(key="welcome.tip_ctrl_c"), style=current_ui_settings().get(key="styles.secondary"))
+    tips.append("  " + localize(key="welcome.tip_press") + " ")
+    tips.append("ctrl+c", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+    tips.append(" " + localize(key="welcome.tip_ctrl_c") + "\n", style=current_ui_settings().get(key="styles.secondary"))
+    tips.append(text="  " + localize(key="welcome.tip_press") + " ")
+    tips.append(text="ctrl+d", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+    tips.append(text=" " + localize(key="welcome.tip_ctrl_d"), style=current_ui_settings().get(key="styles.secondary"))
     recent = Text()
     recent.append(
         "\n\n" + localize(key="welcome.recent") + "\n", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}"
@@ -497,7 +523,7 @@ def _build_right_content(*, sessions: FrontendSessionService, localize: Callable
             timestamp = session_data.get("updated_at") or session_data.get("created_at") or 0
             relative = _format_relative_time(timestamp=timestamp)
             title = (session_data.get("title") or session_data.get("id", ""))[:38]
-            recent.append(f"{relative:>7}  ", style=current_ui_settings().get(key="styles.secondary"))
+            recent.append(f"  {relative} ", style=current_ui_settings().get(key="styles.secondary"))
             recent.append(f"{title}\n")
 
         recent.append("/sessions", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
@@ -508,13 +534,51 @@ def _build_right_content(*, sessions: FrontendSessionService, localize: Callable
     return Group(tips, recent)
 
 
+@dataclass
+class WelcomeContent:
+    """Lay out welcome columns using the rendering terminal's available width"""
+
+    left: Group
+    right: Group
+    border_style: str
+
+    def __rich_measure__(self, console: Console, options: ConsoleOptions) -> Measurement:
+        """Size the panel to its content and column spacing"""
+        left_width = Measurement.get(console=console, options=options, renderable=self.left).maximum
+        right_width = Measurement.get(console=console, options=options, renderable=self.right).maximum
+        width = min(options.max_width, left_width + right_width + 8)
+        return Measurement(minimum=width, maximum=width)
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        """Render a continuous column divider or stack content on narrow terminals"""
+        left_width = Measurement.get(console=console, options=options, renderable=self.left).maximum
+        right_width = Measurement.get(console=console, options=options, renderable=self.right).maximum
+
+        if left_width + right_width + 8 > options.max_width:
+            yield Group(self.left, Text(""), self.right)
+            return
+
+        table = Table(
+            box=box.MINIMAL,
+            show_header=False,
+            show_edge=False,
+            padding=(0, 5, 0, 2),
+            pad_edge=False,
+            expand=False,
+            border_style=self.border_style,
+        )
+        table.add_column(width=left_width)
+        table.add_column(width=right_width)
+        table.add_row(self.left, self.right)
+        yield table
+
+
 def _build_welcome_panel(
     model: str,
     session: Session,
     workdir: str = ".",
     n_lsp: int = 0,
     n_mcp: int = 0,
-    mcp_tools: int = 0,
     tg_info: str = "",
     *, sessions: FrontendSessionService, localize: Callable[..., str], active_api: str, colors: Callable[..., str], diagnostics: DiagnosticSink,
 ) -> Panel:
@@ -528,38 +592,35 @@ def _build_welcome_panel(
     elif absolute_workdir.startswith(f"{home}{os.sep}"):
         display_workdir = f"~{absolute_workdir[len(home) :]}"
 
+    git_summary = _query_git(
+        workdir=absolute_workdir,
+        on_error=lambda operation, error: _diagnose(
+            diagnostics=diagnostics, event_name=f"terminal.welcome_{operation}_failed", error=error,
+        ),
+    )
     left = _build_left_content(
         model=model,
         session=session,
         display_workdir=display_workdir,
         n_lsp=n_lsp,
         n_mcp=n_mcp,
-        mcp_tools=mcp_tools,
         telegram_info=tg_info,
         localize=localize,
         active_api=active_api,
         colors=colors,
+        git_summary=git_summary,
     )
     right = _build_right_content(sessions=sessions, localize=localize, colors=colors, diagnostics=diagnostics)
 
-    if _console.size.width >= current_ui_settings().get(key="limits.welcome_columns_threshold"):
-        divider = Text("\n".join([current_ui_settings().get(key="symbols.vertical")] * current_ui_settings().get(key="limits.welcome_divider_lines")), style=f"{current_ui_settings().get(key='styles.secondary')} {colors(role='accent')}")
-        table = Table.grid(padding=tuple(current_ui_settings().get(key="paddings.welcome_grid")), expand=False, pad_edge=False)
-        table.add_column(width=current_ui_settings().get(key="limits.welcome_column_width"), no_wrap=False)
-        table.add_column(width=1, no_wrap=True)
-        table.add_column(width=current_ui_settings().get(key="limits.welcome_column_width"), no_wrap=False)
-        table.add_row(left, divider, right)
-        body = table
-    else:
-        body = Group(left, Text(""), right)
+    body = WelcomeContent(left=left, right=right, border_style=colors(role="accent"))
 
     return Panel(
         body,
         box=getattr(box, current_ui_settings().get(key="borders.welcome")),
-        title=Text(current_ui_settings().get(key="symbols.welcome"), style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}"),
+        title=Text(f"v{version(distribution_name=__package__.split('.')[0])}", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}"),
         title_align="left",
         border_style=colors(role="accent"),
-        padding=tuple(current_ui_settings().get(key="paddings.welcome")),
+        padding=(current_ui_settings().get(key="paddings.welcome")[0], 2),
         expand=False,
     )
 
@@ -570,7 +631,6 @@ def _print_welcome(
     workdir: str = ".",
     n_lsp: int = 0,
     n_mcp: int = 0,
-    mcp_tools: int = 0,
     tg_info: str = "",
     *, sessions: FrontendSessionService, localization: Localization, active_api: str, diagnostics: DiagnosticSink, colors: Callable[..., str],
 ) -> None:
@@ -582,7 +642,6 @@ def _print_welcome(
         workdir=workdir,
         n_lsp=n_lsp,
         n_mcp=n_mcp,
-        mcp_tools=mcp_tools,
         tg_info=tg_info,
         sessions=sessions,
         localize=localization.t,

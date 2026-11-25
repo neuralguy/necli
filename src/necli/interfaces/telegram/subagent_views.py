@@ -167,7 +167,8 @@ class _SubsView:
 
     def _release(self) -> None:
         """Clear this view from active navigation"""
-        self.owner._view = None
+        if self.owner._view is self:
+            self.owner._view = None
 
     async def _setup(self) -> None:
         """Create and pin the initial subagent card"""
