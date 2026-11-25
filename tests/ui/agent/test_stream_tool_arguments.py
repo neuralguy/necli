@@ -1,7 +1,9 @@
 import json
+from io import StringIO
 from unittest.mock import patch
 
 import pytest
+from rich.console import Console
 
 from necli.interfaces.cli.ui.agent import stream_view
 
@@ -94,9 +96,7 @@ def test_file_preview_uses_attribute_path(tool_name):
     ("tool_name", "key", "value"),
     [
         ("create_file", "path", "src/example.py"),
-        ("patch_file", "path", "src/example.py"),
         ("docx", "path", "report.docx"),
-        ("shell", "command", "pwd"),
         ("web_search", "queries", ["first", "second"]),
     ],
 )
@@ -120,6 +120,36 @@ def test_tool_preview_rendering_preserves_expansion(monkeypatch, expanded, tool_
         assert parts[1].plain == body
     else:
         assert len(parts) == 1
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+def test_shell_preview_stays_on_one_terminal_row(monkeypatch, expanded):
+    """Keep the decoded shell command to one row even in a narrow terminal"""
+    monkeypatch.setattr(target=stream_view, name="is_expanded_preview", value=lambda: expanded)
+    command = 'printf "%s\\n" "hello"\nprintf "%s" "' + "x" * 130
+    body = json.dumps(obj={"background": False, "command": command})[:-2]
+    rendered = stream_view.render_partial_tool(body=body, tool_name="shell")
+    (header,) = rendered.renderables
+    assert 'printf "%s\\n" "hello" printf "%s"' in header.plain
+
+    console = Console(file=StringIO(), width=55)
+
+    with console.capture() as captured:
+        console.print(rendered)
+
+    (line,) = captured.get().splitlines()
+    assert 'printf "%s\\n" "hello"' in line
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+def test_patch_preview_shows_only_path(monkeypatch, expanded):
+    """Show only the target path while a patch is being written in either mode"""
+    monkeypatch.setattr(target=stream_view, name="is_expanded_preview", value=lambda: expanded)
+    body = '{"path":"sample.py","patches":[{"find":"first","replace":"new'
+    rendered = stream_view.render_partial_tool(body=body, tool_name="patch_file")
+    (header,) = rendered.renderables
+
+    assert header.plain.partition("(")[2] == "sample.py)"
 
 
 def test_list_preview_does_not_decode_fourth_item():
@@ -150,7 +180,7 @@ def test_list_preview_does_not_decode_fourth_item():
         ("web_search", '{"queries":["first","second","third","fourth"]}', ("queries", "first, second, third, …")),
         ("web_fetch", '{"urls":["https://example.com', ("urls", "https://example.com")),
         ("docx", '{"path":"report.docx","blocks":["unfinished', ("path", "report.docx")),
-        ("shell", '{"command":"printf \\\"hello\\\\n\\\""}', ("command", 'printf "hello\n"')),
+        ("shell", '{"command":"printf \\\"hello\\\\n\\\""}', ("command", 'printf "hello\\n"')),
         ("shell", '{"command":"echo unfinished', ("command", "echo unfinished")),
         ("poll", '{"question":"Pick \\u0061n option', ("question", "Pick an option")),
         ("plan", '{"action":"create","steps":[', ("action", "create")),

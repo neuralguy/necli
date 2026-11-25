@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from rich.console import Console
+from rich.style import Style
 from rich.syntax import Syntax
 from rich.text import Text
 
@@ -1015,34 +1016,33 @@ class GitOverlay(Overlay):
             commit = self.commits[index]
             selected = index == self.commit_index
             prefix = "   "
-            author = ""
 
             if selected:
                 prefix = f" {current_ui_settings().get(key='menu_icons.cursor')} "
 
-            if commit.author:
-                author = paint(text=_safe_terminal(text=commit.author), role="info")
-
-            author_text = ""
-
-            if author:
-                author_text = "  " + author
-
-            line = (
-                prefix
-                + paint(text=commit.short_sha, role="warning", bold=True)
-                + "  "
-                + paint(text=commit.date, role="dim_alt", dim=not selected)
-                + author_text
-                + "  "
-                + _safe_terminal(text=commit.subject).replace("\n", " ")
+            line = Text(text=prefix)
+            line.append(text=commit.short_sha, style=Style(color=t(role="warning"), bold=True))
+            line.append(text="  ")
+            line.append(
+                text=commit.date,
+                style=Style(color=t(role="dim_alt"), dim=not selected),
             )
 
-            if selected:
-                line = role_bg(role="bg_select") + ansi_style(name="strong") + line
-                line += " " * max(0, width - cell_width(s=line) - 1) + RESET
+            if commit.author:
+                line.append(text="  ")
+                line.append(
+                    text=_safe_terminal(text=commit.author),
+                    style=Style(color=t(role="info")),
+                )
 
-            output.append(clip(s=line, width=width - 1))
+            line.append(text="  " + _safe_terminal(text=commit.subject).replace("\n", " "))
+            line.truncate(max_width=max(0, width - 1), overflow="ellipsis")
+
+            if selected:
+                line.pad_right(count=max(0, width - 1 - line.cell_len))
+                line.stylize_before(style=Style(bgcolor=t(role="bg_select"), bold=True))
+
+            output.append(self._bridge.to_ansi(renderable=line, width=width))
 
         if below:
             output.append(more_note(n=below, up=False))

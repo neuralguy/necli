@@ -4,9 +4,9 @@ import httpx
 import pytest
 
 from necli.bootstrap.providers import create_provider_services
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.providers import ProviderCommand
 from necli.infrastructure.providers import chatgpt_plugin
-from necli.infrastructure.providers.chatgpt import discovery as chatgpt_discovery
 from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.provider_plugins import ProviderPlugin
 
@@ -214,16 +214,15 @@ def test_compatible_http_catalogs(provider_service, monkeypatch, local):
     ("model_id", "input_price", "output_price"),
     [
         ("gpt-6-luna", 0.1, 0.5),
-        ("gpt-6-astra", 10.0, 50.0),
-        ("gpt-6.1-sol", 2.0, 10.0),
         ("gpt-6.1-terra", 1.0, 5.0),
-        ("unknown-model", 0.0, 0.0),
+        ("gpt-6.2-sol", 0.0, 0.0),
+        ("gpt-6.2-astra", 0.0, 0.0),
     ],
 )
 def test_chatgpt_sync_persists_catalog_prices(
-    provider_service, monkeypatch, model_id, input_price, output_price
+    provider_service, model_id, input_price, output_price
 ):
-    """Replace saved zero prices through authenticated discovery and provider reload"""
+    """Replace saved zero prices through built-in discovery and provider reload"""
     provider_service.execute(
         command=ProviderCommand(
             provider_id="subscription", action="template_create", values={"template_id": "chatgpt"}
@@ -234,44 +233,20 @@ def test_chatgpt_sync_persists_catalog_prices(
             provider_id="subscription", action="model_add", values={"model_id": model_id}
         )
     )
-    client_class = httpx.AsyncClient
-
-    async def access(*, provider_id, force_refresh):
-        """Supply authentication for the configured subscription"""
-        assert provider_id == "subscription"
-        return "test-token", "test-account"
-
-    def respond(request):
-        """Serve a visible model and a hidden model through the catalog endpoint"""
-        assert request.url.path.endswith("/models")
-        assert request.headers["Authorization"] == "Bearer test-token"
-        assert request.headers["ChatGPT-Account-Id"] == "test-account"
-        return httpx.Response(
-            status_code=200,
-            json={"models": [
-                {"slug": model_id, "display_name": model_id, "visibility": "list", "context_window": 200000},
-                {"slug": "hidden", "display_name": "Hidden", "visibility": "hide"},
-            ]},
-        )
-
-    def client(**kwargs):
-        """Exercise HTTP discovery with an isolated catalog transport"""
-        return client_class(transport=httpx.MockTransport(handler=respond), **kwargs)
-
-    monkeypatch.setattr(chatgpt_discovery, "get_chatgpt_access", access)
-    monkeypatch.setattr(chatgpt_discovery.httpx, "AsyncClient", client)
     stats = provider_service.sync_models(provider_id="subscription", replace=True)
     provider = provider_service.get_provider(provider_id="subscription")
+    model = next(item for item in provider.models if item.model_id == model_id)
 
-    assert stats["total"] == 1
-    assert len(provider.models) == 1
-    assert provider.models[0].model_id == model_id
-    assert provider.models[0].input_price == input_price
-    assert provider.models[0].output_price == output_price
-    assert provider.models[0].context_window == 200000
+    assert stats["total"] == 4
+    assert [item.model_id for item in provider.models] == [
+        "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"
+    ]
+    assert model.input_price == input_price
+    assert model.output_price == output_price
+    assert model.context_window == DEFAULT_CONTEXT_LIMIT
 
 
-def test_chatgpt_sync_repairs_default(provider_service, monkeypatch):
+def test_chatgpt_sync_repairs_default(provider_service):
     """Apply subscription-owned default repair after replacement discovery"""
     provider_service.execute(
         command=ProviderCommand(
@@ -289,23 +264,15 @@ def test_chatgpt_sync_repairs_default(provider_service, monkeypatch):
         command=ProviderCommand(provider_id="subscription", values={"default_model": "old-model"})
     )
 
-    async def fetch(**kwargs):
-        """Supply a bounded subscription discovery response"""
-        return [
-            {
-                "id": "new-model",
-                "display_name": "New",
-                "context_window": 100000,
-                "input_price": 0.0,
-                "output_price": 0.0,
-            }
-        ]
-
-    monkeypatch.setattr(chatgpt_discovery, "_fetch_chatgpt", fetch)
     stats = provider_service.sync_models(provider_id="subscription", replace=True)
 
-    assert stats == {"added": ["new-model"], "kept": [], "removed": ["old-model"], "total": 1}
-    assert provider_service.get_provider(provider_id="subscription").default_model == "new-model"
+    assert stats == {
+        "added": ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"],
+        "kept": [],
+        "removed": ["old-model"],
+        "total": 4,
+    }
+    assert provider_service.get_provider(provider_id="subscription").default_model == "gpt-6-luna"
 
 
 @pytest.mark.asyncio
@@ -347,8 +314,8 @@ async def test_discovery_from_running_event_loop(provider_service, provider_bund
     )
 
 
-def test_chatgpt_hooks_are_composition_scoped(tmp_path, monkeypatch):
-    """Synchronizing one subscription must not edit another provider configuration."""
+def test_chatgpt_hooks_are_composition_scoped(tmp_path):
+    """Synchronizing one subscription must not edit another provider configuration"""
     first_config = ApiConfiguration(file=tmp_path / "first.json")
     second_config = ApiConfiguration(file=tmp_path / "second.json")
     first = create_provider_services(
@@ -381,21 +348,8 @@ def test_chatgpt_hooks_are_composition_scoped(tmp_path, monkeypatch):
             )
         )
 
-    async def fetch(**kwargs):
-        """Return a fixed catalog for both isolated compositions."""
-        return [
-            {
-                "id": "new-model",
-                "display_name": "New",
-                "context_window": 100000,
-                "input_price": 0.0,
-                "output_price": 0.0,
-            }
-        ]
-
-    monkeypatch.setattr(chatgpt_discovery, "_fetch_chatgpt", fetch)
     first.providers.sync_models(provider_id="subscription", replace=True)
-    assert first.providers.get_provider(provider_id="subscription").default_model == "new-model"
+    assert first.providers.get_provider(provider_id="subscription").default_model == "gpt-6-luna"
     assert second.providers.get_provider(provider_id="subscription").default_model == "old-model"
     assert {
         model.model_id for model in second.providers.get_provider(provider_id="subscription").models

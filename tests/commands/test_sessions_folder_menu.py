@@ -2,12 +2,37 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from rich.console import Console
+from rich.text import Text
 
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.menu import select_session_menu
+from necli.interfaces.cli.ui.menu import row_line, select_session_menu
 from necli.interfaces.shared.localization import Localization
+
+
+@pytest.mark.parametrize("selected", [True, False])
+def test_session_columns_preserve_row_emphasis(bound_ui_settings, selected):
+    """Keep selection emphasis consistent across independently styled cells"""
+    ui = UiDependencies(
+        settings=bound_ui_settings,
+        localization=Localization(settings=bound_ui_settings),
+        display=SimpleNamespace(),
+    )
+    rendered = Text.from_ansi(text=row_line(
+        cells=[("Session", ""), ("  2h", "\x1b[2m"), ("  125K", "\x1b[2m")],
+        width=80,
+        selected=selected,
+        ui=ui,
+    ))
+    segments = list(rendered.render(console=Console()))
+    content = "".join(segment.text for segment in segments)
+    assert content.strip().endswith("Session  2h  125K")
+
+    for segment in segments:
+        if segment.text.strip():
+            assert bool(segment.style.bold) == selected
 
 
 @pytest.mark.parametrize("has_local", [True, False])

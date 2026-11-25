@@ -28,8 +28,8 @@ from necli.application.workspace_context import get_working_dir
 from necli.interfaces.cli.ui.text_layout import clip_visible
 
 
-def _partial_json_argument(body: str, key: str) -> object:
-    """Decode only the requested argument and a bounded list preview"""
+def _json_argument_start(body: str, key: str) -> int:
+    """Locate the first character of an argument value"""
     position = body.find(f'"{key}"')
 
     while position >= 0:
@@ -45,11 +45,38 @@ def _partial_json_argument(body: str, key: str) -> object:
         position = body.find(f'"{key}"', position)
 
     if position < 0:
-        return None
+        return len(body)
 
     while position < len(body) and body[position].isspace():
         position += 1
 
+    return position
+
+
+def _partial_json_string(fragment: str) -> str:
+    """Decode a string fragment up to any unfinished escape sequence"""
+    partial = fragment[1:]
+
+    if (len(partial) - len(partial.rstrip("\\"))) % 2:
+        partial = partial[:-1]
+
+    try:
+        text = json.loads(s=f'"{partial}"')
+    except json.JSONDecodeError as error:
+        if error.msg != "Invalid \\uXXXX escape":
+            return ""
+
+        text = json.loads(s=f'"{partial[:error.pos - 2]}"')
+
+    if text and 0xD800 <= ord(text[-1]) <= 0xDBFF:
+        return text[:-1]
+
+    return text
+
+
+def _partial_json_argument(body: str, key: str) -> object:
+    """Decode only the requested argument and a bounded list preview"""
+    position = _json_argument_start(body=body, key=key)
     array = position < len(body) and body[position] == "["
 
     if array:
@@ -72,18 +99,7 @@ def _partial_json_argument(body: str, key: str) -> object:
             value, position = decoder.raw_decode(s=body, idx=position)
         except json.JSONDecodeError:
             if body[position] == '"':
-                partial = body[position + 1:]
-                trailing_backslashes = len(partial) - len(partial.rstrip("\\"))
-
-                if trailing_backslashes % 2:
-                    partial = partial[:-1]
-
-                try:
-                    value = json.loads(s=f'"{partial}"')
-                except json.JSONDecodeError:
-                    value = partial
-
-                values.append(value)
+                values.append(_partial_json_string(fragment=body[position:]))
 
             break
 
@@ -147,10 +163,10 @@ def _partial_tool_primary_argument(
         )
 
     for candidate in candidates:
-        value = _partial_json_argument(body=body, key=candidate)
-
         if tool_name == "shell" and not body.lstrip().startswith("{"):
-            value = body.strip()
+            value = body.strip().replace("\\n", "\n")
+        else:
+            value = _partial_json_argument(body=body, key=candidate)
 
         if value in (None, "", [], {}):
             # Match one quoted tool attribute such as path="value"
@@ -177,9 +193,7 @@ def _partial_tool_primary_argument(
 
         text = str(value).strip()
 
-        if tool_name == "shell":
-            text = text.replace("\\n", "\n")
-        else:
+        if tool_name != "shell":
             text = text.replace("\n", " ")
 
         if candidate in {"path", "file", "file_path"}:
@@ -214,16 +228,27 @@ def render_partial_tool(
         tool_name=tool_name,
         attrs_header=attrs_header,
     )
+    heading_only = tool_name in {"shell", "patch_file"}
     header = Text()
+
+    if heading_only:
+        header.no_wrap = True
+        header.overflow = "ellipsis"
+
     header.append(f"{spinner_frame or ui_for_render().get(path='symbols.active')} ", style=f"{ui_for_render().get(path='styles.strong')} {color}")
     header.append(display_name, style=f"{ui_for_render().get(path='styles.strong')} {color}")
 
     if primary and primary[1]:
+        _, argument = primary
+
+        if tool_name == "shell":
+            argument = clip_visible(s=" ".join(argument.splitlines()), width=ui_for_render().get(path="limits.tool_argument_width"))
+
         header.append("(", style=f"{ui_for_render().get(path='styles.strong')} {color}")
-        header.append(primary[1], style=t(role="dim_text"))
+        header.append(argument, style=t(role="dim_text"))
         header.append(")", style=f"{ui_for_render().get(path='styles.strong')} {color}")
 
-    if is_expanded_preview():
+    if not heading_only and is_expanded_preview():
         return Group(header, Text(text=body, style=t(role="dim_text")))
 
     return Group(header)

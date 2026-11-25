@@ -16,6 +16,43 @@ from necli.interfaces.cli.commands.menus import git as menu
 from necli.interfaces.cli.ui.shell_layout import ShellLayoutMixin
 
 
+@pytest.mark.parametrize("subject", ["last", "long subject " * 30])
+def test_commit_browser_preserves_metadata_when_subject_is_clipped(bound_ui_settings, subject):
+    """Keep commit metadata and safe repository text in clipped history rows"""
+    overlay = menu.GitOverlay(
+        snapshot=GitSnapshot(root=".", branch="main", files=[]),
+        commits=[
+            GitCommit(
+                sha="deadbeef",
+                short_sha="deadbeef",
+                date="2026-11-16",
+                subject=subject,
+                author="Alice\x1b",
+            ),
+            GitCommit(
+                sha="cafebabe",
+                short_sha="cafebabe",
+                date="2026-11-15",
+                subject="previous",
+                author="Bob",
+            ),
+        ],
+        git=Mock(),
+        diagnostics=Mock(),
+    )
+    lines = overlay._commits_body(width=80, budget=6)
+    selected = Text.from_ansi(text=lines[0]).plain.rstrip()
+
+    cursor = bound_ui_settings.get(key="menu_icons.cursor")
+    metadata, rendered_subject = selected.rsplit(sep="  ", maxsplit=1)
+    assert metadata == f" {cursor} deadbeef  2026-11-16  Alice␛"
+
+    if subject == "last":
+        assert rendered_subject == subject
+
+    assert Text.from_ansi(text=lines[1]).plain == "   cafebabe  2026-11-15  Bob  previous"
+
+
 class Sink:
     def __init__(self):
         self.events = []

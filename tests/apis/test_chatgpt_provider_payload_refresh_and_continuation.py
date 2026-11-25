@@ -6,8 +6,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.provider_definitions import ApiProviderDefinition
-from necli.infrastructure.providers.chatgpt import discovery, transport, usage
+from necli.infrastructure.providers.chatgpt import auth, discovery, transport, usage
 from necli.infrastructure.providers.custom import create_custom_provider
 from necli.infrastructure.providers.model_gateway import _provider_defaults
 
@@ -68,46 +69,39 @@ def test_provider_payload_translates_pro_fast_and_effort_modes(pro, effort, kind
         assert "reasoning" not in payload
 
 
-def test_discovery_refreshes_oauth_token_after_unauthorized_response(monkeypatch) -> None:
-    """Assert bounded mock HTTP discovery requests a refreshed OAuth token"""
-    requests = []
-    refresh_states = []
+@pytest.mark.parametrize("provider_id", ["chatgpt", "chatgpt-2"])
+def test_discovery_returns_fixed_catalog_without_network_or_token_refresh(monkeypatch, provider_id):
+    """Return the exact built-in models even when HTTP and authentication are unavailable"""
+    def unavailable(**kwargs):
+        """Reject attempts to reach HTTP or OAuth during catalog discovery"""
+        pytest.fail(reason="Fixed catalog discovery attempted HTTP or OAuth access")
 
-    class Client:
-        def __init__(self, **kwargs) -> None:
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args) -> None:
-            return None
-
-        async def get(self, **kwargs):
-            requests.append(kwargs)
-            if len(requests) == 1:
-                return httpx.Response(status_code=401, request=httpx.Request("GET", kwargs["url"]))
-            return httpx.Response(
-                status_code=200,
-                json={"models": [{"slug": "model", "display_name": "Model", "visibility": "list"}]},
-                request=httpx.Request("GET", kwargs["url"]),
-            )
-
-    async def access(*, provider_id: str, force_refresh: bool = False):
-        assert provider_id == "chatgpt"
-        refresh_states.append(force_refresh)
-        return ("refreshed-token" if force_refresh else "initial-token", "account")
-
-    monkeypatch.setattr(discovery.httpx, "AsyncClient", Client)
-    monkeypatch.setattr(discovery, "get_chatgpt_access", access)
-
-    models = asyncio.run(
-        discovery._fetch_chatgpt(provider_id="chatgpt", base_url="https://example.invalid", timeout=1, proxy="")
+    monkeypatch.setattr(target=httpx, name="AsyncClient", value=unavailable)
+    monkeypatch.setattr(target=auth, name="get_chatgpt_access", value=unavailable)
+    definition = ApiProviderDefinition(
+        id=provider_id,
+        name="Subscription",
+        type="chatgpt",
+        base_url="https://example.invalid",
+        proxy="http://proxy.invalid",
     )
+    models = asyncio.run(main=discovery.discover_models(definition=definition))
 
-    assert [item["id"] for item in models] == ["model"]
-    assert refresh_states == [False, True]
-    assert requests[-1]["headers"]["Authorization"] == "Bearer refreshed-token"
+    assert models == [
+        {
+            "id": model_id,
+            "display_name": display_name,
+            "context_window": DEFAULT_CONTEXT_LIMIT,
+            "input_price": input_price,
+            "output_price": output_price,
+        }
+        for model_id, display_name, input_price, output_price in (
+            ("gpt-6-luna", "GPT-6 Luna", 0.1, 0.5),
+            ("gpt-6.1-terra", "GPT-6.1 Terra", 1.0, 5.0),
+            ("gpt-6.2-sol", "GPT-6.2 Sol", 0.0, 0.0),
+            ("gpt-6.2-astra", "GPT-6.2 Astra", 0.0, 0.0),
+        )
+    ]
 
 
 def test_usage_refresh_publishes_snapshot_to_subscribers(monkeypatch) -> None:

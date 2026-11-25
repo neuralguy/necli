@@ -793,7 +793,7 @@ class CardMenu(overlays.SelectOverlay):
 
             lines.append(
                 overlays.row(
-                    label=columns(cells=cells, plain=selected),
+                    label=columns(cells=cells),
                     selected=selected,
                     width=width,
                     mark=mark,

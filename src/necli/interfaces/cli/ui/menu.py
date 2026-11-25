@@ -139,11 +139,8 @@ def row_avail(width: int, mark: str = "") -> int:
     return max(4, width - 1 - ui_for_render().get(path="spacing.menu_row_indent") - mark_width)
 
 
-def columns(cells, *, plain: bool = False) -> str:
+def columns(cells) -> str:
     """Join styled column fragments into row content"""
-    if plain:
-        return "".join(text for text, _style in cells)
-
     parts: list[str] = []
 
     for text, style in cells:
@@ -181,7 +178,7 @@ def row_line(
 ) -> str:
     """Render aligned columns through the shared row primitive"""
     return row(
-        label=columns(cells=cells, plain=selected),
+        label=columns(cells=cells),
         selected=selected,
         selected_bg_color=selected_bg_color,
         width=width,

@@ -190,6 +190,75 @@ def test_closing_provider_stream_closes_websocket():
     asyncio.run(main=scenario())
 
 
+@pytest.mark.parametrize("websocket", [False, True])
+@pytest.mark.parametrize(
+    "event_type,index_key",
+    [
+        ("response.reasoning_summary_text.delta", "summary_index"),
+        ("response.reasoning_text.delta", "content_index"),
+    ],
+)
+def test_chatgpt_stream_separates_reasoning_parts(monkeypatch, websocket, event_type, index_key):
+    """Deliver space-separated thoughts without changing words or existing whitespace"""
+    events = [
+        {"type": event_type, "item_id": item, "output_index": output, index_key: part, "delta": delta}
+        for item, output, part, delta in [
+            ("first", 0, 0, "Patch"),
+            ("first", 0, 1, ""),
+            ("first", 0, 0, "ing extraction logic"),
+            ("first", 0, 1, "Preparing patch decoder "),
+            ("first", 0, 2, "Improving partial escape decoding"),
+            ("second", 1, 2, "Handling partial escape cleanup"),
+            ("second", 1, 3, " Refining patch"),
+        ]
+    ]
+    events.append({"type": "response.completed", "response": {}})
+    monkeypatch.setattr(target=transport, name="schedule_chatgpt_usage_refresh", value=lambda **kwargs: None)
+    provider = ChatGPTProvider(model="model", streaming=True)
+
+    if websocket:
+        async def stream(*, payload):
+            """Deliver decoded WebSocket events"""
+            for event in events:
+                yield event
+
+        provider._websocket_enabled = True
+        provider._websocket = SimpleNamespace(stream=stream)
+    else:
+        async def headers(*, force_refresh):
+            """Supply headers without accessing stored credentials"""
+            return {}
+
+        def respond(request):
+            """Deliver the same events over SSE"""
+            return httpx.Response(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                text="".join(f"data: {json.dumps(obj=event)}\n\n" for event in events),
+            )
+
+        monkeypatch.setattr(target=provider, name="_headers", value=headers)
+        monkeypatch.setattr(
+            target=provider, name="_client_kwargs",
+            value=lambda params: {"transport": httpx.MockTransport(handler=respond)},
+        )
+
+    async def scenario():
+        """Assert the emitted deltas already contain their separators before completion"""
+        chunks = [chunk async for chunk in provider.astream(messages=[])]
+        assert [chunk.additional_kwargs["reasoning_content"] for chunk in chunks[:-1]] == [
+            "Patch",
+            "ing extraction logic",
+            " Preparing patch decoder ",
+            "Improving partial escape decoding",
+            " Handling partial escape cleanup",
+            " Refining patch",
+        ]
+        assert chunks[-1].response_metadata["stream_complete"] is True
+
+    asyncio.run(main=scenario())
+
+
 def test_retry_closes_stream_after_callback_failure_with_confirmed_tool_call():
     """Close a suspended provider when callback processing fails after confirmation"""
     closed = []

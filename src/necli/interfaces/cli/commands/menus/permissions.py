@@ -99,7 +99,7 @@ async def permissions_interactive(*, permissions: PermissionSettings, services: 
     cursor = 0
 
     while True:
-        tools = [str(tool["name"]) for tool in services.tools.list_tools()]
+        tools = [str(tool["name"]) for tool in services.tools.list_tools() if tool["name"] not in {"finish", "compress_history", "poll"}]
         items = [_tool_item(tool=tool, permissions=permissions, ui=ui) for tool in tools]
         items.append({"skip": True})
 

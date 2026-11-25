@@ -15,6 +15,7 @@ from prompt_toolkit.layout import Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.output import DummyOutput
 
+from necli.application.prompts.runtime_events import format_runtime_event
 from necli.application.sessions.session import Session
 from necli.interfaces.cli.commands.menus.stats import (
     Snapshot,
@@ -99,6 +100,39 @@ def overview_session() -> tuple[Session, Mock]:
         input_tokens=200, output_tokens=70, cache_read_tokens=20, model="gpt-5",
     )
     return session, catalog
+
+
+@pytest.mark.parametrize("event_before_user", [False, True])
+def test_stats_turns_only_start_from_user_messages(overview_session, event_before_user):
+    """Keep runtime events out of turns while retaining continuation usage"""
+    session, catalog = overview_session
+    event = session.add_runtime_event(
+        content=format_runtime_event(kind="background_work_finished", content="Task completed"),
+        model="gpt-5",
+    )
+
+    if event_before_user:
+        session.messages.remove(event)
+        session.messages.insert(0, event)
+
+    session.add_assistant_message(
+        content="Background result processed", model="gpt-5",
+        usage={"input": 200, "output": 50},
+    )
+    session.add_user_message(content="Next task", model="gpt-5")
+    session.add_assistant_message(
+        content="Done", model="gpt-5", usage={"input": 100, "output": 20},
+    )
+
+    snap = collect(session=session, active_model="gpt-5", catalog=catalog)
+
+    assert [(turn.num, turn.prompt) for turn in snap.turns] == [
+        (1, "Update API"), (2, "Next task"),
+    ]
+    assert [(turn.replies, turn.input_tokens, turn.output_tokens) for turn in snap.turns] == [
+        (2, 1700, 350), (1, 100, 20),
+    ]
+    assert snap.turns[0].cost == pytest.approx(0.0044)
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])

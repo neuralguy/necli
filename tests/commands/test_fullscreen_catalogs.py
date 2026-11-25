@@ -9,7 +9,7 @@ from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.core.models.skills import SkillSummary
 from necli.interfaces.cli.commands.menus import skills, tools
 from necli.interfaces.cli.commands.menus._style import CardMenu
-from necli.interfaces.cli.ui import menu
+from necli.interfaces.cli.ui import menu, overlays
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlays import cell_width, strip_ansi
@@ -62,6 +62,51 @@ def test_card_catalog_search_and_scroll(presentation, width):
         nested = CardMenu(items=items[:1], shell=shell, ui=ui, title="Tool action")
         nested.shell = shell
         assert not nested.restore_input_to_bottom
+
+
+@pytest.mark.parametrize("catalog", [False, True])
+def test_card_rows_preserve_column_content_when_selected(presentation, monkeypatch, catalog):
+    """Pass identical styled content to selected and unselected rows"""
+    ui = presentation
+    shell = SimpleNamespace(overlay_budget=lambda: 18, overlay_buffer=SimpleNamespace(text="", cursor_position=0))
+    item = {"label": "read", "hint": "session", "badge": "allow", "badge_style": "success", "cols": ["Enabled"]}
+    captured = []
+    original_row = menu.row
+
+    def capture_row(**kwargs):
+        """Record row content while exercising the actual renderer"""
+        captured.append(kwargs)
+        return original_row(**kwargs)
+
+    monkeypatch.setattr(target=overlays, name="row", value=capture_row)
+
+    with use_ui_settings(settings=ui.settings):
+        overlay = CardMenu(items=[item, dict(item)], shell=shell, ui=ui, catalog=catalog)
+        overlay.render(width=120)
+
+    rows = [entry for entry in captured if "read" in entry["label"]]
+    assert len(rows) == 2
+    assert rows[0]["selected"] is True
+    assert rows[1]["selected"] is False
+    assert rows[0]["label"] == rows[1]["label"]
+
+
+def test_model_rows_preserve_column_content_when_selected(presentation, monkeypatch):
+    """Keep the styled column payload unchanged across model row selection"""
+    ui = presentation
+    cells = [("model-id", menu.Palette(ui=ui).accent), ("  128K", menu.Palette(ui=ui).dim)]
+    captured = []
+    original_row = menu.row
+
+    def capture_row(**kwargs):
+        """Record content passed to the actual row renderer"""
+        captured.append(kwargs["label"])
+        return original_row(**kwargs)
+
+    monkeypatch.setattr(target=menu, name="row", value=capture_row)
+    menu.row_line(cells=cells, width=80, selected=False, ui=ui)
+    menu.row_line(cells=cells, width=80, selected=True, ui=ui)
+    assert captured == [menu.columns(cells=cells), menu.columns(cells=cells)]
 
 
 def test_skills_catalog_render_and_creation(presentation, monkeypatch):

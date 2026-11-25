@@ -59,7 +59,7 @@ class LiveShell(ShellOutputMixin):
         self.output.append(self.bridge.to_ansi(renderable=renderable, width=100))
 
 
-@pytest.mark.parametrize("phase", ["reasoning", "answer", "tool"])
+@pytest.mark.parametrize("phase", ["reasoning", "answer", "shell", "patch"])
 async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
     """Toggle through real key input without losing or duplicating live output"""
     shell = LiveShell()
@@ -68,7 +68,8 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
     projection.render_store.add_user(text="question")
     projection.render_store.add(kind="raw_console", payload={"command": "/stats", "output": "Session statistics\n"})
     answer = "\n".join(f"answer-line-{index}" for index in range(80))
-    arguments = '{"command":"live command","background":true}'
+    arguments = '{"command":"live command\\nnext command","background":true}'
+    patch_arguments = '{"path":"sample.py","patches":[{"find":"first old line","replace":"first new line"},{"find":"old line","replace":"new line'
     diagnostics = []
     state = SimpleNamespace(
         projection=projection,
@@ -90,8 +91,10 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
 
             if phase == "answer":
                 projection.stream.emit(event=StreamChunkReceived(kind="finish", text=f"closed paragraph\n\n{answer}"))
-            elif phase == "tool":
+            elif phase == "shell":
                 projection.stream.emit(event=NativeToolProgress(index=0, name="shell", arguments=arguments))
+            elif phase == "patch":
+                projection.stream.emit(event=NativeToolProgress(index=0, name="patch_file", arguments=patch_arguments))
 
             providers = dict(shell._dynamic)
             original_items = list(projection.render_store.items)
@@ -135,8 +138,15 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
 
                         if phase == "answer":
                             assert Text.from_ansi(text=visible).plain.split() == answer.split()
-                        elif phase == "tool":
-                            assert ('"background":true' in visible) == expanded
+                        elif phase == "shell":
+                            assert visible.count("live command") == 1
+                            assert '"background"' not in visible
+                            assert "live command next command" in visible
+                        elif phase == "patch":
+                            assert "sample.py" in visible
+                            assert '"patches"' not in visible
+                            assert "old line" not in visible
+                            assert "new line" not in visible
                 finally:
                     app.exit()
                     await runner
@@ -167,8 +177,11 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
                 assert "live thought" in dynamic
             elif phase == "answer":
                 assert "answer-line-79" in dynamic
+            elif phase == "shell":
+                assert dynamic.count("live command") == 1
             else:
-                assert "live command" in dynamic
+                assert "sample.py" in dynamic
+                assert "new line" not in dynamic
 
             projection.stream.emit(event=StreamChunkReceived(text="finished answer"))
             projection.stream.emit(event=StreamLifecycleEvent(kind="finished", text="finished answer", reasoning="live thought"))

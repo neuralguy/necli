@@ -191,7 +191,7 @@ def _collect_turns(session: Session, *, catalog: ModelStatisticsCatalog) -> list
     prices: dict[str, tuple[float, float]] = {}
 
     for msg in session.messages:
-        if msg.role == "user":
+        if msg.role == "user" and not msg.synthetic:
             current = Turn(
                 num=len(turns) + 1,
                 ts=msg.timestamp,

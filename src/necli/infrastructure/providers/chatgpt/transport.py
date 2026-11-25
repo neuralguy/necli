@@ -442,7 +442,11 @@ class ChatGPTProvider(BaseProvider):
     async def _stream_response_events(
         self, events: AsyncIterator[dict[str, Any]]
     ) -> AsyncIterator[AIMessageChunk]:
+        """Translate response events and preserve boundaries between reasoning parts"""
         argument_items: set[str] = set()
+        reasoning_part = None
+        reasoning_ends_with_space = False
+
         async for event in events:
             event_type = str(event.get("type") or "")
             if event_type == "response.output_text.delta":
@@ -452,6 +456,27 @@ class ChatGPTProvider(BaseProvider):
                 "response.reasoning_text.delta",
             }:
                 delta = str(event.get("delta") or "")
+
+                if not delta:
+                    continue
+
+                part = (
+                    event_type,
+                    event.get("item_id"),
+                    event.get("output_index"),
+                    event.get("summary_index", event.get("content_index")),
+                )
+
+                if (
+                    reasoning_part is not None
+                    and part != reasoning_part
+                    and not reasoning_ends_with_space
+                    and not delta[0].isspace()
+                ):
+                    delta = f" {delta}"
+
+                reasoning_part = part
+                reasoning_ends_with_space = delta[-1].isspace()
                 yield AIMessageChunk(content="", additional_kwargs={"reasoning_content": delta})
             elif event_type == "response.output_item.added":
                 item = event.get("item") or {}

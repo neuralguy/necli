@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.35.1] — 2026-11-18
+
+Version 3.35.1 collapses live previews to one line and makes log directories identifiable
+
+### Changed
+
+- **Live command and patch previews collapsed into a single line**
+- **Log directory names carry date and time**
+- The ChatGPT OAuth model list was pinned
+
+### Fixed
+
+- Fixed colors and row selection in commit history
+- Fixed column weight for the selected session
+- Fixed live command and patch previews
+- Fixed thoughts being concatenated in ChatGPT OAuth
+
+### Removed
+
+- Removed creation of empty logs
+
 ## [3.35.0] — 2026-11-16
 
 Version 3.35 reworks read pagination, bounds replay history, and rebuilds the context indicator

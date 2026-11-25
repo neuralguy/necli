@@ -10,17 +10,20 @@ import threading
 import time
 import traceback
 import zipfile
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
-from functools import partial
+from datetime import datetime
+from functools import cache, partial
 from pathlib import Path
-from tempfile import mkdtemp
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from loguru import logger as _loguru_logger
 
 if TYPE_CHECKING:
+    from typing import TextIO
+
     from loguru import Record
 
 
@@ -649,18 +652,10 @@ def _debug_enabled() -> bool:
     return os.environ.get("NECLI_LOG_CONSOLE", "").strip().upper() in {"TRACE", "DEBUG"}
 
 
-def _load_log_archive_entries(
-    archive_paths: Iterable[Path],
-) -> list[tuple[zipfile.ZipInfo, bytes]]:
+def _load_log_archive_entries(archive_path: Path) -> list[tuple[zipfile.ZipInfo, bytes]]:
     """Load archived logs in chronological order"""
-    entries: list[tuple[zipfile.ZipInfo, bytes]] = []
-
-    for archive_path in archive_paths:
-        with zipfile.ZipFile(file=archive_path, mode="r") as archive:
-            entries.extend((info, archive.read(name=info)) for info in archive.infolist())
-
-    entries.sort(key=lambda entry: entry[0].date_time)
-    return entries
+    with zipfile.ZipFile(file=archive_path, mode="r") as archive:
+        return [(info, archive.read(name=info)) for info in archive.infolist()]
 
 
 def _write_log_archive(
@@ -684,34 +679,13 @@ def _write_log_archive(
         temporary_path.unlink(missing_ok=True)
 
 
-def _normalize_log_archive(log_path: Path) -> None:
-    """Consolidate legacy per-rotation archives into one archive for a log type"""
-    archive_path = log_path.with_suffix(f"{log_path.suffix}.zip")
-    legacy_paths = sorted(log_path.parent.glob(f"{log_path.stem}.*{log_path.suffix}.zip"))
-    source_paths = legacy_paths
-
-    if archive_path.is_file():
-        source_paths = [archive_path, *source_paths]
-
-    if not source_paths:
-        return
-
-    _write_log_archive(
-        archive_path=archive_path,
-        entries=_load_log_archive_entries(archive_paths=source_paths),
-    )
-
-    for legacy_path in legacy_paths:
-        legacy_path.unlink()
-
-
 def _compress_rotated_log(rotated_path: str, *, archive_path: Path) -> None:
     """Add one rotated log to its fixed archive and retain three entries"""
     source_path = Path(rotated_path)
     entries: list[tuple[zipfile.ZipInfo, bytes]] = []
 
     if archive_path.is_file():
-        entries = _load_log_archive_entries(archive_paths=[archive_path])
+        entries = _load_log_archive_entries(archive_path=archive_path)
 
     entries.append(
         (
@@ -723,19 +697,38 @@ def _compress_rotated_log(rotated_path: str, *, archive_path: Path) -> None:
     source_path.unlink()
 
 
-def _add_rotating_sink(path: Path, *, fmt: Any, filter_fn: Any, level: str = "DEBUG") -> None:
-    """Add a size-limited sink with one bounded archive for its rotated logs"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _normalize_log_archive(log_path=path)
+def _should_rotate_log(message: str, file: TextIO) -> bool:
+    """Rotate at one megabyte without archiving an empty file for a large first record"""
+    file.seek(0, os.SEEK_END)
+    size = file.tell()
+    return size > 0 and size + len(message.encode(encoding="utf-8")) > 1_000_000
+
+
+def _add_rotating_sink(
+    path: Path,
+    *,
+    fmt: Callable[[Record], str],
+    filter_fn: Callable[[Record], bool],
+    create_process_dir: Callable[[], None],
+    level: str,
+) -> None:
+    """Open a size-limited log on its first matching record"""
+    def format_record(record: Record) -> str:
+        """Prepare the private log directory before the sink opens its file"""
+        formatted = fmt(record)
+        create_process_dir()
+        return formatted
+
     logger.add(
         sink=str(path),
         level=level,
-        rotation="1 MB",
+        delay=True,
+        rotation=_should_rotate_log,
         compression=partial(
             _compress_rotated_log,
             archive_path=path.with_suffix(f"{path.suffix}.zip"),
         ),
-        format=fmt,
+        format=format_record,
         filter=filter_fn,
         encoding="utf-8",
         enqueue=False,
@@ -750,35 +743,46 @@ _initialized = False
 def setup_logging() -> None:
     """Configure process-isolated category and package logs exactly once"""
     global _initialized
+
     if _initialized:
         return
 
-    _LOG_DIR.mkdir(parents=True, exist_ok=True)
-    log_dir = Path(mkdtemp(prefix=f"process-{os.getpid()}-", dir=_LOG_DIR))
+    started_at = datetime.now().astimezone()
+    log_dir = _LOG_DIR / f"{started_at:%Y-%m-%d_%H-%M-%S}_process-{os.getpid()}-{uuid4().hex[:8]}"
+
+    @cache
+    def create_process_dir() -> None:
+        """Create the process directory with owner-only access"""
+        log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+
     logger.remove()
 
     _add_rotating_sink(
         log_dir / "api.log",
         fmt=_api_format,
         filter_fn=_category_filter("api"),
+        create_process_dir=create_process_dir,
         level="INFO",
     )
     _add_rotating_sink(
         log_dir / "tools.log",
         fmt=_tools_format,
         filter_fn=_category_filter("tools"),
+        create_process_dir=create_process_dir,
         level="INFO",
     )
     _add_rotating_sink(
         log_dir / "api_raw.log",
         fmt=_api_raw_format,
         filter_fn=_category_filter("api_raw"),
+        create_process_dir=create_process_dir,
         level="INFO",
     )
     _add_rotating_sink(
         log_dir / "tools_raw.log",
         fmt=_tools_raw_format,
         filter_fn=_category_filter("tools"),
+        create_process_dir=create_process_dir,
         level="INFO",
     )
 
@@ -802,18 +806,21 @@ def setup_logging() -> None:
             package_dir / "errors.log",
             fmt=_diagnostic_format,
             filter_fn=_diagnostic_filter(package, {"ERROR", "CRITICAL"}),
+            create_process_dir=create_process_dir,
             level="ERROR",
         )
         _add_rotating_sink(
             package_dir / "warnings.log",
             fmt=_diagnostic_format,
             filter_fn=_diagnostic_filter(package, {"WARNING"}),
+            create_process_dir=create_process_dir,
             level="WARNING",
         )
         _add_rotating_sink(
             package_dir / "debug.log",
             fmt=_diagnostic_format,
             filter_fn=_diagnostic_filter(package, {"TRACE", "DEBUG", "INFO", "SUCCESS"}, debug_only=True),
+            create_process_dir=create_process_dir,
             level="TRACE",
         )
 

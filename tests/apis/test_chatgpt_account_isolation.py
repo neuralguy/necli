@@ -15,8 +15,8 @@ from necli.core.models.providers import ProviderCommand
 from necli.infrastructure.providers.chatgpt import auth, usage
 from necli.infrastructure.providers.config import ApiConfiguration
 from necli.interfaces.cli.commands.definitions import interactive
-from necli.interfaces.cli.commands.menus import api
 from necli.interfaces.cli.commands.definitions.contracts import SlashResult
+from necli.interfaces.cli.commands.menus import api
 
 
 @pytest.fixture
@@ -68,10 +68,10 @@ async def test_accounts_survive_reload_and_use_distinct_http_credentials(credent
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            """Serve catalogs and limits while recording the actual HTTP identity"""
+            """Serve requests and limits while recording the actual HTTP identity"""
             token = self.headers["Authorization"]
             requests.append((self.path, token, self.headers.get("ChatGPT-Account-Id")))
-            payload = {"models": [{"slug": "shared-model", "display_name": "Shared", "visibility": "list"}]}
+            payload = {"ok": True}
 
             if self.path == "/usage":
                 used = 20
@@ -107,7 +107,7 @@ async def test_accounts_survive_reload_and_use_distinct_http_credentials(credent
             usage.clear_chatgpt_usage_cache(provider_id=provider_id)
             bundle.providers.execute(command=ProviderCommand(provider_id=provider_id, action="template_create", values={"template_id": "chatgpt", "base_url": base_url, "name": token}))
             bundle.providers.sync_models(provider_id=provider_id, replace=True)
-            provider = bundle.registry.get_provider(provider_id=provider_id, model_id="shared-model")
+            provider = bundle.registry.get_provider(provider_id=provider_id, model_id="gpt-6-luna")
 
             async with httpx.AsyncClient() as client:
                 response = await client.get(url=f"{base_url}/transport", headers=await provider._headers())
@@ -122,10 +122,17 @@ async def test_accounts_survive_reload_and_use_distinct_http_credentials(credent
         assert second.values["used_percent"] == 70
         assert [item.provider_id for item in received] == ["chatgpt"]
         reloaded = create_provider_services(configuration=ApiConfiguration(file=tmp_path / "apis.json"), settings=settings, definitions_directory=tmp_path / "definitions")
-        assert [(item.descriptor.id, item.authenticated, len(item.models)) for item in reloaded.providers.list_providers()] == [("chatgpt", True, 1), ("chatgpt-2", True, 1)]
+        assert [(item.descriptor.id, item.authenticated, len(item.models)) for item in reloaded.providers.list_providers()] == [("chatgpt", True, 4), ("chatgpt-2", True, 4)]
+
+        for provider_id in ("chatgpt", "chatgpt-2"):
+            assert [item.model_id for item in reloaded.providers.get_provider(provider_id=provider_id).models] == [
+                "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"
+            ]
+
         assert not reloaded.providers.disconnect(provider_id="chatgpt").authenticated
         assert reloaded.providers.get_auth_flow(provider_id="chatgpt-2").authenticated
         assert reloaded.providers.usage(provider_id="chatgpt-2").values["used_percent"] == 70
+        assert [path for path, _, _ in requests] == ["/transport", "/transport", "/usage", "/usage"]
         assert {token for _, token, _ in requests} == {"Bearer first", "Bearer second"}
         assert all(token == f"Bearer {account}" for _, token, account in requests)
     finally:

@@ -537,7 +537,7 @@ def row(
 
         if sel_bg and "\x1b[" in text:
             # Matches ANSI reset sequences embedded inside pre-styled row fragments
-            text = re.sub(r"\x1b\[0?m", RESET + sel_bg, text)
+            text = re.sub(r"\x1b\[0?m", sgr, text)
 
         out.append(sgr + text)
 
