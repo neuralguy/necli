@@ -275,11 +275,10 @@ def _subagent_task_schema(*, phased: bool) -> dict:
     """Expose only the public task contract for the current invocation mode."""
     properties = {
         "label": {"type": "string", "minLength": 1, "pattern": r"\S"},
-        "role": {"type": "string", "minLength": 1, "description": "Built-in scout, implement or a user role based on them from /agents"},
+        "role": {"type": "string", "minLength": 1, "description": "Built-in scout, implement, verify or a user role based on them from /agents"},
         "effort": {"type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"], "default": "default", "description": "Reasoning effort"},
         "prompt": {"type": "string", "minLength": 1, "pattern": r"\S"},
         "code": {"type": "boolean", "default": False, "description": "Scout only. True returns all source ranges and imports needed for implementation. False returns a detailed textual answer"},
-        "check": {"type": "boolean", "default": False, "description": "Implement only. Enable automatic independent verification and repair for nontrivial logic, bug fixes, integration work or other changes needing independent verification"},
         "acceptance": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": r"\S"}},
         "model": {"type": "string", "minLength": 1, "pattern": r"\S", "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},
         "provider": {"type": "string", "minLength": 1, "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},

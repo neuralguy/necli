@@ -6,12 +6,10 @@ from functools import partial
 from importlib.resources import files
 
 from necli.application.integrations.service import IntegrationService
-from necli.application.memory.service import format_memory_block
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.core.models.agent import AgentMode
 from necli.core.models.prompts import ExternalToolSummary
 from necli.core.models.skills import SkillSummary
-from necli.core.ports.memory import MemoryRepository
 from necli.core.ports.settings import SettingsPort
 from necli.core.ports.skills import SkillRepository
 from necli.core.ports.tools import ToolCatalog
@@ -149,18 +147,6 @@ def _skills(*, repository: SkillRepository) -> list[SkillSummary]:
     return list(repository.list())
 
 
-def _memory_block(working_dir: str, memory_query: str, *, repository: MemoryRepository, enabled: bool) -> str:
-    """Build the persistent memory block text when memory is enabled"""
-    if not enabled:
-        return ""
-
-    return format_memory_block(
-        global_memories=repository.scan(working_dir=working_dir, scope="global"),
-        project_memories=repository.scan(working_dir=working_dir, scope="project"),
-        query=memory_query,
-    )
-
-
 def _mcp_tools(*, integrations: IntegrationService, tool_catalog: ToolCatalog) -> list[ExternalToolSummary]:
     """List enabled external MCP tool summaries from the supplied owners"""
     server_info = {server["id"]: server for server in integrations.mcp_status()}
@@ -193,13 +179,10 @@ def create_prompt_context_assembler(
     settings: SettingsPort,
     user_prompts: UserPromptRepository,
     skills: SkillRepository,
-    memory: MemoryRepository,
     integrations: IntegrationService,
     tool_catalog: ToolCatalog,
 ) -> PromptContextAssembler:
     """Build the assembler with explicit acquisition dependencies"""
-
-    memory_is_enabled = bool(settings.get(key="memory_enabled", default=True))
 
     return PromptContextAssembler(
         working_directory=_working_directory,
@@ -208,7 +191,6 @@ def create_prompt_context_assembler(
         project_instructions=_project_instructions,
         user_role=partial(_user_role, settings=settings, user_prompts=user_prompts),
         skills=partial(_skills, repository=skills),
-        memory_block=partial(_memory_block, repository=memory, enabled=memory_is_enabled),
         mcp_tools=partial(_mcp_tools, integrations=integrations, tool_catalog=tool_catalog),
         clock=datetime.now,
     )

@@ -70,8 +70,7 @@ def test_pin_search_unpin_and_reopen(catalog, monkeypatch):
             assert text.index("Pinned") < text.index("Beta") < text.index("Provider A") < text.index("Alpha")
             assert text.index("Alpha") < text.index("Provider B") < text.rindex("Beta")
             assert text.count("Beta") == 2
-            assert text.count("★") == 2
-            assert "★" in text
+            assert "★" not in text
             assert "128K" in text
             assert "ctrl+p" in strip_ansi(s=overlay.hint_text)
             assert key("z", 0) == (True, 0, 0)
@@ -241,7 +240,7 @@ def test_provider_heading_is_not_repeated(catalog):
 
 
 def test_catalog_right_markers_and_provider_selection(catalog):
-    """Right-align active and pinned markers and distinguish identical model IDs"""
+    """Right-align active markers and distinguish identical model IDs"""
     ui, models, general = catalog
     general.values["pinned_models"] = [["b", "same"]]
     models[0] = replace(models[0], input_price=0.125, output_price=25, context_window=1000000)
@@ -252,7 +251,7 @@ def test_catalog_right_markers_and_provider_selection(catalog):
         text = strip_ansi(s=overlay.render_fn(0))
         beta = next(line for line in text.splitlines() if "Beta" in line)
         alpha = next(line for line in text.splitlines() if "Alpha" in line)
-        assert beta.rstrip(" │").endswith("✓ ★")
+        assert beta.rstrip(" │").endswith("✓")
         header = next(line for line in text.splitlines() if "Input" in line)
         assert text.count("Input") == 1
         assert text.count("Output") == 1
@@ -269,7 +268,8 @@ def test_catalog_right_markers_and_provider_selection(catalog):
         assert "✓" not in alpha
         assert text.count("Provider B") == 1
         assert text.count("Beta") == 2
-        assert text.count("✓ ★") == 2
+        assert text.count("✓") == 2
+        assert "★" not in text
         rows = text.splitlines()
         refresh_row = next(index for index, line in enumerate(rows) if "Refresh" in line)
         assert rows[refresh_row - 1].strip("│ ") == ""

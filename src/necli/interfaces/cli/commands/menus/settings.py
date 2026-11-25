@@ -27,14 +27,11 @@ async def _open_action(
     shell: Shell,
     user_prompts: UserPromptRepository,
     notifications: DesktopNotifications,
-    open_memory: Callable[[], Awaitable[None]],
     open_insights: Callable[[], Awaitable[None]],
 ) -> None:
     """Open one directly selected configuration section"""
     if action == "prompts":
         await prompt_interactive(services=services, user_prompts=user_prompts, ui=ui, shell=shell)
-    elif action == "memory":
-        await open_memory()
     elif action == "insights_reports":
         await open_insights()
     elif action == "helpers":
@@ -67,7 +64,6 @@ async def settings_interactive(
     shell: Shell,
     user_prompts: UserPromptRepository,
     notifications: DesktopNotifications,
-    open_memory: Callable[[], Awaitable[None]],
     open_insights: Callable[[], Awaitable[None]],
 ) -> None:
     """Dispatch standalone configuration commands and the interface menu"""
@@ -75,7 +71,7 @@ async def settings_interactive(
         await _open_action(
             action=action, services=services, ui=ui, shell=shell,
             user_prompts=user_prompts, notifications=notifications,
-            open_memory=open_memory, open_insights=open_insights,
+            open_insights=open_insights,
         )
         return
 
@@ -119,5 +115,5 @@ async def settings_interactive(
         await _open_action(
             action=entries[choice][0], services=services, ui=ui, shell=shell,
             user_prompts=user_prompts, notifications=notifications,
-            open_memory=open_memory, open_insights=open_insights,
+            open_insights=open_insights,
         )

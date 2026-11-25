@@ -17,7 +17,6 @@ from necli.infrastructure.presets.filesystem import FilesystemAgentPresetReposit
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
 from necli.bootstrap.prompts import build_subagent_system_extension
-from necli.infrastructure.tools.memory_tool import MemoryTool
 from necli.infrastructure.tools.shell import ShellTool, SUBAGENT_FOREGROUND_TIMEOUT_SECONDS
 from necli.infrastructure.tools.skill_tool import SkillTool
 from necli.infrastructure.tools.subagent import SubagentTool
@@ -83,7 +82,7 @@ class _RoleExecutor:
 
 
 def make_subagent_worker_resources(
-    *, context, registry, settings, hooks, diagnostics, memory_repository,
+    *, context, registry, settings, hooks, diagnostics,
     background_process_control, model_gateway, worker_event_sink=None,
 ):
     """Compose private role-restricted child tools and model access for a run."""
@@ -117,14 +116,6 @@ def make_subagent_worker_resources(
                     cancel_source=control.cancel_scope,
                 ),
             ))
-        if worker_registry.get(name="memory") is not None:
-            memory = MemoryTool(repository=memory_repository)
-            worker_registry.register(tool=replace(
-                worker_registry.get(name="memory"),
-                handler=lambda *, call: memory.execute(
-                    call=call, working_directory=Path(get_working_dir()),
-                ),
-            ))
         if worker_registry.get(name="skill") is not None:
             worker_registry.register(tool=replace(
                 worker_registry.get(name="skill"),
@@ -145,7 +136,7 @@ def make_subagent_worker_resources(
 
 
 def make_subagent_handler_factory(
-    *, registry, settings, hooks, diagnostics, cancellation_factory, memory_repository,
+    *, registry, settings, hooks, diagnostics, cancellation_factory,
     background_process_control, model_gateway, model_routes, providers,
     prompt_assembler_factory, prompt_builder, scratch_root: Path,
 ):
@@ -157,7 +148,7 @@ def make_subagent_handler_factory(
     def factory(*, context, model, catalog, executor, background):
         child_catalog, model_access, make_worker_executor = make_subagent_worker_resources(
             context=context, registry=registry, settings=settings, hooks=hooks,
-            diagnostics=diagnostics, memory_repository=memory_repository,
+            diagnostics=diagnostics,
             background_process_control=background_process_control, model_gateway=model_gateway,
         )
 

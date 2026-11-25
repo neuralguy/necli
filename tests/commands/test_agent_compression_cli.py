@@ -1,0 +1,113 @@
+import fcntl
+import json
+import os
+import pty
+import select
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+
+@pytest.mark.skipif(condition=sys.platform != "linux", reason="Linux pseudoterminal integration")
+def test_interactive_agent_compresses_and_continues(tmp_path):
+    """Exercise the real terminal, tool execution, compression API and native follow-up"""
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        """Serve a scripted tool call, compression summary and final response"""
+
+        def log_message(self, *args):
+            """Keep the test server silent"""
+            pass
+
+        def do_POST(self):
+            """Return deterministic streaming and nonstreaming provider responses"""
+            payload = json.loads(s=self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(payload)
+            tool_names = [tool["function"]["name"] for tool in payload.get("tools", [])]
+            reason = "stop"
+
+            if "compress_history" not in tool_names:
+                message = {"role": "assistant", "content": "COMPRESSION_SUMMARY_MARKER"}
+            elif any(message.get("role") == "tool" for message in payload["messages"]):
+                message = {"role": "assistant", "tool_calls": [{"index": 0, "id": "finish-1", "type": "function", "function": {"name": "finish", "arguments": json.dumps(obj={"text": "CONTINUED_AFTER_COMPRESSION"})}}]}
+                reason = "tool_calls"
+            else:
+                message = {"role": "assistant", "tool_calls": [{"index": 0, "id": "compress-1", "type": "function", "function": {"name": "compress_history", "arguments": "{}"}}]}
+                reason = "tool_calls"
+
+            self.send_response(code=200)
+
+            if payload.get("stream"):
+                self.send_header(keyword="Content-Type", value="text/event-stream")
+                self.end_headers()
+
+                for delta, finish_reason in [(message, None), ({}, reason)]:
+                    chunk = {"id": "test", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}]}
+                    self.wfile.write(("data: " + json.dumps(obj=chunk) + "\n\n").encode())
+
+                self.wfile.write(b"data: [DONE]\n\n")
+            else:
+                self.send_header(keyword="Content-Type", value="application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(obj={"id": "test", "choices": [{"index": 0, "message": message, "finish_reason": reason}], "usage": {}}).encode())
+
+            self.wfile.flush()
+
+    server = ThreadingHTTPServer(server_address=("127.0.0.1", 0), RequestHandlerClass=Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.json").write_text(data=json.dumps(obj={"onboarded": True, "active_api": "mock", "active_api_model": "mock", "model": "mock", "update_check_enabled": False, "user_prompt_enabled": False, "notifications_enabled": False, "helper_compress": False}), encoding="utf-8")
+    (home / "apis.json").write_text(data=json.dumps(obj={"providers": [{"id": "mock", "name": "Mock", "type": "openai_compatible", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_format": "openai", "models": [{"id": "mock", "name": "mock"}], "default_model": "mock", "enabled": True, "streaming": True}], "keys": {"mock": ["test-key"]}}), encoding="utf-8")
+    work = tmp_path / "workspace"
+    work.mkdir()
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+    env = dict(os.environ, NECLI_HOME=str(object=home), NECLI_LOG_DIR=str(object=tmp_path / "logs"), TERM="xterm-256color", NO_COLOR="1", COLUMNS="120", LINES="40")
+    env["PYTHONPATH"] = os.pathsep.join((str(object=Path(__file__).resolve().parents[2] / "src"), env.get("PYTHONPATH", "")))
+    process = subprocess.Popen(args=[sys.executable, "-m", "necli", "cli", "--api", "mock", "--workdir", str(object=work)], cwd=work, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+    os.close(slave)
+    output = bytearray()
+    sent = False
+
+    try:
+        deadline = time.monotonic() + 90
+
+        while time.monotonic() < deadline:
+            if select.select([master], [], [], 0.2)[0]:
+                try:
+                    output.extend(os.read(master, 100_000))
+                except OSError:
+                    break
+
+            if not sent and b"agent" in output and b"no sessions" in output.lower():
+                os.write(master, b"Complete a large stage, compress history, then continue\r")
+                sent = True
+
+            if b"CONTINUED_AFTER_COMPRESSION" in output or process.poll() is not None:
+                break
+
+        assert sent, f"returncode={process.poll()} requests={len(requests)} output={output.decode(errors='replace')[-3000:]}"
+        assert b"CONTINUED_AFTER_COMPRESSION" in output, output.decode(errors="replace")[-3000:]
+        followup = next(payload for payload in requests if any(message.get("role") == "tool" for message in payload["messages"]))
+        assert any(message.get("content") == "COMPRESSION_SUMMARY_MARKER" for message in followup["messages"])
+        assert [message["tool_call_id"] for message in followup["messages"] if message.get("role") == "tool"] == ["compress-1"]
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+
+        process.communicate(timeout=4)
+        os.close(master)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=4)

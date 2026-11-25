@@ -53,9 +53,6 @@ class PromptBuilder:
         text += _build_skills_block(skills=context.skills)
         text += _build_mcp_tools_block(tools=context.mcp_tools)
 
-        if context.memory:
-            text += f"\n\n<persistent_memory>\n{context.memory}\n</persistent_memory>"
-
         return text
 
 

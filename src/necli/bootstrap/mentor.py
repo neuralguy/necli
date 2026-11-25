@@ -17,7 +17,7 @@ from necli.infrastructure.tools.shell import SUBAGENT_FOREGROUND_TIMEOUT_SECONDS
 
 def make_mentor_session_factory(
     *, registry, settings, hooks, diagnostics, cancellation_factory,
-    memory_repository, background_process_control, model_gateway,
+    background_process_control, model_gateway,
     prompt_assembler_factory, prompt_builder, scratch_root: Path,
 ):
     """Return a factory scoped to one running agent context and its permission policy."""
@@ -28,7 +28,7 @@ def make_mentor_session_factory(
             raise ValueError("Mentor working directory differs from the active agent context")
         catalog, model_access, executor_factory = make_subagent_worker_resources(
             context=context, registry=registry, settings=settings, hooks=hooks,
-            diagnostics=diagnostics, memory_repository=memory_repository,
+            diagnostics=diagnostics,
             background_process_control=background_process_control, model_gateway=model_gateway,
             worker_event_sink=NullEventSink(),
         )

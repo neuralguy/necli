@@ -17,7 +17,6 @@ def bind_settings_menu(
     *, services: FrontendServices, ui: UiDependencies, shell: Shell,
     user_prompts: UserPromptRepository,
     notifications: DesktopNotifications,
-    open_memory: Callable[[], Awaitable[None]],
     open_insights: Callable[[], Awaitable[None]],
 ) -> Callable[..., Awaitable[None]]:
     """Bind standalone configuration sections to this terminal's collaborators"""
@@ -26,7 +25,7 @@ def bind_settings_menu(
         await settings_interactive(
             action=action, services=services, ui=ui, shell=shell,
             user_prompts=user_prompts,
-            notifications=notifications, open_memory=open_memory,
+            notifications=notifications,
             open_insights=open_insights,
         )
 

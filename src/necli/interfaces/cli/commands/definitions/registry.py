@@ -30,7 +30,6 @@ COMMAND_ACTIONS = {
     "/params": interactive.settings,
     "/ui": interactive.settings,
     "/lang": interactive.settings,
-    "/memory": interactive.settings,
     "/stats": interactive.stats,
     "/insights": interactive.insights,
     "/copy": session.copy,

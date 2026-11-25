@@ -23,7 +23,6 @@ class SubagentTask:
     brief: str = ""
     effort: str = "default"
     code: bool = False
-    check: bool = False
 
 
 @dataclass(slots=True)
@@ -47,4 +46,3 @@ class SubagentResult:
     has_changes: bool = False
     status: str = "ok"  # ok | failed | error | skipped
     changed_ranges: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    verification_reports: list[str] = field(default_factory=list)

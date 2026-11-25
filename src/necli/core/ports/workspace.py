@@ -89,7 +89,7 @@ class AgentPresetRepository(Protocol):
     def create(self, *, name: str, description: str, body: str, model: str | None = None, provider: str | None = None, base: str = "implement", effort: str = "default", tools: tuple[str, ...] | None = None) -> AgentPreset:
         """Writes and returns a new agent preset"""
 
-    def configure(self, *, name: str, model: str | None, effort: str, tools: tuple[str, ...] | None, check_rounds: int | None = None, provider: str | None = None) -> AgentPreset:
+    def configure(self, *, name: str, model: str | None, effort: str, tools: tuple[str, ...] | None, provider: str | None = None) -> AgentPreset:
         """Persist execution settings without changing role instructions"""
 
     def remove(self, *, name: str) -> bool:

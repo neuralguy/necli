@@ -52,7 +52,6 @@ class AgentContext:
     step_tracker: StepTracker = field(default_factory=StepTracker)
     silent_console: bool = False
     tool_cancel_scope: CancellationSource | None = None
-    memory_query: str = ""
     api_session: ApiSession | None = None
     conversation: ModelConversation | None = None
     result_cache: ResultCachePort | None = None

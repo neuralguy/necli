@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.20.0] — 2026-10-28
+
+Version 3.20 returns to explicit verification and removes long-term memory
+
+### Added
+
+- The test suite is tracked in the repository again
+
+### Changed
+
+- **Explicit `verify` is back** as the way implementation work is reviewed
+
+### Removed
+
+- **Removed automatic verification of `implement` tasks**
+- **Removed the long-term memory system**, its menu, tools, and tests
+- Removed obsolete subagent checks
+- Removed fake import assertions and cosmetic style checks from tests
+
 ## [3.19.1] — 2026-10-28
 
 Version 3.19.1 finishes the menu unification across permissions, tools, skills, agents, interface, LSP, and MCP

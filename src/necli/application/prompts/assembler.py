@@ -9,7 +9,7 @@ from necli.core.models.skills import SkillSummary
 
 
 class PromptContextAssembler:
-    """Collect environment, instructions, skills, memory, and MCP inputs"""
+    """Collect environment, instructions, skills, and MCP inputs"""
 
     def __init__(
         self,
@@ -20,7 +20,6 @@ class PromptContextAssembler:
         project_instructions: Callable[[str], str],
         user_role: Callable[[], str | None],
         skills: Callable[[], list[SkillSummary]],
-        memory_block: Callable[[str, str], str],
         mcp_tools: Callable[[], list[ExternalToolSummary]],
         clock: Callable[[], datetime],
     ) -> None:
@@ -31,7 +30,6 @@ class PromptContextAssembler:
         self._project_instructions = project_instructions
         self._user_role = user_role
         self._skills = skills
-        self._memory_block = memory_block
         self._mcp_tools = mcp_tools
         self._clock = clock
 
@@ -41,7 +39,6 @@ class PromptContextAssembler:
         proof: str = "",
         mode: AgentMode = AgentMode.AGENT,
         working_dir: str = "",
-        memory_query: str = "",
         project_dir: str = "",
     ) -> PromptContext:
         """Build one prompt context from the acquired runtime inputs"""
@@ -55,7 +52,6 @@ class PromptContextAssembler:
             git_branch=self._git_branch(working_directory),
             project_instructions=self._project_instructions(project_dir or working_directory),
             skills=tuple(self._skills()),
-            memory=self._memory_block(working_directory, memory_query),
             mcp_tools=tuple(self._mcp_tools()),
             user_role=self._user_role(),
             proof=proof,

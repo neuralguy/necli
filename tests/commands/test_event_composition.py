@@ -1,0 +1,168 @@
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from necli.core.models.agent import ModelSelection
+from necli.interfaces.cli.commands import activity_display, slash_handler, turn_execution
+from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
+
+
+def _settings(**values):
+    return SimpleNamespace(get=lambda *, key, default=None: values.get(key, default))
+
+
+def test_projection_and_activity_callback_survive_multiple_turn_refreshes(monkeypatch):
+    context, session = object(), object()
+    projection = CliAgentProjection()
+    state = SimpleNamespace(
+        agent_run=SimpleNamespace(context=context),
+        projection=projection,
+        session=session,
+        shell=None,
+    )
+    statuses = []
+    monkeypatch.setattr(
+        activity_display,
+        "_set_activity_status",
+        lambda *, state, status: statuses.append((state, status)),
+    )
+    activity_display._refresh_status(state=state)
+    projection.refresh_activity(activity="working")
+    activity_display._refresh_status(state=state)
+    projection.refresh_activity(activity="waiting")
+    assert projection.context is context and projection.session is session
+    assert statuses == [(state, "working"), (state, "waiting")]
+
+
+def test_headless_reads_subagent_concurrency_from_application_settings():
+    """Exercise the actual headless composition boundary with a supplied frontend bundle."""
+    from necli.application.permissions.policy import ConfiguredPermissionPolicy
+    from necli.interfaces.headless.bootstrap import UnsupportedInteractionPort, create_headless_run
+
+    calls = []
+
+    def make_run(**kwargs):
+        calls.append(kwargs)
+        return object()
+
+    services = SimpleNamespace(
+        create_agent_run=make_run, settings=_settings(**{"subagent.max_concurrency": 5})
+    )
+    permissions = SimpleNamespace(get_decision=lambda **kwargs: None)
+    selection = ModelSelection(provider_id="p", model_id="m", display_name="m")
+    result = create_headless_run(
+        services=services,
+        selection=selection,
+        event_sink=object(),
+        permissions=permissions,
+        workdir="/tmp",
+    )
+    assert result is not None
+    assert len(calls) == 1
+    assert calls[0]["subagent_max_concurrency"] == 5
+    assert isinstance(calls[0]["permission_policy"], ConfiguredPermissionPolicy)
+    assert isinstance(calls[0]["interaction_port"], UnsupportedInteractionPort)
+
+
+def test_reflect_uses_owned_run(monkeypatch):
+    from necli.application.agent.requests import AgentRunRequest
+
+    received = []
+    session = SimpleNamespace(add_system_message=lambda **kwargs: None)
+
+    async def execute(*, request):
+        received.append(request)
+        return SimpleNamespace(text="done")
+
+    diagnostics = SimpleNamespace(record=lambda **kwargs: None)
+    run = SimpleNamespace(
+        context=object(),
+        execute=execute,
+        runtime=SimpleNamespace(background=object(), diagnostics=diagnostics),
+    )
+    state = SimpleNamespace(
+        msg_num=0,
+        session=session,
+        cur_model="model",
+        agent_run=run,
+        projection=CliAgentProjection(),
+        workdir="/tmp",
+        mode_state={"mode": "agent"},
+        last_elapsed=0,
+        frontend_services=SimpleNamespace(
+            settings=_settings(), providers=object(), sessions=object(), diagnostics=diagnostics
+        ),
+        shell=None,
+        interrupt_controller=object(),
+        model_routes=SimpleNamespace(action_uses_helper=lambda **kwargs: False),
+    )
+
+    async def interrupt(**kwargs):
+        await kwargs["coroutine"]
+        return 0, False
+
+    monkeypatch.setattr(slash_handler, "_run_with_interrupt", interrupt)
+    monkeypatch.setattr(slash_handler, "_print_response_separator", lambda **kwargs: None)
+    asyncio.run(slash_handler._handle_reflect(state=state))
+    assert len(received) == 1
+    assert isinstance(received[0], AgentRunRequest)
+    assert received[0].request.text == slash_handler.REFLECT_PROMPT
+    assert received[0].event_sink.projection is state.projection
+
+
+def test_background_resume_binds_projection_session(monkeypatch):
+    projection = CliAgentProjection()
+    session = SimpleNamespace(add_system_message=lambda **kwargs: None)
+    context = SimpleNamespace(waiting_for_background=False, has_running_subagents=lambda: False)
+
+    async def execute(*, request):
+        return SimpleNamespace(text="ok")
+
+    background = SimpleNamespace(
+        clear_finish_event=lambda: None,
+        drain=lambda: ["finished"],
+        has_pending_finished=lambda: False,
+    )
+    run = SimpleNamespace(
+        context=context,
+        execute=execute,
+        replace_session=lambda **kwargs: None,
+        runtime=SimpleNamespace(background=background, diagnostics=SimpleNamespace()),
+    )
+    state = SimpleNamespace(
+        agent_run=run,
+        projection=projection,
+        session=session,
+        cur_model="model",
+        msg_num=0,
+        mode_state={"mode": "agent"},
+        last_elapsed=0,
+        workdir="/tmp",
+        telegram_bridge=None,
+        frontend_services=SimpleNamespace(settings=_settings(), sessions=object()),
+        shell=None,
+        interrupt_controller=object(),
+        background_resume_blocked=False,
+    )
+    monkeypatch.setattr(
+        turn_execution, "partition_background_results", lambda **kwargs: ("notice", [])
+    )
+    monkeypatch.setattr(turn_execution, "_set_activity_status", lambda **kwargs: None)
+    notifications = []
+    monkeypatch.setattr(
+        turn_execution, "_notify_turn_done", lambda **kwargs: notifications.append(kwargs)
+    )
+    monkeypatch.setattr(
+        turn_execution, "_evaluate_completed_mentor", lambda **kwargs: asyncio.sleep(0)
+    )
+    monkeypatch.setattr(turn_execution, "set_session_terminal_title", lambda **kwargs: None)
+
+    async def interrupt(**kwargs):
+        await kwargs["coroutine"]
+        return 80, False
+
+    monkeypatch.setattr(turn_execution, "_run_with_interrupt", interrupt)
+    assert asyncio.run(turn_execution._resume_agent_for_background(state=state)) is True
+    assert projection.session is session and projection.context is context
+    assert notifications == []

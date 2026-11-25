@@ -6,7 +6,6 @@ from necli.application.maintenance.scheduler import MaintenanceScheduler
 from necli.infrastructure.configuration.data_cleanup import maybe_cleanup
 from necli.infrastructure.configuration import logger as runtime_logger
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry
-from necli.application.memory.cleanup import MemoryCleanupService
 from collections.abc import Callable
 
 
@@ -53,23 +52,10 @@ class ApplicationLifecycle:
         self.runtime = runtime
         runtime.background.register_event_loop(loop=asyncio.get_running_loop())
 
-    def start_maintenance(self, *, working_directory: str, cleanup_service: MemoryCleanupService | None = None, provider_service=None, provider_ids=(), on_memory_activity=None, update_check: Callable[[], object] | None = None) -> None:
-        """Schedule explicitly composed memory cleanup, update checks, and usage refreshes"""
-        if cleanup_service is not None and cleanup_service.due():
-            async def run_memory_cleanup():
-                """Run due memory cleanup for the terminal working directory"""
-                if on_memory_activity is not None:
-                    on_memory_activity(active=True)
-
-                try:
-                    await cleanup_service.run(working_dir=working_directory)
-                finally:
-                    if on_memory_activity is not None:
-                        on_memory_activity(active=False)
-
-            self.maintenance.schedule(name="memory-cleanup", operation=run_memory_cleanup, threaded=False)
-
+    def start_maintenance(self, *, provider_service=None, provider_ids=(), update_check: Callable[[], object] | None = None) -> None:
+        """Schedule data cleanup, update checks, and usage refreshes"""
         self.maintenance.schedule(name="data-cleanup", operation=maybe_cleanup, threaded=True)
+
         if update_check is not None:
             self.maintenance.schedule(name="update-check", operation=update_check, threaded=True)
 

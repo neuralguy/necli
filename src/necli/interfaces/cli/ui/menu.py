@@ -1215,14 +1215,9 @@ async def select_api_model_menu(
 
             name, price_in, price_out, context, mid = static[orig]
             active = " "
-            pinned = " "
 
-            if orig not in action_indices:
-                if model_identity(index=orig) in pinned_models:
-                    pinned = "★"
-
-                if mid == current_id and api_models[orig].provider_id == current_provider_id:
-                    active = "✓"
+            if orig not in action_indices and mid == current_id and api_models[orig].provider_id == current_provider_id:
+                active = "✓"
 
             details = ""
 
@@ -1232,7 +1227,7 @@ async def select_api_model_menu(
             if not columns_visible:
                 details = ""
 
-            right = f"{details}{active} {pinned}"
+            right = f"{details}{active}  "
 
             label = name or mid
 

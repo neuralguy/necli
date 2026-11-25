@@ -51,12 +51,6 @@ def format_tool_tokens(
         tool_name = call.tool_name
         args = call.args
 
-    if tool_name == "memory":
-        if str(args.get("action", "")) in ("list", "read"):
-            read_tools.add(tool_name)
-        else:
-            write_tools.add(tool_name)
-
     if tool_name in ("docx", "pptx"):
         if str(args.get("action", "")).lower() == "inspect":
             read_tools.add(tool_name)
@@ -181,7 +175,7 @@ def compact_title_text(
     if is_background_shell:
         display_name = display_name.split(" ", 1)[-1]
 
-    if tool_name in ("memory", "docx", "pptx"):
+    if tool_name in ("docx", "pptx"):
         action = str(args.get("action", "")).strip().title()
 
         if action:

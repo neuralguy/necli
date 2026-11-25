@@ -42,7 +42,6 @@ from necli.interfaces.cli.commands.registry import COMMANDS
 from necli.bootstrap.container import ApplicationContainer
 from necli.bootstrap.context_pruning import make_prune_options
 from necli.bootstrap.lifecycle import ApplicationLifecycle
-from necli.bootstrap.memory import create_memory_repository
 from necli.bootstrap.mentor import make_mentor_session_factory
 from necli.bootstrap.model_invocation import build_api_session, create_model_helpers
 from necli.bootstrap.model_routes import create_model_route_resolver
@@ -142,7 +141,6 @@ def _build_invocation(*, headless: bool):
     gateway = ProviderModelGateway(provider_factory=provider_bundle.registry.get_provider, settings=settings)
     token_counter = LocalTokenCounter()
     sessions = create_session_service(root=SESSIONS_DIR, pricing=FrontendModelStatistics(providers=providers, settings=settings), token_counter=token_counter)
-    memory = create_memory_repository()
     skills = FilesystemSkillRepository()
     user_prompts = FileUserPromptRepository(directory=USER_PROMPTS_DIR, legacy_path=USER_PROMPT_FILE, settings=settings)
     prompt_builder = PromptBuilder(templates=PromptTemplates(
@@ -152,7 +150,7 @@ def _build_invocation(*, headless: bool):
     ))
     assembler_factory = partial(
         create_prompt_context_assembler, settings=settings, user_prompts=user_prompts,
-        skills=skills, memory=memory, integrations=lifecycle.integrations, tool_catalog=catalog,
+        skills=skills, integrations=lifecycle.integrations, tool_catalog=catalog,
     )
     routes = create_model_route_resolver(settings=settings, providers=providers)
 
@@ -185,7 +183,7 @@ def _build_invocation(*, headless: bool):
     )
     subagent_handlers = make_subagent_handler_factory(
         registry=registry, settings=settings, hooks=hooks, diagnostics=diagnostics,
-        cancellation_factory=cancel_factory, memory_repository=memory,
+        cancellation_factory=cancel_factory,
         background_process_control=background, model_gateway=gateway,
         model_routes=routes, providers=providers,
         prompt_assembler_factory=assembler_factory, prompt_builder=prompt_builder,
@@ -193,14 +191,14 @@ def _build_invocation(*, headless: bool):
     )
     mentor_sessions = make_mentor_session_factory(
         registry=registry, settings=settings, hooks=hooks, diagnostics=diagnostics,
-        cancellation_factory=cancel_factory, memory_repository=memory,
+        cancellation_factory=cancel_factory,
         background_process_control=background, model_gateway=gateway,
         prompt_assembler_factory=assembler_factory, prompt_builder=prompt_builder,
         scratch_root=BASE_DIR / "subagents",
     )
     tools = RegistryRunToolServicesFactory(
         registry=registry, settings=settings, hooks=hooks, diagnostics=diagnostics,
-        cancellation_factory=cancel_factory, memory_repository=memory,
+        cancellation_factory=cancel_factory,
         session_repository=sessions.repository,
         background_process_control=background,
         subagent_handler_factory=subagent_handlers,
@@ -282,7 +280,7 @@ def _build_invocation(*, headless: bool):
             model_id=settings.get(key="active_api_model", default=""),
         )).compress_history(compress_prompt=compress_prompt, action=action),
         make_model_helpers=make_helpers, make_poke_tools=poke_tools,
-        memory_repository=memory, permissions=permissions,
+        permissions=permissions,
         make_telegram_frontend=make_telegram_frontend,
         confirmation=TerminalPermissionConfirmation(permissions=permissions, diagnostics=diagnostics),
         resolve_model=lambda name: model_catalog.resolve_model(name=name),

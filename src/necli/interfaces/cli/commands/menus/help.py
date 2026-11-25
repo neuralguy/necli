@@ -80,7 +80,6 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/prompts": "Управление постоянными пользовательскими инструкциями модели",
             "/params": "Параметры генерации и таймауты",
             "/lang": "Выбор языка интерфейса",
-            "/memory": "Открыть полноэкранный каталог памяти для включения, просмотра, редактирования и удаления записей",
             "/stats": "Открыть обзор расходов, контекста и использования токенов по агентам. Ходы и история оформлены как обзор, со сводкой и таблицей. Стрелки выбирают строку, p меняет период истории. Число после команды ограничивает историю последними N днями",
             "/insights": "Создать HTML-отчёт по сохранённым диалогам или открыть управление готовыми отчётами",
             "/copy": "Скопировать последние ответы ассистента в системный буфер обмена. Число после команды задаёт количество ответов",
@@ -115,7 +114,6 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/prompts": "Manage persistent user instructions for the model",
             "/params": "Configure generation parameters and timeouts",
             "/lang": "Choose the interface language",
-            "/memory": "Open the full-screen memory catalog to enable memory, inspect, edit, and delete records",
             "/stats": "Open the responsive cost, context, and agent-usage overview. Turns and history share its summary and table layout. Use arrows to select rows and p to change the history period. Add a number to limit history to the latest N days",
             "/insights": "Generate an HTML report from saved conversations or manage existing reports",
             "/copy": "Copy recent assistant responses to the system clipboard. Add a number to choose how many",
@@ -242,11 +240,11 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Planning — сначала разобраться",
-                        "Используйте, когда сначала нужен план без изменений в проекте. Доступны чтение файлов, поиск, вопросы пользователю и чтение памяти",
+                        "Используйте, когда сначала нужен план без изменений в проекте. Доступны чтение файлов, поиск и вопросы пользователю",
                     ),
                     _item(
                         "Swarm — разделить большую работу",
-                        "Главный управляет задачами через subagent, plan, poll, tasks и finish, а также может использовать read, grep и shell для изучения проекта и проверок. Правки файлов делегируются, менять файлы через shell нельзя. Scout, implement и автоматический verify используют helper, merge — основную модель. После PASS координатор не повторяет проверку",
+                        "Главный управляет задачами через subagent, plan, poll, tasks и finish, а также может использовать read, grep и shell для изучения проекта и проверок. Правки файлов делегируются, менять файлы через shell нельзя. Scout, implement и явно запущенный verify используют helper, merge — основную модель. После PASS координатор не повторяет проверку",
                     ),
                     _item(
                         "Переключение",
@@ -345,7 +343,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 ),
                 _page(
                     "Пресеты и изоляция",
-                    _item("Автоматическая проверка", "Implement запускается напрямую. Главный может отдельно запускать scout для исследования. check по умолчанию false. Для нетривиальной работы check=true включает verify и исправления с сохранением обоих контекстов. /agents → verify задаёт максимум проверок, по умолчанию две. Успех завершает цикл раньше. Главный не запускает verify напрямую. Критерии приёмки получают оба агента, implement во время проверки показывает часы"),
+                    _item("Независимая проверка", "Главный может явно запускать verify и пользовательские роли на его основе. В swarm проверка в следующей фазе получает результаты implement и критерии приёмки через зависимости. У implement нет автоматического verify и цикла исправлений. Главный решает, что делать с замечаниями. При изоляции сохраняется отдельная итоговая проверка интеграции"),
                     _item(
                         "/agents",
                         "Разделяет защищённые системные и редактируемые пользовательские роли. Для каждой настраиваются инструменты, модель и effort. Пользовательские роли наследуют конвейер и формат ответа scout, implement или verify. Пара model=default и provider=default использует настройки роли, конкретные ID переопределяют модель. Поле effort задачи переопределяет effort роли, default не передаётся провайдеру. Настройки verify применяются и к интеграционной проверке",
@@ -361,51 +359,6 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item(
                         "Панель выполнения",
                         "У каждой задачи есть короткая метка и название фазы. Панель показывает активные, ожидающие и завершённые задачи и позволяет открыть их вывод. Запуск фоновых субагентов или фаз автоматически переводит главного агента в waiting без вызова finish. Новое сообщение пользователя будит агента для ответа без дублирования делегированной работы, после чего ожидание результатов продолжается",
-                    ),
-                ),
-            ),
-        ),
-        HelpSection(
-            name="Память",
-            icon=current_ui_settings().get(key="menu_icons.router"),
-            description="Что сохраняется между сессиями и как этим управлять",
-            pages=(
-                _page(
-                    "Что хранить",
-                    _item(
-                        "Факты о пользователе",
-                        "Язык, рабочие предпочтения и другие устойчивые сведения, которые полезны в разных проектах",
-                    ),
-                    _item(
-                        "Рабочие правила",
-                        "Повторяющиеся требования к стилю и процессу, которые нельзя надёжно вывести из исходного кода",
-                    ),
-                    _item(
-                        "Контекст проекта",
-                        "Долгие цели, внешние договорённости и результаты расследований, которых нет в файлах проекта",
-                    ),
-                    _item(
-                        "Что не нужно хранить",
-                        "Факты, уже записанные в коде, документации или git, а также временные детали текущего шага и секреты",
-                    ),
-                ),
-                _page(
-                    "Области и управление",
-                    _item(
-                        "Project",
-                        "Запись доступна только в текущем проекте. Подходит для его целей, внешних ограничений и незавершённых расследований",
-                    ),
-                    _item(
-                        "Global",
-                        "Запись подмешивается во всех проектах. Подходит для устойчивых предпочтений пользователя и общих правил работы",
-                    ),
-                    _item(
-                        "Типы записей",
-                        "user описывает пользователя, feedback — требования к работе, project — контекст задачи, reference — внешние справочные данные",
-                    ),
-                    _item(
-                        "/memory",
-                        "Там можно включить или отключить память, открыть запись в редакторе и удалить ненужную запись с подтверждением",
                     ),
                 ),
             ),
@@ -431,7 +384,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "search_sessions",
-                        "Search past saved messages across all projects with optional inclusive date_from and date_to in YYYY-MM-DD format using local message dates. Results include excerpts and archive paths, exclude the active session, and do not modify history or memory",
+                        "Search past saved messages across all projects with optional inclusive date_from and date_to in YYYY-MM-DD format using local message dates. Results include excerpts and archive paths, exclude the active session, and do not modify history",
                     ),
                     _item(
                         "Что сохраняется",
@@ -509,8 +462,8 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "Темы, уведомления, блоки и вид изменений файлов находятся в /ui. Enter переключает уведомления и вид изменений прямо в строке с текущим значением. Оба уровня выбора блоков оформлены компактными рамками. Enter сразу переключает и сохраняет блок без Space и отдельного подтверждения. Оформление редактируется в ui.toml. Язык меняется в /lang",
                     ),
                     _item(
-                        "/poke, /memory, /insights",
-                        "Вопросы маскоту, управление постоянной памятью, создание и управление отчётами Insights",
+                        "/poke, /insights",
+                        "Вопросы маскоту, создание и управление отчётами Insights",
                     ),
                 ),
                 _page(
@@ -575,7 +528,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Modes",
                     _item("Agent", "The default mode for inspecting the project, changing files, running commands, and checking the result"),
                     _item("Planning", "A read-only mode for investigation and planning before any project changes are made"),
-                    _item("Swarm", "Main coordinates through subagent, plan, poll, tasks and finish, and can use read, grep and shell to inspect the project and run checks. File edits are delegated, and shell must not modify files. Scout, implement and automatic verify default to helper, merge to main. The coordinator accepts PASS without repeating review"),
+                    _item("Swarm", "Main coordinates through subagent, plan, poll, tasks and finish, and can use read, grep and shell to inspect the project and run checks. File edits are delegated, and shell must not modify files. Scout, implement and explicitly scheduled verify default to helper, merge to main. The coordinator accepts PASS without repeating review"),
                     _item("Switch modes", "Tab cycles through modes and applies the selected mode to the next submitted message"),
                 ),
                 _page(
@@ -616,7 +569,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("Use them for large scopes", "Delegate a broad investigation or independent areas of work, not a small edit in one place"),
                     _item("Parallel tasks", "Each run supports up to 100 tasks with at most 30 running simultaneously. subagent.max_concurrency defaults to 30 and can lower this cap. Tasks in the same wave must own different files because they write directly to the shared working directory by default"),
                     _item("Phases and dependencies", "Phases run in order. depends_on transfers complete results from earlier phases. Implement starts directly. Main can schedule scout research independently"),
-                    _item("Automatic verification", "Implement check defaults to false. Enable it for nontrivial changes needing independent checks. Verify reports feed back to the same implement conversation, then the same verifier rechecks. /agents verify configures the maximum number of checks, default two. Success ends early. Main cannot launch verify directly"),
+                    _item("Independent verification", "Main can launch verify and verify-based user roles explicitly. In swarm, use a later phase with dependencies to pass implementation results and acceptance criteria. Implement has no automatic verifier or repair loop. Main decides how to handle review findings. Isolated publication still has a separate final integration review"),
                     _item("Presets", "/agents separates protected system roles from editable user roles. Configure tools, default model and effort for each role. Role models use the searchable /models catalog with pinning and a default routing option. User roles inherit a scout, implement or verify pipeline and answer contract. Use model=default and provider=default for role routing, or concrete IDs to override it. Task effort overrides role effort. Default effort is omitted from provider requests. Verify settings also apply to integration review"),
                 ),
                 _page(
@@ -630,20 +583,6 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             ),
         ),
         HelpSection(
-            name="Memory",
-            icon=current_ui_settings().get(key="menu_icons.router"),
-            description="Durable facts that remain useful across sessions",
-            pages=(
-                _page(
-                    "Memory",
-                    _item("Project scope", "Facts and external constraints that apply only to the current project"),
-                    _item("Global scope", "Stable user preferences and working rules that apply across projects"),
-                    _item("What belongs here", "Store facts that cannot be derived from code, documentation, or git. Do not store secrets or temporary step details"),
-                    _item("Management", "/memory enables, edits, and deletes records. Planning mode can only list and read them"),
-                ),
-            ),
-        ),
-        HelpSection(
             name="Sessions and context",
             icon=current_ui_settings().get(key="menu_icons.context"),
             description="Saved conversations, branches, compression, and usage",
@@ -652,7 +591,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Sessions",
                     _item("/new", "Start a clean conversation while preserving the current session on disk"),
                     _item("/sessions", "Search session titles and browse pinned and date sections. Ctrl+A toggles projects, Ctrl+P pins, Ctrl+R renames, and pressing Ctrl+D twice deletes"),
-                    _item("search_sessions", "Search past saved messages across all projects with optional inclusive date_from and date_to in YYYY-MM-DD format using local message dates. Results include excerpts and archive paths, exclude the active session, and do not modify history or memory"),
+                    _item("search_sessions", "Search past saved messages across all projects with optional inclusive date_from and date_to in YYYY-MM-DD format using local message dates. Results include excerpts and archive paths, exclude the active session, and do not modify history"),
                     _item("/branch", "Create an independent copy of the current conversation before exploring another direction"),
                     _item("/compress", "Replace old active model context with a summary while preserving the complete stored history"),
                 ),
@@ -682,9 +621,9 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("/helpers, /params, /prompts", "Configure helper models, generation parameters, and persistent model instructions"),
                     _item("/lsp, /mcp", "Enter toggles a server directly in the list. Space marks servers for the bottom Delete selected action. Round icons indicate state without on/off text or square checkboxes. Servers selected for deletion have a right-aligned checkmark. Row labels share the same indentation. LSP auto-diagnostics, stop-all, and deletion share one section. MCP addition and deletion share one section without a reconnect-all button"),
                     _item("/ui, /lang", "Choose from nine themes, including the signature mint-and-ink palette with coordinated syntax colors, and configure notifications, blocks, and patch diffs in /ui. Notifications and diff layout show their current values and toggle with Enter without submenus. Both levels of block selection use compact frames. Enter immediately toggles and saves each block without Space or a separate confirmation. Edit appearance sections in ui.toml, with one parent file in extend. Menu icons, panel borders, spacing, animations, and text styles have dedicated TOML sections. ANSI emphasis reads styles.strong and styles.secondary. Preview widths, tool and subagent summary widths, reasoning gutter, and progress-bar width are in limits. Task-history indentation and plan indentation are in spacing. Git and patch previews share colors.diff_add_fg, colors.diff_add_bg, colors.diff_del_fg and colors.diff_del_bg. Supported terminals use colors.bg_output for the terminal background after reporting their original color, which is restored on exit. Nonresponsive terminals are left unchanged. Theme selection preserves local overrides and applies without restarting. The menu rescans user TOML files in the themes directory next to ui.toml and lists them as themes/name. Choose the language in /lang"),
-                    _item("/poke, /memory, /insights", "Ask the mascot questions, manage persistent memory, and generate or manage reports"),
+                    _item("/poke, /insights", "Ask the mascot questions and generate or manage reports"),
                     _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking. Send photos with or without captions for image analysis"),
-                    _item("Runtime data", "Configuration, sessions, memory, skills, agent presets, and other persistent state live under .data"),
+                    _item("Runtime data", "Configuration, sessions, skills, agent presets, and other persistent state live under .data"),
                 ),
             ),
         ),

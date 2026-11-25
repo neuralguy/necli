@@ -78,7 +78,6 @@ class InteractiveState:
     permissions: object = None
     permission_policy: object = None
     interaction_port: object = None
-    memory_repository: object = None
     poke_answer: Callable[..., Awaitable[tuple[str, str]]] | None = None
     insights_analyze: Callable[..., Awaitable[str]] | None = None
     poke_history: deque[tuple[str, str]] = field(default_factory=lambda: deque(maxlen=5))

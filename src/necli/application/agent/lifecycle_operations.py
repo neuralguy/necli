@@ -158,7 +158,7 @@ async def prepare_interactive_system_prompt(*, ctx):
     proof = await gather_proof(working_dir=ctx.working_dir)
     mode = AgentMode(value=ctx.mode)
     assembler = ctx.prompt_assembler
-    context = assembler.assemble(proof=proof, mode=mode, working_dir=ctx.working_dir, memory_query=ctx.memory_query)
+    context = assembler.assemble(proof=proof, mode=mode, working_dir=ctx.working_dir)
 
     return ctx.prompt_builder.build(context=context)
 

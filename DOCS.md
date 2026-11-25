@@ -2,7 +2,7 @@
 
 `DOCS.md` is the technical reference for **how the current necli implementation is organized and works**. It is intended for maintainers, contributors, and coding agents who need to find the owner of a feature, understand its runtime behavior, or modify it without breaking architectural boundaries. File names and package boundaries below refer to the supplied post-refactor source snapshot, not the older `agent/`, `apis/`, `commands/`, and `ui/` layout.
 
-Use [README.md](README.md) for installation and a short introduction, [AGENTS.md](AGENTS.md) for mandatory contribution rules, and `tests/architecture/ownership.py` for the mechanically enforced dependency contract. This reference documents implementation, not a guarantee that optional integrations work without their external dependencies. The supplied snapshot contains `src/`, `tests/`, and these documentation files, but **does not contain** the repository's `pyproject.toml`, `uv.lock`, or `LICENSE`; instructions referring to them apply to a complete checkout.
+Use [README.md](README.md) for installation and a short introduction and [AGENTS.md](AGENTS.md) for mandatory contribution and dependency rules. This reference documents implementation, not a guarantee that optional integrations work without their external dependencies. The supplied snapshot contains `src/`, `tests/`, and these documentation files, but **does not contain** the repository's `pyproject.toml`, `uv.lock`, or `LICENSE`; instructions referring to them apply to a complete checkout.
 
 ## Contents
 
@@ -16,7 +16,7 @@ Use [README.md](README.md) for installation and a short introduction, [AGENTS.md
 8. [Modes, plans, and permissions](#8-modes-plans-and-permissions)
 9. [Subagents and swarm orchestration](#9-subagents-and-swarm-orchestration)
 10. [Sessions, history, context, and usage](#10-sessions-history-context-and-usage)
-11. [Persistent memory, skills, agent presets, and prompts](#11-persistent-memory-skills-agent-presets-and-prompts)
+11. [Skills, agent presets, and prompts](#11-skills-agent-presets-and-prompts)
 12. [Terminal interface and commands](#12-terminal-interface-and-commands)
 13. [Telegram bridge](#13-telegram-bridge)
 14. [MCP and LSP](#14-mcp-and-lsp)
@@ -53,7 +53,6 @@ These files own workflows and policies, independent of concrete HTTP clients, fi
 - **`application/insights/`** — session analytics and report generation: `__init__.py`, `metrics.py`, `schema.py`, `service.py`, `sessions.py`
 - **`application/integrations/`** — integration workflows: `service.py`
 - **`application/maintenance/`** — background maintenance scheduling: `scheduler.py`
-- **`application/memory/`** — long-term memory services and cleanup policy: `__init__.py`, `cleanup.py`, `extract.py`, `service.py`
 - **`application/permissions/`** — permission decision policy: `policy.py`
 - **`application/planning/`** — plan lifecycle and updates: `__init__.py`, `service.py`
 - **`application/presets/`** — agent-preset management and role contracts: `__init__.py`, `roles.py`, `service.py`
@@ -67,29 +66,28 @@ These files own workflows and policies, independent of concrete HTTP clients, fi
 
 `bootstrap/` is the dependency composition layer. Its factories supply concrete implementations to the application, initialize frontends and control lifetime; they are not domain services.
 
-- **`bootstrap/`** — `__init__.py`, `agent.py`, `container.py`, `context_pruning.py`, `frontend.py`, `insights.py`, `integrations.py`, `interactive_bootstrap.py`, `lifecycle.py`, `memory.py`, `mentor.py`, `model_access.py`, `model_invocation.py`, `model_routes.py`, `model_selection.py`, `observability.py`, `planning.py`, `presets.py`, `process.py`, `prompts.py`, `providers.py`, `run_tools.py`, `session.py`, `settings_menu.py`, `skills.py`, `subagents.py`, `telegram_frontend.py`, `terminal_actions.py`, `terminal_entry.py`, `terminal_launcher.py`, `terminal_root.py`, `terminal_shell.py`, `tool_registry.py`, `workspace.py`
+- **`bootstrap/`** — `__init__.py`, `agent.py`, `container.py`, `context_pruning.py`, `frontend.py`, `insights.py`, `integrations.py`, `interactive_bootstrap.py`, `lifecycle.py`, `mentor.py`, `model_access.py`, `model_invocation.py`, `model_routes.py`, `model_selection.py`, `observability.py`, `planning.py`, `presets.py`, `process.py`, `prompts.py`, `providers.py`, `run_tools.py`, `session.py`, `settings_menu.py`, `skills.py`, `subagents.py`, `telegram_frontend.py`, `terminal_actions.py`, `terminal_entry.py`, `terminal_launcher.py`, `terminal_root.py`, `terminal_shell.py`, `tool_registry.py`, `workspace.py`
 
 ### 1.4 Core models and ports
 
 `core/models/` contains data and event types crossing package boundaries. `core/ports/` contains abstract contracts that are satisfied by adapters. `core/` itself contains small shared parsing/mapping utilities.
 
 - **`core/`** — `__init__.py`, `json_parser.py`, `model_mapper.py`
-- **`core/models/`** — `__init__.py`, `agent.py`, `agent_events.py`, `agent_exceptions.py`, `background.py`, `constants.py`, `desktop.py`, `effects.py`, `events.py`, `filesystem.py`, `git.py`, `interaction.py`, `memory.py`, `messages.py`, `mode.py`, `permission.py`, `planning.py`, `primitives.py`, `prompts.py`, `provider_definitions.py`, `provider_messages.py`, `providers.py`, `request.py`, `session.py`, `skills.py`, `streaming.py`, `subagents.py`, `telegram.py`, `telemetry.py`, `tools.py`, `update.py`, `usage.py`, `workspace.py`
-- **`core/ports/`** — `__init__.py`, `background.py`, `cancellation.py`, `desktop.py`, `diagnostics.py`, `events.py`, `frontend_settings.py`, `git.py`, `hooks.py`, `interaction.py`, `memory.py`, `model.py`, `model_access.py`, `onboarding.py`, `permission.py`, `plans.py`, `pricing.py`, `providers.py`, `result_cache.py`, `session.py`, `session_notes.py`, `settings.py`, `skills.py`, `subagents.py`, `telemetry.py`, `tokens.py`, `tools.py`, `telegram_pool.py`, `update.py`, `user_prompts.py`, `workspace.py`
+- **`core/models/`** — `__init__.py`, `agent.py`, `agent_events.py`, `agent_exceptions.py`, `background.py`, `constants.py`, `desktop.py`, `effects.py`, `events.py`, `filesystem.py`, `git.py`, `interaction.py`, `messages.py`, `mode.py`, `permission.py`, `planning.py`, `primitives.py`, `prompts.py`, `provider_definitions.py`, `provider_messages.py`, `providers.py`, `request.py`, `session.py`, `skills.py`, `streaming.py`, `subagents.py`, `telegram.py`, `telemetry.py`, `tools.py`, `update.py`, `usage.py`, `workspace.py`
+- **`core/ports/`** — `__init__.py`, `background.py`, `cancellation.py`, `desktop.py`, `diagnostics.py`, `events.py`, `frontend_settings.py`, `git.py`, `hooks.py`, `interaction.py`, `model.py`, `model_access.py`, `onboarding.py`, `permission.py`, `plans.py`, `pricing.py`, `providers.py`, `result_cache.py`, `session.py`, `session_notes.py`, `settings.py`, `skills.py`, `subagents.py`, `telemetry.py`, `tokens.py`, `tools.py`, `telegram_pool.py`, `update.py`, `user_prompts.py`, `workspace.py`
 
 ### 1.5 Infrastructure packages
 
 These directories contain concrete integrations, storage implementations, external effects, provider transports, tool handlers and office-format internals.
 
 - **`infrastructure/`** — `__init__.py`, `clipboard.py`, `desktop.py`, `git.py`, `latex.py`, `update.py`; shared OS, Git, clipboard and update adapters
-- **`infrastructure/configuration/`** — `__init__.py`, `_sync.py`, `autoprune.py`, `data_cleanup.py`, `display.py`, `frontend.py`, `frontmatter.py`, `logger.py`, `lsp.py`, `mcp.py`, `memory.py`, `paths.py`, `permissions.py`, `pinned.py`, `settings.py`, `ui.py`; configuration access, UI defaults and cleanup
+- **`infrastructure/configuration/`** — `__init__.py`, `_sync.py`, `autoprune.py`, `data_cleanup.py`, `display.py`, `frontend.py`, `frontmatter.py`, `logger.py`, `lsp.py`, `mcp.py`, `paths.py`, `permissions.py`, `pinned.py`, `settings.py`, `ui.py`; configuration access, UI defaults and cleanup
 - **`infrastructure/documents/`** — `__init__.py`; document engine package
 - **`infrastructure/documents/docx/`** — `__init__.py`, `api.py`, `blank.py`, `chart.py`, `cli.py`, `generate.py`, `ink.py`, `mathml.py`, `models.py`, `notes.py`, `parse.py`, `patch.py`, `protection.py`, `scan.py`, `section.py`, `sources.py`, `symbol_fonts.py`, `text_patch.py`, `theme.py`, `watermark.py`, `xml_utils.py`; OOXML Word parsing, creation and targeted editing
 - **`infrastructure/documents/pptx/`** — `__init__.py`, `api.py`, `archive.py`, `constants.py`, `engine.py`, `models.py`, `operations.py`, `parser.py`, `render.py`, `xmlutil.py`; PowerPoint package processing, edits, validation and previews
 - **`infrastructure/filesystem/`** — `__init__.py`, `policy.py`, `watcher.py`; file-selection policy and change tracking
 - **`infrastructure/hooks/`** — `__init__.py`, `config.py`, `matcher.py`, `runner.py`, `runtime.py`, `schema.py`; hook definitions, matching and execution
 - **`infrastructure/integrations/`** — `runtime.py`; external integration lifecycle
-- **`infrastructure/memory/`** — `__init__.py`, `filesystem.py`; filesystem-backed memory repository
 - **`infrastructure/observability/`** — `event_telemetry.py`, `loguru_sink.py`, `telemetry.py`; diagnostics and logging adapters
 - **`infrastructure/persistence/`** — `__init__.py`, `atomic.py`, `insights_report.py`, `plans.py`, `sessions.py`, `settings_store.py`, `user_prompts.py`; on-disk state and atomic updates
 - **`infrastructure/presets/`** — `__init__.py`, `filesystem.py`; agent-preset repository
@@ -98,7 +96,7 @@ These directories contain concrete integrations, storage implementations, extern
 - **`infrastructure/session/`** — `__init__.py`, `notes.py`, `token_counter.py`, `tokens.py`; token counting and notes
 - **`infrastructure/skills/`** — `__init__.py`, `filesystem.py`; skill repository
 - **`infrastructure/subagents/`** — `__init__.py`, `progress.py`; subagent progress integration
-- **`infrastructure/tools/`** — `__init__.py`, `catalog.py`, `executor.py`, `lsp_client.py`, `mcp_client.py`, `memory_tool.py`, `plan.py`, `poll.py`, `finish.py`, `search_sessions.py`, `shell.py`, `skill_tool.py`, `subagent.py`, `tasks.py`; built-in handlers, dynamic integrations and execution adapters
+- **`infrastructure/tools/`** — `__init__.py`, `catalog.py`, `executor.py`, `lsp_client.py`, `mcp_client.py`, `plan.py`, `poll.py`, `finish.py`, `search_sessions.py`, `shell.py`, `skill_tool.py`, `subagent.py`, `tasks.py`; built-in handlers, dynamic integrations and execution adapters
 - **`infrastructure/tools/files/`** — `__init__.py`, `create_file.py`, `docx_tool.py`, `grep.py`, `patch.py`, `permission.py`, `pptx_tool.py`, `read.py`; file and document tools
 - **`infrastructure/tools/runtime/`** — `__init__.py`, `arg_validation.py`, `background.py`, `cancellation.py`, `catalog.py`, `expand_result.py`, `result_cache.py`; tool registry, validation, cancellation and background services
 - **`infrastructure/tools/web/`** — `__init__.py`, `web_fetch.py`, `web_search.py`; web search and page fetching
@@ -114,7 +112,7 @@ Submitted prompts use `colors.bg_input` across the full terminal width, includin
 - **`interfaces/cli/`** — `__init__.py`; terminal frontend package
 - **`interfaces/cli/commands/`** — `__init__.py`, `activity_display.py`, `agent_presentation.py`, `agent_queue.py`, `command_dispatch.py`, `event_queue.py`, `export.py`, `git_status.py`, `helpers.py`, `interactive.py`, `maintenance_tasks.py`, `mentor.py`, `mentor_review.py`, `onboarding.py`, `permission_policy.py`, `permission_prompt.py`, `poll_interaction.py`, `registry.py`, `slash.py`, `slash_handler.py`, `terminal_input.py`, `terminal_runtime.py`, `terminal_state.py`, `turn_execution.py`, `update_ui.py`; interactive command routing and run control
 - **`interfaces/cli/commands/definitions/`** — `__init__.py`, `catalog.py`, `contracts.py`, `interactive.py`, `registry.py`, `session.py`; slash-command declarations and dispatch contracts
-- **`interfaces/cli/commands/menus/`** — `__init__.py`, `_editor.py`, `_style.py`, `agents.py`, `api.py`, `autoprune.py`, `display.py`, `git.py`, `help.py`, `helpers.py`, `insights.py`, `insights_reports.py`, `lang.py`, `lsp.py`, `mcp.py`, `memory.py`, `notifications.py`, `params.py`, `permissions.py`, `prompt.py`, `proxy.py`, `routers.py`, `settings.py`, `skills.py`, `stats.py`, `telegram.py`, `themes.py`, `tools.py`; terminal menus and settings dialogs
+- **`interfaces/cli/commands/menus/`** — `__init__.py`, `_editor.py`, `_style.py`, `agents.py`, `api.py`, `autoprune.py`, `display.py`, `git.py`, `help.py`, `helpers.py`, `insights.py`, `insights_reports.py`, `lang.py`, `lsp.py`, `mcp.py`, `notifications.py`, `params.py`, `permissions.py`, `prompt.py`, `proxy.py`, `routers.py`, `settings.py`, `skills.py`, `stats.py`, `telegram.py`, `themes.py`, `tools.py`; terminal menus and settings dialogs
 - **`interfaces/cli/ui/`** — `__init__.py`, `_filters.py`, `_keyreader.py`, `buffer_editing.py`, `clipboard.py`, `clipboard_copy.py`, `completer.py`, `constants.py`, `dependencies.py`, `file_context.py`, `focus.py`, `formatting.py`, `mascot_hooks.py`, `mascot_phrases.py`, `mascot_talk.py`, `menu.py`, `notifications.py`, `onboarding_standalone.py`, `overlay.py`, `overlays.py`, `poll.py`, `prompt.py`, `provider_usage.py`, `rendering.py`, `rows.py`, `shell.py`, `shell_contracts.py`, `shell_keys.py`, `shell_layout.py`, `shell_output.py`, `submissions.py`, `syntax.py`, `task_indicator.py`, `terminal.py`, `terminal_title.py`, `text_layout.py`, `text_styles.py`; prompt_toolkit shell, input and layout
 - **`interfaces/cli/ui/agent/`** — `__init__.py`, `background_view.py`, `markdown.py`, `mentor_view.py`, `plan_view.py`, `presenter.py`, `projection.py`, `projection_context.py`, `render_store.py`, `renderer_primitives.py`, `replay.py`, `shell_scope.py`, `stream_blocks.py`, `stream_projection.py`, `stream_view.py`, `subagent_display.py`, `subagent_overlays.py`, `subagent_read_model.py`, `subagent_renderer.py`, `subagent_view.py`, `theme_preview.py`, `think_view.py`, `tool_read_model.py`, `tool_renderer.py`, `tool_view.py`, `working_view.py`; typed-event rendering, transcript replay and live panels
 - **`interfaces/cli/ui/configuration/`** — `__init__.py`, `i18n.py`, `legacy_read.py`, `settings.py`, `themes.py`; UI localization, themes and view settings
@@ -136,7 +134,7 @@ These files are packaged content, not runtime state; user-owned versions of prom
 - **`resources/bundle/skills/default/docx-mastery/`** — `SKILL.md`
 - **`resources/bundle/skills/default/frontend-design/`** — `SKILL.md`
 - **`resources/bundle/skills/default/pptx-mastery/`** — `SKILL.md`
-- **`resources/prompts/`** — `__init__.py`, `base.py`, `insights.py`, `memory.py`, `mentor.py`, `session.py`, `skills.py`, `subagents.py`
+- **`resources/prompts/`** — `__init__.py`, `base.py`, `insights.py`, `mentor.py`, `session.py`, `skills.py`, `subagents.py`
 
 ### 1.8 Test suite
 
@@ -145,8 +143,8 @@ The test tree is organized by runtime area and test purpose. `tests/markers.py` 
 - **`tests/agent/` and `tests/application/agent/`** — Agent turns, streaming, tool execution, lifecycle, delegation, and application engine behavior
 - **`tests/agent/subagents/`** — Subagent orchestration, worktree isolation, merge and handoff workflows, contracts, cleanup, and presentation
 - **`tests/apis/`** — Provider transports, registry ownership, discovery, management, authentication, model capabilities, and message handling
-- **`tests/application/`** — Application workflows, service boundaries, sessions, memory, prompts, and maintenance
-- **`tests/architecture/`** — Dependency ownership, import closure, namespace and composition constraints
+- **`tests/application/`** — Application workflows, service boundaries, sessions, prompts, and maintenance
+- **`tests/architecture/`** — Runtime composition, service boundaries, and cross-layer behavior
 - **`tests/commands/`, `tests/composition/`, and `tests/integration/`** — CLI behavior, dependency composition, cross-component workflows, subprocesses, and end-to-end scenarios
 - **`tests/config/`, `tests/core/`, and `tests/infrastructure/`** — Configuration, domain contracts, adapters, and workspace behavior
 - **`tests/insights/`, `tests/prompts/`, `tests/session/`, `tests/telegram/`, `tests/tools/`, and `tests/ui/`** — Feature-specific workflows and user-facing behavior
@@ -171,7 +169,7 @@ The application uses **one shared agent engine** for the terminal, Telegram and 
 | Layer | Directory | Responsibility | Must not own |
 |---|---|---|---|
 | Domain contracts | `core/models`, `core/ports` | Shared typed values, events, API-independent ports | Network clients, filesystems, UI, runtime initialization |
-| Application | `application` | Agent turns, conversation flow, scheduling, context, sessions, memory policies, workflows | Concrete provider HTTP calls, terminal presentation |
+| Application | `application` | Agent turns, conversation flow, scheduling, context, sessions, workflows | Concrete provider HTTP calls, terminal presentation |
 | Infrastructure | `infrastructure` | Provider adapters, tool implementations, repositories, hooks, integrations, external I/O | UI command dispatch, independent frontend workflows |
 | Frontends | `interfaces/cli`, `interfaces/telegram`, `interfaces/headless` | Inputs, menus, event projection, user interaction | Dependency construction, provider/client internals |
 | Shared UI | `interfaces/shared` | Presentation-safe formatting and localization | Application rules or network integrations |
@@ -179,9 +177,9 @@ The application uses **one shared agent engine** for the terminal, Telegram and 
 | Resources | `resources` | Static prompts, languages, bundled skills and agent presets | Runtime I/O and mutable application services |
 | Entrypoints | `cli.py`, `runtime.py`, `__main__.py` | Select a frontend and enter the composed process | Business logic |
 
-### 2.2 Dependency rules enforced by tests
+### 2.2 Dependency rules
 
-`tests/architecture/ownership.py` assigns each module an `OWNERS` category and defines `PERMITTED` import targets. This table is the **actual tested import policy**, not an idealized rule inferred from layer names. In particular, infrastructure may import application, but application may not import infrastructure; UI interfaces may import application and core, but not concrete infrastructure or bootstrap modules.
+The following import matrix describes the intended layer boundaries, with mandatory contribution rules in `AGENTS.md`. The old static source-graph test is no longer part of the test suite. Behavioral architecture tests instead exercise runtime composition and isolation. In particular, infrastructure may import application, but application may not import infrastructure; UI interfaces may import application and core, but not concrete infrastructure or bootstrap modules.
 
 | Importing owner | Allowed target owners |
 |---|---|
@@ -197,9 +195,9 @@ The application uses **one shared agent engine** for the terminal, Telegram and 
 | `COMPOSITION` | All defined owners |
 | `ENTRYPOINT` | `ENTRYPOINT`, `COMPOSITION`, `CORE` |
 
-Architectural tests also examine unmapped files, invalid imports, module cycles, and implicit package initialization. If a new Python module is introduced, update its ownership rather than weakening the matrix. The fact that a dependency is permitted by the matrix does not justify putting a feature in the wrong layer.
+The import matrix is a code-review policy, not a claim of comprehensive static enforcement. Review new module dependencies against these rules and test affected runtime composition and isolation. The fact that a dependency is permitted by the matrix does not justify putting a feature in the wrong layer.
 
-The main contracts are `core/ports/*`, implemented by adapters in infrastructure or composition. Typical examples are model invocation, tool catalog/execution, event delivery, settings and storage, permission decisions, interactions, workspace provisioning, cancellation, memory, and diagnostics. Data crossing boundaries should use `core/models/*` rather than transport-specific HTTP messages or terminal widget objects.
+The main contracts are `core/ports/*`, implemented by adapters in infrastructure or composition. Typical examples are model invocation, tool catalog/execution, event delivery, settings and storage, permission decisions, interactions, workspace provisioning, cancellation, and diagnostics. Data crossing boundaries should use `core/models/*` rather than transport-specific HTTP messages or terminal widget objects.
 
 ### 2.3 Runtime composition and lifecycle
 
@@ -252,7 +250,7 @@ uv run necli cli [--api PROVIDER] [--model MODEL] [--workdir PATH] [--resume SES
 | `--workdir`, `-w` | Agent's working directory, default current directory |
 | `--resume`, `-r` | Resume a stored session |
 
-Onboarding can select an API preset or ChatGPT sign-in. Afterwards `/api` manages providers and keys, `/models` chooses models and routers, and standalone commands manage preferences: `/helpers`, `/params`, `/prompts`, `/mcp`, `/lsp`, `/ui`, `/lang`, `/memory`, and `/insights`. Working-directory selection affects relative tool paths, project memory and local environment for executed shell commands.
+Onboarding can select an API preset or ChatGPT sign-in. Afterwards `/api` manages providers and keys, `/models` chooses models and routers, and standalone commands manage preferences: `/helpers`, `/params`, `/prompts`, `/mcp`, `/lsp`, `/ui`, `/lang`, and `/insights`. Working-directory selection affects relative tool paths and local environment for executed shell commands.
 
 ### 3.3 Headless mode
 
@@ -309,7 +307,6 @@ Runtime files and directories are created under `NECLI_HOME` or the resolved dat
 | `history` | Interactive input history |
 | `agents/<name>/AGENT.md` | User-editable subagent presets |
 | `prompts/<name>.md` | Named user-role instructions |
-| `memory/` | Project and global memory files |
 | `skills/user/<name>/SKILL.md` | User-authored skills |
 | `subagents/<run-id>/` | Subagent status and artifacts |
 | `sessions/<session-id>/` | Transcript, session summary, plan and notes |
@@ -334,7 +331,6 @@ The defaults reside in `infrastructure/persistence/settings_store.py`. Important
 | `mentor_enabled`, `mentor_provider`, `mentor_model`, `mentor_max_rounds` | Optional review/repair workflow |
 | `disabled_tools` | User-disabled tool names |
 | `user_prompt_enabled`, `active_user_prompt` | Selected custom role instructions |
-| `memory_enabled` | Persistence-memory feature switch |
 | `telegram_*` | Telegram bot, chat and delivery behavior |
 | `proxy` | Global HTTP/SOCKS proxy fallback |
 | `autoprune_*` | Context-management switches and thresholds |
@@ -347,7 +343,7 @@ The application separates persistence (`SettingsPort`, adapter/repository) from 
 
 ### 4.4 Automatic cleanup
 
-`infrastructure/configuration/data_cleanup.py` runs a retention pass on startup no more than once per day. It removes known obsolete root files, empty unpinned sessions, sessions older than 30 days (preserving the newest 100 and pinned sessions), subagent runs older than 14 days, and temporary clipboard/upload content older than seven days. Project/global memory, user skills, presets and main configuration are not disposable cleanup targets. Unreadable pinned-session data causes session cleanup to be skipped rather than risking deletion.
+`infrastructure/configuration/data_cleanup.py` runs a retention pass on startup no more than once per day. It removes known obsolete root files, empty unpinned sessions, sessions older than 30 days (preserving the newest 100 and pinned sessions), subagent runs older than 14 days, and temporary clipboard/upload content older than seven days. User skills, presets and main configuration are not disposable cleanup targets. Unreadable pinned-session data causes session cleanup to be skipped rather than risking deletion.
 
 ## 5. Model providers, authentication, and routing
 
@@ -369,9 +365,9 @@ Discovered ChatGPT model names and limits come from the authenticated catalog. I
 
 Model selection preserves cached provider transports, including when switching between a router and one of its models directly. With the same account, model and generation settings, ChatGPT requests retain their transport session identity instead of resetting cache affinity solely because the selection changed. Provider configuration changes and explicit refreshes still invalidate transports. Server-side cache hits depend on matching prompt prefixes and provider cache availability
 
-The terminal `/models` menu opens a dedicated alternate screen using the same lifecycle as `/git` and fills the available terminal height. Width is calculated from the longest model name, a five-space gap, metadata columns and indicators, capped by terminal width. Each provider appears once as a group heading with subscription usage in brackets or monetary balance. Its models occupy individual rows below the heading without repeating the provider name, indented two additional spaces relative to provider headings. Input/output prices and context size appear in aligned Input, Output and Context columns to the right, with one header row at the top, followed by fixed active-selection and pin slots. Prices contain at least four digits in total without leading padding zeros, using three decimal places for single-digit integer parts and two for larger integer parts, such as `2.000$` and `25.00$`. Larger values are not truncated. Narrow terminals hide metadata before truncating model labels. One blank row separates search from the list, which extends to the bottom of the frame without a separate details block. Ctrl+P pins or unpins a model. Pins persist across sessions and are scoped by provider and model ID. Pinned models appear both in a separate Pinned group before the provider groups and under their original providers, retaining their provider-scoped identities. Both entries select the same model, and Ctrl+P on either entry removes the pin without removing the provider entry. Search remains available without filter tabs. Refresh and router actions remain at the bottom, separated from model entries by a blank row. Other model selectors retain their existing presentation
+The terminal `/models` menu opens a dedicated alternate screen using the same lifecycle as `/git` and fills the available terminal height. Width is calculated from the longest model name, a five-space gap, metadata columns and indicators, capped by terminal width. Each provider appears once as a group heading with subscription usage in brackets or monetary balance. Its models occupy individual rows below the heading without repeating the provider name, indented two additional spaces relative to provider headings. Input/output prices and context size appear in aligned Input, Output and Context columns to the right, with one header row at the top, followed by the active-selection marker. Prices contain at least four digits in total without leading padding zeros, using three decimal places for single-digit integer parts and two for larger integer parts, such as `2.000$` and `25.00$`. Larger values are not truncated. Narrow terminals hide metadata before truncating model labels. One blank row separates search from the list, which extends to the bottom of the frame without a separate details block. Ctrl+P pins or unpins a model. Pins persist across sessions and are scoped by provider and model ID. Pinned models appear both in a separate Pinned group before the provider groups and under their original providers, retaining their provider-scoped identities. Both entries select the same model, and Ctrl+P on either entry removes the pin without removing the provider entry. Search remains available without filter tabs. Refresh and router actions remain at the bottom, separated from model entries by a blank row. Other model selectors retain their existing presentation
 
-The `/tools` and `/sessions` lists and the first screens of `/memory`, `/permissions` and `/api` use the same dedicated terminal-screen lifecycle, rounded frame, search field and full-height scrolling as `/models`. A blank row separates search from list content. The session and memory catalogs fill the terminal width, while provider panels fit their visible columns and actions. Memory search appears directly below the title without duplicate status or record-count rows. The memory toggle and record actions remain available. The tool catalog sizes its columns to fit descriptions when terminal width permits. The permission list includes extra horizontal room. Enter toggles the selected tool directly. The nested memory, permission and provider editors retain their existing presentation and behavior. The session catalog groups pinned sessions and local activity dates, searches session titles with fuzzy matching, and shows cumulative tokens. Ctrl+P toggles pinning, Ctrl+A toggles other projects, Ctrl+R renames a session, and pressing Ctrl+D twice deletes it. The first press marks the row in dark red. Navigation cancels confirmation, and deleting an inactive session updates the existing catalog without reopening it
+The `/tools` and `/sessions` lists and the first screens of `/permissions` and `/api` use the same dedicated terminal-screen lifecycle, rounded frame, search field and full-height scrolling as `/models`. A blank row separates search from list content. The session catalog fills the terminal width, while provider panels fit their visible columns and actions. The tool catalog sizes its columns to fit descriptions when terminal width permits. The permission list includes extra horizontal room. Enter toggles the selected tool directly. The nested permission and provider editors retain their existing presentation and behavior. The session catalog groups pinned sessions and local activity dates, searches session titles with fuzzy matching, and shows cumulative tokens. Ctrl+P toggles pinning, Ctrl+A toggles other projects, Ctrl+R renames a session, and pressing Ctrl+D twice deletes it. The first press marks the row in dark red. Navigation cancels confirmation, and deleting an inactive session updates the existing catalog without reopening it
 
 Model catalog entries include model ID, display name, context limit and input/output price metadata. A missing context limit falls back to `core/models/constants.py:DEFAULT_CONTEXT_LIMIT`; user-configured metadata can override built-in/fallback values. `/models` and `/api` can request discovery from supported providers, while unavailable discovery does not make every arbitrary model ID invalid.
 
@@ -440,7 +436,7 @@ OpenAI-compatible and ChatGPT stream owners explicitly close nested provider ite
 
 ### 6.5 Working view and background jobs
 
-The interactive UI presents one active `Working (model) 1s` region with the current request's model, time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. For routed requests, the heading shows the winning route's model rather than the router name once its response starts. The selected model remains visible between tool continuations without reverting to the router name, and remains visible in waiting, stopping, stopped, interrupted and completed states, including saved-turn replay Assistant text received before native tool calls is committed to scrollback and replay history before the tool output, and resetting tool argument previews does not clear that text. A native tool with a live stream preview keeps that single animated heading with its argument in parentheses during execution, without an additional delayed tool indicator. Arguments in completed tool headings and live previews use the theme's subdued `colors.dim_text` color instead of the tool color, while file paths retain their links. The `read` and `grep` tools show neither live argument previews nor delayed execution indicators. Their completed results retain normal output and grouping. Shell result line numbers and content share one aligned gutter across the first and subsequent rows in compact and expanded views Background shell processes and subagent runs appear as independently cancellable work. Static phased subagent tool blocks list every phase as a tree beneath the existing status and token heading. Each phase shows planned scout (⌕), implement (⚒), and verify (✓) counts, counting explicitly scheduled scouts and verification requested through `check`. Live worker rows and phase details group each automatic chain in implement → verify order without changing task IDs. Each row explicitly shows running, waiting, queued or terminal state. Verification accepts the role prompt's PASS/FAIL verdicts as well as existing checkmark reports, and stops repair rounds immediately after an evidenced pass. The phase navigation screen uses rounded frames around the phase and agent panels and the selected-agent details below them. Other subagent displays, archived task views, and background-command output views are borderless while retaining their headings, status indicators, and navigation. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
+The interactive UI presents one active `Working (model) 1s` region with the current request's model, time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. For routed requests, the heading shows the winning route's model rather than the router name once its response starts. The selected model remains visible between tool continuations without reverting to the router name, and remains visible in waiting, stopping, stopped, interrupted and completed states, including saved-turn replay Assistant text received before native tool calls is committed to scrollback and replay history before the tool output, and resetting tool argument previews does not clear that text. A native tool with a live stream preview keeps that single animated heading with its argument in parentheses during execution, without an additional delayed tool indicator. Arguments in completed tool headings and live previews use the theme's subdued `colors.dim_text` color instead of the tool color, while file paths retain their links. The `read` and `grep` tools show neither live argument previews nor delayed execution indicators. Their completed results retain normal output and grouping. Shell result line numbers and content share one aligned gutter across the first and subsequent rows in compact and expanded views Background shell processes and subagent runs appear as independently cancellable work. Static phased subagent tool blocks list every phase as a tree beneath the existing status and token heading. Each phase shows planned scout (⌕), implement (⚒), and verify (✓) counts, counting explicitly scheduled scout, implement and verify tasks. Live worker rows and phase details show scheduled tasks without automatic implementation verification chains. Each row explicitly shows running, waiting, queued or terminal state. Verification accepts the role prompt's PASS/FAIL verdicts as well as existing checkmark reports. The phase navigation screen uses rounded frames around the phase and agent panels and the selected-agent details below them. Other subagent displays, archived task views, and background-command output views are borderless while retaining their headings, status indicators, and navigation. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
 
 The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields for background shell work by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Launching background subagents, including phased runs, automatically suspends the main agent in `waiting` status. If a pending execution batch contains a subagent call, its non-subagent calls are discarded without execution, including calls accompanying a failed launch. Interactive inline calls confirmed earlier in the stream execute immediately, even when delegation is available. Their results are preserved if a later call delegates work. Delegation itself waits for the complete response. No automatic model request is made while a delegated run is active. A new user message wakes the main agent to respond without duplicating delegated work, then it returns to waiting for results. Progress inspection and explicit turn completion remain available, while other tool execution stays blocked during delegation. Unrelated background completions cannot resume the main agent before all delegated runs finish. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
 
@@ -459,7 +455,7 @@ The `shell` tool accepts `background=true`. The agent receives an initial job re
 
 ### 7.2 Built-in tools
 
-In terminal-backed agent and swarm runs, `compress_history()` uses the exact `/compress` workflow, including its model route, prompt, retries, busy indicator and timestamped summary. It preserves the pending native tool batch so work continues without another user message. The session archive remains intact and long-term memory files are unchanged. The tool is unavailable in planning mode, isolated subagents and runs without a composed compression workflow
+In terminal-backed agent and swarm runs, `compress_history()` uses the exact `/compress` workflow, including its model route, prompt, retries, busy indicator and timestamped summary. It preserves the pending native tool batch so work continues without another user message. The session archive remains intact. The tool is unavailable in planning mode, isolated subagents and runs without a composed compression workflow
 
 | Tool | Purpose | Implementation |
 |---|---|---|
@@ -472,7 +468,6 @@ In terminal-backed agent and swarm runs, `compress_history()` uses the exact `/c
 | `web_fetch` | Retrieve and extract web pages | `infrastructure/tools/web/web_fetch.py` |
 | `docx` | Create, inspect and edit Word documents | `infrastructure/tools/files/docx_tool.py` |
 | `pptx` | Create, inspect, edit, render and validate slides | `infrastructure/tools/files/pptx_tool.py` |
-| `memory` | Read, write, list and delete persistent memory | `infrastructure/tools/memory_tool.py` |
 | `search_sessions` | Search prior saved user and assistant messages across all projects, optionally by inclusive local message dates | `infrastructure/tools/search_sessions.py` |
 | `skill` | Load skill instructions | `infrastructure/tools/skill_tool.py` |
 | `plan` | Maintain a structured plan | `infrastructure/tools/plan.py` |
@@ -575,7 +570,7 @@ Use `code:true` to obtain all source code needed for an implementation task, inc
 
 ### 9.2 Roles and model routing
 
-A public task selects `scout`, `implement` or a user role based on those contracts. The default is `implement`. `verify` and `merge` are automatic only. Public requests for verify-based user roles are rejected too
+A public task selects `scout`, `implement`, `verify` or a user role based on those contracts. The default is `implement`. Only `merge` is reserved for automatic orchestration
 
 | Role | Goal | Default model route |
 |---|---|---|
@@ -618,22 +613,28 @@ Swarm mode accepts only phased workflows:
     {
       "name": "Implementation",
       "tasks": [
-        {"prompt": "Refactor provider adapters", "role": "implement", "check": true, "label": "Adapters", "model": "default", "provider": "default", "acceptance": ["Provider behavior is preserved"], "depends_on": [1]}
+        {"prompt": "Refactor provider adapters", "role": "implement", "label": "Adapters", "model": "default", "provider": "default", "acceptance": ["Provider behavior is preserved"], "depends_on": [1]}
+      ]
+    },
+    {
+      "name": "Review",
+      "tasks": [
+        {"prompt": "Check provider behavior against the supplied criteria", "role": "verify", "label": "Review adapters", "model": "default", "provider": "default", "depends_on": [2]}
       ]
     }
   ]
 }
 ```
 
-`label`, `prompt`, `model` and `provider` are required in the public schema. The shared validator fills missing `model` and `provider` with `"default"`. Optional task fields include `role`, `acceptance`, `effort`, `code` and `check`, plus `depends_on` in swarm mode. Always specify `model` and `provider` together, using either `"default"` for both or two concrete IDs. Dependencies use global **1-based task indexes** from earlier phases. Implement starts directly without an automatic scout. The main agent can schedule scout research independently and pass its findings through explicit dependencies. Set `check:true` to enable independent verification and repair, otherwise `check` defaults to false. Do not enable it for trivial changes. Scout-only research requires neither a verify task nor a final integration verifier in either mode. Implement tasks require nonempty acceptance criteria. Phases with more than three tasks require a shared `brief` of at most 12,000 characters. For smaller phases, `brief: null` is treated as an omitted brief. Invalid tool arguments are shown in the terminal tool block, with the error on the second line
+`label`, `prompt`, `model` and `provider` are required in the public schema. The shared validator fills missing `model` and `provider` with `"default"`. Optional task fields include `role`, `acceptance`, `effort` and `code`, plus `depends_on` in swarm mode. Always specify `model` and `provider` together, using either `"default"` for both or two concrete IDs. Dependencies use global **1-based task indexes** from earlier phases. Implement starts directly without an automatic scout. The main agent can schedule scout research independently and pass its findings through explicit dependencies. Schedule `verify` explicitly when independent review is needed. Implement has no automatic verifier or repair loop. Scout-only research requires neither a verify task nor a final integration verifier in either mode. Implement tasks require nonempty acceptance criteria. Phases with more than three tasks require a shared `brief` of at most 12,000 characters. For smaller phases, `brief: null` is treated as an omitted brief. Invalid tool arguments are shown in the terminal tool block, with the error on the second line
 
 The shared argument validator checks JSON Schema constraints before handlers run, including types, unknown fields, nonblank strings, duplicate dependencies and conditional requirements. The task parser resolves installed roles and checks cross-task semantics, including earlier-phase dependencies, reserved automatic roles and the total task limit across phases It does not repeat schema validation
 
-### Automatic implementation checks
+### Explicit implementation checks
 
-The runtime passes acceptance criteria with identical IDs to implement and its automatic verifier without requiring duplication in the task prompt. With `check:true`, verify reviews the completed implementation. A negative verdict is appended to the same implement conversation for repairs, and the same verifier conversation receives the updated result. Both histories remain intact across rounds. `/agents` → system `verify` → maximum checks configures `check_rounds`, default two verifier runs. A successful verdict ends early. After the last negative verdict, the task fails and its remaining issues and round reports are returned to main. Checked failed tasks block isolated publication
+The main agent can launch `verify` or a verify-based user role in agent and swarm modes. In swarm mode, place review in a later phase and use `depends_on` to receive implementation results, changed ranges and acceptance criteria with their original IDs. In agent mode, supply the context and acceptance criteria directly in the verifier task
 
-Implement shows a clock and stays active and cancellable while verify runs. Cancellation covers its automatic workers. Automatic verifier workers have their own visible slots without changing public task indexes or `depends_on`. Isolated checks use fresh disposable review worktrees at each implementation checkpoint. The separate final integration review still checks the combined code before publication
+Implement finishes independently of verification. Verify has its own public task index and cancellation control. The main agent receives the review report and decides whether to schedule fixes and another review. There is no automatic repair loop or verifier run-count setting. The separate final integration review still checks combined isolated code before publication
 
 ### 9.4 Shared vs isolated workspaces
 
@@ -659,7 +660,7 @@ Results and progress are persisted per run under the resolved data root's `subag
 
 `application/sessions/` owns the session aggregate, transcript and usage accounting. `infrastructure/persistence/sessions.py` implements the stored-session repository. Session directories are created under the runtime data root and contain history and summary data; optional planning and note files belong with the session.
 
-`search_sessions(query, date_from?, date_to?, limit=20, offset=0)` performs read-only, case-insensitive literal search across saved user and assistant messages from all projects, excluding the active session. The query must contain non-whitespace literal search text. Whitespace-only queries are rejected by the tool schema, including when date bounds are supplied. Both dates use `YYYY-MM-DD` and filter the message's local calendar date inclusively, not the session creation or update date. Either bound may be omitted. Matches are ordered by message timestamp, newest first, with deterministic identifier tie-breaks. Each match includes session metadata, message ID, role, timestamp, an excerpt of up to 600 characters plus truncation markers, and a `history.json` path that the existing `read` tool can open. The maximum page size is 100 and offset is bounded at 100000. Results indicate whether another page is available. Unreadable or malformed archives produce explicit warnings without preventing other sessions from being searched. A missing archive root returns no matches, while other root access failures return an error. Search maintains a derived `search.sqlite3` index under the session root. The first search reads existing archives, while subsequent searches check file modification times and sizes and reindex only changed archives. Removed or unreadable histories cannot return stale cached messages. Search does not migrate session aggregates, rewrite archives, or update persistent memory. The terminal heading shows the query in parentheses using the standard tool renderer. It is available in agent, planning and swarm modes through the shared terminal, Telegram and headless composition, but is not exposed to isolated subagents
+`search_sessions(query, date_from?, date_to?, limit=20, offset=0)` performs read-only, case-insensitive literal search across saved user and assistant messages from all projects, excluding the active session. The query must contain non-whitespace literal search text. Whitespace-only queries are rejected by the tool schema, including when date bounds are supplied. Both dates use `YYYY-MM-DD` and filter the message's local calendar date inclusively, not the session creation or update date. Either bound may be omitted. Matches are ordered by message timestamp, newest first, with deterministic identifier tie-breaks. Each match includes session metadata, message ID, role, timestamp, an excerpt of up to 600 characters plus truncation markers, and a `history.json` path that the existing `read` tool can open. The maximum page size is 100 and offset is bounded at 100000. Results indicate whether another page is available. Unreadable or malformed archives produce explicit warnings without preventing other sessions from being searched. A missing archive root returns no matches, while other root access failures return an error. Search maintains a derived `search.sqlite3` index under the session root. The first search reads existing archives, while subsequent searches check file modification times and sizes and reindex only changed archives. Removed or unreadable histories cannot return stale cached messages. Search does not migrate session aggregates or rewrite archives. The terminal heading shows the query in parentheses using the standard tool renderer. It is available in agent, planning and swarm modes through the shared terminal, Telegram and headless composition, but is not exposed to isolated subagents
 
 Each record carries a role and content plus execution metadata where appropriate. Message records and canonical tool events remain distinct from the provider's active message buffer. The interactive frontend can resume stored sessions via `--resume` or `/sessions`; `/branch` forks conversation history into a separate session and `/new` starts fresh. Restored tool results support replay without rerunning historical commands. Each outgoing request includes the current system prompt independently of historical system notices and compression summaries. Historical notices before tool calls or results remain in the restored context
 
@@ -687,27 +688,9 @@ The `/export` header shows the session token totals and estimated total cost, in
 
 `infrastructure/session/notes.py` manages session-local notes used to retain task context across turns. `/export` copies a Markdown snapshot of the conversation, completed background shell output, and subagent tool calls. Background shell completions are persisted independently of model notification delivery and remain available in restored terminal history and exports. Completed calls are interleaved by completion time, with each subagent block showing its model, token usage, arguments, output, and start/end times. Running calls are included immediately at the end of the snapshot in start-time order. Tool activity is persisted independently of the bounded UI history and does not enter the main model context. Previously copied snapshots do not update automatically. Older subagent archives without recorded tool timestamps cannot provide this timeline. `/reflect` asks a model to review the current session and propose project-instruction improvements; applying changes to an `AGENTS.md` should remain a deliberate reviewed edit
 
-## 11. Persistent memory, skills, agent presets, and prompts
+## 11. Skills, agent presets, and prompts
 
-### 11.1 Persistent memory
-
-Memory is stored as Markdown files under `memory/`, partitioned by working directory and optionally global across projects. `infrastructure/configuration/paths.py` derives the project memory location using the directory name and a digest, while global memory lives in `_global`. Each `MemoryFile` has body text, a memory type, timestamps and optional metadata.
-
-Memory types include `user`, `feedback`, `project` and `reference`. `application/memory/service.py` selects relevant entries and formats an injection block for the model. The `memory` tool supports write, list, read and delete operations; `/memory` provides memory enable/disable and manual management. A disabled memory setting prevents use of persistent memory in the corresponding workflows.
-
-Example user-authored entry:
-
-```markdown
----
-type: project
-created: 2026-10-10
----
-The codebase enforces layer dependencies through tests/architecture/ownership.py
-```
-
-**Automatic LLM cleanup is currently disabled.** The workflow exists in `application/memory/cleanup.py`, but `bootstrap/memory.py` sets `AUTO_CLEANUP_ENABLED = False`, so `cleanup_due()` rejects background audit runs. This is distinct from the daily runtime-data cleanup, which is enabled. Memory should not be described as being automatically consolidated unless this switch and its scheduling behavior change.
-
-### 11.2 Skills
+### 11.1 Skills
 
 `infrastructure/skills/filesystem.py:FilesystemSkillRepository` discovers bundled skills under `resources/bundle/skills/default` and user skills under the runtime directory's `skills/user/`. A user skill with the same name overrides the bundled one. A skill contains a `SKILL.md` file with frontmatter and an instruction body:
 
@@ -722,19 +705,19 @@ Inspect changed files, run focused tests, and report concrete defects
 
 `application/skills/service.py` owns skill selection; the `skill` tool loads instructions when needed and `/skills` manages available skills. The `/skills` catalog lists only skills from the user skill directory, with activation status, description previews, and a separate creation action. Bundled and plugin-provided instructions remain available to the agent but do not appear in this catalog. A skill is an instruction resource, not a new Python plugin or an enforcement boundary. It does not grant permissions beyond the currently available tool policy.
 
-### 11.3 Subagent presets
+### 11.2 Subagent presets
 
 `/agents` has separate system and user role menus. System roles always exist and cannot be edited or deleted. Their execution settings are saved in `.data/agents/<role>/settings.json` without modifying bundled instructions. User roles are stored in `.data/agents/<name>/AGENT.md` under the configured data root, with `name`, `description`, `base`, `effort`, optional `model` and `provider`, and optional comma-separated `tools` in frontmatter. Model selection stores the provider/model pair; selecting default clears it. Legacy model-only roles matching the configured helper model use the helper provider; other legacy models retain normal model resolution. Explicit task models override role settings. An absent tool list uses base-role defaults, while an empty list disables all tools. Global tool availability still applies
 
 `/agents` creates, edits and deletes user roles and configures model, tools and effort for both role groups. System role names and descriptions, base-role choices and default routing labels follow the interface language. Technical role IDs remain visible, while user-authored names, descriptions and instructions remain unchanged. System role details show a localized description instead of the bundled prompt preview. The system verify menu also configures the positive maximum number of automatic checks. It defaults to two and is preserved when other settings change. User instructions supplement the immutable base prompt. The selected tools apply to both schema exposure and execution, while pipeline requirements, Git restrictions and final-answer contracts remain enforced. The chosen role is snapshotted before execution so later edits cannot change an active task's settings
 
-### 11.4 Custom model-role prompts
+### 11.3 Custom model-role prompts
 
-Named user instructions are persisted under `prompts/<name>.md` and selected through `/prompts`. The compact menu shows an instruction preview beside each prompt name, marks the active prompt with an icon, and separates **Create prompt** with a divider. Enablement is controlled by the toggle row without a duplicate status below the title. `active_user_prompt` identifies the current file. `user_prompt_enabled` controls injection. Enablement, selection, and prompt text are read for each model request, so changes apply to the next request without restarting. The application prompt builders (`application/prompts/` and `resources/prompts/`) combine base role, workspace/context details, agent instructions, model policy, skills, and eligible memories. Custom prompts affect how the model is instructed, not the actual architectural or permission boundaries
+Named user instructions are persisted under `prompts/<name>.md` and selected through `/prompts`. The compact menu shows an instruction preview beside each prompt name, marks the active prompt with an icon, and separates **Create prompt** with a divider. Enablement is controlled by the toggle row without a duplicate status below the title. `active_user_prompt` identifies the current file. `user_prompt_enabled` controls injection. Enablement, selection, and prompt text are read for each model request, so changes apply to the next request without restarting. The application prompt builders (`application/prompts/` and `resources/prompts/`) combine base role, workspace/context details, agent instructions, model policy, and skills. Custom prompts affect how the model is instructed, not the actual architectural or permission boundaries
 
-### 11.5 Project instructions
+### 11.4 Project instructions
 
-The project's root `AGENTS.md` is an agent-facing instruction file. It describes repository structure, code conventions and architecture constraints. It is not a replacement for `tests/architecture/ownership.py` or unit/integration tests. Add or revise rules there when they represent a durable repository contract, and update docs separately when the behavior of the software actually changes.
+The project's root `AGENTS.md` is an agent-facing instruction file. It describes repository structure, code conventions and architecture constraints. These rules complement behavioral unit and integration tests. Add or revise rules there when they represent a durable repository contract, and update docs separately when the behavior of the software actually changes.
 
 ### Installed plugins
 
@@ -830,7 +813,6 @@ The authoritative command list is `interfaces/cli/commands/definitions/catalog.p
 | `/mcp` | Manage MCP servers |
 | `/lsp` | Manage LSP servers |
 | `/lang` | Choose the interface language |
-| `/memory` | Enable and manage persistent memory |
 | `/stats` | View token, cost and session statistics |
 | `/insights` | Generate an HTML analysis report or manage saved reports |
 | `/copy` | Copy recent assistant output |
@@ -974,7 +956,7 @@ Mentor review is a model judgment, not proof of code correctness. It does not re
 
 `application/insights/service.py:generate_insights` reads persisted sessions through the injected session service, computes local metrics and a bounded transcript, sends a structured analysis request, and renders a standalone HTML dashboard. The report includes UTC daily activity with period and metric filters, CSV export, session distributions and statistics, directory and exact model-name breakdowns, token accounting coverage, dark/light themes, and print/PDF support. Filters affect only daily activity. Missing metadata is shown as unavailable with coverage counts, not silently replaced by zero. Branch archives are not deduplicated. Git commits, verified billing and task success are not collected. Model-generated analysis remains in a separate expandable section. Rendering belongs to `interfaces/shared/insights`; persistence uses `infrastructure/persistence/insights_report.py`. `/insights` starts the workflow, and saved report management is available through the same `/insights` menu
 
-Reports summarize local historical sessions and can include statistics, usage patterns and model-generated interpretation. Their interpretations should not be confused with measured repository test results. Insight generation does not automatically alter long-term memory.
+Reports summarize local historical sessions and can include statistics, usage patterns and model-generated interpretation. Their interpretations should not be confused with measured repository test results.
 
 ### 16.3 One-off helper actions
 
@@ -1003,8 +985,6 @@ Logs are stored under a complete source checkout's `logs/`, or under the appropr
 | Missing LSP diagnostics | LSP server availability, project root, file language |
 | Subagents modify the same file | Shared workspace (`isolate=false`) and overlapping task ownership |
 | Isolated subagent changes missing from main tree | Integration is published on a separate branch and does not update the user checkout. Inspect the integration report and branch before merging |
-| Memory not injected | `memory_enabled`, current working-directory scope, selected relevant entries |
-| Model memory cleanup never runs | `AUTO_CLEANUP_ENABLED` is intentionally `False` |
 | Saved session not found | Effective `NECLI_HOME`, session ID and current data-root selection |
 | UI shows stale code | Restart the running application after source changes |
 | Test collection fails | Missing full repository manifests/dependencies or unavailable optional process tools |
@@ -1058,11 +1038,9 @@ Live tests may require additional dedicated feature flags and an isolated enviro
 
 `tests/conftest.py` creates a per-run sandbox under the checkout's `.data/refactor-tests` unless a repository-local `--basetemp` is specified. It overrides `NECLI_HOME`, `NECLI_LOG_DIR` and child-process `PYTHONPATH` so tests use the current source tree rather than a stale installed version, and removes the sandbox when complete. Never point destructive test commands at real user state.
 
-### 18.4 Architecture gates
+### 18.4 Architecture checks
 
-`tests/architecture/ownership.py` is the enforced import contract. `tests/architecture/test_closure.py` and related architecture tests check module ownership, illegal dependencies, cycles and import consistency. The ownership file tracks modules explicitly; adding a new source module can require updating that inventory. Do **not** change `PERMITTED` merely to make a forbidden edge pass.
-
-The checks verify static architecture rules. They cannot prove every runtime feature behaves correctly, so follow an architecture check with relevant focused integration tests when workflows or dependency injection change.
+Use the layer boundaries in `AGENTS.md` and the dependency matrix in section 2 for code review. The previous static import-graph test and module inventory are retired. Run focused runtime composition, ownership and integration tests when dependencies or workflows change. Those tests verify executed behavior but do not prove every architectural import boundary.
 
 ### 18.5 What must be reviewed before finishing a change
 
@@ -1100,7 +1078,6 @@ Preserve `ModelToolLoop` as the common execution owner, `SubagentScheduler` as t
 - Worktree isolation requires a functional Git environment. Automatic integration and review operate on a separate branch and never update the parent checkout
 - Agent prompts and subagent roles can guide behavior, but only tool policies, permissions and tests actually enforce constraints
 - Provider-reported usage, model discovery and configured prices depend on external services and are not guaranteed to stay current
-- Automatic model-assisted memory consolidation is implemented but disabled
 - MCP/LSP behavior depends on independently configured and available external servers
 - Telegram remote desktop depends on host desktop capabilities and authorized bot access
 - DOCX/PPTX render previews and parser support do not guarantee pixel-identical behavior in every external Office application
@@ -1110,7 +1087,7 @@ Preserve `ModelToolLoop` as the common execution owner, `SubagentScheduler` as t
 
 | Goal | Inspect first |
 |---|---|
-| Dependency boundaries and module ownership | `tests/architecture/ownership.py`, `AGENTS.md` |
+| Dependency boundaries and module ownership | `AGENTS.md`, section 2.2 of this document |
 | Agent loop and turn lifecycle | `application/agent/loop_kernel.py`, `engine.py`, `runner.py` |
 | Streaming/native tool calls | `application/agent/stream.py`, `native_tool_stream.py` |
 | Provider setup and authentication | `bootstrap/providers.py`, `infrastructure/providers/` |
@@ -1118,7 +1095,7 @@ Preserve `ModelToolLoop` as the common execution owner, `SubagentScheduler` as t
 | Subagent DAG, roles, models and workspaces | `application/agent/subagent_api.py`, `subagents/`, `infrastructure/tools/subagent.py` |
 | Settings and runtime data paths | `infrastructure/persistence/settings_store.py`, `infrastructure/configuration/paths.py` |
 | Session storage and context pruning | `application/sessions/`, `infrastructure/persistence/sessions.py`, `application/context_pruner.py` |
-| Memory, skills and presets | `application/memory/`, `infrastructure/memory/`, `infrastructure/skills/`, `infrastructure/presets/` |
+| Skills and presets | `infrastructure/skills/`, `infrastructure/presets/` |
 | Terminal commands and appearance | `interfaces/cli/commands/`, `interfaces/cli/ui/` |
 | Telegram remote frontend | `interfaces/telegram/` |
 | Headless output and options | `interfaces/headless/command.py` |

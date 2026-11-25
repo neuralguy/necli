@@ -122,34 +122,6 @@ def _notify_turn_done(elapsed: float | None, *, state: InteractiveState, cancell
         _diagnose(state=state, level="error", event_name="terminal.notification_failed", message="Turn-finish notification failed", error=exc)
 
 
-def _set_memory_cleanup_indicator(*, state: InteractiveState, active: bool) -> None:
-    """Update the dynamic memory-cleanup indicator"""
-
-    shell = getattr(state, "shell", None)
-
-    if shell is None:
-        return
-
-    key = "memory-cleanup"
-
-    if not active:
-        shell.clear_dynamic(key=key)
-        return
-
-    frames = shell.ui.settings.get(key="spinner.frames")
-
-    def _frame() -> Text:
-        """Render the current memory-cleanup spinner frame"""
-
-        frame = frames[int(time.monotonic() * 10) % len(frames)]
-        return Text(
-            f"  {frame} {shell.localization.t(key='memory.cleanup_running')}",
-            style=t(role="info"),
-        )
-
-    shell.set_dynamic(key=key, renderable=_frame)
-
-
 def _make_status_refresher(state: InteractiveState) -> Callable[[], None]:
     """Build a thread-safe status refresh callback for agent hooks"""
 

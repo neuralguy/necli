@@ -62,7 +62,6 @@ class MainLifecycle:
 
         ctx.conversation = self.conversation
         ctx.background_manager = self.background
-        ctx.memory_query = request.request.text
         ctx.waiting_for_background = False
 
         if self.session is not None:

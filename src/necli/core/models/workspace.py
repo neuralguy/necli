@@ -60,7 +60,6 @@ class AgentPreset:
     effort: str = "default"
     tools: tuple[str, ...] | None = None
     system: bool = False
-    check_rounds: int = 2
     provider: str | None = None
 
 @dataclass(frozen=True, slots=True)

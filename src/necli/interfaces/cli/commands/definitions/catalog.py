@@ -35,7 +35,6 @@ COMMAND_DEFINITIONS = (
     CommandDefinition(name="/helpers", category="model", desc_key="help.helpers", handler=_unbound, immediate=True),
     CommandDefinition(name="/prompts", category="model", desc_key="help.prompts", handler=_unbound, immediate=True),
     CommandDefinition(name="/params", category="model", desc_key="help.params", handler=_unbound, immediate=True),
-    CommandDefinition(name="/memory", category="misc", desc_key="help.memory", handler=_unbound, immediate=True),
     CommandDefinition(name="/stats", category="misc", desc_key="help.stats", handler=_unbound, args_hint="[N]", immediate=True),
     CommandDefinition(name="/insights", category="misc", desc_key="help.insights", handler=_unbound),
     CommandDefinition(name="/copy", category="misc", desc_key="help.copy", handler=_unbound, args_hint="[N]", action=True),

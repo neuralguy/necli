@@ -279,11 +279,6 @@ color_role = "success" # Semantic color role for the presentation tool.
 label = "Expand" # Label for the result expansion tool.
 emoji = "⌕" # Icon for the result expansion tool.
 color_role = "info" # Informational semantic color role for the tool.
-[tools.memory]
-label = "Memory" # Label for the memory tool.
-emoji = "◈" # Icon for the memory tool.
-color_role = "purple" # Semantic purple color role for the memory tool.
-
 [tool_categories.filesystem]
 emoji = "≡" # Symbol for the filesystem tools category.
 color_role = "info" # Semantic color role for filesystem tools.

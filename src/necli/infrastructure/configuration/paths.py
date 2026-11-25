@@ -1,4 +1,3 @@
-import hashlib
 import os
 import shutil
 import sys
@@ -56,7 +55,6 @@ UI_FILE = BASE_DIR / "ui.toml"
 HOOKS_FILE = BASE_DIR / "hooks.json"
 USER_PROMPT_FILE = BASE_DIR / "user_prompt.md"
 USER_PROMPTS_DIR = BASE_DIR / "prompts"
-MEMORY_DIR = BASE_DIR / "memory"
 
 
 def safe_child_path(base: Path, name: str) -> Path | None:
@@ -79,24 +77,6 @@ def safe_child_path(base: Path, name: str) -> Path | None:
     except (OSError, RuntimeError, ValueError):
         return None
     return candidate
-
-
-def memory_dir_for(working_dir: str | None = None) -> Path:
-    """Resolve a project-specific persistent-memory directory"""
-    if working_dir is None:
-        base = Path.cwd()
-    else:
-        base = Path(working_dir).expanduser().resolve()
-
-    # A readable prefix plus a digest avoids collisions between equal directory names
-    slug = base.name or "root"
-    digest = hashlib.sha1(str(base).encode("utf-8")).hexdigest()[:10]
-    return MEMORY_DIR / f"{slug}-{digest}"
-
-
-def global_memory_dir() -> Path:
-    """Resolve the cross-project persistent-memory directory"""
-    return MEMORY_DIR / "_global"
 
 
 def subagents_run_dir(run_id: str) -> Path:
@@ -128,5 +108,4 @@ def ensure_dirs(*, on_warning: Callable[[str], None] | None = None) -> None:
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     _seed_bundled(rel="agents", on_warning=on_warning)
     USER_SKILLS_DIR.mkdir(parents=True, exist_ok=True)
-    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
     SUBAGENTS_DIR.mkdir(parents=True, exist_ok=True)

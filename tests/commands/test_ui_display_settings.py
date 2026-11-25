@@ -78,7 +78,7 @@ def test_parent_enter_toggles_values_without_submenus(scope, language):
         asyncio.run(main=settings.settings_interactive(
             action="ui", services=services, ui=ui, shell=shell,
             user_prompts=Mock(), notifications=notifications,
-            open_memory=Mock(), open_insights=Mock(),
+            open_insights=Mock(),
         ))
 
     assert len(frames) == 5

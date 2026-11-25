@@ -204,26 +204,6 @@ class ModelHelperService:
 
         return emotion, text
 
-    async def extract_memory(self, prompt: str) -> str:
-        """Request raw long-term memory extraction output"""
-        route = self._routes.effective_route(
-            kind="helper", main_provider=self._session.provider_id, main_model=self._session.model_id
-        )
-        emit(sink=self._diagnostics, level="info", event_name="API memory-extract", message=f"API memory-extract: provider={route.provider_id} model={route.model_id} prompt_chars={len(prompt)}")
-        started = time.monotonic()
-
-        try:
-            result = await self._invoke(route=route, content=prompt)
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            emit(sink=self._diagnostics, level="error", event_name="API memory-extract failed", message=f"API memory-extract failed after {round(time.monotonic() - started, 1)}s: {type(error).__name__}: {error}", values={"exception": error})
-            raise
-
-        text = str(result.metadata.get("text", "")).strip()
-        emit(sink=self._diagnostics, level="info", event_name="API memory-extract done", message=f"API memory-extract done: {len(text)} chars in {round(time.monotonic() - started, 1)}s")
-        return text
-
     async def insights(self, prompt: str, schema: dict | None = None) -> str:
         """Request raw insights output with an optional JSON schema"""
         route = self._routes.effective_action_route(

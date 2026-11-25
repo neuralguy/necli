@@ -49,7 +49,6 @@ class PromptContext:
     git_branch: str = ""
     project_instructions: str = ""
     skills: tuple[SkillSummary, ...] = ()
-    memory: str = ""
     mcp_tools: tuple[ExternalToolSummary, ...] = ()
     user_role: str | None = None
     proof: str = ""

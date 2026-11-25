@@ -73,7 +73,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
 
         providers = state.frontend_services.providers
         usage_providers = tuple(provider.descriptor.id for provider in providers.list_providers() if provider.descriptor.capabilities.usage_reporting and provider.authenticated)
-        lifecycle.start_maintenance(working_directory=workdir, provider_service=providers, provider_ids=usage_providers, update_check=updates.check)
+        lifecycle.start_maintenance(provider_service=providers, provider_ids=usage_providers, update_check=updates.check)
         update_task = lifecycle.maintenance.task(name="update-check")
         telegram_info = ""
 

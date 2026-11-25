@@ -21,10 +21,10 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
             preset_name = role
             role = preset.base
 
-    if role in {"merge", "verify"}:
+    if role == "merge":
         raise ValueError(f"{location}: {role} is reserved for automatic orchestration")
 
-    if role not in {"scout", "implement"}:
+    if role not in {"scout", "implement", "verify"}:
         raise ValueError(f"{location}: unknown role {role!r}")
 
     acceptance = [item.strip() for item in raw.get("acceptance", [])]
@@ -46,7 +46,7 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
         role=role, model=model, provider=provider, preset=preset_name, preset_snapshot=preset,
         depends_on=list(raw.get("depends_on", [])), acceptance=acceptance,
         phase=phase, phase_index=phase_index, brief=brief, effort=raw.get("effort", "default"),
-        code=raw.get("code", False), check=raw.get("check", False),
+        code=raw.get("code", False),
     )
 
 

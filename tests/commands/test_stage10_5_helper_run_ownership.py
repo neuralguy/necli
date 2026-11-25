@@ -1,0 +1,206 @@
+import asyncio
+from io import StringIO
+from types import SimpleNamespace
+
+import pytest
+from rich.console import Console
+
+from necli.interfaces.cli.commands import helpers
+from necli.interfaces.shared.localization import Localization
+
+
+class Diagnostics:
+    def __init__(self):
+        self.events = []
+
+    def record(self, **event):
+        self.events.append(event)
+
+
+class Settings:
+    def __init__(self, language):
+        self.language = language
+
+    def get(self, *, key, default=None):
+        return self.language if key == "language" else default
+
+
+class Shell:
+    def __init__(self):
+        self.messages = []
+        self.invalidations = 0
+        self.blank_rows = 0
+
+    def print_static(self, *, renderable):
+        self.messages.append(renderable)
+
+    def ensure_static_blank(self):
+        self.blank_rows += 1
+
+    def invalidate(self):
+        self.invalidations += 1
+
+
+def render_welcome(language, api):
+    output = StringIO()
+    session = SimpleNamespace(message_count=0, id="session-id")
+    sessions = SimpleNamespace(list_sessions=lambda **kw: [])
+    panel = helpers._build_welcome_panel(
+        model="test-model",
+        session=session,
+        workdir="/tmp/workspace",
+        sessions=sessions,
+        localize=Localization(settings=Settings(language)).t,
+        active_api=api,
+        colors=lambda *, role: "#ffffff",
+        diagnostics=Diagnostics(),
+    )
+    Console(file=output, width=88, color_system=None).print(panel)
+    return output.getvalue()
+
+
+def test_welcome_text_and_provider_are_owned_by_each_run():
+    english = render_welcome("en", "provider-one")
+    russian = render_welcome("ru", "provider-two")
+    assert english != russian
+    assert "provider-one" in english and "provider-two" not in english
+    assert "provider-two" in russian and "provider-one" not in russian
+    assert "test-model" in english and "test-model" in russian
+    assert "welcome.tagline" not in english
+
+
+def test_static_notice_and_separator_do_not_use_active_shell_locator():
+    first, second = Shell(), Shell()
+    helpers._notice("first", shell=first)
+    helpers._notice("second", shell=second)
+    helpers._print_response_separator(shell=first)
+    assert first.messages == ["first"] and second.messages == ["second"]
+    assert first.blank_rows == 1 and second.blank_rows == 0
+
+
+def test_interrupt_redraw_only_invalidates_explicit_run_and_unbinds_on_end():
+    first, second = Shell(), Shell()
+    controller = helpers.InterruptController()
+    context = SimpleNamespace(interrupted=False, interrupt_level=0)
+    active_task = SimpleNamespace(done=lambda: False)
+    controller.begin(task=active_task, context=context, invalidate=first.invalidate)
+    assert controller.escalate() == 1
+    assert (first.invalidations, second.invalidations) == (1, 0)
+    assert context.interrupted and context.interrupt_level == 1
+    controller.end(task=active_task)
+    assert controller._invalidate_callback is None
+
+
+def test_failed_turn_notifies_explicit_shell_and_saves_session():
+    shell = Shell()
+    session = object()
+    saved = []
+    controller = helpers.InterruptController()
+
+    async def fail():
+        raise RuntimeError("failed test turn")
+
+    async def run():
+        with pytest.raises(RuntimeError, match="failed test turn"):
+            await helpers._run_with_interrupt(
+                coroutine=fail(),
+                session=session,
+                session_service=SimpleNamespace(save=lambda *, session: saved.append(session)),
+                shell=shell,
+                controller=controller,
+                colors=lambda *, role: "#ff5555",
+                diagnostics=diagnostics,
+            )
+
+    diagnostics = Diagnostics()
+    asyncio.run(run())
+    assert saved == [session]
+    assert len(shell.messages) == 1 and "failed test turn" in shell.messages[0]
+    assert controller._invalidate_callback is None
+    assert [e["event_name"] for e in diagnostics.events] == ["terminal.agent_run_failed"]
+    assert diagnostics.events[0]["values"]["error_type"] == "RuntimeError"
+
+
+def test_parallel_turns_have_independent_interrupt_controllers():
+    """A Ctrl+C on one session must not mutate the other run's context or UI."""
+    first, second = Shell(), Shell()
+    first_controller = helpers.InterruptController()
+    second_controller = helpers.InterruptController()
+    first_ctx = SimpleNamespace(interrupted=False, interrupt_level=0)
+    second_ctx = SimpleNamespace(interrupted=False, interrupt_level=0)
+    saved = []
+
+    async def scenario():
+        gate = asyncio.Event()
+
+        async def turn():
+            await gate.wait()
+
+        service = SimpleNamespace(save=lambda *, session: saved.append(session))
+        tasks = [
+            asyncio.create_task(
+                helpers._run_with_interrupt(
+                    coroutine=turn(),
+                    session=name,
+                    agent_context=ctx,
+                    session_service=service,
+                    shell=shell,
+                    controller=controller,
+                    colors=lambda *, role: "#ff5555",
+                    diagnostics=diagnostics,
+                )
+            )
+            for name, ctx, shell, controller in (
+                ("first", first_ctx, first, first_controller),
+                ("second", second_ctx, second, second_controller),
+            )
+        ]
+        await asyncio.sleep(0)
+        assert first_controller.active and second_controller.active
+        assert first_controller.escalate() == 1
+        assert first_ctx.interrupted is True and first_ctx.interrupt_level == 1
+        assert second_ctx.interrupted is False and second_ctx.interrupt_level == 0
+        assert first.invalidations == 1 and second.invalidations == 0
+        gate.set()
+        return await asyncio.gather(*tasks)
+
+    diagnostics = Diagnostics()
+    results = asyncio.run(scenario())
+    assert [was_interrupted for _, was_interrupted in results] == [True, False]
+    assert sorted(saved) == ["first", "second"]
+    assert not first_controller.active and not second_controller.active
+    assert first_controller._invalidate_callback is None
+    assert second_controller._invalidate_callback is None
+    assert diagnostics.events == []
+
+
+def test_termios_capture_errors_are_reported_to_explicit_run(monkeypatch):
+    first, second = Diagnostics(), Diagnostics()
+
+    def fail(_):
+        raise OSError("terminal is unavailable")
+
+    monkeypatch.setattr(helpers.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(helpers.sys.stdin, "fileno", lambda: 0)
+    monkeypatch.setattr(helpers, "_termios", SimpleNamespace(tcgetattr=fail))
+    helpers._save_termios(diagnostics=first)
+    assert [e["event_name"] for e in first.events] == ["terminal.termios_capture_failed"]
+    assert "terminal is unavailable" in first.events[0]["message"]
+    assert second.events == []
+
+
+def test_recent_session_listing_error_is_scoped(monkeypatch):
+    diagnostics = Diagnostics()
+
+    def broken_listing(**kw):
+        raise ValueError("invalid session metadata")
+
+    helpers._build_right_content(
+        sessions=SimpleNamespace(list_sessions=broken_listing),
+        localize=lambda *, key, **kwargs: key,
+        colors=lambda *, role: "#fff",
+        diagnostics=diagnostics,
+    )
+    assert len(diagnostics.events) == 1
+    assert diagnostics.events[0]["event_name"] == "terminal.recent_sessions_failed"
+    assert "ValueError" in diagnostics.events[0]["values"]["traceback"]

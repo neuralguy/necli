@@ -93,7 +93,7 @@ TOOL = RegisteredTool(
             "but excludes the current session. Optional date_from and date_to are inclusive local "
             "calendar dates of messages, formatted YYYY-MM-DD. Results are newest first and include "
             "excerpts and history.json paths for further reading. Maintains a local search index. "
-            "Does not modify archives or memory"
+            "Does not modify archives"
         ),
         input_schema={
             "type": "object",

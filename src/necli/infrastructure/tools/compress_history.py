@@ -17,7 +17,7 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="compress_history",
-        description="Compress conversation history using the same model summary as manual compression, then continue the current task. Use between completed major stages of long work when context has grown large, not after small actions. This does not modify long-term memory files. Call separately from other tools",
+        description="Compress conversation history using the same model summary as manual compression, then continue the current task. Use between completed major stages of long work when context has grown large, not after small actions. Call separately from other tools",
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}), scheduling="serial", stream_phase="after_stream"),
         category="control",

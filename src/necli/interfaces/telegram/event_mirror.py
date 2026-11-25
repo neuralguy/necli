@@ -31,7 +31,6 @@ _TG_EMOJI_OVERRIDES = {
     "docx": "📝",
     "pptx": "📽️",
     "expand_tool_result": "🔎",
-    "memory": "🧠",
 }
 
 

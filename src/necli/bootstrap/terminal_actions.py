@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from functools import partial
 from pathlib import Path
 
-from necli.interfaces.cli.commands.menus.memory import memory_interactive
 from necli.bootstrap.insights import bind_insights_generation, bind_insights_reports_menu
 from necli.bootstrap.settings_menu import bind_settings_menu
 from necli.interfaces.cli.ui.notifications import DesktopNotifications
@@ -11,8 +9,8 @@ from necli.interfaces.cli.ui.notifications import DesktopNotifications
 
 def bind_terminal_actions(*, state, shell, user_prompts, report_directory: Path) -> None:
     """Supply the slash/settings callbacks after Shell and the run are constructed."""
-    if state.permissions is None or state.memory_repository is None:
-        raise RuntimeError("Terminal settings require explicitly composed permissions and memory")
+    if state.permissions is None:
+        raise RuntimeError("Terminal settings require explicitly composed permissions")
 
     ui = shell.ui
     runtime = state.agent_run.runtime
@@ -21,17 +19,13 @@ def bind_terminal_actions(*, state, shell, user_prompts, report_directory: Path)
         background=runtime.background, diagnostics=runtime.diagnostics,
     )
     state.notifications = notifications
-    open_memory = partial(
-        memory_interactive, working_dir=state.workdir,
-        repository=state.memory_repository, settings=ui.settings, shell=shell, ui=ui,
-    )
     open_insights = bind_insights_reports_menu(
         report_directory=report_directory, ui=ui, shell=shell,
     )
     state.settings_action = bind_settings_menu(
         services=state.frontend_services, ui=ui, shell=shell,
         user_prompts=user_prompts,
-        notifications=notifications, open_memory=open_memory,
+        notifications=notifications,
         open_insights=open_insights,
     )
     if state.insights_analyze is not None:

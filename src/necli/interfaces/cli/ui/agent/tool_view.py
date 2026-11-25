@@ -333,11 +333,8 @@ def _compact_preview_content(
 
         for index, phase in enumerate(iterable=phases, start=1):
             scout = sum(task.get("role", "implement") == "scout" for task in phase["tasks"])
-            implement = len(phase["tasks"]) - scout
-            verify = sum(
-                task.get("role", "implement") != "scout" and task.get("check", False)
-                for task in phase["tasks"]
-            )
+            verify = sum(task.get("role") == "verify" for task in phase["tasks"])
+            implement = len(phase["tasks"]) - scout - verify
 
             if index == len(phases):
                 branch = "└"
@@ -555,12 +552,6 @@ def _compact_preview_content(
 
         return out
 
-    if tool_name == "memory" and result is not None and result.status == "ok":
-        if args.get("action") == "list":
-            return _compact_memory_catalog_preview(result=result)
-
-        return _compact_memory_preview(result=result)
-
     if tool_name == "read" and result is not None:
         out = _compact_read_preview(result=result, args=args)
 
@@ -665,123 +656,6 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
         return out
 
     return None
-
-
-def _compact_memory_preview(result: ToolResult) -> list | None:
-    """Build a compact preview for one memory operation"""
-    output = (result.output or "").rstrip("\n")
-
-    if not output:
-        return None
-
-    # Match and remove the leading memory path header
-    rest = re.sub(r"^=== path: .+? ===\s*", "", output).strip()
-
-    # Match the leading bracketed memory metadata row
-    meta_match = re.match(r"^\[(.+?)\]\s*\n?", rest)
-    body = rest
-    meta_parts = []
-
-    if meta_match:
-        meta_str = meta_match.group(1)
-        body = rest[meta_match.end() :].strip()
-
-        for kv in meta_str.split(","):
-            kv = kv.strip()
-
-            if is_block_expanded(block_name="memory") or kv.startswith(("scope=", "type=")):
-                meta_parts.append(kv)
-
-    out: list = []
-
-    if meta_parts:
-        out.append(
-            Text(
-                f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} {', '.join(meta_parts)}",
-                style=t(role="info"),
-            )
-        )
-
-    if body:
-        body_lines = body.split("\n")
-    else:
-        body_lines = []
-
-    if is_block_expanded(block_name="memory"):
-        limit = None
-    else:
-        limit = 5
-
-    if limit is None:
-        head = body_lines
-    else:
-        head = body_lines[:limit]
-
-    out.extend(Text(f"      {ln}", style=t(role="dim_text")) for ln in head)
-
-    if limit is not None and len(body_lines) > limit:
-        rest_n = len(body_lines) - limit
-        out.append(
-            styled_count_text(
-                message=_i18n(key="compact.more_lines", n=rest_n),
-                n=rest_n,
-                prefix="      ",
-                base_style=f"{ui_for_render().get(path='styles.emphasis')} {t(role='dim_text')}",
-                number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
-            )
-        )
-
-    return out or None
-
-
-def _compact_memory_catalog_preview(result: ToolResult) -> list | None:
-    """Build a compact preview for the memory catalog"""
-    output = (result.output or "").rstrip("\n")
-
-    if not output:
-        return None
-
-    rows = [line for line in output.split("\n") if line.strip()]
-
-    if is_block_expanded(block_name="memory"):
-        limit = None
-    else:
-        limit = 2
-
-    if limit is None:
-        head = rows
-    else:
-        head = rows[:limit]
-
-    out = []
-
-    for i, line in enumerate(head):
-        if i == 0:
-            prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
-            style = t(role="info")
-        else:
-            prefix = "   "
-            style = t(role="dim_text")
-
-        out.append(
-            Text(
-                f"  {prefix}{line}",
-                style=style,
-            )
-        )
-
-    if limit is not None and len(rows) > limit:
-        out.append(
-            styled_count_text(
-                message=_i18n(key="compact.more_lines", n=len(rows) - limit),
-                n=len(rows) - limit,
-                prefix="      ",
-                base_style=f"{ui_for_render().get(path='styles.emphasis')} {t(role='dim_text')}",
-                number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
-            )
-        )
-
-    return out
 
 
 def _compact_patch_preview(args: dict, result: ToolResult) -> list:
@@ -1262,19 +1136,8 @@ def _show_tool_compact(
 ) -> None:
     """Render one compact tool-result block"""
     raw_args = args
-    # Memory file operations inject the result path into arguments for the title
-
-    if tool_name == "memory" and result is not None:
-        _out = result.output
-        # Match the memory path header emitted by memory file operations
-        _pm = re.search(r"^=== path: (.+?) ===\s*", _out)
-
-        if _pm:
-            raw_args = dict(raw_args)
-            raw_args["path"] = _pm.group(1)
-
     args = prepare_display_args(
-        args=raw_args,
+        args=args,
         expanded=is_block_expanded(block_name=tool_name),
         head=compact_head_lines(),
         tail=compact_tail_lines(),

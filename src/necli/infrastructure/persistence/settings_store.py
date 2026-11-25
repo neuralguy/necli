@@ -62,7 +62,6 @@ _DEFAULT_CONFIG: dict[str, object] = {
     "disabled_tools": [],
     "user_prompt_enabled": True,
     "active_user_prompt": "",
-    "memory_enabled": True,
     # Background completion resumes an idle agent without interrupting typed input
     "background_autoresume": True,
     "temperature": None,
@@ -177,11 +176,6 @@ def _type_ok(value: object, default: object) -> bool:
     if isinstance(default, numbers.Number):
         return isinstance(value, numbers.Number) and not isinstance(value, bool)
     return isinstance(value, type(default))
-
-
-def memory_enabled() -> bool:
-    """Return whether persistent memory and its tool are enabled"""
-    return bool(get(key="memory_enabled", default=True))
 
 
 def set_value(key: str, value: object) -> None:

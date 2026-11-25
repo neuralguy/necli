@@ -16,7 +16,6 @@ from necli.core.ports.hooks import HookPort
 from necli.core.ports.settings import SettingsPort
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
-from necli.infrastructure.tools.memory_tool import MemoryTool
 from necli.infrastructure.tools.plan import PlanTool
 from necli.infrastructure.tools.poll import PollTool
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry
@@ -29,7 +28,6 @@ from necli.infrastructure.tools.tasks import TasksTool
 if TYPE_CHECKING:
     from necli.core.ports.background import BackgroundProcessControl
     from necli.core.ports.interaction import UserInteractionPort
-    from necli.core.ports.memory import MemoryRepository
     from necli.core.ports.session import SessionRepository
 
 
@@ -51,7 +49,6 @@ class RegistryRunToolServicesFactory:
         hooks: HookPort,
         diagnostics: DiagnosticSink,
         cancellation_factory: CancellationSourceFactory,
-        memory_repository: MemoryRepository | None = None,
         session_repository: SessionRepository | None = None,
         background_process_control: BackgroundProcessControl | None = None,
         subagent_handler_factory: Callable[..., Callable] | None = None,
@@ -61,7 +58,6 @@ class RegistryRunToolServicesFactory:
         self.hooks = hooks
         self.diagnostics = diagnostics
         self.cancellation_factory = cancellation_factory
-        self.memory_repository = memory_repository
         self.session_repository = session_repository
         self.background_process_control = background_process_control
         self.subagent_handler_factory = subagent_handler_factory
@@ -126,13 +122,6 @@ class RegistryRunToolServicesFactory:
                 raise RuntimeError("skill tool requires an injected skill service")
 
             bind("skill", SkillTool(skill_service=context.skills).execute)
-
-        if registry.get(name="memory") is not None:
-            if self.memory_repository is None:
-                raise RuntimeError("memory tool requires an injected memory repository")
-
-            memory = MemoryTool(repository=self.memory_repository)
-            bind("memory", lambda *, call: memory.execute(call=call, working_directory=Path(context.working_dir)))
 
         if registry.get(name="search_sessions") is not None:
             if self.session_repository is None:

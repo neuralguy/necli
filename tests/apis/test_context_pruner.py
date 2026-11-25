@@ -1,0 +1,394 @@
+from __future__ import annotations
+
+from necli.application.context_pruner import prune_messages as _prune_messages
+from necli.application.diagnostics import NullDiagnosticSink
+from necli.core.models.effects import ContextRetention, ResourceEffect
+from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
+from necli.core.models.tools import ToolCall, ToolExecutionRecord, ToolResult
+
+
+def prune_messages(*args, **kwargs):
+    """Bind a no-op diagnostics port for these behavior-focused tests."""
+    return _prune_messages(*args, diagnostics=NullDiagnosticSink(), **kwargs)
+
+
+def _read_call(call_id: str, path: str, offset: int, limit: int, body: str) -> list:
+    """Build one AIMessage and ToolMessage pair with a canonical read effect"""
+    result = ToolResult(
+        name="read",
+        status="ok",
+        output=body,
+        command="read",
+        effects=(ResourceEffect(kind="read", resource=path, start=offset, end=offset + limit - 1),),
+    )
+    record = ToolExecutionRecord(
+        call=ToolCall(command="read", tool_name="read", args={"path": path}, id=call_id),
+        result=result,
+        round_index=0,
+    )
+
+    return [
+        AIMessage(
+            content="",
+            tool_calls=[{"id": call_id, "name": "read", "args": {"path": path}}],
+        ),
+        ToolMessage(
+            content=body,
+            tool_call_id=call_id,
+            name="read",
+            additional_kwargs={"execution_record": record.to_dict()},
+        ),
+    ]
+
+
+def _generic_call(
+    *, call_id: str, name: str, content: str, round_index: int, retention: str = "normal"
+) -> list:
+    """Build one generic tool result with canonical execution metadata"""
+    record = ToolExecutionRecord(
+        call=ToolCall(command=name, tool_name=name, id=call_id),
+        result=ToolResult(name=name, status="ok", output=content, command=name),
+        round_index=round_index,
+        retention=ContextRetention(retention),
+    )
+
+    return [
+        AIMessage(content="", tool_calls=[{"id": call_id, "name": name, "args": {}}]),
+        ToolMessage(
+            content=content,
+            tool_call_id=call_id,
+            name=name,
+            additional_kwargs={"execution_record": record.to_dict()},
+        ),
+    ]
+
+
+def test_prune_read_superseded_by_later_read():
+    """Assert an earlier read of one file yields to a later read"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(_read_call(call_id="r1", path="f.py", offset=1, limit=50, body="a" * 3000))
+    messages.append(HumanMessage(content="q2"))
+    messages.extend(_read_call(call_id="r2", path="f.py", offset=1, limit=50, body="b" * 3000))
+    messages.append(HumanMessage(content="q3"))
+
+    result, stats = prune_messages(messages, age_eviction=False)
+
+    assert stats["pruned_blocks"] == 2
+    assert result[2].content.startswith("[content evicted to save tokens")
+    assert result[5].content.startswith("[content evicted to save tokens")
+    assert messages[2].content == "a" * 3000
+
+
+def test_prune_write_invalidates_read():
+    """Assert a later write evicts the read of the written file"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(_read_call(call_id="r1", path="f.py", offset=1, limit=10, body="old body"))
+    messages.append(HumanMessage(content="q2"))
+    write_record = ToolExecutionRecord(
+        call=ToolCall(command="patch", tool_name="patch_file", args={"path": "f.py"}, id="w1"),
+        result=ToolResult(
+            name="patch_file",
+            status="ok",
+            output="patched",
+            effects=(ResourceEffect(kind="modify", resource="f.py"),),
+        ),
+        round_index=1,
+    )
+    messages.append(
+        AIMessage(
+            content="", tool_calls=[{"id": "w1", "name": "patch_file", "args": {"path": "f.py"}}]
+        )
+    )
+    messages.append(
+        ToolMessage(
+            content="patched",
+            tool_call_id="w1",
+            name="patch_file",
+            additional_kwargs={"execution_record": write_record.to_dict()},
+        )
+    )
+    messages.append(HumanMessage(content="q3"))
+
+    result, stats = prune_messages(messages, age_eviction=False)
+
+    assert stats["pruned_blocks"] == 1
+    assert "file modified in later round" in result[2].content
+    assert result[5].content == "patched"
+
+
+def test_prune_range_dedup_nested_range():
+    """Assert a nested re-read of an unchanged file evicts as a range duplicate"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(_read_call(call_id="r1", path="f.py", offset=1, limit=50, body="a" * 3000))
+    messages.append(HumanMessage(content="q2"))
+    messages.extend(_read_call(call_id="r2", path="f.py", offset=10, limit=5, body="b" * 3000))
+    messages.append(HumanMessage(content="q3"))
+
+    result, stats = prune_messages(messages, age_eviction=False, enable_range_dedup=True)
+
+    assert stats["pruned_blocks"] == 1
+    assert result[2].content == "a" * 3000
+    assert "range already read earlier" in result[5].content
+
+
+def test_prune_range_partial_overlap_kept():
+    """Assert a partially overlapping re-read stays in full"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(_read_call(call_id="r1", path="f.py", offset=1, limit=30, body="a" * 3000))
+    messages.append(HumanMessage(content="q2"))
+    messages.extend(_read_call(call_id="r2", path="f.py", offset=40, limit=20, body="b" * 3000))
+    messages.append(HumanMessage(content="q3"))
+
+    result, _stats = prune_messages(messages, age_eviction=False, enable_range_dedup=True)
+
+    assert result[5].content == "b" * 3000
+
+
+def test_prune_pure_originals_untouched():
+    """Assert pruning never mutates the input history"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(_read_call(call_id="r1", path="f.py", offset=1, limit=50, body="a" * 3000))
+    messages.append(HumanMessage(content="q2"))
+    messages.extend(_read_call(call_id="r2", path="f.py", offset=1, limit=50, body="b" * 3000))
+    original_body = messages[2].content
+
+    prune_messages(messages, age_eviction=False)
+
+    assert messages[2].content == original_body
+    assert isinstance(messages[2], ToolMessage)
+
+
+def test_prune_message_count_preserved():
+    """Assert pruning replaces messages without changing their count"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(_read_call(call_id="r1", path="f.py", offset=1, limit=50, body="a" * 3000))
+    messages.append(HumanMessage(content="q2"))
+    messages.extend(_read_call(call_id="r2", path="f.py", offset=1, limit=50, body="b" * 3000))
+
+    result, _stats = prune_messages(messages, age_eviction=False)
+
+    assert len(result) == len(messages)
+
+
+def test_prune_below_compaction_threshold_keeps_outputs():
+    """Assert a small context keeps old tool outputs verbatim"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(
+        _generic_call(call_id="t1", name="shell", content="$ cmd\n" + "z" * 5000, round_index=0)
+    )
+    messages.append(HumanMessage(content="q2"))
+
+    result, stats = prune_messages(messages, age_eviction=True, keep_recent_rounds=1)
+
+    assert stats["pruned_blocks"] == 0
+    assert result[2].content == "$ cmd\n" + "z" * 5000
+
+
+def test_prune_stale_read_evicted_above_threshold():
+    """Assert a large old read collapses once compaction is enabled"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(
+        _generic_call(call_id="t1", name="shell", content="$ cmd\n" + "z" * 400_000, round_index=0)
+    )
+    messages.append(HumanMessage(content="q2"))
+    messages.append(HumanMessage(content="q3"))
+
+    result, stats = prune_messages(
+        messages, age_eviction=True, keep_recent_rounds=1, min_context_tokens=100_000
+    )
+
+    assert stats["pruned_blocks"] == 1
+    assert result[2].content.startswith("[content evicted to save tokens")
+    assert messages[2].content.startswith("$ cmd")
+
+
+def test_prune_tool_folding_swallows_old_output():
+    """Assert folding replaces an old heavy output with a marker"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(
+        _generic_call(
+            call_id="t1", name="web_search", content="results " + "x" * 6000, round_index=0
+        )
+    )
+    messages.append(HumanMessage(content="q2"))
+
+    result, stats = prune_messages(
+        messages, age_eviction=False, tool_fold_rounds=1, keep_recent_rounds=1
+    )
+
+    assert stats["features"] == {"tool_folding": {"blocks": 1, "saved_chars": 5902}}
+    assert result[2].content.startswith("[content evicted to save tokens — tool output folded")
+
+
+def test_prune_skill_instructions_expire():
+    """Assert an old skill result evicts after its activity window"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(
+        _generic_call(
+            call_id="sk1",
+            name="skill",
+            content="SKILL.md body " + "x" * 400,
+            round_index=0,
+            retention="ephemeral",
+        )
+    )
+    messages.extend(HumanMessage(content=f"q{number}") for number in range(2, 9))
+
+    result, stats = prune_messages(messages, age_eviction=False)
+
+    assert stats["pruned_blocks"] == 1
+    assert "skill instructions expired" in result[2].content
+
+
+def test_prune_runtime_results_compressed_multiround():
+    """Assert old synthetic runtime result blocks collapse to summaries"""
+
+    def _synthetic_round(index: int) -> HumanMessage:
+        """Build one synthetic runtime tool results message"""
+        blocks = (
+            f'<result tool="shell" command="cmd{index}" exit_code="0">out</result>'
+            f'<result tool="shell" command="cmd{index}" exit_code="1">err</result>'
+        )
+        return HumanMessage(
+            content=f'<runtime_tool_results count="2">{blocks}</runtime_tool_results>',
+            additional_kwargs={"synthetic": True},
+        )
+
+    messages = []
+    for index in range(4):
+        messages.append(_synthetic_round(index))
+        messages.append(HumanMessage(content=f"question {index}"))
+
+    result, stats = prune_messages(messages, age_eviction=True, min_context_tokens=1)
+
+    assert stats["pruned_blocks"] == 1
+    assert result[0].content.startswith("<runtime_tool_results_summary")
+    assert result[-2].content.startswith("<runtime_tool_results count")
+
+
+def test_prune_runtime_results_kept_single_round():
+    """Assert a single round keeps its runtime result block untouched"""
+    blocks = '<result tool="shell" command="cmd" exit_code="0">out</result>'
+    messages = [
+        HumanMessage(
+            content=f'<runtime_tool_results count="1">{blocks}</runtime_tool_results>',
+            additional_kwargs={"synthetic": True},
+        ),
+        HumanMessage(content="question"),
+    ]
+
+    result, stats = prune_messages(messages, age_eviction=True, min_context_tokens=1)
+
+    assert stats["pruned_blocks"] == 0
+    assert result[0].content.startswith("<runtime_tool_results count")
+
+
+def test_prune_stat_reports_blocks_and_chars():
+    """Assert pruning statistics report pruned blocks and saved chars"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(_read_call(call_id="r1", path="f.py", offset=1, limit=50, body="a" * 3000))
+    messages.append(HumanMessage(content="q2"))
+    messages.extend(_read_call(call_id="r2", path="f.py", offset=1, limit=50, body="b" * 3000))
+
+    _result, stats = prune_messages(messages, age_eviction=False)
+
+    assert stats["pruned_blocks"] == 2
+    assert stats["saved_chars"] > 0
+    assert stats["features"]["file_dedup"]["blocks"] == 2
+
+
+def test_prune_empty_history():
+    """Assert pruning an empty history returns no statistics"""
+    result, stats = prune_messages([])
+
+    assert result == []
+    assert stats == {"pruned_blocks": 0, "saved_chars": 0, "features": {}}
+
+
+def test_prune_recent_rounds_kept():
+    """Assert outputs from recent rounds stay verbatim"""
+    messages = [HumanMessage(content="q1")]
+    messages.extend(_read_call(call_id="r1", path="f.py", offset=1, limit=50, body="fresh body"))
+
+    result, stats = prune_messages(messages, age_eviction=False)
+
+    assert stats["pruned_blocks"] == 0
+    assert result[2].content == "fresh body"
+
+
+def test_unbounded_read_covers_later_nested_range():
+    """Use an unbounded effect as coverage without guessing the file length"""
+    messages = [HumanMessage(content="first")]
+    messages.extend(_read_call(call_id="whole", path="f.py", offset=1, limit=50, body="whole file"))
+    messages[2].additional_kwargs["execution_record"]["result"]["effects"][0]["end"] = None
+    messages.append(HumanMessage(content="second"))
+    messages.extend(_read_call(call_id="nested", path="f.py", offset=500, limit=5, body="nested"))
+    messages.append(HumanMessage(content="third"))
+    result, stats = prune_messages(messages=messages, age_eviction=False)
+    assert result[2].content == "whole file"
+    assert "range already read earlier" in result[5].content
+    assert stats["pruned_blocks"] == 1
+
+
+def test_failed_partial_write_invalidates_previous_read():
+    """Invalidate stale reads for actual writes even when the tool result failed"""
+    messages = [HumanMessage(content="first")]
+    messages.extend(_read_call(call_id="read", path="f.py", offset=1, limit=5, body="old"))
+    messages.append(HumanMessage(content="second"))
+    record = ToolExecutionRecord(
+        call=ToolCall(command="patch", tool_name="patch_file", id="write"),
+        result=ToolResult(
+            name="patch_file",
+            status="error",
+            output="partial failure",
+            effects=(ResourceEffect(kind="modify", resource="f.py"),),
+        ),
+        round_index=2,
+    )
+    messages.append(
+        ToolMessage(
+            content="partial failure",
+            tool_call_id="write",
+            name="patch_file",
+            additional_kwargs={"execution_record": record.to_dict()},
+        )
+    )
+    messages.append(HumanMessage(content="third"))
+    result, _stats = prune_messages(messages=messages, age_eviction=False)
+    assert "file modified in later round" in result[2].content
+    assert result[4].content == "partial failure"
+
+
+def test_retention_and_legacy_history_boundaries():
+    """Preserve persistent records while expiring ephemeral reads and old legacy results"""
+    messages = [HumanMessage(content="first")]
+    messages.extend(
+        _generic_call(
+            call_id="persistent",
+            name="custom",
+            content="persistent data",
+            round_index=1,
+            retention="persistent",
+        )
+    )
+    messages.extend(
+        _generic_call(
+            call_id="ephemeral",
+            name="custom",
+            content="ephemeral data",
+            round_index=1,
+            retention="ephemeral",
+        )
+    )
+    messages[4].additional_kwargs["execution_record"]["result"]["effects"] = [
+        {"kind": "read", "resource": "instructions", "start": None, "end": None, "metadata": {}}
+    ]
+    messages.append(
+        ToolMessage(content="legacy output" * 500, tool_call_id="legacy", name="unknown")
+    )
+    messages.extend(HumanMessage(content=f"next {index}") for index in range(12))
+    result, stats = prune_messages(messages=messages, min_context_tokens=0, keep_recent_rounds=1)
+    assert result[2].content == "persistent data"
+    assert "expired" in result[4].content
+    assert "evicted" in result[5].content
+    assert stats["pruned_blocks"] == 2

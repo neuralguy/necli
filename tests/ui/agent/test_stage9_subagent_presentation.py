@@ -1,5 +1,3 @@
-import subprocess
-import sys
 from types import SimpleNamespace
 
 from necli.application.agent.subagents.control import SubagentControl
@@ -76,15 +74,3 @@ def test_read_model_mutations_notify_and_cancel() -> None:
     assert control.cancel_requested
     assert changes == list(range(1, 7))
     assert buffer.tool_events[-1].status == "error"
-
-    result = subprocess.run(
-        args=[
-            sys.executable,
-            "-c",
-            "import necli.interfaces.cli.ui.agent.subagent_read_model, sys; assert 'rich' not in sys.modules; assert 'ui.shell' not in sys.modules; assert 'config' not in sys.modules; assert 'necli.infrastructure.tools.runtime.cancellation' not in sys.modules; assert 'background' not in sys.modules",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr

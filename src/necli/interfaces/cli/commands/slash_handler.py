@@ -244,22 +244,6 @@ def _handle_poke(state: InteractiveState, question: str) -> None:
 
         return
 
-    user_memories = [
-        memory for memory in state.memory_repository.scan(working_dir=state.workdir, scope="global")
-        if memory.type == "user"
-    ] if state.memory_repository is not None else []
-    user_memories.sort(key=lambda memory: memory.updated or "", reverse=True)
-    facts: list[str] = []
-
-    for memory in user_memories[:3]:
-        body = " ".join(memory.body.split())
-
-        if len(body) > 200:
-            body = body[:200].rsplit(" ", 1)[0]
-
-        if body:
-            facts.append(f"- {body}")
-
     recent: list[str] = []
     user_message_indexes = [
         index for index, message in enumerate(state.session.messages) if message.role == "user"
@@ -293,9 +277,6 @@ def _handle_poke(state: InteractiveState, question: str) -> None:
         recent.append(recent_exchange)
 
     context_sections: list[str] = []
-
-    if facts:
-        context_sections.append("\n".join(facts))
 
     if state.poke_history:
         previous = [

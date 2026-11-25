@@ -46,7 +46,6 @@ class TerminalBootstrap:
     # Optional actions are supplied by composition; no hidden global fallback.
     make_model_helpers: Callable[..., object] | None = None
     make_poke_tools: Callable[..., tuple] | None = None
-    memory_repository: object = None
     permissions: object = None
     confirmation: PermissionPolicy | None = None
     make_telegram_frontend: Callable[..., object] | None = None
@@ -246,7 +245,6 @@ def initialize_state(*, model, workdir, resume, console, lifecycle, bootstrap: T
     state.model_routes = bootstrap.model_routes
     state.make_api_session = bootstrap.make_api_session
     state.permissions = bootstrap.permissions
-    state.memory_repository = bootstrap.memory_repository
     compose_agent_run(state=state, api_session=api_session, provider_id=provider_id, model_id=model_id, bootstrap=bootstrap)
     if bootstrap.make_telegram_frontend is not None:
         frontend = bootstrap.make_telegram_frontend(

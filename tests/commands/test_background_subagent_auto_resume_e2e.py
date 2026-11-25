@@ -19,14 +19,9 @@ import pytest
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="PTY test requires Linux")
-@pytest.mark.parametrize("checked,fail_first,stall_after_verdict", [(False, False, False), (True, False, False), (True, False, True), (True, True, True)])
-def test_interactive_background_subagents_resume_after_completions(tmp_path, checked, fail_first, stall_after_verdict):
-    """Resume the interactive parent after verification and repairs despite an open terminal stream"""
-    worker_role = "scout"
-
-    if checked:
-        worker_role = "implement"
-
+@pytest.mark.parametrize("worker_role,stall_after_verdict", [("scout", False), ("implement", False), ("verify", False), ("verify", True)])
+def test_interactive_background_subagents_resume_after_completions(tmp_path, worker_role, stall_after_verdict):
+    """Resume the interactive parent after explicitly requested worker completion"""
     lock = threading.Lock()
     requests: list[tuple[str, dict]] = []
     done = threading.Event()
@@ -43,15 +38,7 @@ def test_interactive_background_subagents_resume_after_completions(tmp_path, che
             if "BACKGROUND_WORKER_ALPHA_87" in user and "ROLE: VERIFY" in messages[0]["content"]:
                 label = "worker_verify"
                 finish = "stop"
-                mark = "PASS"
-                outstanding = "none"
-                feedback = [message for message in messages if message.get("role") == "user"]
-
-                if fail_first and len(feedback) == 1:
-                    mark = "FAIL"
-                    outstanding = "worker needs repair"
-
-                delta = {"role": "assistant", "content": f"CHECKED\npwd succeeded\nGOAL\n[1.1] worker completes - {mark}\nOUTSTANDING\n{outstanding}"}
+                delta = {"role": "assistant", "content": "CHECKED\nALPHA_FINISHED_87 pwd succeeded\nGOAL\n[1.1] worker completes - PASS\nOUTSTANDING\nnone"}
 
                 if messages[-1].get("role") == "user":
                     finish = "tool_calls"
@@ -60,7 +47,7 @@ def test_interactive_background_subagents_resume_after_completions(tmp_path, che
             elif "BACKGROUND_WORKER_ALPHA_87" in user and "ROLE: IMPLEMENT" in messages[0]["content"]:
                 label, delta, finish = (
                     "worker_implement",
-                    {"role": "assistant", "content": "IMPLEMENTATION\nALPHA_FINISHED_87\nCHANGED\nnone\nVERIFICATION\nautomatic check"},
+                    {"role": "assistant", "content": "IMPLEMENTATION\nALPHA_FINISHED_87\nCHANGED\nnone\nVERIFICATION\nimplementation check"},
                     "stop",
                 )
             elif "BACKGROUND_WORKER_ALPHA_87" in user:
@@ -77,7 +64,7 @@ def test_interactive_background_subagents_resume_after_completions(tmp_path, che
                         "index": 0, "id": "run_alpha_87", "type": "function",
                         "function": {"name": "subagent", "arguments": json.dumps({
                             "label": "worker-alpha", "prompt": "BACKGROUND_WORKER_ALPHA_87",
-                            "role": worker_role, "check": checked, "acceptance": ["worker completes"],
+                            "role": worker_role, "acceptance": ["worker completes"],
                         })},
                     }]}, "tool_calls",
                 )
@@ -137,7 +124,6 @@ def test_interactive_background_subagents_resume_after_completions(tmp_path, che
                 "active_api_model": "mock",
                 "model": "mock",
                 "update_check_enabled": False,
-                "memory_enabled": False,
                 "user_prompt_enabled": False,
                 "notifications_enabled": False,
                 "background_autoresume": True,
@@ -216,23 +202,12 @@ def test_interactive_background_subagents_resume_after_completions(tmp_path, che
         )
         assert "parent_start" in labels
 
-        if checked:
-            expected_implementations = 1
-
-            if fail_first:
-                expected_implementations = 2
-
-            assert labels.count("worker_implement") == expected_implementations
-            assert labels.count("worker_verify") == 2 * expected_implementations
-            assert "worker_alpha" not in labels
-            assert labels.index("worker_implement") < labels.index("worker_verify") < labels.index("parent_resume_alpha")
-
-            if fail_first:
-                assert labels == ["parent_start", "worker_implement", "worker_verify", "worker_verify", "worker_implement", "worker_verify", "worker_verify", "parent_resume_alpha"]
-
+        if worker_role == "verify":
+            assert labels == ["parent_start", "worker_verify", "worker_verify", "parent_resume_alpha"]
+        elif worker_role == "implement":
+            assert labels == ["parent_start", "worker_implement", "parent_resume_alpha"]
         else:
-            assert labels.count("worker_alpha") == 1
-            assert labels.index("parent_resume_alpha") > labels.index("worker_alpha"), labels
+            assert labels == ["parent_start", "worker_alpha", "parent_resume_alpha"]
 
         assert "parent_wait" not in labels, labels
         assert "ALPHA_FINISHED_87" in json.dumps(
