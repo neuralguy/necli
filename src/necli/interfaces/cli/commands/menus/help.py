@@ -490,6 +490,10 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "Telegram как удалённый интерфейс",
                         "Из Telegram можно отправлять сообщения, менять модель и режим, управлять настройками, останавливать работу и следить за фоновыми задачами и субагентами",
                     ),
+                    _item(
+                        "HTTP-сервер",
+                        "Команда serve запускает отдельный HTTP API на 127.0.0.1:8080. GET /health проверяет доступность. POST /run принимает JSON с prompt и необязательным stream для SSE. Каждый запрос начинает отдельный диалог. --token или NECLI_SERVE_TOKEN включает Bearer-авторизацию, обязательную вне loopback. Действия с подтверждением запрещены, если их не разрешают сохранённые правила или --allow-all",
+                    ),
                 ),
             ),
         ),
@@ -635,6 +639,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("/statusline", "Use Enter to toggle provider, model, balance and limits, messages, main-agent and subagent tokens and costs, context, Git, and the queue summary. Choices are saved under statusline in ui.toml. The preview above the menu uses fictional data and updates immediately after each toggle. Every enabled section is visible even in an empty session. Narrow terminals wrap the preview instead of omitting sections. Real data remains in use outside the menu. Hiding the whole line preserves individual choices. Hidden elements stay hidden in narrow terminals. Notices and queue controls remain available"),
                     _item("/poke, /insights", "Ask the mascot questions and generate or manage reports"),
                     _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking. Send photos with or without captions for image analysis"),
+                    _item("HTTP server", "The serve command starts a separate HTTP API on 127.0.0.1:8080. GET /health checks liveness. POST /run accepts a JSON prompt and optional stream flag for SSE. Each request starts an isolated conversation. Use --token or NECLI_SERVE_TOKEN for Bearer authentication, required outside loopback. Tools requiring confirmation are denied unless configured rules or --allow-all permit them"),
                     _item("Runtime data", "Configuration, sessions, skills, agent presets, and other persistent state live under .data"),
                 ),
             ),

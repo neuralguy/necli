@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md) | **English**
 
-**necli** is a terminal AI agent for code and documents. One engine runs in three modes: an interactive CLI, a headless runner for CI, and a Telegram bridge. The client talks to LLM providers directly over HTTP: no intermediate servers, and your keys stay with you.
+**necli** is a terminal AI agent for code and documents. One engine powers an interactive CLI, a headless runner for CI, a Telegram bridge, and an HTTP server. The client talks to LLM providers directly over HTTP: no intermediate servers, and your keys stay with you.
 
 ## Highlights
 
@@ -16,7 +16,8 @@
 - **Shared Telegram bot pool.** Instances on the same machine with a shared `NECLI_HOME` claim different free bots automatically. `/tg` shows live ownership and lets an idle instance switch to another free bot
 - **Telegram interaction.** Assistant text is previewed as it streams, while silent mode buffers routine delivery. Send text or photos with optional captions. Other attachment types are rejected. `/start` opens controls and `/plan` shows the current plan. Removing routers, provider models or credentials requires confirmation
 - **Remote control from Telegram.** The `control` button in the Telegram chat turns the bridge into a remote desktop for an X11 machine: full screenshots, left/right clicks on a point you mark right on the screenshot photo, and typing text or key combinations like `ctrl+alt+t`. Everything runs over in-memory buffers, so no screenshots or photos are written to disk.
-- **Headless mode.** `run` reads a prompt from stdin and writes the answer to stdout — ready for pipes, cron, and CI.
+- **Headless mode.** `run` reads a prompt from stdin and writes the answer to stdout — ready for pipes, cron, and CI
+- **HTTP server.** `serve` exposes isolated one-shot agent runs over JSON or SSE, with optional Bearer authentication
 - **Localization and themes.** The interface is available in English and Russian and ships 9 themes, including the signature **necli** palette with ink surfaces, mint accents, coordinated syntax highlighting, and readable secondary text ([palette and screenshots](docs/NECLI_THEME.md)). Appearance is configured in `ui.toml`, with a single parent file in `extend` and section-based overrides for palettes, menu icons, panel borders, spacing, animation, and text styles. `/ui` discovers built-in themes and user TOML themes in `NECLI_HOME/themes` (`.data/themes` by default), previews sample blocks and the terminal background while navigating, applies the selected theme without restarting, and controls notifications, full blocks, and diff layout. On terminals that answer the background-color query, the shell applies the theme's `bg_output` color and restores the original background when it exits. Terminals that do not respond are left unchanged. Appearance stays cached throughout a response. Manual TOML edits are picked up on the next message or slash command, while changes made through `/ui` apply immediately
 
 <img src="docs/img/1.png" width="800"/>
@@ -113,6 +114,23 @@ printf 'Count the lines in the project Python files' \
 ```
 
 When the turn finishes, the short mode prints a `✓ Worked 2m ⎿ 5⟳ · 12⚒︎ · ♻8.0K ↑4.0K ↓4.0K` summary to stderr (per-tool progress lines go there too), keeping stdout clean for the answer. Input counters show only new tokens, with cached input shown separately as `♻`. This applies across interfaces, exports and reports, including `input_tokens` in `--full-json`, which also provides `cache_read_tokens`. Use `--json` for machine-readable output, or `--full-json` for a full report (every model response and tool call with args and output, each event once). To run once against any OpenAI-compatible endpoint without configuring a provider, pass `--base-url`, `--model`, and `--key` (or set `NECLI_API_KEY`), nothing is written to config. `--key` alone overrides the key of the configured provider in memory. Interactive actions that require user input are unavailable in headless mode
+
+## HTTP Server
+
+```bash
+uv run necli serve --port 8080 --workdir /path/to/project
+curl http://127.0.0.1:8080/health
+curl http://127.0.0.1:8080/run \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"Review this project"}'
+curl -N http://127.0.0.1:8080/run \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"Explain this project","stream":true}'
+```
+
+The server uses your configured provider, or accepts `--base-url`, `--model`, and `--key` for an ephemeral provider. Each request has its own conversation, permissions, and runtime. Requests do not resume previous conversations. SSE publishes `chunk`, `response`, `tool`, and a final `result` or `error` event
+
+The default bind address is `127.0.0.1`, and each run has a 300-second timeout. Use `--token` or `NECLI_SERVE_TOKEN` to require `Authorization: Bearer TOKEN` on `/run`. A token is mandatory when `--host` is not `127.0.0.1` or `localhost`. `/health` remains public. Tools requiring confirmation are denied unless allowed by configured rules or `--allow-all`. No extra server dependencies are required. See `serve --help` and [DOCS.md](DOCS.md#34-http-server) for the protocol
 
 ## Documentation
 

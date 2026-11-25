@@ -27,6 +27,7 @@ from necli.infrastructure.providers.model_gateway import ProviderModelGateway
 from necli.bootstrap.interactive_bootstrap import TerminalBootstrap
 from necli.interfaces.headless.command import HeadlessInvocation
 from necli.interfaces.headless.bootstrap import HeadlessRunDependencies
+from necli.interfaces.headless.server import ServeInvocation, serve
 from necli.interfaces.cli.commands.permission_prompt import TerminalPermissionConfirmation
 from necli.interfaces.cli.commands.command_dispatch import _run_immediate_slash, _run_slash
 from necli.interfaces.cli.commands.terminal_runtime import TerminalCallbacks
@@ -117,6 +118,11 @@ def build_terminal_invocation():
 def build_headless_invocation() -> HeadlessInvocation:
     """Construct a headless run with the same production adapters as the CLI."""
     return _build_invocation(headless=True)
+
+
+def build_serve_invocation() -> ServeInvocation:
+    """Compose an HTTP listener with a fresh headless runtime for each request"""
+    return ServeInvocation(start=partial(serve, create_invocation=build_headless_invocation))
 
 
 def _build_invocation(*, headless: bool):

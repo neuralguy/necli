@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.24.0] — 2026-11-02
+
+Version 3.24 introduces a server frontend
+
+### Added
+
+- **`serve` mode exposes an HTTP API with SSE**, so the agent can be driven without the terminal interface
+
 ## [3.23.0] — 2026-11-02
 
 Version 3.23 makes the status line configurable with a live preview

@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from necli.interfaces.headless.command import DeferredHeadlessInvocation, run_command
+from necli.interfaces.headless.server import DeferredServeInvocation, serve_command
 from necli.interfaces.cli.commands.interactive import InteractiveInvocation, interactive
 
 
@@ -66,6 +67,11 @@ def deferred_headless_invocation() -> DeferredHeadlessInvocation:
         return _exec_composed_runtime()
 
     return DeferredHeadlessInvocation(resolve=resolve)
+
+
+def deferred_serve_invocation() -> DeferredServeInvocation:
+    """Enter the composed server process only after command validation"""
+    return DeferredServeInvocation(resolve=_exec_composed_runtime)
 
 
 def deferred_terminal_invocation() -> InteractiveInvocation:

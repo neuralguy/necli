@@ -2,7 +2,7 @@ import ctypes
 import os
 import sys
 
-from necli.bootstrap.terminal_root import build_headless_invocation, build_terminal_invocation
+from necli.bootstrap.terminal_root import build_headless_invocation, build_serve_invocation, build_terminal_invocation
 from necli.cli import cli
 
 
@@ -37,6 +37,8 @@ def main() -> None:
     sys.argv[0] = os.environ.pop("NECLI_ORIGINAL_ARGV0", sys.argv[0])
     if arguments and arguments[0] == "run":
         invocation = build_headless_invocation()
+    elif arguments and arguments[0] == "serve":
+        invocation = build_serve_invocation()
     elif arguments and arguments[0] == "cli":
         invocation = build_terminal_invocation()
     else:

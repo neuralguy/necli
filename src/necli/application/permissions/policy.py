@@ -1,6 +1,14 @@
 from necli.core.models.permission import PermissionDecision
 
 
+class AllowAllPermissionPolicy:
+    """Allow tool requests for an explicitly trusted execution"""
+
+    async def decide(self, *, request):
+        """Grant the tool request through the permission policy interface"""
+        return PermissionDecision(allowed=True)
+
+
 class ConfiguredPermissionPolicy:
     """Apply configured allow and deny rules before confirmation"""
 

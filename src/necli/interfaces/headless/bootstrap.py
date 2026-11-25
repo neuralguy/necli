@@ -3,7 +3,7 @@ from necli.application.frontend.dependencies import FrontendAgentRun, FrontendSe
 from necli.application.frontend.contracts import AgentRunFactory
 from dataclasses import dataclass, field
 from necli.core.ports.settings import SettingsPort
-from necli.application.permissions.policy import ConfiguredPermissionPolicy
+from necli.application.permissions.policy import AllowAllPermissionPolicy, ConfiguredPermissionPolicy
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import ModelSelection
 from necli.core.models.permission import PermissionDecision
@@ -105,8 +105,48 @@ def apply_key_override(*, providers: ProviderService, selection: ModelSelection,
     return None
 
 
-def create_headless_run(*, services: HeadlessRunDependencies | FrontendServices, selection: ModelSelection, event_sink: EventSink, permissions: PermissionSettings, workdir: str, api_session: ApiSession | None = None, mode: str = "agent") -> FrontendAgentRun:
+def configure_headless_model(*, services: HeadlessRunDependencies, selection: ModelSelection, api: str | None, base_url: str | None, model: str | None, api_key: str) -> ModelSelection:
+    """Resolve model and transient credentials for unattended frontends"""
+    if base_url:
+        if not model or not model.strip():
+            raise ValueError("--model is required with --base-url")
+
+        return setup_ephemeral_provider(providers=services.providers, base_url=base_url, api_key=api_key, model_id=model.strip())
+
+    provider_id = api or selection.provider_id
+
+    if not provider_id:
+        raise ValueError("No API provider selected. Configure a provider first or use --api")
+
+    model_id, error = select_api_model(providers=services.providers, provider_id=provider_id, selection=selection)
+
+    if error:
+        raise ValueError(error)
+
+    if model and model.strip():
+        model_id = resolve_api_model_override(providers=services.providers, provider_id=provider_id, model_arg=model)
+
+    selection = ModelSelection(provider_id=provider_id, model_id=model_id, display_name=model_id)
+
+    if api_key:
+        error = apply_key_override(providers=services.providers, selection=selection, api_key=api_key)
+
+        if error:
+            raise ValueError(error)
+
+    return selection
+
+
+def create_headless_run(*, services: HeadlessRunDependencies | FrontendServices, selection: ModelSelection, event_sink: EventSink, permissions: PermissionSettings, workdir: str, api_session: ApiSession | None = None, mode: str = "agent", allow_all: bool = False) -> FrontendAgentRun:
     """Create a run with composed infrastructure and headless interaction choices"""
+    permission_policy = ConfiguredPermissionPolicy(
+        decision_lookup=permissions.get_decision,
+        confirmation_policy=_DenyConfirmationPolicy(),
+    )
+
+    if allow_all:
+        permission_policy = AllowAllPermissionPolicy()
+
     return services.create_agent_run(
         provider_id=selection.provider_id,
         model_id=selection.model_id,
@@ -115,10 +155,7 @@ def create_headless_run(*, services: HeadlessRunDependencies | FrontendServices,
         mode=mode,
         api_session=api_session,
         event_sink=event_sink,
-        permission_policy=ConfiguredPermissionPolicy(
-            decision_lookup=permissions.get_decision,
-            confirmation_policy=_DenyConfirmationPolicy(),
-        ),
+        permission_policy=permission_policy,
         subagent_max_concurrency=services.settings.get(key="subagent.max_concurrency", default=30),
         interaction_port=UnsupportedInteractionPort(),
     )

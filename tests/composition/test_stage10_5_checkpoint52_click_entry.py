@@ -3,13 +3,14 @@ from __future__ import annotations
 from click.testing import CliRunner
 
 
-def test_cli_registers_interactive_and_headless_commands():
-    """Register the interactive and headless commands on the CLI"""
+def test_cli_registers_interactive_headless_and_server_commands():
+    """Register terminal, one-shot, and server entry points"""
     import necli.cli as main
     from necli.interfaces.cli.commands.interactive import interactive
     from necli.interfaces.headless.command import run_command
+    from necli.interfaces.headless.server import serve_command
 
-    assert main.cli.commands == {"cli": interactive, "run": run_command}
+    assert main.cli.commands == {"cli": interactive, "run": run_command, "serve": serve_command}
 
 
 def test_subcommand_help_never_constructs_terminal_runtime(monkeypatch):
@@ -22,7 +23,7 @@ def test_subcommand_help_never_constructs_terminal_runtime(monkeypatch):
 
     monkeypatch.setattr(main, "initialize_process", lambda: None)
     monkeypatch.setattr(terminal_entry, "_exec_composed_runtime", unexpected)
-    for command in ("cli", "run"):
+    for command in ("cli", "run", "serve"):
         result = CliRunner().invoke(main.cli, [command, "--help"])
         assert result.exit_code == 0, result.output
 

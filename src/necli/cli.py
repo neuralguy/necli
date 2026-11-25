@@ -3,7 +3,7 @@ import sys
 import click
 
 from necli.bootstrap.process import initialize_process
-from necli.bootstrap.terminal_entry import deferred_headless_invocation, deferred_terminal_invocation, interactive, run_command
+from necli.bootstrap.terminal_entry import deferred_headless_invocation, deferred_serve_invocation, deferred_terminal_invocation, interactive, run_command, serve_command
 
 
 @click.group()
@@ -23,10 +23,13 @@ def cli(ctx: click.Context) -> None:
             ctx.obj = deferred_terminal_invocation()
         elif ctx.invoked_subcommand == "run":
             ctx.obj = deferred_headless_invocation()
+        elif ctx.invoked_subcommand == "serve":
+            ctx.obj = deferred_serve_invocation()
 
 
 cli.add_command(interactive)
 cli.add_command(run_command)
+cli.add_command(serve_command)
 
 
 if __name__ == "__main__":

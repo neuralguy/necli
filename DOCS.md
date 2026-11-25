@@ -116,7 +116,7 @@ Submitted prompts use `colors.bg_input` across the full terminal width, includin
 - **`interfaces/cli/ui/`** — `__init__.py`, `_filters.py`, `_keyreader.py`, `buffer_editing.py`, `clipboard.py`, `clipboard_copy.py`, `completer.py`, `constants.py`, `dependencies.py`, `file_context.py`, `focus.py`, `formatting.py`, `mascot_hooks.py`, `mascot_phrases.py`, `mascot_talk.py`, `menu.py`, `notifications.py`, `onboarding_standalone.py`, `overlay.py`, `overlays.py`, `poll.py`, `prompt.py`, `provider_usage.py`, `rendering.py`, `rows.py`, `shell.py`, `shell_contracts.py`, `shell_keys.py`, `shell_layout.py`, `shell_output.py`, `submissions.py`, `syntax.py`, `task_indicator.py`, `terminal.py`, `terminal_title.py`, `text_layout.py`, `text_styles.py`; prompt_toolkit shell, input and layout
 - **`interfaces/cli/ui/agent/`** — `__init__.py`, `background_view.py`, `markdown.py`, `mentor_view.py`, `plan_view.py`, `presenter.py`, `projection.py`, `projection_context.py`, `render_store.py`, `renderer_primitives.py`, `replay.py`, `shell_scope.py`, `stream_blocks.py`, `stream_projection.py`, `stream_view.py`, `subagent_display.py`, `subagent_overlays.py`, `subagent_read_model.py`, `subagent_renderer.py`, `subagent_view.py`, `theme_preview.py`, `think_view.py`, `tool_read_model.py`, `tool_renderer.py`, `tool_view.py`, `working_view.py`; typed-event rendering, transcript replay and live panels
 - **`interfaces/cli/ui/configuration/`** — `__init__.py`, `i18n.py`, `legacy_read.py`, `settings.py`, `themes.py`; UI localization, themes and view settings
-- **`interfaces/headless/`** — `__init__.py`, `bootstrap.py`, `command.py`, `presenter.py`, `projection.py`; non-interactive execution and output
+- **`interfaces/headless/`** — `__init__.py`, `bootstrap.py`, `command.py`, `presenter.py`, `projection.py`, `server.py`; non-interactive execution, HTTP serving, and output
 - **`interfaces/shared/`** — `__init__.py`, `formatting.py`, `localization.py`, `time.py`; shared presentation helpers
 - **`interfaces/shared/insights/`** — `__init__.py`, `renderer.py`; HTML insights presentation
 - **`interfaces/shared/insights/static/`** — `report.css`, `report.js`; report assets
@@ -235,7 +235,7 @@ Alternative full-checkout entrypoint:
 uv run python -m necli cli
 ```
 
-The standalone `necli` without a command is not the documented guaranteed Click path; explicitly choose `cli` or `run`.
+The standalone `necli` without a command is not the documented guaranteed Click path; explicitly choose `cli`, `run`, or `serve`
 
 ### 3.2 Interactive mode
 
@@ -276,6 +276,40 @@ printf 'Summarize these files' | uv run necli run --quiet
 | `--allow-all` | Grant all tools for the process; use only in trusted automation |
 
 `--api` and `--base-url` are mutually exclusive; so are `--json` and `--full-json`. When `--full-json` is used, the output has fields for success, model, working directory, statistics, final text, model responses and tool calls. The command reports errors through Click/JSON error handling and returns a non-zero exit status on failure. Interactive input requests are not suitable for unattended headless runs.
+
+### 3.4 HTTP server
+
+```bash
+uv run necli serve --host 127.0.0.1 --port 8080 --workdir /path/to/project
+uv run necli serve --host 0.0.0.0 --token "$NECLI_SERVE_TOKEN"
+uv run necli serve --base-url http://127.0.0.1:9000/v1 --model local-model --key local-key
+```
+
+`interfaces/headless/server.py` exposes the existing application engine through the standard-library threaded HTTP server. Bootstrap supplies a fresh headless invocation for every request, isolating conversations, provider overrides, permissions, tool registries, background state, and event loops. Requests share the selected filesystem directory and persisted configuration, not conversation state. The server does not offer session continuation or an OpenAI-compatible chat endpoint. Startup does not consume stdin, and `serve --help` does not construct runtime dependencies
+
+| Option | Meaning |
+|---|---|
+| `--host` | Listening IPv4 address or hostname, default `127.0.0.1` |
+| `--port` | Listening port, default `8080`, or `0` to select a free port |
+| `--token` | Bearer credential for `/run`, also read from `NECLI_SERVE_TOKEN` |
+| `--api`, `-A` | Configured provider, mutually exclusive with `--base-url` |
+| `--base-url`, `--model`, `--key` | Transient provider and model selection, with `NECLI_API_KEY` as key fallback |
+| `--effort`, `--max_tokens` | Per-request generation settings without persisting overrides |
+| `--workdir`, `-w` | Existing directory used by every request, default current directory |
+| `--timeout` | Positive per-run execution deadline in seconds, default `300` |
+| `--allow-all` | Allow tools without interactive confirmation |
+
+`GET /health` returns `200 {"ok":true}` without authentication. `POST /run` accepts `Content-Type: application/json`, an explicit `Content-Length`, and a JSON object with a nonempty string `prompt` and optional boolean `stream`. Other fields, chunked request bodies, and bodies larger than 1048576 bytes are rejected. When a token is configured, `/run` requires `Authorization: Bearer TOKEN`. A token is mandatory for bind hosts other than `127.0.0.1` and `localhost`. There is no browser CORS or TLS layer
+
+```bash
+curl http://127.0.0.1:8080/run \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"Review this project"}'
+```
+
+The JSON response has `ok`, `text`, `model`, `workdir`, and `stats`. Statistics include `duration_sec`, `model_calls`, `tool_calls`, `input_tokens` excluding cache reads, `cache_read_tokens`, and `output_tokens`. Invalid requests or model configuration return `400`, missing or invalid credentials return `401`, oversized bodies return `413`, unsupported content types return `415`, missing body lengths return `411`, runtime failures return `500`, and execution timeouts return `504`. Unknown routes return `404`. Error responses have `ok: false` and `error`
+
+With `"stream":true`, the response uses `text/event-stream` and flushes named UTF-8 SSE events. `chunk` contains incremental text as `{"text":"..."}`. `response` contains a completed model response and token counters. `tool` contains tool name, arguments, status, exit code, output, and command. `result` contains the same final report as JSON mode. Failures after streaming starts emit `error` rather than changing the already-sent HTTP status. Streams end by closing the connection. Every execution closes its agent run on completion, failure, or cancellation. Ctrl+C cancels active executions and joins request threads before the listener exits. As in headless mode, interactive polls and confirmation dialogs are unavailable
 
 ## 4. Runtime data, configuration, and paths
 

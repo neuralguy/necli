@@ -20,7 +20,7 @@ from necli.core.models.agent_events import ToolFinished
 from necli.application.agent.requests import AgentRunRequest
 from necli.application.conversation import ApiSession
 from necli.interfaces.headless.projection import HeadlessProjection
-from necli.interfaces.headless.bootstrap import HeadlessRunDependencies, apply_key_override, create_headless_run, resolve_api_model_override, select_api_model, setup_ephemeral_provider
+from necli.interfaces.headless.bootstrap import HeadlessRunDependencies, configure_headless_model, create_headless_run
 from necli.interfaces.headless.presenter import emit_tool_progress, summary_line
 from necli.core.models.agent import ModelSelection, UserRequest
 from necli.core.models.events import AgentEvent
@@ -215,32 +215,10 @@ def run_command(ctx: click.Context, prompt: tuple[str, ...], model: str | None, 
     selection = invocation.selection
     effective_key = (api_key or "").strip() or os.environ.get("NECLI_API_KEY", "").strip()
 
-    if base_url:
-        if not model or not model.strip():
-            _fail(message="--model is required with --base-url", json_output=json_output)
-
-        selection = setup_ephemeral_provider(providers=services.providers, base_url=base_url, api_key=effective_key, model_id=model.strip())
-    else:
-        provider_id = api or selection.provider_id
-
-        if not provider_id:
-            _fail(message="No API provider selected. Configure a provider first or use --api", json_output=json_output)
-
-        model_id, error = select_api_model(providers=services.providers, provider_id=provider_id, selection=selection)
-
-        if error:
-            _fail(message=error, json_output=json_output)
-
-        if model and model.strip():
-            model_id = resolve_api_model_override(providers=services.providers, provider_id=provider_id, model_arg=model)
-
-        selection = ModelSelection(provider_id=provider_id, model_id=model_id, display_name=model_id)
-
-        if effective_key:
-            error = apply_key_override(providers=services.providers, selection=selection, api_key=effective_key)
-
-            if error:
-                _fail(message=error, json_output=json_output)
+    try:
+        selection = configure_headless_model(services=services, selection=selection, api=api, base_url=base_url, model=model, api_key=effective_key)
+    except ValueError as exc:
+        _fail(message=str(exc), json_output=json_output)
 
     if allow_all:
         invocation.permissions.set_decision(tool="*", decision="allow", scope="process")
