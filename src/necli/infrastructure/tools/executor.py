@@ -22,7 +22,7 @@ from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegis
 class RegistryToolExecutor:
     """Execute concrete tools using run-owned state and lifecycle policy"""
 
-    def __init__(self, *, registry: ToolRegistry, catalog: ToolCatalog, settings: SettingsPort, permission_policy: PermissionPolicy, event_sink: EventSink, hooks: HookPort, diagnostics: DiagnosticSink, cancellation_factory: CancellationSourceFactory, mode: AgentMode, handler_context: Callable[..., AbstractContextManager], bind_cancellation: Callable[..., None]) -> None:
+    def __init__(self, *, registry: ToolRegistry, catalog: ToolCatalog, settings: SettingsPort, permission_policy: PermissionPolicy, event_sink: EventSink, hooks: HookPort, diagnostics: DiagnosticSink, cancellation_factory: CancellationSourceFactory, mode: AgentMode, handler_context: Callable[..., AbstractContextManager], bind_cancellation: Callable[..., None], prepare_result: Callable[..., None] | None = None) -> None:
         """Store dependencies and explicit handler-context and cancellation callbacks"""
         self.registry = registry
         self.catalog = catalog
@@ -35,6 +35,7 @@ class RegistryToolExecutor:
         self.mode = mode
         self.handler_context = handler_context
         self.bind_cancellation = bind_cancellation
+        self.prepare_result = prepare_result
 
     async def _dispatch(self, *, tool: RegisteredTool, call: ToolCall, working_directory: Path, cancellation: CancellationSource) -> ToolResult:
         """Run a handler inside its explicitly supplied execution context"""
@@ -79,6 +80,9 @@ class RegistryToolExecutor:
         if error:
             result = ToolResult(name=call.tool_name, status="error", output=error, exit_code=1, command=call.command, source_call_id=call.id)
 
+            if self.prepare_result is not None:
+                self.prepare_result(result=result)
+
             if descriptor.category != "control":
                 self.event_sink.emit(event=ToolFinished(call=call, result=result, elapsed_seconds=0.0))
 
@@ -92,6 +96,10 @@ class RegistryToolExecutor:
             if not decision.allowed:
                 reason = decision.reason or "Tool execution denied"
                 result = ToolResult(name=call.tool_name, status="error", output=f"[permission denied] {reason}", exit_code=1, command=call.command, source_call_id=call.id)
+
+                if self.prepare_result is not None:
+                    self.prepare_result(result=result)
+
                 self.event_sink.emit(event=ToolStarted(call=call))
                 self.event_sink.emit(event=ToolFinished(call=call, result=result, elapsed_seconds=0.0))
                 self.diagnostics.transcript(role="tool", payload=result.output, values={"tool": call.tool_name, "call_id": call.id, "permission_denied": True})
@@ -138,6 +146,9 @@ class RegistryToolExecutor:
 
             self.diagnostics.record(level="debug", event_name="tool.execution.finished", message="Tool execution finished", values={**values, "status": result.status, "exit_code": result.exit_code, "elapsed_seconds": result.elapsed})
             self.diagnostics.transcript(role="tool", payload=result.output, values={**values, "args": dict(call.args)})
+
+            if self.prepare_result is not None:
+                self.prepare_result(result=result)
 
             if descriptor.category != "control":
                 self.event_sink.emit(event=ToolFinished(call=call, result=result, elapsed_seconds=result.elapsed))

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from necli.application.agent.dependencies import RunToolServices
+from necli.application.agent.messages import prepare_tool_result
 from necli.application.workspace_context import use_working_dir
 from necli.core.models.mode import AgentMode
 from necli.core.models.tools import ToolResult
@@ -79,6 +80,7 @@ class RegistryRunToolServicesFactory:
             mode=mode,
             handler_context=_handler_directory,
             bind_cancellation=lambda *, cancellation: setattr(context, "tool_cancel_scope", cancellation),
+            prepare_result=lambda *, result: prepare_tool_result(result=result, result_cache=context.result_cache),
         )
 
         def bind(name: str, handler: Callable) -> None:

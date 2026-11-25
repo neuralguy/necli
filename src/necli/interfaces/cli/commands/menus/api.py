@@ -1098,6 +1098,7 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             if choice == 4:
                 if await confirm_delete(question=_(key="api.chatgpt_disconnect_q"), shell=shell, ui=ui):
                     service.disconnect(provider_id=pid)
+                    service.remove_provider(provider_id=pid)
                     _refresh_active_api_session(pid=pid, active_api=active_api, services=services)
 
                     if is_active:

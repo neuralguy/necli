@@ -176,7 +176,7 @@ def _replay_color_system() -> str:
 
 def clear_terminal(*, diagnostics: DiagnosticSink | None = None) -> None:
     """Clear the visible terminal and scrollback through static output"""
-    _raw(text="\033[3J\033[H\033[2J", diagnostics=diagnostics)
+    _raw(text="\x1b[2J\x1b[H\x1b[3J", diagnostics=diagnostics)
 
 
 def replay(store: RenderStore, *, expand: bool = False) -> None:

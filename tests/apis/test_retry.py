@@ -109,40 +109,63 @@ def test_with_throttle_retry_exhausted_raises(zero_backoff):
 
 
 @pytest.mark.parametrize(argnames="partial", argvalues=[False, True])
-@pytest.mark.parametrize(argnames="incomplete", argvalues=[False, True])
-def test_stream_retry_disabled_propagates_first_failure(partial, incomplete):
+def test_stream_retry_disabled_propagates_first_failure(partial):
     """Hand the original stream failure to the caller without transport replay"""
     attempts = []
     error = RuntimeError("images are not supported")
 
     async def stream():
-        """Fail or end an explicitly incomplete stream after optional output"""
+        """Fail after optional output without replaying the request"""
         attempts.append(True)
 
         if partial:
             yield AIMessageChunk(content="partial", response_metadata={"stream_incomplete": True})
 
-        if not incomplete:
-            raise error
+        raise error
 
-        yield AIMessageChunk(content="", response_metadata={"stream_incomplete": True})
-
-    expected = RuntimeError
-
-    if incomplete:
-        expected = StreamIncompleteError
-
-    with pytest.raises(expected_exception=expected) as caught:
+    with pytest.raises(expected_exception=RuntimeError) as caught:
         asyncio.run(main=stream_with_throttle_retry(
             astream_factory=stream, on_chunk=lambda text: None, retry_on_error=False,
         ))
 
     assert attempts == [True]
 
-    if incomplete:
-        assert str(object=caught.value) == "API stream ended without a terminal event"
+    assert caught.value is error
+
+
+@pytest.mark.parametrize(argnames="tools", argvalues=[False, True])
+def test_incomplete_stream_retries_when_other_retries_are_disabled(zero_backoff, tools):
+    """Retry incomplete metadata responses without enabling general error retries"""
+    attempts = []
+    reported = []
+
+    async def stream():
+        """End the first response without confirmation and complete the second"""
+        attempts.append(True)
+
+        if len(attempts) == 1:
+            if tools:
+                yield AIMessageChunk(tool_call_chunks=[{"index": 0, "id": "call", "name": "read", "args": "{}"}])
+            else:
+                yield AIMessageChunk(content="partial")
+
+            yield AIMessageChunk(response_metadata={"stream_incomplete": True})
+            return
+
+        yield AIMessageChunk(content="recovered", response_metadata={"stream_complete": True})
+
+    result = asyncio.run(main=stream_with_throttle_retry(
+        astream_factory=stream, on_chunk=lambda text: None, retry_on_error=False,
+        on_retry_attempt=lambda attempt, total, exc: reported.append((attempt, total, str(object=exc))),
+    ))
+    assert result.content == "recovered"
+    assert result.tool_calls == []
+    assert len(attempts) == 2
+
+    if tools:
+        assert reported == [(1, 6, "API stream ended before tool confirmation")]
     else:
-        assert caught.value is error
+        assert reported == [(1, 6, "API stream ended without a terminal event")]
 
 
 def test_stream_retry_recovers_after_incomplete(zero_backoff):
@@ -311,16 +334,21 @@ def test_stream_error_propagates_without_partial(zero_backoff):
     assert attempts["count"] == 7
 
 
-def test_stream_clean_eof_accepted_without_retry(zero_backoff):
-    """Assert a clean transport EOF without a terminal event is accepted as delivered"""
+def test_stream_clean_eof_retries_until_terminal_event(zero_backoff):
+    """Regenerate a clean transport EOF until the provider confirms completion"""
     attempts = {"count": 0}
 
     def astream_factory():
         """Build one stream ending cleanly without a terminal event"""
 
         async def gen():
-            """Deliver text and a clean EOF marker"""
+            """Deliver an incomplete response once and then finish normally"""
             attempts["count"] += 1
+
+            if attempts["count"] > 1:
+                yield AIMessageChunk(content="complete answer", response_metadata={"stream_complete": True})
+                return
+
             yield AIMessageChunk(content="delivered")
             yield AIMessageChunk(
                 content="",
@@ -331,8 +359,9 @@ def test_stream_clean_eof_accepted_without_retry(zero_backoff):
 
     result = asyncio.run(stream_with_throttle_retry(astream_factory, lambda text: None))
 
-    assert result.content == "delivered"
-    assert attempts["count"] == 1
+    assert result.content == "complete answer"
+    assert result.response_metadata == {"stream_complete": True}
+    assert attempts["count"] == 2
 
 
 def test_stream_forwards_tool_and_reasoning_callbacks(zero_backoff):

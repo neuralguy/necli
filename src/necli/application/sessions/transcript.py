@@ -18,6 +18,7 @@ def deserialize_tool_call(d: dict) -> ToolCall:
 def serialize_tool_result(*, result: ToolResult) -> dict:
     """Capture structured execution metadata"""
     output = result.to_dict()
+    output["model_output"] = result.model_output
     output.update(elapsed=result.elapsed, full_content=result.full_content, fatal=result.fatal, source_call_id=result.source_call_id, result_kind=result.result_kind, data=dict(result.data), effects=[{"kind": effect.kind, "resource": effect.resource, "start": effect.start, "end": effect.end, "metadata": dict(effect.metadata)} for effect in result.effects], artifacts=[{"kind": artifact.kind, "path": artifact.path, "summary": artifact.summary} for artifact in result.artifacts], metrics={"elapsed": result.metrics.elapsed, "retries": result.metrics.retries})
 
     if result.line_starts is not None:
@@ -43,6 +44,8 @@ def deserialize_tool_result(d: dict) -> ToolResult:
         d = record["result"]
 
     result = ToolResult(name=d.get("name", "unknown"), status=d.get("status", "ok"), output=d.get("output", ""), exit_code=int(d.get("exit_code") or 0), command=d.get("command", ""), elapsed=float(d.get("elapsed") or 0), full_content=bool(d.get("full_content", False)), fatal=bool(d.get("fatal", False)), source_call_id=d.get("source_call_id", ""), result_kind=d.get("result_kind", "text"), data=d.get("data", {}), effects=tuple(ResourceEffect(**effect) for effect in d.get("effects", [])), artifacts=tuple(ArtifactRef(**artifact) for artifact in d.get("artifacts", [])), metrics=ToolMetrics(**d.get("metrics", {})))
+
+    result.model_output = d.get("model_output")
 
     if d.get("image_path"):
         result.image_path = Path(d["image_path"])

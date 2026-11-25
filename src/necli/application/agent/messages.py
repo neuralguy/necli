@@ -110,19 +110,26 @@ async def build_first_message(
         )
 
 
+def prepare_tool_result(*, result: ToolResult, result_cache: ResultCachePort) -> None:
+    """Preserve the model-visible output before presentation and serialization"""
+    if result.model_output is not None:
+        return
+
+    if result.name == "read" or result.full_content:
+        result.model_output = result.output
+    else:
+        result.model_output = _truncate(text=result.output, result_cache=result_cache)
+
+
 def _result_dicts(results: list["ToolResult"], *, result_cache: ResultCachePort) -> list[dict]:
     """Convert tool results to message dictionaries with output truncation"""
 
     result_dicts: list[dict] = []
 
     for result in results:
+        prepare_tool_result(result=result, result_cache=result_cache)
         result_dict = result.to_dict()
-
-        if result_dict.get("output") is None:
-            result_dict["output"] = ""
-
-        if result.name != "read" and not result_dict.get("full_content"):
-            result_dict["output"] = _truncate(text=result_dict["output"], result_cache=result_cache)
+        result_dict["output"] = result.model_output
 
         result_dict.pop("full_content", None)
         result_dicts.append(result_dict)

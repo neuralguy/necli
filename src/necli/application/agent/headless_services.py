@@ -5,7 +5,7 @@ from necli.application.agent.lifecycle_operations import emit_autoprune_statuses
 from necli.core.models.agent_events import RoundProgressEvent
 from necli.application.agent.messages import gather_proof, is_likely_truncated, MAX_TRUNCATION_RETRIES, _build_result_extras, build_structured_tool_results
 from necli.core.models.streaming import Completed
-from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, TOKEN_LIMIT_CONTINUATION
+from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, INCOMPLETE_RESPONSE_CONTINUATION, TOKEN_LIMIT_CONTINUATION
 from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.turn import mark_model_request, mark_response_processing, mark_tool_execution
 from necli.application.agent.working import wait_for_background
@@ -60,6 +60,7 @@ class HeadlessTurnState:
         self.iteration = 0
         self.stop_hook_count = 0
         self.truncated_retries = 0
+        self.auto_continue_count = 0
         self.previous_executed = None
         self.results = []
         self.repeat_tool_notice = ""
@@ -88,12 +89,20 @@ class HeadlessTurnState:
         calls[:] = dedupe_tool_calls(calls=calls)
 
         if calls:
+            self.auto_continue_count = 0
             self.used_tools = True
 
             if has_work_calls(calls=calls, catalog=self.context.tool_catalog):
                 self.stop_hook_count = 0
 
             self.repeat_tool_notice = build_repeat_tool_notice(previous_executed=self.previous_executed, calls=calls)
+            return True
+
+        hit_limit = str(response.response_metadata.get("finish_reason") or "").lower() in {"length", "max_tokens", "max_output_tokens"}
+
+        if not response.response_metadata.get("stream_incomplete", False) and hit_limit and self.auto_continue_count < 3:
+            self.auto_continue_count += 1
+            self.next_request(text=INCOMPLETE_RESPONSE_CONTINUATION)
             return True
 
         if not response.response_metadata.get("stream_incomplete", False) and is_likely_truncated(text=text) and self.truncated_retries < MAX_TRUNCATION_RETRIES:

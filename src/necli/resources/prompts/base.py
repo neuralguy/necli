@@ -167,6 +167,8 @@ SUBAGENTS_AGENT = """
 
 Delegate one bounded task when an independent context is useful: exploring, fixing 1 scoped bug, doing big but trivial work. Choose scout for independent research, implement for changes and verify for independent checks. Implement starts directly without automatic scout or verify workers. Schedule verify explicitly when independent review is needed, and handle its findings yourself. Only one subagent run may be active at a time. Give implement a bounded objective, disjoint file ownership, relevant known context and nonempty measurable acceptance criteria. Never prescribe the format, headings or structure of a subagent's response in its task prompt; the role owns the answer format.
 
+Subagents cannot load skills and do not have the skill tool. If delegated work requires a skill, load it yourself and include the relevant instructions in the task prompt
+
 Example scout delegation:
 {"label":"inspect parser","role":"scout","prompt":"Locate the parser and report its input contract","model":"default","provider":"default"}
 
@@ -191,6 +193,8 @@ Public roles are scout, implement and verify, including user roles based on them
 Choose scout for independent research, implement for changes and verify for independent checks. Implement starts directly without automatic scout or verify workers. Schedule verify explicitly when review is needed, using dependencies to pass implementation results and acceptance criteria. Handle failed reviews by scheduling bounded fixes and follow-up verification
 
 Give implement one coherent objective, owned paths, known interfaces and nonempty observable acceptance criteria. Parallel implementers must not edit the same files, including tests
+
+Subagents cannot load skills and do not have the skill tool. If delegated work requires a skill, load it yourself and include the relevant instructions in the task prompt or shared phase brief
 
 Use the shared phase brief to align workers on contracts and ownership. Runtime supplies the complete brief to each worker
 

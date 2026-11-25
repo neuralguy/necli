@@ -51,6 +51,7 @@ class ToolResult:
     artifacts: tuple[ArtifactRef, ...] = ()
     metrics: ToolMetrics = ToolMetrics()
     source_call_id: str = ""
+    model_output: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return the result fields required in a model tool-result message"""

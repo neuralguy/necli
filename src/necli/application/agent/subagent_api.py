@@ -476,6 +476,7 @@ class _ApiSubagentRunner:
 
                     self.files_changed.add(str(path.absolute()))
 
+            self._prepare_tool_result(result=result)
             results.append(result)
 
             if self.role == "verify" and verification_check_tool(call.tool_name) and result.status == "ok":
@@ -494,6 +495,21 @@ class _ApiSubagentRunner:
         half = limit // 2
         return text[:half] + f"\n... [{len(text)} chars, truncated] ...\n" + text[-half:]
 
+    def _prepare_tool_result(self, *, result: ToolResult) -> None:
+        """Preserve the worker model output before publishing tool completion"""
+        if result.model_output is not None:
+            return
+
+        if result.name == "read":
+            content = result.output
+        else:
+            content = _ApiSubagentRunner._truncate_tool_output(text=result.output)
+
+        if result.status == "error":
+            content = f"[error exit={result.exit_code}]\n{content}"
+
+        result.model_output = content
+
     def _append_tool_results_native(self, *, tool_calls: list[dict], results: list[ToolResult]) -> None:
         """Append tool output separately from presentation status"""
         buckets: dict[str, list[ToolResult]] = {}
@@ -507,13 +523,8 @@ class _ApiSubagentRunner:
 
             if bucket:
                 result = bucket.pop(0)
-                if result.name == "read":
-                    content = result.output
-                else:
-                    content = self._truncate_tool_output(text=result.output)
-
-                if result.status == "error":
-                    content = f"[error exit={result.exit_code}]\n{content}"
+                _ApiSubagentRunner._prepare_tool_result(self=self, result=result)
+                content = result.model_output
             else:
                 content = f"No result for tool {name}"
 

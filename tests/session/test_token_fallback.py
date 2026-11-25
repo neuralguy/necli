@@ -13,7 +13,7 @@ def test_exact_token_cache_is_separated_by_encoding(monkeypatch):
         def __init__(self, width):
             self.width = width
 
-        def encode(self, text):
+        def encode_ordinary(self, text):
             return [self.width] * (len(text) * self.width)
 
     monkeypatch.setattr(tokens, "tiktoken", object())

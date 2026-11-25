@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.26.2] — 2026-11-05
+
+Version 3.26.2 is a provider, accounting, and runtime reliability pass
+
+### Fixed
+
+- Fixed OAuth account deletion from `/api`
+- Fixed auto-retry of incomplete API streams
+- Fixed tool input token counting and token counting in text containing special markers
+- Fixed the live file-write preview disappearing
+- Fixed incomplete terminal clearing on `Ctrl+O`
+- Fixed an agent crash when displaying malformed patches
+- Fixed log conflicts on parallel runs
+- Fixed `run` continuation when the token limit is reached
+
+### Changed
+
+- Skill restrictions for subagents were clarified
+
 ## [3.26.1] — 2026-11-04
 
 Version 3.26.1 fixes memory growth, plan persistence, and premature subagent completion

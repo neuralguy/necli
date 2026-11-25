@@ -49,6 +49,24 @@ def test_add_user_message_initializes_title_and_rounds(redirect_sessions_dir: Pa
     assert session.message_count == 1
 
 
+@pytest.mark.parametrize("model", ["glm-5.3", "claude-opus"])
+@pytest.mark.parametrize("padding", [0, 8_000])
+def test_session_records_special_markers_in_messages(model: str, padding: int) -> None:
+    """Preserve literal special markers across message accounting paths"""
+    session = Session(working_dir="/tmp")
+    content = "Source contains <|endoftext|> and <|endofprompt|>" + "a" * padding
+
+    session.add_user_message(content=content, model=model)
+    session.add_tool_result(content=content, model=model)
+    session.add_assistant_message(content=content, model=model)
+
+    assert [message.role for message in session.messages] == ["user", "tool_result", "assistant"]
+    assert [message.content for message in session.messages] == [content, content, content]
+    assert all(message.tokens > 0 for message in session.messages)
+    assert session.input_tokens > 0
+    assert session.output_tokens > 0
+
+
 def test_add_user_message_explicit_title_preserved(redirect_sessions_dir: Path) -> None:
     session = Session(working_dir="/tmp", title="Custom title")
 

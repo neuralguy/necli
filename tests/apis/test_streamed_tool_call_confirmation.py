@@ -7,9 +7,10 @@ from necli.infrastructure.providers._retry import stream_with_throttle_retry
 from necli.infrastructure.providers.chatgpt.transport import ChatGPTProvider
 
 
+@pytest.mark.parametrize(argnames="retry_on_error", argvalues=[False, True])
 @pytest.mark.parametrize("explicit", [False, True])
 @pytest.mark.parametrize("failure", ["exception", "eof", "idle"])
-def test_confirmed_call_survives_interruption_without_replay(explicit, failure):
+def test_confirmed_call_survives_interruption_without_replay(explicit, failure, retry_on_error):
     """Retain only released calls and never retry an interrupted committed attempt"""
     published = []
     attempts = []
@@ -42,7 +43,7 @@ def test_confirmed_call_survives_interruption_without_replay(explicit, failure):
 
     result = asyncio.run(stream_with_throttle_retry(
         astream_factory=factory, on_chunk=lambda text: None,
-        on_tool_chunk=published.append, idle_timeout=0.01,
+        on_tool_chunk=published.append, idle_timeout=0.01, retry_on_error=retry_on_error,
     ))
     assert len(attempts) == 1
     assert [call["id"] for call in result.tool_calls] == ["first"]

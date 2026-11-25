@@ -99,6 +99,7 @@ async def test_per_turn_factory_isolates_registrations_and_executes_echo(tmp_pat
             permission_policy=_Permissions(),
             tool_cancel_scope=None,
             plan_service=None,
+            result_cache=ResultCache(),
         )
 
     one_context = context(tmp_path)

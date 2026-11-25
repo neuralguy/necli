@@ -363,6 +363,117 @@ def test_native_stream_preview_prevents_duplicate_tool_indicator(monkeypatch, to
     assert raised == [(tool_name, "sample.py")]
 
 
+@pytest.mark.parametrize("tool_name", ["create_file", "patch_file"])
+def test_reasoning_after_text_keeps_streamed_write_heading(monkeypatch, tool_name) -> None:
+    """Keep the write heading visible after interleaved reasoning updates"""
+    dynamic = {}
+    printed = []
+    shell = SimpleNamespace(
+        set_dynamic=lambda *, key, renderable: dynamic.update({key: renderable}),
+        clear_dynamic=lambda *, key: dynamic.pop(key, None),
+        invalidate=lambda: None,
+    )
+    monkeypatch.setattr(
+        target="necli.interfaces.cli.ui.agent.stream_projection.get_shell",
+        name=lambda: shell,
+    )
+    monkeypatch.setattr(
+        target="necli.interfaces.cli.ui.agent.stream_blocks.get_shell",
+        name=lambda: shell,
+    )
+    monkeypatch.setattr(
+        target="necli.interfaces.cli.ui.agent.stream_blocks.print_block",
+        name=lambda *, renderable: printed.append(renderable),
+    )
+    projection = CliAgentProjection()
+    context = SimpleNamespace(
+        event_handler=SimpleNamespace(emit=projection.stream.emit),
+        tool_catalog=SimpleNamespace(get=lambda *, name: None),
+        diagnostics=None,
+    )
+    stream = LiveStream(model="sample", ctx=context)
+    projection.stream.emit(event=StreamLifecycleEvent(kind="started"))
+    projection.stream.emit(event=StreamChunkReceived(text="Before editing"))
+    stream.on_native_tool_update(chunks=[{
+        "index": 0, "name": tool_name, "args": '{"path":"sample.py",',
+    }])
+    stream.on_reasoning_update(text="Continuing reasoning")
+    captured = Console(record=True, width=100)
+
+    with use_cli_projection(projection=projection):
+        captured.print(dynamic["stream"]())
+
+    assert "sample.py" in captured.export_text()
+    assert "block" not in dynamic
+    assert len(printed) == 1
+    assert projection.render_store.items[0].payload["text"] == "Before editing"
+    assert projection.render_store.items[1].payload["text"] == "Continuing reasoning"
+
+
+@pytest.mark.parametrize("tool_name", ["create_file", "patch_file"])
+def test_write_heading_follows_argument_updates_and_resumes_pending_call(monkeypatch, tool_name) -> None:
+    """Show the call receiving arguments and resume the remaining call on completion"""
+    dynamic = {}
+    events = []
+    shell = SimpleNamespace(
+        set_dynamic=lambda *, key, renderable: dynamic.update({key: renderable}),
+        clear_dynamic=lambda *, key: dynamic.pop(key, None),
+        invalidate=lambda: None,
+    )
+    monkeypatch.setattr(
+        target="necli.interfaces.cli.ui.agent.stream_projection.get_shell",
+        name=lambda: shell,
+    )
+    projection = CliAgentProjection()
+
+    def emit(*, event):
+        """Forward application events to the production stream projection"""
+        events.append(event)
+        projection.stream.emit(event=event)
+
+    context = SimpleNamespace(
+        event_handler=SimpleNamespace(emit=emit),
+        tool_catalog=SimpleNamespace(get=lambda *, name: None),
+        diagnostics=None,
+    )
+    stream = LiveStream(model="sample", ctx=context)
+    projection.stream.emit(event=StreamLifecycleEvent(kind="started"))
+
+    for index, path in [(0, "first.py"), (1, "second.py")]:
+        stream.on_native_tool_update(chunks=[{
+            "index": index, "name": tool_name, "args": f'{{"path":"{path}",',
+        }])
+
+    captured = Console(record=True, width=100)
+
+    with use_cli_projection(projection=projection):
+        captured.print(dynamic["stream"]())
+
+    output = captured.export_text()
+    assert "second.py" in output
+    assert "first.py" not in output
+    events.clear()
+    stream.on_native_tool_update(chunks=[{"index": 0, "args": '"content":"'}])
+    assert [event.index for event in events if isinstance(event, NativeToolProgress)] == [0]
+
+    with use_cli_projection(projection=projection):
+        captured.print(dynamic["stream"]())
+
+    output = captured.export_text()
+    assert "first.py" in output
+    assert "second.py" not in output
+    projection.stream.emit(event=NativeToolProgress(index=0, name="", arguments="", finished=True))
+
+    with use_cli_projection(projection=projection):
+        captured.print(dynamic["stream"]())
+
+    output = captured.export_text()
+    assert "second.py" in output
+    assert "first.py" not in output
+    projection.stream.emit(event=NativeToolProgress(index=1, name="", arguments="", finished=True))
+    assert dynamic == {}
+
+
 @pytest.mark.parametrize("tool_name", ["read", "grep"])
 def test_scan_tools_hide_previews_without_hiding_other_tools(monkeypatch, tool_name) -> None:
     """Hide scan previews and execution indicators while preserving other live tools"""

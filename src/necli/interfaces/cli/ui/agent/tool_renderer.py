@@ -45,6 +45,11 @@ def format_tool_tokens(
     input_symbol = ui.settings.get(key="symbols.input_tokens")
     output_symbol = ui.settings.get(key="symbols.output_tokens")
     tool_name = result.name
+    model_output = result.model_output
+
+    if model_output is None:
+        model_output = result.output
+
     args: dict = {}
 
     if call is not None:
@@ -58,7 +63,7 @@ def format_tool_tokens(
             write_tools.add(tool_name)
 
     if tool_name in read_tools:
-        return f" {input_symbol}{format_tokens(n=token_counter.count(text=result.output))}"
+        return f" {input_symbol}{format_tokens(n=token_counter.count(text=model_output))}"
 
     payload = json.dumps(args, ensure_ascii=False, default=str)
 
@@ -66,7 +71,7 @@ def format_tool_tokens(
         return f" {output_symbol}{format_tokens(n=token_counter.count(text=payload))}"
 
     return (
-        f" {input_symbol}{format_tokens(n=token_counter.count(text=result.output))}"
+        f" {input_symbol}{format_tokens(n=token_counter.count(text=model_output))}"
         f" {output_symbol}{format_tokens(n=token_counter.count(text=payload))}"
     )
 

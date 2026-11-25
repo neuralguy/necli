@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from necli.application.agent.messages import prepare_tool_result
 from necli.application.agent.subagents.specs import build_subagent_task_specs
 from necli.application.workspace_context import use_working_dir
 from necli.core.models.agent_events import ActivityChanged, ToolFinished, ToolStarted
@@ -18,6 +19,7 @@ from necli.infrastructure.tools.files.create_file import TOOL
 from necli.infrastructure.tools.finish import TOOL as FINISH
 from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegistry
+from necli.infrastructure.tools.runtime.result_cache import ResultCache
 from necli.infrastructure.tools.subagent import TOOL as SUBAGENT
 
 
@@ -88,6 +90,28 @@ def runtime(tmp_path):
         directory=tmp_path,
         call=ToolCall(tool_name="echo", command="echo", args={"count": "2"}, id="call-1"),
     )
+
+
+@pytest.mark.asyncio
+async def test_model_output_is_prepared_before_tool_finished(runtime):
+    """Publish the same shortened output that the next model request will reuse"""
+    output = "complete tool output\n" * 4000
+    runtime.handler.return_value = ToolResult(name="echo", status="ok", output=output)
+    cache = ResultCache()
+    runtime.executor.prepare_result = lambda *, result: prepare_tool_result(result=result, result_cache=cache)
+    observed = []
+
+    def capture(*, event):
+        """Capture model output at the synchronous presentation boundary"""
+        if isinstance(event, ToolFinished):
+            observed.append(event.result.model_output)
+
+    runtime.events.emit.side_effect = capture
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert observed == [result.model_output]
+    assert result.output == output
+    assert len(result.model_output) < len(output)
+    assert "expand via call expand_tool_result" in result.model_output
 
 
 @pytest.mark.asyncio

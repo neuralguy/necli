@@ -16,6 +16,7 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from rich.text import Text
 
 from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.interfaces.cli.commands import activity_display
 from necli.interfaces.cli.ui import shell as shell_module
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
@@ -147,6 +148,42 @@ async def test_completed_blocks_and_live_tail_share_one_terminal_transaction(run
             assert final.endswith("\x1b[?2026l")
             assert final.count("LIVE_TAIL") == 1
             assert "block" not in shell._dynamic
+    finally:
+        reset_shell(token=token)
+
+
+@pytest.mark.parametrize(argnames="busy", argvalues=[False, True])
+async def test_ctrl_o_clears_old_screen_before_replaying_history(running_shell, monkeypatch, busy):
+    """Clear visible rows and scrollback in order through the live replay path"""
+    shell, stream, frame = running_shell
+    projection = CliAgentProjection()
+    projection.render_store.add_user(text="RESTORED_HISTORY")
+    state = SimpleNamespace(
+        projection=projection, shell=shell, agent_queue=SimpleNamespace(busy=busy),
+        frontend_services=SimpleNamespace(diagnostics=SimpleNamespace(record=Mock())),
+    )
+    monkeypatch.setattr(target=activity_display, name="_refresh_status", value=lambda *, state: None)
+    token = bind_shell(shell=shell)
+
+    try:
+        frame.clear()
+        shell.print_static_raw(text="OLD_TERMINAL_ROW\n" * 60)
+        await asyncio.wait_for(fut=frame.wait(), timeout=3)
+        start = len(stream.getvalue())
+        frame.clear()
+        activity_display._ctrl_o_replay(state=state)
+
+        if not busy:
+            await asyncio.wait_for(fut=state._history_replay_task, timeout=3)
+
+        await asyncio.wait_for(fut=frame.wait(), timeout=3)
+        transfer = stream.getvalue()[start:]
+        assert transfer.count("\x1b[2J\x1b[H\x1b[3J") == 1
+        assert "\x1b[3J\x1b[H\x1b[2J" not in transfer
+        assert transfer.index("\x1b[3J") < transfer.index("RESTORED_HISTORY")
+        assert transfer.count("RESTORED_HISTORY") == 1
+        assert "OLD_TERMINAL_ROW" not in transfer
+        assert not shell._static_queue
     finally:
         reset_shell(token=token)
 

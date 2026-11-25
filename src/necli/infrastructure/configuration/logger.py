@@ -15,6 +15,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger as _loguru_logger
@@ -734,34 +735,35 @@ _initialized = False
 
 
 def setup_logging() -> None:
-    """Configure category logs and per-package diagnostic logs exactly once."""
+    """Configure process-isolated category and package logs exactly once"""
     global _initialized
     if _initialized:
         return
 
     _LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_dir = Path(mkdtemp(prefix=f"process-{os.getpid()}-", dir=_LOG_DIR))
     logger.remove()
 
     _add_rotating_sink(
-        _LOG_DIR / "api.log",
+        log_dir / "api.log",
         fmt=_api_format,
         filter_fn=_category_filter("api"),
         level="INFO",
     )
     _add_rotating_sink(
-        _LOG_DIR / "tools.log",
+        log_dir / "tools.log",
         fmt=_tools_format,
         filter_fn=_category_filter("tools"),
         level="INFO",
     )
     _add_rotating_sink(
-        _LOG_DIR / "api_raw.log",
+        log_dir / "api_raw.log",
         fmt=_api_raw_format,
         filter_fn=_category_filter("api_raw"),
         level="INFO",
     )
     _add_rotating_sink(
-        _LOG_DIR / "tools_raw.log",
+        log_dir / "tools_raw.log",
         fmt=_tools_raw_format,
         filter_fn=_category_filter("tools"),
         level="INFO",
@@ -778,7 +780,11 @@ def setup_logging() -> None:
     packages.append("root")
 
     for package in packages:
-        package_dir = _LOG_DIR / Path(*package.split(".")) if package != "root" else _LOG_DIR / "root"
+        if package == "root":
+            package_dir = log_dir / "root"
+        else:
+            package_dir = log_dir / Path(*package.split("."))
+
         _add_rotating_sink(
             package_dir / "errors.log",
             fmt=_diagnostic_format,

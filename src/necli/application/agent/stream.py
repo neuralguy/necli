@@ -201,6 +201,7 @@ class LiveStream:
                 self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="preview_reset", model=self.model, index=self.message_num))
 
         saw_real_tool = False
+        updated_indexes = set()
 
         for chunk in chunks:
             if not isinstance(chunk, dict):
@@ -218,6 +219,7 @@ class LiveStream:
                     "args": "",
                 },
             )
+            updated_indexes.add(index)
             name = chunk.get("name")
             if name and not current["name"]:
                 current["name"] = str(name)
@@ -237,7 +239,8 @@ class LiveStream:
         if saw_real_tool:
             self._freeze_reasoning_before_native_tools()
 
-        for index, current in self._native_tool_chunks.items():
+        for index in sorted(updated_indexes):
+            current = self._native_tool_chunks[index]
             descriptor = self.ctx.tool_catalog.get(name=str(current["name"]))
 
             if descriptor is not None and descriptor.category == "control":

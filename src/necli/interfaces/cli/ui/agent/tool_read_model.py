@@ -113,6 +113,10 @@ def prepare_display_args(
         compact_patches = []
 
         for patch in display_args["patches"]:
+            if not isinstance(patch, dict):
+                compact_patches.append(patch)
+                continue
+
             compact_patch = dict(patch)
 
             for key in ("find", "replace"):

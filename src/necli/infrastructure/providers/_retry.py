@@ -557,23 +557,8 @@ async def stream_with_throttle_retry(
                 _publish_confirmed_tools(indexes=tool_order)
                 return result
 
-            # Провайдер закрыл соединение чисто, но без терминального события.
-            # Контент доставлен полностью, транспортных проблем не было —
-            # перегенерация лишь дублировала запрос и выглядела как «стрим
-            # часто обрывается». Принимаем ответ как есть.
-            if merged_response_metadata.get("stream_eof_clean") and not (
-                result.tool_calls or result.tool_call_chunks
-            ):
-                logger.warning(
-                    "API stream ended cleanly without terminal event; accepting delivered text"
-                )
-                return result
-
             if confirmed_indexes:
                 return _confirmed_partial(exception=StreamIncompleteError("API stream ended after completed tool calls"))
-
-            if not retry_on_error:
-                raise StreamIncompleteError("API stream ended without a terminal event")
 
             if result.tool_calls or result.tool_call_chunks:
                 logger.warning("Discarding unconfirmed streamed tool calls")
@@ -618,7 +603,10 @@ async def stream_with_throttle_retry(
 
             # Retrying HTTP 400/401/403/404/422 cannot fix the request and
             # previously multiplied provider backoff by another six attempts.
-            if not retry_on_error or isinstance(e, PermanentAPIError):
+            if isinstance(e, PermanentAPIError):
+                raise
+
+            if not retry_on_error and not isinstance(e, StreamIncompleteError):
                 raise
 
             if saw_chunk and not isinstance(e, ProxyResponseError):

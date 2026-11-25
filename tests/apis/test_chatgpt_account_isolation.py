@@ -135,6 +135,64 @@ async def test_accounts_survive_reload_and_use_distinct_http_credentials(credent
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("active_api", ["chatgpt", "chatgpt-2"])
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_menu_account_deletion_persists_and_preserves_other_accounts(credentials, tmp_path, monkeypatch, active_api, confirmed):
+    """Delete only the confirmed account through the menu and persist the remaining selection"""
+    state = {"active_api": active_api, "active_api_model": "shared"}
+    settings = Mock()
+    settings.get.side_effect = lambda *, key, default=None: state.get(key, default)
+    settings.set_value.side_effect = lambda *, key, value: state.update({key: value})
+    configuration = ApiConfiguration(file=tmp_path / "apis.json")
+    bundle = create_provider_services(configuration=configuration, settings=settings, definitions_directory=tmp_path / "definitions")
+
+    for provider_id in ("chatgpt", "chatgpt-2"):
+        bundle.providers.execute(command=ProviderCommand(provider_id=provider_id, action="template_create", values={"template_id": "chatgpt"}))
+        bundle.providers.execute(command=ProviderCommand(provider_id=provider_id, action="model_add", values={"model_id": "shared", "display_name": "Shared"}))
+        auth.save_chatgpt_auth(data={"access_token": provider_id, "refresh_token": provider_id}, provider_id=provider_id)
+
+    monkeypatch.setattr(target=usage, name="_snapshots", value={"chatgpt": {"used_percent": 10}, "chatgpt-2": {"used_percent": 20}})
+    choices = iter([4, None])
+
+    async def select(**kwargs):
+        """Choose account deletion and leave the menu after cancellation"""
+        return next(choices)
+
+    async def confirm(**kwargs):
+        """Provide the requested deletion confirmation at the terminal boundary"""
+        return confirmed
+
+    monkeypatch.setattr(target=api, name="card_menu", value=select)
+    monkeypatch.setattr(target=api, name="confirm_delete", value=confirm)
+    runtime = Mock()
+    services = SimpleNamespace(providers=bundle.providers, settings=settings, runtime=runtime)
+    ui = SimpleNamespace(settings=SimpleNamespace(get=lambda *, key: " | "))
+    result = await api._api_provider_detail(provider=bundle.providers.get_provider(provider_id="chatgpt"), active_api=active_api, services=services, shell=Mock(), ui=ui)
+    reloaded = create_provider_services(configuration=ApiConfiguration(file=configuration.file), settings=settings, definitions_directory=tmp_path / "definitions")
+    assert reloaded.providers.get_auth_flow(provider_id="chatgpt-2").authenticated is True
+    assert [model.model_id for model in reloaded.providers.get_provider(provider_id="chatgpt-2").models] == ["shared"]
+    assert reloaded.providers.usage(provider_id="chatgpt-2").values == {"used_percent": 20}
+
+    if confirmed:
+        assert [item.descriptor.id for item in reloaded.providers.list_providers()] == ["chatgpt-2"]
+        assert auth.load_chatgpt_auth(provider_id="chatgpt") is None
+        assert usage.get_cached_chatgpt_usage(provider_id="chatgpt") is None
+    else:
+        assert [item.descriptor.id for item in reloaded.providers.list_providers()] == ["chatgpt", "chatgpt-2"]
+        assert reloaded.providers.get_auth_flow(provider_id="chatgpt").authenticated is True
+        assert reloaded.providers.usage(provider_id="chatgpt").values == {"used_percent": 10}
+
+    if confirmed and active_api == "chatgpt":
+        assert result.switch_api == ""
+        assert state == {"active_api": "", "active_api_model": ""}
+        runtime.invalidate_model.assert_called_once_with()
+    else:
+        assert result is None
+        assert state == {"active_api": active_api, "active_api_model": "shared"}
+        runtime.invalidate_model.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_menu_login_and_model_selection_keep_accounts_independent(credentials, tmp_path, monkeypatch):
     """Add accounts through the real menu flow and select identical models independently"""
     state = {"active_api": "chatgpt", "active_api_model": "shared"}

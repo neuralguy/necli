@@ -80,7 +80,7 @@ class StreamProjection:
                 if event.text != self.reasoning:
                     self.reasoning = event.text
                     self._store_reasoning()
-                    self._render()
+                    self._render_live()
             else:
                 if event.kind == "finish" and not self.completion_preview:
                     self._stop()
@@ -94,7 +94,9 @@ class StreamProjection:
             if event.finished:
                 self.native_tools.pop(event.index, None)
             else:
+                self.native_tools.pop(event.index, None)
                 self.native_tools[event.index] = event
+
             self._render_live()
 
     def snapshot_history(self) -> RenderStore:
@@ -246,10 +248,10 @@ class StreamProjection:
             shell.clear_dynamic(key="stream")
 
     def _active_tool(self) -> NativeToolProgress | None:
-        """Return the earliest active native tool call with a visible preview"""
-        for index in sorted(self.native_tools):
-            if self.native_tools[index].name not in {"read", "grep", "compress_history"}:
-                return self.native_tools[index]
+        """Return the most recently updated native tool with a visible preview"""
+        for tool in reversed(self.native_tools.values()):
+            if tool.name not in {"read", "grep", "compress_history"}:
+                return tool
 
         return None
 
