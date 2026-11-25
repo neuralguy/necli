@@ -370,29 +370,6 @@ def _resolve_or_exit(
     raise SystemExit(1)
 
 
-def _format_relative_time(timestamp: float) -> str:
-    """Format a session timestamp as compact relative time"""
-
-    if not timestamp:
-        return ""
-
-    delta = max(0, time.time() - timestamp)
-
-    if delta < 3_600:
-        return f"{int(delta // 60)}m"
-
-    if delta < 86_400:
-        return f"{int(delta // 3_600)}h"
-
-    if delta < 1_209_600:
-        return f"{int(delta // 86_400)}d"
-
-    if delta < 5_184_000:
-        return f"{int(delta // 604_800)}w"
-
-    return f"{int(delta // 2_592_000)}mo"
-
-
 def _build_left_content(
     model: str,
     session: Session,
@@ -462,8 +439,8 @@ def _build_left_content(
     return Group(heading, metadata)
 
 
-def _build_right_content(*, sessions: FrontendSessionService, localize: Callable[..., str], colors: Callable[..., str], diagnostics: DiagnosticSink) -> Group:
-    """Build welcome tips and recent-session information"""
+def _build_right_content(*, localize: Callable[..., str], colors: Callable[..., str]) -> Group:
+    """Build welcome keyboard tips"""
     tips = Text()
     tips.append(localize(key="welcome.tips_title") + "\n", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
     tips.append("  " + localize(key="welcome.tip_type") + " ")
@@ -497,31 +474,7 @@ def _build_right_content(*, sessions: FrontendSessionService, localize: Callable
         tips.append(text=shortcut, style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
         tips.append(text=" " + localize(key=description) + "\n", style=current_ui_settings().get(key="styles.secondary"))
 
-    recent = Text()
-    recent.append(
-        localize(key="welcome.recent") + "\n", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}"
-    )
-
-    try:
-        sessions = sessions.list_sessions(limit=4, fast=True)
-    except (OSError, ValueError) as exc:
-        _diagnose(diagnostics=diagnostics, event_name="terminal.recent_sessions_failed", error=exc)
-        sessions = []
-
-    if sessions:
-        for session_data in sessions:
-            timestamp = session_data.get("updated_at") or session_data.get("created_at") or 0
-            relative = _format_relative_time(timestamp=timestamp)
-            title = (session_data.get("title") or session_data.get("id", ""))[:38]
-            recent.append(f"  {relative} ", style=current_ui_settings().get(key="styles.secondary"))
-            recent.append(f"{title}\n")
-
-        recent.append("/sessions", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
-        recent.append(" " + localize(key="welcome.for_more"), style=current_ui_settings().get(key="styles.secondary"))
-    else:
-        recent.append(localize(key="welcome.no_sessions_yet"), style=current_ui_settings().get(key="styles.secondary"))
-
-    return Group(tips, recent)
+    return Group(tips)
 
 
 @dataclass
@@ -570,7 +523,7 @@ def _build_welcome_panel(
     n_lsp: int = 0,
     n_mcp: int = 0,
     tg_info: str = "",
-    *, sessions: FrontendSessionService, localize: Callable[..., str], active_api: str, colors: Callable[..., str], diagnostics: DiagnosticSink,
+    *, localize: Callable[..., str], active_api: str, colors: Callable[..., str],
 ) -> Panel:
     """Build the startup welcome panel without printing it"""
     home = os.path.expanduser("~")
@@ -593,7 +546,7 @@ def _build_welcome_panel(
         active_api=active_api,
         colors=colors,
     )
-    right = _build_right_content(sessions=sessions, localize=localize, colors=colors, diagnostics=diagnostics)
+    right = _build_right_content(localize=localize, colors=colors)
 
     body = WelcomeContent(left=left, right=right, border_style=colors(role="accent"))
 
@@ -615,7 +568,7 @@ def _print_welcome(
     n_lsp: int = 0,
     n_mcp: int = 0,
     tg_info: str = "",
-    *, sessions: FrontendSessionService, localization: Localization, active_api: str, diagnostics: DiagnosticSink, colors: Callable[..., str],
+    *, localization: Localization, active_api: str, diagnostics: DiagnosticSink, colors: Callable[..., str],
 ) -> None:
     """Render the startup welcome panel"""
     set_session_terminal_title(session=session, localization=localization, diagnostics=diagnostics)
@@ -626,11 +579,9 @@ def _print_welcome(
         n_lsp=n_lsp,
         n_mcp=n_mcp,
         tg_info=tg_info,
-        sessions=sessions,
         localize=localization.t,
         active_api=active_api,
         colors=colors,
-        diagnostics=diagnostics,
     )
     _console.print()
     _console.print(panel)

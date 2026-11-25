@@ -7,11 +7,16 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from prompt_toolkit.application import Application
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
+from rich.text import Text
 
-from necli.core.models.git import GitFile, GitSnapshot, LineStats
+from necli.core.models.git import GitCommit, GitFile, GitSnapshot, LineStats
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.commands.menus import git as menu
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
+from necli.interfaces.cli.ui.shell_keys import ShellKeyBindings
 
 
 @pytest.fixture
@@ -47,6 +52,87 @@ def overlay(repo=None, n=1):
     view = menu.GitOverlay(snapshot=snapshot, commits=[], git=repo, diagnostics=Mock())
     view.shell = SimpleNamespace(overlay_budget=lambda: 24, invalidate=Mock(), overlay_buffer=SimpleNamespace(text="", cursor_position=0))
     return view
+
+
+@pytest.mark.parametrize("width", [60, 110])
+@pytest.mark.parametrize("historical", [False, True])
+def test_tree_toggle_expands_diff_and_preserves_selection(monkeypatch, ui, width, historical):
+    """Toggle the file pane without losing selection or cached frame updates"""
+    view = overlay(n=2)
+    view.file_index = len(view._visible_rows()) - 1
+    path = view._row_file(node=view._current_node()).path
+    view.diffs = {path: "selected file diff"}
+
+    if historical:
+        view.commit = GitCommit(sha="abc123", short_sha="abc123", date="", subject="change")
+
+    render_diff = Mock(return_value=["selected file diff"])
+    monkeypatch.setattr(menu, "_render_diff", render_diff)
+    initial_frame = view.render(width=width)
+    initial_version = view.version()
+    selection = view.selected_paths.copy()
+    assert view.handle_key(key="c-b", event=None)
+    assert not view.tree_visible
+    assert view.focus == "diff"
+    assert view.version() != initial_version
+    assert "selected file diff" in view.render(width=width)
+    assert render_diff.call_args.kwargs["width"] == width - 2
+
+    view.handle_key(key="left", event=None)
+    assert view.focus == "diff"
+    view.handle_key(key="tab", event=None)
+
+    if not historical:
+        assert view.focus == "header"
+        view.handle_key(key="tab", event=None)
+
+    assert view.focus == "diff"
+    assert view.handle_key(key="c-b", event=None)
+    assert view.tree_visible
+    assert view.focus == "files"
+    assert view._row_file(node=view._current_node()).path == path
+    assert view.selected_paths == selection
+    assert view.render(width=width) == initial_frame
+
+
+@pytest.mark.parametrize("focus", ["header", "message"])
+def test_tree_toggle_preserves_action_and_message_focus(ui, focus):
+    """Keep header navigation and commit input active while toggling the tree"""
+    view = overlay()
+    view.focus = focus
+    view.wants_text = focus == "message"
+    view.shell.overlay_buffer.text = "commit message"
+    view.handle_key(key="c-b", event=None)
+    assert view.focus == focus
+    assert view.text == "commit message"
+    assert view.wants_text == (focus == "message")
+    view.handle_key(key="tab", event=None)
+    assert view.focus == "diff"
+    assert not view.wants_text
+
+
+@pytest.mark.asyncio
+async def test_terminal_ctrl_b_reaches_git_tree_toggle(ui):
+    """Dispatch terminal control bytes through the shell keyboard bindings"""
+    view = overlay()
+    states = []
+
+    with create_pipe_input() as pipe:
+        def invalidate():
+            """Record pane state and deliver the next terminal shortcut"""
+            states.append((view.tree_visible, view.focus))
+
+            if len(states) == 1:
+                pipe.send_bytes(data=b"\x02")
+            else:
+                app.exit()
+
+        shell = SimpleNamespace(overlay=view, invalidate=invalidate)
+        ShellKeyBindings(shell=shell).build()
+        app = Application(key_bindings=shell.kb, input=pipe, output=DummyOutput())
+        await app.run_async(pre_run=lambda: pipe.send_bytes(data=b"\x02"))
+
+    assert states == [(False, "diff"), (True, "files")]
 
 
 @pytest.mark.asyncio
@@ -138,6 +224,30 @@ async def test_diff_cache_changes_with_width_theme_and_paging(monkeypatch, ui):
     await view._diff_task
     assert len(repo.calls) == 2
     assert len(calls) == 4
+
+
+@pytest.mark.asyncio
+async def test_git_screen_refreshes_diff_when_ui_layout_changes(ui):
+    """Apply the shared layout setting without fetching repository content again"""
+    ui.set_value(key="diff.mode", value="inline")
+    repo = Repo()
+    view = overlay(repo=repo)
+    view.tree_visible = False
+    view.focus = "diff"
+    view.render(width=110)
+    await view._diff_task
+    inline = Text.from_ansi(text=view.render(width=110)).plain.splitlines()
+    assert next(i for i, row in enumerate(inline) if "old" in row) != next(
+        i for i, row in enumerate(inline) if "new" in row
+    )
+    ui.set_value(key="diff.mode", value="side_by_side")
+    view.render(width=110)
+    await view._diff_task
+    paired = Text.from_ansi(text=view.render(width=110)).plain.splitlines()
+    assert next(i for i, row in enumerate(paired) if "old" in row) == next(
+        i for i, row in enumerate(paired) if "new" in row
+    )
+    assert len(repo.calls) == 1
 
 
 @pytest.mark.asyncio

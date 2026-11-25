@@ -4,7 +4,9 @@ REASONING_LIMIT_CONTINUATION = format_runtime_event(
     "reasoning_limit", "You've spent too long thinking. Stop analyzing and take the next concrete action."
 )
 OUTPUT_LIMIT_CONTINUATION = format_runtime_event(
-    "output_limit", "The previous response reached its output limit. Continue with the next concrete action without repeating earlier reasoning."
+    "output_limit",
+    "The previous response reached its output limit. Continue with the next concrete action without repeating earlier reasoning. "
+    "Do not try to write one huge file in a single call: if it does not fit the limit, create it with a shorter initial version and extend it with patches over several attempts",
 )
 FINISH_REQUIRED_CONTINUATION = format_runtime_event(
     "finish_required",

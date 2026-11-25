@@ -226,8 +226,53 @@ def _highlight_code(code: str, lexer: str, *, diagnostics: DiagnosticSink) -> Te
         return Text(code)
 
 
+def _side_diff_cells(
+    *,
+    number: int | None,
+    code: Text | None,
+    kind: str,
+    width: int,
+    number_width: int,
+    console: Console,
+) -> list[Text]:
+    """Wrap a numbered source line with blank gutters on continuation rows"""
+    if number is None:
+        return [Text(" " * width)]
+
+    assert code is not None
+    marker = " "
+    style = ""
+    background = ""
+
+    if kind == "delete":
+        marker = "-"
+        style = t(role="diff_del_fg")
+        background = f"on {t(role='diff_del_bg')}"
+    elif kind == "add":
+        marker = "+"
+        style = t(role="diff_add_fg")
+        background = f"on {t(role='diff_add_bg')}"
+
+    prefix = Text(f"{number:>{number_width}} ", style=t(role="dim_text"))
+    prefix.append(text=f"{marker} ", style=style)
+    body_width = max(1, width - prefix.cell_len)
+    rows = []
+
+    for part in code.copy().wrap(console=console, width=body_width, overflow="fold", no_wrap=False):
+        part.pad_right(count=body_width - part.cell_len)
+        row = prefix + part
+
+        if background:
+            row.stylize(style=background)
+
+        rows.append(row)
+        prefix = Text(" " * prefix.cell_len)
+
+    return rows
+
+
 def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnostics: DiagnosticSink) -> list[str]:
-    """Render a unified diff into terminal rows"""
+    """Render a unified diff using the configured layout and available width"""
     lines = raw.splitlines()
     numbered: list[tuple[str, int | None, int | None, str]] = []
     old_line: int | None = None
@@ -280,7 +325,84 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
         for (index, _), line in zip(source, rendered, strict=False):
             highlighted[index, side] = line
 
-    for index, (content, old_number, new_number, kind) in enumerate(numbered):
+    pairs: list[tuple[int | None, int | None]] = []
+    side_by_side = current_ui_settings().get(key="diff.mode") == "side_by_side" and width >= 72
+    index = 0
+
+    while index < len(numbered):
+        if side_by_side and numbered[index][3] in ("delete", "add"):
+            deleted = []
+            added = []
+
+            while index < len(numbered) and numbered[index][3] == "delete":
+                deleted.append(index)
+                index += 1
+
+            while index < len(numbered) and numbered[index][3] == "add":
+                added.append(index)
+                index += 1
+
+            for offset in range(max(len(deleted), len(added))):
+                old_index = None
+                new_index = None
+
+                if offset < len(deleted):
+                    old_index = deleted[offset]
+
+                if offset < len(added):
+                    new_index = added[offset]
+
+                pairs.append((old_index, new_index))
+        else:
+            pairs.append((index, index))
+            index += 1
+
+    for old_index, new_index in pairs:
+        index = old_index
+
+        if index is None:
+            index = new_index
+
+        assert index is not None
+        content, old_number, new_number, kind = numbered[index]
+
+        if side_by_side and kind in ("context", "delete", "add"):
+            separator = str(current_ui_settings().get(key="symbols.diff_separator"))
+            left_width = (width - cell_width(s=separator)) // 2
+            right_width = width - cell_width(s=separator) - left_width
+            left = [Text(" " * left_width)]
+            right = [Text(" " * right_width)]
+
+            if old_index is not None:
+                left = _side_diff_cells(
+                    number=numbered[old_index][1], code=highlighted.get((old_index, "old")),
+                    kind=numbered[old_index][3], width=left_width,
+                    number_width=number_width, console=console,
+                )
+
+            if new_index is not None:
+                right = _side_diff_cells(
+                    number=numbered[new_index][2], code=highlighted.get((new_index, "new")),
+                    kind=numbered[new_index][3], width=right_width,
+                    number_width=number_width, console=console,
+                )
+
+            for row_index in range(max(len(left), len(right))):
+                row = Text(" " * left_width)
+
+                if row_index < len(left):
+                    row = left[row_index].copy()
+
+                row.append(text=separator, style=t(role="dim_text"))
+
+                if row_index < len(right):
+                    row.append_text(text=right[row_index])
+
+                row.no_wrap = True
+                output.append(bridge.to_ansi(renderable=row, width=max(8, width + 1)).rstrip("\n"))
+
+            continue
+
         old_text = ""
         new_text = ""
 
@@ -377,6 +499,7 @@ class GitOverlay(Overlay):
         self.error = error
         self.action = 0
         self.focus = "files"
+        self.tree_visible = True
         self.file_index = 0
         self._roots = _build_tree(files=list(snapshot.files))
         self.collapsed: set[str] = set()
@@ -783,7 +906,7 @@ class GitOverlay(Overlay):
         else:
             self.file_index = 0
 
-        if not wide and self.focus == "diff":
+        if not self.tree_visible or (not wide and self.focus == "diff"):
             diff = self._diff_lines(width=max(1, width - 2))
             file = self._row_file(node=self._current_node())
 
@@ -994,6 +1117,7 @@ class GitOverlay(Overlay):
             self.action,
             self.file_index,
             self._selection_revision,
+            self.tree_visible,
             self.diff_top,
             self.commit_index,
             self.reset_method,
@@ -1062,7 +1186,7 @@ class GitOverlay(Overlay):
             if self.focus == "diff":
                 return key_hints(
                     ("↑↓/pg", tr(key="git.hint.scroll")),
-                    ("tab", tr(key="git.hint.files")),
+                    ("ctrl+b", tr(key="git.hint.tree")),
                     ("esc", tr(key="git.hint.back")),
                 )
 
@@ -1070,6 +1194,7 @@ class GitOverlay(Overlay):
                 ("↑↓", tr(key="git.hint.file")),
                 ("space", tr(key="git.hint.expand")),
                 ("→", tr(key="git.hint.diff")),
+                ("ctrl+b", tr(key="git.hint.tree")),
                 ("tab", tr(key="git.hint.scroll")),
                 ("esc", tr(key="git.hint.back")),
             )
@@ -1092,6 +1217,7 @@ class GitOverlay(Overlay):
         if self.focus == "message":
             return key_hints(
                 ("enter", tr(key="git.hint.commit_now")),
+                ("ctrl+b", tr(key="git.hint.tree")),
                 ("tab", tr(key="git.hint.review")),
                 ("esc", tr(key="git.hint.cancel_message")),
             )
@@ -1099,7 +1225,7 @@ class GitOverlay(Overlay):
         if self.focus == "diff":
             return key_hints(
                 ("↑↓/pg", tr(key="git.hint.scroll")),
-                ("←", tr(key="git.hint.files")),
+                ("ctrl+b", tr(key="git.hint.tree")),
                 ("tab", tr(key="git.hint.header")),
                 ("esc", tr(key="git.hint.close")),
             )
@@ -1108,6 +1234,7 @@ class GitOverlay(Overlay):
             return key_hints(
                 ("←→", tr(key="git.hint.action")),
                 ("enter", tr(key="git.hint.run")),
+                ("ctrl+b", tr(key="git.hint.tree")),
                 ("tab", tr(key="git.hint.files")),
                 ("esc", tr(key="git.hint.close")),
             )
@@ -1116,6 +1243,7 @@ class GitOverlay(Overlay):
             ("↑↓", tr(key="git.hint.file")),
             ("enter", tr(key="git.hint.toggle")),
             ("space", tr(key="git.hint.expand")),
+            ("ctrl+b", tr(key="git.hint.tree")),
             ("→", tr(key="git.hint.diff")),
             ("tab", tr(key="git.hint.header")),
             ("esc", tr(key="git.hint.close")),
@@ -1138,6 +1266,7 @@ class GitOverlay(Overlay):
             self.action,
             self.file_index,
             tuple(sorted(self.selected_paths)),
+            self.tree_visible,
             self.diff_top,
             self.commit_index,
             self.reset_method,
@@ -1301,6 +1430,17 @@ class GitOverlay(Overlay):
         if self._action_task is not None:
             return True
 
+        if key == "c-b" and self.mode == "main":
+            self.tree_visible = not self.tree_visible
+
+            if self.focus in ("files", "diff"):
+                if self.tree_visible:
+                    self.focus = "files"
+                else:
+                    self.focus = "diff"
+
+            return True
+
         if self.mode == "reset_method":
             if key in ("escape", "left", "h"):
                 self.mode = "commits"
@@ -1334,7 +1474,11 @@ class GitOverlay(Overlay):
                     )
                 )
             elif key == "tab":
-                self.focus = "files"
+                if self.tree_visible:
+                    self.focus = "files"
+                else:
+                    self.focus = "diff"
+
                 self.wants_text = False
                 self.error = ""
             elif key in ("escape", "c-c"):
@@ -1380,13 +1524,13 @@ class GitOverlay(Overlay):
                 self.finish(None)
             elif key in ("r", "R"):
                 self.finish(GitAction("reset_pick", sha=self.commit.sha))
-            elif key in ("left", "h") and self.focus == "diff":
+            elif key in ("left", "h") and self.focus == "diff" and self.tree_visible:
                 self.focus = "files"
                 self.diff_top = 0
             elif key in ("right", "l") and self.focus == "files" and self.snapshot.files:
                 self.focus = "diff"
             elif key == "tab":
-                if self.focus == "files":
+                if self.focus == "files" or not self.tree_visible:
                     self.focus = "diff"
                 else:
                     self.focus = "files"
@@ -1432,7 +1576,10 @@ class GitOverlay(Overlay):
             self.finish(None)
         elif key == "tab":
             if self.focus == "header":
-                self.focus = "files"
+                if self.tree_visible:
+                    self.focus = "files"
+                else:
+                    self.focus = "diff"
             else:
                 self.focus = "header"
         elif self.focus == "header":
@@ -1467,7 +1614,7 @@ class GitOverlay(Overlay):
             elif key in ("right", "l") and self.snapshot.files:
                 self.focus = "diff"
         elif self.focus == "diff":
-            if key in ("left", "h"):
+            if key in ("left", "h") and self.tree_visible:
                 self.focus = "files"
             elif key in ("up", "k"):
                 self.diff_top -= 1

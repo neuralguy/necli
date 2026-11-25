@@ -55,7 +55,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
         descriptions = {
             "/new": "Начать новый диалог с пустым контекстом и очистить экран и историю прокрутки терминала. Текущая сессия сохранится и останется доступной через /sessions",
             "/branch": "Создать отдельную копию текущего диалога. Подходит для эксперимента, который не должен менять дальнейшую историю исходной сессии",
-            "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset",
+            "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset. Ctrl+B скрывает или показывает дерево файлов. Режим diff берётся из /ui",
             "/sessions": "Открыть каталог с поиском по названиям сессий. Ctrl+A переключает проекты, Ctrl+P закрепляет, Ctrl+R переименовывает, двойное Ctrl+D удаляет",
             "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown с общим количеством токенов и оценочной стоимостью сессии, включая субагентов: сообщения, ответы ассистента с моделью, временем и токенами, итоги работы с моделью и статистикой, а также вызовы инструментов с их входными данными и выводом, включая результаты фоновых команд и субагентов: завершённые вызовы по времени окончания, работающие — в конце",
             "/compress": "Сжать старую часть контекста для модели, когда диалог стал слишком длинным. Полная история на диске не удаляется",
@@ -91,7 +91,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
         descriptions = {
             "/new": "Start a clean conversation and clear the terminal screen and scrollback. The current session remains saved and can be reopened through /sessions",
             "/branch": "Create an independent copy of the current conversation before exploring a different direction",
-            "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset",
+            "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset. Ctrl+B hides or shows the file tree. Diff layout follows /ui",
             "/sessions": "Search session titles in a full-screen catalog. Ctrl+A toggles projects, Ctrl+P pins, Ctrl+R renames, and pressing Ctrl+D twice deletes",
             "/export": "Copy the complete current conversation to the clipboard as Markdown with total tokens and estimated session cost, including subagents: messages, assistant replies with model, duration, and tokens, working summaries with model and statistics, plus tool calls with their inputs and outputs, including background command results and subagents: completed calls by completion time and running calls at the end",
             "/compress": "Summarize old active context when a conversation becomes too long without deleting the complete stored history",
@@ -313,7 +313,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "poll",
-                        "Показывает один или несколько вопросов с вариантами ответа. Используется, когда без решения пользователя нельзя безопасно продолжить",
+                        "Shows questions in a framed card with a question counter. Use Up/Down to select options and Left/Right to browse questions while preserving selections. Enter confirms an answer. For multiple selections, mark options with Space and activate Continue. The poll finishes when every question has a confirmed answer",
                     ),
                 ),
                 _page(
@@ -584,6 +584,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Web, office, and access",
                     _item("Web", "Search for current sources or fetch specific pages"),
                     _item("DOCX and PPTX", "Create and edit real Word documents and PowerPoint presentations, then inspect or render them for verification"),
+                    _item("poll", "Shows questions in a framed card with a question counter. Use Up/Down to select options and Left/Right to browse questions while preserving selections. Enter confirms an answer. For multiple selections, mark options with Space and activate Continue. The poll finishes when every question has a confirmed answer"),
                     _item("/tools", "Toggle the selected tool with Enter. A disabled tool cannot be called by the model"),
                     _item("/permissions", "Choose which tools run automatically, are denied, or require confirmation for the session, process, or permanently"),
                 ),

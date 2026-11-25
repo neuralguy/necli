@@ -4,28 +4,31 @@ import os
 import re
 import sys
 import time
+from dataclasses import dataclass
 
 from rich.cells import cell_len
 from rich.console import Console
 
-from necli.interfaces.cli.ui.configuration.themes import ansi_style, t
+from necli.interfaces.cli.ui._keyreader import drain_keys, raw_mode, wait_for_key
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui._keyreader import drain_keys, raw_mode, wait_for_key
+from necli.interfaces.cli.ui.configuration.themes import ansi_style, t
 from necli.interfaces.cli.ui.menu import run_ui_sync
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import (
     RESET,
     ask_text,
+    clip,
     key_hints,
     more_note,
+    pad,
     paint,
     row,
     scroll_window,
     spacer,
-    two_column,
 )
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
+from necli.interfaces.cli.ui.text_layout import wrap_visible
 
 _CANCELLED = "(отменено)"
 _SKIPPED = "(пропущено)"
@@ -56,12 +59,15 @@ def _get_term_width() -> int:
         return 80
 
 
-def _poll_hint(multiple: bool, remaining: int = 0) -> str:
+def _poll_hint(multiple: bool, remaining: int = 0, navigation: bool = False) -> str:
     """Format poll navigation hints"""
     if multiple:
         pairs = [("↑↓", tr(key="poll.hint_select")), ("space", tr(key="poll.hint_mark")), ("enter", tr(key="poll.hint_next")), ("esc", tr(key="poll.hint_cancel"))]
     else:
         pairs = [("↑↓", tr(key="poll.hint_select")), ("enter", tr(key="poll.hint_confirm")), ("esc", tr(key="poll.hint_cancel"))]
+
+    if navigation:
+        pairs.insert(0, ("←→", tr(key="poll.hint_questions")))
 
     if remaining > 0:
         pairs.append((f"{remaining}{tr(key='time.unit_s')}", tr(key="poll.hint_skip")))
@@ -79,22 +85,16 @@ def _progress(step_info: str) -> str:
 
     done, total = int(m.group(1)), int(m.group(2))
 
-    if total <= 1 or total > 10:
-        return f"{done}/{total}"
-
-    dots = paint(text=ui_for_render().get(path="symbols.active") * done, role="accent")
-    dots += paint(text=ui_for_render().get(path="menu_icons.disabled") * max(0, total - done), role="muted")
-    return f"{dots} {ansi_style(name='secondary')}{done}/{total}{RESET}"
+    return f"{done}/{total}"
 
 
 def _header(question: str, step_info: str, width: int) -> list[str]:
     """Render the poll question header"""
-    left = paint(text=ui_for_render().get(path="tools.poll.emoji"), role="accent", bold=True)
-    left += " " + paint(text=question, role="accent", bold=True)
-    return [
-        two_column(left=left, right=_progress(step_info=step_info), width=width),
-        spacer(),
-    ]
+    title = tr(key="poll.question", progress=_progress(step_info=step_info) or "1/1")
+    lines = [paint(text=title, role="muted"), ""]
+    lines.extend(paint(text=line, role="accent", bold=True) for line in wrap_visible(text=question, width=width))
+    lines.append("")
+    return lines
 
 
 def _checkbox(index: int, checked: set[int], enabled: bool) -> tuple[str, str]:
@@ -133,14 +133,22 @@ def _render_poll(
     else:
         n_plain = checkbox_count
 
+    card_width = max(5, min(width, 76))
+    width = max(1, card_width - 4)
     lines = _header(question=question, step_info=step_info, width=width)
+
+    if multiple:
+        lines.insert(-1, paint(text=tr(key="poll.multiple"), role="muted"))
+
     service = len(options) - n_plain
 
-    if budget and budget < n_plain + service + 3:
-        lines.pop()
+    if budget and budget < len(lines) + n_plain + service + 3:
+        lines = [line for line in lines if line]
 
     if budget:
-        body_budget = max(1, budget - len(lines) - service - bool(service))
+        header_budget = max(1, budget - service - bool(service) - 3)
+        lines = lines[:header_budget]
+        body_budget = max(1, budget - len(lines) - service - bool(service) - 2)
     else:
         body_budget = len(options)
 
@@ -204,11 +212,26 @@ def _render_poll(
             )
         )
 
-    if with_hint:
-        lines.append(spacer())
-        lines.append(f"  {ansi_style(name='secondary')}{_poll_hint(multiple=multiple, remaining=remaining)}{RESET}")
+    border = paint(text="│", role="muted")
+    framed = [paint(text="╭" + "─" * (card_width - 2) + "╮", role="muted")]
 
-    return "\n".join(lines)
+    for line in lines:
+        framed.append(f"{border} {pad(s=clip(s=line, width=width), width=width)} {border}")
+
+    framed.append(paint(text="╰" + "─" * (card_width - 2) + "╯", role="muted"))
+
+    if with_hint:
+        framed.append(spacer())
+        framed.append(f"  {ansi_style(name='secondary')}{_poll_hint(multiple=multiple, remaining=remaining, navigation=bool(step_info))}{RESET}")
+
+    return "\n".join(framed)
+
+
+@dataclass(frozen=True)
+class _QuestionNavigation:
+    """Carry a question switch without treating it as an answer"""
+
+    direction: int
 
 
 class _PollOverlay(Overlay):
@@ -217,7 +240,8 @@ class _PollOverlay(Overlay):
     top_margin_rows = 1
 
     def __init__(
-        self, question: str, options: list[str], step_info: str = "", multiple: bool = False
+        self, question: str, options: list[str], step_info: str = "", multiple: bool = False,
+        navigation: bool = False,
     ) -> None:
         """Initialize question options and selection state"""
         super().__init__()
@@ -225,6 +249,7 @@ class _PollOverlay(Overlay):
         self.options = list(options)
         self.step_info = step_info
         self.multiple = multiple
+        self.navigation = navigation
         self.selected = 0
         self.checked: set[int] = set()
         self._asking = False
@@ -264,7 +289,7 @@ class _PollOverlay(Overlay):
 
     def hint(self) -> str:
         """Return poll-specific key hints"""
-        return _poll_hint(multiple=self.multiple, remaining=self.time_left)
+        return _poll_hint(multiple=self.multiple, remaining=self.time_left, navigation=self.navigation)
 
     def version(self) -> tuple[int, int, tuple[int, ...], str, str, bool, bool]:
         """Return state used by the shell render cache"""
@@ -354,7 +379,14 @@ class _PollOverlay(Overlay):
         self.dismiss_timeout()
         total = len(self.all_options)
 
-        if key in ("up", "k"):
+        if self.navigation and key in ("left", "right"):
+            direction = 1
+
+            if key == "left":
+                direction = -1
+
+            self.finish(result=_QuestionNavigation(direction=direction))
+        elif key in ("up", "k"):
             self.selected = (self.selected - 1) % total
         elif key in ("down", "j"):
             self.selected = (self.selected + 1) % total
@@ -423,6 +455,10 @@ class _PollOverlay(Overlay):
             return
 
         if not self.multiple:
+            if answer:
+                self.options.append(answer)
+                self.selected = len(self.options) - 1
+
             self.finish(result=answer or _SKIPPED)
 
             return
@@ -440,7 +476,9 @@ async def _run_poll_step(
     options: list[str],
     step_info: str = "",
     multiple: bool = False,
-) -> tuple[str | list[str], bool]:
+    overlay: _PollOverlay | None = None,
+    inactivity_timeout: bool = True,
+) -> tuple[str | list[str] | _QuestionNavigation, bool]:
     """Run one poll step and report whether it timed out"""
     shell = get_shell()
 
@@ -450,15 +488,20 @@ async def _run_poll_step(
             options=options,
             step_info=step_info,
             multiple=multiple,
+            state=overlay,
+            inactivity_timeout=inactivity_timeout,
         )
 
-    overlay = _PollOverlay(
-        question=question,
-        options=options,
-        step_info=step_info,
-        multiple=multiple,
-    )
-    overlay.arm_timeout(timeout=_POLL_TIMEOUT)
+    if overlay is None:
+        overlay = _PollOverlay(
+            question=question,
+            options=options,
+            step_info=step_info,
+            multiple=multiple,
+        )
+
+    if inactivity_timeout:
+        overlay.arm_timeout(timeout=_POLL_TIMEOUT)
 
     try:
         result = await shell.run_overlay(overlay=overlay)
@@ -478,32 +521,56 @@ async def _run_poll(steps: list[dict]) -> list[dict[str, str]]:
     """Run validated poll steps and skip the rest after a timeout"""
     results: list[dict[str, str]] = []
     total = len(steps)
+    states = [
+        _PollOverlay(
+            question=step["question"], options=step["options"],
+            step_info=f"{index + 1}/{total}", multiple=step.get("multiple", False),
+            navigation=total > 1,
+        )
+        for index, step in enumerate(steps)
+    ]
+    answers: dict[int, str] = {}
+    index = 0
+    interacted = False
 
-    for index, step in enumerate(steps):
+    while index < total:
+        step = steps[index]
         question = step["question"]
 
-        if total > 1:
-            step_info = f"({index + 1}/{total})"
-        else:
-            step_info = ""
-
         answer, timed_out = await _run_poll_step(
-            question=question,
-            options=step["options"],
-            step_info=step_info,
-            multiple=step.get("multiple", False),
+            question=question, options=step["options"], step_info=states[index].step_info,
+            multiple=step.get("multiple", False), overlay=states[index],
+            inactivity_timeout=not interacted,
         )
+
+        interacted = True
+
+        if isinstance(answer, _QuestionNavigation):
+            index = max(0, min(total - 1, index + answer.direction))
+            continue
 
         if isinstance(answer, list):
             answer = ", ".join(answer)
 
-        results.append({"question": question, "answer": answer})
+        answers[index] = answer
 
         if timed_out:
-            for rest in steps[index + 1 :]:
-                results.append({"question": rest["question"], "answer": _SKIPPED})
-
             break
+
+        remaining = [position for position in range(total) if position not in answers]
+
+        if not remaining:
+            break
+
+        later = [position for position in remaining if position > index]
+
+        if later:
+            index = later[0]
+        else:
+            index = remaining[0]
+
+    for position, step in enumerate(steps):
+        results.append({"question": step["question"], "answer": answers.get(position, _SKIPPED)})
 
     return results
 
@@ -544,7 +611,9 @@ def _run_poll_step_legacy(
     options: list[str],
     step_info: str = "",
     multiple: bool = False,
-) -> tuple[str | list[str], bool]:
+    state: _PollOverlay | None = None,
+    inactivity_timeout: bool = True,
+) -> tuple[str | list[str] | _QuestionNavigation, bool]:
     """Run one poll step without an active shell"""
     if not sys.stdin.isatty():
         if multiple:
@@ -552,7 +621,10 @@ def _run_poll_step_legacy(
 
         return _SKIPPED, False
 
-    options = list(options)
+    if state is None:
+        options = list(options)
+    else:
+        options = state.options
 
     if multiple:
         all_options = [*options, tr(key="poll.custom"), tr(key="poll.done")]
@@ -561,6 +633,10 @@ def _run_poll_step_legacy(
 
     selected = 0
     checked: set[int] = set()
+
+    if state is not None:
+        selected = state.selected
+        checked = state.checked
 
     def draw(remaining: int = 0) -> int:
         """Render current headless poll state and return physical row count"""
@@ -578,8 +654,14 @@ def _run_poll_step_legacy(
         sys.stdout.flush()
         return _visual_line_count(rendered=rendered, width=_get_term_width())
 
-    line_count = draw(remaining=math.ceil(_POLL_TIMEOUT))
-    deadline: float | None = time.monotonic() + _POLL_TIMEOUT
+    deadline: float | None = None
+    remaining = 0
+
+    if inactivity_timeout:
+        remaining = math.ceil(_POLL_TIMEOUT)
+        deadline = time.monotonic() + _POLL_TIMEOUT
+
+    line_count = draw(remaining=remaining)
 
     while True:
         if deadline is None:
@@ -620,7 +702,16 @@ def _run_poll_step_legacy(
         _clear_lines(n=line_count)
         line_count = draw()
 
-        if key == "up":
+        if state is not None and state.navigation and key in ("left", "right"):
+            state.selected = selected
+            _clear_lines(n=line_count)
+            direction = 1
+
+            if key == "left":
+                direction = -1
+
+            return _QuestionNavigation(direction=direction), False
+        elif key == "up":
             selected = (selected - 1) % len(all_options)
         elif key == "down":
             selected = (selected + 1) % len(all_options)
@@ -648,8 +739,16 @@ def _run_poll_step_legacy(
 
                     all_options = [*options, tr(key="poll.custom"), tr(key="poll.done")]
                     selected = len(options) + 1
+
+                    if state is not None:
+                        state.selected = selected
+
                     line_count = draw()
                     continue
+
+                if state is not None and answer:
+                    state.options.append(answer)
+                    state.selected = len(state.options) - 1
 
                 return answer or _SKIPPED, False
 
@@ -665,6 +764,9 @@ def _run_poll_step_legacy(
                 return [_CANCELLED], False
 
             return _CANCELLED, False
+
+        if state is not None:
+            state.selected = selected
 
         _clear_lines(n=line_count)
         line_count = draw()

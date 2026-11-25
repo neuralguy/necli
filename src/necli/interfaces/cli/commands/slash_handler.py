@@ -551,11 +551,9 @@ async def _handle_new_chat(state: InteractiveState, *, delete_current: bool = Fa
         n_lsp=meta.get("n_lsp", 0),
         n_mcp=meta.get("n_mcp", 0),
         tg_info=meta.get("tg_info", ""),
-        sessions=state.frontend_services.sessions,
         localize=Localization(settings=state.frontend_services.settings).t,
         colors=lambda *, role: t(role=role, settings=state.frontend_services.settings),
         active_api=state.frontend_services.settings.get(key="active_api", default=""),
-        diagnostics=state.agent_run.runtime.diagnostics,
     )
 
     if shell is None:

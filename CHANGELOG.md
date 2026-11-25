@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.32.0] — 2026-11-09
+
+Version 3.32 adds a file tree and side-by-side review to `/git` and turns polls into a card
+
+### Added
+
+- **File tree toggling with `Ctrl+B` in `/git`**
+- **Side-by-side diff in `/git`**, controlled by a `/ui` setting
+- **`poll` became a card with question switching**
+- **`output_limit` results hint at appending large files through patches**
+
+### Fixed
+
+- Fixed line alignment in side-by-side view and restored full wrapping of long lines
+
+### Removed
+
+- Removed recent sessions from the welcome screen
+
 ## [3.31.0] — 2026-11-08
 
 Version 3.31 lets the user run shell commands directly from the input field

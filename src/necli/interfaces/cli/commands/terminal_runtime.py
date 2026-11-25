@@ -101,7 +101,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                     )
 
         with console.capture() as captured:
-            _print_welcome(model=state.cur_model, session=state.session, workdir=workdir, n_lsp=lsp_count, n_mcp=mcp_count, tg_info=telegram_info, sessions=state.frontend_services.sessions, localization=localization, diagnostics=state.agent_run.runtime.diagnostics, colors=partial(t, settings=state.frontend_services.settings), active_api=state.frontend_services.settings.get(key="active_api", default=""))
+            _print_welcome(model=state.cur_model, session=state.session, workdir=workdir, n_lsp=lsp_count, n_mcp=mcp_count, tg_info=telegram_info, localization=localization, diagnostics=state.agent_run.runtime.diagnostics, colors=partial(t, settings=state.frontend_services.settings), active_api=state.frontend_services.settings.get(key="active_api", default=""))
 
         welcome = captured.get()
 

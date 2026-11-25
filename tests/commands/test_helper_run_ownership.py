@@ -45,16 +45,13 @@ def render_welcome(language, api):
     """Render a welcome panel for one language and provider"""
     output = StringIO()
     session = SimpleNamespace(message_count=0, id="session-id")
-    sessions = SimpleNamespace(list_sessions=lambda **kw: [])
     panel = helpers._build_welcome_panel(
         model="test-model",
         session=session,
         workdir="/tmp/workspace",
-        sessions=sessions,
         localize=Localization(settings=Settings(language)).t,
         active_api=api,
         colors=lambda *, role: "#ffffff",
-        diagnostics=Diagnostics(),
     )
     Console(file=output, width=88, color_system=None).print(panel)
     return output.getvalue()
@@ -66,8 +63,8 @@ def test_welcome_provider_is_isolated_between_runs(bound_ui_settings):
     russian = render_welcome("ru", "provider-two")
     assert "provider-one" in english and "provider-two" not in english
     assert "provider-two" in russian and "provider-one" not in russian
-    assert "Recent sessions" in english and "Недавние сессии" not in english
-    assert "Недавние сессии" in russian and "Recent sessions" not in russian
+    assert "Tips for getting started" in english and "С чего начать" not in english
+    assert "С чего начать" in russian and "Tips for getting started" not in russian
 
 
 def test_static_notice_and_separator_do_not_use_active_shell_locator():
@@ -260,21 +257,3 @@ def test_termios_capture_errors_are_reported_to_explicit_run(monkeypatch):
     assert [e["event_name"] for e in first.events] == ["terminal.termios_capture_failed"]
     assert "terminal is unavailable" in first.events[0]["message"]
     assert second.events == []
-
-
-def test_recent_session_listing_error_is_scoped(bound_ui_settings):
-    """Report session listing failures to the supplied diagnostics sink"""
-    diagnostics = Diagnostics()
-
-    def broken_listing(**kw):
-        raise ValueError("invalid session metadata")
-
-    helpers._build_right_content(
-        sessions=SimpleNamespace(list_sessions=broken_listing),
-        localize=lambda *, key, **kwargs: key,
-        colors=lambda *, role: "#fff",
-        diagnostics=diagnostics,
-    )
-    assert len(diagnostics.events) == 1
-    assert diagnostics.events[0]["event_name"] == "terminal.recent_sessions_failed"
-    assert "ValueError" in diagnostics.events[0]["values"]["traceback"]

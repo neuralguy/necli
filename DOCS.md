@@ -533,6 +533,8 @@ In terminal-backed agent and swarm runs, `compress_history(text=...)` saves the 
 | `poll` | Ask the user for a structured choice | `infrastructure/tools/poll.py` |
 | `expand_tool_result` | Read a retained result too long for the original response | `infrastructure/tools/runtime/expand_result.py` |
 
+Terminal polls use a framed card with the current question number and total at the top. Use Up/Down to select an option and Left/Right to browse questions without submitting them. Browsing preserves the cursor, checked options, custom answers and confirmed answers. Enter confirms a single answer. For multiple selections, toggle options with Space or Enter and activate Continue to confirm. Confirming advances to an unanswered question and finishes when every question has a confirmed answer. Navigation stops at the first and last question. Any input disables the initial inactivity countdown for the whole poll. Without input, the poll is skipped after the countdown expires
+
 Server-provided MCP tools are named `mcp__<server_id>__<tool_name>` and registered dynamically. `subagent` is a normal catalog entry in this architecture, backed by run-specific collaborators. Unlike the old package layout, the registry is not a process-wide mutable `TOOL_REGISTRY` constant living inside the tools package.
 
 `bootstrap/run_tools.py` binds `expand_tool_result` to the same run-owned cache used when shortening tool outputs. The complete expansion identifier appears before the retained output excerpts. Background notification requests also carry that run-owned cache, so changing or refreshing the model does not place their full outputs in a separate conversation cache. Each subagent worker uses its own cache and can expand its own shortened results when its role permits the tool. Expansion returns the complete retained text without shortening it again. Identifiers absent from the current cache return a tool error and cannot expose another run's or worker's retained output
@@ -878,7 +880,7 @@ The authoritative command list is `interfaces/cli/commands/definitions/catalog.p
 |---|---|
 | `/new` | Start a fresh chat/session, clear the terminal and scrollback, and show the welcome panel at the top |
 | `/branch` | Fork current session history |
-| `/git` | Git status, change inspection and Git actions |
+| `/git` | Git status, change inspection and Git actions. Ctrl+B hides or shows the file tree and expands the diff when hidden. Uses the `/ui` diff mode, with inline fallback below 72 diff-pane columns. Side-by-side wraps long lines in full and pads the shorter side before starting the next pair. Each side retains its own file line numbers, with blank number gutters on continuation rows |
 | `/mentor` | Configure the model-driven review and repair mode |
 | `/sessions` | Browse and search session titles, grouped by pins and activity date. Ctrl+A toggles other projects, Ctrl+P pins, Ctrl+R renames, and Ctrl+D twice deletes |
 | `/export` | Export the current conversation transcript |
@@ -1090,7 +1092,7 @@ Logs are stored under a complete source checkout's `logs/`, or under the appropr
 
 ### 17.3 Startup and shutdown
 
-The terminal welcome panel uses the selected theme's semantic colors and configured border, styles, and spacing. Its title displays the installed package version. The left column contains the block-letter logo, model/provider, workspace, and integration status. The right column contains keyboard tips, including Ctrl+D to exit, and recent sessions with compact ages such as `0m` and `1h`. The divider spans both columns' content height. Column widths follow their longest lines, with five spaces before the divider and two spaces before the right frame edge. The panel does not expand to fill the terminal. Narrow terminals stack the columns
+The terminal welcome panel uses the selected theme's semantic colors and configured border, styles, and spacing. Its title displays the installed package version. The left column contains the block-letter logo, model/provider, workspace, and integration status. The right column contains keyboard tips, including Ctrl+D to exit. The divider spans both columns' content height. Column widths follow their longest lines, with five spaces before the divider and two spaces before the right frame edge. The panel does not expand to fill the terminal. Narrow terminals stack the columns
 
 `bootstrap/lifecycle.py:ApplicationLifecycle` initializes runtime paths and integrations, schedules optional maintenance (data cleanup, update checks and usage refresh), and owns cleanup of those tasks, integrations and the runtime. Do not add background threads or provider sessions without attaching their lifetime to an existing owner. If startup is abnormally slow, isolate whether it is imports, provider discovery, integrations, terminal initialization or process spawning; the `cli --help` path deliberately avoids eager runtime composition.
 

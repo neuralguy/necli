@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 
 from prompt_toolkit.application import run_in_terminal
+from prompt_toolkit.filters import Condition
 
 from necli.interfaces.cli.ui.buffer_editing import _default_buffer_key
 from necli.interfaces.cli.ui.clipboard_copy import copy_to_clipboard
@@ -357,6 +358,10 @@ class ShellKeyBindings:
 
         for key in ("c-p", "c-n", "c-s", "c-r", "space", "f5"):
             kb.add(key, eager=True)(navigation_handler(key=key))
+
+        kb.add("c-b", eager=True, filter=Condition(func=lambda: shell.overlay is not None))(
+            navigation_handler(key="c-b")
+        )
 
         @kb.add("<any>")
         def any_text(event) -> None:
