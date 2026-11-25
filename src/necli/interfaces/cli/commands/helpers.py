@@ -34,6 +34,7 @@ from necli.application.sessions.session import Session
 from necli.interfaces.shared.localization import Localization
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.formatting import format_tokens
+from necli.interfaces.cli.ui.keybindings import DEFAULT_KEYBINDS
 from necli.interfaces.cli.commands.git_status import _query_git
 from typing import TYPE_CHECKING
 
@@ -440,15 +441,22 @@ def _build_right_content(*, sessions: FrontendSessionService, localize: Callable
     tips.append("  " + localize(key="welcome.tip_use") + " ")
     tips.append("@file", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
     tips.append(" " + localize(key="welcome.tip_at") + "\n", style=current_ui_settings().get(key="styles.secondary"))
-    tips.append("  " + localize(key="welcome.tip_press") + " ")
-    tips.append("tab", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
-    tips.append(" " + localize(key="welcome.tip_tab") + "\n", style=current_ui_settings().get(key="styles.secondary"))
-    tips.append("  " + localize(key="welcome.tip_press") + " ")
-    tips.append("ctrl+c", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
-    tips.append(" " + localize(key="welcome.tip_ctrl_c") + "\n", style=current_ui_settings().get(key="styles.secondary"))
-    tips.append(text="  " + localize(key="welcome.tip_press") + " ")
-    tips.append(text="ctrl+d", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
-    tips.append(text=" " + localize(key="welcome.tip_ctrl_d"), style=current_ui_settings().get(key="styles.secondary"))
+    shortcuts = current_ui_settings().get(key="keybinds", default={})
+
+    for action, description in (
+        ("mode", "welcome.tip_tab"),
+        ("interrupt", "welcome.tip_ctrl_c"),
+        ("exit", "welcome.tip_ctrl_d"),
+    ):
+        shortcut = shortcuts.get(action, DEFAULT_KEYBINDS[action])
+
+        if not shortcut or shortcut == "off":
+            continue
+
+        tips.append(text="  " + localize(key="welcome.tip_press") + " ")
+        tips.append(text=shortcut, style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+        tips.append(text=" " + localize(key=description) + "\n", style=current_ui_settings().get(key="styles.secondary"))
+
     recent = Text()
     recent.append(
         "\n\n" + localize(key="welcome.recent") + "\n", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}"

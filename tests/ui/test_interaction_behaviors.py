@@ -227,7 +227,8 @@ def test_settings_hub_routes_existing_theme_editor(monkeypatch):
 
     async def pick(**kwargs):
         """Select themes then leave the hub"""
-        assert len(kwargs["items"]) == 4
+        assert len(kwargs["items"]) == 5
+        assert kwargs["items"][-1]["label"] == "Keyboard shortcuts"
         return next(choices)
 
     async def generation(**kwargs):

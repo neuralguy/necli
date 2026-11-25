@@ -70,7 +70,8 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/plugin": "Открывается сразу, даже во время ответа агента. Установка плагинов из Git и локальных каталогов, маркетплейсы, включение, обновление и удаление. Space включает или отключает выбранный установленный плагин, Enter открывает его действия. Инструкции плагинов выполняются через очередь агента",
             "/skills": "Посмотреть и настроить пользовательские навыки. Можно создавать свои навыки и отключать ненужные",
             "/agents": "Системные и пользовательские роли: инструменты, модель и effort. Инструкции системных ролей защищены, пользовательские роли можно создавать, менять и удалять",
-            "/ui": "Открыть компактную панель настроек темы, уведомлений, полных блоков и вида изменений файлов",
+            "/ui": "Открыть компактную панель настроек темы, уведомлений, полных блоков, вида изменений файлов и сочетаний клавиш",
+            "/keybinds": "Переназначить клавиши основного ввода с проверкой конфликтов и немедленным сохранением в config.json. Пустое значение восстанавливает стандартное сочетание, off отключает действие. Можно сбросить все сочетания. Клавиши меню не меняются",
             "/statusline": "Выбрать элементы строки статуса: провайдер, модель, баланс и лимиты, сообщения, токены и стоимость агентов, контекст, Git и очередь. Enter переключает и сохраняет элемент в ui.toml, предпросмотр над меню сразу показывает результат на фиктивных данных. Можно скрыть всю строку, сохранив отдельные настройки",
             "/plan": "Свернуть или развернуть панель текущего плана. Сами шаги и их состояния команда не меняет",
             "/help": "Открыть эту справку. Сначала выберите раздел, затем переключайте его страницы стрелками ← и →",
@@ -105,7 +106,8 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/plugin": "Opens immediately even during an active agent turn. Plugin instructions enter the sequential agent queue. Switch searchable Plugins and Marketplaces tabs with left/right arrows. Plugins show their marketplace and each tab has an add action below the list. Space enables or disables the selected installed plugin, while Enter opens its actions. Browse plugin descriptions and repository links before installing, with animated progress. Manage local or Git plugins, marketplaces, enablement, updates and removal",
             "/skills": "Browse and manage user skills or create your own instruction packages",
             "/agents": "Separate system and user roles with tools, model and effort settings. System instructions are protected, user roles support creation, editing and deletion",
-            "/ui": "Open the compact settings panel to choose a theme and configure notifications, full blocks, and patch diffs",
+            "/ui": "Open the compact settings panel to choose a theme and configure notifications, full blocks, patch diffs, and keyboard shortcuts",
+            "/keybinds": "Remap input shortcuts with conflict validation and immediate persistence in config.json. Empty input restores the default, off disables an action, and reset restores all shortcuts. Menu keys stay unchanged",
             "/statusline": "Choose status-line elements: provider, model, balance and limits, messages, agent tokens and costs, context, Git, and queue. Enter toggles and saves each element in ui.toml, and the fictional preview above the menu updates immediately. Hide the whole line without resetting individual choices",
             "/plan": "Expand or collapse the current task-plan panel without changing its steps",
             "/help": "Open this help. Choose a section first, then move through its pages with Left and Right",
@@ -168,6 +170,10 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Сообщения",
+                    _item(
+                        "Настройка клавиш",
+                        "Ниже указаны стандартные сочетания. /keybinds или соответствующий пункт /ui меняет клавиши основного ввода с немедленным сохранением. Клавиши меню и Esc не меняются",
+                    ),
                     _item(
                         "Отправить или перенести строку",
                         "Enter отправляет сообщение. Esc+Enter добавляет новую строку. То же самое произойдёт, если поставить \\ в конце строки и нажать Enter",
@@ -464,8 +470,8 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "Enter включает и выключает сервер прямо в списке. Пробел отмечает серверы для нижней кнопки «Удалить выбранные». Круглые индикаторы показывают включённость без надписей «вкл/выкл» и квадратных отметок. Выбранные для удаления серверы отмечены галочкой справа. Названия строк выровнены. Автодиагностика, остановка и удаление LSP находятся в одной секции. В MCP добавление и удаление находятся в одной секции, кнопки «Переподключить всё» нет",
                     ),
                     _item(
-                        "/ui, /lang",
-                        "Темы, уведомления, блоки и вид изменений файлов находятся в /ui. Enter переключает уведомления и вид изменений прямо в строке с текущим значением. Оба уровня выбора блоков оформлены компактными рамками. Enter сразу переключает и сохраняет блок без Space и отдельного подтверждения. Оформление редактируется в ui.toml. Язык меняется в /lang",
+                        "/ui, /keybinds, /lang",
+                        "Темы, уведомления, блоки, вид изменений файлов и сочетания клавиш находятся в /ui. /keybinds переназначает клавиши основного ввода без изменения клавиш меню. Enter переключает уведомления и вид изменений прямо в строке с текущим значением. Оба уровня выбора блоков оформлены компактными рамками. Enter сразу переключает и сохраняет блок без Space и отдельного подтверждения. Оформление редактируется в ui.toml. Язык меняется в /lang",
                     ),
                     _item(
                         "/statusline",
@@ -516,6 +522,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Messages and files",
+                    _item("Custom shortcuts", "The shortcuts below are defaults. Change main-input keys through /keybinds or /ui with immediate persistence. Menu keys and Escape stay unchanged"),
                     _item("Send or add a line", "Enter sends the message. Esc+Enter or a trailing backslash inserts a newline without sending"),
                     _item("Keep typing during a run", "New messages and non-immediate commands enter the queue while the current response continues. Immediate commands, including /tools, open without waiting. Numbered message previews appear above the input. Existing queued messages stay pending during waiting and resume in order after the task finishes. Fresh input during waiting can wake the agent without releasing the backlog"),
                     _item("Edit a queued message", "Press Up on an empty input field to bring the newest waiting message back into the editor"),
@@ -529,7 +536,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("Cut input", "Ctrl+X cancels the selected task or subagent when a task row has focus. When an input field has focus, it cuts the entire field to the system clipboard. If copying fails, the input is preserved"),
                     _item("Paste text", "Ctrl+V reads text from the system clipboard. Pastes above 5,000 characters stay compact in recalled history and history suggestions after restart but are expanded when sent"),
                     _item("Paste an image", "Ctrl+V or Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model"),
-                    _item("Image fallback", "Configure an image model when the main model cannot process images, or when every image should be described first"),
+                    _item("Image fallback", "Configure an image model to describe photos after the first failed main-model request, including photos restored from history. Successful requests keep the original photos in history. The all-images mode describes new photos before the main request"),
                     _item("Compact or full output", "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output. Compact tool results also stop at 1,000 visible characters with a shortening hint, without changing saved results or model-visible data. Configure limits.compact_preview_chars in ui.toml. Expanded tool blocks bypass the limit. Oversized live output shows its newest rendered rows while keeping input and active completions visible. Completed blocks are printed in full to terminal history"),
                 ),
             ),
@@ -636,6 +643,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("/helpers, /params, /prompts", "Configure helper models, generation parameters, and persistent model instructions"),
                     _item("/lsp, /mcp", "Enter toggles a server directly in the list. Space marks servers for the bottom Delete selected action. Round icons indicate state without on/off text or square checkboxes. Servers selected for deletion have a right-aligned checkmark. Row labels share the same indentation. LSP auto-diagnostics, stop-all, and deletion share one section. MCP addition and deletion share one section without a reconnect-all button"),
                     _item("/ui, /lang", "Choose from nine themes, including the signature mint-and-ink palette with coordinated syntax colors, and configure notifications, blocks, and patch diffs in /ui. Notifications and diff layout show their current values and toggle with Enter without submenus. Both levels of block selection use compact frames. Enter immediately toggles and saves each block without Space or a separate confirmation. Edit appearance sections in ui.toml, with one parent file in extend. Menu icons, panel borders, spacing, animations, and text styles have dedicated TOML sections. ANSI emphasis reads styles.strong and styles.secondary. Preview widths, tool and subagent summary widths, reasoning gutter, and progress-bar width are in limits. Task-history indentation and plan indentation are in spacing. Git and patch previews share colors.diff_add_fg, colors.diff_add_bg, colors.diff_del_fg and colors.diff_del_bg. Supported terminals use colors.bg_output for the terminal background after reporting their original color, which is restored on exit. Nonresponsive terminals are left unchanged. Theme selection preserves local overrides and applies without restarting. Appearance is cached during each response, and manual TOML edits apply on the next message or slash command. The menu rescans user TOML files in the themes directory next to ui.toml and lists them as themes/name. Choose the language in /lang"),
+                    _item("/keybinds", "Customize input shortcuts here or through /ui. Use ctrl+j, alt+enter, function keys or navigation keys. Empty input restores the default, off disables an action, and reset restores all defaults. Conflicts are rejected, changes apply immediately and persist in config.json, and menu keys stay unchanged"),
                     _item("/statusline", "Use Enter to toggle provider, model, balance and limits, messages, main-agent and subagent tokens and costs, context, Git, and the queue summary. Choices are saved under statusline in ui.toml. The preview above the menu uses fictional data and updates immediately after each toggle. Every enabled section is visible even in an empty session. Narrow terminals wrap the preview instead of omitting sections. Real data remains in use outside the menu. Hiding the whole line preserves individual choices. Hidden elements stay hidden in narrow terminals. Notices and queue controls remain available"),
                     _item("/poke, /insights", "Ask the mascot questions and generate or manage reports"),
                     _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking. Send photos with or without captions for image analysis"),

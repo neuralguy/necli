@@ -368,6 +368,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self._build_buffers(working_dir=working_dir)
         self.key_bindings = ShellKeyBindings(shell=self)
         self.key_bindings.build()
+        self.kb.configure(overrides=ui.settings.get(key="keybinds", default={}))
         self._build_layout()
 
     def _build_buffers(self, working_dir: str) -> None:

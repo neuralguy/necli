@@ -36,6 +36,27 @@ from necli.interfaces.cli.ui.submissions import SUBMIT_BG_RESUME
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
 
 
+async def _save_image_descriptions(*, state: InteractiveState) -> None:
+    """Persist helper descriptions for every affected attachment in the active history"""
+    api_sess = state.agent_run.conversation.session
+
+    if api_sess is None:
+        return
+
+    descriptions_updated = False
+
+    for message in state.session.active_messages:
+        for attachment in message.attachments:
+            description = api_sess.image_description_cache.get(attachment.get("path", ""))
+
+            if description and attachment.get("description") != description:
+                attachment["description"] = description
+                descriptions_updated = True
+
+    if descriptions_updated:
+        await asyncio.to_thread(state.frontend_services.sessions.save, session=state.session)
+
+
 async def _run_turn(
     state: InteractiveState,
     texts: list[str],
@@ -230,20 +251,7 @@ async def _run_turn(
         if tg_bridge is not None and tg_bridge.is_running:
             await tg_bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled))
 
-    if message_images:
-        try:
-            api_sess = state.agent_run.conversation.session
-
-            if api_sess is not None:
-                cache = getattr(api_sess, "image_description_cache", {})
-
-                for attachment in user_message.attachments:
-                    description = cache.get(attachment.get("path", ""))
-
-                    if description:
-                        attachment["description"] = description
-        except Exception as exc:
-            _diagnose(state=state, level="debug", event_name="terminal.image_cleanup_failed", message="Image fallback history cleanup failed", error=exc)
+        await _save_image_descriptions(state=state)
 
     _print_response_separator(shell=state.shell)
     _schedule_recap_output(state=state)
@@ -289,6 +297,8 @@ async def _continue_mentor_work(state: InteractiveState, evaluation: MentorEvalu
     finally:
         if bridge is not None and bridge.is_running:
             await bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled))
+
+        await _save_image_descriptions(state=state)
 
     if cancelled:
         state.background_resume_blocked = True
@@ -388,5 +398,7 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
     finally:
         if tg_bridge is not None and tg_bridge.is_running:
             await tg_bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled))
+
+        await _save_image_descriptions(state=state)
 
     return True

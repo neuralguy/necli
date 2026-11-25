@@ -3,10 +3,10 @@ from __future__ import annotations
 import time
 
 from prompt_toolkit.application import run_in_terminal
-from prompt_toolkit.key_binding import KeyBindings
 
 from necli.interfaces.cli.ui.buffer_editing import _default_buffer_key
 from necli.interfaces.cli.ui.clipboard_copy import copy_to_clipboard
+from necli.interfaces.cli.ui.keybindings import KeyboardBindings
 from necli.interfaces.cli.ui.submissions import SUBMIT_EOF, SUBMIT_INTERRUPT
 from necli.interfaces.cli.ui.text_layout import wrapped_cursor_position
 
@@ -42,7 +42,7 @@ class ShellKeyBindings:
     def build(self) -> None:
         """Create keyboard handlers for shell input and overlays"""
         shell = self.shell
-        kb = KeyBindings()
+        kb = KeyboardBindings(overlay_active=lambda: shell.overlay is not None)
         shell.kb = kb
 
         def overlay_takes(*, key: str, event) -> bool:
@@ -67,7 +67,7 @@ class ShellKeyBindings:
 
             shell.invalidate()
 
-        @kb.add("up", eager=True)
+        @kb.action(name="previous")
         def up(event) -> None:
             """Move upward through overlays, rows, completions, or history"""
             if overlay_takes(key="up", event=event):
@@ -105,7 +105,7 @@ class ShellKeyBindings:
 
             shell.invalidate()
 
-        @kb.add("down", eager=True)
+        @kb.action(name="next")
         def down(event) -> None:
             """Move downward through overlays, rows, completions, or history"""
             if overlay_takes(key="down", event=event):
@@ -137,7 +137,7 @@ class ShellKeyBindings:
 
             shell.invalidate()
 
-        @kb.add("enter", eager=True)
+        @kb.action(name="submit")
         def enter(event) -> None:
             """Accept a selected UI item or submit the current input"""
             if overlay_takes(key="enter", event=event):
@@ -191,14 +191,14 @@ class ShellKeyBindings:
 
             shell.invalidate()
 
-        @kb.add("escape", "enter", eager=True)
+        @kb.action(name="newline")
         def newline(event) -> None:
             """Insert a newline when the main input is active"""
             if shell.overlay is None:
                 shell.input_buffer.insert_text(data="\n")
                 shell.invalidate()
 
-        @kb.add("escape", "backspace", eager=True)
+        @kb.action(name="delete_word_before")
         def alt_backspace(event) -> None:
             """Delete the previous word in the active input"""
             if overlay_takes(key="a-backspace", event=event):
@@ -209,7 +209,7 @@ class ShellKeyBindings:
             shell._restart_completion()
             shell.invalidate()
 
-        @kb.add("c-c", eager=True)
+        @kb.action(name="interrupt")
         def ctrl_c(event) -> None:
             """Cancel the active overlay or interrupt work outside overlays"""
             if shell.overlay is not None:
@@ -220,7 +220,7 @@ class ShellKeyBindings:
 
             shell.invalidate()
 
-        @kb.add("c-d", eager=True)
+        @kb.action(name="exit")
         def ctrl_d(event) -> None:
             """Clear main input or confirm exit when it is empty"""
             if overlay_takes(key="c-d", event=event):
@@ -241,7 +241,7 @@ class ShellKeyBindings:
                     shell._confirm_exit_until = time.monotonic() + 3.0
                     shell.invalidate()
 
-        @kb.add("tab", eager=True)
+        @kb.action(name="mode")
         def tab(event) -> None:
             """Cycle through available interaction modes"""
             if overlay_takes(key="tab", event=event):
@@ -261,7 +261,7 @@ class ShellKeyBindings:
 
             shell.invalidate()
 
-        @kb.add("c-space", eager=True)
+        @kb.action(name="complete")
         def force_complete(event) -> None:
             """Force completion refresh for current input"""
             if overlay_takes(key="c-space", event=event):
@@ -271,7 +271,7 @@ class ShellKeyBindings:
             shell._restart_completion()
             shell.invalidate()
 
-        @kb.add("c-o", eager=True)
+        @kb.action(name="replay")
         def ctrl_o(event) -> None:
             """Run the replay callback outside the terminal UI"""
             if shell.on_ctrl_o:
@@ -279,7 +279,7 @@ class ShellKeyBindings:
 
             shell.invalidate()
 
-        @kb.add("c-x", eager=True)
+        @kb.action(name="cut")
         def ctrl_x(event) -> None:
             """Cancel the focused task or cut the active input into the clipboard"""
             buf = shell.input_buffer
@@ -345,7 +345,17 @@ class ShellKeyBindings:
 
             return handle
 
-        for key in ("left", "right", "home", "end", "c-left", "c-right", "c-a", "c-e", "c-w", "c-u", "c-k", "pageup", "pagedown", "backspace", "delete", "c-delete", "c-p", "c-n", "c-s", "c-r", "space", "f5"):
+        for name, key in (
+            ("left", "left"), ("right", "right"), ("home", "home"), ("end", "end"),
+            ("word_left", "c-left"), ("word_right", "c-right"),
+            ("line_start", "c-a"), ("line_end", "c-e"),
+            ("delete_line_before", "c-w"), ("clear_line_before", "c-u"),
+            ("delete_line_after", "c-k"), ("page_up", "pageup"), ("page_down", "pagedown"),
+            ("backspace", "backspace"), ("delete", "delete"), ("delete_word_after", "c-delete"),
+        ):
+            kb.action(name=name)(navigation_handler(key=key))
+
+        for key in ("c-p", "c-n", "c-s", "c-r", "space", "f5"):
             kb.add(key, eager=True)(navigation_handler(key=key))
 
         @kb.add("<any>")

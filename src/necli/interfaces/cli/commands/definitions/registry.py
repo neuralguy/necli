@@ -29,6 +29,7 @@ COMMAND_ACTIONS = {
     "/prompts": interactive.settings,
     "/params": interactive.settings,
     "/ui": interactive.settings,
+    "/keybinds": interactive.settings,
     "/statusline": interactive.settings,
     "/lang": interactive.settings,
     "/stats": interactive.stats,

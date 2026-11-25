@@ -7,6 +7,7 @@ from necli.core.ports.user_prompts import UserPromptRepository
 from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.commands.menus.display import full_blocks_interactive, toggle_patch_diff
 from necli.interfaces.cli.commands.menus.helpers import helpers_interactive
+from necli.interfaces.cli.commands.menus.keybinds import keybinds_interactive
 from necli.interfaces.cli.commands.menus.lang import lang_interactive
 from necli.interfaces.cli.commands.menus.lsp import lsp_interactive
 from necli.interfaces.cli.commands.menus.mcp import mcp_interactive
@@ -55,6 +56,8 @@ async def _open_action(
         await themes_interactive(services=services, ui=ui, shell=shell)
     elif action == "statusline":
         await statusline_interactive(services=services, ui=ui, shell=shell)
+    elif action == "keybinds":
+        await keybinds_interactive(services=services, ui=ui, shell=shell)
     else:
         raise ValueError(f"Unknown configuration section: {action}")
 
@@ -83,6 +86,7 @@ async def settings_interactive(
         ("notifications", "notifications.title", "help.notifications"),
         ("display_blocks", "display.title", "display.hint"),
         ("patch_diff", "display.patch_diff", "display.patch_diff_hint"),
+        ("keybinds", "keybinds.title", "help.keybinds"),
     )
 
     cursor = 0

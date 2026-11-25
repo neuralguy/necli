@@ -3,13 +3,13 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 from prompt_toolkit.buffer import Buffer
-from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 
 from necli.infrastructure import clipboard as pillow_adapter
 from necli.interfaces.cli.ui import clipboard, shell_keys
 from necli.interfaces.cli.ui import prompt as prompt_module
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.keybindings import KeyboardBindings
 from necli.interfaces.cli.ui.prompt import InputPrompt
 
 
@@ -25,7 +25,6 @@ def paste_prompt(monkeypatch, tmp_path):
         return tmp_path / session.id
 
     shell = SimpleNamespace(
-        kb=KeyBindings(),
         input_buffer=Buffer(),
         overlay_buffer=Buffer(),
         overlay=None,
@@ -33,6 +32,7 @@ def paste_prompt(monkeypatch, tmp_path):
         input_window=SimpleNamespace(content=SimpleNamespace(input_processors=[])),
         invalidate=lambda: None,
     )
+    shell.kb = KeyboardBindings(overlay_active=lambda: shell.overlay is not None)
     ui = UiDependencies(
         settings=object(), localization=object(), display=object(),
         clipboard_image_reader=pillow_adapter.read_pillow_clipboard_image,

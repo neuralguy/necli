@@ -33,6 +33,7 @@ from necli.interfaces.cli.ui.formatting import (
     BAR_FILLED_END,
     BAR_FILLED_START,
 )
+from necli.interfaces.cli.ui.keybindings import DEFAULT_KEYBINDS
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.rendering import ansi_rows
 from necli.interfaces.cli.ui.terminal import term_size
@@ -585,7 +586,9 @@ class ShellLayoutMixin:
         prefix: list[tuple[str, str]] = []
 
         if self._confirm_exit_active():
-            prefix = [("class:hint", "\nНажмите ctrl+d для выхода\n")]
+            shortcut = self.ui.settings.get(key="keybinds", default={}).get("exit", DEFAULT_KEYBINDS["exit"])
+            message = self.ui.localization.t(key="keybinds.exit_confirm", shortcut=shortcut)
+            prefix = [("class:hint", f"\n{message}\n")]
 
         if self.overlay is not None:
             text = self._notice_text or self.overlay.hint()

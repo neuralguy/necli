@@ -46,9 +46,9 @@ def test_relative_parent_arrays_and_external_edits(tmp_path: Path) -> None:
     file.write_text(data='extend = "themes/custom.toml"\n[spinner]\nframes = ["x"]\n', encoding="utf-8")
     adapter = UiSettingsAdapter(general=MemorySettings(), file=file)
     assert adapter.get(key="spinner.frames") == ["x"]
-    assert adapter.get(key="colors.success") == "#a4d884"
+    assert adapter.get(key="colors.success") == "#92d094"
     parent.write_text(data='extend = "builtin:themes/necli.toml"\n[colors]\nsuccess = "#a6e22e"\n', encoding="utf-8")
-    assert adapter.get(key="colors.success") == "#a4d884"
+    assert adapter.get(key="colors.success") == "#92d094"
     adapter.refresh_appearance()
     assert adapter.get(key="colors.success") == "#a6e22e"
 

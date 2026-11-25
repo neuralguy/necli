@@ -146,6 +146,7 @@ def test_background_resume_binds_projection_session(monkeypatch):
         context=context,
         execute=execute,
         replace_session=lambda **kwargs: None,
+        conversation=SimpleNamespace(session=None),
         runtime=SimpleNamespace(background=background, diagnostics=SimpleNamespace()),
     )
     state = SimpleNamespace(

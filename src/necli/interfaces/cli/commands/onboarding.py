@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import sys
+from functools import partial
 from io import StringIO
 
 from rich import box
@@ -14,20 +15,22 @@ from rich.table import Table
 from rich.text import Text
 
 from necli.application.providers.service import ProviderService
-from functools import partial
-from necli.core.ports.onboarding import OnboardingUi
 from necli.core.models.providers import ProviderCommand
+from necli.core.ports.onboarding import OnboardingUi
 from necli.core.ports.settings import SettingsPort
-from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell, print_static
+from necli.interfaces.cli.ui.agent.theme_preview import render_theme_preview
 from necli.interfaces.cli.ui.configuration.i18n import LANG_DISPLAY, SUPPORTED_LANGS
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.themes import get_active_theme_name, list_themes, set_theme
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.interfaces.cli.ui.configuration.themes import (
+    get_active_theme_name,
+    list_themes,
+    set_theme,
+)
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
-from necli.interfaces.cli.ui.agent.theme_preview import render_theme_preview
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell, print_static
 from necli.interfaces.cli.ui.menu import run_ui_sync
 from necli.interfaces.cli.ui.onboarding_standalone import DirectOnboardingUi
-
 
 
 def needs_onboarding(*, settings: SettingsPort) -> bool:
@@ -140,7 +143,8 @@ def _theme_list_panel(
     table.add_column("Palette", no_wrap=True, ratio=2)
 
     for index, name in enumerate(names):
-        colors = settings.get(key="ui.themes")[name]["colors"]
+        theme = settings.get(key="ui.themes")[name]
+        colors = theme[theme["variants"][0]]["colors"]
         selected_item = index == selected
         current_item = name == current
         marker = "  "
@@ -227,6 +231,7 @@ async def _step_theme(start: int = 0, *, settings: SettingsPort, ui: OnboardingU
 
     def render_theme(selected: int) -> str:
         """Render the theme list and preview for one selected index"""
+        theme = settings.get(key="ui.themes")[names[selected]]
         output = _theme_list_panel(
             names=names,
             selected=selected,
@@ -234,7 +239,7 @@ async def _step_theme(start: int = 0, *, settings: SettingsPort, ui: OnboardingU
             width=list_width,
             settings=settings,
         ) + render_theme_preview(
-            colors=settings.get(key="ui.themes")[names[selected]]["colors"],
+            colors=theme[theme["variants"][0]]["colors"],
             width=preview_width,
         )
 
@@ -257,7 +262,8 @@ async def _step_theme(start: int = 0, *, settings: SettingsPort, ui: OnboardingU
 
     if choice >= 0:
         if names[choice] != current:
-            set_theme(name=names[choice], settings=settings)
+            theme = settings.get(key="ui.themes")[names[choice]]
+            set_theme(name=names[choice], variant=theme["variants"][0], settings=settings)
 
         return False, choice
 

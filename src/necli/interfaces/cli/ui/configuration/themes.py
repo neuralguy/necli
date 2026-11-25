@@ -38,18 +38,25 @@ def ansi_style(*, name: str, settings: SettingsPort | None = None) -> str:
     )
 
 
-def set_theme(*, name: str, settings: SettingsPort) -> None:
-    """Select a bundled or user theme without removing personal overrides"""
+def set_theme(*, name: str, variant: str, settings: SettingsPort) -> None:
+    """Select a bundled or user theme variant without removing personal overrides"""
     if name.startswith("themes/"):
         settings.set_value(key="extend", value=f"{name}.toml")
     else:
         settings.set_value(key="extend", value=f"builtin:themes/{name}.toml")
+
+    settings.set_value(key="variant", value=variant)
 
 
 def get_active_theme_name(*, settings: SettingsPort) -> str:
     """Return the selected parent reference as a readable theme name"""
     reference = settings.get(key="extend")
     return reference.removeprefix("builtin:themes/").removesuffix(".toml")
+
+
+def get_active_variant(*, settings: SettingsPort) -> str:
+    """Return the selected variant of the active theme"""
+    return settings.get(key="variant", default="dark")
 
 
 def list_themes(*, settings: SettingsPort) -> list[str]:

@@ -188,6 +188,7 @@ def test_restore_image_attachments_uses_run_local_image_reader():
     active = ApiSession(provider_id="p", model_id="m", gateway=_Gateway(), read_images=read_images)
     assert restore_api_session_history(session=persisted, api_session=active) == 1
     assert images == ["/tmp/previous.png"]
+    assert active.messages[0].additional_kwargs["image_paths"] == ["/tmp/previous.png"]
     assert active.messages[0].content == [
         {"type": "text", "text": "What is this?"},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,dGVzdA=="}},

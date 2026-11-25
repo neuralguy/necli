@@ -306,7 +306,7 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
                         # unreadable since the session was saved.
                         pass
                 if multimodal is not None:
-                    api_session.messages.append(HumanMessage(content=multimodal))
+                    api_session.messages.append(HumanMessage(content=multimodal, additional_kwargs={"image_paths": image_paths}))
                 else:
                     # Preserve the historical message without pretending that a
                     # missing image was successfully loaded.

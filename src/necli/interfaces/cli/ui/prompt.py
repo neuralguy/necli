@@ -320,7 +320,7 @@ class InputPrompt:
             sh.invalidate()
             return True
 
-        @kb.add("c-v", eager=True)
+        @kb.action(name="paste")
         def _paste(event):
             """Paste an image first, then plain text, or delegate to an overlay"""
             sh = self._shell
@@ -347,7 +347,7 @@ class InputPrompt:
 
             shell.invalidate()
 
-        @kb.add("c-p", eager=True)
+        @kb.action(name="paste_image")
         def _paste_image(event):
             """Paste an image or delegate the key to the active overlay"""
             if self._overlay_owns_keys(key="c-p", event=event):

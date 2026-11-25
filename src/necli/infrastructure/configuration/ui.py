@@ -53,6 +53,14 @@ def _value(*, data: dict, key: str, default: object = None) -> Any:
     return current
 
 
+def _luminance(*, color: str) -> float:
+    """Compute WCAG relative luminance to classify flat themes by polarity"""
+    rgb = Color.parse(color=color).get_truecolor()
+    channels = [value / 255 for value in (rgb.red, rgb.green, rgb.blue)]
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
 class UiSettingsAdapter(SettingsPort):
     """Own inherited terminal appearance and local comment-preserving TOML writes"""
 
@@ -114,8 +122,10 @@ class UiSettingsAdapter(SettingsPort):
 
         return (owner.parent / Path(reference).expanduser()).resolve()
 
-    def _resolve(self, *, file: Path, chain: tuple[Path, ...] = (), local: dict | None = None) -> dict:
-        """Resolve one explicit parent chain and report cycles with their file paths"""
+    def _resolve(
+        self, *, file: Path, chain: tuple[Path, ...] = (), local: dict | None = None, variant: str | None = None,
+    ) -> dict:
+        """Resolve one parent chain and overlay the requested variant section at every level"""
         file = file.resolve()
 
         if file in chain:
@@ -132,15 +142,30 @@ class UiSettingsAdapter(SettingsPort):
                 raise ValueError(f"{file}: extend must be one nonempty file path")
 
             base = self._resolve(
-                file=self._parent(reference=reference, owner=file), chain=(*chain, file),
+                file=self._parent(reference=reference, owner=file), chain=(*chain, file), variant=variant,
             )
 
-        return _merge(base=base, override=local)
+        merged = _merge(base=base, override=local)
+        section = local.get(variant) if variant in ("dark", "light") else None
+
+        if isinstance(section, dict):
+            merged = _merge(base=merged, override=section)
+
+        for name in ("dark", "light"):
+            merged.pop(name, None)
+
+        return merged
 
     def _validate(self, *, data: dict, template: dict, colors: dict, path: str = "") -> None:
         """Reject unknown appearance fields, wrong types and invalid display values"""
         for key, value in data.items():
             location = f"{path}{key}"
+
+            if path == "" and key == "variant":
+                if value not in ("dark", "light"):
+                    raise ValueError(f"{self._file}: variant must be dark or light")
+
+                continue
 
             if key not in template:
                 if path == "tools.":
@@ -218,7 +243,7 @@ class UiSettingsAdapter(SettingsPort):
     def _checked(self, *, local: dict) -> dict:
         """Validate the complete inherited document before exposing or saving it"""
         base = self._default_template()
-        resolved = self._resolve(file=self._file, local=local)
+        resolved = self._resolve(file=self._file, local=local, variant=local.get("variant", "dark"))
         self._validate(data=resolved, template=base, colors=resolved.get("colors", {}))
 
         for key in base:
@@ -316,13 +341,26 @@ class UiSettingsAdapter(SettingsPort):
             return deepcopy(self._default_template())
 
         if key == "ui.themes":
-            themes = {
-                file.stem: self._resolve(file=file)
+            discovered = [
+                (file.stem, file)
                 for file in sorted((self._builtin_directory() / "themes").glob(pattern="*.toml"))
-            }
+            ]
+            discovered += [
+                (f"themes/{file.stem}", file)
+                for file in sorted((self._file.parent / "themes").glob(pattern="*.toml"))
+            ]
+            themes = {}
 
-            for file in sorted((self._file.parent / "themes").glob(pattern="*.toml")):
-                themes[f"themes/{file.stem}"] = self._resolve(file=file)
+            for name, file in discovered:
+                dark = self._resolve(file=file, variant="dark")
+                light = self._resolve(file=file, variant="light")
+
+                if dark != light:
+                    themes[name] = {"variants": ["dark", "light"], "dark": dark, "light": light}
+                    continue
+
+                polarity = "light" if _luminance(color=dark["colors"]["bg_output"]) >= 0.5 else "dark"
+                themes[name] = {"variants": [polarity], polarity: dark}
 
             return themes
 
@@ -332,13 +370,16 @@ class UiSettingsAdapter(SettingsPort):
 
         roots = self._default_template()
 
-        if key.split(".")[0] not in roots and key not in ("extend", "ui.resolved"):
+        if key.split(".")[0] not in roots and key not in ("extend", "variant", "ui.resolved"):
             return self._general.get(key=key, default=default)
 
         resolved = self._appearance()
 
         if key == "extend":
             return self._documents[self._file][2].get("extend", default)
+
+        if key == "variant":
+            return self._documents[self._file][2].get("variant", default)
 
         if key == "ui.resolved":
             return deepcopy(resolved)
@@ -350,7 +391,7 @@ class UiSettingsAdapter(SettingsPort):
         roots = self._default_template()
 
         if key in ("mascot.first_run_shown", "subagent.max_concurrency") or (
-            key.split(".")[0] not in roots and key != "extend"
+            key.split(".")[0] not in roots and key not in ("extend", "variant")
         ):
             self._general.set_value(key=key, value=value)
             return

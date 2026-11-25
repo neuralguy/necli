@@ -26,14 +26,14 @@ from scripts.theme_showcase import ShowcaseSettings
 def settings(tmp_path: Path) -> UiSettingsAdapter:
     """Select the signature bundle through the real persisted theme owner"""
     adapter = UiSettingsAdapter(general=ShowcaseSettings(), file=tmp_path / "ui.toml")
-    set_theme(name="necli", settings=adapter)
+    set_theme(name="necli", variant="dark", settings=adapter)
     return adapter
 
 
 def test_theme_selection_preserves_persisted_override(settings, tmp_path: Path) -> None:
     """Preserve local preferences when selecting the theme."""
     settings.set_value(key="colors.warning", value="#ffffff")
-    set_theme(name="necli", settings=settings)
+    set_theme(name="necli", variant="dark", settings=settings)
     restored = UiSettingsAdapter(general=ShowcaseSettings(), file=tmp_path / "ui.toml")
     assert get_active_theme_name(settings=restored) == "necli"
     assert restored.get(key="colors.warning") == "#ffffff"

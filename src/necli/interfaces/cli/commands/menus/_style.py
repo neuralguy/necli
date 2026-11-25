@@ -95,6 +95,7 @@ class CardMenu(overlays.SelectOverlay):
         wrap_facts: bool = False,
         preview_fn: Callable[[int, int], str] | None = None,
         background_fn: Callable[[int], str] | None = None,
+        on_key: Callable[[str, int, CardMenu], bool] | None = None,
         catalog: bool = False,
         catalog_padding: int = 0,
         column_headers: Sequence[str] = (),
@@ -132,6 +133,8 @@ class CardMenu(overlays.SelectOverlay):
         self.wrap_facts = wrap_facts
         self.preview_fn = preview_fn
         self.background_fn = background_fn
+        self.on_key = on_key
+        self._mutation = 0
         self.search_focused = False
         self.wants_text = not split_focus
         self._widths: dict[int, tuple] = {}
@@ -197,7 +200,13 @@ class CardMenu(overlays.SelectOverlay):
             frozenset(self.checked),
             self.text,
             self.search_focused,
+            self._mutation,
         )
+
+    def invalidate_layout(self) -> None:
+        """Drop cached row widths after mutating item labels in place"""
+        self._mutation += 1
+        self._widths.clear()
 
     def _original_index(self, visible_index: int | None = None) -> int:
         """Map a visible filtered index to the original item index"""
@@ -256,6 +265,9 @@ class CardMenu(overlays.SelectOverlay):
 
     def handle_key(self, key: str, event) -> bool:
         """Handle filtering, selection, navigation, and multi-select keys"""
+
+        if self.on_key is not None and self.on_key(key, self._original_index(), self):
+            return True
 
         if self.split_focus and key == "tab":
             self.search_focused = not self.search_focused
@@ -820,6 +832,7 @@ async def card_menu(
     wrap_facts: bool = False,
     preview_fn: Callable[[int, int], str] | None = None,
     background_fn: Callable[[int], str] | None = None,
+    on_key: Callable[[str, int, CardMenu], bool] | None = None,
     catalog: bool = False,
     catalog_padding: int = 0,
     full_width: bool = False,
@@ -853,6 +866,7 @@ async def card_menu(
         wrap_facts=wrap_facts,
         preview_fn=preview_fn,
         background_fn=background_fn,
+        on_key=on_key,
         catalog=catalog,
         catalog_padding=catalog_padding,
         full_width=full_width,

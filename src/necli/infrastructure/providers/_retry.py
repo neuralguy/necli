@@ -91,7 +91,7 @@ def _raise_proxy_error(*, text: str) -> None:
         raise ProxyResponseError(text)
 
 
-async def with_throttle_retry(coro_factory, on_retry=None, on_retry_attempt=None, *, event_sink=None):
+async def with_throttle_retry(coro_factory, on_retry=None, on_retry_attempt=None, *, event_sink=None, retry_on_error: bool = True):
     """Retry failed model requests and publish every scheduled retry"""
     for attempt in range(_MAX_RETRIES):
         try:
@@ -102,8 +102,9 @@ async def with_throttle_retry(coro_factory, on_retry=None, on_retry_attempt=None
 
             return result
         except Exception as e:
-            if isinstance(e, PermanentAPIError):
+            if not retry_on_error or isinstance(e, PermanentAPIError):
                 raise
+
             if attempt >= _MAX_RETRIES - 1:
                 error("api.request.error", exception=str(e), attempts=attempt + 1)
                 raise
@@ -155,6 +156,7 @@ async def stream_with_throttle_retry(
     *,
     event_sink=None,
     idle_timeout: float | None = None,
+    retry_on_error: bool = True,
 ):
     """Streams text content with throttle retry.
 
@@ -518,6 +520,9 @@ async def stream_with_throttle_retry(
             if confirmed_indexes:
                 return _confirmed_partial(exception=StreamIncompleteError("API stream ended after completed tool calls"))
 
+            if not retry_on_error:
+                raise StreamIncompleteError("API stream ended without a terminal event")
+
             if result.tool_calls or result.tool_call_chunks:
                 logger.warning("Discarding unconfirmed streamed tool calls")
                 if attempt >= _MAX_RETRIES - 1:
@@ -549,8 +554,9 @@ async def stream_with_throttle_retry(
 
             # Retrying HTTP 400/401/403/404/422 cannot fix the request and
             # previously multiplied provider backoff by another six attempts.
-            if isinstance(e, PermanentAPIError):
+            if not retry_on_error or isinstance(e, PermanentAPIError):
                 raise
+
             if saw_chunk and not isinstance(e, ProxyResponseError):
                 merged_response_metadata["stream_incomplete"] = True
                 partial = _result_chunk(

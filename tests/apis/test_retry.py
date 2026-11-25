@@ -108,6 +108,43 @@ def test_with_throttle_retry_exhausted_raises(zero_backoff):
     assert attempts["count"] == 7
 
 
+@pytest.mark.parametrize(argnames="partial", argvalues=[False, True])
+@pytest.mark.parametrize(argnames="incomplete", argvalues=[False, True])
+def test_stream_retry_disabled_propagates_first_failure(partial, incomplete):
+    """Hand the original stream failure to the caller without transport replay"""
+    attempts = []
+    error = RuntimeError("images are not supported")
+
+    async def stream():
+        """Fail or end an explicitly incomplete stream after optional output"""
+        attempts.append(True)
+
+        if partial:
+            yield AIMessageChunk(content="partial", response_metadata={"stream_incomplete": True})
+
+        if not incomplete:
+            raise error
+
+        yield AIMessageChunk(content="", response_metadata={"stream_incomplete": True})
+
+    expected = RuntimeError
+
+    if incomplete:
+        expected = StreamIncompleteError
+
+    with pytest.raises(expected_exception=expected) as caught:
+        asyncio.run(main=stream_with_throttle_retry(
+            astream_factory=stream, on_chunk=lambda text: None, retry_on_error=False,
+        ))
+
+    assert attempts == [True]
+
+    if incomplete:
+        assert str(object=caught.value) == "API stream ended without a terminal event"
+    else:
+        assert caught.value is error
+
+
 def test_stream_retry_recovers_after_incomplete(zero_backoff):
     """Assert an incomplete stream retries and delivers the regenerated text"""
     attempts = {"count": 0}

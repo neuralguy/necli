@@ -24,7 +24,7 @@ class Settings:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("command", ["mcp", "lsp", "helpers", "prompts", "params", "ui", "statusline", "lang"])
+@pytest.mark.parametrize("command", ["mcp", "lsp", "helpers", "prompts", "params", "ui", "keybinds", "statusline", "lang"])
 async def test_registered_commands_dispatch_to_bound_sections(command):
     """Exercise the real slash registry and frontend handler"""
     open_section = AsyncMock()

@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.25.0] — 2026-11-02
+
+Version 3.25 adds light theme variants and configurable keybindings
+
+### Added
+
+- **Light theme variants**, applied live while browsing, with a reworked dark/light theme structure
+- **A keybinding configuration system**
+
+### Fixed
+
+- Fixed the photo helper and image persistence in history
+
 ## [3.24.0] — 2026-11-02
 
 Version 3.24 introduces a server frontend

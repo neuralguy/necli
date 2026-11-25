@@ -201,11 +201,13 @@ class ScriptedConversation(FakeConversation):
         """Store outcomes and captured requests"""
         self.outcomes = list(outcomes)
         self.requests = []
+        self.retry_policies = []
         self.emit_partial = emit_partial
 
     async def events(self, *, request):
         """Emit partial output before failures or complete successfully"""
         self.requests.append(deepcopy(request.native_messages))
+        self.retry_policies.append(request.retry_on_error)
         outcome = self.outcomes.pop(0)
 
         if isinstance(outcome, BaseException):
@@ -255,6 +257,7 @@ def test_image_fallback_retries_with_prompt_extras_and_clears_partial_state():
     result = asyncio.run(invoker.send(text="caption", system_prompt="instructions", extras="temporary", images=["chart.png"]))
     asyncio.run(invoker.send(text="next"))
     assert calls == [["chart.png"]]
+    assert conversation.retry_policies == [False, True, True]
     assert has_images(messages=conversation.requests[0])
     assert not has_images(messages=conversation.requests[1])
     assert not has_images(messages=conversation.requests[2])
@@ -280,6 +283,9 @@ def test_image_failure_without_describer_preserves_error_and_partial_response(em
 
     assert captured.value is error
     assert len(conversation.requests) == 1
+    assert conversation.retry_policies == [True]
+    assert has_images(messages=session.messages)
+    assert session.image_description_cache == {}
 
     if emit_partial:
         assert session.messages[-1].content == "partial"
@@ -309,6 +315,8 @@ def test_image_description_failure_preserves_original_error_and_warns(emit_parti
     else:
         assert session.messages[-1].content == "[Error: ValueError]"
 
+    assert has_images(messages=session.messages)
+    assert session.image_description_cache == {}
     assert any(level == "warning" and event == "API image fallback" and "RuntimeError: helper" in message for level, event, message in diagnostics.records)
 
 

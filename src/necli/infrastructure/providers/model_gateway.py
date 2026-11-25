@@ -279,9 +279,10 @@ class ProviderModelConversation:
                         event_sink=sink,
                         on_retry_attempt=on_retry_attempt,
                         idle_timeout=float(self.settings.get(key="stream_idle_timeout", default=180)),
+                        retry_on_error=request.retry_on_error,
                     )
                 else:
-                    result = await with_throttle_retry(coro_factory=lambda: self._provider.ainvoke(messages=messages, **options), event_sink=sink, on_retry_attempt=on_retry_attempt)
+                    result = await with_throttle_retry(coro_factory=lambda: self._provider.ainvoke(messages=messages, **options), event_sink=sink, on_retry_attempt=on_retry_attempt, retry_on_error=request.retry_on_error)
 
                     text = content_to_text(content=result.content)
 

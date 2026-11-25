@@ -128,6 +128,7 @@ class ModelInvocationService:
         conversation = session.gateway.open(selection=ModelSelection(provider_id=session.provider_id, model_id=selected_model))
         emit(sink=self._diagnostics, level="info", event_name="api.request.start", values={"provider": session.provider_id, "model": selected_model, "request": request_id, "preview": (text or "")[:2000]})
         description_block = ""
+        images = [str(object=Path(path)) for path in images or []]
 
         if images and self._describe_images is not None and self._image_mode == "all":
             description = await self._describe_images(images)
@@ -163,7 +164,7 @@ class ModelInvocationService:
                 image_parts = _build_multimodal_content(text="", image_paths=images, read_images=self._read_images)
 
                 if any(part.get("type") == "image_url" for part in image_parts):
-                    image_message = HumanMessage(content=image_parts, additional_kwargs={"synthetic": True})
+                    image_message = HumanMessage(content=image_parts, additional_kwargs={"synthetic": True, "image_paths": images})
                     messages.append(image_message)
 
         elif tool_results:
@@ -176,7 +177,7 @@ class ModelInvocationService:
                 messages.append(HumanMessage(content=request_text))
             elif images:
                 image_parts = _build_multimodal_content(text=text or "", image_paths=images, read_images=self._read_images)
-                messages.append(HumanMessage(content=image_parts))
+                messages.append(HumanMessage(content=image_parts, additional_kwargs={"image_paths": images}))
             elif text and text.strip():
                 messages.append(HumanMessage(content=text))
 
@@ -190,7 +191,7 @@ class ModelInvocationService:
             if image_message is not None:
                 session.messages.append(image_message)
 
-        elif notifications:
+        else:
             session.messages.extend(notifications)
             history_text = text or ""
 
@@ -202,26 +203,23 @@ class ModelInvocationService:
             if description_block:
                 history_text = "\n\n".join(part for part in (history_text, description_block) if part)
 
-            if history_text:
-                session.add_user(content=history_text, synthetic=True)
+            if image_parts and any(part.get("type") == "image_url" for part in image_parts):
+                history_parts = [part for part in image_parts if part.get("type") != "text"]
 
-        elif image_parts and any(part.get("type") == "image_url" for part in image_parts):
-            session.messages.append(HumanMessage(content=image_parts, additional_kwargs={"synthetic": True}))
-        else:
-            history_text = text or ""
+                if history_text:
+                    history_parts.insert(0, {"type": "text", "text": history_text})
 
-            if persist_text is not None:
-                history_text = persist_text
-
-            history_text = _without_external_changes(text=history_text)
-
-            if description_block:
-                history_text = "\n\n".join(part for part in (history_text, description_block) if part)
-
-            if history_text:
+                session.messages.append(HumanMessage(content=history_parts, additional_kwargs={"synthetic": True, "image_paths": images}))
+            elif history_text:
                 session.add_user(content=history_text, synthetic=True)
 
         messages, prune_stats = await _prune_history(session=session, messages=messages, capabilities=conversation.capabilities, diagnostics=self._diagnostics, prune_options=self._prune_options)
+        image_messages = [
+            message for message in messages
+            if isinstance(message.content, list)
+            and any(part.get("type") == "image_url" for part in message.content)
+        ]
+        image_fallback = self._image_mode == "fallback" and bool(image_messages) and self._describe_images is not None
         raw_text = ""
         reasoning = ""
 
@@ -234,7 +232,7 @@ class ModelInvocationService:
             if turn is not None:
                 routing_state = turn.routing_state
 
-            request = ModelRequest(messages=(), system_prompt="", native_messages=tuple(messages), metadata={"provider_tools": tools or []}, generation_options=generation_options or {}, stream=on_chunk is not None, bill_usage=True, event_sink=event_sink, routing_state=routing_state)
+            request = ModelRequest(messages=(), system_prompt="", native_messages=tuple(messages), metadata={"provider_tools": tools or []}, generation_options=generation_options or {}, stream=on_chunk is not None, bill_usage=True, retry_on_error=not image_fallback, event_sink=event_sink, routing_state=routing_state)
 
             async with aclosing(thing=conversation.events(request=request)) as events:
                 async for event in events:
@@ -269,30 +267,30 @@ class ModelInvocationService:
             try:
                 result = await execute()
             except Exception as error:
-                has_images = any(part.get("type") == "image_url" for part in image_parts)
-
-                if self._image_mode != "fallback" or not images or not has_images or self._describe_images is None:
+                if not image_fallback:
                     raise
 
                 emit(sink=self._diagnostics, level="info", event_name="API image fallback", message="API image fallback: describing images for a text-only retry")
 
                 try:
-                    description = await self._describe_images(images)
+                    for message in image_messages:
+                        image_paths = message.additional_kwargs["image_paths"]
+                        description = await self._describe_images(image_paths)
+                        description_block = f"<image_descriptions>\n{description}\n</image_descriptions>"
+                        matching_history = [
+                            historical for historical in session.messages
+                            if historical.additional_kwargs.get("image_paths") == image_paths
+                        ]
+                        replace_images_with_text(messages=[message, *matching_history], replacement=description_block)
+
+                        for path in image_paths:
+                            session.image_description_cache[path] = description
+
                 except Exception as helper_error:
                     emit(sink=self._diagnostics, level="warning", event_name="API image fallback", message=f"API image fallback: image description failed: {type(helper_error).__name__}: {helper_error}", values={"exception": helper_error})
                     raise error
 
-                description_block = f"<image_descriptions>\n{description}\n</image_descriptions>"
-
-                for path in images:
-                    session.image_description_cache[str(Path(path))] = description
-
-                replaced_history = replace_images_with_text(messages=session.messages, replacement=description_block)
-
-                if not replaced_history:
-                    session.add_user(content=description_block, synthetic=True)
-
-                replace_images_with_text(messages=messages, replacement=description_block)
+                image_fallback = False
                 raw_text = ""
                 reasoning = ""
                 result = await execute()
@@ -319,13 +317,6 @@ class ModelInvocationService:
         session.add_assistant(content=self._sanitize(text=raw_text), tool_calls=result.get("tool_calls") or None, reasoning_content=reasoning)
         usage = result.get("usage") or {}
         transcript_agent(sink=self._diagnostics, payload=raw_text, cache_tokens=int(usage.get("cache_read") or 0), input_tokens=int(usage.get("input") or 0), tools_num=len(result.get("tool_calls") or []), request_id=request_id, provider=session.provider_id, model=selected_model)
-
-        if images:
-            history_note = "[Image already sent to the main model; do not attach it again.]"
-            replace_images_with_text(messages=session.messages, replacement=history_note)
-
-            for path in images:
-                session.image_description_cache.setdefault(str(Path(path)), history_note)
 
         result.setdefault("text", raw_text)
         result.setdefault("raw_text", raw_text)

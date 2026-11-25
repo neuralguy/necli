@@ -18,7 +18,6 @@ wheels/
 .ruff_cache/
 .pytest_cache/
 pytest.ini
-tests/
 
 logs/
 dist/

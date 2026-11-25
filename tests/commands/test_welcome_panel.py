@@ -40,6 +40,29 @@ def text_output(*, console, panel):
     return output.getvalue()
 
 
+def test_welcome_tips_follow_custom_shortcuts(bound_ui_settings, monkeypatch):
+    """Show configured shortcuts and omit disabled actions in startup guidance"""
+    def get(*, key, default=None):
+        """Provide only the general shortcuts override for the appearance adapter"""
+        if key == "keybinds":
+            return {"mode": "f2", "interrupt": "off", "exit": "alt+q"}
+
+        return default
+
+    monkeypatch.setattr(target=bound_ui_settings._general, name="get", value=get)
+    content = helpers._build_right_content(
+        sessions=SimpleNamespace(list_sessions=lambda **kwargs: []),
+        localize=Localization(settings=bound_ui_settings).t,
+        colors=partial(t, settings=bound_ui_settings),
+        diagnostics=SimpleNamespace(record=lambda **kwargs: None),
+    )
+    tips = content.renderables[0].plain
+    assert "f2" in tips
+    assert "alt+q" in tips
+    assert "ctrl+c" not in tips
+    assert "ctrl+d" not in tips
+
+
 def test_welcome_shows_model_provider_and_recent_session(bound_ui_settings, tmp_path, monkeypatch):
     monkeypatch.setattr(helpers.time, "time", lambda: 1000)
     recent = [{"title": "привет", "updated_at": 999}]

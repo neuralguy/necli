@@ -80,4 +80,63 @@ def test_theme_filtering_and_cancel_do_not_save_selection(deps, fake_shell, monk
     assert deps.settings.get(key="ui.resolved") == before
 
 
+@pytest.mark.parametrize("width", [80, 120])
+def test_space_cycles_variant_and_enter_applies_it(deps, fake_shell, monkeypatch, width):
+    """Cycle a theme variant with space and persist the shown variant on enter"""
+    async def navigate(overlay):
+        """Toggle variants on the real overlay and confirm with the highlighted row"""
+        overlay.shell = fake_shell
+
+        with use_ui_settings(settings=deps.settings):
+            overlay.render(width=width)
+            dark_icon = overlay.items[0]["icon"]
+            overlay.handle_key("space", None)
+            assert overlay.items[0]["icon"] != dark_icon
+            assert "светлая" in overlay.footer_fn(overlay._original_index())
+            overlay.handle_key("space", None)
+            assert overlay.items[0]["icon"] == dark_icon
+            assert "тёмная" in overlay.footer_fn(overlay._original_index())
+            overlay.handle_key("space", None)
+
+        return 0
+
+    monkeypatch.setattr(target=fake_shell, name="run_overlay", value=navigate)
+    asyncio.run(main=themes.themes_interactive(
+        services=SimpleNamespace(settings=deps.settings), ui=deps, shell=fake_shell,
+    ))
+    assert deps.settings.get(key="extend") == "builtin:themes/necli.toml"
+    assert deps.settings.get(key="variant") == "light"
+    assert deps.settings.get(key="colors.accent") == "#006a58"
+
+
+def test_space_keeps_single_variant_theme_unchanged(deps, fake_shell, monkeypatch, tmp_path):
+    """Leave flat themes on their only variant when space is pressed"""
+    (tmp_path / "themes" / "paper.toml").write_text(
+        data='extend = "builtin:base.toml"\n[colors]\nbg_output = "#f4f1e8"\n',
+        encoding="utf-8",
+    )
+
+    async def navigate(overlay):
+        """Press space on the flat theme and verify nothing cycles"""
+        overlay.shell = fake_shell
+
+        with use_ui_settings(settings=deps.settings):
+            index = next(
+                position for position, item in enumerate(overlay.items)
+                if item["label"] == "themes/paper"
+            )
+            overlay.selected = index
+            icon = overlay.items[index]["icon"]
+            overlay.handle_key("space", None)
+            assert overlay.items[index]["icon"] == icon
+
+        return None
+
+    monkeypatch.setattr(target=fake_shell, name="run_overlay", value=navigate)
+    asyncio.run(main=themes.themes_interactive(
+        services=SimpleNamespace(settings=deps.settings), ui=deps, shell=fake_shell,
+    ))
+    assert deps.settings.get(key="variant", default="dark") != "light"
+
+
 
