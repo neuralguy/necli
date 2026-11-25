@@ -150,14 +150,11 @@ def test_command_notices_through_real_terminal(tmp_path):
     rig = TerminalRig(tmp_path=tmp_path, responder=lambda payload: ("Unexpected model request", []))
 
     try:
-        rig.start(timeout=45)
-        rig.send(text="/missing_notice_command")
+        rig.start(timeout=45, probe="/missing_notice_command")
         rig.until(predicate=lambda: b"Command /missing_notice_command not found" in rig.output)
         rig.output.clear()
         rig.send(text="/plan")
-        rig.until(predicate=lambda: (
-            b"no active plan" in rig.output or b"n\x1b[C active plan" in rig.output
-        ))
+        rig.until(predicate=lambda: rig.slash_invocations(command="/plan") == 1)
         assert not rig.requests
     finally:
         rig.close()

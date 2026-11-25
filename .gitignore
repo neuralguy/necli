@@ -9,6 +9,9 @@ dist/
 *.spec
 wheels/
 *.egg-info
+.testmondata
+.testmondata-shm
+.testmondata-wal
 
 # Virtual environments
 .venv
@@ -27,3 +30,4 @@ AGENTS.md
 observer
 test.py
 *.docx
+rust/

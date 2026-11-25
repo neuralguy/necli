@@ -621,6 +621,14 @@ Explicit tool decisions and a wildcard `*` are supported. Session choices take p
 
 The `/permissions` list, decision counts and per-tool bulk grants exclude `finish`, `compress_history` and `poll`, which do not require permission checks
 
+### Filesystem isolation
+
+`/sandbox` saves one filesystem policy in `config.json` for runs using the same data root. Choose **All folders** (default), **Current folder and subfolders only**, or **Specified folders and their subfolders only**. In the last mode, separate existing directory paths with semicolons. Relative entries are resolved against the current workspace when saving, and the workspace itself is not allowed unless explicitly included. Settings apply to new calls in the running terminal and to subsequently started processes. Jobs already running retain their launch policy. `/permissions` and `run --allow-all` cannot override a filesystem restriction
+
+Native file and document tools and Telegram file sending check resolved targets, including symlinks and embedded image paths. Subagent tools inherit the parent workspace rather than treating a different execution directory as an additional allowed folder. MCP tools, Python workflows, URL fetching, saved-session search and skill loading are unavailable in restricted modes, and pre/post tool hooks do not run. Direct user `!` commands and host-managed application data, such as session and plan storage, are outside the tool filesystem policy
+
+Restricted shell commands, including background jobs, require Linux with Bubblewrap and user namespaces. The shell sees the allowed folders, read-only system executables, libraries and shared resources, and a private temporary directory, with no access to the host network or process namespace. If the workspace is not allowed, use absolute paths from the allowlist. If Bubblewrap is unavailable or cannot start, the command does not run outside the sandbox
+
 ### 8.4 Hooks
 
 Hooks run at `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `Stop`. Configuration is loaded from `hooks.json` by `infrastructure/hooks/config.py`; matcher groups can select tools or supply a simple conditional filter. Hook implementations support a local `command` or an `http` URL with optional headers, timeout and asynchronous execution.
@@ -915,6 +923,7 @@ The authoritative command list is `interfaces/cli/commands/definitions/catalog.p
 | `/autoprune` | Configure outgoing-context pruning and compression |
 | `/proxy` | Set or disable the active network proxy in a framed settings panel with the current URL and a separated clear action |
 | `/permissions` | Review and edit tool permissions |
+| `/sandbox` | Choose which folders agent tools can access |
 | `/tools` | Toggle tools with configurable availability. Always-enabled tools are not listed |
 | `/skills` | Browse/manage reusable skill instructions |
 | `/plugin` | Install, browse, enable, disable, update, remove and run plugins |
@@ -1038,7 +1047,7 @@ bg_select = "#d9e6f0"
 bg_thinking = "#e4edf2"
 ```
 
-Unspecified roles come from the base. Inherited styles and syntax use the resolved palette. After saving the file, restart the terminal or submit the next message, open `/ui`, highlight `themes/ocean`, cycle variants with space and inspect the live samples before pressing Enter. Invalid TOML, unknown fields, invalid colors and invalid styles are reported instead of silently falling back. Run `pytest tests/ui/test_themes.py -m "unit and not slow"` after changing the built-in theme to check its contrast contract
+Unspecified roles come from the base. Inherited styles and syntax use the resolved palette. After saving the file, restart the terminal or submit the next message, open `/ui`, highlight `themes/ocean`, cycle variants with space and inspect the live samples before pressing Enter. Invalid TOML, unknown fields, invalid colors and invalid styles are reported instead of silently falling back. Run `uv run pytest --testmon --testmon-forceselect -m "not live" -n auto tests/ui/test_themes.py` after changing the built-in theme to check its contrast contract
 
 Menu writes preserve comments and save only local overrides. Choosing a built-in theme changes `extend`, without clearing personal overrides. Custom themes are selected by editing `extend`. On first use, the previous `ui.json` and legacy `theme` / `theme_custom` settings are migrated when `ui.toml` does not exist. The JSON file remains unchanged as a backup and is no longer read once TOML exists. Legacy theme keys in `config.json` are no longer consulted after migration. Mascot onboarding state and subagent execution concurrency belong to general runtime settings, not theme files
 
@@ -1230,18 +1239,24 @@ uv sync --extra dev
 
 uv run ruff check src tests --no-cache
 uv run ruff format --check src tests
-
-uv run pytest -q -m 'unit and not slow'
-uv run pytest -q -m 'architecture and not slow'
-uv run pytest -q -m 'integration and not slow'
-uv run pytest -q -m 'slow and not live'
-uv run pytest -q -m 'not live'
 ```
 
-The previous test guide also provides a live-test invocation:
+During development, use testmon to select tests based on changes. Add test paths for focused checks:
 
 ```bash
-NECLI_LIVE_TESTS=1 NECLI_API_KEY=... uv run pytest -q -m live
+uv run pytest --testmon --testmon-forceselect -m "not live" -n auto
+```
+
+Before a release, disable testmon and run the full non-live suite:
+
+```bash
+uv run pytest --no-testmon -m "not live" -n auto
+```
+
+Run live tests only as an explicit opt-in:
+
+```bash
+NECLI_LIVE_TESTS=1 NECLI_API_KEY=... uv run pytest --no-testmon -q -m live
 ```
 
 Live tests may require additional dedicated feature flags and an isolated environment. They can access external services, incur costs and, for tool-enabled tests, execute commands. Never put a real key in tracked scripts or documentation. `-m` overrides the default marker expression from the full repository pytest configuration; explicitly exclude `live` in broad local runs.

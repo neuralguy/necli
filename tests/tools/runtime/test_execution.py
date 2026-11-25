@@ -52,7 +52,7 @@ def runtime(tmp_path):
     )
     registry.register(tool=tool)
     settings = Mock()
-    settings.get.return_value = []
+    settings.get.side_effect = lambda *, key, default=None: default
     catalog = RegistryToolCatalog(registry=registry, settings=settings)
     permissions = SimpleNamespace(decide=AsyncMock(return_value=PermissionDecision(allowed=True)))
     hooks = Mock()
@@ -212,7 +212,7 @@ async def test_rejected_calls(runtime, rejection, expected):
     if rejection == "unknown":
         runtime.call.tool_name = "ghost"
     elif rejection == "disabled":
-        runtime.settings.get.return_value = ["echo"]
+        runtime.settings.get.side_effect = lambda *, key, default=None: {"disabled_tools": ["echo"]}.get(key, default)
     elif rejection == "mode":
         runtime.executor.mode = AgentMode.PLANNING
     elif rejection == "availability":

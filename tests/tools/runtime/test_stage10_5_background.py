@@ -177,11 +177,11 @@ def test_close_before_process_launch(monkeypatch, tmp_path):
                 closing.set()
                 release.set()
 
-    def delayed_run(self, *, job, env):
+    def delayed_run(self, *, job, env, argv):
         """Hold the actual worker before its process launch boundary"""
         worker_ready.set()
         assert release.wait(timeout=2)
-        run_job(self, job=job, env=env)
+        run_job(self, job=job, env=env, argv=argv)
 
     def reject_process(*args, **kwargs):
         """Reject process creation once shutdown has won the owner lock"""

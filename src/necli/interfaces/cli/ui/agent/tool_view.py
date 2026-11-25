@@ -654,17 +654,6 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         if count:
             summary_parts.append(f"{sign}{count}")
 
-    summary = " ".join(summary_parts)
-
-    if summary:
-        summary_prefix = _render_summary_prefix()
-        out.append(
-            Text(
-                f"{summary_prefix}{summary}",
-                style=t(role="warning"),
-            )
-        )
-
     file_path = str(args.get("path", "") or "")
     # Match the final filename extension for syntax highlighting
     ext = re.match(r".*\.(\w+)$", file_path)
@@ -699,6 +688,14 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                 "new_suffix": str(change.get("new_suffix", "")),
             }
         )
+
+    if not summary_parts and not hunks:
+        return out
+
+    summary_prefix = _render_summary_prefix()
+
+    if summary_parts:
+        out.append(Text(f"{summary_prefix}{' '.join(summary_parts)}", style=t(role="warning")))
 
     if not hunks:
         return out

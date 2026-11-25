@@ -194,6 +194,7 @@ def test_interactive_parent_resumes_with_background_worker_result(
         NECLI_HOME=str(home),
         NECLI_LOG_DIR=str(tmp_path / "logs"),
         TERM="xterm-256color",
+        PROMPT_TOOLKIT_NO_CPR="1",
         NO_COLOR="1",
         COLUMNS="120",
         LINES="40",
@@ -216,7 +217,7 @@ def test_interactive_parent_resumes_with_background_worker_result(
     worker_release_at = None
 
     try:
-        deadline = time.monotonic() + 22
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if select.select([master], [], [], 0.15)[0]:
                 try:

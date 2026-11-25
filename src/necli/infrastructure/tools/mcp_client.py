@@ -456,6 +456,7 @@ def register_mcp_tools(*, manager: MCPManager, registry: DynamicToolSource[Regis
                 handler=_make_handler(manager=manager, full_name=tool.full_name),
                 permission_assessor=lambda *, call: PermissionRequest(risk=RiskAssessment(level="unknown"), operation=call.tool_name, parameters=call.args),
                 strict_schema=False,
+                requires_unrestricted_filesystem=True,
             )
         )
 def _make_handler(*, manager: MCPManager, full_name: str) -> Callable[[ToolCall], ToolResult]:

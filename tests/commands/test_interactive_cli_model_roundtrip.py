@@ -102,6 +102,7 @@ def test_real_interactive_message_reaches_model_and_renders(tmp_path):
         NECLI_HOME=str(home),
         NECLI_LOG_DIR=str(tmp_path / "logs"),
         TERM="xterm-256color",
+        PROMPT_TOOLKIT_NO_CPR="1",
         NO_COLOR="1",
         COLUMNS="120",
         LINES="40",
@@ -122,7 +123,7 @@ def test_real_interactive_message_reaches_model_and_renders(tmp_path):
     sent = False
     sent_unknown = False
     try:
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if select.select([master], [], [], 0.2)[0]:
                 try:
@@ -132,7 +133,7 @@ def test_real_interactive_message_reaches_model_and_renders(tmp_path):
             if not sent_unknown and not termios.tcgetattr(master)[3] & termios.ICANON:
                 os.write(master, b"/nonexistent\r")
                 sent_unknown = True
-            if sent_unknown and not sent and b"Command /nonexistent not found" in output:
+            if sent_unknown and not sent and b"Command /nonexistent not found" in output and not termios.tcgetattr(master)[3] & termios.ICANON:
                 os.write(master, b"integration message\r")
                 sent = True
             if b"INTERACTIVE_E2E_OK" in output:

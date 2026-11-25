@@ -5,6 +5,8 @@ from inspect import isawaitable, iscoroutinefunction
 from pathlib import Path
 from time import monotonic
 
+from necli.application.sandbox import SandboxSettings
+from necli.application.workspace_context import SandboxDenied, sandbox_roots, use_sandbox, use_working_dir
 from necli.core.models.agent_events import ActivityChanged, RoundProgressEvent, ToolFinished, ToolStarted
 from necli.core.models.mode import AgentMode
 from necli.core.models.tools import ToolCall, ToolResult
@@ -21,7 +23,7 @@ from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegis
 class RegistryToolExecutor:
     """Execute concrete tools using run-owned state and lifecycle policy"""
 
-    def __init__(self, *, registry: ToolRegistry, catalog: RegistryToolCatalog, permission_policy: PermissionPolicy, event_sink: EventSink, hooks: HookPort, diagnostics: DiagnosticSink, cancellation_factory: CancellationSourceFactory, mode: AgentMode, handler_context: Callable[..., AbstractContextManager], bind_cancellation: Callable[..., None], prepare_result: Callable[..., None] | None = None) -> None:
+    def __init__(self, *, registry: ToolRegistry, catalog: RegistryToolCatalog, permission_policy: PermissionPolicy, event_sink: EventSink, hooks: HookPort, diagnostics: DiagnosticSink, cancellation_factory: CancellationSourceFactory, mode: AgentMode, handler_context: Callable[..., AbstractContextManager], bind_cancellation: Callable[..., None], prepare_result: Callable[..., None] | None = None, sandbox_workspace: Path | None = None) -> None:
         """Store dependencies and explicit handler-context and cancellation callbacks"""
         self.registry = registry
         self.catalog = catalog
@@ -34,6 +36,7 @@ class RegistryToolExecutor:
         self.handler_context = handler_context
         self.bind_cancellation = bind_cancellation
         self.prepare_result = prepare_result
+        self.sandbox_workspace = sandbox_workspace
 
     async def _dispatch(self, *, tool: RegisteredTool, call: ToolCall, working_directory: Path, cancellation: CancellationSource, prepared: dict) -> ToolResult:
         """Run a handler inside its explicitly supplied execution context"""
@@ -55,6 +58,38 @@ class RegistryToolExecutor:
         return result
 
     async def execute(self, *, call: ToolCall, working_directory: Path) -> ToolResult:
+        """Apply the saved filesystem policy to the entire tool invocation"""
+        try:
+            workspace = self.sandbox_workspace
+
+            if workspace is None:
+                workspace = working_directory
+
+            roots = SandboxSettings.load(settings=self.catalog.settings).roots(workspace=workspace)
+        except (OSError, ValueError, RuntimeError) as error:
+            return self._sandbox_error(call=call, error=f"[sandbox] {error}")
+
+        with use_sandbox(roots=roots):
+            try:
+                return await self._execute(call=call, working_directory=working_directory)
+            except SandboxDenied as error:
+                return self._sandbox_error(call=call, error=str(error))
+
+    def _sandbox_error(self, *, call: ToolCall, error: str) -> ToolResult:
+        """Return a policy denial using the regular tool result channel"""
+        result = ToolResult(name=call.tool_name, status="error", output=error, exit_code=1, command=call.command, source_call_id=call.id)
+
+        if self.prepare_result is not None:
+            self.prepare_result(result=result)
+
+        tool = self.registry.get(name=call.tool_name)
+
+        if tool is not None and tool.descriptor.category != "control":
+            self.event_sink.emit(event=ToolFinished(call=call, result=result, elapsed_seconds=0.0))
+
+        return result
+
+    async def _execute(self, *, call: ToolCall, working_directory: Path) -> ToolResult:
         """Execute a canonical call after effective-schema validation and lifecycle checks"""
         tool = self.registry.get(name=call.tool_name)
 
@@ -65,6 +100,11 @@ class RegistryToolExecutor:
         if not self.catalog.is_enabled(name=call.tool_name):
             error = f"Tool '{call.tool_name}' is disabled"
             return ToolResult(name=call.tool_name, status="error", output=error, exit_code=1, command=call.command, source_call_id=call.id)
+
+        restricted = sandbox_roots() is not None
+
+        if restricted and tool.requires_unrestricted_filesystem:
+            return self._sandbox_error(call=call, error=f"[sandbox] Tool '{call.tool_name}' requires access to all folders")
 
         descriptor = self.catalog.available_descriptor(tool=tool, mode=self.mode)
 
@@ -100,7 +140,10 @@ class RegistryToolExecutor:
                 return result
 
         if tool.permission_required:
-            decision = await self.permission_policy.decide(request=tool.permission_assessor(call=call))
+            with use_working_dir(path=str(working_directory)):
+                request = tool.permission_assessor(call=call)
+
+            decision = await self.permission_policy.decide(request=request)
 
             if not decision.allowed:
                 reason = decision.reason or "Tool execution denied"
@@ -114,10 +157,11 @@ class RegistryToolExecutor:
                 self.diagnostics.transcript(role="tool", payload=result.output, values={"tool": call.tool_name, "call_id": call.id, "permission_denied": True})
                 return result
 
-        outcome = self.hooks.run(event="PreToolUse", payload={"tool_name": call.tool_name, "tool_input": dict(call.args)}, working_directory=working_directory)
+        if not restricted:
+            outcome = self.hooks.run(event="PreToolUse", payload={"tool_name": call.tool_name, "tool_input": dict(call.args)}, working_directory=working_directory)
 
-        if outcome.get("blocked"):
-            return ToolResult(name=call.tool_name, status="error", output=outcome.get("block_reason") or "Blocked by PreToolUse hook", exit_code=2, command=call.command, source_call_id=call.id)
+            if outcome.get("blocked"):
+                return ToolResult(name=call.tool_name, status="error", output=outcome.get("block_reason") or "Blocked by PreToolUse hook", exit_code=2, command=call.command, source_call_id=call.id)
 
         cancellation = self.cancellation_factory()
         values = {"tool": call.tool_name, "category": descriptor.category, "call_id": call.id}
@@ -134,6 +178,8 @@ class RegistryToolExecutor:
         try:
             try:
                 result = await self._dispatch(tool=tool, call=call, working_directory=working_directory, cancellation=cancellation, prepared=prepared)
+            except SandboxDenied as error:
+                result = ToolResult(name=call.tool_name, status="error", output=str(error), exit_code=1, command=call.command)
             except Exception as exception:
                 self.diagnostics.record(level="warning", event_name="tool.error", message=f"Tool {call.tool_name} raised {type(exception).__name__}: {exception}", values=values)
                 result = ToolResult(name=call.tool_name, status="error", output=f"Internal tool error: {type(exception).__name__}: {exception}", exit_code=1, command=call.command)
@@ -142,16 +188,17 @@ class RegistryToolExecutor:
                 result.elapsed = monotonic() - started
 
             result.source_call_id = call.id
-            outcome = self.hooks.run(event="PostToolUse", payload={"tool_name": call.tool_name, "tool_input": dict(call.args), "tool_response": {"status": result.status, "exit_code": result.exit_code}}, working_directory=working_directory)
-            context = outcome.get("context_text", "")
+            if not restricted:
+                outcome = self.hooks.run(event="PostToolUse", payload={"tool_name": call.tool_name, "tool_input": dict(call.args), "tool_response": {"status": result.status, "exit_code": result.exit_code}}, working_directory=working_directory)
+                context = outcome.get("context_text", "")
 
-            if context:
-                separator = ""
+                if context:
+                    separator = ""
 
-                if result.output:
-                    separator = "\n\n"
+                    if result.output:
+                        separator = "\n\n"
 
-                result.output = f"{result.output}{separator}[hook] {context}"
+                    result.output = f"{result.output}{separator}[hook] {context}"
 
             self.diagnostics.record(level="debug", event_name="tool.execution.finished", message="Tool execution finished", values={**values, "status": result.status, "exit_code": result.exit_code, "elapsed_seconds": result.elapsed})
             self.diagnostics.transcript(role="tool", payload=result.output, values={**values, "args": dict(call.args)})

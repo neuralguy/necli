@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 from rich.console import Console
 
+from necli.application.workspace_context import use_working_dir
 from necli.core.models.agent_events import SubagentProgressEvent
 from necli.core.models.tools import ToolCall
 from necli.infrastructure.tools.files.read import TOOL as READ_TOOL, read
@@ -84,21 +85,24 @@ def test_read_result_range_reaches_live_and_archived_panels(tmp_path, content):
     """Carry actual read ranges through progress projection and archived task rendering"""
     path = tmp_path / "source.py"
     path.write_text(data=content, encoding="utf-8")
-    call = ToolCall(command="", tool_name="read", args={"path": str(path), "offset": 0, "limit": 1000})
+    call = ToolCall(command="", tool_name="read", args={"path": path.name, "offset": 0, "limit": 1000})
     buffer = SubagentBuffer(index=0, prompt="Task")
     projection = CliAgentProjection()
     projection.subagents["scan"] = (None, [buffer], set())
     projection.emit(event=SubagentProgressEvent(run_id="scan", index=0, kind="tool_started", call=call))
     cache = ExecutionLineCache()
     cache.render(buffer=buffer, width=180, full=False, wrap_text=_wrap_preserve, argument_lines=_full_argument_lines)
-    result = read(call=call)
-    assert result.status == "ok"
+
+    with use_working_dir(path=str(tmp_path)):
+        result = read(call=call)
+
+    assert result.status == "ok", result.output
     projection.emit(event=SubagentProgressEvent(run_id="scan", index=0, kind="tool_finished", result=result))
 
     if content:
-        expected = f"{path}:1-3"
+        expected = f"{path.name}:1-3"
     else:
-        expected = f"{path}:0-0"
+        expected = f"{path.name}:0-0"
 
     assert buffer.tool_events[0].command == expected
     updated = cache.render(buffer=buffer, width=180, full=False, wrap_text=_wrap_preserve, argument_lines=_full_argument_lines)

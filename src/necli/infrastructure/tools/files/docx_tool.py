@@ -12,7 +12,7 @@ from typing import Any
 
 from PIL import Image
 
-from necli.application.workspace_context import get_working_dir, resolve_path
+from necli.application.workspace_context import checked_path, get_working_dir, resolve_path
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import is_protected_path
 from necli.infrastructure.documents.docx.api import (
@@ -1180,7 +1180,7 @@ def docx(call: ToolCall) -> ToolResult:
     path = resolve_path(path=path_str, extensions=(".docx",))
 
     if path.suffix.lower() != ".docx":
-        path = path.with_suffix(".docx")
+        path = checked_path(path=path.with_suffix(".docx"))
 
     try:
         if action == "create":

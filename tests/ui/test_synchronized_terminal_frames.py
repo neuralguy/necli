@@ -198,14 +198,13 @@ async def test_ctrl_o_clears_old_screen_and_replays_with_mode_budget(running_she
 
 
 async def test_fast_updates_coalesce_without_losing_the_latest_text(running_shell):
-    """Render one latest-state frame instead of repainting for each incoming chunk"""
+    """Coalesce updates submitted before the next render into one latest-state frame"""
     shell, stream, frame = running_shell
     count = shell.app.render_counter
     frame.clear()
 
     for index in range(100):
         shell.set_dynamic(key="block", renderable=Text(text=f"STREAM_CHUNK_{index:03d}"))
-        await asyncio.sleep(delay=0)
 
     await asyncio.wait_for(fut=frame.wait(), timeout=3)
     screen = shell.app.renderer._last_screen

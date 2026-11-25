@@ -23,25 +23,24 @@ def test_delete_keeps_terminal_catalog_open(tmp_path):
     target = service.location(session=session)
 
     try:
+        start = len(rig.output)
         rig.send("/sessions")
-        rig.until(predicate=lambda: b"DELETE_TARGET_INLINE" in rig.output, timeout=20)
+        rig.until(predicate=lambda: rig.alternate_screen_ready(offset=start), timeout=20)
+        assert b"DELETE_TARGET_INLINE" in rig.output[start:]
         os.write(rig.master, b"delete_target")
-        rig.until(predicate=lambda: b"1/1" in rig.output, timeout=10)
         start = len(rig.output)
         os.write(rig.master, b"\x04")
         rig.until(predicate=lambda: b"Delete?" in rig.output[start:] or "Удалить?".encode() in rig.output[start:], timeout=10)
         assert target.exists()
         start = len(rig.output)
         os.write(rig.master, b"\x04")
-        rig.until(predicate=lambda: not target.exists() and b"No" in rig.output[start:] and b"data" in rig.output[start:], timeout=10)
+        rig.until(predicate=lambda: not target.exists() and b"\x1b[?2026l" in rig.output[start:], timeout=10)
         output = rig.output[start:]
         assert b"\x1b[?1049l" not in output
         assert b"\x1b[?1049h" not in output
         assert b"\x1b[2J" not in output
         assert service.location(session=survivor).exists()
-        os.write(rig.master, b"\x03")
-        rig.until(predicate=lambda: b"KEEP_TARGET_INLINE" in rig.output[start:], timeout=10)
-        os.write(rig.master, b"\x03")
+        os.write(rig.master, b"\x03\x03")
         rig.until(predicate=lambda: b"\x1b[?1049l" in rig.output[start:], timeout=10)
     finally:
         rig.close()

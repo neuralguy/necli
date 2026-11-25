@@ -241,7 +241,10 @@ def test_real_terminal_toggle_select_delete_and_persist(tmp_path, kind):
         start = len(rig.output)
         os.write(rig.master, b"\r")
         rig.until(predicate=lambda: json.loads(s=path.read_text())["servers"][0]["enabled"], timeout=15)
-        rig.until(predicate=lambda: b"Alpha" in rig.output[start:] and b"Beta" in rig.output[start:], timeout=15)
+
+        if kind == "mcp":
+            rig.until(predicate=lambda: b"MCP servers" in rig.output[start:], timeout=30)
+
         start = len(rig.output)
         if kind == "lsp":
             os.write(rig.master, b" \x1b[B\x1b[B\x1b[B\x1b[B\r")

@@ -8,7 +8,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from necli.application.workspace_context import resolve_path
+from necli.application.workspace_context import SandboxDenied, checked_path, resolve_path
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
@@ -345,7 +345,12 @@ def read_path(*, path: Path, path_str: str, offset: int, limit: int, command: st
 
         names: list[str] = []
         for entry in entries:
-            if entry.is_dir():
+            try:
+                target = checked_path(path=entry)
+            except SandboxDenied:
+                continue
+
+            if target.is_dir():
                 names.append(f"{entry.name}/")
             else:
                 names.append(entry.name)

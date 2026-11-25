@@ -145,6 +145,7 @@ def make_subagent_worker_resources(
             mode=AgentMode.PLANNING, handler_context=_handler_directory,
             bind_cancellation=lambda *, cancellation: None,
             prepare_result=prepare_worker_result,
+            sandbox_workspace=Path(context.working_dir),
         )
         return _RoleExecutor(delegate=worker_executor, catalog=worker_catalog, role=role, preset=preset)
 

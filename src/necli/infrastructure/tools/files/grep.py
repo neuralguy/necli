@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from threading import Lock
 
-from necli.application.workspace_context import resolve_path
+from necli.application.workspace_context import SandboxDenied, checked_path, resolve_path
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
@@ -27,7 +27,13 @@ def _visible_files(root: Path) -> Iterator[tuple[Path, Path]]:
         yield root, Path(root.name)
         return
 
-    for directory, directories, files in os.walk(top=root):
+    for directory, directories, files in os.walk(top=root, followlinks=False):
+        try:
+            checked_path(path=Path(directory))
+        except SandboxDenied:
+            directories.clear()
+            continue
+
         directories[:] = [
             name for name in directories
             if not name.startswith(".") and not is_ignored_dir(name=name)
@@ -39,8 +45,13 @@ def _visible_files(root: Path) -> Iterator[tuple[Path, Path]]:
 
             path = Path(directory) / name
 
-            if path.is_file():
-                yield path, path.relative_to(root)
+            try:
+                target = checked_path(path=path)
+            except SandboxDenied:
+                continue
+
+            if target.is_file():
+                yield target, path.relative_to(root)
 
 
 def assess_permission(*, call: ToolCall) -> PermissionRequest:

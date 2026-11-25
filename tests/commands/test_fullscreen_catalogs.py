@@ -1,5 +1,4 @@
 import asyncio
-import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -227,9 +226,8 @@ def test_catalogs_enter_and_leave_real_terminal_screen(tmp_path):
         for command in ("/tools", "/sessions", "/permissions"):
             start = len(rig.output)
             rig.send(command)
-            rig.until(lambda start=start: b"\x1b[?1049h" in rig.output[start:], timeout=15)
-            os.write(rig.master, b"\x03")
-            rig.until(lambda start=start: b"\x1b[?1049l" in rig.output[start:], timeout=15)
+            rig.until(predicate=lambda: rig.alternate_screen_ready(offset=start), timeout=15)
+            rig.return_to_input()
 
     finally:
         rig.close()

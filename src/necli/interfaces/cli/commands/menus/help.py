@@ -69,6 +69,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/autoprune": "Настроить автоматическую экономию контекста: повторные чтения файлов, старые результаты инструментов и сжатие истории",
             "/proxy": "Открыть настройку общего прокси, сразу установить HTTP или SOCKS URL либо отключить прокси командой /proxy off",
             "/permissions": "Открыть полноэкранный список разрешений и настроить, какие действия инструментов разрешать, запрещать или подтверждать",
+            "/sandbox": "Выбрать, какие папки доступны инструментам агента. Выбор сохраняется в настройках",
             "/tools": "Открыть полноэкранный список инструментов, которые можно включать и отключать нажатием Enter",
             "/plugin": "Открывается сразу, даже во время ответа агента. Установка плагинов из Git и локальных каталогов, маркетплейсы, включение, обновление и удаление. Space включает или отключает выбранный установленный плагин, Enter открывает его действия. Инструкции плагинов выполняются через очередь агента",
             "/skills": "Посмотреть и настроить пользовательские навыки. Можно создавать свои навыки и отключать ненужные",
@@ -105,6 +106,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/autoprune": "Control repeated-read deduplication, old tool-result folding, context compaction, and history compression",
             "/proxy": "Open proxy settings, set an HTTP or SOCKS URL directly, or disable the proxy with /proxy off",
             "/permissions": "Open the full-screen permission list to choose which tool actions run automatically, are denied, or require confirmation",
+            "/sandbox": "Choose which folders agent tools can access. The selection is saved in settings",
             "/tools": "Browse tools with configurable availability in a full-screen catalog and toggle them with Enter",
             "/plugin": "Opens immediately even during an active agent turn. Plugin instructions enter the sequential agent queue. Switch searchable Plugins and Marketplaces tabs with left/right arrows. Plugins show their marketplace and each tab has an add action below the list. Space enables or disables the selected installed plugin, while Enter opens its actions. Browse plugin descriptions and repository links before installing, with animated progress. Manage local or Git plugins, marketplaces, enablement, updates and removal",
             "/skills": "Browse and manage user skills or create your own instruction packages",
@@ -328,6 +330,10 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item(
                         "/permissions",
                         "Позволяет разрешить, запретить или каждый раз подтверждать действия инструментов. Правило действует до конца сессии, до выхода из программы или постоянно",
+                    ),
+                    _item(
+                        "/sandbox",
+                        "Открывает доступ ко всем папкам, только к текущей папке или к списку папок через точку с запятой. Ограничения действуют даже после подтверждения в /permissions. Для shell нужен Linux с Bubblewrap",
                     ),
                     _item(
                         "MCP",
@@ -590,6 +596,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("poll", "Shows questions in a framed card with a question counter. Use Up/Down to select options and Left/Right to browse questions while preserving selections. Enter confirms an answer. For multiple selections, mark options with Space and activate Continue. The poll finishes when every question has a confirmed answer"),
                     _item("/tools", "Only tools with configurable availability are listed. Toggle the selected tool with Enter. A disabled tool cannot be called by the model"),
                     _item("/permissions", "Choose which tools run automatically, are denied, or require confirmation for the session, process, or permanently. Excludes finish, compress_history and poll, which need no permission checks"),
+                    _item("/sandbox", "Allow all folders, only the current folder, or a semicolon-separated list. Permission grants cannot override this limit. Restricted shell requires Linux with Bubblewrap"),
                 ),
             ),
         ),

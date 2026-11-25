@@ -460,7 +460,7 @@ class BackgroundSupervisor:
 
             job.changed.wait(timeout=wait_timeout)
 
-    def _run_job(self, *, job: _Job, env: dict[str, str]) -> None:
+    def _run_job(self, *, job: _Job, env: dict[str, str], argv: tuple[str, ...] | None) -> None:
         """Execute and finalize one owned shell job"""
         readers: list[threading.Thread] = []
         process = None
@@ -469,9 +469,16 @@ class BackgroundSupervisor:
         try:
             kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=False, bufsize=0, cwd=job.cwd, env=env | {"PYTHONUNBUFFERED": "1"})
 
-            shell_command, use_shell = shell_process_args(command=job.command)
+            if argv is None:
+                shell_command, use_shell = shell_process_args(command=job.command)
+            else:
+                shell_command, use_shell = argv, False
+
             if sys.platform != "win32":
-                kwargs.update(executable="/bin/bash", start_new_session=True)
+                kwargs["start_new_session"] = True
+
+                if use_shell:
+                    kwargs["executable"] = "/bin/bash"
             else:
                 kwargs["creationflags"] = 0x00000004  # CREATE_SUSPENDED
 
@@ -553,7 +560,7 @@ class BackgroundSupervisor:
 
                 self.signal_finish()
 
-    def start_background(self, *, command: str, cwd: str, env: dict[str, str], source_tool_call_id: str = "", visible: bool = True, deliver_result: bool = True, timeout: float = 3600) -> str:
+    def start_background(self, *, command: str, cwd: str, env: dict[str, str], source_tool_call_id: str = "", visible: bool = True, deliver_result: bool = True, timeout: float = 3600, argv: tuple[str, ...] | None = None) -> str:
         """Start an owned job and return its identifier"""
         with self._lock:
             if self._closed:
@@ -574,7 +581,7 @@ class BackgroundSupervisor:
 
         with self._lock:
             if not self._closed:
-                job.thread = threading.Thread(target=self._run_job, kwargs=dict(job=job, env=dict(env)), daemon=True)
+                job.thread = threading.Thread(target=self._run_job, kwargs=dict(job=job, env=dict(env), argv=argv), daemon=True)
                 job.thread.start()
                 return job.id
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -73,7 +74,7 @@ def mock_chat_api():
     thread.join(timeout=3)
 
 
-def _real_command(*, api, chosen, calls, tmp_path, tool, args, mode="agent"):
+def _real_command(*, api, chosen, calls, tmp_path, tool, args, mode="agent", sandbox=None):
     chosen["tool"] = tool, args
     calls.clear()
     work = tmp_path / "workspace"
@@ -81,6 +82,12 @@ def _real_command(*, api, chosen, calls, tmp_path, tool, args, mode="agent"):
     env = os.environ.copy()
     env["NECLI_HOME"] = str(tmp_path / "home")
     env["NECLI_LOG_DIR"] = str(tmp_path / "logs")
+
+    if sandbox is not None:
+        data = Path(env["NECLI_HOME"])
+        data.mkdir(exist_ok=True)
+        (data / "config.json").write_text(json.dumps({"sandbox": sandbox}), encoding="utf-8")
+
     result = subprocess.run(
         [
             sys.executable,
@@ -116,6 +123,54 @@ def _real_command(*, api, chosen, calls, tmp_path, tool, args, mode="agent"):
     assert len(calls) == 2
     assert any(m.get("role") == "tool" for m in calls[1]["messages"])
     return report["tools"][0], work
+
+
+@pytest.mark.parametrize("mode, expected", [("all", "ok"), ("workspace", "error"), ("custom", "ok")])
+def test_headless_sandbox_scopes_tool_access(mock_chat_api, tmp_path, mode, expected):
+    """Apply the configured scope even when the command grants every permission"""
+    api, chosen, calls = mock_chat_api
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sandbox = {"mode": mode, "directories": [str(outside)]}
+    target = outside / "sample.txt"
+    result, _ = _real_command(
+        api=api, chosen=chosen, calls=calls, tmp_path=tmp_path, tool="create_file",
+        args={"path": "../outside/sample.txt", "content": "test contents"}, sandbox=sandbox,
+    )
+    assert result["status"] == expected
+
+    if expected == "error":
+        assert result["output"].startswith("[sandbox] Access outside allowed folders:")
+        assert not target.exists()
+    else:
+        assert target.read_text(encoding="utf-8") == "test contents"
+
+
+def test_headless_restricted_shell_uses_bubblewrap_or_does_not_execute(mock_chat_api, tmp_path):
+    """Run shell through the production supervisor and reject external reads and writes"""
+    api, chosen, calls = mock_chat_api
+    work = tmp_path / "workspace"
+    work.mkdir()
+    (work / "inside.txt").write_text("workspace data\n", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("external data\n", encoding="utf-8")
+    probe = tmp_path / "unexpected.txt"
+    command = (
+        f"cat inside.txt || exit 1; if cat {shlex.quote(str(outside))}; then exit 2; fi; "
+        f"if touch {shlex.quote(str(probe))}; then exit 3; fi"
+    )
+    result, _ = _real_command(
+        api=api, chosen=chosen, calls=calls, tmp_path=tmp_path, tool="shell",
+        args={"command": command}, sandbox={"mode": "workspace"},
+    )
+    assert not probe.exists()
+    assert "external data" not in result["output"]
+
+    if result["status"] == "ok":
+        assert "workspace data" in result["output"]
+    else:
+        assert result["output"].startswith(("[sandbox] Restricted shell requires Linux with Bubblewrap", "[stderr] bwrap:"))
+        assert "workspace data" not in result["output"]
 
 
 def test_headless_swarm_runs_python_workflow(mock_chat_api, tmp_path):

@@ -56,7 +56,7 @@ class BackgroundManager(Protocol):
 class BackgroundProcessControl(Protocol):
     """Control managed shell processes without exposing process objects"""
 
-    def start_background(self, *, command: str, cwd: str, env: dict[str, str], source_tool_call_id: str = "", visible: bool = True, deliver_result: bool = True, timeout: float = 3600) -> str:
+    def start_background(self, *, command: str, cwd: str, env: dict[str, str], source_tool_call_id: str = "", visible: bool = True, deliver_result: bool = True, timeout: float = 3600, argv: tuple[str, ...] | None = None) -> str:
         """Start a managed shell command and return its job identifier"""
 
     def wait_background_result(self, *, job_id: str) -> ToolResult:

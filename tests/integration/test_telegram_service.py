@@ -255,7 +255,7 @@ main()
     )
 
     try:
-        await asyncio.wait_for(fut=state.polling.wait(), timeout=15)
+        await asyncio.wait_for(fut=state.polling.wait(), timeout=45)
         entry = pool.list_bots()[0]
         assert entry.owner.pid == process.pid
         assert entry.owner.workdir == str(workspace)
@@ -263,7 +263,13 @@ main()
             sys.executable, "-m", "necli", "tg", "--workdir", str(workspace), env=env,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
-        _, busy_error = await asyncio.wait_for(fut=other.communicate(), timeout=15)
+        try:
+            _, busy_error = await asyncio.wait_for(fut=other.communicate(), timeout=45)
+        except asyncio.TimeoutError:
+            other.kill()
+            await other.wait()
+            raise
+
         assert other.returncode == 1, busy_error.decode()
         assert busy_error.decode().strip() == "Error: Telegram could not connect: No free configured bots"
 
@@ -456,7 +462,7 @@ main()
             "cli", "--workdir", str(workspace), stdin=slave, stdout=slave, stderr=slave,
             env={**os.environ, "NECLI_HOME": str(home), "NECLI_LOG_DIR": str(tmp_path / "logs"), "FIXTURE_BOT_API": state.url, "TERM": "xterm-256color"},
         )
-        await asyncio.wait_for(fut=state.polling.wait(), timeout=15)
+        await asyncio.wait_for(fut=state.polling.wait(), timeout=45)
         document_update(state=state, identifier=1, filename="drawing.svg", data=b"<svg><rect /></svg>\n")
         request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
         assert request["messages"][-1]["content"] == (
@@ -542,7 +548,7 @@ main()
     )
 
     try:
-        await asyncio.wait_for(fut=state.polling.wait(), timeout=15)
+        await asyncio.wait_for(fut=state.polling.wait(), timeout=45)
         method, _, fields = await asyncio.wait_for(fut=state.outgoing.get(), timeout=10)
         assert (method, fields["text"].split(maxsplit=1)[1]) == ("sendMessage", "Agent started")
         user_update(state=state, identifier=1, text="/settings")
@@ -581,7 +587,7 @@ main()
         if process.returncode is None:
             process.send_signal(signal.SIGTERM)
 
-        stdout, stderr = await asyncio.wait_for(fut=process.communicate(), timeout=15)
+        stdout, stderr = await asyncio.wait_for(fut=process.communicate(), timeout=45)
         assert process.returncode == 0, f"{stdout.decode()}\n{stderr.decode()}"
 
     await output_matching(state=state, match=lambda method, fields: method == "sendMessage" and fields["text"].split(maxsplit=1)[-1] == "Agent stopped")

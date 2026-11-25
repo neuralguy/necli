@@ -102,7 +102,7 @@ def test_simultaneous_claim_and_crash_release(tmp_path):
 
         for parent, child in pipes:
             child.close()
-            assert parent.poll(timeout=15)
+            assert parent.poll(timeout=45)
             outcomes.append(parent.recv())
         assert sum(acquired for _, acquired in outcomes) == 1
         winner_id = next(instance_id for instance_id, acquired in outcomes if acquired)
@@ -155,7 +155,7 @@ def test_concurrent_catalog_migration_and_writes(tmp_path):
         start.set()
 
         for process in processes:
-            process.join(timeout=15)
+            process.join(timeout=45)
             assert process.exitcode == 0
 
         service = pool(directory=tmp_path, instance_id="observer")

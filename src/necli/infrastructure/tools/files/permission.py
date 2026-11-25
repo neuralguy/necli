@@ -1,6 +1,6 @@
 import os
 
-from necli.application.workspace_context import get_working_dir, resolve_path
+from necli.application.workspace_context import SandboxDenied, get_working_dir, resolve_path
 from necli.core.models.permission import RiskAssessment
 
 
@@ -23,6 +23,8 @@ def assess_write_paths(*, paths: tuple[str, ...], facts: tuple[str, ...]) -> Ris
             return RiskAssessment(level="destructive", facts=facts)
         try:
             resolved = os.path.realpath(filename=str(resolve_path(path=path)))
+        except SandboxDenied:
+            raise
         except (OSError, ValueError):
             return RiskAssessment(level="destructive", facts=facts)
 

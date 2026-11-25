@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from necli.application.workspace_context import sandbox_roots
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
@@ -16,6 +17,7 @@ from necli.core.ports.background import BackgroundProcessControl
 from necli.core.ports.cancellation import CancellationSource
 from necli.infrastructure.configuration.logger import debug, logger
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.infrastructure.tools.runtime.sandbox import sandbox_shell_args
 from necli.infrastructure.tools.shell_process import (
     attach_windows_job,
     close_windows_job,
@@ -227,13 +229,25 @@ def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, worki
         )
 
     working_dir = str(working_directory)
-    env = shell_environment(working_dir=working_dir)
+    roots = sandbox_roots()
+    argv = None
+
+    if roots is None or any(working_directory.resolve().is_relative_to(root) for root in roots):
+        env = shell_environment(working_dir=working_dir)
+    else:
+        env = {"PATH": os.defpath}
+
+    if roots is not None:
+        argv = sandbox_shell_args(command=command, working_directory=working_directory, roots=roots, env=env)
+        env = {}
+
     if call.args["background"]:
         job_id = background.start_background(
             command=command,
             cwd=working_dir,
             env=env,
             source_tool_call_id=call.id,
+            argv=argv,
         )
         return ToolResult(
             name=call.tool_name,
@@ -260,6 +274,7 @@ def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, worki
             visible=False,
             deliver_result=False,
             timeout=foreground_timeout,
+            argv=argv,
         )
         cancel_scope.bind_job(job_id=job_id)
         try:
@@ -272,7 +287,12 @@ def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, worki
             cancel_scope.clear_job(job_id=job_id)
 
     debug(event_name="tool.shell.start", command=command[:100], cwd=working_dir)
-    shell_command, use_shell = shell_process_args(command=command)
+
+    if argv is None:
+        shell_command, use_shell = shell_process_args(command=command)
+    else:
+        shell_command, use_shell = argv, False
+
     run_kwargs = {
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
@@ -283,8 +303,10 @@ def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, worki
         "env": env,
     }
     if sys.platform != "win32":
-        run_kwargs["executable"] = "/bin/bash"
         run_kwargs["start_new_session"] = True
+
+        if use_shell:
+            run_kwargs["executable"] = "/bin/bash"
     else:
         run_kwargs["creationflags"] = windows_suspended_creation_flags()
 

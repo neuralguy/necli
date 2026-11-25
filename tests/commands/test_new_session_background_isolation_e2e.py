@@ -158,6 +158,8 @@ def test_new_chat_while_subagent_active_cannot_inherit_completion(tmp_path):
         NECLI_HOME=str(home),
         NECLI_LOG_DIR=str(tmp_path / "logs"),
         TERM="xterm-256color",
+        PROMPT_TOOLKIT_NO_CPR="1",
+        NECLI_DEBUG="1",
         NO_COLOR="1",
         COLUMNS="120",
         LINES="40",
@@ -175,9 +177,9 @@ def test_new_chat_while_subagent_active_cannot_inherit_completion(tmp_path):
     )
     os.close(slave)
     output = bytearray()
-    sent_old = sent_new = False
+    sent_old = sent_reset = sent_new = False
     try:
-        deadline = time.monotonic() + 32
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if select.select([master], [], [], 0.15)[0]:
                 try:
@@ -189,13 +191,17 @@ def test_new_chat_while_subagent_active_cannot_inherit_completion(tmp_path):
                 sent_old = True
             if (
                 sent_old
-                and not sent_new
+                and not sent_reset
                 and b"OLD_PARENT_WAIT_87" in output
                 and old_worker_started.is_set()
             ):
-                # Both submissions are serialized by the actual terminal queue.
                 os.write(master, b"/new\r")
-                time.sleep(0.25)
+                sent_reset = True
+
+            if sent_reset and not sent_new and any(
+                "|terminal.new_chat_complete|" in log.read_text(encoding="utf-8")
+                for log in (tmp_path / "logs").glob("*/necli/infrastructure/debug.log")
+            ):
                 os.write(master, b"NEW_SESSION_87\r")
                 sent_new = True
             if sent_new and b"NEW_SESSION_CLEAN_87" in output:

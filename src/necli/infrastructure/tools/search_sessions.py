@@ -116,4 +116,5 @@ TOOL = RegisteredTool(
     handler=execute_unbound,
     permission_assessor=assess_permission,
     permission_required=False,
+    requires_unrestricted_filesystem=True,
 )

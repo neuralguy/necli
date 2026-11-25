@@ -164,7 +164,7 @@ def test_ui_diff_toggle_and_block_navigation_in_terminal(tmp_path):
         rig.until(predicate=lambda: 'inline' in appearance.read_text(encoding="utf-8"), timeout=15)
         start = len(rig.output)
         os.write(rig.master, b"\x1b[A\r")
-        rig.until(predicate=lambda: b"Compact mode" in rig.output[start:], timeout=15)
+        rig.until(predicate=lambda: b"Full mode" in rig.output[start:], timeout=15)
         start = len(rig.output)
         os.write(rig.master, b"\r")
         rig.until(predicate=lambda: b"Choose blocks shown fully" in rig.output[start:], timeout=15)

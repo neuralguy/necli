@@ -205,6 +205,7 @@ def compact_title_text(
 
     if is_background_shell:
         txt.append(ui.settings.get(key="symbols.hourglass"), style=t(role="dim_text", settings=ui.settings))
+        txt.append(" ")
 
     raw_path = args.get("path", "")
 

@@ -4,12 +4,20 @@ from __future__ import annotations
 import difflib
 from pathlib import Path
 
+from necli.application.workspace_context import SandboxDenied, checked_path
 from necli.core.models.tools import ToolCall
 
 def _read_lines(path: Path) -> tuple[str, ...] | None:
-    if not path.is_file():
+    """Read a tracked file only if it remains inside the tool policy"""
+    try:
+        target = checked_path(path=path)
+    except SandboxDenied:
         return None
-    return tuple(path.read_bytes().decode("utf-8", errors="replace").splitlines())
+
+    if not target.is_file():
+        return None
+
+    return tuple(target.read_bytes().decode("utf-8", errors="replace").splitlines())
 
 
 def _ranges(before: tuple[str, ...] | None, after: tuple[str, ...] | None) -> tuple[str, ...]:

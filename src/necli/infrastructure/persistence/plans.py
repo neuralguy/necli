@@ -19,7 +19,7 @@ class MarkdownPlanRepository:
         """Parse the persisted checklist"""
         path = self.directory / ".plan.md"
 
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             return None
 
         goal = ""

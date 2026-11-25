@@ -2,36 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
 from types import SimpleNamespace
 
 from necli.interfaces.cli.ui.shell import Shell
-from tests.integration.test_checkpoint93_terminal_e2e import TerminalRig
-
-_ANSI_STYLE = re.compile(rb"\x1b\[[0-9;]*m")
-_WORKING_SECONDS = re.compile(rb"Working(?:\s+\([^)]*\))?\s+(\d+)s")
-
-
-def _observed_working_seconds(data: bytearray) -> set[int]:
-    """Read full timer headers and timer-specific cursor redraws from terminal output."""
-    output = bytes(data)
-    headers = _ANSI_STYLE.sub(b"", output).replace(b"\x1b[C", b" ")
-    seconds = {int(value) for value in _WORKING_SECONDS.findall(headers)}
-
-    if not seconds:
-        return seconds
-
-    for fragment in output.split(b"\x1b[4A\x1b[5C\x1b[0m")[1:]:
-        value, separator, _ = fragment.partition(b"\x1b[0m\r")
-
-        if separator and value.isdigit():
-            seconds.add(int(value))
-
-    return seconds
-
+from tests.integration.test_checkpoint93_terminal_e2e import TerminalRig, observed_working_seconds
 
 
 def test_working_timer_advances_while_sse_chunks_are_delayed(tmp_path):
@@ -79,7 +56,7 @@ def test_working_timer_advances_while_sse_chunks_are_delayed(tmp_path):
 
         # The API connection is open, but it has sent *no* model event yet.
         rig.until(
-            lambda: any(second >= 2 for second in _observed_working_seconds(rig.output)), timeout=7
+            lambda: any(second >= 2 for second in observed_working_seconds(data=rig.output)), timeout=7
         )
         assert not first_sent.is_set()
 
@@ -92,7 +69,7 @@ def test_working_timer_advances_while_sse_chunks_are_delayed(tmp_path):
         # initial full header its timer increments are ANSI cursor edits,
         # not repeated literal "Working 5s" strings.
         rig.until(
-            lambda: any(second >= 5 for second in _observed_working_seconds(rig.output)),
+            lambda: any(second >= 5 for second in observed_working_seconds(data=rig.output)),
             timeout=7,
         )
         assert not allow_second.is_set()

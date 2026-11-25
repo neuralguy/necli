@@ -52,38 +52,11 @@ def test_statusline_toggles_persist_and_terminal_remains_usable(tmp_path):
 
             rig.until(predicate=accepted, timeout=15)
 
-        def close_menu():
-            """Await an input-loop command acknowledgment after cancelling the overlay"""
-            os.write(rig.master, b"\x03")
-            offset = len(rig.output)
-            last_probe = 0.0
-
-            def input_ready():
-                """Retry the local probe if its first submission reached the closing overlay"""
-                nonlocal last_probe
-                output = rig.output[offset:]
-
-                if (
-                    b"Command /statusline_input_probe not found. See /help." in output
-                    or "Команда /statusline_input_probe не найдена".encode() in output
-                ):
-                    return True
-
-                now = time.monotonic()
-
-                if now - last_probe >= 0.25:
-                    rig.send(text="/statusline_input_probe")
-                    last_probe = now
-
-                return False
-
-            rig.until(predicate=input_ready, timeout=15)
-
         rig.send(text="/statusline")
         toggle_master(enabled=False)
         os.write(rig.master, b"\x1b[B\r")
         rig.until(predicate=lambda: saved_status().get("provider") is False, timeout=15)
-        close_menu()
+        rig.return_to_input()
         assert dict(saved_status()) == {"enabled": False, "provider": False}
         assert rig.requests == []
         rig.send(text="/statusline")
@@ -108,7 +81,7 @@ def test_statusline_toggles_persist_and_terminal_remains_usable(tmp_path):
         assert "sub" in preview
         assert "demo-branch +10 ~3 -2" in preview
         assert "queued 2" in preview
-        close_menu()
+        rig.return_to_input()
         assert dict(saved_status()) == {"enabled": True, "provider": True}
         rig.send(text="check statusline changes")
 

@@ -203,4 +203,5 @@ TOOL = RegisteredTool(
     ),
     handler=execute_web_fetch,
     permission_assessor=assess_permission,
+    requires_unrestricted_filesystem=True,
 )

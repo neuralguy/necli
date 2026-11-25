@@ -2,7 +2,7 @@ from itertools import groupby
 from pathlib import Path
 from stat import S_ISREG
 
-from necli.application.workspace_context import get_working_dir
+from necli.application.workspace_context import checked_path, get_working_dir
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
@@ -39,6 +39,8 @@ def create_telegram_send_tool(*, delivery: FileDeliveryPort) -> RegisteredTool:
 
                     if not path.is_absolute():
                         path = Path(get_working_dir()) / path
+
+                    path = checked_path(path=path)
 
                     if not S_ISREG(path.stat().st_mode):
                         raise ValueError("Not a regular file")

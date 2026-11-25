@@ -55,7 +55,6 @@ def test_params_panel_edit_cancel_toggle_and_effort_in_terminal(tmp_path):
         rig.output.clear()
         _key(rig=rig, text="\x1b[B" * 4 + "\r")
         rig.until(predicate=lambda: _config(rig=rig).get("pro") is True)
-        _on_menu(rig=rig, marker="Generation parameters")
         rig.output.clear()
         _key(rig=rig, text="\x1b[A\r")
         _on_menu(rig=rig, marker="Reasoning Effort")

@@ -128,7 +128,7 @@ async def test_public_tool_rejects_schema_and_crop_sum_without_writing(tmp_path)
     registry = ToolRegistry()
     registry.register(tool=TOOL)
     settings = Mock()
-    settings.get.return_value = []
+    settings.get.side_effect = lambda *, key, default=None: default
     hooks = Mock()
     hooks.run.return_value = {}
     executor = RegistryToolExecutor(

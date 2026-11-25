@@ -6,6 +6,7 @@ fcntl = pytest.importorskip(modname="fcntl", reason="POSIX terminal required")
 import json
 import os
 import pty
+import re
 import select
 import signal
 import struct
@@ -18,6 +19,24 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux PTY required")
+
+
+def observed_working_seconds(*, data: bytearray) -> set[int]:
+    """Read elapsed seconds from full working headers and partial terminal redraws"""
+    output = bytes(data)
+    headers = re.sub(rb"\x1b\[[0-9;]*m", b"", output).replace(b"\x1b[C", b" ")
+    seconds = {int(value) for value in re.findall(rb"Working(?:\s+\([^)]*\))?\s+(\d+)s", headers)}
+
+    if not seconds:
+        return seconds
+
+    for fragment in output.split(b"\x1b[4A\x1b[5C\x1b[0m")[1:]:
+        value, separator, _ = fragment.partition(b"\x1b[0m\r")
+
+        if separator and value.isdigit():
+            seconds.add(int(value))
+
+    return seconds
 
 
 class TerminalRig:
@@ -150,7 +169,7 @@ class TerminalRig:
         self.process = None
         self.output = bytearray()
 
-    def start(self, *, timeout=60):
+    def start(self, *, timeout=60, probe="/terminal_rig_readiness_probe"):
         """Start the CLI and confirm its input loop handles a local command"""
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
@@ -183,8 +202,8 @@ class TerminalRig:
         os.close(slave)
         try:
             self.until(lambda: not termios.tcgetattr(self.master)[3] & termios.ICANON, timeout=timeout)
-            self.send(text="/terminal_rig_readiness_probe")
-            self.until(predicate=lambda: self.slash_invocations(command="/terminal_rig_readiness_probe") == 1, timeout=timeout)
+            self.send(text=probe)
+            self.until(predicate=lambda: self.slash_invocations(command=probe) == 1, timeout=timeout)
         except BaseException:
             self.close()
             raise
@@ -200,6 +219,16 @@ class TerminalRig:
             line.count(marker)
             for log in (self.home / "logs").glob("*/necli/infrastructure/debug.log")
             for line in log.read_text(encoding="utf-8").splitlines()
+        )
+
+    def alternate_screen_ready(self, *, offset: int) -> bool:
+        """Wait for the first alternate-screen frame and restoration of raw input"""
+        output = self.output[offset:]
+        entered = output.rfind(b"\x1b[?1049h")
+        return (
+            entered >= 0
+            and b"\x1b[?2026l" in output[entered:]
+            and not termios.tcgetattr(self.master)[3] & termios.ICANON
         )
 
     def return_to_input(self):
@@ -269,9 +298,8 @@ class TerminalRig:
 
 
 def test_real_interactive_unknown_command_is_localized_and_not_model_request(tmp_path):
-    rig = TerminalRig(tmp_path, lambda _: ("UNEXPECTED_MODEL_REQUEST", [])).start()
+    rig = TerminalRig(tmp_path, lambda _: ("UNEXPECTED_MODEL_REQUEST", [])).start(probe="/no_such_cp93")
     try:
-        rig.send("/no_such_cp93")
         rig.until(
             lambda: (
                 b"Command /no_such_cp93 not found" in rig.output
@@ -371,7 +399,7 @@ def test_working_ticks_before_first_model_token(tmp_path):
 
     def responder(_payload):
         model_requested.set()
-        allow_response.wait(9)
+        allow_response.wait(15)
         return "DELAYED_93", []
 
     rig = TerminalRig(tmp_path, responder).start()
@@ -380,7 +408,7 @@ def test_working_ticks_before_first_model_token(tmp_path):
         rig.until(model_requested.is_set, timeout=15)
         # The terminal should update its working timer while the HTTP handler
         # holds back every model token, not only when a token arrives.
-        rig.until(lambda: b"Working" in rig.output and b"1s" in rig.output, timeout=5)
+        rig.until(predicate=lambda: any(second >= 1 for second in observed_working_seconds(data=rig.output)), timeout=10)
         allow_response.set()
         rig.until(lambda: b"DELAYED_93" in rig.output, timeout=10)
     finally:

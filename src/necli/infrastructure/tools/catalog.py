@@ -1,6 +1,7 @@
 from copy import deepcopy
 from dataclasses import replace
 
+from necli.application.sandbox import SandboxMode, SandboxSettings
 from necli.core.models.mode import AgentMode
 from necli.core.models.tools import ToolDescriptor
 from necli.core.ports.settings import SettingsPort
@@ -49,6 +50,13 @@ class RegistryToolCatalog:
 
     def _project_descriptor(self, *, tool: RegisteredTool, mode: AgentMode) -> ToolDescriptor | None:
         """Check live availability and resolve the schema for the supplied mode"""
+        if tool.requires_unrestricted_filesystem:
+            try:
+                if SandboxSettings.load(settings=self.settings).mode is not SandboxMode.ALL:
+                    return None
+            except ValueError:
+                return None
+
         if tool.available is not None and not tool.available():
             return None
 

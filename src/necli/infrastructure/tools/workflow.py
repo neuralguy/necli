@@ -293,4 +293,5 @@ TOOL = RegisteredTool(
         category="agent", result_kind="workflow",
     ),
     handler=execute_unbound, permission_assessor=assess_permission,
+    requires_unrestricted_filesystem=True,
 )

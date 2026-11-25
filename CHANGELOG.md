@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.42.0] — 2026-11-25
+
+### Added
+
+- **Configurable filesystem isolation via `/sandbox`** lets agent tools access all folders, only the current workspace, or only explicitly allowed folders. The setting persists, applies to subagent tools, and cannot be overridden by tool permissions
+- **Restricted shell execution** runs foreground and background commands through Bubblewrap on Linux without access to the host network. Commands fail rather than run unconfined if Bubblewrap is unavailable
+
 ## [3.41.0] — 2026-11-25
 
 Version 3.41 adds a Python workflow to swarm mode and stabilizes workflow launching

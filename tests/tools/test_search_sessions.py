@@ -37,7 +37,7 @@ def runtime(tmp_path):
     registry = ToolRegistry()
     registry.register(tool=TOOL)
     settings = Mock()
-    settings.get.return_value = []
+    settings.get.side_effect = lambda *, key, default=None: default
     hooks = Mock()
     hooks.run.return_value = {}
     factory = RegistryRunToolServicesFactory(
@@ -115,7 +115,7 @@ async def test_reversed_date_range_is_rejected(runtime):
 
 async def test_disabled_tool_cannot_search(runtime):
     """Honor existing persisted tool disablement"""
-    runtime.settings.get.return_value = ["search_sessions"]
+    runtime.settings.get.side_effect = lambda *, key, default=None: {"disabled_tools": ["search_sessions"]}.get(key, default)
     result = await execute(runtime=runtime, arguments={"query": "Решение"})
 
     assert result.status == "error"

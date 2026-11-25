@@ -1,5 +1,6 @@
 import necli.interfaces.cli.commands.definitions.interactive as interactive
 import necli.interfaces.cli.commands.definitions.session as session
+from necli.interfaces.cli.commands.menus.sandbox import sandbox_interactive
 
 COMMAND_ACTIONS = {
     "/new": session.new,
@@ -15,6 +16,7 @@ COMMAND_ACTIONS = {
     "/autoprune": interactive.autoprune,
     "/proxy": interactive.proxy,
     "/permissions": interactive.permissions,
+    "/sandbox": sandbox_interactive,
     "/tools": interactive.tools,
     "/skills": interactive.skills,
     "/plugin": interactive.plugin,

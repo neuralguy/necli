@@ -23,6 +23,7 @@ class RegisteredTool:
     mode_schema: Callable[..., dict[str, Any]] | None = None
     available: Callable[[], bool] | None = None
     prepare: Callable[..., Any] | None = None
+    requires_unrestricted_filesystem: bool = False
 
 
 class ToolRegistry:
