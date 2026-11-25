@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import uuid
@@ -423,7 +422,6 @@ class AnthropicProvider(BaseProvider):
 
     async def ainvoke(self, messages: list[BaseMessage], **kwargs) -> AIMessage:
         self.refresh_credentials()
-        self._reset_api_credential_index()
         params = self._build_params_anthropic(**kwargs)
         system_prompt, msgs = self._convert_messages_anthropic(messages)
         if self._system_as_first_message:
@@ -463,7 +461,6 @@ class AnthropicProvider(BaseProvider):
 
     async def astream(self, messages: list[BaseMessage], **kwargs) -> AsyncIterator[AIMessageChunk]:
         self.refresh_credentials()
-        self._reset_api_credential_index()
         params = self._build_params_anthropic(**kwargs)
         system_prompt, msgs = self._convert_messages_anthropic(messages)
         if self._system_as_first_message:
@@ -498,74 +495,8 @@ class AnthropicProvider(BaseProvider):
                     f"[CACHE DEBUG STREAM]   msg[{i}] role={msg.get('role')} text_len={len(str(content))}"
                 )
 
-        last_error: Exception | None = None
-        attempt = 0
-        rate_limit_rotations = 0
-        while attempt < self.max_retries:
-            yielded_any = False
-            try:
-                async for chunk in self._astream_anthropic(params):
-                    yielded_any = True
-                    yield chunk
-                return
-            except _RetryableStreamError as e:
-                last_error = e
-                if e.status_code == 429 and not yielded_any:
-                    rate_limit_rotations = await self._handle_rate_limit(
-                        e.status_code,
-                        last_error,
-                        rate_limit_rotations,
-                    )
-                    continue
-                if yielded_any:
-                    raise
-                if attempt < self.max_retries - 1:
-                    delay = self._calc_backoff(attempt)
-                    logger.warning(
-                        f"{self._provider_name} stream HTTP {e.status_code} | "
-                        f"attempt={attempt + 1}/{self.max_retries} | retry in {delay:.1f}s"
-                    )
-                    await asyncio.sleep(delay)
-                attempt += 1
-            except (asyncio.TimeoutError, httpx.TimeoutException) as e:
-                last_error = TimeoutError(f"Stream timeout: {e}")
-                if yielded_any:
-                    raise last_error from e
-                if attempt < self.max_retries - 1:
-                    delay = self._calc_backoff(attempt)
-                    logger.warning(
-                        f"{self._provider_name} stream timeout | "
-                        f"attempt={attempt + 1}/{self.max_retries} | retry in {delay:.1f}s"
-                    )
-                    await asyncio.sleep(delay)
-                attempt += 1
-            except (
-                httpx.RemoteProtocolError,
-                httpx.ReadError,
-                httpx.ProtocolError,
-            ) as e:
-                # Сервер оборвал SSE-стрим. Если уже наpyield'или часть —
-                # повтор приведёт к дублированию, поэтому пробрасываем выше.
-                if yielded_any:
-                    logger.warning(
-                        f"{self._provider_name} stream dropped mid-response, partial yielded: "
-                        f"{type(e).__name__}: {e}"
-                    )
-                    raise
-                last_error = e
-                if attempt < self.max_retries - 1:
-                    delay = self._calc_backoff(attempt)
-                    logger.warning(
-                        f"{self._provider_name} stream dropped pre-yield | "
-                        f"{type(e).__name__}: {e} | "
-                        f"attempt={attempt + 1}/{self.max_retries} | retry in {delay:.1f}s"
-                    )
-                    await asyncio.sleep(delay)
-                attempt += 1
-
-        raise ValueError(
-            f"{self._provider_name} stream error after {self.max_retries} attempts: {last_error}"
-        )
+        async for chunk in self._astream_anthropic(params=params):
+            yield chunk
 
     async def _astream_anthropic(self, params: dict[str, Any]) -> AsyncIterator[AIMessageChunk]:
         dynamic_timeout = self._calc_timeout(params)
@@ -885,77 +816,22 @@ class AnthropicProvider(BaseProvider):
         name = self._provider_name
         url = self._build_request_url()
         dynamic_timeout = self._calc_timeout(params)
-        last_error: Exception | None = None
-        attempt = 0
-        rate_limit_rotations = 0
+        await self._throttle_rpm()
+        headers = self._get_headers()
+        client_kwargs = self._http_client_kwargs(dynamic_timeout=dynamic_timeout)
 
-        while attempt < self.max_retries:
-            await self._throttle_rpm()
-            headers = self._get_headers()
-            client_kwargs = self._http_client_kwargs(dynamic_timeout)
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            resp = await client.post(url=url, json=params, headers=headers)
 
-            try:
-                async with httpx.AsyncClient(**client_kwargs) as client:
-                    resp = await client.post(url, json=params, headers=headers)
-                if resp.status_code == 200:
-                    try:
-                        data = resp.json()
-                        log_api_raw(data)
-                        return data
-                    except (json.JSONDecodeError, ValueError) as je:
-                        # Битое/неполное тело при HTTP 200 — это НЕ наш
-                        # «бизнес» ValueError ниже (который мы намеренно
-                        # пробрасываем без ретрая). Лечим как транзиентный сбой.
-                        last_error = ValueError(f"{name} API Error: malformed JSON body: {je}")
-                        delay = self._calc_backoff(attempt)
-                        logger.warning(
-                            f"{name} malformed JSON body | "
-                            f"attempt={attempt + 1}/{self.max_retries} | retry in {delay:.1f}s"
-                        )
-                        await asyncio.sleep(delay)
-                        attempt += 1
-                        continue
-                if resp.status_code == 429:
-                    last_error = ValueError(f"{name} API Error {resp.status_code}: {resp.text}")
-                    rate_limit_rotations = await self._handle_rate_limit(
-                        resp.status_code,
-                        last_error,
-                        rate_limit_rotations,
-                    )
-                    continue
-                if resp.status_code in self._RETRYABLE_STATUS_CODES:
-                    last_error = ValueError(f"{name} API Error {resp.status_code}: {resp.text}")
-                    delay = self._calc_backoff(attempt)
-                    logger.warning(
-                        f"{name} HTTP {resp.status_code} | "
-                        f"attempt={attempt + 1}/{self.max_retries} | retry in {delay:.1f}s"
-                    )
-                    await asyncio.sleep(delay)
-                    attempt += 1
-                    continue
-                raise ValueError(f"{name} API Error {resp.status_code}: {resp.text}")
-            except (asyncio.TimeoutError, httpx.TimeoutException) as e:
-                delay = self._calc_backoff(attempt)
-                logger.warning(
-                    f"{name} timeout | attempt={attempt + 1}/{self.max_retries} | retry in {delay:.1f}s | {e}"
-                )
-                last_error = TimeoutError(f"Request timeout: {e}")
-                attempt += 1
-                if attempt < self.max_retries:
-                    await asyncio.sleep(delay)
-            except ValueError:
-                raise
-            except httpx.TransportError as e:
-                delay = self._calc_backoff(attempt)
-                logger.warning(
-                    f"{name} transport error | attempt={attempt + 1}/{self.max_retries} | retry in {delay:.1f}s | {e}"
-                )
-                last_error = e
-                attempt += 1
-                if attempt < self.max_retries:
-                    await asyncio.sleep(delay)
+        if resp.status_code in (*self._RETRYABLE_STATUS_CODES, *self._CREDENTIAL_ROTATE_STATUS_CODES):
+            raise _RetryableStreamError(status_code=resp.status_code, message=f"{name} API Error {resp.status_code}: {resp.text}")
 
-        raise ValueError(f"{name} API Error after {self.max_retries} attempts: {last_error}")
+        if resp.status_code != 200:
+            raise ValueError(f"{name} API Error {resp.status_code}: {resp.text}")
+
+        data = resp.json()
+        log_api_raw(data)
+        return data
 
     async def _aiohttp_post_raw(self, params: dict[str, Any]) -> dict[str, Any]:
         """Альтернативный POST через aiohttp (обход httpx TLS fingerprint блокировки)."""
@@ -964,43 +840,23 @@ class AnthropicProvider(BaseProvider):
 
         url = self._build_request_url()
         timeout = aiohttp.ClientTimeout(total=self._calc_timeout(params), connect=30)
-        last_error: Exception | None = None
-        rate_limit_rotations = 0
-        for attempt in range(self.max_retries):
-            await self._throttle_rpm()
-            headers = self._get_headers()
-            proxy = self._get_proxy() or None
-            try:
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.post(url, json=params, headers=headers, proxy=proxy) as resp:
-                        text = await resp.text()
-                        if resp.status == 200:
-                            data = json.loads(text)
-                            log_api_raw(data)
-                            return data
-                        if resp.status == 429:
-                            last_error = ValueError(
-                                f"{self._provider_name} HTTP {resp.status}: {text[:200]}"
-                            )
-                            rate_limit_rotations = await self._handle_rate_limit(
-                                resp.status,
-                                last_error,
-                                rate_limit_rotations,
-                            )
-                            continue
-                        if resp.status in self._RETRYABLE_STATUS_CODES:
-                            last_error = ValueError(
-                                f"{self._provider_name} HTTP {resp.status}: {text[:200]}"
-                            )
-                            await asyncio.sleep(self._calc_backoff(attempt))
-                            continue
-                        raise ValueError(f"{self._provider_name} HTTP {resp.status}: {text[:400]}")
-            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                last_error = e
-                await asyncio.sleep(self._calc_backoff(attempt))
-        raise ValueError(
-            f"{self._provider_name} API Error after {self.max_retries} attempts: {last_error}"
-        )
+        await self._throttle_rpm()
+        headers = self._get_headers()
+        proxy = self._get_proxy() or None
+
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(url=url, json=params, headers=headers, proxy=proxy) as resp:
+                text = await resp.text()
+
+                if resp.status in (*self._RETRYABLE_STATUS_CODES, *self._CREDENTIAL_ROTATE_STATUS_CODES):
+                    raise _RetryableStreamError(status_code=resp.status, message=f"{self._provider_name} HTTP {resp.status}: {text[:200]}")
+
+                if resp.status != 200:
+                    raise ValueError(f"{self._provider_name} HTTP {resp.status}: {text[:400]}")
+
+                data = json.loads(s=text)
+                log_api_raw(data)
+                return data
 
     def _parse_anthropic_response(self, data: dict[str, Any]) -> AIMessage:
         content_blocks = data.get("content") or []
@@ -1068,7 +924,6 @@ def create_anthropic_provider(
         temperature=kwargs.get("temperature"),
         max_tokens=kwargs.get("max_tokens", 4096),
         timeout=definition.timeout or 300,
-        max_retries=definition.max_retries or 3,
     )
     provider._provider_name = definition.name
     provider._provider_id = definition.id

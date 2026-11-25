@@ -42,26 +42,7 @@ async def gather_proof(working_dir: str) -> str:
     return f"Working directory: {working_dir}\nToday's date: {date_text}"
 
 
-MAX_PROXY_ERROR_RETRIES = 3
 MAX_TRUNCATION_RETRIES = 3
-
-
-def is_api_proxy_error(text: str) -> bool:
-    """Identify proxy failures that warrant a continuation request"""
-
-    if not text:
-        return False
-
-    normalized_text = text.strip().lower()
-
-    if "request aborted" in normalized_text and "ask_proxy" in normalized_text:
-        return True
-
-    return (
-        "http error" in normalized_text
-        and ("502" in normalized_text or "503" in normalized_text or "524" in normalized_text)
-        and "ask_proxy" in normalized_text
-    )
 
 
 def is_likely_truncated(text: str) -> bool:

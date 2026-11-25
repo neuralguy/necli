@@ -104,9 +104,10 @@ class BaseProvider:
         temperature: float | None = None,
         max_tokens: int | None = None,
         timeout: int = 120,
-        max_retries: int = 3,
         streaming: bool = True,
         reasoning_effort: str | None = None,
+        pro: bool = False,
+        fast: bool = False,
         thinking: bool | None = None,
         configuration: ApiConfiguration | None = None,
     ) -> None:
@@ -115,9 +116,10 @@ class BaseProvider:
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout
-        self.max_retries = max_retries
         self.streaming = streaming
         self.reasoning_effort = reasoning_effort
+        self.pro = pro
+        self.fast = fast
         self.thinking = thinking
 
         # Переопределяются наследниками / фабриками
@@ -145,10 +147,6 @@ class BaseProvider:
         self._rpm_lock = threading.Lock()
         self._cache_creation_factor: float = 1.25
         self._cache_read_factor: float = 0.1
-
-    @staticmethod
-    def _calc_backoff(attempt: int, base: float = 2.0, maximum: float = 8.0) -> float:
-        return min(base * (2**attempt), maximum)
 
     def _calc_timeout(self, params: dict[str, Any], base: int = 20) -> int:
         messages = params.get("messages", [])
@@ -210,9 +208,6 @@ class BaseProvider:
 
         return kwargs
 
-    def _credential_count(self) -> int:
-        return max(1, len(self._api_credentials))
-
     def _main_credential_index(self) -> int:
         for index, credential in enumerate(self._api_credentials):
             if credential.get("main"):
@@ -232,39 +227,6 @@ class BaseProvider:
             f"{self._provider_name} rotating API key | reason={reason} | "
             f"key={self._credential_index + 1}/{len(self._api_credentials)}"
         )
-
-    async def _handle_rate_limit(
-        self,
-        status_code: int,
-        last_error: Exception,
-        rate_limit_rotations: int,
-    ) -> int:
-        """Обработка rate limit (429): ждём 5/10/15/30с и ротируем ключ
-        (при нескольких ключах) либо ретраим на том же ключе.
-
-        Возвращает новый счётчик ротаций/ретраев. При исчерпании задержек
-        поднимает ValueError.
-        """
-        _RATE_LIMIT_DELAYS: tuple[float, ...] = (5.0, 10.0, 15.0, 30.0)
-
-        if rate_limit_rotations >= len(_RATE_LIMIT_DELAYS):
-            raise ValueError(
-                f"{self._provider_name} API Error {status_code}: all "
-                f"{self._credential_count()} configured API key(s) failed: {last_error}"
-            ) from last_error
-
-        delay = _RATE_LIMIT_DELAYS[rate_limit_rotations]
-        rate_limit_rotations += 1
-
-        if self._credential_count() > 1:
-            self._rotate_api_credential(f"HTTP {status_code}")
-
-        logger.warning(
-            f"{self._provider_name} HTTP {status_code} rate limit | "
-            f"пауза {delay:.0f}с | попытка {rate_limit_rotations}/{len(_RATE_LIMIT_DELAYS)}"
-        )
-        await asyncio.sleep(delay)
-        return rate_limit_rotations
 
     async def _throttle_rpm(self) -> None:
         """Ждёт, если текущий ключ превысил свой per-key RPM-лимит.
@@ -383,8 +345,18 @@ class BaseProvider:
             params["max_tokens"] = max_tokens
 
         effort = kwargs.get("reasoning_effort", self.reasoning_effort)
-        if effort:
+
+        if kwargs.get("pro", self.pro):
+            params["reasoning"] = {"mode": "pro"}
+
+            if effort:
+                params["reasoning"]["effort"] = effort
+
+        elif effort:
             params["reasoning_effort"] = effort
+
+        if kwargs.get("fast", self.fast):
+            params["service_tier"] = "priority"
 
         thinking = kwargs.get("thinking", self.thinking)
         if thinking is not None:
@@ -481,7 +453,6 @@ class BaseProvider:
 
     async def ainvoke(self, messages: list[BaseMessage], **kwargs) -> AIMessage:
         self.refresh_credentials()
-        self._reset_api_credential_index()
         params = self._build_params(**kwargs)
         params["messages"] = self._convert_messages(messages)
         if tools := kwargs.get("tools"):
@@ -496,7 +467,6 @@ class BaseProvider:
         **kwargs,
     ) -> AsyncIterator[AIMessageChunk]:
         self.refresh_credentials()
-        self._reset_api_credential_index()
         params = self._build_params(**kwargs)
         params["messages"] = self._convert_messages(messages)
         params["stream"] = True
@@ -511,64 +481,8 @@ class BaseProvider:
 
         self._apply_openai_compatible_cache_control(params)
 
-        async def _retry_or_reraise(exc: Exception, reason: str, *, partial_aborts: bool) -> None:
-            # Единая обработка ретраябельных ошибок стрима. partial_aborts=True
-            # означает, что при уже отданной части ответа повтор продублирует
-            # контент → пробрасываем наверх. Иначе спим перед следующей попыткой.
-            if partial_aborts and yielded_any:
-                logger.warning(
-                    f"{self._provider_name} stream {reason} after partial yield, not retrying"
-                )
-                raise exc
-            if attempt < self.max_retries - 1:
-                delay = self._calc_backoff(attempt)
-                logger.warning(
-                    f"{self._provider_name} stream {reason} | "
-                    f"attempt={attempt + 1}/{self.max_retries} | retry in {delay:.1f}s"
-                )
-                await asyncio.sleep(delay)
-
-        attempt = 0
-        rate_limit_rotations = 0
-        last_error: Exception | None = None
-        while attempt < self.max_retries:
-            yielded_any = False
-            try:
-                async for chunk in self._astream_attempt(params):
-                    yielded_any = True
-                    yield chunk
-                return
-            except _RetryableStreamError as e:
-                last_error = e
-                if e.status_code in self._CREDENTIAL_ROTATE_STATUS_CODES and not yielded_any:
-                    rate_limit_rotations = await self._handle_rate_limit(
-                        e.status_code,
-                        last_error,
-                        rate_limit_rotations,
-                    )
-                    continue
-                await _retry_or_reraise(e, f"HTTP {e.status_code}", partial_aborts=True)
-                attempt += 1
-                continue
-            except (asyncio.TimeoutError, httpx.TimeoutException) as e:
-                last_error = TimeoutError(f"Stream timeout: {e}")
-                await _retry_or_reraise(last_error, "timeout", partial_aborts=True)
-                attempt += 1
-            except (
-                httpx.RemoteProtocolError,
-                httpx.ReadError,
-                httpx.ProtocolError,
-            ) as e:
-                # Сервер оборвал SSE-стрим (peer closed / incomplete chunked read).
-                last_error = e
-                await _retry_or_reraise(
-                    e, f"dropped ({type(e).__name__}: {e})", partial_aborts=True
-                )
-                attempt += 1
-
-        raise ValueError(
-            f"{self._provider_name} stream error after {self.max_retries} attempts: {last_error}"
-        )
+        async for chunk in self._astream_attempt(params=params):
+            yield chunk
 
     async def _astream_attempt(self, params: dict[str, Any]) -> AsyncIterator[AIMessageChunk]:
         await self._throttle_rpm()
@@ -963,99 +877,30 @@ class BaseProvider:
                 f"{self._provider_name}: failed to parse response: {type(e).__name__}: {e}"
             ) from e
 
-    async def _retry_request(
-        self,
-        make_request,
-        max_attempts: int | None = None,
-    ):
-        """Общая retry-логика для не-стриминговых HTTP-запросов.
-
-        make_request(attempt) — async-фабрика запроса, возвращающая httpx.Response
-        или бросающая _RetryableStreamError / timeout / transport-ошибку.
-        """
-        attempts = max_attempts or self.max_retries
-        name = self._provider_name
-        last_error: Exception | None = None
-        rate_limit_rotations = 0
-
-        for attempt in range(attempts):
-            try:
-                return await make_request(attempt)
-            except _RetryableStreamError as e:
-                last_error = e
-                if e.status_code in self._CREDENTIAL_ROTATE_STATUS_CODES:
-                    rate_limit_rotations = await self._handle_rate_limit(
-                        e.status_code,
-                        last_error,
-                        rate_limit_rotations,
-                    )
-                    continue
-                if attempt < attempts - 1:
-                    delay = self._calc_backoff(attempt)
-                    logger.warning(
-                        f"{name} HTTP {e.status_code} | "
-                        f"attempt={attempt + 1}/{attempts} | retry in {delay:.1f}s"
-                    )
-                    await asyncio.sleep(delay)
-                    continue
-                raise
-            except (asyncio.TimeoutError, httpx.TimeoutException) as e:
-                last_error = TimeoutError(f"Request timeout: {e}")
-                if attempt < attempts - 1:
-                    await asyncio.sleep(self._calc_backoff(attempt))
-            except httpx.TransportError as e:
-                last_error = e
-                if attempt < attempts - 1:
-                    await asyncio.sleep(self._calc_backoff(attempt))
-
-        raise ValueError(f"{name} API Error after {attempts} attempts: {last_error}")
-
     async def _http_post(self, params: dict[str, Any]) -> AIMessage:
         name = self._provider_name
         url = self._build_request_url()
         dynamic_timeout = self._calc_timeout(params)
 
-        async def _make_request(attempt: int) -> httpx.Response:
-            await self._throttle_rpm()
-            headers = self._get_headers()
-            client_kwargs = self._http_client_kwargs(dynamic_timeout)
+        await self._throttle_rpm()
+        headers = self._get_headers()
+        client_kwargs = self._http_client_kwargs(dynamic_timeout=dynamic_timeout)
 
-            async with httpx.AsyncClient(**client_kwargs) as client:
-                resp = await client.post(url, json=params, headers=headers)
-            if resp.status_code == 200:
-                return resp
-            error_text = resp.text
-            if resp.status_code in self._CREDENTIAL_ROTATE_STATUS_CODES:
-                raise _RetryableStreamError(
-                    resp.status_code,
-                    _format_api_error(
-                        name,
-                        resp.status_code,
-                        error_text,
-                        resp.headers.get("content-type") or "",
-                    ),
-                )
-            if resp.status_code in self._RETRYABLE_STATUS_CODES:
-                raise _RetryableStreamError(
-                    resp.status_code,
-                    _format_api_error(
-                        name,
-                        resp.status_code,
-                        error_text,
-                        resp.headers.get("content-type") or "",
-                    ),
-                )
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            resp = await client.post(url=url, json=params, headers=headers)
 
-            raise ValueError(
-                _format_api_error(
-                    name,
-                    resp.status_code,
-                    error_text,
-                    resp.headers.get("content-type") or "",
-                )
+        if resp.status_code != 200:
+            error_text = _format_api_error(
+                provider_name=name,
+                status_code=resp.status_code,
+                body=resp.text,
+                content_type=resp.headers.get("content-type") or "",
             )
 
-        resp = await self._retry_request(_make_request)
+            if resp.status_code in (*self._CREDENTIAL_ROTATE_STATUS_CODES, *self._RETRYABLE_STATUS_CODES):
+                raise _RetryableStreamError(status_code=resp.status_code, message=error_text)
+
+            raise ValueError(error_text)
 
         content_type = (resp.headers.get("content-type") or "").lower()
         if "text/html" in content_type:
@@ -1068,8 +913,6 @@ class BaseProvider:
                 )
             )
 
-        # Парсинг вне retry-цикла: его исключения (JSONDecodeError/KeyError)
-        # не должны ретраиться — это баги, а не сетевые ошибки.
         data = resp.json()
         log_api_raw(data)
         return self._parse_response(data)

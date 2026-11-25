@@ -341,14 +341,9 @@ class _ApiSubagentRunner:
         self._track_usage(usage=response.usage_metadata)
         return response.content, response.tool_calls
 
-    async def _call_model_with_retry(self) -> tuple[str, list[dict]]:
-        """Retry one model request after a timeout"""
-        try:
-            return await asyncio.wait_for(self._call_model(), timeout=MODEL_CALL_TIMEOUT_SEC)
-        except (asyncio.TimeoutError, TimeoutError):
-            pass
-
-        return await asyncio.wait_for(self._call_model(), timeout=MODEL_CALL_TIMEOUT_SEC)
+    async def _call_model_with_timeout(self) -> tuple[str, list[dict]]:
+        """Bound one model request without replaying exhausted provider retries"""
+        return await asyncio.wait_for(fut=self._call_model(), timeout=MODEL_CALL_TIMEOUT_SEC)
 
     async def _execute_tool_calls(self, *, calls: list[ToolCall]) -> list[ToolResult]:
         """Execute permitted calls through the injected workspace-bound executor"""
@@ -468,7 +463,7 @@ class _ApiSubagentRunner:
                 runner._active_iteration = iteration
 
                 try:
-                    text, native_calls = await runner._call_model_with_retry()
+                    text, native_calls = await runner._call_model_with_timeout()
                 except (asyncio.TimeoutError, TimeoutError):
                     return LoopStop(reason="timeout")
 

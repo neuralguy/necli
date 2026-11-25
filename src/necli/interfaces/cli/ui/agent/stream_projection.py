@@ -222,9 +222,10 @@ class StreamProjection:
             shell.clear_dynamic(key="stream")
 
     def _active_tool(self) -> NativeToolProgress | None:
-        """Return the earliest active native tool call"""
+        """Return the earliest active native tool call with a visible preview"""
         for index in sorted(self.native_tools):
-            return self.native_tools[index]
+            if self.native_tools[index].name not in {"read", "grep"}:
+                return self.native_tools[index]
 
         return None
 

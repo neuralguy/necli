@@ -668,7 +668,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("/lsp, /mcp", "Manage language servers and external tool integrations"),
                     _item("/ui, /lang", "Choose themes and configure notifications, blocks, and patch diffs in /ui. Edit appearance sections in ui.toml, with one parent file in extend. Menu icons, panel borders, spacing, animations, and text styles have dedicated TOML sections. ANSI emphasis reads styles.strong and styles.secondary. Preview widths, tool and subagent summary widths, reasoning gutter, and progress-bar width are in limits. Task-history indentation and plan indentation are in spacing. Theme selection preserves local overrides. Choose the language in /lang"),
                     _item("/poke, /memory, /insights", "Configure the mascot, manage persistent memory, and generate or manage reports"),
-                    _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking"),
+                    _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking. Send photos with or without captions for image analysis"),
                     _item("Runtime data", "Configuration, sessions, memory, skills, agent presets, and other persistent state live under .data"),
                 ),
             ),

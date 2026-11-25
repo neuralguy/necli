@@ -204,9 +204,18 @@ class ChatGPTProvider(BaseProvider):
             payload["tools"] = tools
             payload["tool_choice"] = params.get("tool_choice", "auto")
             payload["parallel_tool_calls"] = True
-        effort = params.get("reasoning_effort")
+
+        reasoning = dict(params.get("reasoning", {}))
+        effort = params.get("reasoning_effort", reasoning.get("effort"))
+
         if effort:
-            payload["reasoning"] = {"effort": effort, "summary": "auto"}
+            reasoning.update(effort=effort, summary="auto")
+
+        if reasoning:
+            payload["reasoning"] = reasoning
+
+        if "service_tier" in params:
+            payload["service_tier"] = params["service_tier"]
 
         return payload
 
@@ -625,8 +634,9 @@ def create_chatgpt_provider(
         temperature=None,
         max_tokens=kwargs.get("max_tokens"),
         timeout=definition.timeout or 300,
-        max_retries=definition.max_retries or 3,
         reasoning_effort=kwargs.get("reasoning_effort"),
+        pro=kwargs.get("pro", False),
+        fast=kwargs.get("fast", False),
         thinking=kwargs.get("thinking"),
     )
     provider._provider_name = definition.name

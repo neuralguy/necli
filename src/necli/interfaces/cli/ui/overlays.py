@@ -48,6 +48,9 @@ def role_fg(role: str, *, settings: SettingsPort | None = None) -> str:
     if settings is None:
         settings = current_ui_settings()
 
+    if role == "dim":
+        role = "dim_text"
+
     return fg(hex_color=t(role=role, settings=settings))
 
 
@@ -55,6 +58,9 @@ def role_bg(role: str, *, settings: SettingsPort | None = None) -> str:
     """Return a background sequence for a semantic theme role"""
     if settings is None:
         settings = current_ui_settings()
+
+    if role == "dim":
+        role = "dim_text"
 
     return bg(hex_color=t(role=role, settings=settings))
 

@@ -134,7 +134,7 @@ class RichAgentPresenter:
                 for tool in self.projection.stream.native_tools.values()
             )
 
-            if not has_stream_preview and event.call.tool_name not in {"poll", "shell", "subagent"}:
+            if not has_stream_preview and event.call.tool_name not in {"read", "grep", "poll", "shell", "subagent"}:
                 self._tool_shell = self._raise_tool_zone(call=event.call, detail=self._working_detail(call=event.call))
         elif isinstance(event, ToolCommandReceived):
             show_command(cmd=event.call.command, tool_name=event.call.tool_name, args=event.call.args, subtitle=event.subtitle)

@@ -12,7 +12,7 @@ from necli.infrastructure.persistence.settings_store import get
 from necli.core.models.provider_messages import AIMessageChunk, _tc_chunks_to_tool_calls
 from necli.core.models.streaming import ModelRetryAttempted, ModelRetryScheduled
 
-_RETRY_DELAYS = (2.0, 3.0, 5.0, 10.0, 15.0)
+_RETRY_DELAYS = (2.0, 3.0, 5.0, 10.0, 15.0, 15.0)
 _MAX_RETRIES = len(_RETRY_DELAYS) + 1
 _MAX_DELAY = _RETRY_DELAYS[-1]
 # Пол на паузу между ретраями. Прокси (onlysq) присылает Retry-After: 0 →
@@ -35,6 +35,10 @@ def _stream_idle_timeout() -> float:
 
 class PermanentAPIError(ValueError):
     """Non-retryable provider response, such as invalid parameters or credentials."""
+
+
+class ProxyResponseError(ConnectionError):
+    """A proxy returned its failure as model response text"""
 
 
 class StreamIdleTimeout(TimeoutError):
@@ -77,10 +81,26 @@ def _backoff_delay(attempt: int, exc: Exception) -> float:
     return max(_RETRY_DELAYS[idx], _MIN_RETRY_DELAY)
 
 
+def _raise_proxy_error(*, text: str) -> None:
+    """Propagate proxy failures delivered as successful model response text"""
+    normalized_text = text.strip().lower()
+    aborted = "request aborted" in normalized_text
+    http_error = "http error" in normalized_text and any(code in normalized_text for code in ("502", "503", "524"))
+
+    if "ask_proxy" in normalized_text and (aborted or http_error):
+        raise ProxyResponseError(text)
+
+
 async def with_throttle_retry(coro_factory, on_retry=None, on_retry_attempt=None, *, event_sink=None):
+    """Retry failed model requests and publish every scheduled retry"""
     for attempt in range(_MAX_RETRIES):
         try:
-            return await coro_factory()
+            result = await coro_factory()
+
+            if hasattr(result, "content") and isinstance(result.content, str):
+                _raise_proxy_error(text=result.content)
+
+            return result
         except Exception as e:
             if isinstance(e, PermanentAPIError):
                 raise
@@ -92,17 +112,17 @@ async def with_throttle_retry(coro_factory, on_retry=None, on_retry_attempt=None
             warning("api.request.retry", attempt=attempt + 1, reason=str(e), delay=delay)
             logger.warning(
                 f"API request failed, retry in {delay:.1f}s "
-                f"(attempt {attempt + 1}/{_MAX_RETRIES}): {e}"
+                f"(retry {attempt + 1}/{len(_RETRY_DELAYS)}): {e}"
             )
 
-            retry_event = ModelRetryScheduled(attempt=attempt + 1, total=_MAX_RETRIES, error=e, delay=delay)
+            retry_event = ModelRetryScheduled(attempt=attempt + 1, total=len(_RETRY_DELAYS), error=e, delay=delay)
             sink = event_sink
 
             if sink is not None:
                 sink.emit(event=retry_event)
 
             if on_retry_attempt:
-                on_retry_attempt(attempt + 1, _MAX_RETRIES, e)
+                on_retry_attempt(attempt + 1, len(_RETRY_DELAYS), e)
 
             if on_retry:
                 on_retry()
@@ -110,7 +130,7 @@ async def with_throttle_retry(coro_factory, on_retry=None, on_retry_attempt=None
             await asyncio.sleep(delay)
 
             if sink is not None:
-                sink.emit(event=ModelRetryAttempted(attempt=attempt + 1, total=_MAX_RETRIES, error=e))
+                sink.emit(event=ModelRetryAttempted(attempt=attempt + 1, total=len(_RETRY_DELAYS), error=e))
 
     raise RuntimeError("with_throttle_retry: retries exhausted without result")
 
@@ -278,16 +298,16 @@ async def stream_with_throttle_retry(
             "API stream interrupted, retry in {:.1f}s (attempt {}/{}): {}",
             delay,
             current_attempt + 1,
-            _MAX_RETRIES,
+            len(_RETRY_DELAYS),
             exc,
         )
         sink = event_sink
 
         if sink is not None:
-            sink.emit(event=ModelRetryScheduled(attempt=current_attempt + 1, total=_MAX_RETRIES, error=exc, delay=delay))
+            sink.emit(event=ModelRetryScheduled(attempt=current_attempt + 1, total=len(_RETRY_DELAYS), error=exc, delay=delay))
 
         if on_retry_attempt:
-            on_retry_attempt(current_attempt + 1, _MAX_RETRIES, exc)
+            on_retry_attempt(current_attempt + 1, len(_RETRY_DELAYS), exc)
 
         if on_retry:
             on_retry()
@@ -295,7 +315,7 @@ async def stream_with_throttle_retry(
         await asyncio.sleep(delay)
 
         if sink is not None:
-            sink.emit(event=ModelRetryAttempted(attempt=current_attempt + 1, total=_MAX_RETRIES, error=exc))
+            sink.emit(event=ModelRetryAttempted(attempt=current_attempt + 1, total=len(_RETRY_DELAYS), error=exc))
 
     def _publish_confirmed_tools(*, indexes: list[int]) -> None:
         """Release completed calls once while retaining their provider indexes"""
@@ -461,6 +481,8 @@ async def stream_with_throttle_retry(
                 merged_response_metadata=merged_response_metadata,
                 saw_chunk=saw_chunk,
             )
+            _raise_proxy_error(text=full_text)
+
             if not merged_response_metadata.get("stream_incomplete"):
                 if not tool_order and latest_direct_tool_calls:
                     direct_chunks = []
@@ -521,7 +543,7 @@ async def stream_with_throttle_retry(
             # previously multiplied provider backoff by another six attempts.
             if isinstance(e, PermanentAPIError):
                 raise
-            if saw_chunk:
+            if saw_chunk and not isinstance(e, ProxyResponseError):
                 merged_response_metadata["stream_incomplete"] = True
                 partial = _result_chunk(
                     full_text=full_text,

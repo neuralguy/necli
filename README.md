@@ -7,7 +7,7 @@
 ## Highlights
 
 - **Any provider in a minute.** Onboarding presets for ChatGPT (browser OAuth sign-in), OpenAI, Anthropic, Google, OpenRouter, Groq, xAI, and Ollama. Any other OpenAI-compatible or Anthropic-compatible endpoint can be added through the `/api` menu.
-- **Automatic key rotation.** Multiple keys per provider, each with a name, balance, RPM limit, and optional proxy. On rate limits or exhausted balance, the request retries with the next key automatically.
+- **Automatic key rotation.** Multiple keys per provider, each with a name, balance, RPM limit, and optional proxy. On rate limits or exhausted balance, the next visible retry uses the next key automatically. Model requests share one retry policy: up to six retries after the initial request, with the retry counter shown in the terminal UI
 - **Model routers.** Group models from different providers into one entry in `/models`. Use sequential fallback with an optional response timer in seconds, or send requests simultaneously and keep the first responding model while cancelling the others
 - **A companion that talks back.** necli doesn't stay silent: short first-person phrases in the empty input field, reactions to long idle periods, and `/poke` — a question outside the dialogue history. One toggle turns it off if you prefer quiet.
 - **Native `.docx` and `.pptx` engines.** Create, edit, and analyze real Word and PowerPoint documents: styles and tables, headers and footers, footnotes, formulas, slide rendering.

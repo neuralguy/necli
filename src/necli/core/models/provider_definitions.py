@@ -38,7 +38,6 @@ class ApiProviderDefinition:
     requires_auth: bool = True
     auth_header: str = "Authorization"
     auth_prefix: str = "Bearer"
-    max_retries: int = 3
     timeout: int = 120
     proxy: str = ""
     extra: dict = field(default_factory=dict)

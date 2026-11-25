@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
@@ -19,6 +19,7 @@ class QueueItem:
 
     kind: str
     text: str
+    images: list[bytes] = field(default_factory=list)
 
 
 class AgentQueue:
@@ -29,7 +30,7 @@ class AgentQueue:
         run_turn: Callable[[list[str]], Awaitable[None]],
         run_slash: Callable[[str], Awaitable[None]],
         on_change: Callable[[], None] | None = None,
-        run_telegram_turn: Callable[[list[str]], Awaitable[None]] | None = None,
+        run_telegram_turn: Callable[..., Awaitable[None]] | None = None,
         on_error: Callable[[Exception], None] | None = None,
         *,
         localization: Localization,
@@ -59,9 +60,9 @@ class AgentQueue:
         """Enqueue one internal slash command"""
         self._push(item=QueueItem(kind=KIND_SLASH, text=text))
 
-    def submit_telegram(self, text: str) -> None:
-        """Enqueue one Telegram user message"""
-        self._push(item=QueueItem(kind=KIND_TELEGRAM, text=text))
+    def submit_telegram(self, text: str, images: list[bytes] | None = None) -> None:
+        """Enqueue one Telegram user message with its photo payloads"""
+        self._push(item=QueueItem(kind=KIND_TELEGRAM, text=text, images=images or []))
 
     def _push(self, item: QueueItem) -> None:
         """Claim or queue one item and wake the worker"""
@@ -162,7 +163,12 @@ class AgentQueue:
                     texts = [item.text for item in batch]
 
                     if batch[0].kind == KIND_TELEGRAM:
-                        await self._run_telegram_turn(texts)
+                        images = [image for item in batch for image in item.images]
+
+                        if images:
+                            await self._run_telegram_turn(texts=texts, images=images)
+                        else:
+                            await self._run_telegram_turn(texts)
                     else:
                         await self._run_turn(texts)
             except asyncio.CancelledError:

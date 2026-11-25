@@ -62,8 +62,9 @@ def create_custom_provider(
         temperature=kwargs.get("temperature"),
         max_tokens=kwargs.get("max_tokens"),
         timeout=definition.timeout or 300,
-        max_retries=definition.max_retries or 3,
         reasoning_effort=kwargs.get("reasoning_effort"),
+        pro=kwargs.get("pro", False),
+        fast=kwargs.get("fast", False),
         thinking=kwargs.get("thinking"),
     )
     provider._api_url = api_url

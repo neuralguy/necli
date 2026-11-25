@@ -333,7 +333,7 @@ The defaults reside in `infrastructure/persistence/settings_store.py`. Important
 | Setting | What it controls |
 |---|---|
 | `active_api`, `active_api_model` | Current model selection |
-| `temperature`, `max_tokens`, `reasoning_effort`, `thinking` | Generation parameters |
+| `temperature`, `max_tokens`, `reasoning_effort`, `pro`, `fast`, `thinking` | Generation parameters. Pro mode adds `reasoning.mode: "pro"`. Fast mode adds `service_tier: "priority"`. Both default to off and are independent of each other and reasoning effort. Intended only for GPT models, with no model validation |
 | `stream_idle_timeout` | Maximum idle period waiting for a provider stream chunk; default 180 seconds |
 | `helper_provider`, `helper_model` | Optional helper route |
 | `image_provider`, `image_model`, `image_model_mode` | Image description route and fallback/all-images behavior |
@@ -362,13 +362,13 @@ Provider orchestration belongs to `application/providers/service.py`; concrete d
 
 Built-in families include OpenAI-compatible chat completions, Anthropic Messages, ChatGPT OAuth, and virtual router providers. Onboarding templates also expose named endpoints such as OpenAI, Anthropic, Google through its compatible endpoint, OpenRouter, Groq, xAI and Ollama. Other compatible endpoints may be configured manually.
 
-The provider configuration uses `apis.json` collections for `providers`, `keys` and `routers`. A definition contains an ID/name, wire type and API format, base URL, model catalog and default, timeouts/retries, authentication settings, optional headers, proxy, enabled/streaming flags, and provider-specific `extra` options. API keys may be stored as multiple named entries with request limits/balance metadata. Credential balances are bounded at zero, including when a request costs more than the remaining balance. Credential rotation and per-request refresh are implemented in the provider infrastructure rather than in the agent loop.
+The provider configuration uses `apis.json` collections for `providers`, `keys` and `routers`. A definition contains an ID/name, wire type and API format, base URL, model catalog and default, timeouts, authentication settings, optional headers, proxy, enabled/streaming flags, and provider-specific `extra` options. API keys may be stored as multiple named entries with request limits/balance metadata. Credential balances are bounded at zero, including when a request costs more than the remaining balance. Credential rotation and per-request refresh are implemented in the provider infrastructure rather than in the agent loop. Model requests use one shared outer retry policy with six retries after the initial request. Each retry publishes its counter and error to the terminal UI. Transport adapters perform one attempt, including on rate limits, and exhausted credentials rotate before the next outer attempt. Proxy failures returned as response text use this same policy rather than adding continuation messages to the conversation. Permanent streaming API errors and requests with confirmed tool calls are not replayed
 
 ### 5.2 ChatGPT OAuth
 
 `infrastructure/providers/chatgpt/` handles browser sign-in, token persistence, authenticated model discovery, usage reporting and the Responses transport. Authentication is distinct from adding an API-key provider. OAuth credentials are stored in `chatgpt_auth.json`, not copied into the generic key list. The plugin advertises OAuth, catalog discovery and usage reporting to `/api`, `/models` and the UI.
 
-Discovered ChatGPT model names and limits come from the authenticated catalog. They are not evidence of public pay-as-you-go API prices: OAuth access uses subscription limits. Providers normalize their wire events before returning them to the application. HTTP/SSE request lifecycle, token refresh and retry policies remain inside provider adapters.
+Discovered ChatGPT model names and limits come from the authenticated catalog. They are not evidence of public pay-as-you-go API prices: OAuth access uses subscription limits. Providers normalize their wire events before returning them to the application. HTTP/SSE request lifecycle and token refresh remain inside provider adapters. Request retries belong to the shared outer provider retry layer
 
 ### 5.3 Discovery, model metadata and accounting
 
@@ -432,7 +432,7 @@ Cancellation can arrive from the terminal, a frontend command, a running tool or
 
 ### 6.5 Working view and background jobs
 
-The interactive UI presents one active `Working` region with time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. A native tool with a live stream preview keeps that single animated heading with its argument in parentheses during execution, without an additional delayed tool indicator. Background shell processes and subagent runs appear as independently cancellable work. Subagent displays, archived task views, and background-command output views are borderless while retaining their headings, status indicators, and navigation. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
+The interactive UI presents one active `Working` region with time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. A native tool with a live stream preview keeps that single animated heading with its argument in parentheses during execution, without an additional delayed tool indicator. The `read` and `grep` tools show neither live argument previews nor delayed execution indicators. Their completed results retain normal output and grouping. Background shell processes and subagent runs appear as independently cancellable work. Subagent displays, archived task views, and background-command output views are borderless while retaining their headings, status indicators, and navigation. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
 
 The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields for background shell work by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Launching background subagents, including phased runs, automatically suspends the main agent in `waiting` status. If a pending execution batch contains a subagent call, its non-subagent calls are discarded without execution, including calls accompanying a failed launch. Interactive inline calls confirmed earlier in the stream execute immediately, even when delegation is available. Their results are preserved if a later call delegates work. Delegation itself waits for the complete response. No further model request is made while a delegated run is active. Unrelated background completions cannot resume the main agent before all delegated runs finish. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
 
@@ -772,7 +772,7 @@ The authoritative command list is `interfaces/cli/commands/definitions/catalog.p
 | `/help` | Open the command reference |
 | `/poke [question]` | Configure the mascot or ask a one-off side question |
 | `/helpers` | Select helper models and action routes |
-| `/params` | Configure generation parameters and timeouts |
+| `/params` | Configure generation parameters and timeouts, including independent Pro and Fast mode toggles for GPT models |
 | `/prompts` | Manage persistent model instructions |
 | `/mcp` | Manage MCP servers |
 | `/lsp` | Manage LSP servers |
@@ -838,6 +838,8 @@ The bridge sends progress and final results through the event projection. Silent
 The SQLite catalog file is stored with owner-only permissions inside a private pool directory. Keep the runtime home private because bot tokens are stored there
 
 The pool coordination adapter currently requires POSIX file locking and is supported on Linux. Entries without a chat ID remain visible but are skipped during automatic assignment
+
+Photos sent to the authorized chat, with or without a caption, are passed to the model as image attachments and retained under the current session's `telegram_images` directory for history replay. A pending remote-desktop click interaction consumes its marked photo instead. Download failures are reported without submitting an incomplete task
 
 ### 13.2 Telegram commands and menus
 

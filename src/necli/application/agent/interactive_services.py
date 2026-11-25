@@ -2,7 +2,7 @@ from dataclasses import dataclass, replace
 from typing import Callable
 
 from necli.core.models.agent_events import AgentNotice, ModelResponseReceived, RoundProgressEvent, StreamChunkReceived, StreamLifecycleEvent, ToolCommandReceived
-from necli.application.agent.messages import _build_result_extras, build_structured_tool_results, is_api_proxy_error, is_likely_truncated, MAX_PROXY_ERROR_RETRIES, MAX_TRUNCATION_RETRIES
+from necli.application.agent.messages import _build_result_extras, build_structured_tool_results, is_likely_truncated, MAX_TRUNCATION_RETRIES
 from necli.application.agent.stream_execution import StreamAwareExecutor
 from necli.application.agent.stream_request import StreamRequestAdapter
 from necli.application.agent.turn import mark_tool_execution
@@ -54,7 +54,6 @@ class InteractiveServices:
     background: BackgroundManager
     iteration: int = 0
     auto_continue_count: int = 0
-    proxy_error_retries: int = 0
     truncated_retries: int = 0
     stop_hook_count: int = 0
     previous_executed: list | None = None
@@ -120,16 +119,6 @@ class InteractiveServices:
         text = response.content
         metadata = response.response_metadata
 
-        if is_api_proxy_error(text=text):
-            calls.clear()
-            if self.proxy_error_retries < MAX_PROXY_ERROR_RETRIES:
-                self.proxy_error_retries += 1
-                return self.retry(text="continue", detail="api_error", save_text=text)
-            # A proxy repeatedly returning its own error message must not
-            # leave an interactive session in an infinite model loop.
-        else:
-            self.proxy_error_retries = 0
-
         if ctx.interrupted and not any(result.fatal for result in self.current_state().inline_results):
             for call in calls:
                 ctx.event_handler.emit(event=ToolCommandReceived(call=call, outcome="skipped_interrupted"))
@@ -168,16 +157,11 @@ class InteractiveServices:
         hit_limit = str(metadata.get("finish_reason") or "").lower() in {"length", "max_tokens", "max_output_tokens"}
         reasoning_only = bool(metadata.get("reasoning_content", "").strip() and not self.clean(text=text).strip())
 
-        if (metadata.get("stream_incomplete", False) or hit_limit or reasoning_only) and self.auto_continue_count < 3:
+        if not metadata.get("stream_incomplete", False) and (hit_limit or reasoning_only) and self.auto_continue_count < 3:
             self.auto_continue_count += 1
-            detail = ""
+            return self.retry(text=INCOMPLETE_RESPONSE_CONTINUATION, detail="", save_text=self.clean(text=text).strip(), system=True)
 
-            if metadata.get("stream_incomplete", False):
-                detail = "stream_incomplete"
-
-            return self.retry(text=INCOMPLETE_RESPONSE_CONTINUATION, detail=detail, save_text=self.clean(text=text).strip(), system=True)
-
-        if is_likely_truncated(text=text) and self.truncated_retries < MAX_TRUNCATION_RETRIES:
+        if not metadata.get("stream_incomplete", False) and is_likely_truncated(text=text) and self.truncated_retries < MAX_TRUNCATION_RETRIES:
             self.truncated_retries += 1
             return self.retry(text=TOKEN_LIMIT_CONTINUATION, detail="response_truncated", save_text=text, system=True)
 

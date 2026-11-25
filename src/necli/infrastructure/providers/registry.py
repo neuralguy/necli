@@ -136,7 +136,6 @@ def _parse_definition(*, plugins: ProviderPluginRegistry, data: dict) -> ApiProv
         requires_auth=data.get("requires_auth", True),
         auth_header=data.get("auth_header", "Authorization"),
         auth_prefix=data.get("auth_prefix", "Bearer"),
-        max_retries=data.get("max_retries", 3),
         timeout=data.get("timeout", 300),
         proxy=data.get("proxy", ""),
         extra=data.get("extra", {}),

@@ -68,6 +68,8 @@ _DEFAULT_CONFIG: dict[str, object] = {
     "temperature": None,
     "max_tokens": 0,
     "reasoning_effort": "",
+    "pro": False,
+    "fast": False,
     "thinking": False,
     # Global HTTP or SOCKS proxy used when a provider has no specific proxy
     "proxy": "",

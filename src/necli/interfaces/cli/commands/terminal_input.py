@@ -1,7 +1,15 @@
 import asyncio
 
+from necli.core.models.telegram import IncomingMessage
 from necli.interfaces.cli.commands.registry import is_immediate
-from necli.interfaces.cli.ui.submissions import SUBMIT_BG_RESUME, SUBMIT_EOF, SUBMIT_INTERRUPT, SUBMIT_SLASH, SUBMIT_TG, SUBMIT_USER
+from necli.interfaces.cli.ui.submissions import (
+    SUBMIT_BG_RESUME,
+    SUBMIT_EOF,
+    SUBMIT_INTERRUPT,
+    SUBMIT_SLASH,
+    SUBMIT_TG,
+    SUBMIT_USER,
+)
 
 
 class InteractiveAdapter:
@@ -35,6 +43,11 @@ class InteractiveAdapter:
                 if not any(item.text == self.background_command for item in self.queue.pending):
                     self.queue.submit_slash(text=self.background_command)
 
+                continue
+
+            if kind == SUBMIT_TG and isinstance(text, IncomingMessage):
+                self.mark_working()
+                self.queue.submit_telegram(text=text.text, images=text.images)
                 continue
 
             if kind == SUBMIT_TG and text.startswith("/"):

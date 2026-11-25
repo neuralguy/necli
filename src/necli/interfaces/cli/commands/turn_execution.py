@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 from rich.text import Text
 
 from necli.application.agent.context import get_current_context, set_current_context
@@ -41,6 +42,7 @@ async def _run_turn(
     texts: list[str],
     tg_bridge,
     input_prefix: str = "",
+    images: list[bytes] | None = None,
 ) -> None:
     """Execute one queued user turn and present its output through active sinks"""
     await _apply_pending_round_compress(state=state)
@@ -85,7 +87,18 @@ async def _run_turn(
     _set_activity_status(state=state, status="working")
     state.msg_num += 1
     _maybe_launch_recap(state=state)
-    message_images = state.prompt_input.get_and_clear_images()
+
+    if images:
+        session_images = state.frontend_services.sessions.location(session=state.session, create=True) / "telegram_images"
+        session_images.mkdir(parents=True, exist_ok=True)
+        message_images = []
+
+        for image in images:
+            image_path = session_images / f"{uuid4()}.jpg"
+            image_path.write_bytes(data=image)
+            message_images.append(image_path)
+    else:
+        message_images = state.prompt_input.get_and_clear_images()
 
     if state.session.message_count == 0:
         state.frontend_services.sessions.rename(session=state.session, user_text=user)
@@ -105,14 +118,14 @@ async def _run_turn(
             image_path = Path(image_path)
             candidate = session_images / image_path.name
 
-            if candidate.exists():
+            if not images and candidate.exists():
                 fixed_images.append(candidate)
             else:
                 fixed_images.append(image_path)
 
         message_images = fixed_images
         user_message.attachments = [
-            {"path": str(image_path), "name": image_path.name, "mime": "image/png", "is_image": True}
+            {"path": str(image_path), "name": image_path.name, "mime": f"image/{image_path.suffix.lstrip('.').replace('jpg', 'jpeg')}", "is_image": True}
             for image_path in message_images
         ]
 

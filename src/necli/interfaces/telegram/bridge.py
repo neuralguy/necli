@@ -361,6 +361,18 @@ class TelegramBridge:
 
                 text = (message.text or message.caption or "").strip()
 
+                images = []
+
+                if message.photo:
+                    try:
+                        images.append(await self.download_photo(message=message))
+                    except Exception as error:
+                        await self.send_immediate(text=f"<i>Photo download failed: {html.escape(s=str(error), quote=False)}</i>")
+                        return
+
+                    if not text:
+                        text = "[image]"
+
                 if not text:
                     return
 
@@ -425,6 +437,7 @@ class TelegramBridge:
                         chat_id=message.chat.id,
                         user_id=user_id,
                         username=username,
+                        images=images,
                     )
                 )
                 self.diagnostics.record(
@@ -1128,7 +1141,7 @@ class TelegramBridge:
         bot = self._bot
 
         if not self._running or bot is None or not message.photo:
-            return b""
+            raise RuntimeError("Photo download requires an active bot and a photo")
 
         buffer = io.BytesIO()
 
@@ -1141,7 +1154,7 @@ class TelegramBridge:
                 message=f"Telegram photo download failed: {error}",
                 values={"exception": error},
             )
-            return b""
+            raise
 
         return buffer.getvalue()
 

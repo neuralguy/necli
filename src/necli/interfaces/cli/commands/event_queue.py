@@ -79,7 +79,10 @@ async def _tg_pump(state: InteractiveState, tg_bridge) -> None:
                     message="Telegram acknowledgment failed", values={"error": str(exc)},
                 )
 
-        shell.submissions.put_nowait(item=(SUBMIT_TG, text))
+        if msg.images:
+            shell.submissions.put_nowait(item=(SUBMIT_TG, msg))
+        else:
+            shell.submissions.put_nowait(item=(SUBMIT_TG, text))
 
 
 async def _bg_pump(state: InteractiveState) -> None:

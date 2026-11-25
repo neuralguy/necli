@@ -36,3 +36,4 @@ class IncomingMessage:
     chat_id: int
     user_id: int
     username: str
+    images: list[bytes] = field(default_factory=list)

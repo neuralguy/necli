@@ -365,7 +365,7 @@ def test_subagent_completes_with_text(monkeypatch, role, text, malformed):
         """Return scripted ordinary answers"""
         return responses.pop(0)
 
-    monkeypatch.setattr(runner, "_call_model_with_retry", request)
+    monkeypatch.setattr(runner, "_call_model_with_timeout", request)
     assert not any(schema["function"]["name"] == "finish" for schema in runner._tools_schema())
     system_prompt = runner._build_system_prompt()
     assert "by returning an ordinary text response in the required final-answer format" in system_prompt

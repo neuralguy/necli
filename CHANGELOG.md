@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.8.0] — 2026-10-17
+
+Version 3.8 adds GPT reasoning modes and consolidates provider retries
+
+### Added
+
+- **GPT `pro` mode in `/params`**
+- **GPT `fast` mode**
+
+### Changed
+
+- **Provider retries go through one mechanism instead of three**
+- `read` and `grep` no longer show a streaming preview, and the mascot no longer imitates streaming
+
+### Fixed
+
+- Fixed Telegram photos not reaching model requests
+- Fixed an interface rendering error
+
 ## [3.7.0] — 2026-10-17
 
 Version 3.7 moves the entire interface into TOML themes and removes hardcoded presentation

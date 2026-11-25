@@ -9,7 +9,7 @@ import uuid
 from typing import Any
 
 from necli.infrastructure.providers._retry import stream_with_throttle_retry, with_throttle_retry
-from necli.infrastructure.providers.base import BaseProvider
+from necli.infrastructure.providers.base import BaseProvider, _RetryableStreamError
 from necli.infrastructure.providers.tool_schemas import _to_strict_tool
 from necli.core.model_mapper import content_to_text, map_model_message, map_token_usage
 from necli.core.models.agent import ModelSelection
@@ -40,6 +40,12 @@ def _provider_defaults(*, settings: SettingsPort) -> dict[str, Any]:
 
     if isinstance(effort, str) and effort:
         options["reasoning_effort"] = effort
+
+    if settings.get(key="pro", default=False):
+        options["pro"] = True
+
+    if settings.get(key="fast", default=False):
+        options["fast"] = True
 
     if settings.get(key="thinking", default=False):
         options["thinking"] = True
@@ -227,9 +233,17 @@ class ProviderModelConversation:
             for tool in value:
                 queue.put_nowait(ToolCallDelta(index=tool.get("index", 0), id=tool.get("id") or "", name=tool.get("name") or "", args_chunk=tool.get("args") or "", reset=tool.get("reset", False), confirmed=tool.get("confirmed", False)))
 
+        def on_retry_attempt(attempt: int, total: int, exc: Exception) -> None:
+            """Rotate exhausted credentials before the next visible request attempt"""
+            if isinstance(exc, _RetryableStreamError) and exc.status_code in self._provider._CREDENTIAL_ROTATE_STATUS_CODES:
+                self._provider._rotate_api_credential(reason=f"HTTP {exc.status_code} retry {attempt}/{total}")
+
         async def produce() -> None:
             """Execute the provider request and publish its result"""
             try:
+                self._provider.refresh_credentials()
+                self._provider._reset_api_credential_index()
+
                 if request.stream and self._provider.streaming:
                     result = await stream_with_throttle_retry(
                         astream_factory=lambda: self._provider.astream(messages=messages, **options),
@@ -237,10 +251,11 @@ class ProviderModelConversation:
                         on_tool_chunk=on_tools,
                         on_reasoning_chunk=on_reasoning,
                         event_sink=sink,
+                        on_retry_attempt=on_retry_attempt,
                         idle_timeout=float(self.settings.get(key="stream_idle_timeout", default=180)),
                     )
                 else:
-                    result = await with_throttle_retry(coro_factory=lambda: self._provider.ainvoke(messages=messages, **options), event_sink=sink)
+                    result = await with_throttle_retry(coro_factory=lambda: self._provider.ainvoke(messages=messages, **options), event_sink=sink, on_retry_attempt=on_retry_attempt)
 
                     text = content_to_text(content=result.content)
 

@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from necli.application.agent.lifecycle_operations import emit_autoprune_statuses, clean_for_save, fire_stop_hooks, collect_image_paths, partition_background_results, dedupe_tool_calls
 from necli.core.models.agent_events import RoundProgressEvent
-from necli.application.agent.messages import gather_proof, is_api_proxy_error, is_likely_truncated, MAX_PROXY_ERROR_RETRIES, MAX_TRUNCATION_RETRIES, _build_result_extras, build_structured_tool_results
+from necli.application.agent.messages import gather_proof, is_likely_truncated, MAX_TRUNCATION_RETRIES, _build_result_extras, build_structured_tool_results
 from necli.core.models.streaming import Completed
 from necli.application.prompts.context import TOKEN_LIMIT_CONTINUATION
 from necli.application.agent.sanitizer import sanitize_response
@@ -59,7 +59,6 @@ class HeadlessTurnState:
         self.conversation = conversation
         self.iteration = 0
         self.stop_hook_count = 0
-        self.proxy_error_retries = 0
         self.truncated_retries = 0
         self.previous_executed = None
         self.results = []
@@ -85,15 +84,6 @@ class HeadlessTurnState:
         mark_response_processing()
         text = sanitize_response(response.content)
 
-        if is_api_proxy_error(text=text):
-            if self.proxy_error_retries < MAX_PROXY_ERROR_RETRIES:
-                self.proxy_error_retries += 1
-                self.next_request(text="continue")
-                self.context.event_handler.emit(event=RoundProgressEvent(kind="retry", detail="api_error"))
-                return True
-        else:
-            self.proxy_error_retries = 0
-
         calls[:] = dedupe_tool_calls(calls=calls)
 
         if calls:
@@ -105,7 +95,7 @@ class HeadlessTurnState:
             self.repeat_tool_notice = build_repeat_tool_notice(previous_executed=self.previous_executed, calls=calls)
             return True
 
-        if is_likely_truncated(text=text) and self.truncated_retries < MAX_TRUNCATION_RETRIES:
+        if not response.response_metadata.get("stream_incomplete", False) and is_likely_truncated(text=text) and self.truncated_retries < MAX_TRUNCATION_RETRIES:
             self.truncated_retries += 1
             self.next_request(text=TOKEN_LIMIT_CONTINUATION)
             return True

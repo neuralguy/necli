@@ -434,38 +434,19 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             await asyncio.sleep(0.4)
 
     async def mascot_reveal(self, question: str, text: str) -> None:
-        """Stream a mascot answer beneath its prompt"""
+        """Display the complete mascot answer in one redraw"""
         if self._mascot_question != question:
             return
 
-        self._mascot_complete = False
-        self._mascot_answer = ""
-        self.invalidate()
-
         # Matches inline mascot emotion tags that are not displayed to the user
-        cleaned = re.sub(
+        self._mascot_answer = re.sub(
             r"\[(?:happy|sad|surprised|wink|neutral)\]",
             "",
             text,
             flags=re.IGNORECASE,
         )
-        shown = ""
-
-        for ch in cleaned:
-            if self._mascot_question != question:
-                return
-
-            shown += ch
-            self._mascot_answer = shown
-            self.invalidate()
-
-            if shown == cleaned:
-                self._mascot_complete = True
-                return
-
-            await asyncio.sleep(0.00002)
-
         self._mascot_complete = True
+        self.invalidate()
 
     def _set_mascot_hint(self, text: str | None) -> None:
         """Store the current mascot input hint"""

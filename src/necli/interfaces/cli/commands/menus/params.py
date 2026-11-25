@@ -120,6 +120,19 @@ async def params_interactive(*, services: FrontendServices, ui: UiDependencies, 
         max_tokens = int(services.settings.get(key="max_tokens", default=0))
         idle_timeout = int(services.settings.get(key="stream_idle_timeout", default=180))
         effort = str(services.settings.get(key="reasoning_effort", default=""))
+        pro = bool(services.settings.get(key="pro", default=False))
+        fast = bool(services.settings.get(key="fast", default=False))
+
+        if pro:
+            pro_badge = localization.t(key="params.pro_on")
+        else:
+            pro_badge = localization.t(key="params.pro_off")
+
+        if fast:
+            fast_badge = localization.t(key="params.fast_on")
+        else:
+            fast_badge = localization.t(key="params.fast_off")
+
         choice = await card_menu(
             items=[
                 {
@@ -147,6 +160,20 @@ async def params_interactive(*, services: FrontendServices, ui: UiDependencies, 
                     "label": localization.t(key="params.reasoning_effort"),
                     "hint": localization.t(key="params.reasoning_effort_hint"),
                     "badge": _fmt_reasoning_effort(value=effort, localization=localization),
+                    "badge_style": "warning",
+                    "action": True,
+                },
+                {
+                    "label": localization.t(key="params.pro"),
+                    "hint": localization.t(key="params.pro_hint"),
+                    "badge": pro_badge,
+                    "badge_style": "warning",
+                    "action": True,
+                },
+                {
+                    "label": localization.t(key="params.fast"),
+                    "hint": localization.t(key="params.fast_hint"),
+                    "badge": fast_badge,
                     "badge_style": "warning",
                     "action": True,
                 },
@@ -226,6 +253,16 @@ async def params_interactive(*, services: FrontendServices, ui: UiDependencies, 
                 continue
 
             services.settings.set_value(key="stream_idle_timeout", value=int(raw))
+            services.runtime.invalidate_model()
+            continue
+
+        if choice == 4:
+            services.settings.set_value(key="pro", value=not pro)
+            services.runtime.invalidate_model()
+            continue
+
+        if choice == 5:
+            services.settings.set_value(key="fast", value=not fast)
             services.runtime.invalidate_model()
             continue
 
