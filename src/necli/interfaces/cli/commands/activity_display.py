@@ -15,7 +15,7 @@ from necli.interfaces.cli.commands.git_status import build_status_line
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.shared.localization import Localization
-from necli.interfaces.cli.ui.agent.replay import clear_terminal, replay
+from necli.interfaces.cli.ui.agent.replay import clear_terminal, replay, replay_async
 from necli.interfaces.cli.ui.agent.tool_view import is_expanded_preview
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
@@ -232,10 +232,29 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
         with use_cli_projection(projection=state.projection):
             next_expanded = not is_expanded_preview()
         _diagnose(state=state, level="debug", event_name="terminal.replay_toggle", message="Tool preview toggled", expanded=next_expanded, item_count=len(store))
-        clear_terminal()
-        with use_cli_projection(projection=state.projection):
-            replay(store=store, expand=next_expanded)
-        _refresh_status(state=state)
+        existing = getattr(state, "_history_replay_task", None)
+        if existing is not None and not existing.done():
+            return
+
+        # The terminal uses an event loop; synchronous replay is retained only
+        # for headless callers and tests without an attached live application.
+        shell = getattr(state, "shell", None)
+        if shell is not None and getattr(shell, "app", None) is not None:
+            async def draw_history():
+                try:
+                    clear_terminal()
+                    with use_cli_projection(projection=state.projection):
+                        await replay_async(store=store, expand=next_expanded)
+                    _refresh_status(state=state)
+                except Exception as exc:
+                    _diagnose(state=state, level="error", event_name="terminal.replay_failed", message="Tool preview replay failed", error=exc)
+
+            state._history_replay_task = asyncio.create_task(draw_history(), name="ui-history-replay")
+        else:
+            clear_terminal()
+            with use_cli_projection(projection=state.projection):
+                replay(store=store, expand=next_expanded)
+            _refresh_status(state=state)
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.replay_failed", message="Tool preview replay failed", error=exc)
 

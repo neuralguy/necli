@@ -21,7 +21,7 @@ from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.agent.mentor_view import MentorView
 from necli.interfaces.cli.ui.mascot_hooks import MascotHooks
 from necli.interfaces.cli.ui.agent.shell_scope import bind_shell, reset_shell
-from necli.interfaces.cli.ui.agent.replay import clear_terminal, print_session_history, set_welcome_capture
+from necli.interfaces.cli.ui.agent.replay import clear_terminal, print_session_history_async, set_welcome_capture
 from necli.interfaces.cli.ui.overlays import paint
 from necli.interfaces.cli.ui.prompt import InputPrompt
 
@@ -152,7 +152,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
             try:
                 if resume and restored:
                     clear_terminal()
-                    print_session_history(session=state.session, store=state.projection.render_store, projection=state.projection)
+                    await print_session_history_async(session=state.session, store=state.projection.render_store, projection=state.projection)
                     restore_session_plan(state=state)
 
                 callbacks.refresh_status(state=state)

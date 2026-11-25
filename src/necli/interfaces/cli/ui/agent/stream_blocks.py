@@ -5,7 +5,7 @@ from rich.text import Text
 
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings, ui_for_render
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, inline_md, is_markdown_block
 from necli.interfaces.cli.ui.agent.projection_context import CliAgentProjection
 from necli.interfaces.cli.ui.agent.stream_view import _stream_max_lines
@@ -112,6 +112,9 @@ class BlockStreamer:
         self._live: bool = False
         self._done: bool = False
         self._emitted_any: bool = False
+        self._source: str = ""
+        self._parse_offset: int = 0
+        self._live_cache: tuple[tuple, object] | None = None
 
     def _print_block(self, block_text: str, is_first: bool) -> None:
         """Render one completed block into scrollback"""
@@ -245,17 +248,22 @@ class BlockStreamer:
         return result
 
     def _live_renderable(self):
-        """Build the current active-block renderable"""
+        """Reuse stable Markdown between animation frames and invalidate on theme changes."""
+        settings = current_ui_settings()
+        revision = getattr(settings, "appearance_revision", None)
+        theme_revision = revision() if callable(revision) else None
         active = self._tail_active(text=self._active_text)
+        key = (active, self._printed_blocks, self._emitted_any, self.console.width, id(settings), theme_revision)
+        if theme_revision is not None and self._live_cache is not None and self._live_cache[0] == key:
+            return self._live_cache[1]
         inner = self._make_renderable(
             block_text=active,
             is_first=self._printed_blocks == 0,
         )
 
-        if not self._emitted_any:
-            return inner
-
-        return Group(Text(""), inner)
+        result = inner if not self._emitted_any else Group(Text(""), inner)
+        self._live_cache = (key, result)
+        return result
 
     def _stop_live(self) -> None:
         """Detach the active dynamic block"""
@@ -274,14 +282,22 @@ class BlockStreamer:
         if self._done:
             return
 
-        blocks = _split_into_blocks(text=full_text)
-
-        if not blocks:
+        if full_text == self._source:
             return
 
-        total = len(blocks)
-        closed = blocks[: total - 1]
-        new_closed = closed[len(self._emitted_blocks) :]
+        # Previously emitted blocks never need parsing again. Keep the start
+        # of the one unfinished block and scan only its growing suffix.
+        incremental = self._parse_offset > 0 and full_text.startswith(self._source)
+        suffix = full_text[self._parse_offset:] if incremental else full_text
+        blocks = _split_into_blocks(text=suffix)
+        self._source = full_text
+
+        if not blocks:
+            self._parse_offset = 0
+            return
+
+        closed = blocks[:-1]
+        new_closed = closed if incremental else closed[len(self._emitted_blocks):]
 
         if new_closed:
             self._stop_live()
@@ -297,6 +313,10 @@ class BlockStreamer:
             self._active_text = ""
 
         new_active = blocks[-1]
+        # Some Markdown list merges normalize blank separators. If the exact
+        # block is not in the original source, fall back to full parsing.
+        active_start = full_text.rfind(new_active)
+        self._parse_offset = active_start if active_start >= 0 else 0
 
         if new_active != self._active_text:
             self._active_text = new_active
@@ -325,6 +345,9 @@ class BlockStreamer:
         self._active_text = ""
         self._printed_blocks = 0
         self._emitted_blocks = []
+        self._source = ""
+        self._parse_offset = 0
+        self._live_cache = None
         self._done = True
         self._emitted_any = False
 
@@ -334,6 +357,9 @@ class BlockStreamer:
         self._active_text = ""
         self._printed_blocks = 0
         self._emitted_blocks = []
+        self._source = ""
+        self._parse_offset = 0
+        self._live_cache = None
         self._done = False
         self._emitted_any = False
 

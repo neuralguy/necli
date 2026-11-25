@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -199,11 +200,60 @@ def replay(store: RenderStore, *, expand: bool = False) -> None:
         tool_view.set_replay_active(active=previous_replay)
 
 
+async def replay_async(store: RenderStore, *, expand: bool = False, batch_size: int = 8, batch_ms: float = 25.0) -> None:
+    """Render history in bounded batches and yield control to the live UI.
+
+    A batch has a separate output sink so old history is not retained as a
+    second enormous ANSI buffer while rebuilding scrollback. Context vars and
+    expansion flags remain scoped to the active projection across awaits.
+    """
+    if not store.items:
+        return
+    if batch_size < 1 or batch_ms <= 0:
+        raise ValueError("replay batch limits must be positive")
+
+    projection = get_cli_projection()
+    previous_replay = bool(projection.replay_active) if projection is not None else False
+    tool_view.set_replay_active(active=True)
+    try:
+        tool_view.set_expanded_preview(active=bool(expand))
+        close = _open_sink()
+        try:
+            _replay_welcome()
+        finally:
+            close()
+
+        cursor = 0
+        while cursor < len(store.items):
+            close = _open_sink()
+            try:
+                started = time.perf_counter()
+                count = 0
+                while cursor < len(store.items) and count < batch_size:
+                    _replay_items([store.items[cursor]])
+                    cursor += 1
+                    count += 1
+                    if (time.perf_counter() - started) * 1000 >= batch_ms:
+                        break
+                if cursor >= len(store.items):
+                    _out().print()
+            finally:
+                close()
+            if cursor < len(store.items):
+                await asyncio.sleep(0)
+    finally:
+        tool_view.set_replay_active(active=previous_replay)
+
+
 def _replay_inner(store: RenderStore) -> None:
     """Replay all persisted render items in order"""
     _replay_welcome()
+    _replay_items(store.items)
 
-    for item in store.items:
+
+def _replay_items(items: list[RenderItem]) -> None:
+    """Replay a contiguous history batch, retaining per-item diagnostics."""
+    for item in items:
         try:
             _replay_item(
                 item=item,
@@ -463,6 +513,21 @@ def print_session_history(
     scope = use_cli_projection(projection=projection) if projection is not None else nullcontext()
     with scope:
         replay(store=history_store, expand=False)
+    return history_store
+
+
+async def print_session_history_async(
+    session: Session, store: RenderStore | None = None,
+    *, projection: CliAgentProjection | None = None,
+) -> RenderStore:
+    """Restore the saved dialogue while keeping the terminal event loop alive."""
+    history_store = build_session_render_store(session=session)
+    if store is not None:
+        store.items = history_store.items
+        history_store = store
+    scope = use_cli_projection(projection=projection) if projection is not None else nullcontext()
+    with scope:
+        await replay_async(store=history_store, expand=False)
     return history_store
 
 

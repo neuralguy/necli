@@ -1,4 +1,5 @@
 from typing import ClassVar
+from functools import lru_cache
 
 from pygments.lexer import using
 from pygments.lexers.css import CssLexer
@@ -75,19 +76,31 @@ class HtmlContextLexer(HtmlLexer):
     }
 
 
-def syntax_theme() -> PygmentsSyntaxTheme:
-    """Construct syntax colors from the current inherited token styles"""
-    configuration = ui_for_render().get(path="syntax")
+@lru_cache(maxsize=24)
+def _syntax_theme_for(colors: tuple) -> PygmentsSyntaxTheme:
+    """Reuse a Pygments style while its effective theme values are unchanged."""
+    background, highlight, tokens = colors
     style = type(
         "ConfiguredStyle",
         (PygmentsStyle,),
         {
-            "background_color": configuration["background"],
-            "highlight_color": configuration["highlight"],
-            "styles": {string_to_tokentype(s=token): value for token, value in configuration["tokens"].items()},
+            "background_color": background,
+            "highlight_color": highlight,
+            "styles": {string_to_tokentype(s=token): value for token, value in tokens},
         },
     )
     return PygmentsSyntaxTheme(theme=style)
+
+
+def syntax_theme() -> PygmentsSyntaxTheme:
+    """Resolve the current theme without rebuilding identical Pygments styles."""
+    configuration = ui_for_render().get(path="syntax")
+    signature = (
+        configuration["background"],
+        configuration["highlight"],
+        tuple(sorted(configuration["tokens"].items())),
+    )
+    return _syntax_theme_for(signature)
 
 
 def highlight_lines(*, lines: list[str], lexer: str, prefix: str = "", suffix: str = "") -> list[Text]:

@@ -144,11 +144,14 @@ class ShellOutputMixin:
         key = (self._frame_id(), w, self._dynamic_version, self._static_tail_blank)
         cached = self._dyn_cache
 
-        # Render callbacks may depend on monotonic time (Working elapsed,
-        # shimmer, retries). A stable prompt-toolkit frame id must not pin
-        # those values until a model token happens to invalidate the cache.
+        # A callback is volatile *between* prompt-toolkit frames, but it must
+        # produce a consistent value within a single frame. Layout height and
+        # content independently call this function; rendering them separately
+        # is expensive and can even yield mismatched dimensions.
+        # Without a running Application there is no frame clock, so callbacks
+        # remain uncached for stand-alone renderers and tests.
         volatile = any(callable(value) for value in self._dynamic.values())
-        if not volatile and cached is not None and cached[0] == key:
+        if cached is not None and cached[0] == key and (self.app is not None or not volatile):
             return cached[1]
 
         dynamic = dict(self._dynamic)

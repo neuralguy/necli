@@ -33,6 +33,7 @@ from necli.interfaces.cli.ui.agent.replay import (
     clear_terminal,
     print_compressed_marker,
     print_session_history,
+    print_session_history_async,
 )
 from necli.interfaces.cli.ui.shell import Shell
 from necli.interfaces.shared.localization import Localization
@@ -349,16 +350,21 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
     if shell is not None:
         shell.set_mentor(text="")
 
+    history_task = getattr(state, "_history_replay_task", None)
+    if history_task is not None and not history_task.done():
+        history_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await history_task
     clear_terminal()
 
-    if agent_run is not None:
-        print_session_history(
-            session=new_session,
-            store=state.projection.render_store,
+    if shell is None:
+        # Headless callers have no event loop-driven terminal to refresh.
+        print_session_history(session=new_session, store=state.projection.render_store, projection=state.projection)
+    else:
+        await print_session_history_async(
+            session=new_session, store=state.projection.render_store,
             projection=state.projection,
         )
-    else:
-        print_session_history(session=new_session, projection=state.projection)
 
     restore_session_plan(state=state)
     _diagnose(state=state, level="info", event_name="terminal.switch_session_complete", message="Terminal session switched", session_id=session_id[:16])

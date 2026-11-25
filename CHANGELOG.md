@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.8.1] — 2026-10-17
+
+Version 3.8.1 is a rendering and history-restoration performance pass
+
+### Changed
+
+- **Dynamic output is cached within a single frame**, and base interface settings are no longer copied repeatedly
+- **Markdown streaming and syntax-highlight caching were accelerated**
+- **Long history restoration is asynchronous**
+
+### Fixed
+
+- Tightened the output-order check during history restoration
+
 ## [3.8.0] — 2026-10-17
 
 Version 3.8 adds GPT reasoning modes and consolidates provider retries

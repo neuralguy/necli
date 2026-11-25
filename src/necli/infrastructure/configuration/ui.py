@@ -60,6 +60,8 @@ class UiSettingsAdapter(SettingsPort):
         self._documents: dict[Path, tuple[int, int, dict]] = {}
         self._resolved: dict | None = None
         self._resolved_stamps: dict[Path, tuple[int, int]] = {}
+        self._defaults: dict | None = None
+        self._defaults_stamp: tuple[int, int] | None = None
 
     def _builtin_directory(self) -> Path:
         """Locate packaged appearance resources in source and frozen installations"""
@@ -80,6 +82,16 @@ class UiSettingsAdapter(SettingsPort):
 
         self._documents[file] = (stamp.st_mtime_ns, stamp.st_size, data)
         return deepcopy(data)
+
+    def _default_template(self) -> dict:
+        """Cache the immutable base document; callers only receive isolated values."""
+        file = self._builtin_directory() / "base.toml"
+        stamp = file.stat()
+        version = (stamp.st_mtime_ns, stamp.st_size)
+        if self._defaults is None or self._defaults_stamp != version:
+            self._defaults = self._read(file=file)
+            self._defaults_stamp = version
+        return self._defaults
 
     def _parent(self, *, reference: str, owner: Path) -> Path:
         """Resolve a local parent or an explicitly named bundled resource"""
@@ -197,7 +209,7 @@ class UiSettingsAdapter(SettingsPort):
 
     def _checked(self, *, local: dict) -> dict:
         """Validate the complete inherited document before exposing or saving it"""
-        base = self._read(file=self._builtin_directory() / "base.toml")
+        base = self._default_template()
         resolved = self._resolve(file=self._file, local=local)
         self._validate(data=resolved, template=base, colors=resolved.get("colors", {}))
 
@@ -285,10 +297,14 @@ class UiSettingsAdapter(SettingsPort):
         }
         return self._resolved
 
+    def appearance_revision(self) -> int:
+        """Identify the validated current theme for presentation-level caches."""
+        return id(self._appearance())
+
     def get(self, *, key: str, default: object = None) -> object:
         """Read resolved appearance, resource metadata or general runtime settings"""
         if key == "ui.defaults":
-            return self._read(file=self._builtin_directory() / "base.toml")
+            return deepcopy(self._default_template())
 
         if key == "ui.themes":
             return {
@@ -300,7 +316,7 @@ class UiSettingsAdapter(SettingsPort):
             self._local()
             return self._general.get(key=key, default=default)
 
-        roots = self.get(key="ui.defaults")
+        roots = self._default_template()
 
         if key.split(".")[0] not in roots and key not in ("extend", "ui.resolved"):
             return self._general.get(key=key, default=default)
@@ -318,7 +334,7 @@ class UiSettingsAdapter(SettingsPort):
 
     def set_value(self, *, key: str, value: object) -> None:
         """Validate and atomically update only the owned local override"""
-        roots = self.get(key="ui.defaults")
+        roots = self._default_template()
 
         if key in ("mascot.first_run_shown", "subagent.max_concurrency") or (
             key.split(".")[0] not in roots and key != "extend"
