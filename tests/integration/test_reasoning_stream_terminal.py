@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler
@@ -74,6 +75,68 @@ def test_reasoning_after_new_user_message_is_visible_before_answer(tmp_path, pre
         rig.until(predicate=lambda: saved_answers() == ["ANSWER_1", "ANSWER_2"], timeout=15)
         assert len(rig.requests) == 2
         assert all(request["stream"] for request in rig.requests)
+    finally:
+        release.set()
+        rig.close()
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(condition=sys.platform != "linux", reason="Linux PTY required")
+def test_double_interrupt_with_buffered_text_allows_next_request(tmp_path):
+    """Persist the interrupted reply and send the queued request before server release"""
+    release = threading.Event()
+    rig = TerminalRig(tmp_path=tmp_path, responder=lambda _: ("", []))
+
+    class Handler(BaseHTTPRequestHandler):
+        """Hold an unfinished response with a throttled text fragment"""
+
+        def log_message(self, *_):
+            """Disable access logging for the isolated server"""
+            return
+
+        def do_POST(self):
+            """Send adjacent fragments or complete the following request"""
+            payload = json.loads(s=self.rfile.read(int(self.headers["Content-Length"])))
+            rig.requests.append(payload)
+            self.send_response(code=200)
+            self.send_header(keyword="Content-Type", value="text/event-stream")
+            self.end_headers()
+
+            if len(rig.requests) == 1:
+                fragments = ["VISIBLE_FIRST_TEXT", " BUFFERED_SECOND_TEXT"]
+            else:
+                fragments = ["NEXT_RESPONSE_OK"]
+
+            for text in fragments:
+                event = {"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}]}
+                self.wfile.write(f"data: {json.dumps(obj=event)}\n\n".encode())
+
+            self.wfile.flush()
+
+            if len(rig.requests) == 1:
+                release.wait(timeout=30)
+                return
+
+            self.wfile.write(b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+            self.wfile.flush()
+
+    rig.server.RequestHandlerClass = Handler
+    rig.start()
+
+    try:
+        rig.send(text="Start streaming")
+        rig.until(predicate=lambda: b"VISIBLE_FIRST_TEXT" in rig.output, timeout=15)
+        os.write(rig.master, b"\x03\x03")
+        rig.send(text="QUEUED_AFTER_CANCEL")
+        rig.until(predicate=lambda: len(rig.requests) == 2, timeout=8)
+        assert not release.is_set()
+        assert rig.requests[1]["messages"][-1]["content"] == "QUEUED_AFTER_CANCEL"
+        rig.until(predicate=lambda: b"NEXT_RESPONSE_OK" in rig.output, timeout=10)
+        histories = list((rig.home / "sessions").glob(pattern="*/history.json"))
+        assert len(histories) == 1
+        messages = json.loads(s=histories[0].read_text())["messages"]
+        partials = [message["content"] for message in messages if message.get("role") == "assistant" and "[Interrupted]" in message["content"]]
+        assert partials == ["VISIBLE_FIRST_TEXT\n\n[Interrupted]"]
     finally:
         release.set()
         rig.close()

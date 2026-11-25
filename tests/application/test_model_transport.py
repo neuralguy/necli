@@ -132,6 +132,48 @@ def test_provider_transport_cancels_producer_on_consumer_close():
     assert provider.stopped == [True]
 
 
+def test_cancellation_finishes_with_throttled_text_still_buffered():
+    """Close the producer without awaiting delivery to a cancelled consumer"""
+
+    async def scenario():
+        """Cancel after a second chunk is buffered but not published"""
+        buffered = asyncio.Event()
+
+        class BufferedProvider(FakeProvider):
+            """Retain a throttled text fragment until cancellation"""
+
+            async def astream(self, messages, **options):
+                """Publish two adjacent fragments and keep the connection open"""
+                self.calls.append((messages, options))
+
+                try:
+                    yield AIMessageChunk(content="first")
+                    yield AIMessageChunk(content=" buffered")
+                    buffered.set()
+                    await asyncio.Event().wait()
+                finally:
+                    self.stopped.append(True)
+
+        provider = BufferedProvider()
+        conversation = _conversation(provider=provider)
+        task = asyncio.create_task(coro=_collect(
+            conversation=conversation, request=ModelRequest(messages=(), system_prompt=""),
+        ))
+        await asyncio.wait_for(fut=buffered.wait(), timeout=2)
+        task.cancel()
+        done, _ = await asyncio.wait(fs={task}, timeout=2)
+
+        try:
+            assert task in done
+            assert task.cancelled()
+            assert provider.stopped == [True]
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
 async def _collect(*, conversation, request):
     """Collect all model events from one request"""
     return [event async for event in conversation.events(request=request)]

@@ -240,12 +240,16 @@ class ProviderModelConversation:
                 displayed_model = model
                 sink.emit(event=RoundProgressEvent(kind="model", model=model))
 
+        closing = False
+
         async def on_text(value: str) -> None:
             """Publish a cumulative text update and await its consumption"""
             publish_model()
             consumed = asyncio.get_running_loop().create_future()
             queue.put_nowait((TextDelta(text=value), consumed))
-            await consumed
+
+            if not closing:
+                await consumed
 
         def on_reasoning(value: str) -> None:
             """Publish a cumulative reasoning update"""
@@ -343,6 +347,8 @@ class ProviderModelConversation:
 
             await producer
         finally:
+            closing = True
+
             if not producer.done():
                 producer.cancel()
                 await asyncio.gather(producer, return_exceptions=True)

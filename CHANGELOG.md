@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.27.0] — 2026-11-05
+
+Version 3.27 makes turn completion explicit in headless runs
+
+### Changed
+
+- **Headless `run` requires `finish`**, with three retries before giving up
+
+### Fixed
+
+- Fixed the stream hanging after a double `Ctrl+C`
+
 ## [3.26.2] — 2026-11-05
 
 Version 3.26.2 is a provider, accounting, and runtime reliability pass

@@ -273,6 +273,45 @@ def test_consumer_early_abort_closes_producer_and_returns_partial(monkeypatch, t
     assert seen == [context]
 
 
+def test_cancellation_flush_does_not_wait_for_closed_consumer(monkeypatch):
+    """Finish cleanup when the invocation flushes text during cancellation"""
+
+    async def scenario():
+        """Cancel an invocation that delivers its final partial text on exit"""
+        started = asyncio.Event()
+        flushed = []
+
+        async def send(self, *, text, **kwargs):
+            """Flush the buffered response while unwinding cancellation"""
+            try:
+                await kwargs["on_chunk"]("first")
+                started.set()
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await kwargs["on_chunk"]("first buffered")
+                flushed.append("first buffered")
+                raise
+
+        monkeypatch.setattr(model_invocation.ModelInvocationService, "send", send)
+        task = asyncio.create_task(coro=_collect_events(
+            conversation=_application_conversation(),
+            request=ModelRequest(messages=(), system_prompt=""),
+        ))
+        await asyncio.wait_for(fut=started.wait(), timeout=2)
+        task.cancel()
+        done, _ = await asyncio.wait(fs={task}, timeout=2)
+
+        try:
+            assert task in done
+            assert task.cancelled()
+            assert flushed == ["first buffered"]
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
 async def _collect_events(*, conversation, request):
     """Collect all events from one model conversation request"""
     return [event async for event in conversation.events(request=request)]

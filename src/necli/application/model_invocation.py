@@ -375,12 +375,15 @@ class ApplicationModelConversation:
         """Stream callbacks and terminal metadata from the application invocation service"""
         queue = asyncio.Queue()
         finished = object()
+        closing = False
 
         async def on_text(value: str) -> None:
             """Forward cumulative text with consumer backpressure"""
             consumed = asyncio.get_running_loop().create_future()
             queue.put_nowait((TextDelta(text=value), consumed))
-            await consumed
+
+            if not closing:
+                await consumed
 
         def on_reasoning(value: str) -> None:
             """Forward cumulative reasoning updates"""
@@ -460,6 +463,8 @@ class ApplicationModelConversation:
 
             await producer
         finally:
+            closing = True
+
             if not producer.done():
                 producer.cancel()
                 await asyncio.gather(producer, return_exceptions=True)

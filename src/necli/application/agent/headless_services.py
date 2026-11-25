@@ -64,7 +64,7 @@ class HeadlessTurnState:
         self.previous_executed = None
         self.results = []
         self.repeat_tool_notice = ""
-        self.used_tools = False
+        self.finish_retries = 0
         self.finished = ""
 
     def profile(self):
@@ -90,7 +90,7 @@ class HeadlessTurnState:
 
         if calls:
             self.auto_continue_count = 0
-            self.used_tools = True
+            self.finish_retries = 0
 
             if has_work_calls(calls=calls, catalog=self.context.tool_catalog):
                 self.stop_hook_count = 0
@@ -110,24 +110,22 @@ class HeadlessTurnState:
             self.next_request(text=TOKEN_LIMIT_CONTINUATION)
             return True
 
-        if not self.used_tools:
-            return self.complete(text=text, explicit=False)
+        if self.finish_retries >= 3:
+            raise RuntimeError("Model did not call finish after three reminders")
 
+        self.finish_retries += 1
         self.next_request(text=FINISH_REQUIRED_CONTINUATION)
         return True
 
-    def complete(self, *, text, explicit=True):
-        """Apply stop hooks to a chat response or explicit completion"""
+    def complete(self, *, text):
+        """Apply stop hooks to explicit completion"""
         final_text = clean_for_save(text=text).strip()
         blocked, continuation = fire_stop_hooks(final_text=final_text, ctx=self.context, hooks=self.hooks, stop_hook_count=self.stop_hook_count)
 
         if blocked and self.stop_hook_count < 3:
             self.stop_hook_count += 1
 
-            if explicit:
-                self.model.canonical_request = replace(self.model.canonical_request, extras=continuation)
-            else:
-                self.next_request(text=continuation)
+            self.model.canonical_request = replace(self.model.canonical_request, extras=continuation)
 
             self.context.event_handler.emit(event=RoundProgressEvent(kind="retry", detail="stop_hook"))
             return True

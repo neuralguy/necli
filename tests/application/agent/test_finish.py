@@ -243,6 +243,7 @@ def test_failed_finish_does_not_complete():
 @pytest.mark.parametrize("without_text", [False, True])
 def test_turn_requires_finish_and_keeps_background_notifications(interactive, blocked, chat, without_text, monkeypatch):
     """Run text correction and explicit completion through the actual shared loop"""
+    chat = chat and interactive
     completion_args = {"text": "Final answer"}
 
     if without_text:
