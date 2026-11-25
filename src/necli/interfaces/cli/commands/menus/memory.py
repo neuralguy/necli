@@ -111,6 +111,8 @@ async def memory_interactive(
     ui: UiDependencies,
 ) -> None:
     """Manage memory without ambient workspace/configuration or repository factories."""
+    cursor = 0
+
     while True:
         records = _records(working_dir=working_dir, repository=repository)
         enabled = bool(settings.get(key="memory_enabled", default=False))
@@ -142,8 +144,10 @@ async def memory_interactive(
             for scope, record in records
         )
         choice = await card_menu(
+            current=cursor,
             items=items,
             title=ui.localization.t(key="memory.title"),
+            catalog=True,
             status=status,
             status_style=status_style,
             facts=[facts_line(ui.localization.t(key="memory.records"), str(len(records)), ui=ui)],
@@ -153,6 +157,8 @@ async def memory_interactive(
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == 0:
             settings.set_value(key="memory_enabled", value=not enabled)

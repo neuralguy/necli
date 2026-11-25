@@ -42,6 +42,8 @@ def _status_of(cfg: dict, live_for_cfg: list[dict], *, ui: UiDependencies) -> tu
 
 async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, ui: UiDependencies) -> None:
     """Open actions and runtime details for one configured server"""
+    cursor = 0
+
     while True:
         cfg = next((item for item in service.lsp_configs() if item.get("id") == server_id), None)
         if cfg is None:
@@ -69,6 +71,7 @@ async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, 
             status, status_style = ui.localization.t(key="lsp.status_off"), "muted"
 
         choice = await card_menu(
+            current=cursor,
             items=[
                 {"label": toggle_label, "hint": ui.localization.t(key="lsp.enable_hint"), "icon": toggle_icon, "icon_style": toggle_style, "action": True},
                 {"label": ui.localization.t(key="lsp.restart"), "hint": ui.localization.t(key="lsp.restart_hint"), "icon": ui.settings.get(key="menu_icons.refresh"), "icon_style": "accent", "action": True},
@@ -83,6 +86,8 @@ async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, 
         )
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == 0:
             service.set_lsp_enabled(server_id=server_id, enabled=not enabled)
@@ -102,6 +107,8 @@ async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, 
 
 async def lsp_interactive(*, service: IntegrationService, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
     """Open the language-server list and global actions"""
+    cursor = 0
+
     while True:
         servers = service.lsp_configs()
         live = service.lsp_status()
@@ -125,9 +132,11 @@ async def lsp_interactive(*, service: IntegrationService, services: FrontendServ
             facts = [f"{len(servers)} server(s)"]
         else:
             facts = [ui.localization.t(key="lsp.no_servers")]
-        choice = await card_menu(items=items, shell=shell, ui=ui, title=ui.localization.t(key="lsp.title"), facts=facts)
+        choice = await card_menu(current=cursor, items=items, shell=shell, ui=ui, title=ui.localization.t(key="lsp.title"), facts=facts, framed=True)
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == len(servers):
             service.set_auto_diagnostics(enabled=not auto_diagnostics)

@@ -211,7 +211,11 @@ class ShellKeyBindings:
 
         @kb.add("c-c", eager=True)
         def ctrl_c(event) -> None:
-            """Interrupt work without changing input or overlay state"""
+            """Cancel the active overlay or interrupt work outside overlays"""
+            if shell.overlay is not None:
+                escape(event=event)
+                return
+
             shell.submissions.put_nowait(item=(SUBMIT_INTERRUPT, None))
 
             shell.invalidate()

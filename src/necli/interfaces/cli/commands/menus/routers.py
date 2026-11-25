@@ -151,6 +151,7 @@ async def _create_router(*, services: FrontendServices, ui: UiDependencies, shel
 async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Open route ordering and deletion actions for one router"""
     translate = ui.localization.t
+    cursor = 0
 
     while True:
         service = services.providers
@@ -201,6 +202,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
         )
 
         choice = await card_menu(
+            current=cursor,
             items=items,
             title=router["name"],
             status=(
@@ -215,6 +217,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
         if choice is None:
             return
 
+        cursor = choice
         route_count = len(router["routes"])
 
         if choice == route_count:
@@ -357,6 +360,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
 async def routers_interactive(*, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Open the router list and create action"""
     translate = ui.localization.t
+    cursor = 0
 
     while True:
         service = services.providers
@@ -383,10 +387,12 @@ async def routers_interactive(*, services: FrontendServices, ui: UiDependencies,
                 "hint": translate(key="routers.create_hint"),
             }
         )
-        choice = await card_menu(items=items, title=translate(key="routers.title"), shell=shell, ui=ui)
+        choice = await card_menu(current=cursor, items=items, title=translate(key="routers.title"), shell=shell, ui=ui)
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == len(routers):
             await _create_router(services=services, shell=shell, ui=ui)

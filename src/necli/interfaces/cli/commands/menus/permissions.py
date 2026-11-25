@@ -96,6 +96,8 @@ async def _tool_detail_menu(tool: str, *, permissions: PermissionSettings, shell
 
 async def permissions_interactive(*, permissions: PermissionSettings, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
     """Open all tool permissions and bulk actions"""
+    cursor = 0
+
     while True:
         tools = [str(tool["name"]) for tool in services.tools.list_tools()]
         items = [_tool_item(tool=tool, permissions=permissions, ui=ui) for tool in tools]
@@ -111,8 +113,11 @@ async def permissions_interactive(*, permissions: PermissionSettings, services: 
             counts[decision] += 1
 
         choice = await card_menu(
+            current=cursor,
             items=items,
             title=ui.localization.t(key="perms.title"),
+            catalog=True,
+            catalog_padding=8,
             facts=[facts_line(f"{counts['allow']} allow", f"{counts['deny']} deny", f"{counts['ask']} ask", f"{len(tools)} tools", ui=ui)],
             shell=shell,
             ui=ui,
@@ -120,6 +125,8 @@ async def permissions_interactive(*, permissions: PermissionSettings, services: 
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == allow_index:
             scope_choice = await card_menu(

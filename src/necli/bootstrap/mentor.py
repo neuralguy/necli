@@ -9,7 +9,6 @@ from necli.infrastructure.subagents.progress import ProgressStoreFactory
 from necli.application.agent.subagents.scheduler import subagent_budgets
 from necli.interfaces.cli.commands.mentor import MentorSession, _MentorRunner
 from necli.bootstrap.subagents import make_subagent_worker_resources
-from necli.core.models.agent import ModelSelection
 from necli.resources.prompts.mentor import MENTOR_SYSTEM_PROMPT
 from necli.core.ports.events import NullEventSink
 from necli.bootstrap.prompts import build_subagent_system_extension
@@ -49,9 +48,7 @@ def make_mentor_session_factory(
                 event_sink=event_sink, run_id=run_id, control=control,
                 lease=None, role="verify", project_root=working_dir,
                 model_access=model_access,
-                prompt_assembler=prompt_assembler_factory(model=ModelSelection(
-                    provider_id=mentor.provider_id, model_id=mentor.model_id,
-                )),
+                prompt_assembler=prompt_assembler_factory(),
                 prompt_builder=prompt_builder,
                 build_system_extension=build_subagent_system_extension,
                 catalog=catalog,

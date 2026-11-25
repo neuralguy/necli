@@ -47,10 +47,12 @@ async def _run_model_menu(*, result: SlashResult, services: FrontendServices, sh
 
         indices = []
         label = provider.descriptor.name
+        usage = service.usage(provider_id=provider.descriptor.id).values
 
         if provider.descriptor.capabilities.usage_reporting:
-            usage = service.usage(provider_id=provider.descriptor.id).values
-            label = f"{label}{shell.ui.settings.get(key='symbols.separator')}{format_provider_usage(usage=usage)}"
+            label = f"{label} [{format_provider_usage(usage=usage)}]"
+        elif usage.get("balance") is not None:
+            label = f"{label} {usage['balance']:g}$"
 
         for model in provider.models:
             indices.append(len(labels))
@@ -64,7 +66,7 @@ async def _run_model_menu(*, result: SlashResult, services: FrontendServices, sh
                 formatted = format_provider_usage(usage=snapshot.values)
 
                 for index in indices:
-                    labels[index] = f"{name}{shell.ui.settings.get(key='symbols.separator')}{formatted}"
+                    labels[index] = f"{name} [{formatted}]"
 
                 refresh_active_panel(shell=shell)
 
@@ -86,6 +88,8 @@ async def _run_model_menu(*, result: SlashResult, services: FrontendServices, sh
             current_id=services.settings.get(key="active_api_model", default=""),
             group_labels=labels,
             action_indices=(refresh_index, router_index),
+            catalog=True,
+            current_provider_id=active_provider,
             shell=shell,
             ui=shell.ui,
         )
@@ -154,6 +158,7 @@ async def insights(context: CommandContext) -> SlashResult:
             {"label": context.shell.ui.localization.t(key="insights.reports.title")},
         ],
         title=context.shell.ui.localization.t(key="insights.title"),
+        framed=True,
         ui=context.shell.ui, shell=context.shell,
     )
 

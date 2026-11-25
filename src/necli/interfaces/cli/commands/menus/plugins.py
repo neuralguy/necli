@@ -101,6 +101,7 @@ async def plugins_interactive(*, context: CommandContext) -> SlashResult:
 
     ui = context.shell.ui
     translate = ui.localization.t
+    cursor = 0
 
     while True:
         installed = manager.list()
@@ -118,10 +119,12 @@ async def plugins_interactive(*, context: CommandContext) -> SlashResult:
         for entry in markets:
             items.append({'label': f"{translate(key='plugin.marketplace')}: {entry['name']}", 'hint': entry['source']})
 
-        choice = await card_menu(items=items, title=translate(key='plugin.title'), ui=ui, shell=context.shell)
+        choice = await card_menu(current=cursor, items=items, title=translate(key='plugin.title'), ui=ui, shell=context.shell, framed=True)
 
         if choice is None:
             return SlashResult()
+
+        cursor = choice
 
         if choice in {0, 1}:
             source = await ask_text(label=translate(key='plugin.source'), ui=ui, shell=context.shell)

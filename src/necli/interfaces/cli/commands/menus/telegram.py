@@ -69,7 +69,7 @@ class TelegramPoolMenu(CardMenu):
         """Bind the live pool and initialize the first catalog snapshot"""
         self.bridge = bridge
         self._revision = 0
-        super().__init__(items=self._pool_items(ui=ui), shell=shell, ui=ui, title=ui.localization.t(key="tg.pool_title"))
+        super().__init__(items=self._pool_items(ui=ui), shell=shell, ui=ui, title=ui.localization.t(key="tg.pool_title"), framed=True)
         self.shell = shell
         separator = ui.settings.get(key="symbols.separator")
         self.facts = [
@@ -338,12 +338,23 @@ async def telegram_interactive(*, bridge, settings: SettingsPort, shell: Shell, 
         shell.print_block(renderable=Text(ui.localization.t(key="tg.pool_unavailable"), style=t(role="warning", settings=ui.settings)))
         return
 
+    selected_id = None
+
     while True:
         try:
-            choice = await TelegramPoolMenu(bridge=bridge, shell=shell, ui=ui).choose()
+            menu = TelegramPoolMenu(bridge=bridge, shell=shell, ui=ui)
+
+            for index, item in enumerate(menu.items):
+                if item["id"] == selected_id:
+                    menu.selected = index
+                    break
+
+            choice = await menu.choose()
 
             if choice is None:
                 return
+
+            selected_id = choice
 
             if choice == "toggle":
                 started, info = await bridge.set_enabled(enabled=not bridge.enabled)

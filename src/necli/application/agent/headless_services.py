@@ -28,7 +28,7 @@ class CallbackDelivery:
         proof = await gather_proof(working_dir=context.working_dir)
         mode = AgentMode(value=context.mode)
         assembler = context.prompt_assembler
-        prompt_context = replace(assembler.assemble(proof=proof, mode=mode, working_dir=context.working_dir, memory_query=context.memory_query), model=conversation.selection)
+        prompt_context = assembler.assemble(proof=proof, mode=mode, working_dir=context.working_dir, memory_query=context.memory_query)
         canonical_request = replace(canonical_request, system_prompt=context.prompt_builder.build(context=prompt_context))
 
         async def publish_response(*, event):

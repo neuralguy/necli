@@ -4,6 +4,8 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from rich.console import Console
+from rich.text import Text
 from wcwidth import clip as clip_cells
 from wcwidth import width as terminal_width
 
@@ -206,6 +208,23 @@ def is_divider(label: str) -> bool:
 def strip_rules(text: str) -> str:
     """Remove standalone divider rows from rendered panel text"""
     return "\n".join(line for line in text.split("\n") if not is_divider(label=line))
+
+
+def catalog_frame(*, title: str, lines: list[str], width: int, height: int, ui: UiDependencies, position: str = "") -> str:
+    """Frame terminal catalog content and preserve empty rows to the available height"""
+    width = max(4, width)
+    inner = width - 4
+    heading = clip(s=f" {title} ", width=width - 4)
+    output = [paint(text=f"╭─{heading}{'─' * max(0, width - cell_width(s=heading) - 3)}╮", role="muted", settings=ui.settings)]
+    border = paint(text="│", role="muted", settings=ui.settings)
+    content = lines[:max(0, height - 2)]
+    content.extend([""] * max(0, height - 2 - len(content)))
+
+    for line in content:
+        output.append(f"{border} {pad(s=clip(s=line, width=inner), width=inner)} {border}")
+
+    output.append(paint(text=f"╰{'─' * max(0, width - cell_width(s=position) - 2)}{position}╯", role="muted", settings=ui.settings))
+    return "\n".join(output)
 
 
 def spacer() -> str:
@@ -800,6 +819,26 @@ class SelectOverlay(Overlay):
         return True
 
 
+def wrap_text(*, text: str, width: int) -> list[str]:
+    """Wrap plain text by terminal cells without discarding long words or lines"""
+    return [line.plain for line in Text(text=text).wrap(console=Console(width=max(1, width)), width=max(1, width), overflow="fold")]
+
+
+def settings_frame(*, lines: list[str], width: int, ui: UiDependencies) -> str:
+    """Enclose compact settings content in the shared themed frame"""
+    panel_width = max(1, width - 2)
+    content_width = max(1, panel_width - 2)
+    border = paint(text="│", role="muted", settings=ui.settings)
+    rendered = [paint(text=f"╭{'─' * panel_width}╮", role="muted", settings=ui.settings)]
+
+    for line in lines:
+        content = clip(s=line, width=content_width)
+        rendered.append(f"{border} {content}{' ' * max(0, content_width - cell_width(s=content))} {border}{RESET}")
+
+    rendered.append(paint(text=f"╰{'─' * panel_width}╯", role="muted", settings=ui.settings))
+    return "\n".join(rendered)
+
+
 class SettingsMenu(SelectOverlay):
     """Present compact settings with a shared frame and right-aligned values"""
 
@@ -810,13 +849,18 @@ class SettingsMenu(SelectOverlay):
 
     def render(self, width: int) -> str:
         """Render settings and separated destructive actions inside one frame"""
-        panel_width = max(1, min(width, 72) - 2)
+        desired_width = max(
+            cell_width(s=self.title), cell_width(s=self.subtitle),
+            max((cell_width(s=item["label"]) + cell_width(s=str(item.get("value", item.get("badge", "")))) + 5 for item in self.items), default=0),
+        ) + 4
+        width = min(width, desired_width)
+        panel_width = max(1, width - 2)
         content_width = max(1, panel_width - 2)
         settings = self.ui.settings
-        lines = [paint(text=self.title, role="accent", bold=True, settings=settings)]
+        lines = [paint(text=line, role="accent", bold=True, settings=settings) for line in wrap_text(text=self.title, width=content_width)]
 
         if self.subtitle:
-            lines.append(paint(text=self.subtitle, role="muted", settings=settings))
+            lines.extend(paint(text=line, role="muted", settings=settings) for line in wrap_text(text=self.subtitle, width=content_width))
 
         lines.append("")
 
@@ -832,7 +876,12 @@ class SettingsMenu(SelectOverlay):
                 right = self.ui.settings.get(key="menu_icons.back")
                 right_role = "success"
 
-            right = clip(s=right, width=max(1, content_width // 2))
+            if cell_width(s=item["label"]) + cell_width(s=right) + 5 > content_width:
+                for line in wrap_text(text=f"{item['label']}  {right}", width=max(1, content_width - 3)):
+                    lines.append(row(label=line, selected=index == self.selected, width=content_width, indent=0, settings=settings))
+
+                continue
+
             label_width = max(1, content_width - cell_width(s=right) - 5)
             lines.append(
                 row(
@@ -848,15 +897,7 @@ class SettingsMenu(SelectOverlay):
                 )
             )
 
-        border = paint(text="│", role="muted", settings=settings)
-        rendered = [paint(text=f"╭{'─' * panel_width}╮", role="muted", settings=settings)]
-
-        for line in lines:
-            content = clip(s=line, width=content_width)
-            rendered.append(f"{border} {content}{' ' * max(0, content_width - cell_width(s=content))} {border}{RESET}")
-
-        rendered.append(paint(text=f"╰{'─' * panel_width}╯", role="muted", settings=settings))
-        return "\n".join(rendered)
+        return settings_frame(lines=lines, width=width, ui=self.ui)
 
     def hint(self) -> str:
         """Show shared selection, confirmation, and cancellation bindings"""
@@ -909,7 +950,12 @@ class PanelOverlay(Overlay):
 
     def render(self, width: int) -> str:
         """Render the external panel callback"""
-        return strip_rules(text=self.render_fn(self.selected))
+        text = self.render_fn(self.selected)
+
+        if self.restore_input_to_bottom:
+            return text
+
+        return strip_rules(text=text)
 
     def hint(self) -> str:
         """Return the external panel hint text"""

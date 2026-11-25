@@ -20,6 +20,7 @@ async def _choose_mode(*, compact: bool, services: FrontendServices, shell: Shel
         selected = set(blocks)
 
     checked = {index for index, name in enumerate(blocks) if name in selected}
+    cursor = 0
 
     while True:
         if compact:
@@ -28,6 +29,7 @@ async def _choose_mode(*, compact: bool, services: FrontendServices, shell: Shel
             title = ui.localization.t(key="display.full")
 
         result = await card_menu(
+            current=cursor,
             items=[{"label": name, "active": name in selected} for name in blocks]
             + [{"label": ui.localization.t(key="common.done")}],
             shell=shell,
@@ -46,6 +48,8 @@ async def _choose_mode(*, compact: bool, services: FrontendServices, shell: Shel
         if choice is None or choice == len(blocks):
             ui.display.set_full_blocks(compact=compact, blocks={blocks[index] for index in checked if index < len(blocks)})
             return
+
+        cursor = choice
 
 
 async def patch_diff_interactive(*, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
@@ -67,6 +71,8 @@ async def patch_diff_interactive(*, services: FrontendServices, shell: Shell, ui
 
 async def full_blocks_interactive(*, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
     """Open compact and full block-display settings"""
+    cursor = 0
+
     while True:
         compact_blocks = ui.display.get_full_blocks(compact=True)
         full_blocks = ui.display.get_full_blocks(compact=False)
@@ -82,6 +88,7 @@ async def full_blocks_interactive(*, services: FrontendServices, shell: Shell, u
             full = str(len(full_blocks))
 
         choice = await card_menu(
+            current=cursor,
             items=[
                 {"label": ui.localization.t(key="display.compact"), "hint": f"- {len(compact_blocks)}"},
                 {"label": ui.localization.t(key="display.full"), "hint": f"- {len(full_blocks)}"},
@@ -95,4 +102,5 @@ async def full_blocks_interactive(*, services: FrontendServices, shell: Shell, u
         if choice is None:
             return
 
+        cursor = choice
         await _choose_mode(compact=choice == 0, services=services, shell=shell, ui=ui)

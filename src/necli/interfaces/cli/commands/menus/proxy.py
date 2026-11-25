@@ -33,6 +33,7 @@ async def proxy_interactive(
     """Open the proxy editor and apply or clear the configured proxy"""
 
     translate = ui.localization.t
+    cursor = 0
 
     while True:
         current = str(services.settings.get(key="proxy", default=""))
@@ -56,6 +57,7 @@ async def proxy_interactive(
             },
         ]
         choice = await overlays.settings_menu(
+            current=cursor,
             items=items,
             title=translate(key="proxy.title"),
             subtitle=translate(key="proxy.header"),
@@ -65,6 +67,8 @@ async def proxy_interactive(
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == 0:
             raw = await overlays.ask_text(

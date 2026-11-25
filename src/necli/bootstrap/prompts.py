@@ -8,7 +8,7 @@ from importlib.resources import files
 from necli.application.integrations.service import IntegrationService
 from necli.application.memory.service import format_memory_block
 from necli.application.prompts.assembler import PromptContextAssembler
-from necli.core.models.agent import AgentMode, ModelSelection
+from necli.core.models.agent import AgentMode
 from necli.core.models.prompts import ExternalToolSummary
 from necli.core.models.skills import SkillSummary
 from necli.core.ports.memory import MemoryRepository
@@ -186,7 +186,6 @@ def _mcp_tools(*, integrations: IntegrationService, tool_catalog: ToolCatalog) -
 
 def create_prompt_context_assembler(
     *,
-    model: ModelSelection | None,
     settings: SettingsPort,
     user_prompts: UserPromptRepository,
     skills: SkillRepository,
@@ -194,12 +193,11 @@ def create_prompt_context_assembler(
     integrations: IntegrationService,
     tool_catalog: ToolCatalog,
 ) -> PromptContextAssembler:
-    """Build the assembler with explicit acquisition dependencies and the bound model"""
+    """Build the assembler with explicit acquisition dependencies"""
 
     memory_is_enabled = bool(settings.get(key="memory_enabled", default=True))
 
     return PromptContextAssembler(
-        model=model,
         working_directory=_working_directory,
         git_branch=_git_branch,
         platform_text=_platform_text,

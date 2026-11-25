@@ -348,6 +348,7 @@ async def autoprune_interactive(*, settings: SettingsPort, shell: Shell, ui: UiD
         choice = await card_menu(
             items=items,
             title=tr(key="autoprune.title"),
+            framed=True,
             status=status,
             status_style=status_style,
             current=cursor,

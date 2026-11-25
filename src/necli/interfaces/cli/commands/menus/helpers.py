@@ -136,6 +136,7 @@ async def _choose_action_route(action: str, *, services: FrontendServices, ui: U
 async def helpers_interactive(*, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Open helper model and routing settings"""
     tr = ui.localization.t
+    cursor = 0
 
     while True:
         resolver = ModelRouteResolver(settings=services.settings, providers=services.providers)
@@ -196,8 +197,10 @@ async def helpers_interactive(*, services: FrontendServices, ui: UiDependencies,
             )
 
         choice = await card_menu(
+            current=cursor,
             items=items,
             title=tr(key="helpers.title"),
+            framed=True,
             facts=[tr(key="helpers.description")],
             shell=shell,
             ui=ui,
@@ -205,6 +208,8 @@ async def helpers_interactive(*, services: FrontendServices, ui: UiDependencies,
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == 0:
             await _choose_route(services=services, kind="helper", ui=ui, shell=shell)

@@ -1,5 +1,4 @@
 import asyncio
-from dataclasses import replace
 from pathlib import Path
 
 from necli.core.models.mode import AgentMode
@@ -159,7 +158,7 @@ async def prepare_interactive_system_prompt(*, ctx):
     proof = await gather_proof(working_dir=ctx.working_dir)
     mode = AgentMode(value=ctx.mode)
     assembler = ctx.prompt_assembler
-    context = replace(assembler.assemble(proof=proof, mode=mode, working_dir=ctx.working_dir, memory_query=ctx.memory_query), model=ctx.conversation.selection)
+    context = assembler.assemble(proof=proof, mode=mode, working_dir=ctx.working_dir, memory_query=ctx.memory_query)
 
     return ctx.prompt_builder.build(context=context)
 

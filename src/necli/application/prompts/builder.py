@@ -61,9 +61,6 @@ def _build_environment_block(context: PromptContext) -> str:
     if context.git_branch:
         lines.append(f"- Git: branch={context.git_branch}")
 
-    if context.model is not None:
-        lines.append(f"- Model: {context.model.model_id} (provider: {context.model.provider_id})")
-
     return "\n".join(lines)
 
 

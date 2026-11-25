@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from necli.core.models.agent import AgentMode, ModelSelection
+from necli.core.models.agent import AgentMode
 from necli.core.models.skills import SkillSummary
 
 
@@ -42,7 +42,6 @@ class PromptTemplates:
 class PromptContext:
     """Capture the explicit inputs of one system prompt build"""
 
-    model: ModelSelection | None = None
     mode: AgentMode = AgentMode.AGENT
     working_directory: str = ""
     date_text: str = ""

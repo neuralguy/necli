@@ -61,6 +61,7 @@ def _prompt_item(prompt: UserPrompt, active_name: str, *, ui: UiDependencies) ->
 
 async def _prompt_action(prompt: UserPrompt, active_name: str, *, services: FrontendServices, ui: UiDependencies, shell: Shell, user_prompts: UserPromptRepository) -> None:
     """Open selection, editing, and deletion actions for one prompt"""
+    cursor = 0
     preview = prompt.text.splitlines()[:5]
 
     if not preview:
@@ -98,6 +99,7 @@ async def _prompt_action(prompt: UserPrompt, active_name: str, *, services: Fron
             status = ui.localization.t(key="prompt.active")
 
         choice = await card_menu(
+            current=cursor,
             items=items,
             title=prompt.name,
             status=status,
@@ -110,6 +112,7 @@ async def _prompt_action(prompt: UserPrompt, active_name: str, *, services: Fron
         if choice is None:
             return
 
+        cursor = choice
         offset = 0
 
         if prompt.name != active_name:
@@ -158,6 +161,7 @@ async def _create_prompt_interactive(*, services: FrontendServices, ui: UiDepend
 
 async def prompt_interactive(*, services: FrontendServices, ui: UiDependencies, shell: Shell, user_prompts: UserPromptRepository) -> None:
     """Open prompt enablement and saved prompt management"""
+    cursor = 0
 
     while True:
         prompts = user_prompts.list_user_prompts()
@@ -198,8 +202,10 @@ async def prompt_interactive(*, services: FrontendServices, ui: UiDependencies, 
             }
         )
         choice = await card_menu(
+            current=cursor,
             items=items,
             title=ui.localization.t(key="prompt.title"),
+            framed=True,
             status=status,
             status_style=status_style,
             facts=[facts_line(ui.localization.t(key="prompt.saved"), str(len(prompts)), ui=ui)],
@@ -209,6 +215,8 @@ async def prompt_interactive(*, services: FrontendServices, ui: UiDependencies, 
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == 0:
             services.settings.set_value(key="user_prompt_enabled", value=not enabled)

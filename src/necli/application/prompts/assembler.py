@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable
 
-from necli.core.models.agent import AgentMode, ModelSelection
+from necli.core.models.agent import AgentMode
 from necli.core.models.prompts import ExternalToolSummary, PromptContext
 from necli.core.models.skills import SkillSummary
 
@@ -14,7 +14,6 @@ class PromptContextAssembler:
     def __init__(
         self,
         *,
-        model: ModelSelection | None,
         working_directory: Callable[[str], str],
         git_branch: Callable[[str], str],
         platform_text: Callable[[], str],
@@ -25,8 +24,7 @@ class PromptContextAssembler:
         mcp_tools: Callable[[], list[ExternalToolSummary]],
         clock: Callable[[], datetime],
     ) -> None:
-        """Store the bound model and the acquisition dependencies"""
-        self._model = model
+        """Store the acquisition dependencies"""
         self._working_directory = working_directory
         self._git_branch = git_branch
         self._platform_text = platform_text
@@ -50,7 +48,6 @@ class PromptContextAssembler:
         working_directory = self._working_directory(working_dir)
 
         return PromptContext(
-            model=self._model,
             mode=mode,
             working_directory=working_directory,
             date_text=self._clock().strftime("%Y-%m-%d"),
@@ -70,7 +67,6 @@ class PromptContextAssembler:
         working_directory = self._working_directory(working_dir)
 
         return PromptContext(
-            model=self._model,
             working_directory=working_directory,
             date_text=self._clock().strftime("%Y-%m-%d"),
             platform_text=self._platform_text(),

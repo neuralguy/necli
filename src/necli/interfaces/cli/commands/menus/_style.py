@@ -94,6 +94,9 @@ class CardMenu(overlays.SelectOverlay):
         wrap_facts: bool = False,
         preview_fn: Callable[[int, int], str] | None = None,
         background_fn: Callable[[int], str] | None = None,
+        catalog: bool = False,
+        catalog_padding: int = 0,
+        framed: bool = False,
     ) -> None:
         """Initialize menu content, display metadata, filtering state, and selection state"""
         self.shell = shell
@@ -112,7 +115,11 @@ class CardMenu(overlays.SelectOverlay):
         self.facts = list(facts)
         self.hint_text = hint_text
         self.footer_fn = footer_fn
-        self.expand_height = expand
+        self.framed = framed
+        self.catalog = catalog
+        self.catalog_padding = catalog_padding
+        self.expand_height = expand or catalog
+        self.restore_input_to_bottom = catalog
         self.multi = multi
         self.checked: set[int] = set(checked or ())
         self.split_focus = split_focus
@@ -125,7 +132,8 @@ class CardMenu(overlays.SelectOverlay):
         self._selectable_prefix: list[int] = []
         self._refresh_selectable_prefix()
         self._show_search = (
-            split_focus
+            catalog
+            or split_focus
             or sum(not self._is_original_skipped(item=item) for item in self._all_items)
             >= 10
         )
@@ -391,7 +399,7 @@ class CardMenu(overlays.SelectOverlay):
         """Render the card header and fact rows"""
         lines: list[str] = []
 
-        if self.card_title:
+        if self.card_title and not self.catalog:
             if self.status:
                 colour = getattr(pal, self.status_style, pal.muted)
                 right = f"{colour}{clip(s=self.status, width=28)}{RESET}"
@@ -430,6 +438,9 @@ class CardMenu(overlays.SelectOverlay):
                     )
                 )
 
+        if self.catalog and self.status:
+            lines.append(overlays.paint(text=self.status, role=self.status_style, settings=self.ui.settings))
+
         for fact in facts:
             if self.wrap_facts:
                 fact_lines = textwrap.wrap(
@@ -448,8 +459,77 @@ class CardMenu(overlays.SelectOverlay):
 
         return lines
 
+    def _render_settings(self, *, width: int) -> list[str]:
+        """Render compact setting rows and keep selection inside the line viewport"""
+        lines = []
+
+        for text, role in [(self.card_title, "accent"), (self.status, self.status_style), *((fact, "muted") for fact in self.facts)]:
+            if text:
+                lines.extend(overlays.paint(text=line, role=role, bold=role == "accent", settings=self.ui.settings) for line in overlays.wrap_text(text=text, width=width))
+
+        lines.append("")
+
+        if self._show_search or self.text:
+            lines.append(search_line(query=self.text, width=width, placeholder=self.ui.localization.t(key="menu.card_search"), focused=True, ui=self.ui))
+            lines.append("")
+
+        body = []
+        selected_start = 0
+        selected_end = 0
+
+        for index, item in enumerate(self.items):
+            start = len(body)
+            label = " ".join(str(item.get(key, "")) for key in ("icon", "label") if item.get(key))
+            right = str(item.get("badge", ""))
+
+            if item.get("active"):
+                right = f"{right} {self.ui.settings.get(key='menu_icons.back')}".strip()
+
+            if cell_width(s=label) + cell_width(s=right) + 5 <= width:
+                body.append(overlays.row(label=overlays.pad(s=label, width=max(1, width - cell_width(s=right) - 5)), right=right, right_role="dim_text", role=item.get("role", ""), selected=index == self.selected, width=width, indent=0, gap=2, settings=self.ui.settings))
+            else:
+                for line in overlays.wrap_text(text=f"{label}  {right}".rstrip(), width=max(1, width - 3)):
+                    body.append(overlays.row(label=line, role=item.get("role", ""), selected=index == self.selected, width=width, indent=0, settings=self.ui.settings))
+
+            if index == self.selected:
+                selected_start = start
+                selected_end = len(body)
+
+        if not body:
+            body = overlays.wrap_text(text=self.ui.localization.t(key="common.no_data"), width=width)
+
+        if self.footer_fn and self.items:
+            body.extend(overlays.wrap_text(text=self.footer_fn(self._original_index()), width=width))
+
+        room = overlay_rows(reserve=2, shell=self.shell)
+        selected_start += len(lines)
+        selected_end += len(lines)
+        lines.extend(body)
+        start = max(0, selected_end - room)
+        start = min(start, selected_start)
+        return lines[start:start + room]
+
     def render(self, width: int) -> str:
         """Render the menu beside a selection-driven preview when configured"""
+        if self.catalog:
+            content_width = max(
+                (sum(cell_width(s=str(item.get(key, ""))) for key in ("icon", "label", "hint", "badge")) + 16 for item in self._all_items),
+                default=0,
+            )
+            width = min(width, max(content_width + 4, cell_width(s=self.card_title) + 8, 32) + self.catalog_padding)
+            lines = self._render_list(width=width - 4).split("\n")
+            return overlays.catalog_frame(title=self.card_title, lines=lines, width=width, height=overlay_rows(shell=self.shell), ui=self.ui)
+
+        if self.framed:
+            content_width = max(
+                [cell_width(s=self.card_title) + cell_width(s=self.status) + 4,
+                 *(cell_width(s=fact) for fact in self.facts),
+                 *(sum(cell_width(s=str(item.get(key, ""))) for key in ("icon", "label", "badge")) + 5 for item in self._all_items)],
+            )
+            width = min(width, content_width + 4)
+            lines = self._render_settings(width=max(1, width - 4))
+            return overlays.settings_frame(lines=lines, width=width, ui=self.ui)
+
         if self.preview_fn is None or not self.items:
             return self._render_list(width=width)
 
@@ -484,7 +564,12 @@ class CardMenu(overlays.SelectOverlay):
         """Render the visible menu rows and optional footer"""
         pal = Palette(ui=self.ui)
         total = len(self.items)
-        budget = max(4, overlay_rows(shell=self.shell))
+        reserve = 0
+
+        if self.catalog:
+            reserve = 2
+
+        budget = max(4, overlay_rows(reserve=reserve, shell=self.shell))
 
         if self.footer_fn and self.items:
             footer = self.footer_fn(self._original_index())
@@ -498,7 +583,12 @@ class CardMenu(overlays.SelectOverlay):
 
         facts = self.facts
         search_visible = self._show_search or bool(self.text)
-        head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + int(search_visible)
+        search_rows = int(search_visible)
+
+        if self.catalog:
+            search_rows += 1
+
+        head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + search_rows
         min_rows = min(total, 3)
         rows_room = budget - head_len - len(footer_lines)
 
@@ -514,7 +604,7 @@ class CardMenu(overlays.SelectOverlay):
 
         if rows_room < min(total, 5) and facts:
             facts = facts[: max(0, len(facts) - (min(total, 5) - rows_room))]
-            head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + int(search_visible)
+            head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + search_rows
             rows_room = budget - head_len - len(footer_lines)
 
         rows_room = max(1, rows_room)
@@ -540,6 +630,9 @@ class CardMenu(overlays.SelectOverlay):
                     ui=self.ui,
                 )
             )
+
+        if self.catalog and search_visible:
+            lines.append("")
 
         if not self.items:
             lines.append(f"  {pal.dim}{self.ui.localization.t(key='common.no_data')}{pal.reset}")
@@ -675,6 +768,9 @@ async def card_menu(
     wrap_facts: bool = False,
     preview_fn: Callable[[int, int], str] | None = None,
     background_fn: Callable[[int], str] | None = None,
+    catalog: bool = False,
+    catalog_padding: int = 0,
+    framed: bool = False,
 ) -> int | tuple[int | None, set[int]] | None:
     """Open a CardMenu through the supplied shell"""
 
@@ -703,6 +799,9 @@ async def card_menu(
         wrap_facts=wrap_facts,
         preview_fn=preview_fn,
         background_fn=background_fn,
+        catalog=catalog,
+        catalog_padding=catalog_padding,
+        framed=framed,
     )
     choice = await shell.run_overlay(overlay)
 

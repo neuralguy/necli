@@ -83,6 +83,8 @@ async def _add_interactive(*, service: IntegrationService, shell: Shell, ui: UiD
 
 async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, ui: UiDependencies) -> None:
     """Open actions and runtime details for one configured server"""
+    cursor = 0
+
     while True:
         cfg = service.mcp_config(server_id=server_id)
 
@@ -123,6 +125,7 @@ async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, 
             facts.append(f"{ui.localization.t(key='mcp.tools_label')} ({len(tools)}): {', '.join(tools[:12])}{suffix}")
 
         choice = await card_menu(
+            current=cursor,
             items=[
                 {"label": ui.localization.t(key="mcp.reconnect"), "hint": ui.localization.t(key="mcp.reconnect_hint"), "icon": ui.settings.get(key="menu_icons.refresh"), "icon_style": "accent", "action": True},
                 {"label": toggle_label, "icon": toggle_icon, "icon_style": toggle_style, "action": True},
@@ -138,6 +141,8 @@ async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, 
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == 0:
             await _reconnect_one(service=service, server_id=server_id, shell=shell, ui=ui)
@@ -156,6 +161,8 @@ async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, 
 
 async def mcp_interactive(*, service: IntegrationService, shell: Shell, ui: UiDependencies) -> None:
     """Open the MCP server list and global actions"""
+    cursor = 0
+
     while True:
         servers = service.mcp_configs()
         live = {info["id"]: info for info in service.mcp_status()}
@@ -173,10 +180,12 @@ async def mcp_interactive(*, service: IntegrationService, shell: Shell, ui: UiDe
         else:
             facts = [ui.localization.t(key="mcp.no_servers"), ui.localization.t(key="mcp.examples")]
 
-        choice = await card_menu(items=items, shell=shell, ui=ui, title=ui.localization.t(key="mcp.title"), facts=facts)
+        choice = await card_menu(current=cursor, items=items, shell=shell, ui=ui, title=ui.localization.t(key="mcp.title"), facts=facts, framed=True)
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == len(servers):
             await _add_interactive(service=service, shell=shell, ui=ui)

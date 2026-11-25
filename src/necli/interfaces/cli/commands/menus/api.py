@@ -32,7 +32,6 @@ from necli.interfaces.cli.ui.menu import (
     row_line,
     scroll_window,
     search_line,
-    section_line,
 )
 from necli.interfaces.cli.ui.overlays import key_hints, refresh_active_panel
 
@@ -138,6 +137,7 @@ async def _provider_menu(
     *, services: FrontendServices, shell: "Shell", ui: UiDependencies,
     oauth_connected: bool = False,
     oauth_weekly_label: str = "",
+    current: int | None = None,
 ) -> int | None:
     """Open the searchable provider selector"""
     visible_indices = [
@@ -207,26 +207,37 @@ async def _provider_menu(
     def render_fn(sel: int) -> str:
         """Render the provider selector"""
         pal = Palette(ui=ui)
-        width = render_width(shell=shell)
+        width = render_width(shell=shell) - 4
         label_w, hint_w, models_w, balance_w, badge_w = _layout(width=width)
+        table_width = ui.settings.get(key="spacing.menu_row_indent") + 5 + label_w + models_w + balance_w + 4
+
+        if hint_w:
+            table_width += hint_w + 2
+
+        if badge_w:
+            table_width += badge_w + 2
+
+        action_width = max(
+            cell_width(s=_(key="api.chatgpt_connect")) + cell_width(s=_(key="api.chatgpt_connect_hint")),
+            cell_width(s=_(key="api.add_provider")) + cell_width(s=_(key="api.add_hint")),
+        ) + ui.settings.get(key="spacing.menu_row_indent") + 7
+
+        if oauth_connected:
+            usage_label = oauth_weekly_label
+
+            if callable(oauth_weekly_label):
+                usage_label = oauth_weekly_label()
+
+            action_width = max(action_width, cell_width(s=_(key="api.chatgpt_provider")) + cell_width(s=_(key="api.chatgpt_manage_hint")) + cell_width(s=usage_label) + 12)
+
+        width = min(width, max(table_width, action_width))
         total = len(order) + 2
-        budget = max(3, overlay_rows(reserve=3, shell=shell))
+        budget = max(1, overlay_rows(reserve=5, shell=shell))
         start, end, above, below = scroll_window(total, sel, budget)
 
-        position_label = ""
-
-        if total:
-            position_label = f"{sel + 1}/{total}"
-
         lines = [
-            section_line(
-                text=_(key="api.title"),
-                width=width,
-                bold=True,
-                right=position_label,
-                ui=ui,
-            ),
             search_line(query=query, width=width, placeholder=_(key="api.search_hint"), ui=ui),
+            "",
         ]
         headings = [("  " + cell(value=_(key="api.col_name"), width=label_w), pal.dim)]
 
@@ -382,6 +393,13 @@ async def _provider_menu(
             initial_pos = pos + 1
             break
 
+    if current == -1:
+        initial_pos = 0
+    elif current == len(providers):
+        initial_pos = total - 1
+    elif current in visible_indices:
+        initial_pos = visible_indices.index(current) + 1
+
     result_pos = await _run_panel(
         render_fn=render_fn,
         hint_text=key_hints(
@@ -389,6 +407,7 @@ async def _provider_menu(
         ),
         total=total,
         initial_selected=initial_pos,
+        catalog_title=_(key="api.title"),
         on_key=on_key,
         shell=shell, ui=ui,
     )
@@ -408,6 +427,7 @@ async def _provider_menu(
 async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiDependencies):
     """Run the top-level provider management workflow"""
     r = SlashResult()
+    cursor = None
 
     while True:
         active_api = services.settings.get(key="active_api", default="")
@@ -444,6 +464,7 @@ async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiD
             choice = await _provider_menu(
                 providers=providers,
                 active_api=active_api,
+                current=cursor,
                 oauth_connected=oauth_connected,
                 oauth_weekly_label=partial(weekly_state.__getitem__, "label"),
                 services=services, shell=shell, ui=ui,
@@ -454,6 +475,8 @@ async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiD
 
         if choice is None:
             return r
+
+        cursor = choice
 
         if choice == -1:
             if not oauth_connected:
@@ -786,6 +809,7 @@ def _refresh_active_api_session(pid: str, active_api: str, *, services: Frontend
 
 async def _api_keys_menu(provider_id: str, active_api: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies) -> None:
     """Manage credentials for one provider"""
+    cursor = 0
 
     while True:
         credentials = services.providers.credentials(provider_id=provider_id)
@@ -826,6 +850,7 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
             }
         )
         choice = await card_menu(
+            current=cursor,
             items=items,
             title=_(key="api.keys_title", name=provider_id),
             facts=[_(key="api.keys_count", n=len(credentials))],
@@ -835,6 +860,8 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == len(credentials):
             api_key = await overlays.ask_text(
@@ -1120,6 +1147,7 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
     r = SlashResult()
     service = services.providers
     pid = provider.descriptor.id
+    cursor = 0
 
     while True:
         provider = service.get_provider(provider_id=pid)
@@ -1290,6 +1318,7 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             title = provider.descriptor.name
 
         choice = await card_menu(
+            current=cursor,
             items=actions,
             title=title,
             status=status,
@@ -1310,6 +1339,8 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
 
         if choice is None:
             return None
+
+        cursor = choice
 
         if choice == 0:
             if not has_key and provider.configuration.get("requires_auth", True):
@@ -1582,6 +1613,7 @@ async def api_sync_models(provider_id: str | None = None, *, services: FrontendS
 
 async def _api_models_menu(provider_id: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies):
     """Manage configured models for one provider"""
+    cursor = 0
 
     while True:
         provider = services.providers.get_provider(provider_id=provider_id)
@@ -1623,6 +1655,7 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
         )
 
         choice, checked = await card_menu(
+            current=cursor,
             items=items,
             title=_(key="api.models_title", name=provider.descriptor.name),
             facts=[f"{len(provider.models)}{current_ui_settings().get(key='symbols.separator')}{_(key='menu.model_subtitle')}"],
@@ -1633,6 +1666,8 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == len(provider.models):
             await _api_model_add(provider_id=provider_id, services=services, shell=shell, ui=ui)

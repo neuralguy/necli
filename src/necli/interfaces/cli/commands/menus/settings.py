@@ -95,18 +95,23 @@ async def settings_interactive(
         ("patch_diff", "display.patch_diff", "display.patch_diff_hint"),
     )
 
+    cursor = 0
+
     while True:
         choice = await card_menu(
+            current=cursor,
             items=[
                 {"label": ui.localization.t(key=label), "hint": ui.localization.t(key=hint)}
                 for _, label, hint in entries
             ],
             title=ui.localization.t(key="ui.title"), shell=shell, ui=ui,
+            framed=True,
         )
 
         if choice is None:
             return
 
+        cursor = choice
         await _open_action(
             action=entries[choice][0], services=services, ui=ui, shell=shell,
             user_prompts=user_prompts, notifications=notifications,

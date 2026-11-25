@@ -80,7 +80,7 @@ class ApplicationContainer:
         if session is not None:
             plan_directory = self.session_service.location(session=session, create=True)
 
-        assembler = self.prompt_assembler_factory(model=selection)
+        assembler = self.prompt_assembler_factory()
         active_delivery = delivery
 
         if active_delivery is None:

@@ -27,7 +27,7 @@ from necli.interfaces.cli.ui.terminal_title import (
     set_activity_status as set_terminal_activity_status,
 )
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
-from necli.interfaces.cli.ui.text_layout import visible_width
+from necli.interfaces.cli.ui.text_layout import visible_width, wrap_visible
 
 
 def _record_prompt_error(*, diagnostics: DiagnosticSink | None, event_name: str, error: Exception) -> None:
@@ -559,13 +559,14 @@ class InputPrompt:
             else:
                 prefix = ""
 
-            pad = max(0, w - _vw(s=prefix + ln))
-            body = _linkify(prefix + ln) + " " * pad
+            for row in wrap_visible(text=prefix + ln, width=w):
+                pad = max(0, w - _vw(s=row))
+                body = _linkify(row) + " " * pad
 
-            if bg_seq:
-                out.append(f"{ansi_style(name='strong', settings=self._settings)}\033[{fg};{bg_seq}m{body}\033[0m\n")
-            else:
-                out.append(f"{ansi_style(name='strong', settings=self._settings)}\033[{fg}m{body}\033[0m\n")
+                if bg_seq:
+                    out.append(f"{ansi_style(name='strong', settings=self._settings)}\033[{fg};{bg_seq}m{body}\033[0m\n")
+                else:
+                    out.append(f"{ansi_style(name='strong', settings=self._settings)}\033[{fg}m{body}\033[0m\n")
 
         now = time_str or datetime.now().strftime("%H:%M:%S")
         timestamp_color = ansi_24bit(color=theme_color(role="dim_alt", settings=self._settings))

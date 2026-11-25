@@ -56,21 +56,21 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/new": "Начать новый диалог с пустым контекстом и очистить экран и историю прокрутки терминала. Текущая сессия сохранится и останется доступной через /sessions",
             "/branch": "Создать отдельную копию текущего диалога. Подходит для эксперимента, который не должен менять дальнейшую историю исходной сессии",
             "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset",
-            "/sessions": "Найти и открыть диалог текущей папки. Ctrl+A показывает или скрывает остальные проекты. Сессии можно закреплять",
+            "/sessions": "Открыть полноэкранный каталог диалогов текущей папки с поиском и закреплением. Ctrl+A показывает или скрывает остальные проекты",
             "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown: сообщения, ответы ассистента с моделью, временем и токенами, а также вызовы инструментов с их входными данными и выводом, включая результаты фоновых команд и субагентов: завершённые вызовы по времени окончания, работающие — в конце",
             "/compress": "Сжать старую часть контекста для модели, когда диалог стал слишком длинным. Полная история на диске не удаляется",
             "/reflect": "Попросить модель найти полезные выводы из текущей сессии и предложить обновление AGENTS.md для следующих запусков",
             "/mentor": "Включить режим наставника, выбрать его модель и автоматически проверять каждое завершённое задание до принятия результата",
-            "/api": "Добавить или настроить API-провайдера: адрес, формат запросов, ключи, модели, стриминг и кэширование промпта. Здесь же подключается ChatGPT OAuth",
-            "/models": "Выбрать модель, обновить каталоги API или настроить роутеры с таймером и одновременными запросами",
+            "/api": "Открыть полноэкранный каталог провайдеров. Настроить адрес, формат запросов, ключи, модели, стриминг и кэширование промпта или подключить ChatGPT OAuth",
+            "/models": "Выбрать модель, закрепить её по Ctrl+P, обновить каталоги API или настроить роутеры с таймером и одновременными запросами",
             "/autoprune": "Настроить автоматическую экономию контекста: повторные чтения файлов, старые результаты инструментов и сжатие истории",
             "/proxy": "Открыть настройку общего прокси, сразу установить HTTP или SOCKS URL либо отключить прокси командой /proxy off",
-            "/permissions": "Настроить, какие действия инструментов разрешать без вопроса, запрещать или каждый раз подтверждать",
-            "/tools": "Посмотреть доступные агенту инструменты и включить или отключить каждый из них",
+            "/permissions": "Открыть полноэкранный список разрешений и настроить, какие действия инструментов разрешать, запрещать или подтверждать",
+            "/tools": "Открыть полноэкранный каталог инструментов и включить или отключить каждый из них",
             "/plugin": "Установка плагинов из Git и локальных каталогов, маркетплейсы, включение, обновление и удаление",
             "/skills": "Посмотреть и настроить дополнительные инструкции для специальных задач. Можно создавать свои навыки и отключать ненужные",
             "/agents": "Системные и пользовательские роли: инструменты, модель и effort. Инструкции системных ролей защищены, пользовательские роли можно создавать, менять и удалять",
-            "/ui": "Выбрать тему, настроить уведомления, полные блоки и вид изменений файлов",
+            "/ui": "Открыть компактную панель настроек темы, уведомлений, полных блоков и вида изменений файлов",
             "/plan": "Свернуть или развернуть панель текущего плана. Сами шаги и их состояния команда не меняет",
             "/help": "Открыть эту справку. Сначала выберите раздел, затем переключайте его страницы стрелками ← и →",
             "/poke": "Без аргументов открыть настройки маскота. С вопросом — получить побочный ответ вне истории диалога",
@@ -80,7 +80,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/prompts": "Управление постоянными пользовательскими инструкциями модели",
             "/params": "Параметры генерации и таймауты",
             "/lang": "Выбор языка интерфейса",
-            "/memory": "Включение памяти, просмотр, редактирование и удаление записей",
+            "/memory": "Открыть полноэкранный каталог памяти для включения, просмотра, редактирования и удаления записей",
             "/stats": "Открыть статистику токенов и стоимости. Число после команды ограничивает период последними N днями",
             "/insights": "Создать HTML-отчёт по сохранённым диалогам или открыть управление готовыми отчётами",
             "/copy": "Скопировать последние ответы ассистента в системный буфер обмена. Число после команды задаёт количество ответов",
@@ -91,21 +91,21 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/new": "Start a clean conversation and clear the terminal screen and scrollback. The current session remains saved and can be reopened through /sessions",
             "/branch": "Create an independent copy of the current conversation before exploring a different direction",
             "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset",
-            "/sessions": "Search, pin, and reopen conversations in the current folder. Ctrl+A shows or hides other projects",
+            "/sessions": "Search, pin, and reopen conversations in a full-screen catalog for the current folder. Ctrl+A shows or hides other projects",
             "/export": "Copy the complete current conversation to the clipboard as Markdown: messages, assistant replies with model, duration, and tokens, plus tool calls with their inputs and outputs, including background command results and subagents: completed calls by completion time and running calls at the end",
             "/compress": "Summarize old active context when a conversation becomes too long without deleting the complete stored history",
             "/reflect": "Analyze the current session and propose reusable project guidance for AGENTS.md",
             "/mentor": "Enable mentor mode, choose its model, and review every completed task automatically until accepted",
-            "/api": "Configure provider endpoints, API formats, credentials, models, streaming, prompt caching, and ChatGPT OAuth",
-            "/models": "Select a model, refresh API catalogs, or configure router timers and simultaneous requests",
+            "/api": "Open the full-screen provider catalog to configure endpoints, API formats, credentials, models, streaming, prompt caching, and ChatGPT OAuth",
+            "/models": "Select a model, pin or unpin it with Ctrl+P, refresh API catalogs, or configure router timers and simultaneous requests",
             "/autoprune": "Control repeated-read deduplication, old tool-result folding, context compaction, and history compression",
             "/proxy": "Open proxy settings, set an HTTP or SOCKS URL directly, or disable the proxy with /proxy off",
-            "/permissions": "Choose which tool actions run automatically, are denied, or require confirmation",
-            "/tools": "Inspect registered tools and enable or disable each one",
+            "/permissions": "Open the full-screen permission list to choose which tool actions run automatically, are denied, or require confirmation",
+            "/tools": "Inspect registered tools in a full-screen catalog and enable or disable each one",
             "/plugin": "Install plugins from Git or local directories and manage marketplaces, enablement, updates and removal",
             "/skills": "Manage reusable instruction packages for specialized tasks and create your own skills",
             "/agents": "Separate system and user roles with tools, model and effort settings. System instructions are protected, user roles support creation, editing and deletion",
-            "/ui": "Choose a theme and configure notifications, full blocks, and patch diffs",
+            "/ui": "Open the compact settings panel to choose a theme and configure notifications, full blocks, and patch diffs",
             "/plan": "Expand or collapse the current task-plan panel without changing its steps",
             "/help": "Open this help. Choose a section first, then move through its pages with Left and Right",
             "/poke": "Open mascot settings without arguments, or ask a side question outside the conversation history",
@@ -115,7 +115,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/prompts": "Manage persistent user instructions for the model",
             "/params": "Configure generation parameters and timeouts",
             "/lang": "Choose the interface language",
-            "/memory": "Enable memory, inspect, edit, and delete records",
+            "/memory": "Open the full-screen memory catalog to enable memory, inspect, edit, and delete records",
             "/stats": "Inspect token and cost statistics. Add a number to limit the report to the latest N days",
             "/insights": "Generate an HTML report from saved conversations or manage existing reports",
             "/copy": "Copy recent assistant responses to the system clipboard. Add a number to choose how many",
@@ -186,7 +186,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Остановить работу",
-                        "Ctrl+C останавливает задачу и не меняет поле ввода. Первое нажатие просит агента остановиться, повторное отменяет текущую работу жёстко. Если выбрана строка задачи или субагента, Ctrl+X останавливает выбранную задачу. При фокусе на поле ввода Ctrl+X вырезает весь его текст в системный буфер обмена. Если копирование не удалось, текст сохраняется. В окне подробностей задачи Ctrl+X останавливает эту задачу",
+                        "В меню и редакторах Ctrl+C работает как Esc. Вне этих окон Ctrl+C останавливает задачу и не меняет поле ввода. Первое нажатие просит агента остановиться, повторное отменяет текущую работу жёстко. Если выбрана строка задачи или субагента, Ctrl+X останавливает выбранную задачу. При фокусе на поле ввода Ctrl+X вырезает весь его текст в системный буфер обмена. Если копирование не удалось, текст сохраняется. В окне подробностей задачи Ctrl+X останавливает эту задачу",
                     ),
                 ),
                 _page(
@@ -547,7 +547,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("Send or add a line", "Enter sends the message. Esc+Enter or a trailing backslash inserts a newline without sending"),
                     _item("Keep typing during a run", "New messages and non-immediate commands enter the queue while the current response continues. Immediate commands, including /tools, open without waiting. Numbered message previews appear above the input"),
                     _item("Edit a queued message", "Press Up on an empty input field to bring the newest waiting message back into the editor"),
-                    _item("Stop work", "Ctrl+C interrupts work without changing input or closing overlays. Press again to force cancellation. In task detail overlays, Ctrl+X cancels the displayed task without waking the main agent"),
+                    _item("Stop work", "In menus and editors, Ctrl+C works like Esc. Outside overlays, it interrupts work without changing input. Press again to force cancellation. In task detail overlays, Ctrl+X cancels the displayed task without waking the main agent"),
                     _item("Attach project context", "Use @path for a file or directory. File references include the complete file, so describe the relevant lines in your message. Ctrl+Space opens completion"),
                 ),
                 _page(
@@ -887,11 +887,15 @@ class HelpPagesOverlay(Overlay):
 async def help_interactive(*, ui: UiDependencies, shell: Shell) -> None:
     """Open the section selector and selected topic pages"""
     sections = _help_sections(localization=ui.localization)
+    cursor = 0
 
     while True:
-        section_index = await shell.run_overlay(HelpSectionsOverlay(sections=sections))
+        overlay = HelpSectionsOverlay(sections=sections)
+        overlay.selected = cursor
+        section_index = await shell.run_overlay(overlay=overlay)
 
         if section_index is None:
             return
 
+        cursor = section_index
         await shell.run_overlay(HelpPagesOverlay(section=sections[section_index]))

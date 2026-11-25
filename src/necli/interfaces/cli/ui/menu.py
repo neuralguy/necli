@@ -21,6 +21,8 @@ from necli.interfaces.cli.ui._keyreader import drain_text_keys as _drain_text_ke
 from necli.interfaces.cli.ui._keyreader import raw_mode
 from necli.interfaces.cli.ui.overlays import (
     RESET,
+    PanelOverlay,
+    catalog_frame,
     cell_width,
     clip,
     input_line,
@@ -353,8 +355,21 @@ async def _run_panel(
     *,
     shell: Shell,
     ui: UiDependencies,
+    catalog_title: str = "",
 ) -> int | None:
     """Run a searchable panel through the supplied shell"""
+    if catalog_title:
+        def render_catalog(selected: int) -> str:
+            """Frame the searchable panel at the available terminal height"""
+            lines = render_fn(selected).split("\n")
+            width = min(render_width(shell=shell), max(cell_width(s=line) for line in lines) + 4)
+            return catalog_frame(title=catalog_title, lines=lines, width=width, height=overlay_rows(shell=shell), ui=ui)
+
+        overlay = PanelOverlay(render_fn=render_catalog, hint_text=hint_text, total=total, initial_selected=initial_selected, on_key=on_key, ui=ui)
+        overlay.expand_height = True
+        overlay.restore_input_to_bottom = True
+        return await shell.run_overlay(overlay=overlay)
+
     return await panel_menu(
         render_fn=render_fn,
         hint_text=hint_text,
@@ -616,10 +631,12 @@ async def select_session_menu(
         if cached is not None:
             return cached
 
+        title_w = 8
         when_w = msgs_w = tok_w = dir_w = 0
 
         for i in order:
-            _t, when, msgs, tok, folder = static[i]
+            title, when, msgs, tok, folder = static[i]
+            title_w = max(title_w, cell_width(s=title))
             when_w = max(when_w, cell_width(s=when))
             msgs_w = max(msgs_w, cell_width(s=msgs))
             tok_w = max(tok_w, cell_width(s=tok))
@@ -638,7 +655,7 @@ async def select_session_menu(
             used = sum(w + 2 for w in widths if w)
 
             if free - used >= 18 or drop == 3:
-                res = (max(8, min(free - used, 72)), *widths)
+                res = (max(8, min(title_w, free - used, 72)), *widths)
                 layout_cache[key] = res
                 return res
 
@@ -647,30 +664,20 @@ async def select_session_menu(
     def render_fn(sel: int) -> str:
         """Render the current session-selection frame"""
         pal = Palette(ui=ui)
-        width = render_width(shell=shell)
+        width = render_width(shell=shell) - 4
         title_w, when_w, msgs_w, tok_w, dir_w = _layout(width)
-        budget = max(3, overlay_rows(reserve=2, shell=shell))
+        width = min(width, ui.settings.get(key="spacing.menu_row_indent") + 8 + title_w + sum(value + 2 for value in (when_w, msgs_w, tok_w, dir_w) if value))
+        budget = max(1, overlay_rows(reserve=4, shell=shell))
         start, end, above, below = scroll_window(total=total, selected=sel, budget=budget)
 
-        position_label = ""
-
-        if total:
-            position_label = f"{sel + 1}/{total}"
-
         lines = [
-            section_line(
-                text=ui.localization.t(key="menu.sessions_title"),
-                width=width,
-                bold=True,
-                right=position_label,
-                ui=ui,
-            ),
             search_line(
                 query=query,
                 width=width,
                 placeholder=ui.localization.t(key="menu.sessions_search_placeholder"),
                 ui=ui,
             ),
+            "",
         ]
 
         if total == 0:
@@ -773,6 +780,7 @@ async def select_session_menu(
         render_fn=render_fn,
         shell=shell,
         ui=ui,
+        catalog_title=ui.localization.t(key="menu.sessions_title"),
         hint_text=key_hints(
             ("type", ui.localization.t(key="menu.action_search")),
             ("↑↓", ui.localization.t(key="menu.action_move")),
@@ -805,6 +813,8 @@ async def select_api_model_menu(
     ui: UiDependencies,
     model_group: Callable[[str], str] | None = None,
     model_group_order: Callable[[str], int] | None = None,
+    catalog: bool = False,
+    current_provider_id: str = "",
 ) -> int | None:
     """Run the searchable model-selection menu"""
     if not api_models:
@@ -846,6 +856,18 @@ async def select_api_model_menu(
             key=lambda i: (model_group_order(group=groups[i]), api_models[i].display_name),
         )
 
+    pinned_models = set()
+
+    if catalog:
+        pinned_models = {
+            tuple(identity)
+            for identity in ui.settings.get(key="pinned_models", default=[])
+        }
+
+    def model_identity(index: int) -> tuple[str, str]:
+        """Identify a model independently of its display label and usage"""
+        return (api_models[index].provider_id, api_models[index].model_id)
+
     query = ""
     order: list[int] = []
     flat: list[int] = []
@@ -860,6 +882,19 @@ async def select_api_model_menu(
         q = query.casefold()
         tokens = q.split()
         order = [i for i in base_order if not tokens or all(t in haystacks[i] for t in tokens)]
+
+        if catalog:
+            provider_order = list(dict.fromkeys(api_models[index].provider_id for index in order))
+            pinned_providers = {
+                provider_id for provider_id, model_id in pinned_models
+            }
+            provider_order.sort(key=lambda provider_id: provider_id not in pinned_providers)
+            order.sort(key=lambda i: (
+                i in action_indices,
+                provider_order.index(api_models[i].provider_id),
+                model_identity(index=i) not in pinned_models,
+            ))
+
         flat, flat_group, row_of_pos = [], [], []
         prev = None
 
@@ -881,7 +916,9 @@ async def select_api_model_menu(
     initial_selected = 0
 
     for pos, orig in enumerate(order):
-        if api_models[orig].model_id == current_id:
+        if api_models[orig].model_id == current_id and (
+            not catalog or api_models[orig].provider_id == current_provider_id
+        ):
             initial_selected = pos
             break
 
@@ -926,8 +963,124 @@ async def select_api_model_menu(
 
         raise RuntimeError("model column layout did not produce a result")
 
+    def render_catalog(sel: int) -> str:
+        """Fill the model screen with compact provider and model rows"""
+        width = max(12, render_width(shell=shell))
+        inner = width - 4
+        settings = ui.settings
+        translate = ui.localization.t
+        body_rows = overlay_rows(reserve=2, shell=shell)
+        visible = max(1, body_rows - 3)
+        entries = []
+        selected_row = 0
+        previous_provider = None
+        actions_started = False
+
+        for pos, orig in enumerate(order):
+            if orig in action_indices:
+                if not actions_started:
+                    entries.append((-1, -1))
+                    actions_started = True
+            elif api_models[orig].provider_id != previous_provider:
+                entries.append((orig, -1))
+                previous_provider = api_models[orig].provider_id
+
+            if pos == sel:
+                selected_row = len(entries)
+
+            entries.append((orig, pos))
+
+        start = max(0, min(selected_row - visible // 2, len(entries) - visible))
+        end = min(len(entries), start + visible)
+
+        values = {
+            index: (
+                f"{model.input_price:.{max(2, 4 - len(str(int(model.input_price))))}f}$",
+                f"{model.output_price:.{max(2, 4 - len(str(int(model.output_price))))}f}$",
+                static[index][3],
+            )
+            for index, model in enumerate(api_models)
+            if index not in action_indices
+        }
+        headers = ("Input", "Output", "Context")
+        widths = [
+            max(cell_width(s=header), max((cell_width(s=value[column]) for value in values.values()), default=0))
+            for column, header in enumerate(headers)
+        ]
+        metadata = {
+            index: "   ".join(pad(s=value, width=widths[column]) for column, value in enumerate(parts))
+            for index, parts in values.items()
+        }
+        metadata_width = sum(widths) + len("   ") * (len(headers) - 1)
+        columns_visible = inner - metadata_width - 2 >= 24
+        name_width = max(cell_width(s=model.display_name or model.model_id) for model in api_models)
+        table_width = name_width + 2 + 5 + metadata_width + 8
+        provider_width = max((cell_width(s=group) + 2 for group in groups), default=0)
+        width = min(width, max(table_width, provider_width) + 4)
+        inner = width - 4
+        content = [search_line(query=query, width=inner, placeholder=translate(key="menu.models_search_placeholder"), ui=ui), ""]
+
+        if columns_visible:
+            header = "   ".join(pad(s=value, width=widths[column]) for column, value in enumerate(headers))
+            content.append(paint(text=" " * (inner - metadata_width - 6) + header, role="dim_text", settings=settings))
+        else:
+            content.append("")
+
+        if not order:
+            content.append(paint(text=translate(key="common.no_data"), role="muted", settings=settings))
+
+        for orig, pos in entries[start:end]:
+            if pos < 0:
+                if orig < 0:
+                    content.append("")
+                else:
+                    content.append(paint(text=f"  {groups[orig]}", role="accent", bold=True, settings=settings))
+
+                continue
+
+            name, price_in, price_out, context, mid = static[orig]
+            active = " "
+            pinned = " "
+
+            if orig not in action_indices:
+                if model_identity(index=orig) in pinned_models:
+                    pinned = "★"
+
+                if mid == current_id and api_models[orig].provider_id == current_provider_id:
+                    active = "✓"
+
+            details = ""
+
+            if orig not in action_indices:
+                details = pad(s=metadata[orig], width=metadata_width) + "  "
+
+            if not columns_visible:
+                details = ""
+
+            right = f"{details}{active} {pinned}"
+
+            label = name or mid
+
+            if orig not in action_indices:
+                label = "  " + label
+
+            label = cell(value=label, width=max(1, inner - cell_width(s=right) - 8))
+            content.append(row(label=label, right=right, right_role="dim_text", selected=pos == sel, width=inner, indent=0, gap=5, settings=settings))
+
+        return catalog_frame(
+            title=title or translate(key="menu.model_title"),
+            lines=content,
+            width=width,
+            height=body_rows + 2,
+            position=f" {min(sel + 1, total)}/{total} ",
+            ui=ui,
+        )
+
     def render_fn(sel: int) -> str:
         """Render the current model-selection frame"""
+        if catalog:
+            return render_catalog(sel=sel)
+
         pal = Palette(ui=ui)
         width = render_width(shell=shell)
         name_w, in_w, out_w, ctx_w, id_w = _layout(width)
@@ -1103,27 +1256,63 @@ async def select_api_model_menu(
 
             return (False, sel, total)
 
+        if key == "ctrl-p" and catalog and order:
+            orig = order[sel]
+
+            if orig in action_indices:
+                return None
+
+            identity = model_identity(index=orig)
+
+            if identity in pinned_models:
+                pinned_models.remove(identity)
+            else:
+                pinned_models.add(identity)
+
+            ui.settings.set_value(key="pinned_models", value=[list(identity) for identity in sorted(pinned_models)])
+            _rebuild()
+            return (True, order.index(orig), total)
+
         if len(key) == 1 and key.isprintable():
             query += key
             return _refilter(0)
 
         return None
 
-    result_pos = await _run_panel(
-        render_fn=render_fn,
-        shell=shell,
-        ui=ui,
-        hint_text=key_hints(
-            ("type", ui.localization.t(key="menu.action_search")),
-            ("↑↓", ui.localization.t(key="menu.action_move")),
-            ("pgup/pgdn", ui.localization.t(key="menu.action_page")),
-            ("enter", ui.localization.t(key="menu.action_select")),
-            ("esc", ui.localization.t(key="menu.action_close")),
-        ),
-        total=total,
-        initial_selected=initial_selected,
-        on_key=on_key,
-    )
+    hints = [
+        ("type", ui.localization.t(key="menu.action_search")),
+        ("↑↓", ui.localization.t(key="menu.action_move")),
+        ("pgup/pgdn", ui.localization.t(key="menu.action_page")),
+        ("enter", ui.localization.t(key="menu.action_select")),
+    ]
+
+    if catalog:
+        hints.append(("ctrl+p", ui.localization.t(key="menu.action_pin")))
+
+    hints.append(("esc", ui.localization.t(key="menu.action_close")))
+
+    if catalog:
+        overlay = PanelOverlay(
+            render_fn=render_fn,
+            hint_text=key_hints(*hints),
+            total=total,
+            initial_selected=initial_selected,
+            on_key=on_key,
+            ui=ui,
+        )
+        overlay.expand_height = True
+        overlay.restore_input_to_bottom = True
+        result_pos = await shell.run_overlay(overlay=overlay)
+    else:
+        result_pos = await _run_panel(
+            render_fn=render_fn,
+            shell=shell,
+            ui=ui,
+            hint_text=key_hints(*hints),
+            total=total,
+            initial_selected=initial_selected,
+            on_key=on_key,
+        )
 
     if result_pos is None or not order:
         return None

@@ -53,6 +53,8 @@ async def _preset_create_interactive(*, service: AgentPresetService, shell: Shel
 
 async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetService, tools: ToolService, shell: Shell, ui: UiDependencies) -> None:
     """Configure execution settings and expose editing only for user roles"""
+    cursor = 0
+
     while True:
         actions = [
             {"label": ui.localization.t(key="presets.model_prompt"), "badge": preset.model or "default"},
@@ -66,10 +68,12 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
                 {"label": ui.localization.t(key="api.delete"), "action": True},
             ])
 
-        choice = await card_menu(items=actions, title=preset.name, facts=[preset.description, *preset.body[:400].splitlines()[:6]], shell=shell, ui=ui)
+        choice = await card_menu(current=cursor, items=actions, title=preset.name, facts=[preset.description, *preset.body[:400].splitlines()[:6]], shell=shell, ui=ui)
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == 0:
             model = await overlays.ask_text(label=ui.localization.t(key="presets.model_prompt"), shell=shell, ui=ui)
@@ -114,11 +118,16 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
 
 async def agents_interactive(*, service: AgentPresetService, tools: ToolService, shell: Shell, ui: UiDependencies) -> None:
     """Show separate system and user role menus"""
+    group_cursor = 0
+
     while True:
-        group = await card_menu(items=[{"label": ui.localization.t(key="presets.system")}, {"label": ui.localization.t(key="presets.user")}], title=ui.localization.t(key="presets.title"), shell=shell, ui=ui)
+        group = await card_menu(current=group_cursor, items=[{"label": ui.localization.t(key="presets.system")}, {"label": ui.localization.t(key="presets.user")}], title=ui.localization.t(key="presets.title"), shell=shell, ui=ui, framed=True)
 
         if group is None:
             return
+
+        group_cursor = group
+        cursor = 0
 
         while True:
             presets = [preset for preset in service.list() if preset.system == (group == 0)]
@@ -127,10 +136,12 @@ async def agents_interactive(*, service: AgentPresetService, tools: ToolService,
             if group == 1:
                 items.append({"label": ui.localization.t(key="presets.create"), "action": True})
 
-            choice = await card_menu(items=items, title=ui.localization.t(key="presets.title"), shell=shell, ui=ui)
+            choice = await card_menu(current=cursor, items=items, title=ui.localization.t(key="presets.title"), shell=shell, ui=ui)
 
             if choice is None:
                 break
+
+            cursor = choice
 
             if choice == len(presets):
                 await _preset_create_interactive(service=service, shell=shell, ui=ui)

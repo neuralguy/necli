@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.14.0] — 2026-10-25
+
+Version 3.14 rebuilds every menu on one compact layout
+
+### Changed
+
+- **`/models`, API, memory, permissions, tools, mentor, params, and proxy share one compact presentation** with dynamically calculated panel widths
+- **Back navigation preserves focus** on the selected item
+
+### Fixed
+
+- Fixed background fill on user messages
+
+### Removed
+
+- Removed passing model and provider identity to the agent
+
 ## [3.13.0] — 2026-10-23
 
 Version 3.13 makes `necli` the single bundled theme and normalizes code and text presentation

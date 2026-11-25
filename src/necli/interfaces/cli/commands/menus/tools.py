@@ -47,13 +47,17 @@ def _tool_item(tool: dict[str, object], *, ui: UiDependencies) -> dict:
 
 async def tools_interactive(*, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
     """Open the tool list and apply enable or disable actions"""
+    cursor = 0
+
     while True:
         tools = services.tools.list_tools()
         choice = await card_menu(
+            current=cursor,
             items=[_tool_item(tool=tool, ui=ui) for tool in tools],
             shell=shell,
             ui=ui,
             title=ui.localization.t(key="tools.title"),
+            catalog=True,
             facts=[
                 facts_line(
                     ui.localization.t(key="tools.hint"),
@@ -70,6 +74,7 @@ async def tools_interactive(*, services: FrontendServices, shell: Shell, ui: UiD
         if choice is None:
             return
 
+        cursor = choice
         tool = tools[choice]
         enabled = bool(tool["enabled"])
 

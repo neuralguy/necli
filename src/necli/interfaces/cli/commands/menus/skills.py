@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 async def _skill_detail_menu(skill: SkillInfo, *, service: SkillService, ui: UiDependencies, shell: Shell) -> None:
     """Open enablement, editing, and deletion actions for one skill"""
+    cursor = 0
 
     while True:
         active = service.is_active(name=skill.name)
@@ -73,6 +74,7 @@ async def _skill_detail_menu(skill: SkillInfo, *, service: SkillService, ui: UiD
             description = ui.localization.t(key="skills.no_description")
 
         choice = await card_menu(
+            current=cursor,
             items=actions,
             title=skill.name,
             status=status,
@@ -89,6 +91,7 @@ async def _skill_detail_menu(skill: SkillInfo, *, service: SkillService, ui: UiD
         if choice is None:
             return
 
+        cursor = choice
         action = actions[choice]["action"]
 
         if action == "toggle":
@@ -144,6 +147,7 @@ async def _skill_create_interactive(*, service: SkillService, ui: UiDependencies
 
 async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell: Shell) -> None:
     """Open the skill list and create action"""
+    cursor = 0
 
     while True:
         skills = service.list()
@@ -152,6 +156,7 @@ async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell
             choice = await card_menu(
                 items=[{"label": ui.localization.t(key="skills.create"), "action": True}],
                 title=ui.localization.t(key="skills.title"),
+                framed=True,
                 facts=[ui.localization.t(key="skills.no_skills", dir=service.user_directory)],
                 ui=ui, shell=shell,
             )
@@ -202,14 +207,18 @@ async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell
             }
         )
         choice = await card_menu(
+            current=cursor,
             items=items,
             title=ui.localization.t(key="skills.title"),
+            framed=True,
             facts=[f"{len(skills)}{ui.settings.get(key='symbols.separator')}{active_count} {ui.localization.t(key='skills.active')}"],
             ui=ui, shell=shell,
         )
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == len(skills):
             await _skill_create_interactive(service=service, ui=ui, shell=shell)

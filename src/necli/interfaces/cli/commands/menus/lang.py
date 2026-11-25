@@ -22,6 +22,7 @@ async def lang_interactive(*, services: FrontendServices, ui: UiDependencies, sh
     choice = await card_menu(
         items=items,
         title=ui.localization.t(key="lang.subtitle"),
+        framed=True,
         current=selected,
         shell=shell,
         ui=ui,

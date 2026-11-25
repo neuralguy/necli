@@ -113,6 +113,7 @@ async def params_interactive(*, services: FrontendServices, ui: UiDependencies, 
     """Open generation parameter controls and persist selected changes"""
 
     localization = ui.localization
+    cursor = 0
 
     while True:
         temperature = services.settings.get(key="temperature")
@@ -133,6 +134,7 @@ async def params_interactive(*, services: FrontendServices, ui: UiDependencies, 
             fast_badge = localization.t(key="params.fast_off")
 
         choice = await overlays.settings_menu(
+            current=cursor,
             items=[
                 {
                     "label": localization.t(key="params.temperature"),
@@ -179,6 +181,8 @@ async def params_interactive(*, services: FrontendServices, ui: UiDependencies, 
 
         if choice is None:
             return
+
+        cursor = choice
 
         if choice == 0:
             raw = await overlays.ask_text(

@@ -21,6 +21,8 @@ async def insights_reports_interactive(
 ) -> None:
     """List, edit and delete saved reports using run-local UI and storage."""
     localize = ui.localization.t
+    cursor = 0
+
     while True:
         reports = list(list_saved_reports())
         items = [
@@ -28,6 +30,7 @@ async def insights_reports_interactive(
             for report in reports
         ]
         choice = await card_menu(
+            current=cursor,
             items=items,
             title=localize(key="insights.reports.title"),
             facts=[facts_line(localize(key="insights.reports.count"), str(len(reports)), ui=ui)],
@@ -35,8 +38,11 @@ async def insights_reports_interactive(
         )
         if choice is None:
             return
+
         if not 0 <= choice < len(reports):
             continue
+
+        cursor = choice
         report = reports[choice]
         action = await card_menu(
             items=[
