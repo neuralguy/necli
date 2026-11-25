@@ -624,17 +624,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
     def _style(self) -> Style:
         """Build the prompt-toolkit style from the active theme"""
 
-        colors = self.ui.settings.get(key="colors")
-        configured = self.ui.settings.get(key="terminal_styles")
-        resolved = {}
-
-        for name, value in configured.items():
-            for role, color in colors.items():
-                value = value.replace(f"{{{role}}}", color)
-
-            resolved[name] = value
-
-        return Style.from_dict(style_dict=resolved)
+        return Style.from_dict(style_dict=self.ui.settings.get(key="terminal_styles"))
 
     async def _ticker(self) -> None:
         """Drive time-dependent shell updates"""

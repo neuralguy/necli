@@ -424,7 +424,7 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
             role = "info"
 
             if content.startswith(("Binary files", "new file mode")):
-                role = "purple"
+                role = "diff_meta"
 
             body = Text(content, style=t(role=role))
         else:

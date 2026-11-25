@@ -39,7 +39,6 @@ def collapsed_thought_text(text: str, *, base_style: str) -> Text:
     return inline_markdown_text(
         _collapsed_thought_source(text),
         base_style=base_style,
-        code_style=_theme(role="info"),
     )
 
 

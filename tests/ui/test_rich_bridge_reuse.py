@@ -4,10 +4,11 @@ from unittest.mock import Mock
 import pytest
 from rich.console import Console, ConsoleOptions, Group, RenderResult
 from rich.panel import Panel
+from rich.style import Style
 from rich.text import Text
 
 from necli.interfaces.cli.ui import rendering
-from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
+from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, ThoughtMarkdown, inline_md
 from necli.interfaces.cli.ui.rendering import RichBridge
 
 
@@ -90,6 +91,48 @@ def test_reused_console_refreshes_markdown_theme(bound_ui_settings):
         )
 
     assert outputs[0] != outputs[1]
+
+
+def test_inherited_roles_reach_rendered_markdown(bound_ui_settings, tmp_path):
+    """Render a child palette and an element-specific override through Rich"""
+    theme = tmp_path / "personal.toml"
+    theme.write_text(
+        data='extend = "builtin:themes/necli.toml"\n'
+        '[colors]\naccent = "#b273cf"\ninfo = "#65aed1"\nsyntax_keyword = "#b79feb"\n'
+        '[markdown_styles]\nblock_quote = "italic {info}"\n',
+        encoding="utf-8",
+    )
+    bound_ui_settings.set_value(key="extend", value="personal.toml")
+    bound_ui_settings.set_value(key="variant", value="light")
+    console = Console(width=80)
+    markdown = ResponseMarkdown(
+        markup="## Heading\n\n> Quoted\n\n[Link](https://example.org) and `inline`\n\n```python\nreturn None\n```",
+    )
+    segments = {segment.text.strip(): segment.style for segment in console.render(renderable=markdown)}
+    colors = bound_ui_settings.get(key="colors")
+    assert segments["Heading"] == Style(color=colors["accent"], bold=True)
+    assert segments["Quoted"] == Style(color=colors["info"], italic=True)
+    assert segments["Link"] == Style(color=colors["accent"], underline=True, link="https://example.org")
+    assert segments["inline"] == Style(color=colors["info"])
+    assert segments["return"].color == Style(color=colors["syntax_keyword"]).color
+    assert segments["return"].bgcolor == Style(bgcolor=colors["bg_code"]).bgcolor
+
+
+def test_inline_code_style_matches_full_response_and_reasoning(bound_ui_settings):
+    """Preserve the inline style across previews and expanded reasoning"""
+    bound_ui_settings.set_value(key="styles.inline_code", value="bold {accent}")
+    console = Console(width=80)
+    for renderable in (
+        inline_md(text="Text `value`"),
+        ResponseMarkdown(markup="Text `value`"),
+        ThoughtMarkdown(markup="Text `value`", style=bound_ui_settings.get(key="colors.dim_text")),
+    ):
+        code = next(segment for segment in console.render(renderable=renderable) if segment.text == "value")
+        assert code.style == Style(color=bound_ui_settings.get(key="colors.accent"), bold=True)
+
+    for renderable in (inline_md(text="Body"), ResponseMarkdown(markup="Body")):
+        body = next(segment for segment in console.render(renderable=renderable) if segment.text == "Body")
+        assert body.style == Style(color=bound_ui_settings.get(key="colors.fg_primary"))
 
 
 class FailingRenderable:

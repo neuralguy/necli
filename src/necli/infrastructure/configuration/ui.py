@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import tomlkit
+from prompt_toolkit.styles import Style as TerminalStyle
 from pygments.style import Style as PygmentsStyle
 from pygments.token import string_to_tokentype
 from rich import box
@@ -50,6 +51,26 @@ def _value(*, data: dict, key: str, default: object = None) -> Any:
         return deepcopy(current)
 
     return current
+
+
+def _resolve_color_roles(*, document: dict) -> None:
+    """Expand appearance color references against the final inherited palette"""
+    colors = document["colors"]
+
+    for section in (
+        document["styles"], document["markdown_styles"], document["terminal_styles"],
+        document["syntax"]["tokens"],
+    ):
+        for name, value in section.items():
+            for role, color in colors.items():
+                value = value.replace(f"{{{role}}}", color)
+
+            section[name] = value
+
+    for name in ("background", "highlight"):
+        value = document["syntax"][name]
+        if value.startswith("{") and value.endswith("}"):
+            document["syntax"][name] = colors.get(value[1:-1], value)
 
 
 def _luminance(*, color: str) -> float:
@@ -206,11 +227,6 @@ class UiSettingsAdapter(SettingsPort):
 
             elif path == "animation." and key in ("shimmer_radius", "shimmer_step_seconds") and value <= 0:
                 raise ValueError(f"{self._file}: {location} must be positive")
-            elif path == "styles.":
-                try:
-                    Style.parse(style_definition=value)
-                except StyleSyntaxError as error:
-                    raise ValueError(f"{self._file}: invalid style at {location}: {value}") from error
             elif key == "color_role" and value not in colors:
                 raise ValueError(f"{self._file}: unknown color role at {location}: {value}")
             elif isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0:
@@ -249,17 +265,22 @@ class UiSettingsAdapter(SettingsPort):
             if key not in resolved:
                 raise ValueError(f"{self._file}: missing UI section {key}, extend a complete base")
 
-        terminal_styles = {}
+        _resolve_color_roles(document=resolved)
 
-        for name, value in resolved["terminal_styles"].items():
-            for role, color in resolved["colors"].items():
-                value = value.replace(f"{{{role}}}", color)
+        for section in ("styles", "markdown_styles"):
+            for name, value in resolved[section].items():
+                try:
+                    Style.parse(style_definition=value)
+                except StyleSyntaxError as error:
+                    raise ValueError(f"{self._file}: invalid style at {section}.{name}: {value}") from error
 
-            terminal_styles[name] = value
+        for name in ("background", "highlight"):
+            try:
+                Color.parse(color=resolved["syntax"][name])
+            except ColorParseError as error:
+                raise ValueError(f"{self._file}: invalid color at syntax.{name}") from error
 
-        from prompt_toolkit.styles import Style as TerminalStyle
-
-        TerminalStyle.from_dict(style_dict=terminal_styles)
+        TerminalStyle.from_dict(style_dict=resolved["terminal_styles"])
         type("ValidatedSyntaxStyle", (PygmentsStyle,), {
             "styles": {string_to_tokentype(s=token): value for token, value in resolved["syntax"]["tokens"].items()},
         })
@@ -355,6 +376,9 @@ class UiSettingsAdapter(SettingsPort):
             for name, file in discovered:
                 dark = self._resolve(file=file, variant="dark")
                 light = self._resolve(file=file, variant="light")
+
+                _resolve_color_roles(document=dark)
+                _resolve_color_roles(document=light)
 
                 if dark != light:
                     themes[name] = {"variants": ["dark", "light"], "dark": dark, "light": light}

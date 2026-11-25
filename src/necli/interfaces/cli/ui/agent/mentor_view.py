@@ -151,7 +151,7 @@ class MentorOverlay(Overlay):
             lines.append(
                 Text(
                     tr(key="mentor.review_n", n=index + 1),
-                    style=f"{ui_for_render().get(path='styles.strong')} {t(role='magenta')}",
+                    style=f"{ui_for_render().get(path='styles.strong')} {t(role='mentor')}",
                 )
             )
             cache = self._log_caches.get(buffer)
@@ -189,7 +189,7 @@ class MentorOverlay(Overlay):
         elif self._view.status == "fail":
             border = t(role="error")
         else:
-            border = t(role="magenta")
+            border = t(role="mentor")
 
         return Panel(
             renderable=Group(*visible),

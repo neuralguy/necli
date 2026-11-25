@@ -215,7 +215,7 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, argume
                 style = color("error")
             else:
                 mark = config_value("symbols.pending")
-                style = color("magenta")
+                style = color("subagent")
 
             tool_display = tool_info(event.tool_name)
             label = str(tool_display.get("label") or event.tool_name)
@@ -419,7 +419,7 @@ class SubagentRenderer:
                             command=clip_visible(s=event.command, width=ui_for_render().get(path='limits.subagent_command_width')),
                         )
                     ),
-                    style=t(role="magenta"),
+                    style=t(role="subagent"),
                 )
 
         if buffer.status == "waiting":

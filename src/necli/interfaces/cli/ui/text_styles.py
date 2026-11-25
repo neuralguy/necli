@@ -36,12 +36,8 @@ def inline_markdown_text(
     text: str,
     *,
     base_style: str = "",
-    code_style: str | None = None,
 ) -> Text:
     """Render supported inline Markdown while preserving a caller-provided base style"""
-    if code_style is None:
-        code_style = ui_for_render().get(path="styles.inline_code")
-
     source = text
 
     # This pattern matches Markdown image or link syntax and captures the visible label
@@ -57,8 +53,9 @@ def inline_markdown_text(
     # This pattern matches same-line Markdown italic spans delimited by single asterisks
     source = re.sub(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", r"[italic]\1[/italic]", source)
 
+    code_style = ui_for_render().get(path="styles.inline_code")
     # This pattern matches same-line Markdown inline-code spans delimited by backticks
-    source = re.sub(r"`([^`\n]+?)`", f"[{code_style}]\\1[/{code_style}]", source)
+    source = re.sub(r"`([^`\n]+?)`", f"[{code_style}]\\1[/]", source)
 
     try:
         return Text.from_markup(source, style=base_style)

@@ -34,8 +34,8 @@ def show_subagent_start(
     short_prompt = clip_visible(s=prompt, width=ui_for_render().get(path="limits.tool_argument_width"))
 
     text = Text()
-    text.append(f"  {mode_icon} ", style=f"{ui_for_render().get(path='styles.strong')} {t(role='magenta')}")
-    text.append(f"Subagent {index + 1}/{total}", style=f"{ui_for_render().get(path='styles.strong')} {t(role='magenta')}")
+    text.append(f"  {mode_icon} ", style=f"{ui_for_render().get(path='styles.strong')} {t(role='subagent')}")
+    text.append(f"Subagent {index + 1}/{total}", style=f"{ui_for_render().get(path='styles.strong')} {t(role='subagent')}")
 
     if model_label:
         text.append(
@@ -46,7 +46,7 @@ def show_subagent_start(
     text.append(f"\n  {short_prompt}", style=ui_for_render().get(path="styles.secondary"))
     pad = tuple(ui_for_render().get(path="paddings.subagent_panel"))
     console.print(
-        Panel(text, box=getattr(box, ui_for_render().get(path="borders.subagent")), border_style=t(role="magenta"), padding=pad, width=_w()),
+        Panel(text, box=getattr(box, ui_for_render().get(path="borders.subagent")), border_style=t(role="subagent"), padding=pad, width=_w()),
     )
 
 
@@ -54,7 +54,7 @@ def show_subagent_status(index: int, message: str):
     """Render one subagent status line"""
     icon = ui_for_render().get(path="subagent.header_emoji")
     console.print(
-        Text(f"  {icon} Subagent {index + 1}: {message}", style=f"{ui_for_render().get(path='styles.secondary')} {t(role='magenta')}"),
+        Text(f"  {icon} Subagent {index + 1}: {message}", style=f"{ui_for_render().get(path='styles.secondary')} {t(role='subagent')}"),
     )
 
 

@@ -175,8 +175,8 @@ def _theme_list_panel(
             "warning",
             "error",
             "info",
-            "magenta",
-            "purple",
+            "subagent",
+            "syntax_keyword",
         ):
             swatches.append(settings.get(key="menu_icons.swatch") * 2, style=colors[role])
             swatches.append(" ", style=settings.get(key="styles.plain"))
@@ -232,6 +232,7 @@ async def _step_theme(start: int = 0, *, settings: SettingsPort, ui: OnboardingU
     def render_theme(selected: int) -> str:
         """Render the theme list and preview for one selected index"""
         theme = settings.get(key="ui.themes")[names[selected]]
+        variant = theme[theme["variants"][0]]
         output = _theme_list_panel(
             names=names,
             selected=selected,
@@ -239,8 +240,9 @@ async def _step_theme(start: int = 0, *, settings: SettingsPort, ui: OnboardingU
             width=list_width,
             settings=settings,
         ) + render_theme_preview(
-            colors=theme[theme["variants"][0]]["colors"],
+            colors=variant["colors"],
             width=preview_width,
+            configuration=variant,
         )
 
         if get_shell() is None:

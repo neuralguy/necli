@@ -941,7 +941,7 @@ The Git menu displays file status and diffs, allows selecting changes and provid
 
 #### Theme guide
 
-The terminal ships the signature `necli` theme as an inherited TOML resource with two variants. Its dark variant combines ink surfaces with muted mint accents, sky information, lavender keywords, warm amber warnings and rose errors. The light variant keeps the same hue families on paper surfaces with darkened, saturated accents and near-black primary text. Both variants define all semantic colors, coordinated syntax highlighting, background-free command completions and explicit secondary text colors rather than terminal-dependent dimming, and both are covered by the WCAG contrast test in `tests/ui/test_themes.py`
+The terminal ships the signature `necli` theme as an inherited TOML resource with two variants. Its dark variant combines ink surfaces with muted mint accents, sky information, lavender keywords, warm amber warnings and rose errors. The light variant keeps the same hue families on paper surfaces with darkened, saturated accents and near-black primary text. Both variants use semantic colors shared by the interface, Markdown and syntax highlighting, background-free command completions and explicit secondary text colors rather than terminal-dependent dimming, and both are covered by the WCAG contrast test in `tests/ui/test_themes.py`
 
 A theme is one TOML file that inherits a complete base and overlays only what it changes. Start from `extend = "builtin:base.toml"` to build an independent palette, or inherit `builtin:themes/necli.toml` to adjust the signature theme. Inheritance is recursive, tables merge, arrays and scalars replace, and the closest file wins
 
@@ -949,10 +949,13 @@ A theme file may define a `[dark]` section, a `[light]` section, or both. Each s
 
 A complete two-variant theme overrides these groups per variant:
 
-- `colors` — semantic roles used across the interface: `accent`, `success`, `warning`, `error`, `info`, `magenta`, `purple`, text roles and surfaces
+- `colors` — semantic roles for status, text, surfaces, subagents (`subagent`), mentor panels (`mentor`), MCP (`mcp`), diff metadata (`diff_meta`) and syntax (`syntax_keyword`, `syntax_decorator`)
 - `styles` — Rich text styles for plain text, inline code, secondary text, reasoning and borders
+- `markdown_styles` — Rich styles for headings (`h1` through `h6`), quotes (`block_quote`), list markers (`"item.bullet"`, `"item.number"`), rules (`hr`), links (`link`, `link_url`), keyboard labels (`kbd`) and tables (`"table.border"`, `"table.header"`)
 - `syntax` — code block background and current-line highlight
 - `syntax.tokens` — Pygments token styles in Pygments notation
+
+A palette-only theme can override `colors` and let the other groups follow it. Style and syntax entries can reference a role using braces, such as `"bold {accent}"`, or set their own color directly. References use the final palette after all inheritance, variant and local overrides. For example, set `[light.markdown_styles]` with `block_quote = "italic {info}"` to change only light-mode quotes. Inline code uses `styles.inline_code`, while fenced code uses `syntax`
 
 ##### Palette rules
 
@@ -1027,7 +1030,7 @@ bg_select = "#d9e6f0"
 bg_thinking = "#e4edf2"
 ```
 
-Unspecified roles and syntax colors come from the base. After saving the file, restart the terminal or submit the next message, open `/ui`, highlight `themes/ocean`, cycle variants with space and inspect the live samples before pressing Enter. Invalid TOML, unknown fields, invalid colors and invalid styles are reported instead of silently falling back. Run `pytest tests/ui/test_themes.py -m "unit and not slow"` after changing the built-in theme to check its contrast contract
+Unspecified roles come from the base. Inherited styles and syntax use the resolved palette. After saving the file, restart the terminal or submit the next message, open `/ui`, highlight `themes/ocean`, cycle variants with space and inspect the live samples before pressing Enter. Invalid TOML, unknown fields, invalid colors and invalid styles are reported instead of silently falling back. Run `pytest tests/ui/test_themes.py -m "unit and not slow"` after changing the built-in theme to check its contrast contract
 
 Menu writes preserve comments and save only local overrides. Choosing a built-in theme changes `extend`, without clearing personal overrides. Custom themes are selected by editing `extend`. On first use, the previous `ui.json` and legacy `theme` / `theme_custom` settings are migrated when `ui.toml` does not exist. The JSON file remains unchanged as a backup and is no longer read once TOML exists. Legacy theme keys in `config.json` are no longer consulted after migration. Mascot onboarding state and subagent execution concurrency belong to general runtime settings, not theme files
 

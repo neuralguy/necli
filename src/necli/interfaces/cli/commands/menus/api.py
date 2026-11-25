@@ -666,7 +666,7 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
             },
             {
                 "icon": ui.settings.get(key="menu_icons.rate"),
-                "icon_style": "purple",
+                "icon_style": "info",
                 "action": True,
                 "label": _(key="api.key_rpm"),
                 "badge": rpm_hint,

@@ -39,6 +39,7 @@ RULES = """
 - Do not use the `sleep` command in a shell unless the user has explicitly requested it
 - Run the tests at the end of a task
 - If you need a quick check, don't create temp files when you can run command in terminal (-m for python, etc.)
+- To render LaTeX formulas in responses, use $...$ for inline math and $$...$$ for display math. Do not wrap formulas in backticks or generic code fences unless showing the literal source. If you need the literal source, then wrap in single backticks, NOT triple
 - Do not add any comments in code unless asked
 - Write and execute tests only after making bug fixes. Do NOT touch tests when you have only done trivial work: reading files, answering questions, editing comments in files, or changing non-code files
 - Launching background subagents automatically suspends you in waiting status until results arrive or the user sends a new message. Answer new user messages without duplicating delegated work, then wait for the results

@@ -67,7 +67,7 @@ introduction of dark/light variant sections. Read this before creating or editin
 4. WHICH PAIRS ACTUALLY MATTER (role against its real background)
 
 - on bg_output: fg_primary, dim_text, dim_alt, accent, success, warning, error, info,
-  magenta, purple, bar_filled, styles.plain, styles.secondary, styles.inline_code,
+  subagent, mentor, mcp, diff_meta, bar_filled, styles.plain, styles.secondary, styles.inline_code,
   styles.timer, styles.maintenance, styles.onboarding_border
 - on bg_input: fg_primary (submitted prompt text)
 - on bg_select: fg_primary, accent, success, error, dim_text
@@ -89,9 +89,8 @@ introduction of dark/light variant sections. Read this before creating or editin
 - terminal-dependent style words ("default", "dim", "grey50", "cyan") resolve differently
   per terminal and carry no explicit color for the audit; themes must define explicit hex
   styles
-- a colors-only theme is incomplete: without its own [styles] and [syntax] sections it
-  inherits terminal-dependent words and foreign syntax from base.toml, which mismatches any
-  custom palette
+- a colors-only theme can inherit role references from the base. Override individual entries
+  in [styles], [markdown_styles] or [syntax.tokens] when an element needs its own treatment
 
 
 6. HOW TO RE-RUN THE AUDIT
@@ -147,8 +146,10 @@ for name, entry in adapter.get(key="ui.themes").items():
             (c["warning"], c["bg_output"], 4.5),
             (c["error"], c["bg_output"], 4.5),
             (c["info"], c["bg_output"], 4.5),
-            (c["magenta"], c["bg_output"], 4.5),
-            (c["purple"], c["bg_output"], 4.5),
+            (c["subagent"], c["bg_output"], 4.5),
+            (c["mentor"], c["bg_output"], 4.5),
+            (c["mcp"], c["bg_output"], 4.5),
+            (c["diff_meta"], c["bg_output"], 4.5),
             (c["muted"], c["bg_output"], 3.0),
             (c["bar_filled"], c["bg_output"], 3.0),
             (style_fg(st["plain"]), c["bg_output"], 7.0),

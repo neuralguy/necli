@@ -1455,7 +1455,7 @@ def render_md_panel(text: str, subtitle: str = "", message_num: int = 0):
     header.append(ui_for_render().get(path="symbols.active") + " ", style=f"{ui_for_render().get(path='styles.strong')} {t(role='success')}")
 
     if first_line and not is_block:
-        header.append(Text.from_markup(inline_md(text=first_line)))
+        header.append_text(inline_md(text=first_line))
 
         if not rest:
             return header

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from rich.style import Style
 
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.ui.configuration.themes import (
@@ -116,8 +117,14 @@ def test_builtin_theme_text_and_roles_remain_readable(settings, variant: str) ->
     for surface in ("bg_output", "bg_code", "bg_input", "bg_select", "bg_thinking"):
         assert _contrast(first=colors["fg_primary"], second=colors[surface]) >= 9.0
 
-    for role in ("dim_text", "dim_alt", "accent", "success", "warning", "error", "info"):
+    for role in ("dim_text", "dim_alt", "accent", "success", "warning", "error", "info", "subagent", "mentor", "mcp", "diff_meta"):
         assert _contrast(first=colors[role], second=colors["bg_output"]) >= 4.5
+
+    for name, definition in document["markdown_styles"].items():
+        if name not in ("hr", "table.border"):
+            color = Style.parse(style_definition=definition).color
+            assert color is not None
+            assert _contrast(first=color.name, second=colors["bg_output"]) >= 4.5
 
     for token in ("Token.Comment", "Token.Keyword", "Token.Name.Function", "Token.Literal.String"):
         color = document["syntax"]["tokens"][token].removeprefix("italic ")

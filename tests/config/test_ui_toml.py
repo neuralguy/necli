@@ -69,6 +69,7 @@ def test_relative_parent_arrays_and_external_edits(tmp_path: Path) -> None:
     'extend = "builtin:themes/necli.toml"\n[paddings]\nnotice = [-1, 2]',
     'extend = "builtin:themes/necli.toml"\n[paddings]\nnotice = [true, false]',
     'extend = "builtin:themes/necli.toml"\n[styles]\nstrong = "not-a-style"',
+    'extend = "builtin:themes/necli.toml"\n[markdown_styles]\nh2 = "bold {missing}"',
     'extend = "builtin:themes/necli.toml"\n[animation]\npreview_brightness = []',
 ])
 def test_invalid_documents_are_not_overwritten(tmp_path: Path, content: str) -> None:

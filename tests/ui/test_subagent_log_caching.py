@@ -291,7 +291,7 @@ def test_swarm_frame_settings_do_not_leak_or_stale_on_theme_change(bound_ui):
     assert current_ui_settings() is bound_ui
     assert changed is not old
 
-    bound_ui.set_value(key="colors.magenta", value="#123456")
+    bound_ui.set_value(key="colors.subagent", value="#123456")
     updated = overlay.render(100)
     assert updated is not changed
     assert current_ui_settings() is bound_ui

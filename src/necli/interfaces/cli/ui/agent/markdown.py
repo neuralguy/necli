@@ -6,13 +6,11 @@ from rich.align import Align
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.markdown import Markdown, TableElement
 from rich.markup import escape as rich_escape
-from rich.segment import Segment
-from rich.style import Style
 from rich.table import Table
 from rich.theme import Theme
+from rich.text import Text
 
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.syntax import syntax_theme
 
 
@@ -44,16 +42,18 @@ def is_markdown_block(first_line: str, rest: str) -> bool:
     return bool(starts_block or starts_table(text=table_text))
 
 
-def inline_md(text: str) -> str:
-    """Convert supported inline Markdown syntax to Rich markup"""
+def inline_md(text: str) -> Text:
+    """Render supported inline Markdown using the active text styles"""
     out = rich_escape(text)
     # Match bold Markdown surrounded by double asterisks on one line
     out = re.sub(r"\*\*([^*\n]+?)\*\*", r"[bold]\1[/bold]", out)
     # Match single-asterisk italic Markdown without consuming bold markers
     out = re.sub(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", r"[italic]\1[/italic]", out)
+    ui = ui_for_render()
+    code_style = ui.get(path="styles.inline_code")
     # Match inline code surrounded by backticks on one line
-    out = re.sub(r"`([^`\n]+?)`", f"[{t(role='info')}]\\1[/{t(role='info')}]", out)
-    return out
+    out = re.sub(r"`([^`\n]+?)`", f"[{code_style}]\\1[/]", out)
+    return Text.from_markup(text=out, style=ui.get(path="styles.plain"))
 
 
 class ResponseTable(TableElement):
@@ -65,8 +65,8 @@ class ResponseTable(TableElement):
         """Produce the compact Rich table representation"""
         table = Table(
             box=getattr(box, ui_for_render().get(path="borders.markdown_table")),
-            border_style=t(role="muted"),
-            header_style=f"{ui_for_render().get(path='styles.strong')} {t(role='accent')}",
+            border_style="markdown.table.border",
+            header_style="markdown.table.header",
             pad_edge=True,
             padding=tuple(ui_for_render().get(path="paddings.markdown_table")),
             collapse_padding=True,
@@ -90,9 +90,14 @@ class ResponseMarkdown(Markdown):
 
     elements: ClassVar = {**Markdown.elements, "table_open": ResponseTable}
 
-    def __init__(self, markup: str, *, leading_list_space: bool = True, **kwargs) -> None:
-        """Use inherited token colors for fenced and inline Markdown code"""
-        super().__init__(markup=markup, **kwargs)
+    def __init__(
+        self, markup: str, *, leading_list_space: bool = True, style: str | None = None,
+    ) -> None:
+        """Use the theme for body text and code, with an optional body style override"""
+        if style is None:
+            style = ui_for_render().get(path="styles.plain")
+
+        super().__init__(markup=markup, style=style)
         self.code_theme = syntax_theme()
         self.inline_code_theme = self.code_theme
         self.leading_list_space = leading_list_space
@@ -100,12 +105,15 @@ class ResponseMarkdown(Markdown):
     def __rich_console__(
         self, console: Console, options: ConsoleOptions
     ) -> RenderResult:
-        """Render inline code with the configured style instead of the Rich default"""
-        with console.use_theme(
-            theme=Theme(
-                styles={"markdown.code": ui_for_render().get(path="styles.inline_code")}
-            )
-        ):
+        """Render Markdown with the active appearance instead of Rich's default colors"""
+        ui = ui_for_render()
+        styles = {f"markdown.{name}": value for name, value in ui.get(path="markdown_styles").items()}
+        styles.update({
+            "markdown.code": ui.get(path="styles.inline_code"),
+            "markdown.code_block": "none",
+        })
+
+        with console.use_theme(theme=Theme(styles=styles, inherit=False)):
             leading_list = bool(
                 not self.leading_list_space
                 and self.parsed
@@ -125,37 +133,9 @@ class ThoughtMarkdown(ResponseMarkdown):
 
     def __init__(self, markup: str, *, style: str) -> None:
         """Parse reasoning Markdown and preserve soft line breaks"""
-        super().__init__(
-            markup,
-            style=style,
-        )
-        self._muted_style = style
+        super().__init__(markup=markup, style=style)
 
         for token in self.parsed:
             for child in token.children or ():
                 if child.type == "softbreak":
                     child.type = "hardbreak"
-
-    def __rich_console__(
-        self, console: Console, options: ConsoleOptions
-    ) -> RenderResult:
-        """Apply muted reasoning styles to rendered segments"""
-        muted = console.get_style(self._muted_style)
-        pale = Style.parse(style_definition=ui_for_render().get(path="styles.secondary"))
-
-        for segment in super().__rich_console__(console, options):
-            if segment.control:
-                yield segment
-                continue
-
-            current = console.get_style(segment.style or "none")
-
-            if current.color == muted.color:
-                if current.bold:
-                    current += Style(color=t(role="accent"))
-                elif current.italic:
-                    current += Style(color=t(role="purple"))
-                elif current.strike:
-                    current += Style(color=t(role="warning"))
-
-            yield Segment(segment.text, current + pale)

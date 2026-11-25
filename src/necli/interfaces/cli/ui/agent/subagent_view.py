@@ -678,7 +678,7 @@ class SubagentTracker:
             shown = active
 
         header = Text("  ")
-        header.append(tr(key="subagent.panel_title"), style=f"{ui_for_render().get(path='styles.strong')} {t(role='magenta')}")
+        header.append(tr(key="subagent.panel_title"), style=f"{ui_for_render().get(path='styles.strong')} {t(role='subagent')}")
 
         if self._name:
             header.append(f"{ui_for_render().get(path='symbols.separator')}{self._name}", style=t(role="accent"))
@@ -842,7 +842,7 @@ class SubagentTracker:
             box=box.ROUNDED,
             title=tr(key="subagent.phases_title"),
             title_align="left",
-            border_style=t(role="magenta"),
+            border_style=t(role="subagent"),
             padding=tuple(ui_for_render().get(path="paddings.subagent_panel")),
             width=left_w,
         )
@@ -937,7 +937,7 @@ class SubagentTracker:
         elif b.status == "done":
             border = t(role="success")
         else:
-            border = t(role="magenta")
+            border = t(role="subagent")
 
         return Panel(Group(*lines), box=box.ROUNDED, border_style=border, padding=pad, width=width)
 
@@ -1070,7 +1070,7 @@ class AgentOverlay(Overlay):
         elif self._buffer.status == "done":
             border = t(role="success")
         else:
-            border = t(role="magenta")
+            border = t(role="subagent")
 
         return Panel(
             Group(*visible),

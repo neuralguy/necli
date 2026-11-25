@@ -15,27 +15,32 @@ queue = true
 
 # Semantic colors used throughout the terminal interface
 [colors]
-accent = "#4a9eff" # Primary interface accent color.
-success = "#50fa7b" # Color for success messages.
-warning = "#f1fa8c" # Color for warnings.
-error = "#ff5555" # Color for error text.
-info = "#8be9fd" # Color for informational messages.
-magenta = "#ff79c6" # Magenta color for subagent borders and accents.
-purple = "#bd93f9" # Purple color for specific states and icons.
-muted = "#444444" # Muted color for inactive elements and separators.
-dim_text = "#666666" # Muted color for secondary text and metadata.
-fg_primary = "#e8e8e8" # Primary light color for interface text.
-dim_alt = "#888888" # Alternative muted text color for secondary interface elements.
-bar_filled = "#5b21b6" # Color for the filled portion of indicators and progress bars.
-bg_code = "#1a1a2e" # Background color for source code blocks.
-bg_input = "#1a1a2e" # Background color for the text input area.
-bg_output = "#0d1117" # Background color for the output area.
-bg_select = "#1e1e2e" # Background color for selected or highlighted interface elements.
-bg_thinking = "#25272b" # Background color for the reasoning block.
-diff_del_fg = "#ff6b6b" # Text color for deleted lines in the diff view.
-diff_del_bg = "#2a0808" # Background color for deleted lines in the diff view.
-diff_add_fg = "#6bff6b" # Text color for added lines in the diff view.
-diff_add_bg = "#082a08" # Background color for added lines in the diff view.
+accent = "#58c9b4"
+success = "#82ca8f"
+warning = "#d6bd72"
+error = "#e58089"
+info = "#6bb8e8"
+subagent = "#cf93cf"
+mentor = "#cf93cf"
+mcp = "#cf93cf"
+diff_meta = "#9f9be8"
+syntax_keyword = "#9f9be8"
+syntax_decorator = "#cf93cf"
+muted = "#425565"
+dim_text = "#92a3b0"
+fg_primary = "#dce5ec"
+dim_alt = "#a6b5bf"
+bar_filled = "#58c9b4"
+bg_code = "#122230"
+bg_input = "#152633"
+bg_output = "#0b1520"
+bg_select = "#1c3547"
+bg_thinking = "#10202e"
+bg_code_highlight = "#274357"
+diff_del_fg = "#e88f97"
+diff_del_bg = "#2a1218"
+diff_add_fg = "#8fd3a4"
+diff_add_bg = "#0e2418"
 
 [mascot]
 enabled = true # Enables the mascot in the interface.
@@ -234,7 +239,7 @@ color_role = "warning" # Default semantic color role for tools.
 [tools._mcp]
 label = "{server}.{tool}" # Formats the MCP tool label using the server and tool names.
 emoji = "⌁" # MCP tool icon.
-color_role = "magenta" # Semantic color role for the MCP tool label.
+color_role = "mcp" # Semantic color role for the MCP tool label.
 [tools.poll]
 label = "Poll" # Label for the status or result polling tool.
 emoji = "?" # Symbol for the polling tool.
@@ -270,7 +275,7 @@ color_role = "accent" # Semantic accent color role for the web page retrieval to
 [tools.subagent]
 label = "Subagent" # Label for the subagent tool.
 emoji = "◉" # Icon for the subagent tool.
-color_role = "magenta" # Semantic color for the subagent tool.
+color_role = "subagent" # Semantic color for the subagent tool.
 [tools.plan]
 label = "Plan" # Display label for the plan management tool.
 emoji = "☷" # Icon for the plan management tool.
@@ -308,7 +313,7 @@ emoji = "?" # Symbol for the interaction tools category.
 color_role = "accent" # Semantic color role for the interaction tools category.
 [tool_categories.agent]
 emoji = "◉" # Symbol for the agent tools category.
-color_role = "magenta" # Semantic color role for the agent tools category.
+color_role = "subagent" # Semantic color role for the agent tools category.
 [tool_categories.context]
 emoji = "◇" # Symbol for the context tools category.
 color_role = "info" # Semantic color role for the context tools category.
@@ -317,7 +322,7 @@ emoji = "☷" # Symbol for the planning tools category.
 color_role = "accent" # Semantic color role for the planning tools category.
 [tool_categories.mcp]
 emoji = "⌁" # Symbol for the MCP tools category.
-color_role = "magenta" # Semantic color role for the MCP tools category.
+color_role = "mcp" # Semantic color role for the MCP tools category.
 
 [animation]
 preview_brightness = [1.0, 0.92, 0.70, 0.45, 0.60, 0.84, 1.0] # Sequence of preview brightness levels.
@@ -330,17 +335,34 @@ shimmer_depth = 0.75 # Depth (intensity) of the shimmer effect.
 shimmer_dim_threshold = 0.45 # Dimming threshold for the shimmer effect.
 
 [styles]
-inline_code = "cyan" # Color for inline code snippets.
-plain = "default" # Plain text style without additional formatting.
-secondary = "dim" # Muted style for secondary text.
+inline_code = "{info}" # Style for inline code snippets.
+plain = "{fg_primary}" # Plain text style.
+secondary = "{dim_text}" # Muted style for secondary text.
 strong = "bold" # Bold style for highlighted text.
 file_link = "bold underline" # Bold underlined style for file links.
 emphasis = "italic" # Italic style for emphasized text.
-thought = "dim italic" # Muted italic style for agent thoughts.
-maintenance = "italic grey62" # Gray italic style for maintenance messages.
-timer = "grey50" # Gray style for time display.
-onboarding_border = "dim" # Muted border style for the onboarding interface.
+thought = "italic {dim_text}" # Muted italic style for agent thoughts.
+maintenance = "italic {dim_alt}" # Style for maintenance messages.
+timer = "{dim_text}" # Style for time display.
+onboarding_border = "{muted}" # Border style for the onboarding interface.
 plan_skipped = "strike" # Strikethrough style for skipped plan items.
+
+[markdown_styles]
+h1 = "bold {accent}"
+h2 = "bold {accent}"
+h3 = "bold {fg_primary}"
+h4 = "bold {fg_primary}"
+h5 = "bold {fg_primary}"
+h6 = "bold {dim_alt}"
+block_quote = "{dim_text}"
+"item.bullet" = "{accent}"
+"item.number" = "{accent}"
+hr = "{muted}"
+link = "underline {accent}"
+link_url = "underline {accent}"
+kbd = "bold {info}"
+"table.border" = "{muted}"
+"table.header" = "bold {accent}"
 
 [activity_icons]
 idle = ""
@@ -387,35 +409,32 @@ mascot = "{accent}" # Accent color for the mascot.
 
 # Pygments token styles, inherited by descendant token types
 [syntax]
-background = "#272822" # Background color for syntax highlighting.
-highlight = "#49483e" # Color for highlighted syntax fragments.
+background = "{bg_code}" # Background color for syntax highlighting.
+highlight = "{bg_code_highlight}" # Color for highlighted syntax fragments.
 [syntax.tokens]
-"Token" = "#f8f8f2" # Primary token text color.
-"Token.Error" = "#ed007e bg:#1e0010" # Color for error tokens.
-"Token.Comment" = "#959077" # Color for comments.
-"Token.Keyword" = "#66d9ef" # Color for keywords in syntax highlighting.
-"Token.Keyword.Namespace" = "#ff4689" # Color for namespace keywords.
-"Token.Operator" = "#ff4689" # Color for operators in syntax highlighting.
-"Token.Punctuation" = "#f8f8f2" # Color for punctuation in syntax highlighting.
-"Token.Name" = "#f8f8f2" # Primary color for names in syntax highlighting tokens.
-"Token.Name.Attribute" = "#a6e22e" # Color for attribute names.
-"Token.Name.Class" = "#a6e22e" # Color for class names.
-"Token.Name.Constant" = "#66d9ef" # Color for constant names.
-"Token.Name.Decorator" = "#a6e22e" # Color for decorator names.
-"Token.Name.Exception" = "#a6e22e" # Color for exception names.
-"Token.Name.Function" = "#a6e22e" # Color for function names.
-"Token.Name.Other" = "#a6e22e" # Color for other names.
-"Token.Name.Tag" = "#ff4689" # Color for tag names.
-"Token.Literal" = "#ae81ff" # Color for literals in syntax highlighting.
-"Token.Literal.Number" = "#ae81ff" # Color for numeric literals.
-"Token.Literal.Date" = "#e6db74" # Color for date and time literals.
-"Token.Literal.String" = "#e6db74" # Color for string literals.
-"Token.Literal.String.Escape" = "#ae81ff" # Color for escape sequences in strings.
-"Token.Generic.Deleted" = "#ff4689" # Color for deleted text.
+"Token" = "{fg_primary}"
+"Token.Error" = "{diff_del_fg} bg:{diff_del_bg}"
+"Token.Comment" = "italic {dim_text}"
+"Token.Keyword" = "{syntax_keyword}"
+"Token.Operator" = "{accent}"
+"Token.Punctuation" = "{dim_text}"
+"Token.Name.Attribute" = "{info}"
+"Token.Name.Builtin" = "{info}"
+"Token.Name.Class" = "{warning}"
+"Token.Name.Constant" = "{warning}"
+"Token.Name.Decorator" = "{syntax_decorator}"
+"Token.Name.Exception" = "{error}"
+"Token.Name.Function" = "{info}"
+"Token.Name.Other" = "{info}"
+"Token.Name.Tag" = "{syntax_keyword}"
+"Token.Literal" = "{warning}" # Color for literals in syntax highlighting.
+"Token.Literal.String" = "{success}" # Color for string literals.
+"Token.Literal.String.Escape" = "{syntax_decorator}" # Color for escape sequences in strings.
+"Token.Generic.Deleted" = "{diff_del_fg}" # Color for deleted text.
 "Token.Generic.Emph" = "italic" # Italic style for emphasized text.
-"Token.Generic.Inserted" = "#a6e22e" # Color for added text.
-"Token.Generic.Output" = "#66d9ef" # Color for text displayed as general execution output.
-"Token.Generic.Prompt" = "bold #ff4689" # Input prompt style: bold text in the accent color.
+"Token.Generic.Inserted" = "{diff_add_fg}"
+"Token.Generic.Output" = "{info}"
+"Token.Generic.Prompt" = "bold {accent}"
 "Token.Generic.Strong" = "bold" # Bold style for strong emphasis.
 "Token.Generic.EmphStrong" = "bold italic" # Bold italic style for stronger emphasis.
-"Token.Generic.Subheading" = "#959077" # Text color for subheadings in formatted output.
+"Token.Generic.Subheading" = "{dim_text}" # Text color for subheadings in formatted output.

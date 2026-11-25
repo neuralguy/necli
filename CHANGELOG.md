@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.38.0] — 2026-11-23
+
+Version 3.38 drives interface and Markdown colors from theme roles
+
+### Changed
+
+- **Interface and Markdown colors are resolved through theme roles** instead of fixed values
+- **The agent prompt gained a LaTeX formatting rule** for equations in responses
+
 ## [3.37.1] — 2026-11-23
 
 Version 3.37.1 fixes Telegram interruption and delivery behavior
