@@ -11,13 +11,12 @@ from prompt_toolkit.application.current import get_app_or_none
 from rich.console import Console, Group
 from rich.text import Text
 
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.rendering import _raw_ends_blank, _renderable_ends_blank
 from necli.interfaces.cli.ui.rows import RowGroup
 from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width
 
-_STATIC_QUEUE_MAX = 500
 ROW_WINDOW_SIZE = 4
 
 
@@ -217,10 +216,9 @@ class ShellOutputMixin:
             write()
             return
 
-        if len(self._static_queue) >= _STATIC_QUEUE_MAX:
-            while len(self._static_queue) >= _STATIC_QUEUE_MAX:
-                self._static_queue.popleft()
-
+        # Dropping the oldest callback silently discards user-visible terminal
+        # output while an overlay is open. Keep every write until drain; the
+        # consumer already empties the queue as soon as terminal access resumes.
         self._static_queue.append(write)
 
         if self.overlay is not None:

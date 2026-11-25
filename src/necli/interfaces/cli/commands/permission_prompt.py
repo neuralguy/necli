@@ -2,19 +2,29 @@ from __future__ import annotations
 
 import os
 import sys
+from traceback import format_exception
 from typing import Any
 
-from necli.core.models.permission import PermissionRequest, PermissionDecision
-from necli.core.ports.frontend_settings import PermissionSettings
-from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from traceback import format_exception
+from necli.core.models.permission import PermissionDecision, PermissionRequest
 from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.configuration.themes import ansi_style, t as theme_color
+from necli.core.ports.frontend_settings import PermissionSettings
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell, print_static
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.interfaces.cli.ui.configuration.themes import ansi_style
+from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.menu import run_ui_sync
 from necli.interfaces.cli.ui.overlay import Overlay
-from necli.interfaces.cli.ui.overlays import RESET, cell_width, clip, more_note, paint, row, scroll_window, spacer
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell, print_static
+from necli.interfaces.cli.ui.overlays import (
+    RESET,
+    cell_width,
+    clip,
+    more_note,
+    paint,
+    row,
+    scroll_window,
+    spacer,
+)
 
 _GROUP_BREAK = 4
 
@@ -219,6 +229,10 @@ class PermissionOverlay(Overlay):
         lines = [self._head(width=width), spacer()]
         lines.extend(self._option_rows(width=width, budget=max(1, budget - 2)))
         return "\n".join(lines)
+
+    def version(self) -> tuple[int]:
+        """Keep the decision chooser stable between actual selection changes."""
+        return (self.selected,)
 
     def hint(self) -> str:
         """Return the overlay footer hint"""

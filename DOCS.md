@@ -451,6 +451,8 @@ The `shell` tool accepts `background=true`. The agent receives an initial job re
 
 ### 7.2 Built-in tools
 
+In terminal-backed agent and swarm runs, `compress_history()` uses the exact `/compress` workflow, including its model route, prompt, retries, busy indicator and timestamped summary. It preserves the pending native tool batch so work continues without another user message. The session archive remains intact and long-term memory files are unchanged. The tool is unavailable in planning mode, isolated subagents and runs without a composed compression workflow
+
 | Tool | Purpose | Implementation |
 |---|---|---|
 | `shell` | Run commands in the selected working directory, optionally in background | `infrastructure/tools/shell.py` |
@@ -465,6 +467,7 @@ The `shell` tool accepts `background=true`. The agent receives an initial job re
 | `memory` | Read, write, list and delete persistent memory | `infrastructure/tools/memory_tool.py` |
 | `skill` | Load skill instructions | `infrastructure/tools/skill_tool.py` |
 | `plan` | Maintain a structured plan | `infrastructure/tools/plan.py` |
+| `compress_history` | Compress the active conversation between major work stages and continue the same task | `infrastructure/tools/compress_history.py` |
 | `subagent` | Launch one or many auxiliary agents | `infrastructure/tools/subagent.py` |
 | `tasks` | Show readable terminal job, phase, and worker rows with Ctrl+O details. Inspect active background shell jobs and session-owned subagent runs, phases, dependencies, models, timing, cancellation, usage, tool calls, output and results without waiting or consuming notifications. Use `include_finished: true` for retained history or `id` for a specific job or run, including completed work | `infrastructure/tools/tasks.py` |
 | `poll` | Ask the user for a structured choice | `infrastructure/tools/poll.py` |

@@ -224,7 +224,7 @@ class StreamProjection:
     def _active_tool(self) -> NativeToolProgress | None:
         """Return the earliest active native tool call with a visible preview"""
         for index in sorted(self.native_tools):
-            if self.native_tools[index].name not in {"read", "grep"}:
+            if self.native_tools[index].name not in {"read", "grep", "compress_history"}:
                 return self.native_tools[index]
 
         return None

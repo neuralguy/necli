@@ -10,12 +10,12 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 from necli.core.models.git import GitCommit, GitError, GitFile, GitSnapshot, LineStats
-from necli.core.ports.git import GitRepository
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.git import GitRepository
+from necli.interfaces.cli.ui.configuration.frame_cache import use_ui_frame_snapshot
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-from necli.interfaces.cli.ui.configuration.themes import ansi_style
-from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.themes import ansi_style, t
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import (
     RESET,
@@ -388,9 +388,21 @@ class GitOverlay(Overlay):
         self.wants_text = False
         self._body_rows = 1
         self._bridge = RichBridge()
-        self._diff_cache: dict[tuple[str, int], list[str]] = {}
+        self._diff_cache: dict[tuple[str, int, int], list[str]] = {}
+        self._diff_task: asyncio.Task[None] | None = None
+        self._diff_request: tuple[str, int, int] | None = None
+        self._diff_revision = 0
+        self._rows_cache: list[_TreeNode] | None = None
+        self._rows_collapsed: frozenset[str] | None = None
+        self._selection_revision = 0
+        self._selected_stats_revision = -1
+        self._selected_stats_value = LineStats()
+        self._checked_counts_revision = -1
+        self._checked_counts: dict[str, int] = {}
         self._diff_pages: dict[str, str] = {}
         self._diff_complete: set[str] = set()
+        # Everything except the editable commit-message row is stable while typing.
+        self._static_frame: tuple[tuple, list[str], list[str]] | None = None
 
     def _selected_files(self) -> list[GitFile]:
         """Return files selected for the active Git action"""
@@ -398,12 +410,14 @@ class GitOverlay(Overlay):
 
     def _selected_stats(self) -> LineStats:
         """Aggregate line statistics for selected files"""
-        stats = LineStats()
-
-        for file in self._selected_files():
-            stats += file.stats
-
-        return stats
+        if self._selected_stats_revision != self._selection_revision:
+            stats = LineStats()
+            for file in self.snapshot.files:
+                if file.path in self.selected_paths:
+                    stats += file.stats
+            self._selected_stats_value = stats
+            self._selected_stats_revision = self._selection_revision
+        return self._selected_stats_value
 
     def _header(self, width: int) -> str:
         """Render the main Git overlay header"""
@@ -465,6 +479,9 @@ class GitOverlay(Overlay):
 
     def _visible_rows(self) -> list[_TreeNode]:
         """Return worktree nodes visible after directory collapsing"""
+        collapsed = frozenset(self.collapsed)
+        if self._rows_cache is not None and collapsed == self._rows_collapsed:
+            return self._rows_cache
         rows: list[_TreeNode] = []
 
         def walk(nodes: list[_TreeNode]) -> None:
@@ -477,6 +494,8 @@ class GitOverlay(Overlay):
                     walk(nodes=node.children)
 
         walk(nodes=self._roots)
+        self._rows_collapsed = collapsed
+        self._rows_cache = rows
         return rows
 
     def _current_node(self) -> _TreeNode | None:
@@ -520,7 +539,18 @@ class GitOverlay(Overlay):
 
     def _dir_checkbox(self, node: _TreeNode) -> str:
         """Render directory selection state"""
-        chosen = sum(1 for path in node.paths if path in self.selected_paths)
+        if self._checked_counts_revision != self._selection_revision:
+            counts: dict[str, int] = {}
+            for file in self.snapshot.files:
+                if file.path not in self.selected_paths:
+                    continue
+                parent = file.path.rpartition("/")[0]
+                while parent:
+                    counts[parent] = counts.get(parent, 0) + 1
+                    parent = parent.rpartition("/")[0]
+            self._checked_counts = counts
+            self._checked_counts_revision = self._selection_revision
+        chosen = self._checked_counts.get(node.path, 0)
 
         if chosen == 0:
             return paint(text=current_ui_settings().get(key="menu_icons.disabled"), role="dim_alt", dim=True)
@@ -598,53 +628,141 @@ class GitOverlay(Overlay):
         body = prefix + pad(s=clip(s=name, width=path_width), width=path_width) + " " + stats
         return self._decorate_row(body=body, current=current, width=width)
 
-    def _diff_lines(self, width: int) -> list[str]:
-        """Render the diff for the selected worktree row"""
+    def _diff_key(self, path: str, width: int) -> tuple[str, int, int]:
+        """Include appearance changes when reusing highlighted diff rows."""
+        settings = current_ui_settings()
+        revision = getattr(settings, "appearance_revision", None)
+        theme = revision() if callable(revision) else id(settings)
+        return path, width, theme
 
+    def _remember_diff(self, key: tuple[str, int, int], lines: list[str]) -> None:
+        self._diff_cache[key] = lines
+        # Highlighted diff rows are large; retain only the most recent views.
+        while len(self._diff_cache) > 12:
+            del self._diff_cache[next(iter(self._diff_cache))]
+
+    def _record_diff_page(self, *, file: GitFile, page: str) -> None:
+        """Append one page and invalidate only this file's formatted rows."""
+        if len(page.splitlines()) < 500:
+            self._diff_complete.add(file.path)
+        if page:
+            self._diff_pages[file.path] = self._diff_pages.get(file.path, "") + page
+            for key in tuple(self._diff_cache):
+                if key[0] == file.path:
+                    del self._diff_cache[key]
+
+    def _load_diff_page(self, file: GitFile) -> None:
+        """Synchronous fallback when no event loop owns the overlay."""
+        if file.path in self._diff_complete:
+            return
+        raw = self._diff_pages.get(file.path, "")
+        page = self.git.file_diff(
+            workdir=self.snapshot.root, file=file, offset=len(raw.splitlines())
+        )
+        self._record_diff_page(file=file, page=page)
+
+    def _schedule_diff(self, *, file: GitFile, width: int, more: bool = False) -> bool:
+        """Fetch and highlight off the terminal event loop, discarding stale views."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+
+        key = self._diff_key(path=file.path, width=width)
+        if self._diff_task is not None and not self._diff_task.done():
+            if self._diff_request == key:
+                return True
+            self._diff_task.cancel()
+
+        raw = self.diffs.get(file.path, "") if self.diffs is not None else self._diff_pages.get(file.path, "")
+        need_page = self.diffs is None and file.path not in self._diff_complete and (not raw or more)
+
+        async def prepare() -> None:
+            try:
+                if need_page:
+                    page = await asyncio.to_thread(
+                        self.git.file_diff,
+                        workdir=self.snapshot.root,
+                        file=file,
+                        offset=len(raw.splitlines()),
+                    )
+                    self._record_diff_page(file=file, page=page)
+                latest = self.diffs.get(file.path, "") if self.diffs is not None else self._diff_pages.get(file.path, "")
+                if latest:
+                    formatted = await asyncio.to_thread(
+                        _render_diff,
+                        raw=latest,
+                        path=file.path,
+                        bridge=self._bridge,
+                        width=width,
+                        diagnostics=self.diagnostics,
+                    )
+                    self._remember_diff(key=key, lines=formatted)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.error = str(exc)
+                self._diff_complete.add(file.path)
+                self.diagnostics.record(
+                    level="debug",
+                    event_name="cli.git.diff_preview_failed",
+                    message="Git diff preview failed",
+                    values={"path": file.path, "error": str(exc), "error_type": type(exc).__name__},
+                )
+            finally:
+                if self._diff_task is asyncio.current_task():
+                    self._diff_task = None
+                    self._diff_request = None
+                    self._diff_revision += 1
+                    self.invalidate()
+
+        self._diff_request = key
+        self._diff_task = loop.create_task(prepare(), name="git-diff-preview")
+        return True
+
+    def _diff_lines(self, width: int) -> list[str]:
+        """Reuse the selected diff, scheduling its expensive preparation off-thread."""
         if not self.snapshot.files:
             return [paint(text=tr(key="git.clean"), role="success")]
 
         file = self._row_file(node=self._current_node())
-
         if file is None:
             return [paint(text=tr(key="git.diff_empty"), role="dim_alt", dim=True)]
 
-        if self.diffs is not None:
-            raw = self.diffs.get(file.path, "")
-        else:
+        key = self._diff_key(path=file.path, width=width)
+        cached = self._diff_cache.get(key)
+        if cached is not None:
+            return cached
+
+        raw = self.diffs.get(file.path, "") if self.diffs is not None else self._diff_pages.get(file.path, "")
+        if not raw and (self.diffs is not None or file.path in self._diff_complete):
+            return [paint(text=tr(key="git.diff_empty"), role="dim_alt", dim=True)]
+        if self._schedule_diff(file=file, width=width):
+            return [paint(text=tr(key="git.diff_loading"), role="dim_alt", dim=True)]
+
+        if not raw and self.diffs is None:
+            self._load_diff_page(file=file)
             raw = self._diff_pages.get(file.path, "")
-
-            if not raw and file.path not in self._diff_complete:
-                self._load_diff_page(file=file)
-                raw = self._diff_pages.get(file.path, "")
-
         if not raw:
             return [paint(text=tr(key="git.diff_empty"), role="dim_alt", dim=True)]
-
-        key = (file.path, width)
-
-        if key not in self._diff_cache:
-            self._diff_cache[key] = _render_diff(
-                raw=raw, path=file.path, bridge=self._bridge, width=width, diagnostics=self.diagnostics
-            )
-
-        return self._diff_cache[key]
-
-    def _load_diff_page(self, file: GitFile) -> None:
-        """Load the next bounded page of one file diff"""
-        raw = self._diff_pages.get(file.path, "")
-        page = self.git.file_diff(
-            workdir=self.snapshot.root,
-            file=file,
-            offset=len(raw.splitlines()),
+        formatted = _render_diff(
+            raw=raw, path=file.path, bridge=self._bridge, width=width, diagnostics=self.diagnostics
         )
+        self._remember_diff(key=key, lines=formatted)
+        return formatted
 
-        if len(page.splitlines()) < 500:
-            self._diff_complete.add(file.path)
-
-        if page:
-            self._diff_pages[file.path] = raw + page
-            self._diff_cache.clear()
+    def _request_more_diff(self, *, file: GitFile, width: int, rows: list[str]) -> list[str]:
+        """Load the next page only when near the bottom and not already complete."""
+        if (
+            self.diffs is not None
+            or file.path in self._diff_complete
+            or self.diff_top + self._body_rows < len(rows)
+        ):
+            return rows
+        if self._schedule_diff(file=file, width=width, more=True):
+            return rows
+        self._load_diff_page(file=file)
+        return self._diff_lines(width=width)
 
     def _main_body(self, width: int, budget: int) -> list[str]:
         """Render the worktree and diff panes"""
@@ -666,13 +784,8 @@ class GitOverlay(Overlay):
             diff = self._diff_lines(width=max(1, width - 2))
             file = self._row_file(node=self._current_node())
 
-            if (
-                self.diffs is None
-                and self.diff_top + self._body_rows >= len(diff)
-                and file is not None
-            ):
-                self._load_diff_page(file=file)
-                diff = self._diff_lines(width=max(1, width - 2))
+            if file is not None:
+                diff = self._request_more_diff(file=file, width=max(1, width - 2), rows=diff)
 
             max_top = max(0, len(diff) - self._body_rows)
             self.diff_top = max(0, min(self.diff_top, max_top))
@@ -688,7 +801,6 @@ class GitOverlay(Overlay):
 
         right_width = max(1, width - file_width - 3)
         file_budget = self._body_rows
-        rows = self._visible_rows()
         start, end, above, below = scroll_window(
             total=len(rows), selected=self.file_index, budget=file_budget
         )
@@ -721,13 +833,8 @@ class GitOverlay(Overlay):
         diff = self._diff_lines(width=right_width)
         file = self._row_file(node=self._current_node())
 
-        if (
-            self.diffs is None
-            and self.diff_top + self._body_rows >= len(diff)
-            and file is not None
-        ):
-            self._load_diff_page(file=file)
-            diff = self._diff_lines(width=right_width)
+        if file is not None:
+            diff = self._request_more_diff(file=file, width=right_width, rows=diff)
 
         max_top = max(0, len(diff) - self._body_rows)
         self.diff_top = max(0, min(self.diff_top, max_top))
@@ -857,54 +964,86 @@ class GitOverlay(Overlay):
         return output
 
     def render(self, width: int) -> str:
-        """Render the current Git overlay state"""
-        budget = 20
+        """Render with per-frame memoized appearance lookups."""
+        with use_ui_frame_snapshot():
+            return self._render_frame(width=width)
 
-        if self.shell is not None:
-            budget = self.shell.overlay_budget()
+    def _static_frame_key(self, *, width: int, budget: int, message_visible: bool) -> tuple:
+        """Identify the Git chrome independently of message text and caret."""
+        settings = current_ui_settings()
+        owner = getattr(settings, "source", settings)
+        revision = getattr(owner, "appearance_revision", None)
+        appearance = revision() if callable(revision) else None
+        return (
+            width,
+            budget,
+            id(owner),
+            appearance,
+            message_visible,
+            self.mode,
+            self.focus,
+            self.action,
+            self.file_index,
+            self._selection_revision,
+            self.diff_top,
+            self.commit_index,
+            self.reset_method,
+            self.reset_sha,
+            self.commit.sha if self.commit is not None else "",
+            frozenset(self.collapsed),
+            self.notice,
+            self.error,
+            self._diff_revision,
+        )
 
-        output = [self._header(width=width)]
-        message_visible = self.focus == "message" or bool(self.text)
+    def _render_frame(self, width: int) -> str:
+        """Rebuild only the editable input row on each commit-message edit."""
+        budget = self.shell.overlay_budget() if self.shell is not None else 20
+        message = self.text
+        message_visible = self.focus == "message" or bool(message)
+        key = self._static_frame_key(width=width, budget=budget, message_visible=message_visible)
+        cached = self._static_frame
 
+        if cached is None or cached[0] != key:
+            before = [self._header(width=width)]
+            if message_visible:
+                before.extend(title_lines(title=tr(key="git.commit_message"), width=width))
+
+            after = [""]
+            content_budget = budget - 2 if message_visible else budget
+            if self.mode == "commits":
+                after.extend(self._commits_body(width=width, budget=content_budget))
+            elif self.mode == "reset_method":
+                after.extend(self._reset_method_body(width=width))
+            else:
+                after.extend(self._main_body(width=width, budget=content_budget))
+
+            if self.error:
+                after.append("  " + paint(text=_safe_terminal(text=self.error), role="error", bold=True))
+            elif self.notice:
+                after.append("  " + paint(text=_safe_terminal(text=self.notice), role="success", bold=True))
+
+            # _main_body may clamp selection/scroll position during rendering.
+            key = self._static_frame_key(width=width, budget=budget, message_visible=message_visible)
+            self._static_frame = (key, before, after)
+        else:
+            _, before, after = cached
+
+        output = before.copy()
         if message_visible:
-            cursor = len(self.text)
-
+            cursor = len(message)
             if self.shell is not None:
                 cursor = self.shell.overlay_buffer.cursor_position
-
-            output.extend(title_lines(title=tr(key="git.commit_message"), width=width))
             output.append(
                 input_line(
-                    value=self.text,
+                    value=message,
                     width=width,
                     cursor=cursor,
                     icon=current_ui_settings().get(key="menu_icons.cursor"),
                     focused=self.focus == "message",
                 )
             )
-
-        output.append("")
-        content_budget = budget
-
-        if message_visible:
-            content_budget -= 2
-
-        if self.mode == "commits":
-            output.extend(self._commits_body(width=width, budget=content_budget))
-        elif self.mode == "reset_method":
-            output.extend(self._reset_method_body(width=width))
-        else:
-            output.extend(self._main_body(width=width, budget=content_budget))
-
-        if self.error:
-            output.append(
-                "  " + paint(text=_safe_terminal(text=self.error), role="error", bold=True)
-            )
-        elif self.notice:
-            output.append(
-                "  " + paint(text=_safe_terminal(text=self.notice), role="success", bold=True)
-            )
-
+        output.extend(after)
         return "\n".join(output[:budget])
 
     def hint(self) -> str:
@@ -1000,7 +1139,14 @@ class GitOverlay(Overlay):
             self.error,
             self.text,
             cursor,
+            self._diff_revision,
         )
+
+    def finish(self, result) -> None:
+        """Discard an unfinished preview when leaving this Git screen."""
+        if self._diff_task is not None and not self._diff_task.done():
+            self._diff_task.cancel()
+        super().finish(result)
 
     def _toggle_collapse(self) -> None:
         """Toggle the current directory expansion state"""
@@ -1028,7 +1174,7 @@ class GitOverlay(Overlay):
                 self.selected_paths.difference_update(node.paths)
             else:
                 self.selected_paths.update(node.paths)
-
+            self._selection_revision += 1
             return
 
         assert node.file is not None
@@ -1038,6 +1184,7 @@ class GitOverlay(Overlay):
             self.selected_paths.remove(path)
         else:
             self.selected_paths.add(path)
+        self._selection_revision += 1
 
     def _move_file(self, delta: int) -> None:
         """Move the active worktree row selection"""

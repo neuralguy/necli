@@ -4,7 +4,6 @@ import asyncio
 import textwrap
 import time
 from collections.abc import Callable, Sequence
-
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -13,10 +12,17 @@ if TYPE_CHECKING:
 from rich.text import Text
 
 from necli.interfaces.cli.ui import overlays
-from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.menu import Palette, cell, columns, overlay_rows, row_avail, search_line
-from necli.interfaces.cli.ui.overlays import RESET, cell_width, clip, fg, more_note, scroll_window
 from necli.interfaces.cli.ui.configuration.themes import ansi_style
+from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.menu import (
+    Palette,
+    cell,
+    columns,
+    overlay_rows,
+    row_avail,
+    search_line,
+)
+from necli.interfaces.cli.ui.overlays import RESET, cell_width, clip, fg, more_note, scroll_window
 
 
 def facts_line(*parts: str, ui: UiDependencies) -> str:
@@ -91,6 +97,9 @@ class CardMenu(overlays.SelectOverlay):
         self.shell = shell
         self.ui = ui
         self._all_items = list(items)
+        # Search strings are immutable until the menu is rebuilt, so computing
+        # them on every keystroke serves no purpose.
+        self._search_values = [self._haystack(item=item) for item in self._all_items]
         self._visible_indices = list(range(len(items)))
         super().__init__(
             list(items), current=current, title="", allow_back=allow_back, ui=ui
@@ -109,11 +118,20 @@ class CardMenu(overlays.SelectOverlay):
         self.search_focused = False
         self.wants_text = not split_focus
         self._widths: dict[int, tuple] = {}
+        self._selectable_prefix: list[int] = []
+        self._refresh_selectable_prefix()
         self._show_search = (
             split_focus
             or sum(not self._is_original_skipped(item=item) for item in self._all_items)
             >= 10
         )
+
+    def _refresh_selectable_prefix(self) -> None:
+        """Build a selection rank index once per filtering change."""
+        prefix = [0]
+        for index in range(len(self.items)):
+            prefix.append(prefix[-1] + (not self._is_skipped(index)))
+        self._selectable_prefix = prefix
 
     def hint(self) -> str:
         """Return the keyboard hint for the current menu mode"""
@@ -151,7 +169,7 @@ class CardMenu(overlays.SelectOverlay):
         return (
             self.selected,
             len(self.items),
-            len(self.checked),
+            frozenset(self.checked),
             self.text,
             self.search_focused,
         )
@@ -193,13 +211,14 @@ class CardMenu(overlays.SelectOverlay):
                 index
                 for index, item in enumerate(self._all_items)
                 if not self._is_original_skipped(item=item)
-                and all(token in self._haystack(item=item) for token in tokens)
+                and all(token in self._search_values[index] for token in tokens)
             ]
 
         self._visible_indices = indices
         self.items = [self._all_items[index] for index in indices]
         self.selected = 0
         self._widths.clear()
+        self._refresh_selectable_prefix()
 
     @staticmethod
     def _is_original_skipped(item: dict) -> bool:
@@ -458,8 +477,8 @@ class CardMenu(overlays.SelectOverlay):
         rows_room = max(1, rows_room)
 
         start, end, above, below = scroll_window(total=total, selected=self.selected, budget=rows_room)
-        pickable = sum(1 for i in range(total) if not self._is_skipped(i))
-        position = sum(1 for i in range(self.selected + 1) if not self._is_skipped(i))
+        pickable = self._selectable_prefix[-1]
+        position = self._selectable_prefix[min(total, self.selected + 1)]
 
         if pickable >= 8 or above or below:
             counter = f"{position}/{pickable}"

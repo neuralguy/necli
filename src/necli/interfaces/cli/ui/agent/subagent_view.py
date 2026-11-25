@@ -186,6 +186,10 @@ def _wrap_preserve(text: str, width: int) -> list[str]:
     for raw in text.splitlines() or [""]:
         if not raw:
             lines.append("")
+        elif raw.isascii() and len(raw) <= width:
+            # Most tool output lines are already short. Avoid building a new
+            # TextWrapper and running its regexes thousands of times.
+            lines.append(raw)
         else:
             lines.extend(textwrap.wrap(raw, width=width, break_long_words=True) or [""])
 

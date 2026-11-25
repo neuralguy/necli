@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import unicodedata
 from functools import lru_cache
 
@@ -119,8 +120,14 @@ def wrap_visible(text: str, width: int) -> list[str]:
     return lines
 
 
-def _codepoint_widths(chars: list[str]) -> list[int]:
+def _codepoint_widths(chars: list[str], ascii_printable: bool | None = None) -> list[int]:
     """Map each code point to its grapheme cluster width contribution"""
+    if ascii_printable is None:
+        ascii_printable = "".join(chars).isascii() and "".join(chars).isprintable()
+    if ascii_printable:
+        # Each printable ASCII character occupies exactly one cell. Avoid
+        # expensive grapheme segmentation and per-character terminal_width().
+        return [1] * len(chars)
     widths = [0] * len(chars)
     position = 0
 
@@ -131,13 +138,31 @@ def _codepoint_widths(chars: list[str]) -> list[int]:
     return widths
 
 
-@lru_cache(maxsize=128)
+@lru_cache(maxsize=32)
 def _word_wrap_data(text: str, width: int) -> tuple[tuple[tuple[int, int], ...], tuple[int, ...]]:
     """Cache word-wrap padding and code-point widths for one input and width"""
     width = max(1, width)
+    if text.isascii() and text.isprintable():
+        # Fast path for ordinary input: scan whole words in C instead of
+        # repeatedly traversing Python lists of individual ASCII cells.
+        padding: dict[int, int] = {}
+        occupied = 0
+        last_end = 0
+        for match in re.finditer(r"\S+", text):
+            occupied += match.start() - last_end
+            col = (occupied - 1) % width + 1 if occupied else 0
+            word_width = match.end() - match.start()
+            if col and word_width <= width and col + word_width > width:
+                extra = width - col
+                if extra:
+                    padding[match.start()] = extra
+                    occupied += extra
+            occupied += word_width
+            last_end = match.end()
+        return tuple(padding.items()), (1,) * len(text)
     chars = list(text)
     padding: dict[int, int] = {}
-    codepoint_widths = _codepoint_widths(chars=chars)
+    codepoint_widths = _codepoint_widths(chars=chars, ascii_printable=False)
     col = 0
 
     for index, char in enumerate(chars):
@@ -231,12 +256,18 @@ def wrapped_cursor_position(
     return min(candidates)[1]
 
 
+@lru_cache(maxsize=8)
 def _word_wrapped_rows(text: str, width: int) -> int:
     """Count rows after applying word-boundary wrapping"""
     padding_items, codepoint_widths = _word_wrap_data(text=text, width=width)
+    width = max(1, width)
+    if text.isascii() and text.isprintable():
+        # All cells have width 1. Inserting only end-of-line padding means
+        # physical row count is a division, not another scan of every glyph.
+        occupied = len(text) + sum(size for _index, size in padding_items)
+        return max(1, (occupied + width - 1) // width)
     padding = dict(padding_items)
     chars = list(text)
-    width = max(1, width)
     rows = 1
     col = 0
 

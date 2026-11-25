@@ -7,6 +7,7 @@ from necli.application.history_mapper import restore_api_session_history
 from necli.application.sessions.compression import CompressionService
 from necli.application.sessions.service import SessionService
 from necli.application.sessions.session import Session
+from necli.core.models.provider_messages import BaseMessage
 
 if TYPE_CHECKING:
     from necli.application.frontend.contracts import FrontendAgentRun
@@ -79,7 +80,7 @@ class FrontendSessionService:
         await self._activate(agent_run=agent_run, session=branch)
         return branch
 
-    async def compress(self, *, agent_run: FrontendAgentRun, session: Session, compressed_text: str, model: str = "", tail_index: int | None = None) -> Session:
+    async def compress(self, *, agent_run: FrontendAgentRun, session: Session, compressed_text: str, model: str = "", tail_index: int | None = None, pending_messages: tuple[BaseMessage, ...] = ()) -> Session:
         """Record a full or partial compression and restore conversation history"""
         compression = self.compression_service(session=session)
         previous = {name: getattr(session, name) for name in ("compression_error", "_cost_cache", "last_provider_input", "updated_at")}
@@ -99,6 +100,7 @@ class FrontendSessionService:
 
             conversation.reset()
             restore_api_session_history(session=session, api_session=conversation.session)
+            conversation.session.messages.extend(pending_messages)
         except Exception:
             session.compressions = previous_compressions
 
@@ -109,6 +111,7 @@ class FrontendSessionService:
 
             conversation.reset()
             restore_api_session_history(session=session, api_session=conversation.session)
+            conversation.session.messages.extend(pending_messages)
 
             raise
 

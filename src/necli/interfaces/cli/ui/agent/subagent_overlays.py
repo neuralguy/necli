@@ -1,3 +1,4 @@
+import asyncio
 import shutil
 
 from rich import box
@@ -34,6 +35,10 @@ class TasksOverlay(Overlay):
         self._buffer = None
         self._lines_key = None
         self._lines = []
+        self._prepare_task: asyncio.Task | None = None
+        self._pending_key = None
+        self._load_revision = 0
+        self._load_error = ""
 
     def _source_buffers(self):
         """Return raw archives without deserializing all of them for navigation."""
@@ -50,6 +55,10 @@ class TasksOverlay(Overlay):
         data = buffers[self._agent_index]
         key = (id(self._runs[self._run_index]), self._agent_index, id(data))
         if self._buffer_key != key:
+            if self._prepare_task is not None and not self._prepare_task.done():
+                self._prepare_task.cancel()
+            self._pending_key = None
+            self._load_error = ""
             self._buffer_key = key
             self._buffer = SubagentBuffer.from_dict(data=data)
             self._lines_key = None
@@ -58,7 +67,51 @@ class TasksOverlay(Overlay):
 
     def version(self):
         """Return navigation state used for invalidation"""
-        return self._run_index, self._agent_index, self._offset
+        return self._run_index, self._agent_index, self._offset, self._load_revision
+
+    def _prepare_in_background(self, *, key, buffer, width: int) -> bool:
+        """Keep the terminal responsive while formatting a large archive."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        if self._pending_key == key and self._prepare_task is not None and not self._prepare_task.done():
+            return True
+        if self._prepare_task is not None and not self._prepare_task.done():
+            self._prepare_task.cancel()
+
+        async def prepare():
+            try:
+                lines = await asyncio.to_thread(
+                    self.render_execution, buffer=buffer, width=max(20, width - 6), full=True
+                )
+                if self._pending_key == key:
+                    self._lines = lines
+                    self._lines_key = key
+                    self._load_error = ""
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if self._pending_key == key:
+                    self._lines = []
+                    self._lines_key = key
+                    self._load_error = str(exc)
+            finally:
+                if self._prepare_task is asyncio.current_task():
+                    self._prepare_task = None
+                    self._pending_key = None
+                    self._load_revision += 1
+                    self.invalidate()
+
+        self._pending_key = key
+        self._prepare_task = loop.create_task(prepare(), name="tasks-archive-format")
+        return True
+
+    def finish(self, result) -> None:
+        """Cancel orphaned archive work when the panel closes."""
+        if self._prepare_task is not None and not self._prepare_task.done():
+            self._prepare_task.cancel()
+        super().finish(result)
 
     def render(self, width):
         """Render the current archive page"""
@@ -81,9 +134,14 @@ class TasksOverlay(Overlay):
             theme = revision() if callable(revision) else None
             key = (self._buffer_key, width, id(settings), theme)
             if key != self._lines_key:
-                self._lines = self.render_execution(buffer=buffer, width=max(20, width - 6), full=True)
-                self._lines_key = key
-            lines = self._lines
+                if self._prepare_in_background(key=key, buffer=buffer, width=width):
+                    lines = [Text(tr(key="tasks.loading"))]
+                else:
+                    self._lines = self.render_execution(buffer=buffer, width=max(20, width - 6), full=True)
+                    self._lines_key = key
+                    lines = self._lines
+            else:
+                lines = self._lines if not self._load_error else [Text(self._load_error)]
 
         self._total = len(lines)
         self._page = max(1, budget - 4)

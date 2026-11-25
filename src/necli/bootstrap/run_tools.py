@@ -7,27 +7,28 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from necli.application.agent.dependencies import RunToolServices
+from necli.application.workspace_context import use_working_dir
 from necli.core.models.mode import AgentMode
+from necli.core.models.tools import ToolResult
 from necli.core.ports.cancellation import CancellationSourceFactory
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.hooks import HookPort
 from necli.core.ports.settings import SettingsPort
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
-from necli.application.workspace_context import use_working_dir
+from necli.infrastructure.tools.memory_tool import MemoryTool
 from necli.infrastructure.tools.plan import PlanTool
 from necli.infrastructure.tools.poll import PollTool
-from necli.infrastructure.tools.skill_tool import SkillTool
-from necli.infrastructure.tools.memory_tool import MemoryTool
-from necli.infrastructure.tools.shell import ShellTool
-from necli.infrastructure.tools.tasks import TasksTool
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry
 from necli.infrastructure.tools.runtime.expand_result import ExpandResultTool
+from necli.infrastructure.tools.shell import ShellTool
+from necli.infrastructure.tools.skill_tool import SkillTool
+from necli.infrastructure.tools.tasks import TasksTool
 
 if TYPE_CHECKING:
     from necli.core.ports.background import BackgroundProcessControl
-    from necli.core.ports.memory import MemoryRepository
     from necli.core.ports.interaction import UserInteractionPort
+    from necli.core.ports.memory import MemoryRepository
 
 
 @contextmanager
@@ -84,6 +85,23 @@ class RegistryRunToolServicesFactory:
             original = registry.get(name=name)
             if original is not None:
                 registry.register(tool=replace(original, handler=handler))
+
+        if registry.get(name="compress_history") is not None:
+            compressor = getattr(context, "history_compressor", None)
+
+            if compressor is None:
+                registry.unregister(name="compress_history")
+            else:
+                async def compress_history(*, call):
+                    """Run conversation maintenance without ending the active turn"""
+                    summary = await compressor()
+
+                    if summary is None:
+                        return ToolResult(name=call.tool_name, status="error", output="History was not compressed", exit_code=1, command=call.command)
+
+                    return ToolResult(name=call.tool_name, status="ok", output="History compressed successfully. Continue the current task", command=call.command)
+
+                bind(name="compress_history", handler=compress_history)
 
         if registry.get(name="expand_tool_result") is not None:
             bind("expand_tool_result", ExpandResultTool(cache=context.result_cache).execute)

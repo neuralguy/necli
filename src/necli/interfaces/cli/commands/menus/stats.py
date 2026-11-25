@@ -2,20 +2,21 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from rich.console import Console
 from rich.text import Text
 
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
-from necli.core.models.usage import input_cost_with_cache
-from necli.core.ports.pricing import ModelStatisticsCatalog
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-from necli.interfaces.cli.ui.configuration.themes import ansi_style
-from necli.interfaces.cli.ui.configuration.i18n import format_duration
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.application.frontend.session_service import FrontendSessionService
 from necli.application.sessions.session import Session
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.core.models.usage import input_cost_with_cache
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.pricing import ModelStatisticsCatalog
+from necli.interfaces.cli.ui.configuration.i18n import format_duration
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.interfaces.cli.ui.configuration.themes import ansi_style
 from necli.interfaces.cli.ui.formatting import format_cost, format_tokens
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import (
@@ -34,7 +35,6 @@ from necli.interfaces.cli.ui.overlays import (
     spacer,
     strip_ansi,
 )
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -799,7 +799,11 @@ class StatsOverlay(Overlay):
     def render(self, width: int) -> str:
         """Render the cached overlay content for the current viewport"""
         name = SECTIONS[self.section]
-        key = (width, self.section, self.sel[name], self.period)
+        owner = current_ui_settings()
+        revision = getattr(owner, "appearance_revision", None)
+        theme = revision() if callable(revision) else None
+        key = (width, self.section, self.sel[name], self.period, id(owner), theme,
+               self.shell.overlay_budget() if self.shell is not None else 20)
 
         if key != self._cache_key:
             self._cache_key = key

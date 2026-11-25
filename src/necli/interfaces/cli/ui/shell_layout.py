@@ -492,12 +492,16 @@ class ShellLayoutMixin:
         else:
             frame_id = None
 
+        appearance = getattr(self.ui.settings, "appearance_revision", None)
+        theme_revision = appearance() if callable(appearance) else None
+
         key = (
             id(overlay),
             version,
             w,
             budget,
             frame_id,
+            theme_revision,
         )
         cached = self._ovl_cache
 

@@ -69,6 +69,8 @@ Main options for the interactive command:
 
 Shell commands run from `--workdir`; any inherited virtual environment is cleared, then a local `.venv` or `venv` is activated automatically for child processes. If a user-initiated turn takes longer than a minute while you are in another window, you get a desktop notification when it finishes (toggle under `/ui` → Notifications). Waiting for background commands or subagents and automatic background continuations do not trigger desktop notifications. Everyday workflows are covered by slash commands: `/git` for paginated change review, selective commit/stash, and commit history; `/mentor` to toggle mentor mode, clear the current task, or edit always-on instructions — the selected model reviews every completed task and reports defects back to the agent; `/compress`, `/stats`, `/models`, `/api`, `/helpers`, `/params`, `/prompts`, `/mcp`, `/lsp`, `/ui`, `/lang`, `/memory`, `/insights`, and more — see [DOCS.md](DOCS.md) for the full list.
 
+During long terminal-backed tasks, the agent can call `compress_history()` between major work stages and continue automatically. It uses the same compression and display as `/compress`, preserves the full session archive, and does not modify long-term memory files
+
 ## Documents: DOCX and PPTX
 
 Both office formats are handled by built-in engines — the agent works with a document as a semantic structure (blocks, slides, shapes), not as a ZIP of XML. The `docx` and `pptx` tools are available to the model alongside shell and files: just ask in the dialogue.

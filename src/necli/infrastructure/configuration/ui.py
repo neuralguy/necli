@@ -62,10 +62,15 @@ class UiSettingsAdapter(SettingsPort):
         self._resolved_stamps: dict[Path, tuple[int, int]] = {}
         self._defaults: dict | None = None
         self._defaults_stamp: tuple[int, int] | None = None
+        self._bundle_root: Path | None = None
 
     def _builtin_directory(self) -> Path:
         """Locate packaged appearance resources in source and frozen installations"""
-        return resource_path("_bundle", "ui")
+        # The installation root cannot change while this settings owner is alive.
+        # Do not resolve and stat the module path for every rendered UI cell.
+        if self._bundle_root is None:
+            self._bundle_root = resource_path("_bundle", "ui")
+        return self._bundle_root
 
     def _read(self, *, file: Path) -> dict:
         """Read changed documents and retain parsed snapshots for repeated rendering"""

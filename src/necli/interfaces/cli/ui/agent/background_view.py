@@ -236,24 +236,27 @@ class BackgroundTaskOverlay(Overlay):
         """Build wrapped command and output lines for the current job snapshot"""
         # Inner output width in terminal cells
         inner = max(20, width - 6)
-        lines = [Text("Command", style=f"{ui_for_render().get(path='styles.strong')} {t(role='accent')}")]
+        style = ui_for_render()
+        strong = style.get(path="styles.strong")
+        primary = t(role="fg_primary")
+        muted = t(role="dim_text")
+        lines = [Text("Command", style=f"{strong} {t(role='accent')}")]
         command = self.job.command
 
         for raw in command.splitlines() or [""]:
             while len(raw) > inner:
-                lines.append(Text("  " + raw[:inner], style=t(role="fg_primary")))
+                lines.append(Text("  " + raw[:inner], style=primary))
                 raw = raw[inner:]
+            lines.append(Text("  " + raw, style=primary))
 
-            lines.append(Text("  " + raw, style=t(role="fg_primary")))
-
-        lines.extend([Text(""), Text("Output", style=f"{ui_for_render().get(path='styles.strong')} {t(role='warning')}")])
+        lines.extend([Text(""), Text("Output", style=f"{strong} {t(role='warning')}")])
         if self.snapshot_output is not None:
             output = self.snapshot_output(job_id=self.job.id, max_chars=50_000)
         else:
             output = self.job.output[-50_000:]
 
         if not output:
-            lines.append(Text("  " + tr(key="background.no_output"), style=ui_for_render().get(path="styles.secondary")))
+            lines.append(Text("  " + tr(key="background.no_output"), style=style.get(path="styles.secondary")))
         else:
             for raw in output.rstrip().splitlines():
                 if not raw:
@@ -261,10 +264,10 @@ class BackgroundTaskOverlay(Overlay):
                     continue
 
                 while len(raw) > inner:
-                    lines.append(Text("  " + raw[:inner], style=t(role="dim_text")))
+                    lines.append(Text("  " + raw[:inner], style=muted))
                     raw = raw[inner:]
 
-                lines.append(Text("  " + raw, style=t(role="dim_text")))
+                lines.append(Text("  " + raw, style=muted))
 
         return lines
 

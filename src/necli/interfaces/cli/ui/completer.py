@@ -4,25 +4,43 @@ from pathlib import Path
 
 from prompt_toolkit.completion import Completer, Completion, merge_completers
 
-from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui._filters import should_ignore as _should_ignore
+from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.formatting import format_size as _format_size
+from necli.interfaces.shared.localization import Localization
 
 _MAX_RESULTS = 50
 
 
-def _scan_dir(base, prefix=""):
+def _scan_dir(base, prefix="", filter_part=""):
     """Return sorted filesystem completion candidates from one directory"""
     results = []
 
     try:
-        entries = sorted(
-            os.scandir(base),
-            key=lambda e: (not e.is_dir(), e.name.lower()),
-        )
+        # Filter by the typed filename *before* the result limit. Otherwise
+        # "@2199" disappears when it is outside the first 150 sorted entries.
+        needle = filter_part.casefold()
+        with os.scandir(base) as listing:
+            entries = []
+            for entry in listing:
+                if needle and needle not in entry.name.casefold():
+                    continue
+                try:
+                    folder = entry.is_dir()
+                except OSError:
+                    continue
+                if _should_ignore(name=entry.name, is_dir=folder):
+                    continue
+                entries.append((entry.name, folder))
+        entries.sort(key=lambda item: (not item[1], item[0].lower()))
     except (PermissionError, OSError):
         return results
+
+    for name, folder in entries[:_MAX_RESULTS * 3]:
+        rel = f"{prefix}{name}"
+        results.append((rel + "/" if folder else rel, folder))
+
+    return results
 
     for entry in entries:
         if _should_ignore(name=entry.name, is_dir=entry.is_dir()):
@@ -163,7 +181,7 @@ class FileAtCompleter(Completer):
         if not scan_dir.is_dir():
             return
 
-        entries = _scan_dir(base=scan_dir, prefix=prefix)
+        entries = _scan_dir(base=scan_dir, prefix=prefix, filter_part=filter_part)
         filter_lower = filter_part.lower()
         count = 0
 

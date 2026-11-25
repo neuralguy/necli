@@ -1,6 +1,6 @@
 import asyncio
 import os
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -37,6 +37,7 @@ _current_context: ContextVar["AgentContext | None"] = ContextVar("agent_context"
 class AgentContext:
     """Store mutable state used throughout one agent session"""
 
+    history_compressor: Callable[[], Awaitable[str | None]] | None = None
     plan_service: PlanService | None = None
     working_dir: str = field(default_factory=os.getcwd)
     plan_dir: str = ""

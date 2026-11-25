@@ -10,6 +10,7 @@ from necli.application.providers.service import ProviderService
 from necli.application.tools.service import ToolService
 from necli.interfaces.cli.commands.helpers import _resolve_or_exit
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
+from necli.interfaces.cli.commands.slash_handler import _handle_compress
 from necli.interfaces.cli.commands.onboarding import _ensure_default_provider, needs_onboarding, run_onboarding_async
 from necli.interfaces.cli.commands.permission_policy import ConfigPermissionPolicy
 from necli.core.ports.permission import PermissionPolicy
@@ -189,6 +190,12 @@ def compose_agent_run(*, state: InteractiveState, api_session: ApiSession, provi
         working_round=start_working_round,
         background=True,
     )
+
+    async def compress_history() -> str | None:
+        """Compress the active session while preserving the in-flight native calls"""
+        return await _handle_compress(state=state, preserve_pending=True)
+
+    state.agent_run.context.history_compressor = compress_history
     state.lifecycle.attach_runtime(runtime=state.agent_run.runtime)
     state.projection.bind_diagnostics(diagnostics=state.agent_run.runtime.diagnostics)
     bind_frontend_runtime(state=state, bootstrap=bootstrap)

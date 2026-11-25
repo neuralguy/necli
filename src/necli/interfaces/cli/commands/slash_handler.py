@@ -370,7 +370,7 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
     _diagnose(state=state, level="info", event_name="terminal.switch_session_complete", message="Terminal session switched", session_id=session_id[:16])
 
 
-async def _handle_compress(state: InteractiveState) -> str | None:
+async def _handle_compress(state: InteractiveState, *, preserve_pending: bool = False) -> str | None:
     """Record a full compression summary and return its text, or None when nothing was compressed"""
     _diagnose(state=state, level="info", event_name="terminal.compress_start", message="Manual compression started", session_id=state.session.id[:16], messages=state.session.message_count)
 
@@ -405,12 +405,26 @@ async def _handle_compress(state: InteractiveState) -> str | None:
             if attempt == 3:
                 return None
 
+    pending_messages = ()
+
+    if preserve_pending:
+        messages = state.agent_run.conversation.session.messages
+
+        if messages and getattr(messages[-1], "tool_calls", None):
+            pending_messages = (messages[-1],)
+
+    compression_options = {}
+
+    if pending_messages:
+        compression_options["pending_messages"] = pending_messages
+
     try:
         await state.frontend_sessions.compress(
             agent_run=state.agent_run,
             session=state.session,
             compressed_text=compressed,
             model=compression_model,
+            **compression_options,
         )
     except Exception as exc:
         _diagnose(state=state, level="warning", event_name="terminal.compress_persist_failed", message="Compression was not saved; history retained", error=exc)

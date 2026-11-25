@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.10.0] — 2026-10-18
+
+Version 3.10 exposes compression to the agent and moves expensive preparation out of rendering
+
+### Added
+
+- **A history-compression tool** the agent can call itself
+
+### Changed
+
+- **Git diff preparation moved out of rendering**, commit-message input is faster, and theme loading and long-input wrapping were accelerated
+- **Task-archive preparation moved off the UI thread**
+- Plain-text wrap calculation is faster with a bounded cache
+
+### Fixed
+
+- Fixed menu search and interface caches
+
 ## [3.9.0] — 2026-10-17
 
 Version 3.9 adds experimental standalone Rust document engines alongside the Python implementations
