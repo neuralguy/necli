@@ -317,7 +317,6 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
 
         self.mode: str = "agent"
         self.on_mode_toggle: Callable[[str], None] | None = None
-        self.status_provider: Callable[[], str] | None = None
         self.on_ctrl_o: Callable[[], None] | None = None
         self.on_edit_queued: Callable[[], str | None] | None = None
         self.submission_text_transform: Callable[[str], str] | None = None

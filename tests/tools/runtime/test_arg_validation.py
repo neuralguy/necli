@@ -5,6 +5,7 @@ import pytest
 
 from necli.core.models.mode import AgentMode
 from necli.core.models.tools import ToolDescriptor, ToolPolicy
+from necli.infrastructure.tools.runtime import arg_validation
 from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
 
 
@@ -128,10 +129,12 @@ def test_missing_schema_returns_error():
 
 def test_invalid_schema_returns_error(descriptor):
     """Check invalid schemas yield a specific validation error"""
-    descriptor = replace(descriptor, input_schema={"type": "unknown"})
-    normalized, error = validate_and_normalize(tool_name="sample", args={}, descriptor=descriptor)
-    assert normalized == {}
-    assert "Invalid argument schema" in error
+    descriptor = replace(descriptor, input_schema={"type": "unknown", "properties": {"count": {"default": 3}}})
+
+    for tool_name in ("sample", "another"):
+        assert validate_and_normalize(tool_name=tool_name, args={}, descriptor=descriptor) == (
+            {"count": 3}, f"Invalid argument schema for tool '{tool_name}': 'unknown' is not valid under any of the given schemas",
+        )
 
 
 @pytest.mark.parametrize(
@@ -212,6 +215,67 @@ def test_error_descriptions_follow_root_schema(descriptor, arguments, expected_e
     _, error = validate_and_normalize(tool_name="sample", args=arguments, descriptor=descriptor)
     assert error == expected_error
     assert arguments == original
+
+
+@pytest.mark.parametrize("date, expected_error", [
+    ("2024-02-29", None),
+    ("2023-02-29", "Invalid arguments for sample at $.date: '2023-02-29' is not a 'date'"),
+])
+def test_repeated_calls_preserve_date_validation_and_isolate_mutable_defaults(descriptor, date, expected_error):
+    """Normalize each call anew without letting returned defaults mutate the cached schema"""
+    defaults = {"tags": ["initial"]}
+    schema = {"properties": {"date": {"format": "date"}, "options": {"default": defaults}}}
+    descriptor = replace(descriptor, input_schema=schema)
+    args = {"date": date, "options": None}
+    first, error = validate_and_normalize(tool_name="sample", args=args, descriptor=descriptor)
+    assert error == expected_error
+    assert first == {"date": date, "options": {"tags": ["initial"]}}
+    first["options"]["tags"].append("from first call")
+    assert defaults == {"tags": ["initial"]}
+    defaults["tags"].append("from schema")
+    assert validate_and_normalize(tool_name="sample", args=args, descriptor=descriptor) == (
+        {"date": date, "options": {"tags": ["initial", "from schema"]}}, expected_error,
+    )
+    schema["properties"]["options"]["default"] = {"tags": ["initial"]}
+    assert validate_and_normalize(tool_name="sample", args=args, descriptor=descriptor) == (
+        {"date": date, "options": {"tags": ["initial"]}}, expected_error,
+    )
+
+
+def test_equivalent_effective_schemas_share_one_validator(descriptor, monkeypatch):
+    """Prepare once for distinct descriptors and again after a schema content change"""
+    prepared = []
+    validator_for = arg_validation.validator_for
+
+    def track(*, schema):
+        """Record preparatory work without replacing the validator"""
+        prepared.append(schema)
+        return validator_for(schema=schema)
+
+    monkeypatch.setattr(arg_validation, "validator_for", track)
+    schema = {"properties": {"cache_probe": {"type": "integer", "default": 93}}}
+    first = replace(descriptor, input_schema=schema)
+    second = replace(descriptor, name="another", input_schema=copy.deepcopy(x=schema))
+    assert validate_and_normalize(tool_name=first.name, args={}, descriptor=first) == ({"cache_probe": 93}, None)
+    assert validate_and_normalize(tool_name=second.name, args={}, descriptor=second) == ({"cache_probe": 93}, None)
+    assert len(prepared) == 1
+    assert prepared[0] is not schema
+    schema["properties"]["cache_probe"]["default"] = 94
+    assert prepared[0]["properties"]["cache_probe"]["default"] == 93
+    assert validate_and_normalize(tool_name=first.name, args={}, descriptor=first) == ({"cache_probe": 94}, None)
+    assert len(prepared) == 2
+
+
+def test_schema_keyword_order_preserves_first_tied_error(descriptor):
+    """Keep the original order of conflicting keywords at the same error path"""
+    for limits, expected_error in (
+        ({"minimum": 5, "maximum": -1}, "0 is less than the minimum of 5"),
+        ({"maximum": -1, "minimum": 5}, "0 is greater than the maximum of -1"),
+    ):
+        schema = {"properties": {"count": limits}}
+        assert validate_and_normalize(tool_name="sample", args={"count": 0}, descriptor=replace(descriptor, input_schema=schema)) == (
+            {"count": 0}, f"Invalid arguments for sample at $.count: {expected_error}",
+        )
 
 
 def test_nested_defaults_are_isolated(descriptor):

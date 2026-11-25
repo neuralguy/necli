@@ -25,9 +25,12 @@ class TasksTool:
 
         if call.args.get("action", "inspect") == "cancel":
             worker_index = call.args.get("worker_index")
-            snapshot = self.background.snapshot(job_id=identifier)
+            state = None
 
-            if snapshot is not None and snapshot.visible and worker_index is None:
+            if worker_index is None:
+                state = self.background.snapshot_job_state(job_id=identifier)
+
+            if state is not None and state.visible:
                 requested = self.background.cancel_background(job_id=identifier)
             else:
                 requested = self.subagents.request_cancel(run_id=identifier, worker_index=worker_index)
@@ -40,13 +43,7 @@ class TasksTool:
         include_finished = call.args.get("include_finished", False)
         jobs = []
 
-        for snapshot in self.background.snapshots():
-            if not snapshot.visible or (identifier is not None and snapshot.id != identifier):
-                continue
-
-            if identifier is None and not include_finished and snapshot.status != "running":
-                continue
-
+        for snapshot in self.background.snapshots(job_id=identifier, visible_only=True, include_finished=include_finished or identifier is not None):
             job = asdict(obj=snapshot)
             end = snapshot.finished_at
 

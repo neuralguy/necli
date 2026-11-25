@@ -13,8 +13,7 @@ from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.events import EventSink
 from necli.core.ports.hooks import HookPort
 from necli.core.ports.permission import PermissionPolicy
-from necli.core.ports.settings import SettingsPort
-from necli.core.ports.tools import ToolCatalog
+from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegistry
 
@@ -22,11 +21,10 @@ from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegis
 class RegistryToolExecutor:
     """Execute concrete tools using run-owned state and lifecycle policy"""
 
-    def __init__(self, *, registry: ToolRegistry, catalog: ToolCatalog, settings: SettingsPort, permission_policy: PermissionPolicy, event_sink: EventSink, hooks: HookPort, diagnostics: DiagnosticSink, cancellation_factory: CancellationSourceFactory, mode: AgentMode, handler_context: Callable[..., AbstractContextManager], bind_cancellation: Callable[..., None], prepare_result: Callable[..., None] | None = None) -> None:
+    def __init__(self, *, registry: ToolRegistry, catalog: RegistryToolCatalog, permission_policy: PermissionPolicy, event_sink: EventSink, hooks: HookPort, diagnostics: DiagnosticSink, cancellation_factory: CancellationSourceFactory, mode: AgentMode, handler_context: Callable[..., AbstractContextManager], bind_cancellation: Callable[..., None], prepare_result: Callable[..., None] | None = None) -> None:
         """Store dependencies and explicit handler-context and cancellation callbacks"""
         self.registry = registry
         self.catalog = catalog
-        self.settings = settings
         self.permission_policy = permission_policy
         self.event_sink = event_sink
         self.hooks = hooks
@@ -59,22 +57,22 @@ class RegistryToolExecutor:
     async def execute(self, *, call: ToolCall, working_directory: Path) -> ToolResult:
         """Execute a canonical call after effective-schema validation and lifecycle checks"""
         tool = self.registry.get(name=call.tool_name)
-        error = ""
 
         if tool is None:
             error = f"Unknown tool '{call.tool_name}'. Available tools: {', '.join(self.registry.names())}"
-        elif not tool.descriptor.policy.always_enabled and call.tool_name in self.settings.get(key="disabled_tools", default=[]):
-            error = f"Tool '{call.tool_name}' is disabled"
-
-        effective = {descriptor.name: descriptor for descriptor in self.catalog.descriptors(mode=self.mode)}
-
-        if not error and call.tool_name not in effective:
-            error = f"Tool '{call.tool_name}' is not available in {self.mode.value} mode. Available tools: {', '.join(effective)}"
-
-        if error:
             return ToolResult(name=call.tool_name, status="error", output=error, exit_code=1, command=call.command, source_call_id=call.id)
 
-        descriptor = effective[call.tool_name]
+        if not self.catalog.is_enabled(name=call.tool_name):
+            error = f"Tool '{call.tool_name}' is disabled"
+            return ToolResult(name=call.tool_name, status="error", output=error, exit_code=1, command=call.command, source_call_id=call.id)
+
+        descriptor = self.catalog.available_descriptor(tool=tool, mode=self.mode)
+
+        if descriptor is None:
+            effective = self.catalog.descriptors(mode=self.mode, exclude=call.tool_name)
+            error = f"Tool '{call.tool_name}' is not available in {self.mode.value} mode. Available tools: {', '.join(item.name for item in effective)}"
+            return ToolResult(name=call.tool_name, status="error", output=error, exit_code=1, command=call.command, source_call_id=call.id)
+
         normalized, error = validate_and_normalize(tool_name=call.tool_name, args=call.args, descriptor=descriptor)
 
         if error:

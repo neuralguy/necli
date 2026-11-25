@@ -3,7 +3,6 @@ from necli.interfaces.cli.commands.definitions.contracts import CommandDefinitio
 
 
 COMMANDS = COMMAND_DEFINITIONS
-PRIORITY_COMMANDS: tuple[str, ...] = ("/models", "/api", "/new")
 
 
 def lookup(name: str) -> SlashCommand | None:

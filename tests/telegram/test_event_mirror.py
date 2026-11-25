@@ -189,7 +189,7 @@ def test_format_tool_result_patch_stats() -> None:
         localization=_localization(),
     )
 
-    assert "~3 +5 -2" in text
+    assert "+5 -2 ~3" in text
 
 
 def test_format_tool_result_create_file_stats() -> None:

@@ -1,5 +1,8 @@
 import asyncio
 import os
+import shlex
+import signal
+import sys
 import threading
 import time
 from dataclasses import FrozenInstanceError
@@ -7,10 +10,10 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from necli.core.models.background import BackgroundTaskNotification
-from necli.core.models.events import BackgroundJobEvent
+from necli.core.models.events import BackgroundJobEvent, BackgroundJobProgress
 from necli.core.models.tools import ToolResult
 from necli.core.ports.events import NullEventSink
-from necli.infrastructure.tools.runtime.background import BackgroundSupervisor
+from necli.infrastructure.tools.runtime.background import BackgroundSupervisor, _OutputBuffer
 
 
 @pytest.fixture
@@ -110,15 +113,95 @@ def test_cancel_kills_process_ignoring_sigterm(supervisor, tmp_path):
 
     with supervisor._lock:
         job = supervisor._jobs[job_id]
-        process = job.process
 
     started = time.monotonic()
     assert supervisor.cancel_background(job_id=job_id)
     assert job.finished.wait(timeout=0.5)
     assert time.monotonic() - started < 0.5
-    assert process.poll() is not None
+    assert job.process_result == -9
     assert supervisor.snapshot(job_id=job_id).status == "cancelled"
     assert supervisor.drain() == []
+
+
+@pytest.mark.skipif(condition=os.name == "nt", reason="POSIX process signals required")
+@pytest.mark.parametrize("action", ["exit", "timeout", "cancel"])
+def test_shell_exit_does_not_end_supervision_of_inherited_pipes(supervisor, tmp_path, action):
+    """Keep both output channels under group supervision after the shell exits"""
+    timeout = 5
+
+    if action == "exit":
+        command = "(sleep 0.25; printf 'late stdout'; printf 'late stderr' >&2) &"
+    else:
+        command = "sleep 30 &"
+
+    if action == "timeout":
+        timeout = 0.25
+
+    job_id = supervisor.start_background(command=command, cwd=str(tmp_path), env=dict(os.environ), timeout=timeout)
+
+    if action == "cancel":
+        deadline = time.monotonic() + 2
+
+        while True:
+            with supervisor._lock:
+                job = supervisor._jobs[job_id]
+
+                if job.process_result is not None:
+                    assert job.process_result == 0
+                    assert job.open_pipes == 2
+                    break
+
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+        assert supervisor.cancel_background(job_id=job_id)
+        assert job.finished.wait(timeout=0.5)
+        assert supervisor.snapshot(job_id=job_id).status == "cancelled"
+        assert supervisor.drain() == []
+        return
+
+    result, = _drain_one(supervisor=supervisor, timeout=2)
+
+    if action == "exit":
+        assert result.status == "completed"
+        assert result.output in ("late stdout[stderr] late stderr", "[stderr] late stderrlate stdout")
+    else:
+        assert result.status == "timed_out"
+        assert result.output == "Command timed out after 0.25s\n(no output)"
+
+    assert supervisor.drain() == []
+
+
+@pytest.mark.skipif(condition=os.name == "nt", reason="POSIX process signals required")
+@pytest.mark.parametrize("command", ["trap '' TERM; exec sleep 30", "trap '' TERM; sleep 30 &"])
+def test_timeout_escalates_for_shell_and_inherited_pipes(supervisor, tmp_path, command):
+    """Escalate from TERM to KILL for either a live shell or its pipe owner"""
+    supervisor.start_background(command=command, cwd=str(tmp_path), env=dict(os.environ), timeout=0.25)
+    result, = _drain_one(supervisor=supervisor, timeout=5)
+    assert result.status == "timed_out"
+    assert 2.25 <= result.elapsed_seconds < 5
+    assert result.output == "Command timed out after 0.25s\n(no output)"
+    assert supervisor.drain() == []
+
+
+@pytest.mark.skipif(condition=os.name == "nt", reason="POSIX process groups required")
+def test_timeout_bounds_wait_for_pipe_outside_process_group(supervisor, tmp_path):
+    """Finish even when a descendant outside the process group holds both pipes"""
+    pid_file = tmp_path / "pipe-owner.pid"
+    script = f"import pathlib, subprocess; p = subprocess.Popen(['sleep', '30'], start_new_session=True); pathlib.Path({str(pid_file)!r}).write_text(str(p.pid))"
+    command = f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}"
+    supervisor.start_background(command=command, cwd=str(tmp_path), env=dict(os.environ), timeout=0.5)
+
+    try:
+        result, = _drain_one(supervisor=supervisor, timeout=7)
+        assert result.status == "timed_out"
+        assert result.output == "Command timed out after 0.5s\n(no output)"
+        assert 4.5 <= result.elapsed_seconds < 7
+        assert pid_file.is_file()
+        assert supervisor.drain() == []
+    finally:
+        if pid_file.exists():
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
 
 def test_hidden_wait(supervisor, tmp_path):
@@ -155,8 +238,11 @@ def test_snapshots_observers_and_detach(supervisor, tmp_path):
             """Record facts and signal streamed output"""
             events.append(event)
 
-            if "err-marker" in event.job.output and "live-marker" in event.job.output:
-                output_ready.set()
+            if isinstance(event, BackgroundJobProgress):
+                output = supervisor.snapshot_job_output(job_id=event.job.id, max_chars=500)
+
+                if "err-marker" in output and "live-marker" in output:
+                    output_ready.set()
 
     def observe(snapshot, kind):
         """Record started and finished snapshots"""
@@ -181,11 +267,74 @@ def test_snapshots_observers_and_detach(supervisor, tmp_path):
     result = _drain_one(supervisor=supervisor)[0]
     assert result.status == "completed"
     assert [kind for _, kind in lifecycle] == ["started", "finished"]
-    assert all(isinstance(event, BackgroundJobEvent) for event in events)
+    progress = [event for event in events if isinstance(event, BackgroundJobProgress)]
+    assert progress
+    assert all(not hasattr(event.job, "output") for event in progress)
+    assert max(event.job.revision for event in progress) < events[-2].job.revision
+    assert isinstance(events[-2], BackgroundJobEvent)
+    assert events[-2].job.output == result.output
     assert events[0].kind == "started"
     assert events[-1].kind == "detached"
     assert events[-1].job.delivered
     assert events[-1].job.revision > events[0].job.revision
+
+
+@pytest.mark.parametrize("limit", [0, 1, 9, 10, 72])
+def test_bounded_output_preserves_markers_and_suffix(limit):
+    """Compare bounded snapshots with slicing the full retained representation"""
+    buffer = _OutputBuffer(limit=limit)
+    raw = "éЖ🌍abcdefghijklmnopqrstuvwxyz"
+
+    for start in range(0, len(raw), 3):
+        buffer.write(text=raw[start:start + 3])
+
+    full = raw
+
+    if len(raw) > limit:
+        head = limit // 2
+        full = f"{raw[:head]}\n... [{len(raw) - limit} chars skipped] ...\n{raw[len(raw) - (limit - head):]}"
+
+    assert buffer.snapshot() == full
+
+    for budget in (-100, -3, 0, 1, 4, len(full) - 1, len(full), len(full) + 1):
+        if len(full) > budget:
+            assert buffer.snapshot(max_chars=budget) == f"... [{len(full) - budget} earlier chars hidden in live view] ...\n{full[-budget:]}"
+        else:
+            assert buffer.snapshot(max_chars=budget) == full
+
+
+@pytest.mark.skipif(condition=os.name == "nt", reason="POSIX shell quoting required")
+@pytest.mark.parametrize("visible", [False, True])
+def test_noisy_utf8_process_retains_full_result_without_intermediate_snapshots(supervisor, tmp_path, monkeypatch, visible):
+    """Exercise both decoded pipes and compare the result with the retained-output contract"""
+    chunks = []
+    snapshots = []
+    write = _OutputBuffer.write
+    snapshot = _OutputBuffer.snapshot
+
+    def collect(buffer, *, text):
+        """Record decoded chunks in the same order in which the owner retains them"""
+        chunks.append(text)
+        write(buffer, text=text)
+
+    def track(buffer, *, max_chars=None):
+        """Count buffers assembled by the process owner"""
+        snapshots.append(max_chars)
+        return snapshot(buffer, max_chars=max_chars)
+
+    monkeypatch.setattr(_OutputBuffer, "write", collect)
+    monkeypatch.setattr(_OutputBuffer, "snapshot", track)
+    script = "import os; os.write(1, 'é🌍'.encode() * 340000); os.write(2, 'Ж界'.encode() * 290000)"
+    job_id = supervisor.start_background(command=f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}", cwd=str(tmp_path), env=dict(os.environ), visible=visible)
+    result, = _drain_one(supervisor=supervisor)
+    raw = "".join(chunks)
+    expected = f"{raw[:500_000]}\n... [{len(raw) - 1_000_000} chars skipped] ...\n{raw[-500_000:]}"
+    assert "".join(chunk for chunk in chunks if not chunk.startswith("[stderr] ")) == "é🌍" * 340_000
+    assert "".join(chunk.removeprefix("[stderr] ") for chunk in chunks if chunk.startswith("[stderr] ")) == "Ж界" * 290_000
+    assert result.task_id == job_id
+    assert result.output == expected
+    assert snapshots == [None, None]
+    assert supervisor.drain() == []
 
 
 def test_owner_isolation(supervisor, tmp_path):

@@ -6,20 +6,27 @@ from types import SimpleNamespace
 
 from necli.application.agent.subagent_api import _ApiSubagentRunner
 from necli.bootstrap.session import create_session_service
-from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.core.models.agent_events import (
-    SubagentProgressEvent, SubagentRunFinished, SubagentRunStarted,
+    SubagentProgressEvent,
+    SubagentRunFinished,
+    SubagentRunStarted,
     SubagentWorkerRegistered,
 )
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.subagent_read_model import (
-    MAX_RESPONSE_CHARS, MAX_RESPONSE_HISTORY, MAX_TOOL_EVENTS,
-    MAX_TOOL_OUTPUT_CHARS, SubagentBuffer,
+    MAX_RESPONSE_CHARS,
+    MAX_RESPONSE_HISTORY,
+    MAX_TOOL_EVENTS,
+    MAX_TOOL_OUTPUT_CHARS,
+    SubagentBuffer,
 )
 from necli.interfaces.telegram.projection import TelegramProjection
 from tests.agent.subagents.helpers import control
 from tests.agent.subagents.test_integration_review_publication_gate import (
-    _orchestrator, _script, _tasks,
+    _orchestrator,
+    _script,
+    _tasks,
 )
 from tests.agent.subagents.test_isolated_worktree_dependency_and_merge import repository
 
@@ -58,11 +65,9 @@ def test_automatic_workers_are_visible_and_accounted_once(monkeypatch, tmp_path,
 
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.subagent_view.get_shell", lambda: None)
     cli = CliAgentProjection()
-    session_usages = []
     service = create_session_service(root=tmp_path / "sessions", pricing=ModelPricingCatalog(), token_counter=SimpleNamespace(count=lambda *, text, model="": len(text)))
     cli.session = service.create()
     cli.session.add_user_message(content="work")
-    cli.session.add_subagent_usage = lambda **data: session_usages.append(data)
     cli.save_session = service.save
     telegram = TelegramProjection()
     start = SubagentRunStarted(
@@ -82,8 +87,8 @@ def test_automatic_workers_are_visible_and_accounted_once(monkeypatch, tmp_path,
     assert [buffer.role for buffer in buffers] == ["implement", "verify", "merge", "verify"]
     assert [buffer.status for buffer in buffers] == ["done"] * 4
     assert [buffer.total_tokens for buffer in buffers[-2:]] == [29, 29]
-    assert len(session_usages) == 2
-    assert [record["model"] for record in session_usages] == ["m", "m"]
+    assert [buffer.model_label for buffer in buffers[-2:]] == ["m", "m"]
+    assert cli.session.subagent_input_tokens == 0
     telegram_buffers = telegram.subagent_runs[orchestrator._run_id].buffers
     assert [buffer.status for buffer in telegram_buffers] == ["done"] * 4
     assert [buffer.total_tokens for buffer in telegram_buffers[-2:]] == [29, 29]

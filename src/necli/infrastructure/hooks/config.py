@@ -95,13 +95,3 @@ def load_hooks() -> dict[str, list[HookMatcher]]:
         result.setdefault(event, []).extend(_normalize_event_value(raw=raw))
 
     return result
-
-
-def has_hooks(event: str | None = None) -> bool:
-    """Report whether any hooks or hooks for one event are configured"""
-    cfg = load_hooks()
-
-    if event is None:
-        return bool(cfg)
-
-    return bool(cfg.get(event))

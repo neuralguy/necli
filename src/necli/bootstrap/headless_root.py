@@ -147,7 +147,7 @@ def create_runtime_composition(*, settings: SettingsPort) -> RuntimeComposition:
         return ApplicationModelConversation(session=session, invoker=make_invoker(session=session, cache=cache), schema_provider=model_tool_schemas)
 
     baseline_executor = RegistryToolExecutor(
-        registry=registry, catalog=catalog, settings=settings, permission_policy=None,
+        registry=registry, catalog=catalog, permission_policy=None,
         event_sink=events, hooks=hooks, diagnostics=diagnostics,
         cancellation_factory=cancel_factory, mode=AgentMode.AGENT,
         handler_context=_handler_directory, bind_cancellation=lambda *, cancellation: None,

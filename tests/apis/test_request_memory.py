@@ -53,9 +53,12 @@ def test_stream_reconstruction_only_runs_for_enabled_raw_logging(*, monkeypatch,
     finalizer = Mock(wraps=getattr(module, finalizer_name))
     monkeypatch.setattr(target=module, name=finalizer_name, value=finalizer)
     monkeypatch.setattr(target=module, name="api_raw_enabled", value=lambda: enabled)
-    client_type = httpx.AsyncClient
     transport = httpx.MockTransport(handler=lambda request: httpx.Response(status_code=200, text=body, headers={"content-type": "text/event-stream"}))
-    monkeypatch.setattr(target=module.httpx, name="AsyncClient", value=lambda **kwargs: client_type(transport=transport, **kwargs))
+    client_options = provider._http_client_kwargs
+    monkeypatch.setattr(
+        target=provider, name="_http_client_kwargs",
+        value=lambda dynamic_timeout: {**client_options(dynamic_timeout=dynamic_timeout), "transport": transport},
+    )
     monkeypatch.setattr(target=provider, name="_build_request_url", value=lambda: "http://localhost/messages")
 
     async def consume():

@@ -360,7 +360,6 @@ def test_two_run_states_isolated_through_real_agent_contexts(
     executor = RegistryToolExecutor(
         registry=registry,
         catalog=catalog,
-        settings=settings,
         permission_policy=type(
             "Policy", (), {"decide": lambda self, *, request: PermissionDecision(allowed=True)}
         )(),
@@ -469,7 +468,6 @@ def test_skill_tool_registry_invocation_loads_read_only(
     executor = RegistryToolExecutor(
         registry=registry,
         catalog=catalog,
-        settings=settings,
         permission_policy=type(
             "Policy",
             (),

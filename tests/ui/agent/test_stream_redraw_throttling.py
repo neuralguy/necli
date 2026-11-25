@@ -5,9 +5,63 @@ import pytest
 from rich.console import Console
 from rich.text import Text
 
+from necli.application.agent.stream_parser import _clean_display_text
 from necli.interfaces.cli.ui.agent import stream_blocks
 from necli.interfaces.cli.ui.rendering import RichBridge
 from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
+
+
+@pytest.mark.parametrize(
+    ("deltas", "expected"),
+    [
+        (
+            ["Lead\n\n- first\n\n\n- second", "\n\n-", " third", "\n\nAfter"],
+            [(["Lead"], "- first\n\n- second"), (["Lead", "- first\n\n- second"], "-"),
+             (["Lead", "- first\n\n- second"], "- third"),
+             (["Lead", "- first\n\n- second", "- third"], "After")],
+        ),
+        (
+            ["Lead\n\n``", "`python\nline\n", "``", "`", "\n\nAfter"],
+            [(["Lead"], "``"), (["Lead"], "```python\nline"), (["Lead"], "```python\nline\n``"),
+             (["Lead"], "```python\nline\n```"), (["Lead", "```python\nline\n```"], "After")],
+        ),
+        (
+            ["Lead\n\nPlan [1/2", "]", "\n\nAfter", "\n\n\nDone"],
+            [(["Lead"], "Plan [1/2"), (["Lead"], "Lead"), (["Lead"], "After"), (["Lead", "After"], "Done")],
+        ),
+    ],
+)
+def test_stream_block_boundaries_match_emission_order(monkeypatch, deltas, expected):
+    """Keep committed scrollback and provisional blocks ordered while the source grows or is cleaned"""
+    streamer = stream_blocks.BlockStreamer(console=Console(width=80))
+    printed = []
+    monkeypatch.setattr(target=streamer, name="_print_block", value=lambda *, block_text, is_first: printed.append(block_text))
+    source = ""
+
+    for delta, (closed, preview) in zip(deltas, expected, strict=True):
+        source += delta
+        streamer.update(full_text=_clean_display_text(text=source))
+        active_source, span = streamer._active
+        assert printed == closed
+        assert span.text(source=active_source) == preview
+
+    streamer.finalize()
+    assert printed == [*closed, preview]
+
+
+def test_fence_body_is_not_parsed_again_after_new_lines(monkeypatch):
+    """Only the unfinished line and newly completed lines reach the block parser"""
+    streamer = stream_blocks.BlockStreamer(console=Console(width=80))
+    read_line = Mock(wraps=streamer._parser._line)
+    monkeypatch.setattr(target=streamer._parser, name="_line", value=read_line)
+    source = "```text\n" + "sealed line\n" * 100 + "partial"
+    streamer.update(full_text=source)
+    assert read_line.call_count == 102
+    read_line.reset_mock()
+    streamer.update(full_text=source + " tail\nnew line\n```")
+    assert read_line.call_count == 3
+    active_source, span = streamer._active
+    assert span.text(source=active_source) == source + " tail\nnew line\n```"
 
 
 class LiveShell(ShellOutputMixin):

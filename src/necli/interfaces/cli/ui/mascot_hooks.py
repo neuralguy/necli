@@ -20,8 +20,6 @@ class MascotHooks:
             "last_chunk": 0.0,
             "slow_said_turn": False,
             "context_high_said": False,
-            "git_state": None,
-            "last_git_notice": None,
             "long_debug_said": False,
         }
 
@@ -127,40 +125,6 @@ class MascotHooks:
 
         if not self._state["context_high_said"]:
             self.notify_context(pruned=False)
-
-    def notify_git(self, changed_lines: int, dirty: bool) -> None:
-        """React to meaningful git working-tree state transitions"""
-        if not dirty:
-            state = "clean"
-        elif changed_lines > 500:
-            state = "big"
-        else:
-            state = "dirty"
-
-        previous = self._state["git_state"]
-
-        if previous is None:
-            self._state["git_state"] = state
-            return
-
-        if previous == state:
-            return
-
-        now = time.monotonic()
-        last_notice = self._state["last_git_notice"]
-
-        if last_notice is not None and now - last_notice < 300.0:
-            return
-
-        self._state["git_state"] = state
-        self._state["last_git_notice"] = now
-
-        if state == "clean":
-            self._say(event="clean_git")
-        elif state == "big":
-            self._say(event="big_diff", count=changed_lines)
-        else:
-            self._say(event="dirty_git")
 
     def notify_subagents(self, total: int) -> None:
         """React when a multi-agent run starts"""

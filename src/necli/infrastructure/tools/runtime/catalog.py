@@ -10,7 +10,10 @@ from necli.core.models.tools import ToolDescriptor
 
 @dataclass(frozen=True, slots=True)
 class RegisteredTool:
-    """Bind a descriptor to execution and permission behavior"""
+    """Bind a descriptor to execution and permission behavior
+
+    Availability and mode schema callbacks are queries without side effects
+    """
 
     descriptor: ToolDescriptor
     handler: Callable[..., Any]

@@ -18,6 +18,7 @@ from necli.application.agent.subagents.format import expand_scout_ranges
 from necli.application.agent.subagents.roles import role_has_tool, verification_check_tool
 from necli.application.agent.loop_kernel import LoopPolicy, LoopStop, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView
 from necli.application.context_pruner import prune_messages
+from necli.application.model_request_scope import model_request_scope
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.presets.service import AgentPresetService
 from necli.application.prompts.assembler import PromptContextAssembler
@@ -826,7 +827,7 @@ async def run_api_subagents(
             if runner.index != 0:
                 await first_response.wait()
 
-            async with semaphore:
+            async with semaphore, model_request_scope():
                 event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="started", model_label=runner.model_id))
                 text, iterations, error = await runner.run(system_prompt=system_prompt)
         except asyncio.CancelledError:

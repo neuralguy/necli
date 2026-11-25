@@ -227,12 +227,10 @@ class InteractiveServices:
         """Filter remaining calls by mode and execute one registered tool batch"""
         ctx = self.adapter.ctx
         results = []
-        executed_pairs = []
 
         if calls:
             mark_tool_execution()
             results = await self.execute_batch(calls=calls, event_handler=ctx.event_handler, context=ctx)
-            executed_pairs = list(zip(calls, results, strict=False))
 
         return results
 

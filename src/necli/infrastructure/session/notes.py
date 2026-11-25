@@ -2,20 +2,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Protocol
 
-from necli.core.models.session import CompressionBoundary, Message
+from necli.core.models.session import Message
+from necli.core.ports.session_notes import SessionNotesSource
 from necli.infrastructure.persistence.atomic import atomic_write_text
 
 _MAX_NOTE_CHARS = 12000
-
-
-class NotesSession(Protocol):
-    """Supply conversation data for continuity notes"""
-
-    active_messages: list[Message]
-    latest_compression: CompressionBoundary | None
-    title: str
 
 
 def notes_path(session_dir: str | Path) -> Path:
@@ -129,7 +121,7 @@ class FileSessionNotesRepository:
         return format_session_notes_block(session_dir=session_dir)
 
 
-def save_session_notes(session: NotesSession, *, directory: Path) -> None:
+def save_session_notes(*, session: SessionNotesSource, directory: Path) -> None:
     """Generate and atomically save continuity notes from a session"""
     path = notes_path(session_dir=directory)
     messages = session.active_messages

@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Protocol
 
 from necli.core.models.session import SessionSearchResult, SessionSnapshot
+from necli.core.ports.session_notes import SessionNotesSource
 
 
 class SessionRepository(Protocol):
@@ -28,8 +29,12 @@ class SessionRepository(Protocol):
         """Durably store one immutable payload and return its address"""
         ...
 
-    def append_event(self, *, session_id: str, event: dict) -> None:
-        """Durably append incremental history or replace pending round activity"""
+    def append_event(self, *, session_id: str, event: dict) -> int:
+        """Durably append a journal record and return its position"""
+        ...
+
+    def save_notes(self, *, session_id: str, session: SessionNotesSource) -> None:
+        """Persist continuity notes from the active dialogue"""
         ...
 
     def rename(self, *, session_id: str, user_text: str) -> str:

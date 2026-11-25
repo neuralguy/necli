@@ -5,7 +5,7 @@ from collections.abc import Callable
 from necli.core.models.agent import ModelSelection
 from necli.core.models.providers import ModelCapabilities
 from necli.core.ports.model import ModelGateway
-from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage
+from necli.core.models.provider_messages import AIMessage, HumanMessage
 
 
 class ApiSession:
@@ -28,14 +28,6 @@ class ApiSession:
             selection=ModelSelection(provider_id=self.provider_id, model_id=self.model_id)
         )
         return conversation.capabilities
-
-    def add_system(self, content: str, compressed: bool = False) -> None:
-        """Append a system message, optionally marking it as compressed"""
-        kwargs = None
-
-        if compressed:
-            kwargs = {"compressed": True}
-        self.messages.append(SystemMessage(content=content, additional_kwargs=kwargs))
 
     def add_user(self, content: str, synthetic: bool = False) -> None:
         """Append a user message with optional synthetic provenance"""

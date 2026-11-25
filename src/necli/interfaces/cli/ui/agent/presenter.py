@@ -10,7 +10,6 @@ from necli.core.models.agent_events import (
     HistoryArchived,
     AgentEvent,
     AgentNotice,
-    BackgroundJobEvent,
     ModelResponseReceived,
     NativeToolProgress,
     PlanUpdated,
@@ -32,6 +31,7 @@ from necli.core.models.agent_events import (
     ToolFinished,
     ToolStarted,
 )
+from necli.core.models.events import BackgroundJobEvent, BackgroundJobProgress
 from necli.interfaces.cli.ui.configuration.i18n import format_duration, t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.agent.background_view import attach_background_job, detach_background_job, update_background_job
@@ -152,11 +152,13 @@ class RichAgentPresenter:
             self._render_status(event=event)
         elif isinstance(event, AgentNotice):
             self._render_notice(event=event)
+        elif isinstance(event, BackgroundJobProgress):
+            update_background_job(job=event.job)
         elif isinstance(event, BackgroundJobEvent):
             if event.kind == "started":
                 manager = getattr(self.projection.context, "background_manager", None)
                 cancel_job = getattr(manager, "cancel_background", None)
-                attach_background_job(job=event.job, cancel_job=cancel_job, snapshot_output=getattr(manager, "snapshot_job_output", None))
+                attach_background_job(job=event.job, cancel_job=cancel_job, snapshot_output=getattr(manager, "snapshot_job_output", None), snapshot_job=getattr(manager, "snapshot_job_state", None))
             elif event.kind == "updated":
                 update_background_job(job=event.job)
             elif event.kind == "detached":

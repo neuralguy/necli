@@ -67,7 +67,6 @@ class InteractiveState:
 
     workdir: str = ""
     prompt_input: object = None
-    current_ctx: object = None
 
     mode_state: dict = field(
         default_factory=lambda: {"mode": "agent"}

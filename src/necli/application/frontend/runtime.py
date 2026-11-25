@@ -87,7 +87,6 @@ class FrontendRuntimeService:
 
     def set_mode(self, *, mode: str) -> None:
         """Update the active mode"""
-        previous_mode = self._agent_run.mode
         self._agent_run.mode = AgentMode(value=mode)
         self._agent_run.context.mode = mode
 

@@ -58,7 +58,6 @@ async def test_patch_validation_error_reaches_terminal_and_replay(
     executor = RegistryToolExecutor(
         registry=registry,
         catalog=catalog,
-        settings=settings,
         permission_policy=policy,
         event_sink=presenter,
         hooks=SimpleNamespace(run=lambda **kwargs: {}),

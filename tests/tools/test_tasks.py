@@ -62,6 +62,7 @@ async def test_shell_job_inspection_and_finished_delivery_through_executor(tmp_p
     services = factory(context=context, model=Mock(), interaction=None, background=True)
 
     try:
+        supervisor.start_background(command="sleep 30", cwd=str(tmp_path), env=dict(os.environ), visible=False, deliver_result=False)
         identifier = supervisor.start_background(command="sleep 0.3; echo task-marker", cwd=str(tmp_path), env=dict(os.environ), source_tool_call_id="source")
         delegated = asyncio.create_task(coro=asyncio.sleep(delay=0), name="subagent-run-test")
         context.background_tasks.add(delegated)
@@ -69,7 +70,7 @@ async def test_shell_job_inspection_and_finished_delivery_through_executor(tmp_p
         context.tool_catalog = services.catalog
         active = (await execute_and_show_async(calls=[ToolCall(command="tasks", tool_name="tasks", args={})], event_handler=NullEventSink(), context=context))[0]
         await delegated
-        job = json.loads(s=active.output)["shell_jobs"][0]
+        job, = json.loads(s=active.output)["shell_jobs"]
         assert job["id"] == identifier
         assert job["status"] == "running"
         assert job["source_tool_call_id"] == "source"
@@ -81,7 +82,11 @@ async def test_shell_job_inspection_and_finished_delivery_through_executor(tmp_p
             time.sleep(0.01)
 
         finished = await services.executor.execute(call=ToolCall(command="tasks", tool_name="tasks", args={"id": identifier}), working_directory=tmp_path)
-        assert "task-marker" in finished.output
+        assert finished.data["shell_jobs"][0]["output"] == "task-marker\n"
+        default = await services.executor.execute(call=ToolCall(command="tasks", tool_name="tasks", args={}), working_directory=tmp_path)
+        assert default.data["shell_jobs"] == []
+        history = await services.executor.execute(call=ToolCall(command="tasks", tool_name="tasks", args={"include_finished": True}), working_directory=tmp_path)
+        assert [job["id"] for job in history.data["shell_jobs"]] == [identifier]
         assert 0 <= finished.data["shell_jobs"][0]["elapsed_seconds"] < 5
         assert supervisor.has_pending_finished()
         empty = await services.executor.execute(call=ToolCall(command="tasks", tool_name="tasks", args={}), working_directory=tmp_path)

@@ -2,15 +2,14 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True, slots=True)
-class BackgroundJobSnapshot:
-    """Carry immutable managed job facts without process or supervisor references"""
+class BackgroundJobState:
+    """Carry immutable managed job metadata without retained output"""
 
     id: str
     command: str
     cwd: str
     source_tool_call_id: str
     status: str
-    output: str
     exit_code: int
     started_at: float
     finished_at: float
@@ -20,6 +19,13 @@ class BackgroundJobSnapshot:
     deliver_result: bool
     visible: bool
     timeout: float
+
+
+@dataclass(frozen=True, slots=True)
+class BackgroundJobSnapshot(BackgroundJobState):
+    """Carry managed job metadata and the complete retained output"""
+
+    output: str
 
 
 @dataclass(frozen=True, slots=True)

@@ -353,7 +353,6 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState, *, h
     new_session = await state.frontend_sessions.switch_session(agent_run=agent_run, session_id=session_id)
 
     state._last_compress_round = new_session.compression_round_count
-    state._auto_compress_last_msg = -1
     state.session = new_session
 
     state.pending_context = None
@@ -520,7 +519,6 @@ async def _handle_new_chat(state: InteractiveState, *, delete_current: bool = Fa
     state._round_compress_pending = None
     state._round_compress_rounds = 0
     state._last_compress_round = 0
-    state._auto_compress_last_msg = -1
 
     state.msg_num = 0
     state.pending_context = None
@@ -591,7 +589,6 @@ async def _handle_branch(state: InteractiveState) -> None:
     state._round_compress_pending = None
     state._round_compress_rounds = 0
     state._last_compress_round = new_session.compression_round_count
-    state._auto_compress_last_msg = -1
     state.session = new_session
 
     state.msg_num = new_session.message_count

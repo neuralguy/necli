@@ -370,7 +370,7 @@ class SubagentTracker:
 
             self._shell.invalidate()
 
-    def stop(self) -> None:
+    def stop(self, *, run_id: str = "") -> None:
         """Detach this tracker and print its final compact summary once"""
         if self._stopped:
             return
@@ -381,6 +381,7 @@ class SubagentTracker:
 
             self._session.add_subagent_run(
                 {
+                    "run_id": run_id,
                     "name": self._name,
                     "created_at": time.time(),
                     "elapsed": self._total_elapsed(),

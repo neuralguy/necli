@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Callable, Sequence
 from typing import Literal, Protocol
 
-from necli.core.models.background import BackgroundJobSnapshot, BackgroundTaskNotification
+from necli.core.models.background import BackgroundJobSnapshot, BackgroundJobState, BackgroundTaskNotification
 from necli.core.models.tools import ToolResult
 from necli.core.ports.events import EventSink
 
@@ -68,8 +68,11 @@ class BackgroundProcessControl(Protocol):
     def snapshot(self, *, job_id: str) -> BackgroundJobSnapshot | None:
         """Read the current immutable job state or report absence"""
 
-    def snapshots(self) -> tuple[BackgroundJobSnapshot, ...]:
-        """Read immutable snapshots of all managed jobs"""
+    def snapshot_job_state(self, *, job_id: str) -> BackgroundJobState | None:
+        """Read immutable job metadata without assembling retained output"""
+
+    def snapshots(self, *, job_id: str | None = None, visible_only: bool = False, include_finished: bool = True) -> tuple[BackgroundJobSnapshot, ...]:
+        """Read complete retained snapshots matching the requested job filters"""
 
     def snapshot_job_output(self, *, job_id: str, max_chars: int | None = None) -> str:
         """Read retained output for one managed job"""

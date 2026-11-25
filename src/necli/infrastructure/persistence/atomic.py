@@ -10,6 +10,19 @@ from pathlib import Path
 from typing import Any
 
 
+def sync_directory(*, directory: Path) -> None:
+    """Synchronize directory entries on supported systems"""
+    if os.name == "nt":
+        return
+
+    descriptor = os.open(path=directory, flags=os.O_RDONLY)
+
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
     """Replace *path* atomically after a complete temporary-file write.
 

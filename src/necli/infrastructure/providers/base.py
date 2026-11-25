@@ -5,13 +5,15 @@ import codecs
 import json
 import threading
 import time
-from collections.abc import AsyncIterator
-from contextlib import aclosing
+from collections.abc import AsyncIterator, Mapping
+from contextlib import aclosing, asynccontextmanager
 from contextvars import ContextVar
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any
 
 import httpx
 
+from necli.application.model_request_scope import current_model_request_scope
 from necli.core.json_parser import loads_lenient
 from necli.core.models.provider_messages import (
     AIMessage,
@@ -28,6 +30,30 @@ from necli.infrastructure.providers.stream_response import finalize_openai_chat_
 from necli.infrastructure.providers.tool_schemas import _tools_for_model
 
 _SUPPORTED_PROXY_SCHEMES: tuple[str, ...] = ("http://", "https://", "socks5://", "socks5h://")
+
+
+async def _finish_http_body(
+    *,
+    body: AsyncIterator[bytes],
+    headers: Mapping[str, str],
+    transport_errors: tuple[type[Exception], ...] = (httpx.TransportError, httpx.DecodingError),
+) -> None:
+    """Consume framed HTTP bodies after the final SSE event when pooling can reuse the socket"""
+    if current_model_request_scope() is None or headers.get("connection", "").lower() == "close":
+        return
+
+    if "content-length" not in headers and "transfer-encoding" not in headers:
+        return
+
+    async def drain() -> None:
+        """Read through the end of the HTTP body without parsing more events"""
+        async for _ in body:
+            pass
+
+    try:
+        await asyncio.wait_for(fut=drain(), timeout=1.0)
+    except (asyncio.TimeoutError, *transport_errors) as error:
+        logger.debug(f"Completed SSE stream could not release a reusable connection: {error!r}")
 
 
 def _normalize_proxy_value(proxy: str) -> str:
@@ -221,6 +247,28 @@ class BaseProvider:
             kwargs["proxy"] = proxy
 
         return kwargs
+
+    @asynccontextmanager
+    async def _httpx_client(self, *, dynamic_timeout: int, api_format: str = "openai_compatible"):
+        """Lease a client by effective proxy without retaining request cookies or timeout"""
+        options = self._http_client_kwargs(dynamic_timeout=dynamic_timeout)
+        timeout = options.pop("timeout", httpx.USE_CLIENT_DEFAULT)
+        scope = current_model_request_scope()
+
+        if scope is None:
+            async with httpx.AsyncClient(**options) as client:
+                yield client, timeout
+
+            return
+
+        client = scope.acquire(
+            key=("httpx", api_format, options.get("proxy"), options.get("transport")),
+            create=lambda: httpx.AsyncClient(
+                cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=())), **options,
+            ),
+            close=httpx.AsyncClient.aclose,
+        )
+        yield client, timeout
 
     def _main_credential_index(self) -> int:
         for index, credential in enumerate(self._api_credentials):
@@ -521,15 +569,14 @@ class BaseProvider:
         if api_raw_enabled():
             raw_events = []
 
-        client_kwargs = self._http_client_kwargs(dynamic_timeout)
-
         async with (
-            httpx.AsyncClient(**client_kwargs) as client,
+            self._httpx_client(dynamic_timeout=dynamic_timeout) as (client, timeout),
             client.stream(
-                "POST",
-                self._build_request_url(),
+                method="POST",
+                url=self._build_request_url(),
                 json=params,
                 headers=self._get_headers(),
+                timeout=timeout,
             ) as resp,
         ):
             if (
@@ -570,7 +617,9 @@ class BaseProvider:
                     )
                 )
 
-            async for raw_bytes in resp.aiter_bytes():
+            body = resp.aiter_bytes()
+
+            async for raw_bytes in body:
                 line_buffer += decoder.decode(raw_bytes)
 
                 while "\n" in line_buffer:
@@ -601,6 +650,9 @@ class BaseProvider:
                             content="",
                             response_metadata={"stream_complete": True},
                         )
+
+                        await _finish_http_body(body=body, headers=resp.headers)
+
                         return
 
                     try:
@@ -917,10 +969,9 @@ class BaseProvider:
 
         await self._throttle_rpm()
         headers = self._get_headers()
-        client_kwargs = self._http_client_kwargs(dynamic_timeout=dynamic_timeout)
 
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            resp = await client.post(url=url, json=params, headers=headers)
+        async with self._httpx_client(dynamic_timeout=dynamic_timeout) as (client, timeout):
+            resp = await client.post(url=url, json=params, headers=headers, timeout=timeout)
 
         if resp.status_code != 200:
             error_text = _format_api_error(

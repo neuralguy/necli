@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.38.1] — 2026-11-24
+
+Version 3.38.1 is a transport and rendering performance pass across model calls, background work, and live output
+
+### Changed
+
+- **HTTP connections are reused within a round** for both OpenAI-compatible and Anthropic transports
+- **Background processes are waited on by signal instead of polling**, and background updates no longer assemble the full output
+- **Schema selection and tool validation are faster**, as is live output handling in the terminal
+- Subagent progress was moved into the journal
+
+### Fixed
+
+- Fixed patch line statistics
+- Suppressed Telegram network retries
+
+### Removed
+
+- Removed dead code and merged duplicated helpers
+
 ## [3.38.0] — 2026-11-23
 
 Version 3.38 drives interface and Markdown colors from theme roles

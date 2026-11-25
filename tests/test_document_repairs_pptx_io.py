@@ -134,7 +134,6 @@ async def test_public_tool_rejects_schema_and_crop_sum_without_writing(tmp_path)
     executor = RegistryToolExecutor(
         registry=registry,
         catalog=RegistryToolCatalog(registry=registry, settings=settings),
-        settings=settings,
         permission_policy=SimpleNamespace(decide=AsyncMock(return_value=PermissionDecision(allowed=True))),
         event_sink=Mock(), hooks=hooks, diagnostics=Mock(), cancellation_factory=Mock(),
         mode=AgentMode.AGENT, handler_context=lambda **kwargs: use_working_dir(path=str(tmp_path)),

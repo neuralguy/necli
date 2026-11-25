@@ -1,96 +1,160 @@
+from __future__ import annotations
+
 import re
 import time
+from dataclasses import dataclass
 
 from rich.console import Console, Group
 from rich.text import Text
 
 from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings, ui_for_render
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, inline_md, is_markdown_block
 from necli.interfaces.cli.ui.agent.projection_context import CliAgentProjection
-from necli.interfaces.cli.ui.agent.tool_view import print_block
-from necli.interfaces.cli.ui.formatting import escape_md_underscores, latex_to_unicode
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
+from necli.interfaces.cli.ui.agent.tool_view import print_block
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings, ui_for_render
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.formatting import escape_md_underscores, latex_to_unicode
 from necli.interfaces.cli.ui.rendering import RichBridge
 
 _BLOCK_ZONE = "block"
 
 # Match a Markdown code-fence delimiter at the start of a line
-_FENCE_RE = re.compile(r"^\s*(```|~~~)")
-# Match an unordered or numbered Markdown list-item marker
-_LIST_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
+_FENCE_RE = re.compile(r"\s*(?:```|~~~)")
+# Match an unordered or numbered Markdown list-item marker followed by whitespace
+_LIST_RE = re.compile(r"\s*(?:[-*+]|\d+\.)\s+")
+# Match an ATX heading or a line consisting of a horizontal rule with optional whitespace
+_STANDALONE_RE = re.compile(r"#{1,6}\s|\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+# Find a non-whitespace character on a candidate blank line
+_NON_SPACE_RE = re.compile(r"\S")
 
 
-def _split_into_blocks(text: str) -> list[str]:
-    """Split accumulated Markdown into renderable block strings"""
-    lines = text.split("\n")
-    blocks: list[list[str]] = []
-    current: list[str] = []
-    in_fence = False
+@dataclass(slots=True, eq=False)
+class _BlockSpan:
+    """Locate a block in the source, with separate spans for normalized list gaps"""
 
-    def flush() -> None:
-        """Move the current logical block into the completed block list"""
-        nonlocal current
+    start: int
+    end: int
+    origin: int
+    first_list: bool = False
+    last_list: bool = False
+    previous: _BlockSpan | None = None
 
-        if current:
-            blocks.append(current)
-            current = []
+    def text(self, source: str) -> str:
+        """Materialize the block only when it is rendered or emitted"""
+        if self.previous is None:
+            return source[self.start:self.end]
 
-    for line in lines:
-        if in_fence:
-            current.append(line)
+        parts = []
+        span: _BlockSpan | None = self
 
-            if _FENCE_RE.match(line):
-                in_fence = False
-                flush()
+        while span is not None:
+            parts.append(source[span.start:span.end])
+            span = span.previous
 
-            continue
+        return "\n\n".join(reversed(parts))
 
-        if _FENCE_RE.match(line):
-            flush()
-            current.append(line)
-            in_fence = True
-            continue
 
-        if not line.strip():
-            flush()
-            continue
+class _BlockParser:
+    """Parse complete lines and preview the unfinished line without committing it"""
 
-        # Match a Markdown ATX heading marker followed by whitespace
-        heading = re.match(pattern=r"^#{1,6}\s", string=line)
-        # Match a Markdown horizontal rule made from hyphens, asterisks, or underscores
-        horizontal_rule = re.match(
-            pattern=r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$",
-            string=line,
-        )
+    def __init__(self) -> None:
+        """Start before the first unprocessed line"""
+        self.origin = 0
+        self.line_start = 0
+        self.in_fence = False
+        self.current: _BlockSpan | None = None
+        self.pending: _BlockSpan | None = None
 
-        if heading or horizontal_rule:
-            flush()
-            current.append(line)
-            flush()
-            continue
+    def _flush(self, source: str, closed: list[_BlockSpan]) -> None:
+        """Keep the last block pending so another list item can join it"""
+        current = self.current
 
-        current.append(line)
+        if current is None:
+            return
 
-    flush()
-    raw = ["\n".join(b) for b in blocks]
-    merged: list[str] = []
+        pending = self.pending
 
-    for b in raw:
-        first = b.split("\n", 1)[0]
+        if pending is not None:
+            if pending.last_list and current.first_list:
+                if current.start == pending.end + 2 and source[pending.end:current.start] == "\n\n":
+                    current = _BlockSpan(start=pending.start, end=current.end, last_list=current.last_list, previous=pending.previous, origin=pending.origin)
+                else:
+                    current = _BlockSpan(start=current.start, end=current.end, last_list=current.last_list, previous=pending, origin=pending.origin)
+            else:
+                closed.append(pending)
 
-        if merged:
-            prev_last = merged[-1].rsplit("\n", 1)[-1]
+        self.pending = current
+        self.current = None
+
+    def _line(self, source: str, end: int, closed: list[_BlockSpan]) -> None:
+        """Advance fence and block state for one source line"""
+        start = self.line_start
+        fence = bool(_FENCE_RE.match(source, start, end))
+
+        current = self.current
+
+        if current is not None and self.in_fence:
+            self.current = _BlockSpan(start=current.start, end=end, origin=current.origin)
+
+            if fence:
+                self.in_fence = False
+                self._flush(source=source, closed=closed)
+
+            return
+
+        if fence or _STANDALONE_RE.match(source, start, end):
+            self._flush(source=source, closed=closed)
+            self.current = _BlockSpan(start=start, end=end, origin=start)
+            self.in_fence = fence
+
+            if not fence:
+                self._flush(source=source, closed=closed)
+
+            return
+
+        if not _NON_SPACE_RE.search(source, start, end):
+            self._flush(source=source, closed=closed)
+            return
+
+        list_item = bool(_LIST_RE.match(source, start, end))
+
+        if current is None:
+            self.current = _BlockSpan(start=start, end=end, first_list=list_item, last_list=list_item, origin=start)
         else:
-            prev_last = ""
+            self.current = _BlockSpan(start=current.start, end=end, first_list=current.first_list, last_list=list_item, origin=current.origin)
 
-        if merged and _LIST_RE.match(first) and _LIST_RE.match(prev_last):
-            merged[-1] = merged[-1] + "\n\n" + b
-        else:
-            merged.append(b)
+    def advance(self, source: str, from_offset: int) -> list[_BlockSpan]:
+        """Consume only newly terminated lines"""
+        closed: list[_BlockSpan] = []
+        end = source.find("\n", from_offset)
 
-    return merged
+        while end >= 0:
+            self._line(source=source, end=end, closed=closed)
+            self.line_start = end + 1
+            end = source.find("\n", self.line_start)
+
+        return closed
+
+    def preview(self, source: str, closed: list[_BlockSpan]) -> _BlockSpan | None:
+        """Apply the provisional line and restore the checkpoint before it"""
+        checkpoint = self.current, self.pending, self.in_fence
+        self._line(source=source, end=len(source), closed=closed)
+        self._flush(source=source, closed=closed)
+        active = self.pending
+        self.current, self.pending, self.in_fence = checkpoint
+        return active
+
+    def discard_before(self, start: int) -> None:
+        """Drop the checkpoint parts preceding the active block"""
+        self.origin = start
+
+        if self.pending is not None and self.pending.origin < start:
+            self.pending = None
+
+        if self.current is not None and self.current.origin < start:
+            self.current = None
+            self.in_fence = False
 
 
 class BlockStreamer:
@@ -110,12 +174,12 @@ class BlockStreamer:
         self.projection = projection
         self._printed_blocks: int = 0
         self._emitted_blocks: list[str] = []
-        self._active_text: str = ""
+        self._active: tuple[str, _BlockSpan] | None = None
         self._live: bool = False
         self._done: bool = False
         self._emitted_any: bool = False
         self._source: str = ""
-        self._parse_offset: int = 0
+        self._parser = _BlockParser()
         self._live_cache: tuple[tuple, str] | None = None
         self._live_rendered_at = 0.0
 
@@ -194,7 +258,7 @@ class BlockStreamer:
         if self._live:
             return
 
-        if not self._active_text:
+        if self._active is None:
             return
 
         sh = get_shell()
@@ -216,7 +280,9 @@ class BlockStreamer:
             theme_revision = None
 
         now = time.monotonic()
-        key = (self._active_text, self._printed_blocks, self._emitted_any, self.console.width, id(settings), theme_revision)
+        assert self._active is not None
+        source, active = self._active
+        key = (active, self._printed_blocks, self._emitted_any, self.console.width, id(settings), theme_revision)
 
         if theme_revision is not None and self._live_cache is not None:
             cached_key, cached_ansi = self._live_cache
@@ -228,7 +294,7 @@ class BlockStreamer:
                 return cached_ansi
 
         inner = self._make_renderable(
-            block_text=self._active_text,
+            block_text=active.text(source=source),
             is_first=self._printed_blocks == 0,
         )
 
@@ -257,27 +323,34 @@ class BlockStreamer:
         if self._done:
             return
 
-        if full_text == self._source:
+        incremental = full_text.startswith(self._source)
+        from_offset = len(self._source)
+
+        if incremental and len(full_text) == from_offset:
             return
 
-        # Previously emitted blocks never need parsing again. Keep the start
-        # of the one unfinished block and scan only its growing suffix.
-        incremental = self._parse_offset > 0 and full_text.startswith(self._source)
-        suffix = full_text[self._parse_offset:] if incremental else full_text
-        blocks = _split_into_blocks(text=suffix)
+        if not incremental:
+            self._parser = _BlockParser()
+            from_offset = 0
+
+        closed = self._parser.advance(source=full_text, from_offset=from_offset)
+        active = self._parser.preview(source=full_text, closed=closed)
         self._source = full_text
 
-        if not blocks:
-            self._parse_offset = 0
+        if active is None:
             return
 
-        closed = blocks[:-1]
-        new_closed = closed if incremental else closed[len(self._emitted_blocks):]
+        if not incremental or self._parser.origin == 0:
+            closed = closed[len(self._emitted_blocks):]
 
-        if new_closed:
+        if active.origin > self._parser.origin:
+            self._parser.discard_before(start=active.origin)
+
+        if closed:
             self._stop_live()
 
-            for block in new_closed:
+            for span in closed:
+                block = span.text(source=full_text)
                 self._print_block(
                     block_text=block,
                     is_first=len(self._emitted_blocks) == 0,
@@ -285,16 +358,11 @@ class BlockStreamer:
                 self._emitted_blocks.append(block)
 
             self._printed_blocks = len(self._emitted_blocks)
-            self._active_text = ""
 
-        new_active = blocks[-1]
-        # Some Markdown list merges normalize blank separators. If the exact
-        # block is not in the original source, fall back to full parsing.
-        active_start = full_text.rfind(new_active)
-        self._parse_offset = active_start if active_start >= 0 else 0
+        previous = self._active
 
-        if new_active != self._active_text:
-            self._active_text = new_active
+        if closed or not incremental or previous is None or active.end != previous[1].end or active.start != previous[1].start:
+            self._active = full_text, active
 
             if not self._live:
                 self._start_live()
@@ -311,17 +379,18 @@ class BlockStreamer:
 
         self._stop_live()
 
-        if self._active_text:
+        if self._active is not None:
+            source, active = self._active
             self._print_block(
-                block_text=self._active_text,
+                block_text=active.text(source=source),
                 is_first=self._printed_blocks == 0,
             )
 
-        self._active_text = ""
+        self._active = None
         self._printed_blocks = 0
         self._emitted_blocks = []
         self._source = ""
-        self._parse_offset = 0
+        self._parser = _BlockParser()
         self._live_cache = None
         self._done = True
         self._emitted_any = False
@@ -329,11 +398,11 @@ class BlockStreamer:
     def reset(self) -> None:
         """Clear state for a new compact response segment"""
         self._stop_live()
-        self._active_text = ""
+        self._active = None
         self._printed_blocks = 0
         self._emitted_blocks = []
         self._source = ""
-        self._parse_offset = 0
+        self._parser = _BlockParser()
         self._live_cache = None
         self._done = False
         self._emitted_any = False
@@ -341,4 +410,4 @@ class BlockStreamer:
     @property
     def has_active(self) -> bool:
         """Report whether a live or pending active block exists"""
-        return self._live or bool(self._active_text)
+        return self._active is not None

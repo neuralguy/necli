@@ -71,7 +71,6 @@ class RegistryRunToolServicesFactory:
         executor = RegistryToolExecutor(
             registry=registry,
             catalog=catalog,
-            settings=self.settings,
             permission_policy=context.permission_policy,
             event_sink=context.event_handler,
             hooks=self.hooks,

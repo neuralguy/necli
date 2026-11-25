@@ -5,6 +5,7 @@ import contextvars
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 
+from necli.application.model_request_scope import model_request_scope
 from necli.core.models.agent_exceptions import TurnStateError
 from necli.core.models.agent import TokenUsage, TurnResult, TurnState
 
@@ -145,7 +146,9 @@ class AgentTurn:
         self.transition_to(next_state=TurnState.REQUESTING_MODEL)
 
         try:
-            text = await self._operation()
+            async with model_request_scope():
+                text = await self._operation()
+
             interrupted = text == "[Interrupted]" or self._is_interrupted()
 
             if interrupted:

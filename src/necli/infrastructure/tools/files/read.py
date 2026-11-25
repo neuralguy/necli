@@ -12,13 +12,13 @@ from necli.application.workspace_context import resolve_path
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolDescriptor, ToolPolicy
-from necli.infrastructure.persistence.session_payloads import SessionPayloads
-from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.persistence.session_payloads import SessionPayloads
 from necli.infrastructure.tools.files.docx_tool import read_docx_compact
 from necli.infrastructure.tools.files.pptx_tool import read_pptx_compact
-from necli.core.models.tools import ToolCall, ToolResult
+from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+
 
 def _rows_to_markdown(row_iter: Iterable[Iterable[Any]]) -> str:
     """Render every table row as Markdown without omitting cells or rows"""
@@ -254,6 +254,8 @@ def _read_file_content(
                 payloads = SessionPayloads(root=path.parent.parent)
                 data = payloads.materialize(session_id=path.parent.name, value=data)
                 content = StringIO(initial_value=json.dumps(obj=data, ensure_ascii=False, indent=2))
+                offset = 0
+                numbering = "partial"
             elif extractor is not None:
                 if extractor is _read_excel:
                     file_format = "excel"

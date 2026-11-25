@@ -29,8 +29,6 @@ from necli.interfaces.cli.ui.configuration.themes import (
     set_theme,
 )
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
-from necli.interfaces.cli.ui.menu import run_ui_sync
-from necli.interfaces.cli.ui.onboarding_standalone import DirectOnboardingUi
 
 
 def needs_onboarding(*, settings: SettingsPort) -> bool:
@@ -470,8 +468,3 @@ async def run_onboarding_async(*, providers: ProviderService, settings: Settings
     mark_onboarded(settings=settings)
 
     _clear_screen()
-
-
-def run_onboarding(*, providers: ProviderService, settings: SettingsPort) -> None:
-    """Run the asynchronous onboarding flow from synchronous startup code"""
-    run_ui_sync(coro=run_onboarding_async(providers=providers, settings=settings, ui=DirectOnboardingUi()), shell=get_shell())

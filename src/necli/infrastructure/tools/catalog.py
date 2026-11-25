@@ -4,7 +4,7 @@ from dataclasses import replace
 from necli.core.models.mode import AgentMode
 from necli.core.models.tools import ToolDescriptor
 from necli.core.ports.settings import SettingsPort
-from necli.infrastructure.tools.runtime.catalog import ToolRegistry
+from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegistry
 
 
 class RegistryToolCatalog:
@@ -33,33 +33,49 @@ class RegistryToolCatalog:
 
     def is_enabled(self, *, name: str) -> bool:
         """Apply persisted disabled names while honoring always-enabled policy"""
-        descriptor = self.get(name=name)
+        tool = self.registry.get(name=name)
 
-        if descriptor is None:
+        if tool is None:
             return False
 
-        return descriptor.policy.always_enabled or name not in self.settings.get(key="disabled_tools", default=[])
+        return tool.descriptor.policy.always_enabled or name not in self.settings.get(key="disabled_tools", default=[])
 
-    def descriptors(self, *, mode: AgentMode) -> tuple[ToolDescriptor, ...]:
-        """Return isolated effective schemas for enabled available tools"""
-        descriptors = []
+    def available_descriptor(self, *, tool: RegisteredTool, mode: AgentMode) -> ToolDescriptor | None:
+        """Resolve a mode-specific descriptor for an enabled tool without copying its schema"""
         availability_mode = mode
 
         if mode == AgentMode.SWARM:
             availability_mode = AgentMode.AGENT
 
+        if availability_mode not in tool.descriptor.policy.allowed_modes:
+            return None
+
+        return self._project_descriptor(tool=tool, mode=mode)
+
+    def _project_descriptor(self, *, tool: RegisteredTool, mode: AgentMode) -> ToolDescriptor | None:
+        """Check live availability and resolve the schema for the supplied mode"""
+        if tool.available is not None and not tool.available():
+            return None
+
+        if tool.mode_schema is not None:
+            return replace(tool.descriptor, input_schema=tool.mode_schema(mode=mode.value))
+
+        return tool.descriptor
+
+    def descriptors(self, *, mode: AgentMode, exclude: str | None = None) -> tuple[ToolDescriptor, ...]:
+        """Return isolated effective schemas, excluding a tool already found unavailable"""
+        disabled = self.settings.get(key="disabled_tools", default=[])
+        descriptors = []
+
         for tool in self.registry.values():
-            if not self.is_enabled(name=tool.descriptor.name) or availability_mode not in tool.descriptor.policy.allowed_modes:
+            name = tool.descriptor.name
+
+            if name == exclude or (not tool.descriptor.policy.always_enabled and name in disabled):
                 continue
 
-            if tool.available is not None and not tool.available():
-                continue
+            descriptor = self.available_descriptor(tool=tool, mode=mode)
 
-            schema = tool.descriptor.input_schema
-
-            if tool.mode_schema is not None:
-                schema = tool.mode_schema(mode=mode.value)
-
-            descriptors.append(replace(tool.descriptor, input_schema=deepcopy(x=dict(schema))))
+            if descriptor is not None:
+                descriptors.append(replace(descriptor, input_schema=deepcopy(x=dict(descriptor.input_schema))))
 
         return tuple(descriptors)

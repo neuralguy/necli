@@ -85,7 +85,7 @@ def build_terminal_invocation():
             )))
 
         executor = RegistryToolExecutor(
-            registry=private_registry, catalog=private_catalog, settings=settings,
+            registry=private_registry, catalog=private_catalog,
             permission_policy=permission_policy, event_sink=NullEventSink(), hooks=hooks,
             diagnostics=diagnostics, cancellation_factory=cancel_factory, mode=AgentMode.AGENT,
             handler_context=_handler_directory, bind_cancellation=lambda *, cancellation: scope.update(value=cancellation),

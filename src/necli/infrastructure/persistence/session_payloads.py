@@ -8,7 +8,7 @@ from pathlib import Path
 from necli.core.models.archive import ArchivedMapping, ArchiveReference
 from necli.core.models.session import ArchivedMessage, Message
 from necli.infrastructure.configuration.paths import safe_child_path
-from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.persistence.atomic import atomic_write_json, sync_directory
 
 
 class SessionPayloads:
@@ -46,21 +46,9 @@ class SessionPayloads:
             return key
 
         atomic_write_json(path=path, data=payload)
-        self.sync(directory=path.parent)
-        self.sync(directory=path.parent.parent)
+        sync_directory(directory=path.parent)
+        sync_directory(directory=path.parent.parent)
         return key
-
-    def sync(self, *, directory: Path) -> None:
-        """Synchronize directory entries after atomic publication on supported systems"""
-        if os.name == "nt":
-            return
-
-        descriptor = os.open(path=directory, flags=os.O_RDONLY)
-
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
 
     def reference(self, *, session_id: str, key: str) -> ArchiveReference:
         """Create an uncached reader for one immutable archive address"""
@@ -85,8 +73,8 @@ class SessionPayloads:
                     os.fsync(stream.fileno())
 
                 os.replace(src=temporary, dst=target)
-                self.sync(directory=target.parent)
-                self.sync(directory=target.parent.parent)
+                sync_directory(directory=target.parent)
+                sync_directory(directory=target.parent.parent)
             finally:
                 temporary.unlink(missing_ok=True)
 

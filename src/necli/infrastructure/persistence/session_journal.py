@@ -1,14 +1,38 @@
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 from necli.infrastructure.configuration.logger import logger
-from necli.infrastructure.persistence.atomic import atomic_write_json, atomic_write_text
+from necli.infrastructure.persistence.atomic import (
+    atomic_write_json,
+    atomic_write_text,
+    sync_directory,
+)
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 
-def read_events(*, directory: Path) -> Iterator[dict]:
-    """Read committed lines and report an incomplete final write after termination"""
+@contextmanager
+def lock_journal(*, directory: Path) -> Iterator[None]:
+    """Serialize writers and snapshot publication across journal replacements"""
+    with (directory / "journal.lock").open(mode="a+b") as stream:
+        if os.name == "nt":
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+
+        yield
+
+
+def read_events(*, directory: Path, include_worker_tools: bool = True, include_checkpoint: bool = False) -> Iterator[dict]:
+    """Read complete records, omitting large worker payloads for metadata queries"""
     path = directory / "journal.jsonl"
 
     if not path.exists():
@@ -20,52 +44,86 @@ def read_events(*, directory: Path) -> Iterator[dict]:
                 logger.warning(f"session journal has an interrupted final write: {path}")
                 return
 
-            yield json.loads(s=line)
+            if not include_worker_tools and line.startswith((b'{"kind":"subagent_tool_started",', b'{"kind":"subagent_tool_finished",')):
+                continue
+
+            event = json.loads(s=line)
+
+            if include_checkpoint or event["kind"] != "checkpoint":
+                yield event
 
 
-def append_event(*, directory: Path, event: dict) -> None:
+def _line(*, event: dict, position: int) -> str:
+    """Encode a record with its sequence at the end for bounded append reads"""
+    data = {**event}
+    data.pop("position", None)
+    data["position"] = position
+    return json.dumps(obj=data, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
+def _end_position(*, stream: BinaryIO, size: int) -> int:
+    """Read the final committed sequence without decoding the preceding payload"""
+    stream.seek(max(0, size - 64))
+    suffix = stream.read().rsplit(b"\n", 2)[-2].rpartition(b',"position":')[2]
+
+    if suffix.endswith(b"}") and suffix[:-1].isdigit():
+        return int(suffix[:-1])
+
+    return 0
+
+
+def append_event(*, directory: Path, event: dict) -> int:
     """Append and synchronize one record without serializing the conversation archive"""
     directory.mkdir(parents=True, exist_ok=True)
-    history = directory / "history.json"
-
-    if not history.exists():
-        atomic_write_json(path=history, data={**event.get("metadata", {}), "messages": []})
-
     path = directory / "journal.jsonl"
-    payload = json.dumps(obj=event, ensure_ascii=False).encode(encoding="utf-8") + b"\n"
 
-    with path.open(mode="a+b") as stream:
-        stream.seek(0, os.SEEK_END)
-        size = stream.tell()
+    with lock_journal(directory=directory):
+        history = directory / "history.json"
 
-        if size:
-            stream.seek(-1, os.SEEK_END)
+        if not history.exists():
+            atomic_write_json(path=history, data={**event.get("metadata", {}), "messages": []})
 
-            if stream.read(1) != b"\n":
-                logger.warning(f"session journal discarding an interrupted final write: {path}")
-                position = size
+        with path.open(mode="a+b") as stream:
+            stream.seek(0, os.SEEK_END)
+            size = stream.tell()
+            position = 0
 
-                while position:
-                    start = max(0, position - 8192)
-                    stream.seek(start)
-                    block = stream.read(position - start)
-                    boundary = block.rfind(b"\n")
+            if size:
+                stream.seek(-1, os.SEEK_END)
 
-                    if boundary >= 0:
-                        stream.truncate(start + boundary + 1)
-                        break
+                if stream.read(1) != b"\n":
+                    logger.warning(f"session journal discarding an interrupted final write: {path}")
 
-                    position = start
-                else:
-                    stream.truncate(0)
+                    while size:
+                        start = max(0, size - 8192)
+                        stream.seek(start)
+                        block = stream.read(size - start)
+                        boundary = block.rfind(b"\n")
 
-        stream.seek(0, os.SEEK_END)
-        stream.write(payload)
-        stream.flush()
-        os.fsync(stream.fileno())
+                        if boundary >= 0:
+                            size = start + boundary + 1
+                            break
+
+                        size = start
+
+                    stream.truncate(size)
+
+                if size:
+                    position = _end_position(stream=stream, size=size)
+
+            position += 1
+            stream.write(_line(event=event, position=position).encode(encoding="utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
+
+        if not size:
+            sync_directory(directory=directory)
+            sync_directory(directory=directory.parent)
+
+    return position
 
 
-def unresolved_events(*, events: Iterator[dict]) -> tuple[dict | None, dict[str, dict]]:
+def unresolved_events(*, events: Iterable[dict]) -> tuple[dict | None, dict[str, dict]]:
     """Retain only the latest unfinished response and per-call execution outcomes"""
     pending = {}
     stream = None
@@ -97,14 +155,14 @@ def unresolved_events(*, events: Iterator[dict]) -> tuple[dict | None, dict[str,
     return stream, pending
 
 
-def compact_events(*, directory: Path, messages: list[dict]) -> None:
-    """Atomically retain only activity absent from the completed archive snapshot"""
+def compact_events(*, directory: Path, events: list[dict], messages: list[dict], position: int) -> None:
+    """Retain unresolved main activity and every event beyond the snapshot boundary"""
     path = directory / "journal.jsonl"
 
     if not path.exists():
         return
 
-    stream, pending = unresolved_events(events=read_events(directory=directory))
+    stream, pending = unresolved_events(events=(event for event in events if event.get("position", 0) <= position))
     results = {result.get("source_call_id", result.get("execution_record", {}).get("call", {}).get("id")) for message in messages for result in message.get("tool_results", [])}
     results.update(call_id for message in messages for call_id in message.get("archived_result_ids", []))
     retained = [event for call_id, event in pending.items() if call_id not in results]
@@ -112,31 +170,46 @@ def compact_events(*, directory: Path, messages: list[dict]) -> None:
     if stream is not None and not any(message["id"] == stream["id"] for message in messages):
         retained.insert(0, stream)
 
-    atomic_write_text(path=path, text="".join(json.dumps(obj=event, ensure_ascii=False) + "\n" for event in retained))
+    retained.extend(event for event in events if event["kind"] != "checkpoint" and event.get("position", 0) > position)
+    watermark = max(position, max((event.get("position", 0) for event in events), default=0))
+    retained.append({"kind": "checkpoint", "position": watermark})
+    text = "".join(_line(event=event, position=event.get("position", 0)) for event in retained)
+    atomic_write_text(path=path, text=text)
+    sync_directory(directory=directory)
 
 
-def recover_history(*, directory: Path, data: dict) -> dict:
+def unapplied_progress(*, events: Iterable[dict], position: int) -> Iterator[dict]:
+    """Yield worker events not included in the supplied snapshot"""
+    return (event for event in events if event["kind"].startswith("subagent_") and event["position"] > position)
+
+
+def recover_history(*, events: list[dict], data: dict) -> dict:
     """Merge incremental messages and interrupted activity into the stored archive"""
     messages = list(data.get("messages", []))
-    ids = {message.get("id") for message in messages}
+    by_id = {message.get("id"): message for message in messages}
+    position = data.get("journal_position", 0)
 
-    for event in read_events(directory=directory):
+    for event in events:
         if event["kind"] != "message":
             continue
 
         message = event["message"]
 
-        if message["id"] not in ids:
+        if event.get("position", 0) > position:
+            for message_id, tokens in event.get("token_updates", {}).items():
+                by_id[message_id]["tokens"] = tokens
+
+        if message["id"] not in by_id:
             messages.append(message)
-            ids.add(message["id"])
+            by_id[message["id"]] = message
             data.update(event["metadata"])
 
-    stream, pending = unresolved_events(events=read_events(directory=directory))
+    stream, pending = unresolved_events(events=events)
     results = {result.get("source_call_id", result.get("execution_record", {}).get("call", {}).get("id")) for message in messages for result in message.get("tool_results", [])}
 
     results.update(call_id for message in messages for call_id in message.get("archived_result_ids", []))
 
-    if stream is not None and stream["id"] not in ids and (stream["text"] or stream["reasoning"]):
+    if stream is not None and stream["id"] not in by_id and (stream["text"] or stream["reasoning"]):
         content = stream["text"]
 
         if stream["kind"] == "stream":

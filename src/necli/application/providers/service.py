@@ -49,10 +49,6 @@ class ProviderService:
         """Discover provider models"""
         return self._admin.discover_models(provider_id=provider_id)
 
-    def get_usage(self, provider_id: str) -> UsageSnapshot:
-        """Return provider usage information"""
-        return self._admin.get_usage(provider_id=provider_id)
-
     def set_prompt_cache(self, provider_id: str, enabled: bool) -> bool:
         """Set provider prompt-cache behavior"""
         return self._admin.set_prompt_cache(provider_id=provider_id, enabled=enabled)

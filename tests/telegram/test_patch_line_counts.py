@@ -11,7 +11,7 @@ from necli.interfaces.telegram.event_mirror import line_stats
         (2, 0, 0, " · ~2"),
         (0, 3, 0, " · +3"),
         (0, 0, 4, " · -4"),
-        (2, 3, 4, " · ~2 +3 -4"),
+        (2, 3, 4, " · +3 -4 ~2"),
     ],
 )
 def test_patch_summary_omits_zero_counts(*, changed, added, removed, expected):

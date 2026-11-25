@@ -76,7 +76,6 @@ async def execute_subagent(*, call, context, background=True, mode="agent"):
     context.tool_executor = RegistryToolExecutor(
         registry=registry,
         catalog=catalog,
-        settings=settings,
         permission_policy=SimpleNamespace(decide=allow),
         event_sink=context.event_handler,
         hooks=SimpleNamespace(run=lambda **kwargs: {}),

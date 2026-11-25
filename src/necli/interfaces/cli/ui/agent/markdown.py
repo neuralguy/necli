@@ -99,7 +99,6 @@ class ResponseMarkdown(Markdown):
 
         super().__init__(markup=markup, style=style)
         self.code_theme = syntax_theme()
-        self.inline_code_theme = self.code_theme
         self.leading_list_space = leading_list_space
 
     def __rich_console__(

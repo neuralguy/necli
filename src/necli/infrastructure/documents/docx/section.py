@@ -177,11 +177,6 @@ def apply_section_settings(sect_pr_xml: str, s: dict) -> str:
     else:
         xml = re.sub(r"(<w:sectPr[^>]*>)", r"\1" + pg_sz, xml, count=1)
 
-    def rep(tag, name, value):
-        if f'{name}="' in tag:
-            return re.sub(rf'{re.escape(name)}="-?\d+"', f'{name}="{value}"', tag)
-        return tag[:-2] + f' {name}="{value}"/>'
-
     m = re.search(r"<w:pgMar[^>]*/>", xml)
     gutter = _int_attr(m.group(0), "w:gutter", 0) if m else 0
     pg_mar = (

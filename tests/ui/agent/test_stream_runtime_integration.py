@@ -108,7 +108,6 @@ def _model_round(tmp_path, *, missing=False, interrupted=False):
     context.tool_executor = RegistryToolExecutor(
         registry=registry,
         catalog=catalog,
-        settings=settings,
         permission_policy=Permission(),
         event_sink=context.event_handler,
         hooks=SimpleNamespace(run=lambda **kwargs: {}),

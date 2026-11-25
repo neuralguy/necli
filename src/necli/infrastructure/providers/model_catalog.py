@@ -2,7 +2,6 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
-from necli.core.models.usage import input_cost_with_cache
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,19 +273,6 @@ def model_group_order(group: str) -> int:
             return index
 
     return len(MODEL_GROUPS)
-
-
-def cache_cost_params(usage: Mapping[str, int | float] | None) -> dict[str, int | float]:
-    """Extract prompt-cache billing parameters from provider usage"""
-    if usage is None:
-        usage = {}
-
-    return {
-        "cache_creation_tokens": int(usage.get("cache_creation") or 0),
-        "cache_creation_factor": float(usage.get("cache_creation_factor", 1.25)),
-        "cache_read_tokens": int(usage.get("cache_read") or 0),
-        "cache_read_factor": float(usage.get("cache_read_factor", 0.1)),
-    }
 
 
 def get_context_limit(model: str, *, providers: tuple[Mapping[str, object], ...] = ()) -> int:

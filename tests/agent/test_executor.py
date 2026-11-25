@@ -97,7 +97,6 @@ def execution(*, tmp_path, policy, handler=None):
     context.tool_executor = RegistryToolExecutor(
         registry=registry,
         catalog=catalog,
-        settings=settings,
         permission_policy=policy,
         event_sink=sink,
         hooks=SimpleNamespace(run=lambda **kwargs: {}),

@@ -5,9 +5,25 @@ from unittest.mock import patch
 import pytest
 from rich.console import Console
 
+from necli.application.workspace_context import get_working_dir
 from necli.interfaces.cli.ui.agent import stream_view
 
 pytestmark = pytest.mark.usefixtures("bound_ui_settings")
+
+
+def _extract(body, tool_name):
+    """Extract the live title argument from a new preview stream"""
+    preview = stream_view.ToolArgumentPreview()
+    preview.update(body=body)
+    return stream_view.extract_tool_argument(tool_name=tool_name, preview=preview)
+
+
+def _render(body, tool_name):
+    """Render the first frame of a tool preview"""
+    return stream_view.prepare_tool_preview(
+        body=body, tool_name=tool_name, primary=_extract(body=body, tool_name=tool_name),
+        workdir=get_working_dir(),
+    ).render(elapsed=0)
 
 
 @pytest.mark.parametrize(
@@ -36,28 +52,19 @@ def test_tool_preview_decodes_only_primary_argument(tool_name, key, value, compl
     if not complete:
         body = body[:-5]
 
-    decoder = json.JSONDecoder()
+    with patch.object(target=stream_view._JsonString, attribute="read", autospec=True, side_effect=stream_view._JsonString.read) as read:
+        primary = _extract(body=body, tool_name=tool_name)
 
-    with (
-        patch.object(target=stream_view.json, attribute="loads") as loads,
-        patch.object(
-            target=stream_view.json.JSONDecoder,
-            attribute="raw_decode",
-            wraps=decoder.raw_decode,
-        ) as raw_decode,
-    ):
-        primary = stream_view._partial_tool_primary_argument(body=body, tool_name=tool_name)
+    expected = value
 
     if isinstance(value, list):
         expected = ", ".join(value)
-        assert raw_decode.call_count == len(value)
+        assert read.call_count == len(value)
     else:
-        expected = value
-        assert raw_decode.call_count == 1
+        assert read.call_count == 1
 
     assert primary == (key, expected)
-    assert all(call.kwargs["idx"] < 80 for call in raw_decode.call_args_list)
-    loads.assert_not_called()
+    assert all(call.args[0].position < 80 for call in read.call_args_list)
 
 
 @pytest.mark.parametrize("tool_name", ["create_file", "patch_file"])
@@ -78,17 +85,7 @@ def test_tool_preview_decodes_only_primary_argument(tool_name, key, value, compl
 )
 def test_file_preview_handles_partial_and_escaped_paths(tool_name, body, expected):
     """Preserve path previews across partial JSON and escaped filename characters"""
-    assert stream_view._partial_tool_primary_argument(body=body, tool_name=tool_name) == expected
-
-
-@pytest.mark.parametrize("tool_name", ["create_file", "patch_file"])
-def test_file_preview_uses_attribute_path(tool_name):
-    """Retain filename previews supplied in the tool header"""
-    assert stream_view._partial_tool_primary_argument(
-        body="",
-        tool_name=tool_name,
-        attrs_header='path="src/example.py"',
-    ) == ("path", "src/example.py")
+    assert _extract(body=body, tool_name=tool_name) == expected
 
 
 @pytest.mark.parametrize("expanded", [False, True])
@@ -104,7 +101,7 @@ def test_tool_preview_rendering_preserves_expansion(monkeypatch, expanded, tool_
     """Show raw arguments only when the live tool preview is expanded"""
     monkeypatch.setattr(target=stream_view, name="is_expanded_preview", value=lambda: expanded)
     body = json.dumps(obj={key: value, "content": "unfinished content"})[:-2]
-    rendered = stream_view.render_partial_tool(body=body, tool_name=tool_name)
+    rendered = _render(body=body, tool_name=tool_name)
     parts = list(rendered.renderables)
 
     if isinstance(value, list):
@@ -128,7 +125,7 @@ def test_shell_preview_stays_on_one_terminal_row(monkeypatch, expanded):
     monkeypatch.setattr(target=stream_view, name="is_expanded_preview", value=lambda: expanded)
     command = 'printf "%s\\n" "hello"\nprintf "%s" "' + "x" * 130
     body = json.dumps(obj={"background": False, "command": command})[:-2]
-    rendered = stream_view.render_partial_tool(body=body, tool_name="shell")
+    rendered = _render(body=body, tool_name="shell")
     (header,) = rendered.renderables
     assert 'printf "%s\\n" "hello" printf "%s"' in header.plain
 
@@ -146,7 +143,7 @@ def test_patch_preview_shows_only_path(monkeypatch, expanded):
     """Show only the target path while a patch is being written in either mode"""
     monkeypatch.setattr(target=stream_view, name="is_expanded_preview", value=lambda: expanded)
     body = '{"path":"sample.py","patches":[{"find":"first","replace":"new'
-    rendered = stream_view.render_partial_tool(body=body, tool_name="patch_file")
+    rendered = _render(body=body, tool_name="patch_file")
     (header,) = rendered.renderables
 
     assert header.plain.partition("(")[2] == "sample.py)"
@@ -155,17 +152,11 @@ def test_patch_preview_shows_only_path(monkeypatch, expanded):
 def test_list_preview_does_not_decode_fourth_item():
     """Stop list decoding once the visible items and overflow marker are known"""
     body = json.dumps(obj={"queries": ["first", "second", "third", "x" * 50000]})
-    decoder = json.JSONDecoder()
-
-    with patch.object(
-        target=stream_view.json.JSONDecoder,
-        attribute="raw_decode",
-        wraps=decoder.raw_decode,
-    ) as raw_decode:
-        primary = stream_view._partial_tool_primary_argument(body=body, tool_name="web_search")
+    with patch.object(target=stream_view._JsonString, attribute="read", autospec=True, side_effect=stream_view._JsonString.read) as read:
+        primary = _extract(body=body, tool_name="web_search")
 
     assert primary == ("queries", "first, second, third, …")
-    assert raw_decode.call_count == 3
+    assert read.call_count == 3
 
 
 @pytest.mark.parametrize(
@@ -194,4 +185,24 @@ def test_list_preview_does_not_decode_fourth_item():
 )
 def test_tool_previews_decode_scalar_and_list_arguments(tool_name, body, expected):
     """Render complete and partial primary arguments without decoding other fields"""
-    assert stream_view._partial_tool_primary_argument(body=body, tool_name=tool_name) == expected
+    assert _extract(body=body, tool_name=tool_name) == expected
+
+
+def test_growing_argument_waits_for_complete_escapes_and_resets_on_replacement():
+    """Never expose a half escape or a high surrogate from a provisional string"""
+    preview = stream_view.ToolArgumentPreview()
+    body = '{"command":"start'
+
+    for delta, expected in [
+        ("\\", "start"), ("nnext", "start\nnext"),
+        ("\\uD8", "start\nnext"), ("3D", "start\nnext"),
+        ("\\", "start\nnext"), ("uDE", "start\nnext"),
+        ("80", "start\nnext🚀"), (r'\"', 'start\nnext🚀"'),
+        ('end"}', 'start\nnext🚀"end'),
+    ]:
+        body += delta
+        preview.update(body=body)
+        assert stream_view.extract_tool_argument(tool_name="shell", preview=preview) == ("command", expected)
+
+    preview.update(body='{"command":"replacement')
+    assert stream_view.extract_tool_argument(tool_name="shell", preview=preview) == ("command", "replacement")

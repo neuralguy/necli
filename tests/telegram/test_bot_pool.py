@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import multiprocessing
 import os
 from types import SimpleNamespace
@@ -18,6 +19,13 @@ from necli.infrastructure.tools.runtime.background import BackgroundSupervisor
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram import bridge as transport
 from necli.interfaces.telegram.bridge import TelegramBridge
+
+
+def test_telegram_polling_network_retry_logs_are_silent(caplog):
+    with caplog.at_level(level=logging.ERROR, logger="aiogram.dispatcher"):
+        transport.loggers.dispatcher.error("Failed to fetch updates - TelegramNetworkError")
+
+    assert not caplog.records
 
 
 class Settings:

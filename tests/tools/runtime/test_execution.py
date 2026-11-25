@@ -64,7 +64,6 @@ def runtime(tmp_path):
     executor = RegistryToolExecutor(
         registry=registry,
         catalog=catalog,
-        settings=settings,
         permission_policy=permissions,
         hooks=hooks,
         event_sink=events,
@@ -197,16 +196,18 @@ async def test_awaitable_dispatch(runtime):
 @pytest.mark.parametrize(
     "rejection, expected",
     [
-        ("unknown", "Unknown tool"),
-        ("disabled", "is disabled"),
-        ("mode", "not available"),
-        ("availability", "not available"),
-        ("arguments", "Invalid arguments"),
+        ("unknown", "Unknown tool 'ghost'. Available tools: echo, finish"),
+        ("disabled", "Tool 'echo' is disabled"),
+        ("mode", "Tool 'echo' is not available in planning mode. Available tools: finish"),
+        ("availability", "Tool 'echo' is not available in agent mode. Available tools: finish"),
+        ("arguments", "Invalid arguments for echo at $.count: 'bad' is not of type 'integer'"),
     ],
 )
 @pytest.mark.asyncio
 async def test_rejected_calls(runtime, rejection, expected):
     """Check rejected calls stop before permissions, hooks and dispatch"""
+    runtime.registry.register(tool=FINISH)
+
     if rejection == "unknown":
         runtime.call.tool_name = "ghost"
     elif rejection == "disabled":
@@ -221,12 +222,60 @@ async def test_rejected_calls(runtime, rejection, expected):
     result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
     assert result.status == "error"
     assert result.exit_code == 1
-    assert expected in result.output
+    assert result.output == expected
     assert result.source_call_id == runtime.call.id
     runtime.handler.assert_not_called()
     runtime.permissions.decide.assert_not_called()
     runtime.hooks.run.assert_not_called()
     runtime.binding.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_execute_resolves_only_the_requested_schema_until_catalog_is_needed(runtime):
+    """Use live mode, registration and availability without projecting unrelated tools on success"""
+    echo_available = Mock(return_value=True)
+    echo_schema = Mock(side_effect=[
+        {"properties": {"count": {"type": "integer", "default": 2}}},
+        {"properties": {"count": {"type": "string", "default": "swarm"}}},
+    ])
+    other_available = Mock(return_value=True)
+    other_schema = Mock(return_value={"type": "object"})
+    runtime.registry.register(tool=replace(runtime.tool, available=echo_available, mode_schema=echo_schema))
+    runtime.registry.register(tool=replace(
+        runtime.tool, descriptor=replace(runtime.tool.descriptor, name="other"),
+        available=other_available, mode_schema=other_schema,
+    ))
+    runtime.call.args = {}
+
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.status == "ok"
+    assert runtime.call.args == {"count": 2}
+    echo_schema.assert_called_once_with(mode="agent")
+
+    runtime.executor.mode = AgentMode.SWARM
+    runtime.call.args = {}
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.status == "ok"
+    assert runtime.call.args == {"count": "swarm"}
+    echo_schema.assert_called_with(mode="swarm")
+
+    runtime.registry.register(tool=replace(runtime.tool, descriptor=replace(
+        runtime.tool.descriptor, input_schema={"properties": {"count": {"default": 3}}},
+    ), available=echo_available))
+    runtime.call.args = {}
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.status == "ok"
+    assert runtime.call.args == {"count": 3}
+    other_available.assert_not_called()
+    other_schema.assert_not_called()
+
+    echo_available.reset_mock()
+    echo_available.return_value = False
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.output == "Tool 'echo' is not available in swarm mode. Available tools: other"
+    echo_available.assert_called_once_with()
+    other_available.assert_called_once_with()
+    other_schema.assert_called_once_with(mode="swarm")
 
 
 @pytest.mark.parametrize("count", [1, 3])

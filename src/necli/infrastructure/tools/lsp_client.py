@@ -668,8 +668,3 @@ def init_lsp_from_config(*, manager: LSPManager, configs: list[dict]) -> int:
             if c.get("enabled", True) and shutil.which(c.get("command", ""))
         ]
     )
-
-
-def shutdown_lsp(*, manager: LSPManager) -> None:
-    """Close the supplied language server manager"""
-    manager.shutdown()

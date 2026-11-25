@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 
-from necli.core.models.background import BackgroundJobSnapshot
+from necli.core.models.background import BackgroundJobSnapshot, BackgroundJobState
 from necli.core.ports.background import BackgroundProcessControl
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
@@ -66,7 +66,7 @@ class TelegramBackgroundViews:
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
 
-    def _render(self, *, snapshot: BackgroundJobSnapshot) -> str:
+    def _render(self, *, snapshot: BackgroundJobState) -> str:
         """Render a background process snapshot as Telegram HTML"""
         labels = {"running": "job_running", "done": "job_done", "error": "job_error", "timeout": "job_timeout", "cancelled": "job_cancelled"}
         label = self.localization.t(key=f"tgm.{labels.get(snapshot.status, snapshot.status)}")
@@ -94,7 +94,7 @@ class TelegramBackgroundViews:
 
     async def _setup(self, *, job_id: str) -> None:
         """Create and pin the initial background process card"""
-        snapshot = self.processes.snapshot(job_id=job_id)
+        snapshot = self.processes.snapshot_job_state(job_id=job_id)
 
         if snapshot is None or not self.bridge.is_running or self.bridge.is_silent_turn:
             return
@@ -112,7 +112,7 @@ class TelegramBackgroundViews:
     async def _poll(self, *, job_id: str) -> None:
         """Refresh a background card while its process is running"""
         while self.bridge.is_running:
-            snapshot = self.processes.snapshot(job_id=job_id)
+            snapshot = self.processes.snapshot_job_state(job_id=job_id)
 
             if snapshot is None or snapshot.status != "running":
                 return
@@ -123,7 +123,7 @@ class TelegramBackgroundViews:
             if view is None:
                 return
 
-            text = self._render(snapshot=self.processes.snapshot(job_id=job_id) or snapshot)
+            text = self._render(snapshot=self.processes.snapshot_job_state(job_id=job_id) or snapshot)
 
             if text != view["last_text"] and view["message_id"] is not None:
                 view["last_text"] = text

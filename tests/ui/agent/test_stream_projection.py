@@ -1,19 +1,12 @@
 from contextvars import copy_context
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from rich.console import Console
 from rich.text import Text
 
 from necli.application.agent.stream import LiveStream
-from necli.infrastructure.configuration.ui import UiSettingsAdapter
-from necli.infrastructure.latex import convert_latex_fragment
-from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
-from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
-from necli.interfaces.cli.ui.rendering import RichBridge
-from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
-from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
-
 from necli.core.models.agent_events import (
     NativeToolProgress,
     StreamChunkReceived,
@@ -21,9 +14,16 @@ from necli.core.models.agent_events import (
     ToolStarted,
 )
 from necli.core.models.tools import ToolCall
+from necli.infrastructure.configuration.ui import UiSettingsAdapter
+from necli.infrastructure.latex import convert_latex_fragment
+from necli.interfaces.cli.ui.agent import stream_projection, stream_view
 from necli.interfaces.cli.ui.agent.presenter import RichAgentPresenter
+from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
+from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.agent.stream_projection import StreamProjection
-
+from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
+from necli.interfaces.cli.ui.rendering import RichBridge
+from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
 
 pytestmark = pytest.mark.usefixtures("bound_ui_settings")
 
@@ -92,6 +92,7 @@ def test_new_response_shows_reasoning_without_overwriting_previous_history(
         set_dynamic=lambda *, key, renderable: dynamic.update({key: renderable}),
         clear_dynamic=lambda *, key: dynamic.pop(key, None),
         invalidate=lambda: None,
+        _width=lambda: 100,
     )
     monkeypatch.setattr(
         target="necli.interfaces.cli.ui.agent.stream_projection.get_shell",
@@ -137,6 +138,7 @@ def test_native_preview_reset_preserves_reasoning(monkeypatch, tmp_path, silent,
         set_dynamic=lambda *, key, renderable: dynamic.update({key: renderable}),
         clear_dynamic=lambda *, key: dynamic.pop(key, None),
         invalidate=lambda: None,
+        _width=lambda: 80,
     )
     monkeypatch.setattr(
         target="necli.interfaces.cli.ui.agent.stream_projection.get_shell",
@@ -217,8 +219,8 @@ def test_native_preview_keeps_reasoning_static_without_live_duplicates(
         name=lambda: shell,
     )
     monkeypatch.setattr(
-        target="necli.interfaces.cli.ui.agent.stream_projection.render_partial_tool",
-        name=lambda **kwargs: Text(text="Tool preview marker"),
+        target=stream_projection, name="prepare_tool_preview",
+        value=lambda **kwargs: SimpleNamespace(render=lambda **kw: Text(text="Tool preview marker")),
     )
     projection = CliAgentProjection()
     context = SimpleNamespace(
@@ -253,30 +255,20 @@ def test_native_preview_keeps_reasoning_static_without_live_duplicates(
 @pytest.mark.parametrize("frames", [["a", "b", "c"], ["x"]])
 def test_partial_tool_spinner_uses_elapsed_time(monkeypatch, frames) -> None:
     """Keep rapid redraws stable and cycle configured frames by elapsed time"""
-    now = 0.0
+    clock = SimpleNamespace(now=0.0)
     rendered_frames = []
-
-    def render_partial_tool(*, body, tool_name, spinner_frame, attrs_header):
-        """Capture the animation frame passed to partial tool rendering"""
-        rendered_frames.append(spinner_frame)
-
-    monkeypatch.setattr(
-        "necli.interfaces.cli.ui.agent.stream_projection.time.monotonic", lambda: now
-    )
-    monkeypatch.setattr(
-        "necli.interfaces.cli.ui.agent.stream_projection.spinner_frames", lambda: frames
-    )
-    monkeypatch.setattr(
-        "necli.interfaces.cli.ui.agent.stream_projection.render_partial_tool",
-        render_partial_tool,
-    )
+    monkeypatch.setattr(target=stream_projection.time, name="monotonic", value=lambda: clock.now)
+    monkeypatch.setattr(target=stream_view, name="spinner_frames", value=lambda: frames)
     stream = StreamProjection(projection=Projection())
     stream.native_tools[0] = NativeToolProgress(
         index=0, name="shell", arguments='{"command":"pwd"}'
     )
 
     for now in [0.0, 0.01, 0.14, 0.16, 0.31, 0.46]:
-        stream._live_renderable()
+        clock.now = now
+        _, tool = stream._live_renderable().renderables
+        (header,) = tool.renderables
+        rendered_frames.append(header.plain.split(maxsplit=1)[0])
 
     assert rendered_frames == [
         frames[0], frames[0], frames[0], frames[1 % len(frames)],
@@ -292,28 +284,16 @@ def test_native_tool_spinner_is_shared_across_write_tools(
     monkeypatch, tool_name, arguments,
 ) -> None:
     """Display the same live spinner for file-writing tool arguments"""
-    frames = []
     dynamic = {}
     shell = SimpleNamespace(
         set_dynamic=lambda *, key, renderable: dynamic.update({key: renderable}),
         clear_dynamic=lambda *, key: dynamic.pop(key, None),
         invalidate=lambda: None,
+        _width=lambda: 80,
     )
-
-    def record_partial(*, body, tool_name, spinner_frame, attrs_header):
-        """Capture the selected frame and the active tool arguments"""
-        frames.append((tool_name, body, spinner_frame))
-        return None
-
-    monkeypatch.setattr(
-        "necli.interfaces.cli.ui.agent.stream_projection.get_shell", lambda: shell
-    )
-    monkeypatch.setattr(
-        "necli.interfaces.cli.ui.agent.stream_projection.render_partial_tool",
-        record_partial,
-    )
+    monkeypatch.setattr(target=stream_projection, name="get_shell", value=lambda: shell)
+    monkeypatch.setattr(target=stream_view, name="spinner_frames", value=lambda: ["first", "second"])
     stream = StreamProjection(projection=Projection())
-    stream._spinner_frames = ["first", "second"]
     stream.started_at = 0.0
     now = 0.0
     monkeypatch.setattr(
@@ -322,13 +302,14 @@ def test_native_tool_spinner_is_shared_across_write_tools(
 
     stream.emit(NativeToolProgress(index=0, name=tool_name, arguments=arguments))
     assert "stream" in dynamic
-    dynamic["stream"]()
+    _, tool = dynamic["stream"]().renderables
+    (first,) = tool.renderables
     now = 0.16
-    dynamic["stream"]()
-    assert frames == [
-        (tool_name, arguments, "first"),
-        (tool_name, arguments, "second"),
-    ]
+    _, tool = dynamic["stream"]().renderables
+    (second,) = tool.renderables
+    assert first.plain.partition(" ")[0] == "first"
+    assert second.plain == f"second{first.plain.removeprefix('first')}"
+    assert second.plain.partition("(")[2] == "sample.py)"
 
     stream.emit(NativeToolProgress(index=0, name="", arguments="", finished=True))
     assert "stream" not in dynamic
@@ -372,6 +353,7 @@ def test_reasoning_after_text_keeps_streamed_write_heading(monkeypatch, tool_nam
         set_dynamic=lambda *, key, renderable: dynamic.update({key: renderable}),
         clear_dynamic=lambda *, key: dynamic.pop(key, None),
         invalidate=lambda: None,
+        _width=lambda: 100,
     )
     monkeypatch.setattr(
         target="necli.interfaces.cli.ui.agent.stream_projection.get_shell",
@@ -419,6 +401,7 @@ def test_write_heading_follows_argument_updates_and_resumes_pending_call(monkeyp
         set_dynamic=lambda *, key, renderable: dynamic.update({key: renderable}),
         clear_dynamic=lambda *, key: dynamic.pop(key, None),
         invalidate=lambda: None,
+        _width=lambda: 100,
     )
     monkeypatch.setattr(
         target="necli.interfaces.cli.ui.agent.stream_projection.get_shell",
@@ -482,6 +465,7 @@ def test_scan_tools_hide_previews_without_hiding_other_tools(monkeypatch, tool_n
         set_dynamic=lambda *, key, renderable: dynamic.update({key: renderable}),
         clear_dynamic=lambda *, key: dynamic.pop(key, None),
         invalidate=lambda: None,
+        _width=lambda: 100,
     )
     monkeypatch.setattr(
         target="necli.interfaces.cli.ui.agent.stream_projection.get_shell",
@@ -658,5 +642,58 @@ def test_reasoning_math_redraw_uses_own_projection_converter() -> None:
         rendered = RichBridge().to_ansi(renderable=stream._live_renderable(), width=80)
 
     assert "Formula" in rendered
-    assert fragments == [r"\alpha", r"\alpha"]
+    assert fragments == [r"\alpha"]
     assert "other-converter" not in rendered
+
+
+@pytest.mark.parametrize("reliable_revision", [True, False])
+def test_live_frame_refreshes_layout_without_redecoding_arguments(monkeypatch, bound_ui_settings, reliable_revision):
+    """Restyle and reflow a running preview independently of JSON decoding"""
+    state = SimpleNamespace(width=72)
+    monkeypatch.setattr(target=stream_projection.time, name="monotonic", value=lambda: 10.0)
+    shell = SimpleNamespace(_width=lambda: state.width)
+    monkeypatch.setattr(target=stream_projection, name="get_shell", value=lambda: shell)
+    prepare = Mock(wraps=stream_projection.prepare_tool_preview)
+    extract = Mock(wraps=stream_projection.extract_tool_argument)
+    monkeypatch.setattr(target=stream_projection, name="prepare_tool_preview", value=prepare)
+    monkeypatch.setattr(target=stream_projection, name="extract_tool_argument", value=extract)
+
+    if not reliable_revision:
+        monkeypatch.setattr(target=bound_ui_settings, name="appearance_revision", value=None)
+
+    projection = Projection()
+    stream = StreamProjection(projection=projection)
+    stream.reasoning = "One thought " * 30 + "Final thought"
+    body = '{"path":"sample.py","content":"Current draft'
+    stream.native_tools[0] = NativeToolProgress(index=0, name="create_file", arguments=body)
+    bridge = RichBridge()
+
+    def frame():
+        """Render through the same Rich bridge as the live shell"""
+        return bridge.to_ansi(renderable=stream._live_renderable(), width=state.width)
+
+    initial = frame()
+    assert "Current draft" not in initial
+    frame()
+    assert prepare.call_count == 2 - reliable_revision
+    extract.assert_called_once()
+
+    state.width = 100
+    wider = frame()
+    assert Text.from_ansi(text=wider).plain != Text.from_ansi(text=initial).plain
+    assert prepare.call_count == 3 - reliable_revision
+
+    projection.expanded_preview = True
+    expanded = frame()
+    assert "Final thought" in expanded
+    assert body in Text.from_ansi(text=expanded).plain
+    bound_ui_settings.set_value(key="colors.dim_text", value="#123456")
+    restyled = frame()
+    assert restyled != expanded
+    assert Text.from_ansi(text=restyled).plain == Text.from_ansi(text=expanded).plain
+    extract.assert_called_once()
+
+    stream.native_tools.clear()
+    stream.native_tools[1] = NativeToolProgress(index=1, name="create_file", arguments='{"path":"other.py"')
+    assert "other.py" in frame()
+    assert extract.call_count == 2

@@ -112,46 +112,6 @@ def _reset_after_seconds(*, window: dict[str, Any]) -> int | None:
     return max(0, math.ceil((reset_time - datetime.now(timezone.utc)).total_seconds()))
 
 
-def _format_reset_after(*, seconds: int | float | None, weekly: bool) -> str:
-    """Format a usage-window countdown for compact status labels"""
-    if seconds is None:
-        if weekly:
-            return "1w"
-
-        return "5h"
-
-    total_minutes = max(0, math.ceil(float(seconds) / 60))
-
-    if weekly:
-        days, minutes = divmod(total_minutes, 24 * 60)
-        hours, minutes = divmod(minutes, 60)
-        return f"{days}:{hours:02d}:{minutes:02d}d"
-
-    hours, minutes = divmod(total_minutes, 60)
-    return f"{hours}:{minutes:02d}h"
-
-
-def format_chatgpt_usage(*, usage: dict[str, Any] | None) -> str:
-    """Format remaining percentages and reset countdowns for all UI consumers"""
-    values = []
-
-    for percentage_key, reset_key, weekly in (
-        ("five_hour_remaining_percent", "five_hour_reset_after_seconds", False),
-        ("remaining_percent", "reset_after_seconds", True),
-    ):
-        label = _format_reset_after(
-            seconds=usage.get(reset_key) if usage is not None else None,
-            weekly=weekly,
-        )
-
-        if usage is not None and usage.get(percentage_key) is not None:
-            values.append(f"{float(usage[percentage_key]):g}%-{label}")
-        else:
-            values.append(f"—%-{label}")
-
-    return "|".join(values)
-
-
 def get_cached_chatgpt_usage(*, provider_id: str = "chatgpt") -> dict[str, Any] | None:
     """Read the cached subscription limits for one account"""
     snapshot = _snapshots.get(provider_id)

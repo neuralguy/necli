@@ -76,8 +76,14 @@ def test_catalog_filters_disabled_unavailable_and_disallowed_tools(registration)
             ),
         )
     )
-    assert len(catalog.descriptors(mode=AgentMode.AGENT)) == 1
+    other = replace(registration, descriptor=replace(registration.descriptor, name="other"))
+    registry.register(tool=other)
+    settings.get.reset_mock()
+    settings.get.return_value = ["sample", "other"]
+    assert [descriptor.name for descriptor in catalog.descriptors(mode=AgentMode.AGENT)] == ["sample"]
+    settings.get.assert_called_once_with(key="disabled_tools", default=[])
     assert catalog.descriptors(mode=AgentMode.PLANNING) == ()
+    registry.unregister(name="other")
     registry.register(tool=replace(registration, available=lambda: False))
     settings.get.return_value = []
     assert catalog.descriptors(mode=AgentMode.AGENT) == ()

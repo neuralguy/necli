@@ -131,10 +131,6 @@ class ProviderView:
         """Whether an authenticated subscription supports OAuth usage refresh."""
         return self.descriptor.capabilities.auth_kind == "oauth" and self.authenticated
 
-    def is_selected(self, *, active_provider_id: str) -> bool:
-        """Whether this configured provider is the active one."""
-        return self.descriptor.id == active_provider_id
-
 
 @dataclass(frozen=True)
 class ModelConfigurationView:

@@ -8,11 +8,6 @@ _working_dir_var: contextvars.ContextVar[str] = contextvars.ContextVar("necli_wo
 _working_dir_var.set(os.getcwd())
 
 
-def set_working_dir(path: str) -> None:
-    """Set the working directory in the current task context"""
-    _working_dir_var.set(path)
-
-
 @contextmanager
 def use_working_dir(path: str) -> Generator[None, None, None]:
     """Temporarily replace the working directory in the current task context"""

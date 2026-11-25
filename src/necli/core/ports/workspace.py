@@ -42,9 +42,6 @@ class WorkspaceProvisioner(Protocol):
     def inherit(self, *, lease: WorkspaceLease, predecessors: Sequence[WorkspaceLease]) -> WorkspaceLease:
         """Rebase an untouched task worktree onto completed predecessor branches."""
 
-    def refresh_base(self, *, lease: WorkspaceLease) -> WorkspaceLease:
-        """Use the HEAD of a fully integrated dependency branch as the new diff base."""
-
     def has_uncommitted_changes(self, *, lease: WorkspaceLease) -> bool:
         """Detect writes in a retained worktree, excluding runtime-only symlinks."""
 

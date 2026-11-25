@@ -28,6 +28,7 @@ from necli.infrastructure.documents.docx.api import (
     save_docx,
 )
 from necli.infrastructure.documents.docx.mathml import math_paragraph_xml
+from necli.infrastructure.documents.docx.serialization import paragraph_format_to_json
 from necli.infrastructure.documents.docx.text_patch import patch_paragraph_texts
 from necli.core.models.effects import ArtifactRef, ResourceEffect
 from necli.core.models.mode import AgentMode
@@ -222,44 +223,6 @@ def _revision_json(v):
     }
 
 
-def _format_json(f) -> dict | None:
-    """Convert paragraph formatting to the public JSON representation"""
-
-    if f is None:
-        return None
-
-    mapping = {
-        "align": "align",
-        "line_spacing": "lineSpacing",
-        "line_rule": "lineRule",
-        "line_raw_twips": "lineRawTwips",
-        "indent_left": "indentLeft",
-        "indent_right": "indentRight",
-        "indent_first_line": "indentFirstLine",
-        "space_before": "spaceBefore",
-        "space_after": "spaceAfter",
-        "page_break_before": "pageBreakBefore",
-        "keep_next": "keepNext",
-        "keep_lines": "keepLines",
-        "widow_control": "widowControl",
-        "contextual_spacing": "contextualSpacing",
-        "shading_fill": "shadingFill",
-        "borders": "borders",
-        "tab_stops": "tabStops",
-        "drop_cap": "dropCap",
-        "bidi": "bidi",
-    }
-    out = {}
-
-    for attr, key in mapping.items():
-        value = getattr(f, attr)
-
-        if value is not None:
-            out[key] = value
-
-    return out
-
-
 def _run_json(r, *, include_raw: bool = False) -> dict:
     """Convert a parsed run to the public JSON representation"""
     d: dict[str, Any] = {"text": r.text}
@@ -338,7 +301,7 @@ def _block_json(b, *, include_raw: bool = False, include_media: bool = False) ->
             d[key] = value
 
     if b.format is not None:
-        d["format"] = _format_json(f=b.format)
+        d["format"] = paragraph_format_to_json(formatting=b.format)
 
     if b.runs is not None:
         d["text"] = "".join(r.text for r in b.runs)
@@ -906,7 +869,7 @@ def _generated_from_source(block) -> dict:
         "level": block.level,
         "styleId": block.style_id,
         "list": block.list,
-        "format": _format_json(f=block.format),
+        "format": paragraph_format_to_json(formatting=block.format),
         "rawPPr": block.raw_p_pr,
         "bookmarks": block.bookmarks,
         "hiddenBookmarks": block.hidden_bookmarks,

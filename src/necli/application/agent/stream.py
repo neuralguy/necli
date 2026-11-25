@@ -146,19 +146,6 @@ class LiveStream:
         self._native_tools_started = True
         self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="native_tools", model=self.model, index=self.message_num, reasoning=self.reasoning_buffer))
 
-    def _active_native_tool_chunk(self) -> dict | None:
-        """Returns the earliest unfinished executable native tool chunk"""
-        for index in sorted(self._native_tool_chunks):
-            if index in self._native_executed_indexes:
-                continue
-            chunk = self._native_tool_chunks[index]
-            descriptor = self.ctx.tool_catalog.get(name=str(chunk.get("name") or ""))
-
-            if descriptor is not None and descriptor.policy.stream_phase == "after_stream":
-                continue
-            return chunk
-        return None
-
     def _refresh_after_native_tool(self, index: int) -> None:
         """Clears completed tool state and refreshes terminal indicators"""
         self._native_executed_indexes.add(index)

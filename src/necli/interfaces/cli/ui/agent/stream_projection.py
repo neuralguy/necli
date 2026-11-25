@@ -5,14 +5,29 @@ import time
 from rich.console import Console, Group
 from rich.text import Text
 
-from necli.core.models.agent_events import NativeToolProgress, StreamChunkReceived, StreamLifecycleEvent
 from necli.application.agent.stream_parser import _clean_display_text
+from necli.application.workspace_context import get_working_dir
+from necli.core.models.agent_events import (
+    NativeToolProgress,
+    StreamChunkReceived,
+    StreamLifecycleEvent,
+)
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.agent.render_store import RenderStore
-from necli.interfaces.cli.ui.agent.stream_blocks import BlockStreamer
-from necli.interfaces.cli.ui.agent.stream_view import render_live_group, render_partial_tool, render_reasoning_panel
-from necli.interfaces.cli.ui.agent.tool_view import print_block, spinner_frames
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
+from necli.interfaces.cli.ui.agent.stream_blocks import BlockStreamer
+from necli.interfaces.cli.ui.agent.stream_view import (
+    PreparedToolPreview,
+    ToolArgumentPreview,
+    extract_tool_argument,
+    prepare_tool_preview,
+    render_live_group,
+    render_reasoning_panel,
+)
+from necli.interfaces.cli.ui.agent.tool_view import print_block
+from necli.interfaces.cli.ui.configuration.i18n import get_lang
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.interfaces.cli.ui.terminal import term_size
 
 
 class StreamProjection:
@@ -37,7 +52,11 @@ class StreamProjection:
         self.reasoning_item = None
         self.stored_text_end = 0
         self.dynamic = False
-        self._spinner_frames = spinner_frames()
+        self._reasoning_cache: tuple[tuple, Group] | None = None
+        self._tool_cache: tuple[tuple, PreparedToolPreview] | None = None
+        self._argument_preview = ToolArgumentPreview()
+        self._argument_event: NativeToolProgress | None = None
+        self._argument: tuple[str, str] | None = None
         self._message_index = 1
         self.completion_preview = False
 
@@ -93,6 +112,9 @@ class StreamProjection:
         elif isinstance(event, NativeToolProgress):
             if event.finished:
                 self.native_tools.pop(event.index, None)
+
+                if self._argument_event is not None and self._argument_event.index == event.index:
+                    self._clear_tool_preview()
             else:
                 self.native_tools.pop(event.index, None)
                 self.native_tools[event.index] = event
@@ -123,6 +145,8 @@ class StreamProjection:
         self.text = ""
         self.completion_preview = False
         self.native_tools.clear()
+        self._clear_tool_preview()
+        self._reasoning_cache = None
         self.cancelled = False
         self.show_final = True
         self.started_at = time.monotonic()
@@ -168,34 +192,90 @@ class StreamProjection:
 
     def _live_renderable(self):
         """Build the current dynamic reasoning and partial-tool frame"""
-        with use_cli_projection(projection=self.projection):
-            group = Group()
+        shell = get_shell()
 
-            if not self.reasoning_printed:
-                group = render_live_group(
-                    reasoning_text=self.reasoning,
-                )
+        if shell is None:
+            width, _ = term_size()
+        else:
+            width = shell._width()
 
+        settings = current_ui_settings()
+        appearance = getattr(settings, "appearance_revision", None)
+        layout = None
+
+        if callable(appearance):
+            revision = appearance()
+
+            if revision is not None:
+                layout = (id(settings), revision, width, self.projection.expanded_preview, get_lang())
+
+        reasoning = None
         active = self._active_tool()
 
-        if active is not None:
-            with use_cli_projection(projection=self.projection):
-                partial = render_partial_tool(
-                    body=active.arguments,
-                    tool_name=active.name,
-                    spinner_frame=self._spinner_frames[
-                        int(self._elapsed() / 0.15) % len(self._spinner_frames)
-                    ],
-                    attrs_header="",
-                )
+        with use_cli_projection(projection=self.projection):
+            if not self.reasoning_printed and self.reasoning.strip():
+                reasoning = self._prepare_reasoning(layout=layout, width=width)
 
-            if partial is not None:
-                if not self.reasoning_printed and self.reasoning.strip():
-                    group = Group(group, Text(""), partial)
-                else:
-                    group = partial
+            if active is not None:
+                partial = self._prepare_tool(active=active, layout=layout).render(elapsed=self._elapsed())
 
-        return Group(Text(""), group)
+                if reasoning is not None:
+                    return Group(Text(""), Group(reasoning, Text(""), partial))
+
+                return Group(Text(""), partial)
+
+        if reasoning is not None:
+            return Group(Text(""), reasoning)
+
+        return Group(Text(""))
+
+    def _prepare_reasoning(self, layout: tuple | None, width: int) -> Group:
+        """Reuse one prepared reasoning renderable for the current content and layout"""
+        key = (layout, self.reasoning, self.projection.latex_converter)
+
+        if layout is not None and self._reasoning_cache is not None and self._reasoning_cache[0] == key:
+            return self._reasoning_cache[1]
+
+        group = render_live_group(reasoning_text=self.reasoning, terminal_width=width)
+        self._reasoning_cache = None
+
+        if layout is not None:
+            self._reasoning_cache = key, group
+
+        return group
+
+    def _clear_tool_preview(self) -> None:
+        """Release decoded arguments and formatted content for the previous call"""
+        self._argument_preview = ToolArgumentPreview()
+        self._argument_event = None
+        self._argument = None
+        self._tool_cache = None
+
+    def _prepare_tool(self, active: NativeToolProgress, layout: tuple | None) -> PreparedToolPreview:
+        """Reuse decoded arguments across animation ticks and restyle on layout changes"""
+        previous = self._argument_event
+
+        if previous != active:
+            if previous is not None and (previous.index != active.index or previous.name != active.name):
+                self._clear_tool_preview()
+
+            self._argument_preview.update(body=active.arguments)
+            self._argument = extract_tool_argument(tool_name=active.name, preview=self._argument_preview)
+            self._argument_event = active
+            self._tool_cache = None
+
+        key = (layout, get_working_dir())
+
+        if layout is not None and self._tool_cache is not None and self._tool_cache[0] == key:
+            return self._tool_cache[1]
+
+        preview = prepare_tool_preview(body=active.arguments, tool_name=active.name, primary=self._argument, workdir=key[1])
+        self._tool_cache = None
+
+        if layout is not None:
+            self._tool_cache = key, preview
+
+        return preview
 
     def _flush_reasoning(self) -> None:
         """Persist and render accumulated reasoning once"""
@@ -208,6 +288,7 @@ class StreamProjection:
         if self.projection.context is None or not self.projection.context.silent_console:
             print_block(renderable=render_reasoning_panel(text=self.reasoning))
         self.reasoning_printed = True
+        self._reasoning_cache = None
 
     def _store_reasoning(self) -> None:
         """Persist the current raw reasoning replay item"""

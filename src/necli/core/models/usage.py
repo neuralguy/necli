@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+
+
 def usage_parts(usage: dict | None) -> tuple[int, int]:
     """Extract input and output token counts from provider usage"""
     values = usage or {}
@@ -44,6 +47,28 @@ def cache_read_part(usage: dict | None) -> int:
             return value
 
     return 0
+
+
+def accumulate_usage(*, usage: dict[str, dict[str, int]], model: str, input_tokens: int, output_tokens: int, cache_read_tokens: int) -> None:
+    """Accumulate one normalized token delta in per-model totals"""
+    tokens = usage.setdefault(model, {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0})
+    tokens["input_tokens"] += input_tokens
+    tokens["output_tokens"] += output_tokens
+    tokens["cache_read_tokens"] += cache_read_tokens
+
+
+def cache_cost_params(*, usage: Mapping[str, int | float] | None) -> dict[str, int | float]:
+    """Extract prompt-cache billing parameters from provider usage"""
+
+    if usage is None:
+        usage = {}
+
+    return {
+        "cache_creation_tokens": int(usage.get("cache_creation") or 0),
+        "cache_creation_factor": float(usage.get("cache_creation_factor", 1.25)),
+        "cache_read_tokens": int(usage.get("cache_read") or 0),
+        "cache_read_factor": float(usage.get("cache_read_factor", 0.1)),
+    }
 
 
 def input_cost_with_cache(

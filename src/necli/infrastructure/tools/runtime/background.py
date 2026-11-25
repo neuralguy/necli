@@ -10,11 +10,11 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from io import StringIO
+from itertools import chain
 from typing import Literal
 
-from necli.core.models.background import BackgroundJobSnapshot, BackgroundTaskNotification
-from necli.core.models.events import BackgroundJobEvent
+from necli.core.models.background import BackgroundJobSnapshot, BackgroundJobState, BackgroundTaskNotification
+from necli.core.models.events import BackgroundJobEvent, BackgroundJobProgress
 from necli.core.models.tools import ToolResult
 from necli.core.ports.events import EventSink
 from necli.infrastructure.tools.shell_process import shell_process_args, terminate_process_tree
@@ -25,21 +25,20 @@ class _OutputBuffer:
 
     def __init__(self, *, limit: int = 1_000_000) -> None:
         """Initialize retained output limits"""
-        self._limit = limit
         self._head_limit = limit // 2
         self._tail_limit = limit - self._head_limit
-        self._head = StringIO()
+        self._head: list[str] = []
         self._tail: deque[str] = deque()
         self._tail_chars = 0
         self.total_chars = 0
 
     def write(self, *, text: str) -> None:
         """Append bounded output"""
+        remaining = self._head_limit - self.total_chars
         self.total_chars += len(text)
-        remaining = self._head_limit - self._head.tell()
 
         if remaining > 0:
-            self._head.write(text[:remaining])
+            self._head.append(text[:remaining])
             text = text[remaining:]
 
         if text:
@@ -58,19 +57,37 @@ class _OutputBuffer:
 
     def snapshot(self, *, max_chars: int | None = None) -> str:
         """Return retained output with truncation markers"""
-        head = self._head.getvalue()
-        tail = "".join(self._tail)
-        text = head + tail
+        marker = ""
+        retained_chars = min(self.total_chars, self._head_limit) + self._tail_chars
+        skipped = self.total_chars - retained_chars
 
-        if self.total_chars > self._limit:
-            skipped = self.total_chars - len(head) - len(tail)
-            text = f"{head}\n... [{skipped} chars skipped] ...\n{tail}"
+        if skipped > 0:
+            marker = f"\n... [{skipped} chars skipped] ...\n"
+            retained_chars += len(marker)
 
-        if max_chars is not None and len(text) > max_chars:
-            skipped = len(text) - max_chars
-            text = f"... [{skipped} earlier chars hidden in live view] ...\n{text[-max_chars:]}"
+        if max_chars is None or retained_chars <= max_chars:
+            return "".join(chain(self._head, (marker,), self._tail))
 
-        return text
+        remaining = max_chars
+
+        if max_chars <= 0:
+            remaining = max(0, retained_chars + max_chars)
+
+        return self._bounded_snapshot(remaining=remaining, marker=marker, hidden=retained_chars - max_chars)
+
+    def _bounded_snapshot(self, *, remaining: int, marker: str, hidden: int) -> str:
+        """Join only chunks intersecting the requested suffix"""
+        chunks = []
+
+        for chunk in chain(reversed(self._tail), (marker,), reversed(self._head)):
+            if remaining == 0:
+                break
+
+            chunks.append(chunk[-remaining:])
+            remaining = max(0, remaining - len(chunk))
+
+        chunks.append(f"... [{hidden} earlier chars hidden in live view] ...\n")
+        return "".join(reversed(chunks))
 
 
 @dataclass
@@ -92,7 +109,9 @@ class _Job:
     delivered: bool = False
     revision: int = 0
     cancel_requested: bool = False
-    process: subprocess.Popen | None = None
+    process_result: int | Exception | None = None
+    open_pipes: int = 0
+    changed: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
     buffer: _OutputBuffer = field(default_factory=_OutputBuffer)
     finished: threading.Event = field(default_factory=threading.Event)
@@ -232,6 +251,10 @@ class BackgroundSupervisor:
 
         self.signal_finish()
 
+    def _job_metadata_locked(self, *, job: _Job) -> dict:
+        """Read job metadata shared by progress and full snapshots"""
+        return dict(id=job.id, command=job.command, cwd=job.cwd, source_tool_call_id=job.source_tool_call_id, status=job.status, exit_code=job.exit_code, started_at=job.started_at, finished_at=job.finished_at, delivered=job.delivered, revision=job.revision, cancel_requested=job.cancel_requested, deliver_result=job.deliver_result, visible=job.visible, timeout=job.timeout)
+
     def _snapshot_locked(self, *, job: _Job) -> BackgroundJobSnapshot:
         """Copy private job state into immutable facts"""
         output = job.output
@@ -239,7 +262,7 @@ class BackgroundSupervisor:
         if job.status == "running":
             output = job.buffer.snapshot()
 
-        return BackgroundJobSnapshot(id=job.id, command=job.command, cwd=job.cwd, source_tool_call_id=job.source_tool_call_id, status=job.status, output=output, exit_code=job.exit_code, started_at=job.started_at, finished_at=job.finished_at, delivered=job.delivered, revision=job.revision, cancel_requested=job.cancel_requested, deliver_result=job.deliver_result, visible=job.visible, timeout=job.timeout)
+        return BackgroundJobSnapshot(output=output, **self._job_metadata_locked(job=job))
 
     def snapshot(self, *, job_id: str) -> BackgroundJobSnapshot | None:
         """Read immutable job facts under lock"""
@@ -251,10 +274,34 @@ class BackgroundSupervisor:
 
             return self._snapshot_locked(job=job)
 
-    def snapshots(self) -> tuple[BackgroundJobSnapshot, ...]:
-        """Read all retained job facts under the state lock"""
+    def snapshot_job_state(self, *, job_id: str) -> BackgroundJobState | None:
+        """Read immutable job metadata without assembling retained output"""
         with self._lock:
-            return tuple(self._snapshot_locked(job=job) for job in self._jobs.values())
+            job = self._jobs.get(job_id)
+
+            if job is None:
+                return None
+
+            return BackgroundJobState(**self._job_metadata_locked(job=job))
+
+    def snapshots(self, *, job_id: str | None = None, visible_only: bool = False, include_finished: bool = True) -> tuple[BackgroundJobSnapshot, ...]:
+        """Copy retained output only for jobs matching the requested filters"""
+        with self._lock:
+            if job_id is None:
+                jobs = self._jobs.values()
+            else:
+                job = self._jobs.get(job_id)
+
+                if job is None:
+                    return ()
+
+                jobs = (job,)
+
+            return tuple(
+                self._snapshot_locked(job=job)
+                for job in jobs
+                if (not visible_only or job.visible) and (include_finished or job.status == "running")
+            )
 
     def snapshot_job_output(self, *, job_id: str, max_chars: int | None = None) -> str:
         """Read bounded output under lock"""
@@ -296,15 +343,19 @@ class BackgroundSupervisor:
             text = f"[stderr] {text}"
 
         with self._lock:
-            if job.finished.is_set():
-                # An escaped descendant can outlive the finalized job and
-                # emit output later. Never resurrect its detached UI row.
+            if job.status != "running":
                 return
+
             job.buffer.write(text=text)
             job.revision += 1
-            snapshot = self._snapshot_locked(job=job)
 
-        self._emit(snapshot=snapshot, kind="updated")
+            if not job.visible:
+                return
+
+            state = BackgroundJobState(**self._job_metadata_locked(job=job))
+            sink = self._event_sink
+
+        sink.emit(event=BackgroundJobProgress(job=state))
 
     def _read_pipe(self, *, job: _Job, stream, stderr: bool) -> None:
         """Decode one process output pipe"""
@@ -321,7 +372,83 @@ class BackgroundSupervisor:
 
             self._append_output(job=job, text=decoder.decode(b"", final=True), stderr=stderr)
         finally:
-            stream.close()
+            try:
+                stream.close()
+            finally:
+                with self._lock:
+                    job.open_pipes -= 1
+                    job.changed.set()
+
+    def _wait_for_exit(self, *, job: _Job, process: subprocess.Popen) -> None:
+        """Reap the shell and signal its controller without a polling timeout"""
+        try:
+            result = process.wait()
+        except Exception as error:
+            result = error
+
+        with self._lock:
+            job.process_result = result
+            job.changed.set()
+
+    def _wait_for_process_group(self, *, job: _Job, process: subprocess.Popen) -> tuple[int, bool]:
+        """Wait for shell exit and pipe closure, escalating at the active deadlines"""
+        deadline = job.started_at + job.timeout
+        timed_out = False
+        draining_pipes = False
+        stop_started_at = None
+        killed = False
+
+        while True:
+            with self._lock:
+                result = job.process_result
+                cancelled = job.cancel_requested
+                job.changed.clear()
+
+                if isinstance(result, Exception):
+                    raise result
+
+                if result is not None and job.open_pipes == 0:
+                    return result, timed_out
+
+            if result is not None and not draining_pipes:
+                draining_pipes = True
+                stop_started_at = None
+                killed = False
+
+            now = time.monotonic()
+            wake_at = None
+            signal_force = None
+
+            if cancelled or now >= deadline:
+                if not cancelled:
+                    timed_out = True
+
+                if stop_started_at is None:
+                    stop_started_at = now
+                    signal_force = cancelled
+                elif not killed and (cancelled or now >= stop_started_at + 2):
+                    signal_force = True
+
+                if not killed and signal_force is not True:
+                    wake_at = stop_started_at + 2
+                elif result is not None:
+                    wake_at = stop_started_at + 4
+
+                    if now >= wake_at:
+                        return result, timed_out
+            else:
+                wake_at = deadline
+
+            if signal_force is not None:
+                _stop_process(process=process, force=signal_force)
+                killed = signal_force
+
+            wait_timeout = None
+
+            if wake_at is not None:
+                wait_timeout = max(0.0, wake_at - time.monotonic())
+
+            job.changed.wait(timeout=wait_timeout)
 
     def _run_job(self, *, job: _Job, env: dict[str, str]) -> None:
         """Execute and finalize one owned shell job"""
@@ -342,64 +469,16 @@ class BackgroundSupervisor:
                     raise RuntimeError("Background supervisor is closed")
 
                 process = subprocess.Popen(args=shell_command, shell=use_shell, **kwargs)
-                job.process = process
 
                 for stream, stderr in ((process.stdout, False), (process.stderr, True)):
                     reader = threading.Thread(target=self._read_pipe, kwargs=dict(job=job, stream=stream, stderr=stderr), daemon=True)
                     reader.start()
                     readers.append(reader)
+                    job.open_pipes += 1
 
-            deadline = job.started_at + job.timeout
-            cancel_sent_at = None
+                threading.Thread(target=self._wait_for_exit, kwargs=dict(job=job, process=process), daemon=True).start()
 
-            while process.poll() is None:
-                with self._lock:
-                    cancelled = job.cancel_requested
-
-                if cancelled or time.monotonic() >= deadline:
-                    if not cancelled:
-                        timed_out = True
-
-                    if cancel_sent_at is None:
-                        cancel_sent_at = time.monotonic()
-                        _stop_process(process=process, force=cancelled)
-                    elif time.monotonic() - cancel_sent_at >= 2:
-                        _stop_process(process=process, force=True)
-
-                time.sleep(0.02)
-
-            exit_code = process.wait()
-
-            # The shell may exit while descendants still hold stdout/stderr
-            # open (for example ``sleep 60 &``). A plain reader.join() then
-            # blocks past cancellation and even past the job's timeout.
-            # Keep supervising the process group until all pipes are closed.
-            pipe_cancel_sent_at = None
-            while any(reader.is_alive() for reader in readers):
-                now = time.monotonic()
-                with self._lock:
-                    cancelled = job.cancel_requested
-
-                if cancelled or now >= deadline:
-                    if not cancelled:
-                        timed_out = True
-                    if pipe_cancel_sent_at is None:
-                        pipe_cancel_sent_at = now
-                        _stop_process(process=process, force=cancelled)
-                    elif now - pipe_cancel_sent_at >= 2:
-                        _stop_process(process=process, force=True)
-
-                # Bounded joins keep cancellation observable even if a pipe
-                # owner remains alive after its parent exited.
-                for reader in readers:
-                    if reader.is_alive():
-                        reader.join(timeout=0.05)
-
-                if pipe_cancel_sent_at is not None and time.monotonic() - pipe_cancel_sent_at >= 4:
-                    # A descendant may have escaped the shell's process group.
-                    # Reader threads are daemons; never wait indefinitely for
-                    # an inherited descriptor we no longer control.
-                    break
+            exit_code, timed_out = self._wait_for_process_group(job=job, process=process)
 
             with self._lock:
                 job.output = job.buffer.snapshot() or "(no output)"
@@ -446,7 +525,6 @@ class BackgroundSupervisor:
                 job.revision += 1
         finally:
             with self._lock:
-                job.process = None
                 snapshot = self._snapshot_locked(job=job)
 
             try:
@@ -518,13 +596,16 @@ class BackgroundSupervisor:
             job.deliver_result = False
             job.delivered = True
             job.revision += 1
-            process = job.process
-            snapshot = self._snapshot_locked(job=job)
+            job.changed.set()
+            event = None
+            sink = self._event_sink
 
-        if process is not None:
-            _stop_process(process=process, force=True)
+            if job.visible:
+                event = BackgroundJobProgress(job=BackgroundJobState(**self._job_metadata_locked(job=job)))
 
-        self._emit(snapshot=snapshot, kind="updated")
+        if event is not None:
+            sink.emit(event=event)
+
         return True
 
     def wait_background_result(self, *, job_id: str) -> ToolResult:

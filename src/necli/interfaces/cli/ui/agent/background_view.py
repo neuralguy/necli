@@ -11,6 +11,7 @@ from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
 
+from necli.core.models.background import BackgroundJobSnapshot
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.agent.tool_view import show_tool_combined
@@ -263,8 +264,10 @@ class BackgroundTaskOverlay(Overlay):
         lines.extend([Text(""), Text("Output", style=f"{strong} {t(role='warning')}")])
         if self.snapshot_output is not None:
             output = self.snapshot_output(job_id=self.job.id, max_chars=50_000)
-        else:
+        elif isinstance(self.job, BackgroundJobSnapshot):
             output = self.job.output[-50_000:]
+        else:
+            output = ""
 
         if not output:
             lines.append(Text("  " + tr(key="background.no_output"), style=style.get(path="styles.secondary")))
@@ -392,9 +395,9 @@ def _schedule_view(view: BackgroundTaskView, action) -> None:
         view.context.copy().run(action)
 
 
-def attach_background_job(job, *, cancel_job=None, snapshot_output=None) -> None:
+def attach_background_job(job, *, cancel_job=None, snapshot_output=None, snapshot_job=None) -> None:
     """Register and attach a background-job row when the job is still relevant"""
-    view = BackgroundTaskView(job=job, cancel_job=cancel_job, snapshot_output=snapshot_output)
+    view = BackgroundTaskView(job=job, cancel_job=cancel_job, snapshot_output=snapshot_output, snapshot_job=snapshot_job)
 
     with _VIEWS_LOCK:
         _VIEWS[job.id] = view

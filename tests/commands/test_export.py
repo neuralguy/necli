@@ -297,8 +297,9 @@ def test_export_live_subagents_sort_by_completion(monkeypatch, tmp_path: Path) -
     service = create_session_service(
         root=tmp_path, pricing=ModelPricingCatalog(), token_counter=TestTokenCounter(),
     )
-    recorder = TypedEventRecorder(session=session, save_session=service.save)
-    clock = iter([10.0, 11.0, 12.0, 14.0])
+    service.track(session=session)
+    recorder = TypedEventRecorder(session=session, save_session=service.save, append_event=service.append_event)
+    clock = iter([9.0, 10.0, 11.0, 12.0, 14.0])
     monkeypatch.setattr("necli.application.sessions.event_recorder.time", SimpleNamespace(time=lambda: next(clock)))
     first = ToolCall(command="slow", tool_name="shell", args={"command": "slow"}, id="shared")
     second = ToolCall(command="fast", tool_name="shell", args={"command": "fast"}, id="shared")
@@ -327,8 +328,8 @@ def test_export_live_subagents_sort_by_completion(monkeypatch, tmp_path: Path) -
     intermediate = build_export_markdown(session=session)
     assert intermediate.index('"fast"') < intermediate.index('"slow"')
     assert "(no output)" in intermediate
-    reply = session.add_assistant_message(content="Main agent reply", model="main")
-    reply.timestamp = 13.0
+    monkeypatch.setattr("necli.core.models.session.time", SimpleNamespace(time=lambda: 13.0))
+    session.add_assistant_message(content="Main agent reply", model="main")
     recorder.emit(event=SubagentProgressEvent(
         run_id="run", index=0, kind="tool_finished", call=first,
         result=ToolResult(name="shell", status="error", output="slow failed"),

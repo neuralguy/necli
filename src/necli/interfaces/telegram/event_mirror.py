@@ -54,14 +54,6 @@ def line_stats(result: ToolResult) -> str:
     """Return a compact line-count summary from structured result data"""
     data = result.data
     parts = []
-    changed_lines = data.get("changed_lines")
-
-    if changed_lines is None and result.patch_changes:
-        changed_lines = len(result.patch_changes)
-
-    if changed_lines:
-        parts.append(f"~{changed_lines}")
-
     added_lines = data.get("added_lines")
 
     if added_lines:
@@ -71,6 +63,14 @@ def line_stats(result: ToolResult) -> str:
 
     if removed_lines:
         parts.append(f"-{removed_lines}")
+
+    changed_lines = data.get("changed_lines")
+
+    if changed_lines is None and result.patch_changes:
+        changed_lines = len(result.patch_changes)
+
+    if changed_lines:
+        parts.append(f"~{changed_lines}")
 
     if parts:
         return f" · {' '.join(parts)}"

@@ -19,6 +19,7 @@ def snapshot_session(*, session: Session) -> SessionSnapshot:
     metadata.pop("_cost_cache")
     metadata.pop("on_message")
     metadata.pop("archive_payload")
+    metadata.pop("notes_dirty")
     return SessionSnapshot(session_id=session.id, messages=tuple(deepcopy(x=session.messages)), metadata=deepcopy(x=metadata))
 
 
@@ -78,22 +79,47 @@ class SessionService:
     def append_event(self, *, session: Session, event: dict) -> None:
         """Serialize incremental writes with full snapshot persistence"""
         with self._lock:
-            self.repository.append_event(session_id=session.id, event=event)
+            progress = event["kind"].startswith("subagent_")
 
-    def record_message(self, *, session: Session, message: Message) -> None:
-        """Persist a newly appended message before returning to its producer"""
-        self.append_event(session=session, event={
+            if progress and session.notes_dirty:
+                self.repository.save_notes(session_id=session.id, session=session)
+                session.notes_dirty = False
+
+            position = self.repository.append_event(session_id=session.id, event=event)
+
+            if progress:
+                session.apply_subagent_progress(event=event)
+
+            session.journal_position = position
+
+    def record_message(self, *, session: Session, message: Message, token_updates: dict[str, int] | None = None) -> None:
+        """Commit a new message together with any reconciled input tokens"""
+        event = {
             "kind": "message",
             "message": message.to_dict(),
             "metadata": {"id": session.id, "title": session.title, "working_dir": session.working_dir,
                          "created_at": session.created_at, "updated_at": session.updated_at,
                          "last_provider_input": session.last_provider_input},
-        })
+        }
+
+        if token_updates:
+            event["token_updates"] = token_updates
+
+        with self._lock:
+            self.append_event(session=session, event=event)
+            session.notes_dirty = True
 
     def save(self, *, session: Session) -> None:
         """Persist an aggregate and compact its incremental messages"""
         with self._lock:
-            persisted = self.repository.save(snapshot=snapshot_session(session=session))
+            snapshot = snapshot_session(session=session)
+            session.notes_dirty = False
+
+            try:
+                persisted = self.repository.save(snapshot=snapshot)
+            except Exception:
+                session.notes_dirty = True
+                raise
 
             if isinstance(persisted, SessionSnapshot):
                 archived = {
@@ -103,8 +129,10 @@ class SessionService:
                 }
                 session.messages[:] = [archived.get(message.id, message) for message in session.messages]
                 session.subagent_runs = persisted.metadata["subagent_runs"]
-                session.subagent_activity = persisted.metadata["subagent_activity"]
                 session.task_runs = persisted.metadata["task_runs"]
+
+                if session.journal_position == snapshot.metadata["journal_position"]:
+                    session.subagent_activity = persisted.metadata["subagent_activity"]
 
     def archive_payload(self, *, session: Session, payload: dict) -> ArchiveReference:
         """Commit an immutable detail payload through the repository boundary"""

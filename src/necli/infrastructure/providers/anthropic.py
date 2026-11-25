@@ -5,9 +5,8 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import aclosing, asynccontextmanager
 from typing import Any, cast
-
-import httpx
 
 # aiohttp is a genuinely optional transport, not a dependency of default httpx.
 try:
@@ -15,6 +14,7 @@ try:
 except ImportError:
     aiohttp = None
 
+from necli.application.model_request_scope import current_model_request_scope
 from necli.core.models.provider_definitions import ApiProviderDefinition
 from necli.core.models.provider_messages import (
     AIMessage,
@@ -25,7 +25,11 @@ from necli.core.models.provider_messages import (
     ToolMessage,
 )
 from necli.infrastructure.configuration.logger import api_raw_enabled, log_api_raw, logger
-from necli.infrastructure.providers.base import BaseProvider, _RetryableStreamError
+from necli.infrastructure.providers.base import (
+    BaseProvider,
+    _finish_http_body,
+    _RetryableStreamError,
+)
 from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.stream_response import finalize_anthropic_stream
 from necli.infrastructure.providers.tool_schemas import _tools_for_model
@@ -477,6 +481,7 @@ class AnthropicProvider(BaseProvider):
         return self._parse_anthropic_response(data)
 
     async def astream(self, messages: list[BaseMessage], **kwargs) -> AsyncIterator[AIMessageChunk]:
+        """Stream native messages and close the response if the consumer stops early"""
         self.refresh_credentials()
         params = self._build_params_anthropic(**kwargs)
         system_prompt, msgs = self._convert_messages_anthropic(messages)
@@ -512,10 +517,12 @@ class AnthropicProvider(BaseProvider):
                     f"[CACHE DEBUG STREAM]   msg[{i}] role={msg.get('role')} text_len={len(str(content))}"
                 )
 
-        async for chunk in self._astream_anthropic(params=params):
-            yield chunk
+        async with aclosing(thing=self._astream_anthropic(params=params)) as stream:
+            async for chunk in stream:
+                yield chunk
 
     async def _astream_anthropic(self, params: dict[str, Any]) -> AsyncIterator[AIMessageChunk]:
+        """Stream events using the native provider's configured HTTP transport"""
         dynamic_timeout = self._calc_timeout(params)
 
         # state: index → {"name": str, "id": str, "args": str}
@@ -523,8 +530,12 @@ class AnthropicProvider(BaseProvider):
         usage_acc: dict = {}
 
         if self._use_aiohttp and _AIOHTTP_AVAILABLE:
-            async for chunk in self._aiohttp_sse_parse(params, current_blocks, usage_acc):
-                yield chunk
+            async with aclosing(thing=self._aiohttp_sse_parse(
+                params=params, current_blocks=current_blocks, usage_acc=usage_acc,
+            )) as stream:
+                async for chunk in stream:
+                    yield chunk
+
             return
 
         raw_events: list[dict[str, Any]] | None = None
@@ -533,14 +544,15 @@ class AnthropicProvider(BaseProvider):
             raw_events = []
 
         await self._throttle_rpm()
-        client_kwargs = self._http_client_kwargs(dynamic_timeout)
+
         async with (
-            httpx.AsyncClient(**client_kwargs) as client,
+            self._httpx_client(dynamic_timeout=dynamic_timeout, api_format="anthropic") as (client, timeout),
             client.stream(
-                "POST",
-                self._build_request_url(),
+                method="POST",
+                url=self._build_request_url(),
                 json=params,
                 headers=self._get_headers(),
+                timeout=timeout,
             ) as resp,
         ):
             if resp.status_code in self._RETRYABLE_STATUS_CODES:
@@ -558,7 +570,9 @@ class AnthropicProvider(BaseProvider):
             line_buffer = ""
             decoder = codecs.getincrementaldecoder("utf-8")()
             finish_reason = "stop"
-            async for raw_bytes in resp.aiter_bytes():
+            body = resp.aiter_bytes()
+
+            async for raw_bytes in body:
                 line_buffer += decoder.decode(raw_bytes)
                 while "\n" in line_buffer:
                     line, line_buffer = line_buffer.split("\n", 1)
@@ -691,6 +705,7 @@ class AnthropicProvider(BaseProvider):
                                 "stream_complete": True,
                             },
                         )
+                        await _finish_http_body(body=body, headers=resp.headers)
                         return
 
             if raw_events is not None:
@@ -704,6 +719,23 @@ class AnthropicProvider(BaseProvider):
                     "stream_incomplete": True,
                 },
             )
+
+    @asynccontextmanager
+    async def _aiohttp_session(self, *, proxy: str | None):
+        """Lease a proxy-specific session without retaining cookies between requests"""
+        scope = current_model_request_scope()
+
+        if scope is None:
+            async with aiohttp.ClientSession() as session:
+                yield session
+
+            return
+
+        yield scope.acquire(
+            key=("aiohttp", "anthropic", proxy),
+            create=lambda: aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar()),
+            close=aiohttp.ClientSession.close,
+        )
 
     async def _aiohttp_sse_parse(
         self,
@@ -724,8 +756,9 @@ class AnthropicProvider(BaseProvider):
 
         timeout = aiohttp.ClientTimeout(total=self._calc_timeout(params), connect=30)
         proxy = self._get_proxy() or None
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(url, json=params, headers=headers, proxy=proxy) as resp:
+
+        async with self._aiohttp_session(proxy=proxy) as session:
+            async with session.post(url=url, json=params, headers=headers, proxy=proxy, timeout=timeout) as resp:
                 if resp.status != 200:
                     text = await resp.text()
                     if resp.status in self._RETRYABLE_STATUS_CODES:
@@ -737,7 +770,9 @@ class AnthropicProvider(BaseProvider):
                 line_buffer = ""
                 decoder = codecs.getincrementaldecoder("utf-8")()
                 finish_reason = "stop"
-                async for raw_bytes in resp.content:
+                body = aiter(resp.content)
+
+                async for raw_bytes in body:
                     line_buffer += decoder.decode(raw_bytes)
                     while "\n" in line_buffer:
                         line, line_buffer = line_buffer.split("\n", 1)
@@ -844,6 +879,7 @@ class AnthropicProvider(BaseProvider):
                                     "stream_complete": True,
                                 },
                             )
+                            await _finish_http_body(body=body, headers=resp.headers, transport_errors=(aiohttp.ClientError,))
                             return
 
                 if raw_events is not None:
@@ -859,17 +895,18 @@ class AnthropicProvider(BaseProvider):
                 )
 
     async def _http_post_raw(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read a buffered native Messages response using the configured HTTP transport"""
         if self._use_aiohttp and _AIOHTTP_AVAILABLE:
-            return await self._aiohttp_post_raw(params)
+            return await self._aiohttp_post_raw(params=params)
+
         name = self._provider_name
         url = self._build_request_url()
         dynamic_timeout = self._calc_timeout(params)
         await self._throttle_rpm()
         headers = self._get_headers()
-        client_kwargs = self._http_client_kwargs(dynamic_timeout=dynamic_timeout)
 
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            resp = await client.post(url=url, json=params, headers=headers)
+        async with self._httpx_client(dynamic_timeout=dynamic_timeout, api_format="anthropic") as (client, timeout):
+            resp = await client.post(url=url, json=params, headers=headers, timeout=timeout)
 
         if resp.status_code in (*self._RETRYABLE_STATUS_CODES, *self._CREDENTIAL_ROTATE_STATUS_CODES):
             raise _RetryableStreamError(status_code=resp.status_code, message=f"{name} API Error {resp.status_code}: {resp.text}")
@@ -892,8 +929,8 @@ class AnthropicProvider(BaseProvider):
         headers = self._get_headers()
         proxy = self._get_proxy() or None
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(url=url, json=params, headers=headers, proxy=proxy) as resp:
+        async with self._aiohttp_session(proxy=proxy) as session:
+            async with session.post(url=url, json=params, headers=headers, proxy=proxy, timeout=timeout) as resp:
                 text = await resp.text()
 
                 if resp.status in (*self._RETRYABLE_STATUS_CODES, *self._CREDENTIAL_ROTATE_STATUS_CODES):

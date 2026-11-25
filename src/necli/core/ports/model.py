@@ -5,14 +5,6 @@ from necli.core.models.agent import ModelSelection
 from necli.core.models.providers import ModelCapabilities
 from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import ModelEvent
-from necli.core.models.tools import ToolDescriptor
-
-
-class ToolSchemaProvider(Protocol):
-    """Projects the active tool catalog into mode-specific neutral contracts"""
-
-    def __call__(self, mode: str = "agent") -> tuple[ToolDescriptor, ...]:
-        """Returns enabled descriptors with their effective mode-specific schemas"""
 
 
 @runtime_checkable

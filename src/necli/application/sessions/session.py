@@ -6,9 +6,11 @@ from datetime import datetime
 
 from necli.application.sessions.accounting import UsageAccounting
 from necli.application.sessions.transcript import serialize_tool_result
+from necli.core.models.archive import ArchivedMapping
 from necli.core.models.session import CompressionBoundary as CompressionRecord
 from necli.core.models.session import Message
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.core.models.usage import accumulate_usage
 from necli.core.ports.pricing import PricingCatalog
 from necli.core.ports.tokens import TokenCounter
 
@@ -196,6 +198,8 @@ class Session:
         self.accounting = UsageAccounting(pricing=pricing)
         self.token_counter = token_counter
         self.on_message: Callable[..., None] | None = None
+        self.journal_position = 0
+        self.notes_dirty = False
 
     def copy_history_from(self, source: "Session") -> None:
         """Copy archived dialogue, compression state, and accounting from another session"""
@@ -290,13 +294,15 @@ class Session:
             tokens=int((usage or {}).get("output") or 0) or self.token_counter.count(text=content, model=model),
         )
 
+        token_updates = {}
+
         if usage:
             inp = int(usage.get("input") or 0)
 
             if inp > 0:
                 self.last_provider_input = inp
 
-            self._reconcile_input_tokens(real_input=inp, model=model)
+            token_updates = self._reconcile_input_tokens(real_input=inp, model=model)
 
         self._last_assistant_tokens = msg.tokens
         self.messages.append(msg)
@@ -304,11 +310,11 @@ class Session:
         self.updated_at = time.time()
 
         if self.on_message is not None:
-            self.on_message(session=self, message=msg)
+            self.on_message(session=self, message=msg, token_updates=token_updates)
 
         return msg
 
-    def _reconcile_input_tokens(self, real_input: int, model: str) -> None:
+    def _reconcile_input_tokens(self, real_input: int, model: str) -> dict[str, int]:
         """Distribute measured provider input across estimated active input messages
 
         Assistant output, the current compression summary, and system-prompt tokens
@@ -317,7 +323,7 @@ class Session:
         """
 
         if real_input <= 0 or not self.messages:
-            return
+            return {}
 
         active_messages = self.active_messages
         assistant_tokens = sum(m.tokens for m in active_messages if m.role == "assistant")
@@ -332,16 +338,24 @@ class Session:
         heuristic_sum = sum(m.tokens for m in active_messages if m.role != "assistant")
 
         if target_non_assistant <= 0 or heuristic_sum <= 0:
-            return
+            return {}
 
         ratio = target_non_assistant / heuristic_sum
 
         if abs(ratio - 1.0) < 0.02:
-            return
+            return {}
+
+        updates = {}
 
         for message in active_messages:
             if message.role != "assistant" and message.tokens > 0:
-                message.tokens = max(1, round(message.tokens * ratio))
+                tokens = max(1, round(message.tokens * ratio))
+
+                if tokens != message.tokens:
+                    message.tokens = tokens
+                    updates[message.id] = tokens
+
+        return updates
 
     def add_system_message(self, content: str, model: str = "") -> Message:
         """Append a system message"""
@@ -643,14 +657,52 @@ class Session:
         return base + sum(m.tokens for m in self.messages if m.role == "assistant")
 
     @property
-    def raw_input_tokens(self) -> int:
-        """Return stored input-message tokens across the recoverable archive"""
-        return sum(m.tokens for m in self.messages if m.role in ("user", "system", "tool_result"))
-
-    @property
     def total_tokens(self) -> int:
         """Return total billed main-agent input and output tokens"""
         return self.input_tokens + self.output_tokens
+
+    def _subagent_worker(self, *, run_id: str, index: int) -> dict:
+        """Find or create the writable timeline for one worker"""
+        for position, worker in enumerate(self.subagent_activity):
+            if worker["run_id"] == run_id and worker["index"] == index:
+                if isinstance(worker, ArchivedMapping):
+                    worker = worker.materialize()
+                    self.subagent_activity[position] = worker
+
+                return worker
+
+        worker = {
+            "run_id": run_id,
+            "index": index,
+            "model": "",
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cache_read_tokens": 0,
+            "calls": [],
+        }
+        self.subagent_activity.append(worker)
+        return worker
+
+    def apply_subagent_progress(self, *, event: dict) -> None:
+        """Apply one worker event to the export timeline without adding messages"""
+        worker = self._subagent_worker(run_id=event["run_id"], index=event["index"])
+
+        if event["model"]:
+            worker["model"] = event["model"]
+
+        if event["kind"] == "subagent_usage":
+            for field, value in event["usage"].items():
+                worker[field] = worker.get(field, 0) + value
+
+            worker["usage_sequence"] = event["iteration"]
+            worker.setdefault("usage_samples", []).append((event["timestamp"], event["model"], event["usage"]))
+            self.add_subagent_usage(model=event["model"], **event["usage"])
+        elif event["kind"] == "subagent_tool_started":
+            worker["calls"].append(event["call"])
+        else:
+            call = worker["calls"][event["call_index"]]
+            call.update(finished_at=event["finished_at"], completion_order=event["completion_order"], result=event["result"])
+            worker["completed_calls"] = worker.get("completed_calls", 0) + 1
 
     def add_subagent_run(self, run: dict) -> None:
         """Append one completed subagent run to the session archive"""
@@ -672,12 +724,7 @@ class Session:
         if not model:
             return
 
-        tokens = self.subagent_usage.setdefault(
-            model, {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0}
-        )
-        tokens["input_tokens"] += input_tokens
-        tokens["output_tokens"] += output_tokens
-        tokens["cache_read_tokens"] += cache_read_tokens
+        accumulate_usage(usage=self.subagent_usage, model=model, input_tokens=input_tokens, output_tokens=output_tokens, cache_read_tokens=cache_read_tokens)
 
     @property
     def context_tokens(self) -> int:

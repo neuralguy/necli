@@ -179,13 +179,6 @@ def raw_mode() -> Iterator[None]:
         termios.tcsetattr(fd, termios.TCSADRAIN, previous)
 
 
-def read_key() -> str:
-    """Read one normalized menu key while managing terminal raw mode"""
-
-    with raw_mode():
-        return _read_key()
-
-
 def _drain_keys(*, text_input: bool) -> str:
     """Collapse buffered key input to the latest actionable key"""
     last = _read_key(text_input=text_input)

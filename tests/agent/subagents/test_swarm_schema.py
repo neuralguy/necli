@@ -200,7 +200,7 @@ async def test_executor_normalizes_before_dispatch_and_blocks_invalid_calls(tmp_
     settings = SimpleNamespace(get=lambda *, key, default=None: default)
     catalog = RegistryToolCatalog(registry=registry, settings=settings)
     executor = RegistryToolExecutor(
-        registry=registry, catalog=catalog, settings=settings,
+        registry=registry, catalog=catalog,
         permission_policy=Mock(), event_sink=Mock(), hooks=SimpleNamespace(run=Mock(return_value={})),
         diagnostics=Mock(), cancellation_factory=Mock(), mode=AgentMode.SWARM,
         handler_context=lambda **kwargs: nullcontext(), bind_cancellation=Mock(),

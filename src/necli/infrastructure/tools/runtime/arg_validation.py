@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import copy
 import json
+from functools import lru_cache
 from typing import Any
 
 from jsonschema import FormatChecker
 from jsonschema.exceptions import SchemaError, ValidationError, best_match
+from jsonschema.protocols import Validator
 from jsonschema.validators import validator_for
 
 from necli.core.models.tools import ToolDescriptor
@@ -246,6 +248,59 @@ def _error_descriptions(error: ValidationError, schema: dict[str, Any]) -> list[
     return []
 
 
+def _schema_key(*, value: Any) -> tuple:
+    """Encode JSON schema content without losing key order or scalar types"""
+    kind = type(value)
+
+    if kind is dict:
+        return kind, tuple((_schema_key(value=key), _schema_key(value=item)) for key, item in value.items())
+
+    if kind is list:
+        return kind, tuple(_schema_key(value=item) for item in value)
+
+    if kind is float:
+        return kind, value.hex()
+
+    if kind in (str, int, bool, type(None)):
+        return kind, value
+
+    raise TypeError(kind)
+
+
+def _schema_from_key(*, key: tuple) -> Any:
+    """Build a private schema snapshot from its ordered content"""
+    kind, value = key
+
+    if kind is dict:
+        return {_schema_from_key(key=name): _schema_from_key(key=item) for name, item in value}
+
+    if kind is list:
+        return [_schema_from_key(key=item) for item in value]
+
+    if kind is float:
+        return float.fromhex(value)
+
+    return value
+
+
+def _build_validator(*, schema: dict[str, Any]) -> tuple[dict[str, Any], Validator | None, str | None]:
+    """Prepare instance validation or retain the exact schema error"""
+    validator_class = validator_for(schema=schema)
+
+    try:
+        validator_class.check_schema(schema=schema)
+    except SchemaError as error:
+        return schema, None, error.message
+
+    return schema, validator_class(schema=schema, format_checker=FormatChecker(formats=["date"])), None
+
+
+@lru_cache(maxsize=128)
+def _prepare_validator(*, key: tuple) -> tuple[dict[str, Any], Validator | None, str | None]:
+    """Reuse a checked validator and its isolated effective schema by content"""
+    return _build_validator(schema=_schema_from_key(key=key))
+
+
 def validate_and_normalize(
     tool_name: str,
     args: dict[str, Any],
@@ -266,22 +321,24 @@ def validate_and_normalize(
     if descriptor is None:
         return args, f"No argument schema is registered for tool '{tool_name}'"
 
-    schema = copy.deepcopy(x=dict(descriptor.input_schema))
+    schema = dict(descriptor.input_schema)
+
+    try:
+        key = _schema_key(value=schema)
+    except (TypeError, RecursionError):
+        schema, validator, schema_error = _build_validator(schema=copy.deepcopy(x=schema))
+    else:
+        schema, validator, schema_error = _prepare_validator(key=key)
 
     normalized = _unwrap_stringified_json(args=args, schema=schema)
     normalized = _remove_optional_nulls(args=normalized, schema=schema)
     normalized = _coerce_scalar_strings(value=normalized, schema=schema)
     normalized = _apply_defaults(args=normalized, schema=schema)
-    validator_class = validator_for(schema=schema)
 
-    try:
-        validator_class.check_schema(schema=schema)
-    except SchemaError as error:
-        return normalized, f"Invalid argument schema for tool '{tool_name}': {error.message}"
+    if validator is None:
+        return normalized, f"Invalid argument schema for tool '{tool_name}': {schema_error}"
 
-    error = best_match(errors=validator_class(
-        schema=schema, format_checker=FormatChecker(formats=["date"]),
-    ).iter_errors(instance=normalized))
+    error = best_match(errors=validator.iter_errors(instance=normalized))
 
     if error is not None:
         message = f"Invalid arguments for {tool_name} at {error.json_path}: {error.message}"

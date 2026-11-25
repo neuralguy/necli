@@ -93,9 +93,8 @@ def test_cancel_terminated_shell_with_inherited_stdout_pipe_finishes_promptly(tm
         while time.monotonic() < deadline:
             with owner._lock:
                 job = owner._jobs[job_id]
-                proc = job.process
-            if proc is not None and proc.poll() is not None:
-                break
+                if job.process_result == 0 and job.open_pipes:
+                    break
             time.sleep(0.03)
         else:
             pytest.fail("shell did not exit in time")
@@ -103,16 +102,10 @@ def test_cancel_terminated_shell_with_inherited_stdout_pipe_finishes_promptly(tm
         assert job.finished.wait(3), "cancellation stuck joining stdout reader after shell exit"
         result = owner.wait_background_result(job_id=job_id)
         assert result.status == "error"
-        assert "cancelled by user" in result.output
+        assert result.output == "[cancelled by user]\n(no output)"
+        assert owner.wait_background_result(job_id=job_id).status == "error"
+        assert owner.drain() == []
     finally:
-        with owner._lock:
-            job = owner._jobs.get(job_id)
-            proc = job.process if job is not None else None
-        if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
         owner.close()
 
 

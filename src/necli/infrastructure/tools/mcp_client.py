@@ -481,16 +481,6 @@ def _make_handler(*, manager: MCPManager, full_name: str) -> Callable[[ToolCall]
     return _handler
 
 
-def list_mcp_tools(*, manager: MCPManager) -> list[MCPTool]:
-    """List tools exposed by the supplied manager"""
-    return manager.list_tools()
-
-
-def list_mcp_servers(*, manager: MCPManager) -> list[dict]:
-    """List server status from the supplied manager"""
-    return manager.list_servers_info()
-
-
 def reconnect_mcp(*, manager: MCPManager, registry: DynamicToolSource[RegisteredTool], configs: list[dict]) -> int:
     """Reconnect servers and refresh tools in the same owned registry"""
     for name in registry.names():
@@ -501,31 +491,3 @@ def reconnect_mcp(*, manager: MCPManager, registry: DynamicToolSource[Registered
     connected = init_mcp_from_config(manager=manager, configs=configs)
     register_mcp_tools(manager=manager, registry=registry)
     return connected
-
-
-def shutdown_mcp(*, manager: MCPManager) -> None:
-    """Close the supplied MCP manager"""
-    manager.shutdown()
-
-
-def get_mcp_tool_schemas(*, manager: MCPManager) -> list[dict]:
-    """OpenAI-совместимые JSON-схемы для всех подключённых MCP-инструментов."""
-    schemas = []
-    for tool in manager.list_tools():
-        desc = (
-            tool.description or f"MCP tool '{tool.name}' from server '{tool.server_id}'"
-        )
-        # Префикс описания подсказывает модели источник
-        desc = f"[MCP/{tool.server_id}] {desc}"
-        schemas.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": tool.full_name,
-                    "description": desc,
-                    "parameters": tool.input_schema
-                    or {"type": "object", "properties": {}},
-                },
-            }
-        )
-    return schemas

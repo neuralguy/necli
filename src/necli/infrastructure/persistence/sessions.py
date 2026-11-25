@@ -1,24 +1,36 @@
 import json
+import os
 import shutil
 import sqlite3
 import time
 import uuid
+from collections.abc import Callable, Iterable
 from contextlib import closing
-from datetime import date, datetime, time as day_time
+from datetime import date, datetime
+from datetime import time as day_time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import necli.infrastructure.providers.model_catalog as app_models
-from necli.infrastructure.providers.pricing import ModelPricingCatalog
+from necli.core.models.session import CompressionBoundary as CompressionRecord
 from necli.core.models.session import SessionSearchMatch, SessionSearchResult, SessionSnapshot
-from necli.infrastructure.persistence.atomic import atomic_write_json
-from necli.infrastructure.persistence.session_payloads import SessionPayloads
-from necli.infrastructure.persistence.session_journal import append_event, compact_events, recover_history
+from necli.core.models.usage import accumulate_usage, cache_cost_params, input_cost_with_cache
+from necli.core.ports.session_notes import SessionNotesSource
+from necli.core.ports.tokens import TokenCounter
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import safe_child_path
-from necli.core.models.session import CompressionBoundary as CompressionRecord, Message
+from necli.infrastructure.persistence.atomic import atomic_write_json, sync_directory
+from necli.infrastructure.persistence.session_journal import (
+    append_event,
+    compact_events,
+    lock_journal,
+    read_events,
+    recover_history,
+    unapplied_progress,
+)
+from necli.infrastructure.persistence.session_payloads import SessionPayloads
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.infrastructure.session.notes import save_session_notes
-from necli.core.ports.tokens import TokenCounter
 
 _SUMMARY_RAW = "_summary_raw"
 
@@ -63,16 +75,54 @@ def _recalc_model_cost(
     return billed_input * price_in / 1_000_000 + out * price_out / 1_000_000
 
 
-def _subagent_usage_from_history(data: dict, since: float = 0.0) -> dict[str, dict[str, int]]:
-    """Aggregate per-model subagent token usage from archived subagent runs"""
+def _subagent_journal_usage(*, events: Iterable[dict], position: int, since: float = 0.0, usage: dict[str, dict[str, int]], recorded_runs: set[str] | None = None) -> tuple[int, int]:
+    """Merge usage absent from the snapshot and return input and output deltas"""
+    input_tokens = 0
+    output_tokens = 0
+
+    for event in unapplied_progress(events=events, position=position):
+        if event["kind"] != "subagent_usage":
+            continue
+
+        if recorded_runs is not None:
+            recorded_runs.add(event["run_id"])
+
+        if event["timestamp"] < since:
+            continue
+
+        tokens = event["usage"]
+        input_tokens += tokens["input_tokens"]
+        output_tokens += tokens["output_tokens"]
+
+        if event["model"]:
+            accumulate_usage(usage=usage, model=event["model"], **tokens)
+
+    return input_tokens, output_tokens
+
+
+def _subagent_usage_from_history(data: dict, since: float = 0.0, *, events: Iterable[dict] = ()) -> dict[str, dict[str, int]]:
+    """Aggregate recorded worker usage and fall back to legacy run buffers"""
     usage: dict[str, dict[str, int]] = {}
+    recorded_runs = set()
+
+    for worker in data.get("subagent_activity", []):
+        if "usage_samples" not in worker:
+            continue
+
+        recorded_runs.add(worker["run_id"])
+
+        for timestamp, model, tokens in worker["usage_samples"]:
+            if timestamp >= since and model:
+                accumulate_usage(usage=usage, model=model, **tokens)
+
+    _subagent_journal_usage(events=events, position=data.get("journal_position", 0), since=since, usage=usage, recorded_runs=recorded_runs)
     raw_runs = data.get("subagent_runs", [])
 
     if not isinstance(raw_runs, list):
         return usage
 
     for run in raw_runs:
-        if not isinstance(run, dict):
+        if not isinstance(run, dict) or run.get("run_id") in recorded_runs:
             continue
 
         if since and float(run.get("created_at") or 0) < since:
@@ -87,12 +137,10 @@ def _subagent_usage_from_history(data: dict, since: float = 0.0) -> dict[str, di
             if not model:
                 continue
 
-            tokens = usage.setdefault(
-                model, {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0}
+            accumulate_usage(
+                usage=usage, model=model, input_tokens=int(buffer.get("input_tokens") or 0),
+                output_tokens=int(buffer.get("output_tokens") or 0), cache_read_tokens=int(buffer.get("cache_read_tokens") or 0),
             )
-            tokens["input_tokens"] += int(buffer.get("input_tokens") or 0)
-            tokens["output_tokens"] += int(buffer.get("output_tokens") or 0)
-            tokens["cache_read_tokens"] += int(buffer.get("cache_read_tokens") or 0)
 
     return usage
 
@@ -131,7 +179,7 @@ def _subagent_usage_cost(
 
     for model, tokens in usage.items():
         price_in, price_out = _cached_pricing(prices=prices, model=model)
-        total += app_models.input_cost_with_cache(
+        total += input_cost_with_cache(
             input_tokens=tokens["input_tokens"],
             input_price=price_in,
             cache_read_tokens=tokens["cache_read_tokens"],
@@ -154,7 +202,7 @@ def _add_subagent_model_stats(
 
         price_in, price_out = _cached_pricing(prices=prices, model=model)
         cost = (
-            app_models.input_cost_with_cache(
+            input_cost_with_cache(
                 input_tokens=tokens["input_tokens"],
                 input_price=price_in,
                 cache_read_tokens=tokens["cache_read_tokens"],
@@ -196,7 +244,7 @@ def _compressed_total_cost(data: dict) -> float:
         return 0.0
 
 
-def _save_history(session: Any, *, directory: Path) -> None:
+def _save_history(session: Any, *, directory: Path) -> list[dict]:
     """Write a session's complete history to its storage directory"""
     payloads = SessionPayloads(root=directory.parent)
     start = session.active_start_index
@@ -235,39 +283,40 @@ def _save_history(session: Any, *, directory: Path) -> None:
         "subagent_activity": activity,
         "task_runs": [payloads.encode_mapping(session_id=session.id, data=run, fields={"workers", "results", "phases"}) for run in session.task_runs],
         "subagent_usage": session.subagent_usage,
+        "journal_position": session.journal_position,
     }
     path = directory / "history.json"
     atomic_write_json(path=path, data=data)
-    payloads.sync(directory=directory)
-    payloads.sync(directory=directory.parent)
+    sync_directory(directory=directory)
+    sync_directory(directory=directory.parent)
     session.messages = [payloads.decode_message(session_id=session.id, data=message) for message in data["messages"]]
     session.subagent_runs = [{**run, "buffers": [payloads.decode_mapping(session_id=session.id, data=buffer) for buffer in run["buffers"]]} for run in runs]
     session.subagent_activity = [payloads.decode_mapping(session_id=session.id, data=worker) for worker in activity]
     session.task_runs = [payloads.decode_mapping(session_id=session.id, data=run) for run in data["task_runs"]]
+    return data["messages"]
 
 
-def _save_summary(session: Any, *, directory: Path) -> None:
-    """Write a session's derived summary to its storage directory"""
-    path = directory / "summary.json"
-    atomic_write_json(path=path, data=session.summary())
+def _save_summary(*, session: Any, directory: Path) -> None:
+    """Publish compact metadata with the same journal boundary as the history"""
+    latest_worker_usage = max(
+        (sample[0] for worker in session.subagent_activity for sample in dict.get(worker, "usage_samples", ())),
+        default=0.0,
+    )
+    atomic_write_json(path=directory / "summary.json", data={**session.summary(), "journal_position": session.journal_position, "latest_worker_usage": latest_worker_usage})
 
 
 def _save_session(session: Any, *, directory: Path) -> None:
-    """Persist a non-empty session and remove storage for an empty session"""
-
-    if session.message_count == 0:
-        if directory.exists():
-            shutil.rmtree(path=directory, ignore_errors=False)
-            logger.debug(f"session.save: removed empty session dir {session.id[:16]}")
-
-        return
-
-    directory.mkdir(parents=True, exist_ok=True)
-
+    """Publish a snapshot and compact only the journal prefix represented in it"""
     try:
-        _save_history(session=session, directory=directory)
+        events = list(read_events(directory=directory, include_checkpoint=True))
+        messages = _save_history(session=session, directory=directory)
         _save_summary(session=session, directory=directory)
-        save_session_notes(session=session, directory=directory)
+
+        if not any(event["kind"] == "message" and event.get("position", 0) > session.journal_position for event in events):
+            save_session_notes(session=session, directory=directory)
+
+        sync_directory(directory=directory)
+        compact_events(directory=directory, events=events, messages=messages, position=session.journal_position)
         logger.debug(
             f"session.save: {session.id[:16]} messages={len(session.messages)} "
             f"cost=${session.total_cost:.4f}"
@@ -277,17 +326,23 @@ def _save_session(session: Any, *, directory: Path) -> None:
         raise
 
 
-def _load_from_dir(session_dir: Path, *, session_factory: Callable, token_counter: TokenCounter) -> Any | None:
-    """Load and validate a session from its storage directory"""
+def _read_archive(*, directory: Path, accounting_only: bool = False) -> tuple[dict, list[dict], os.stat_result]:
+    """Capture an archive and committed journal prefix without locking during parsing"""
+    with lock_journal(directory=directory):
+        with (directory / "history.json").open(mode="rb") as stream:
+            published = os.fstat(stream.fileno())
+            archive = stream.read()
+
+        events = list(read_events(directory=directory, include_worker_tools=not accounting_only, include_checkpoint=accounting_only))
+
+    return json.loads(s=archive), events, published
+
+
+def _load_from_dir(session_dir: Path, *, data: dict, events: list[dict], session_factory: Callable, token_counter: TokenCounter, accounting_only: bool = False) -> Any | None:
+    """Restore the aggregate from its manifest and a captured journal prefix"""
     history_path = session_dir / "history.json"
 
-    if not history_path.exists():
-        logger.warning(f"session.load: no history.json in {session_dir}")
-        return None
-
     try:
-        data = json.loads(history_path.read_text(encoding="utf-8"))
-
         if not isinstance(data, dict):
             raise ValueError("history root must be a JSON object")
 
@@ -296,7 +351,7 @@ def _load_from_dir(session_dir: Path, *, session_factory: Callable, token_counte
         if not isinstance(raw_messages, list) or not all(isinstance(m, dict) for m in raw_messages):
             raise ValueError("history.messages must be a list of objects")
 
-        data = recover_history(directory=session_dir, data=data)
+        data = recover_history(events=events, data=data)
         raw_messages = data.get("messages", [])
         raw_compressions = data.get("compressions", [])
     except (json.JSONDecodeError, OSError, ValueError) as error:
@@ -378,20 +433,33 @@ def _load_from_dir(session_dir: Path, *, session_factory: Callable, token_counte
 
     session.subagent_activity = []
 
-    for worker in data.get("subagent_activity", []):
-        worker = dict(worker)
-        worker["finished"] = True
+    if not accounting_only:
+        for worker in data.get("subagent_activity", []):
+            worker = dict(worker)
 
-        if "completed_calls" not in worker:
-            worker["completed_calls"] = sum(call["finished_at"] is not None for call in worker.get("calls", []))
+            if "journal_position" not in data:
+                worker["finished"] = True
 
-        session.subagent_activity.append(payloads.decode_mapping(session_id=session.id, data=worker))
+            if "completed_calls" not in worker:
+                worker["completed_calls"] = sum(call["finished_at"] is not None for call in worker.get("calls", []))
 
-    session.task_runs = [payloads.decode_mapping(session_id=session.id, data=run) for run in data.get("task_runs", [])]
-    raw_subagent_runs = data.get("subagent_runs", [])
+            session.subagent_activity.append(payloads.decode_mapping(session_id=session.id, data=worker))
 
-    if isinstance(raw_subagent_runs, list):
-        session.subagent_runs = [{**run, "buffers": [payloads.decode_mapping(session_id=session.id, data=buffer) for buffer in run.get("buffers", [])]} for run in raw_subagent_runs if isinstance(run, dict)]
+    position = data.get("journal_position", 0)
+
+    for event in unapplied_progress(events=events, position=position):
+        if accounting_only:
+            session.add_subagent_usage(model=event["model"], **event["usage"])
+        else:
+            session.apply_subagent_progress(event=event)
+
+    session.journal_position = max(position, max((event.get("position", 0) for event in events), default=0))
+    if not accounting_only:
+        session.task_runs = [payloads.decode_mapping(session_id=session.id, data=run) for run in data.get("task_runs", [])]
+        raw_subagent_runs = data.get("subagent_runs", [])
+
+        if isinstance(raw_subagent_runs, list):
+            session.subagent_runs = [{**run, "buffers": [payloads.decode_mapping(session_id=session.id, data=buffer) for buffer in run.get("buffers", [])]} for run in raw_subagent_runs if isinstance(run, dict)]
     # Restore unsaved last-response tokens from the final assistant message
     for m in reversed(session.messages):
         if m.role == "assistant":
@@ -618,7 +686,7 @@ def _first_user_message_title(msgs: list, fallback: str) -> str:
     return fallback
 
 
-def _read_summary_from_history(session_dir: Path, *, token_counter: TokenCounter) -> dict | None:
+def _read_summary_from_history(session_dir: Path, *, token_counter: TokenCounter, session_factory: Callable) -> dict | None:
     """Derive summary metadata from a persisted history"""
     history_path = session_dir / "history.json"
 
@@ -626,7 +694,7 @@ def _read_summary_from_history(session_dir: Path, *, token_counter: TokenCounter
         return None
 
     try:
-        data = json.loads(history_path.read_text(encoding="utf-8"))
+        data, events, _ = _read_archive(directory=session_dir, accounting_only=True)
 
         if not isinstance(data, dict):
             raise ValueError("history root must be a JSON object")
@@ -636,7 +704,15 @@ def _read_summary_from_history(session_dir: Path, *, token_counter: TokenCounter
         if not isinstance(msgs, list) or not all(isinstance(m, dict) for m in msgs):
             raise ValueError("history.messages must be a list of objects")
 
-        data = recover_history(directory=session_dir, data=data)
+        if "journal_position" in data or any(event["kind"] == "subagent_usage" for event in events):
+            session = _load_from_dir(session_dir=session_dir, data=data, events=events, session_factory=session_factory, token_counter=token_counter, accounting_only=True)
+
+            if session is None:
+                return None
+
+            return _summary_row(session_dir=session_dir, data=session.summary())
+
+        data = recover_history(events=events, data=data)
         msgs = data.get("messages", [])
         compressed_stats = data.get("compressed_stats")
 
@@ -686,6 +762,7 @@ def _read_summary_from_history(session_dir: Path, *, token_counter: TokenCounter
             "updated": updated_label,
             "messages": msg_count,
             "tokens": total_tokens,
+            "cumulative_tokens": total_tokens + data.get("subagent_input_tokens", 0) + data.get("subagent_output_tokens", 0),
             "cost": 0.0,
             "models": models,
             "last_model": last_model,
@@ -695,8 +772,29 @@ def _read_summary_from_history(session_dir: Path, *, token_counter: TokenCounter
         return None
 
 
-def _read_summary(session_dir: Path, *, token_counter: TokenCounter, fast: bool = False) -> dict | None:
-    """Read summary metadata from a session directory"""
+def _summary_row(*, session_dir: Path, data: dict, input_delta: int = 0, output_delta: int = 0, cost_delta: float = 0.0) -> dict:
+    """Build one row from summary metadata and unsnapshotted usage"""
+    created = data.get("created_at", 0)
+    updated = data.get("updated_at", created)
+    return {
+        "id": session_dir.name,
+        "title": str(data.get("title", "")),
+        "working_dir": data.get("working_dir", ""),
+        "created_at": created,
+        "created": data.get("created", format_local(ts=created, short=True)),
+        "updated_at": updated,
+        "updated": data.get("updated", format_local(ts=updated, short=True)),
+        "messages": data.get("messages", 0),
+        "tokens": data.get("context_tokens", data.get("total_tokens", 0)),
+        "cumulative_tokens": data.get("total_tokens", 0) + data.get("subagent_input_tokens", 0) + data.get("subagent_output_tokens", 0) + input_delta + output_delta,
+        "cost": round(float(data.get("total_cost", 0.0) or 0.0) + cost_delta, 8),
+        "models": data.get("models", []),
+        "last_model": data.get("last_model", ""),
+    }
+
+
+def _read_summary(session_dir: Path, *, events: list[dict], prices: dict[str, tuple[float, float]]) -> dict | None:
+    """Read compact session metadata and overlay usage from the journal"""
     summary_path = session_dir / "summary.json"
 
     if not summary_path.exists():
@@ -708,50 +806,22 @@ def _read_summary(session_dir: Path, *, token_counter: TokenCounter, fast: bool 
         if not isinstance(data, dict):
             raise ValueError("summary root must be a JSON object")
 
-        created = data.get("created_at", 0)
-        updated = data.get("updated_at", created)
-        title = str(data.get("title", ""))
+        journal_usage = {}
+        extra_input, extra_output = _subagent_journal_usage(events=events, position=data.get("journal_position", 0), usage=journal_usage)
+        extra_cost = _subagent_usage_cost(usage=journal_usage, prices=prices)
 
-        if not fast and title.rstrip().endswith(("...", "…")):
-            history = _read_summary_from_history(session_dir=session_dir, token_counter=token_counter)
-
-            if history and history.get("title"):
-                title = history["title"]
-
-        if fast:
-            tokens = data.get("context_tokens", data.get("total_tokens", 0))
-            cost = float(data.get("total_cost", 0.0) or 0.0)
-        else:
-            tokens = _get_context_tokens(summary_data=data, session_dir=session_dir, token_counter=token_counter)
-            cost = _recalc_summary_total_cost(data=data)
-
-        result = {
-            "id": session_dir.name,
-            "title": title,
-            "working_dir": data.get("working_dir", ""),
-            "created_at": created,
-            "created": data.get("created", format_local(ts=created, short=True)),
-            "updated_at": updated,
-            "updated": data.get("updated", format_local(ts=updated, short=True)),
-            "messages": data.get("messages", 0),
-            "tokens": tokens,
-            "cumulative_tokens": data.get("total_tokens", 0) + data.get("subagent_input_tokens", 0) + data.get("subagent_output_tokens", 0),
-            "cost": cost,
-            "models": data.get("models", []),
-            "last_model": data.get("last_model", ""),
+        return {
+            **_summary_row(session_dir=session_dir, data=data, input_delta=extra_input, output_delta=extra_output, cost_delta=extra_cost),
+            _SUMMARY_RAW: data,
+            "_journal_cost": extra_cost,
         }
-
-        if fast:
-            result[_SUMMARY_RAW] = data
-
-        return result
     except (json.JSONDecodeError, OSError, TypeError, ValueError):
         logger.debug(f"_read_summary: parse {summary_path} failed", exc_info=True)
         return None
 
 
 def _enrich_summary(
-    info: dict, data: dict, root: Path, *, token_counter: TokenCounter, prices: dict[str, tuple[float, float]] | None = None
+    info: dict, data: dict, root: Path, *, session_factory: Callable, token_counter: TokenCounter, prices: dict[str, tuple[float, float]] | None = None
 ) -> None:
     """Add expensive token, cost, and title data to summary metadata"""
     if prices is None:
@@ -759,16 +829,30 @@ def _enrich_summary(
 
     session_dir = root / info["id"]
     info["tokens"] = _get_context_tokens(summary_data=data, session_dir=session_dir, token_counter=token_counter)
-    info["cost"] = _recalc_summary_total_cost(data=data, prices=prices)
+    info["cost"] = _recalc_summary_total_cost(data=data, prices=prices) + info["_journal_cost"]
 
     if str(info.get("title", "")).rstrip().endswith(("...", "\u2026")):
-        history = _read_summary_from_history(session_dir=session_dir, token_counter=token_counter)
+        history = _read_summary_from_history(session_dir=session_dir, token_counter=token_counter, session_factory=session_factory)
 
         if history and history.get("title"):
             info["title"] = history["title"]
 
 
-def _list_sessions(*, root: Path, token_counter: TokenCounter, limit: int = 20, fast: bool = False) -> list[dict]:
+def _summary_needs_history(*, data: dict, events: list[dict]) -> bool:
+    """Distinguish usage overlays from missing conversation or snapshot metadata"""
+    position = data.get("journal_position", 0)
+
+    for event in events:
+        if event["kind"].startswith("subagent_"):
+            continue
+
+        if "position" not in event or event["position"] > position:
+            return True
+
+    return False
+
+
+def _list_sessions(*, root: Path, session_factory: Callable, token_counter: TokenCounter, limit: int = 20, fast: bool = False) -> list[dict]:
     """List non-empty persisted sessions with newest activity first"""
     sessions = []
 
@@ -781,19 +865,22 @@ def _list_sessions(*, root: Path, token_counter: TokenCounter, limit: int = 20, 
         logger.debug(f"session.list: cannot list {root}", exc_info=True)
         return sessions
 
+    prices: dict[str, tuple[float, float]] = {}
+
     for session_dir in session_dirs:
         if not session_dir.is_dir():
             continue
 
-        journal = session_dir / "journal.jsonl"
+        try:
+            with lock_journal(directory=session_dir):
+                events = list(read_events(directory=session_dir, include_worker_tools=False, include_checkpoint=True))
+                info = _read_summary(session_dir=session_dir, events=events, prices=prices)
+        except (OSError, ValueError):
+            logger.debug(f"session.list: cannot read journal in {session_dir}", exc_info=True)
+            continue
 
-        if journal.exists() and journal.stat().st_size:
-            info = _read_summary_from_history(session_dir=session_dir, token_counter=token_counter)
-        else:
-            info = _read_summary(session_dir=session_dir, token_counter=token_counter, fast=True)
-
-        if not info:
-            info = _read_summary_from_history(session_dir=session_dir, token_counter=token_counter)
+        if info is None or _summary_needs_history(data=info[_SUMMARY_RAW], events=events):
+            info = _read_summary_from_history(session_dir=session_dir, token_counter=token_counter, session_factory=session_factory)
 
         if info and info.get("messages", 0) > 0:
             sessions.append(info)
@@ -803,13 +890,13 @@ def _list_sessions(*, root: Path, token_counter: TokenCounter, limit: int = 20, 
     if limit > 0:
         sessions = sessions[:limit]
 
-    prices: dict[str, tuple[float, float]] = {}
-
     for info in sessions:
         data = info.pop(_SUMMARY_RAW, None)
 
         if not fast and data is not None:
-            _enrich_summary(info=info, data=data, root=root, prices=prices, token_counter=token_counter)
+            _enrich_summary(info=info, data=data, root=root, prices=prices, token_counter=token_counter, session_factory=session_factory)
+
+        info.pop("_journal_cost", None)
 
     return sessions
 
@@ -870,20 +957,23 @@ def _get_period_statistics_from_history(days: int, *, root: Path, usage_iterator
     for session_dir in session_dirs:
         if not session_dir.is_dir():
             continue
-        # The summary timestamp records the session's latest persisted activity
+
         summary_path = session_dir / "summary.json"
 
-        if summary_path.exists():
-            try:
-                summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        try:
+            with lock_journal(directory=session_dir):
+                if summary_path.exists():
+                    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                    updated = max(float(summary.get("updated_at", cutoff) or 0), summary.get("latest_worker_usage", 0))
 
-                if "updated_at" in summary:
-                    updated_at = float(summary.get("updated_at") or 0)
-
-                    if updated_at < cutoff:
+                    if updated < cutoff and not any(
+                        (event["kind"] == "subagent_usage" and event["timestamp"] >= cutoff)
+                        or (event["kind"] == "message" and event["metadata"]["updated_at"] >= cutoff)
+                        for event in read_events(directory=session_dir, include_worker_tools=False)
+                    ):
                         continue
-            except (json.JSONDecodeError, OSError, TypeError, ValueError):
-                logger.debug(f"statistics: parse {summary_path} failed", exc_info=True)
+        except (json.JSONDecodeError, OSError, TypeError, ValueError):
+            logger.debug(f"statistics: parse {summary_path} failed", exc_info=True)
 
         history_path = session_dir / "history.json"
 
@@ -891,10 +981,12 @@ def _get_period_statistics_from_history(days: int, *, root: Path, usage_iterator
             continue
 
         try:
-            data = json.loads(history_path.read_text(encoding="utf-8"))
+            data, events, _ = _read_archive(directory=session_dir, accounting_only=True)
 
             if not isinstance(data, dict) or not isinstance(data.get("messages", []), list):
                 continue
+
+            data = recover_history(events=events, data=data)
         except (json.JSONDecodeError, OSError, TypeError, ValueError):
             logger.debug(f"statistics: parse {history_path} failed", exc_info=True)
             continue
@@ -1002,9 +1094,9 @@ def _get_period_statistics_from_history(days: int, *, root: Path, usage_iterator
                 continue
 
             price_in, price_out = _cached_pricing(prices=prices, model=model)
-            cache_params = app_models.cache_cost_params(usage=usage)
+            cache_params = cache_cost_params(usage=usage)
             cost = (
-                app_models.input_cost_with_cache(
+                input_cost_with_cache(
                     input_tokens=input_tokens,
                     input_price=price_in,
                     **cache_params,
@@ -1025,7 +1117,7 @@ def _get_period_statistics_from_history(days: int, *, root: Path, usage_iterator
             session_models.add(model)
             last_period_model = model
 
-        subagent_usage = _subagent_usage_from_history(data=data, since=cutoff)
+        subagent_usage = _subagent_usage_from_history(data=data, since=cutoff, events=events)
 
         if not period_activity and not subagent_usage:
             continue
@@ -1051,7 +1143,7 @@ def _get_period_statistics_from_history(days: int, *, root: Path, usage_iterator
     return stats
 
 
-def _get_statistics(*, root: Path, usage_iterator: Callable, token_counter: TokenCounter, days: int | None = None) -> dict:
+def _get_statistics(*, root: Path, session_factory: Callable, usage_iterator: Callable, token_counter: TokenCounter, days: int | None = None) -> dict:
     """Calculate all-time or period session statistics"""
 
     if days is not None:
@@ -1074,14 +1166,28 @@ def _get_statistics(*, root: Path, usage_iterator: Callable, token_counter: Toke
 
         summary_path = session_dir / "summary.json"
 
-        if not summary_path.exists():
-            continue
-
         try:
-            data = json.loads(summary_path.read_text(encoding="utf-8"))
+            with lock_journal(directory=session_dir):
+                events = list(read_events(directory=session_dir, include_worker_tools=False, include_checkpoint=True))
+                data = None
 
-            if not isinstance(data, dict):
-                continue
+                if summary_path.exists():
+                    data = json.loads(summary_path.read_text(encoding="utf-8"))
+
+                    if not isinstance(data, dict):
+                        continue
+
+            if data is None or _summary_needs_history(data=data, events=events):
+                if not events:
+                    continue
+
+                archive, events, _ = _read_archive(directory=session_dir, accounting_only=True)
+                session = _load_from_dir(session_dir=session_dir, data=archive, events=events, session_factory=session_factory, token_counter=token_counter, accounting_only=True)
+
+                if session is None or not session.message_count:
+                    continue
+
+                data = {**session.summary(), "journal_position": session.journal_position}
         except (json.JSONDecodeError, OSError, TypeError, ValueError):
             logger.debug(f"statistics: parse {summary_path} failed", exc_info=True)
             continue
@@ -1118,8 +1224,9 @@ def _get_statistics(*, root: Path, usage_iterator: Callable, token_counter: Toke
         subagent_usage = data.get("subagent_usage")
 
         if not isinstance(subagent_usage, dict):
-            subagent_usage = _legacy_subagent_usage(session_dir=session_dir, data=data)
+            subagent_usage = {model: dict(tokens) for model, tokens in _legacy_subagent_usage(session_dir=session_dir, data=data).items()}
 
+        _subagent_journal_usage(events=events, position=data.get("journal_position", 0), usage=subagent_usage)
         _add_subagent_model_stats(stats=stats, usage=subagent_usage, prices=prices)
         stats["total_cost"] += session_total_cost
 
@@ -1155,12 +1262,12 @@ def _get_statistics(*, root: Path, usage_iterator: Callable, token_counter: Toke
 
 def _index_history(*, connection: sqlite3.Connection, history_path: Path) -> None:
     """Index only searchable message fields from one validated archive"""
-    data = json.loads(history_path.read_text(encoding="utf-8"))
+    data, events, _ = _read_archive(directory=history_path.parent, accounting_only=True)
 
     if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
         raise ValueError("history must contain a messages array")
 
-    data = recover_history(directory=history_path.parent, data=data)
+    data = recover_history(events=events, data=data)
     payloads = SessionPayloads(root=history_path.parent.parent)
     messages = [payloads.decode_message(session_id=history_path.parent.name, data=message) for message in data["messages"]]
     title = _first_user_message_title(msgs=data["messages"], fallback=data.get("title", ""))
@@ -1187,10 +1294,11 @@ def _search_excerpt(*, content: str, position: int) -> str:
     folded_length = 0
     original_position = 0
 
-    for original_position, character in enumerate(content):
+    for index, character in enumerate(content):
         folded_length += len(character.casefold())
 
         if folded_length > position:
+            original_position = index
             break
 
     start = max(0, original_position - 150)
@@ -1280,18 +1388,35 @@ class JsonSessionRepository:
         if directory is None:
             return None
 
-        session = _load_from_dir(session_dir=directory, session_factory=self.session_factory, token_counter=self.token_counter)
+        history = directory / "history.json"
 
-        if session is None:
-            return None
+        while True:
+            try:
+                data, events, published = _read_archive(directory=directory)
+            except FileNotFoundError:
+                return None
+            except (json.JSONDecodeError, OSError, ValueError) as error:
+                logger.warning(f"session.load: parse error in {history}: {error}")
+                return None
 
-        snapshot = self.snapshot_factory(session=session)
-        journal = directory / "journal.jsonl"
+            session = _load_from_dir(session_dir=directory, data=data, events=events, session_factory=self.session_factory, token_counter=self.token_counter)
 
-        if journal.exists() and journal.stat().st_size:
-            return self.save(snapshot=snapshot)
+            if session is None:
+                return None
 
-        return snapshot
+            if not events:
+                return self.snapshot_factory(session=session)
+
+            with lock_journal(directory=directory):
+                current = history.stat()
+
+                if (current.st_ino, current.st_mtime_ns) != (published.st_ino, published.st_mtime_ns):
+                    continue
+
+                if session.message_count:
+                    _save_session(session=session, directory=directory)
+
+                return self.snapshot_factory(session=session)
 
     def history_size(self, *, session_id: str) -> int:
         """Estimate stored history bytes from file metadata without opening payloads"""
@@ -1319,9 +1444,18 @@ class JsonSessionRepository:
         """Persist a canonical snapshot and derived summaries"""
         session = self.aggregate_factory(snapshot=snapshot, pricing=ModelPricingCatalog(), token_counter=self.token_counter)
         directory = self.location(session_id=snapshot.session_id)
-        _save_session(session=session, directory=directory)
-        payloads = SessionPayloads(root=self.root)
-        compact_events(directory=directory, messages=[payloads.encode_message(session_id=session.id, message=message, archive=False) for message in session.messages])
+        if not session.message_count:
+            if directory.exists():
+                shutil.rmtree(path=directory, ignore_errors=False)
+                logger.debug(f"session.save: removed empty session dir {session.id[:16]}")
+
+            return self.snapshot_factory(session=session)
+
+        directory.mkdir(parents=True, exist_ok=True)
+
+        with lock_journal(directory=directory):
+            _save_session(session=session, directory=directory)
+
         return self.snapshot_factory(session=session)
 
     def read_payload(self, *, session_id: str, key: str) -> dict:
@@ -1332,13 +1466,20 @@ class JsonSessionRepository:
         """Commit an immutable archive detail before releasing live owners"""
         return SessionPayloads(root=self.root).write(session_id=session_id, payload=payload)
 
-    def append_event(self, *, session_id: str, event: dict) -> None:
-        """Commit an incremental record to the session-owned journal"""
-        append_event(directory=self.location(session_id=session_id), event=event)
+    def append_event(self, *, session_id: str, event: dict) -> int:
+        """Commit a record to the session journal and return its sequence"""
+        return append_event(directory=self.location(session_id=session_id), event=event)
+
+    def save_notes(self, *, session_id: str, session: SessionNotesSource) -> None:
+        """Refresh derived continuity notes without replacing the session snapshot"""
+        directory = self.location(session_id=session_id)
+
+        with lock_journal(directory=directory):
+            save_session_notes(session=session, directory=directory)
 
     def list_sessions(self, *, limit: int = 20, fast: bool = False) -> list[dict]:
         """List persisted non-empty sessions"""
-        return _list_sessions(root=self.root, limit=limit, fast=fast, token_counter=self.token_counter)
+        return _list_sessions(root=self.root, limit=limit, fast=fast, token_counter=self.token_counter, session_factory=self.session_factory)
 
     def search(
         self, *, query: str, exclude_session_id: str, date_from: date | None,
@@ -1455,4 +1596,4 @@ class JsonSessionRepository:
 
     def get_statistics(self, *, days: int | None = None) -> dict:
         """Calculate persisted usage statistics"""
-        return _get_statistics(root=self.root, days=days, usage_iterator=self.usage_iterator, token_counter=self.token_counter)
+        return _get_statistics(root=self.root, days=days, session_factory=self.session_factory, usage_iterator=self.usage_iterator, token_counter=self.token_counter)

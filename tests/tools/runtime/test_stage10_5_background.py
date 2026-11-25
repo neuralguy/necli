@@ -2,6 +2,8 @@ import threading
 
 import pytest
 
+from necli.core.models.events import BackgroundJobProgress
+
 from necli.infrastructure.tools.runtime import background
 from necli.infrastructure.tools.runtime.background import _OutputBuffer
 from necli.infrastructure.tools.runtime.cancellation import CancellationScope
@@ -198,5 +200,10 @@ def test_close_before_process_launch(monkeypatch, tmp_path):
     assert "Unexpected process launch" not in snapshot.output
     assert owner.drain() == []
     assert not owner.has_pending_finished()
-    assert [event.kind for event in events] == ["started", "updated", "updated"]
+    started, progress, finished = events
+    assert started.kind == "started"
+    assert isinstance(progress, BackgroundJobProgress)
+    assert progress.job.cancel_requested
+    assert finished.kind == "updated"
+    assert finished.job.status == "cancelled"
     assert not owner.running()

@@ -1,19 +1,12 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from necli.core.models.background import BackgroundJobSnapshot
+from necli.core.models.background import BackgroundJobSnapshot, BackgroundJobState
 
 
 @dataclass(frozen=True, slots=True)
 class AgentEvent:
     """Provide the common base type for published application events"""
-
-
-@dataclass(frozen=True, slots=True)
-class ResponseTruncated(AgentEvent):
-    """Record why a response was truncated"""
-
-    reason: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,8 +27,7 @@ class BackgroundJobEvent(AgentEvent):
 
 
 @dataclass(frozen=True, slots=True)
-class RetryScheduled(AgentEvent):
-    """Record a scheduled retry"""
+class BackgroundJobProgress(AgentEvent):
+    """Publish running job metadata so views can fetch output on demand"""
 
-    attempt: int
-    reason: str
+    job: BackgroundJobState

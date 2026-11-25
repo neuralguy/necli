@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import sys
 
+from necli.infrastructure.documents.docx.serialization import paragraph_format_to_json
+
 from .blank import build_blank_docx
 from .chart import patch_chart_part_xml
 from .generate import (
@@ -26,39 +28,6 @@ def _revision_to_json(v):
         **({"date": v.date} if v.date is not None else {}),
         **({"id": v.id} if v.id is not None else {}),
     }
-
-
-def _format_to_json(f):
-    if f is None:
-        return None
-    mapping = {
-        "align": "align",
-        "line_spacing": "lineSpacing",
-        "line_rule": "lineRule",
-        "line_raw_twips": "lineRawTwips",
-        "indent_left": "indentLeft",
-        "indent_right": "indentRight",
-        "indent_first_line": "indentFirstLine",
-        "space_before": "spaceBefore",
-        "space_after": "spaceAfter",
-        "page_break_before": "pageBreakBefore",
-        "keep_next": "keepNext",
-        "keep_lines": "keepLines",
-        "widow_control": "widowControl",
-        "contextual_spacing": "contextualSpacing",
-        "shading_fill": "shadingFill",
-        "borders": "borders",
-        "tab_stops": "tabStops",
-        "drop_cap": "dropCap",
-        "bidi": "bidi",
-    }
-    out = {}
-    for attr, key in mapping.items():
-        value = getattr(f, attr)
-        if value is not None:
-            # False/0 are semantically meaningful and must survive the bridge.
-            out[key] = value
-    return out
 
 
 def _run_to_json(r):
@@ -138,7 +107,7 @@ def _block_to_json(b):
         if value is not None:
             d[key] = value
     if b.format is not None:
-        d["format"] = _format_to_json(b.format)
+        d["format"] = paragraph_format_to_json(formatting=b.format)
     if b.runs is not None:
         d["text"] = "".join(r.text for r in b.runs)
         d["runs"] = [_run_to_json(r) for r in b.runs]

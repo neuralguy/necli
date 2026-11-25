@@ -11,6 +11,7 @@ from necli.application.agent.subagent_api import _ApiSubagentRunner, run_api_sub
 from necli.application.agent.subagents.scheduler import SubagentScheduler
 from necli.application.agent.subagents.integration_review import assess_integration_review
 from necli.application.agent.subagents.changes import TaskChanges
+from necli.application.model_request_scope import model_request_scope
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.presets.service import AgentPresetService
 from necli.application.prompts.assembler import PromptContextAssembler
@@ -74,7 +75,6 @@ class SubagentOrchestrator:
         self._base_sha: str | None = None
         self.run_dir: str | None = None
         self.merge_status: str = ""
-        self._merge_worker: _ApiSubagentRunner | None = None
         self._merge_transcripts: list[str] = []
         self._integration_leases: list[WorkspaceLease] = []
         self.integration_branch: str = ""
@@ -139,36 +139,42 @@ class SubagentOrchestrator:
         worker.prompt = self._merge_context(target=target, sources=sources, results=results)
         self._register_worker(worker=worker, label="Merge branches", phase=phase)
         try:
-            last_error = "No integrated commits"
-            for attempt in range(4):
-                if worker.control.cancel_requested:
-                    raise asyncio.CancelledError
+            async with model_request_scope():
+                last_error = "No integrated commits"
 
-                if attempt == 0:
-                    response, _iterations, error = await self._run_bound_worker(worker=worker, start=worker.run)
-                else:
-                    worker.messages.append(runtime_user_message("integration_validation_failed", (
-                        "Integration validation failed. Complete the pending merge in YOUR integration "
-                        "worktree, using Git as needed. Do not touch the user checkout. "
-                        f"Attempt {attempt}/3. Last error: {last_error}"
-                    )))
-                    response, _iterations, error = await self._run_bound_worker(worker=worker, start=worker._run_kernel)
-                self._merge_transcripts.append(
-                    f"Integration branch {target.branch}, source branches "
-                    f"{', '.join(source.branch for source in sources)}, attempt {attempt + 1}: "
-                    f"{error or response or 'no response'}"
-                )
-                if error:
-                    last_error = error
-                    continue
-                try:
-                    self._provisioner.validate_integration(lease=target, predecessors=sources)
-                    self._finish_worker(worker=worker, response=response)
-                    return
-                except WorkspaceSetupError as exc:
-                    last_error = str(exc)
-            self._finish_worker(worker=worker, error=f"merge agent failed: {last_error}")
-            raise WorkspaceSetupError(f"merge agent failed after 3 nudges: {last_error}")
+                for attempt in range(4):
+                    if worker.control.cancel_requested:
+                        raise asyncio.CancelledError
+
+                    if attempt == 0:
+                        response, _iterations, error = await self._run_bound_worker(worker=worker, start=worker.run)
+                    else:
+                        worker.messages.append(runtime_user_message("integration_validation_failed", (
+                            "Integration validation failed. Complete the pending merge in YOUR integration "
+                            "worktree, using Git as needed. Do not touch the user checkout. "
+                            f"Attempt {attempt}/3. Last error: {last_error}"
+                        )))
+                        response, _iterations, error = await self._run_bound_worker(worker=worker, start=worker._run_kernel)
+
+                    self._merge_transcripts.append(
+                        f"Integration branch {target.branch}, source branches "
+                        f"{', '.join(source.branch for source in sources)}, attempt {attempt + 1}: "
+                        f"{error or response or 'no response'}"
+                    )
+
+                    if error:
+                        last_error = error
+                        continue
+
+                    try:
+                        self._provisioner.validate_integration(lease=target, predecessors=sources)
+                        self._finish_worker(worker=worker, response=response)
+                        return
+                    except WorkspaceSetupError as exc:
+                        last_error = str(exc)
+
+                self._finish_worker(worker=worker, error=f"merge agent failed: {last_error}")
+                raise WorkspaceSetupError(f"merge agent failed after 3 nudges: {last_error}")
         except asyncio.CancelledError:
             self._finish_worker(worker=worker, error="Merge was interrupted")
             raise
@@ -249,7 +255,9 @@ class SubagentOrchestrator:
         self._register_worker(worker=worker, label="Integration verify", phase="Integration verify")
         report = ""
         try:
-            response, iterations, error = await self._run_bound_worker(worker=worker, start=worker.run)
+            async with model_request_scope():
+                response, iterations, error = await self._run_bound_worker(worker=worker, start=worker.run)
+
             if error:
                 report = f"review execution failed: {error}"
                 passed = False

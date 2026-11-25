@@ -13,10 +13,10 @@ async def run_shell_command(*, command: str, cwd: str, env: dict[str, str], proc
     job_id = processes.start_background(command=command, cwd=cwd, env=env, visible=False, deliver_result=False)
     key = f"terminal-shell-{job_id}"
     view = BackgroundTaskView(
-        job=processes.snapshot(job_id=job_id),
+        job=processes.snapshot_job_state(job_id=job_id),
         cancel_job=processes.cancel_background,
         snapshot_output=processes.snapshot_job_output,
-        snapshot_job=processes.snapshot,
+        snapshot_job=processes.snapshot_job_state,
     )
     view.shell = shell
     shell.attach_rows(

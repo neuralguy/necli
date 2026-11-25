@@ -277,14 +277,6 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
         return WorkspaceLease(path=lease.path, branch=lease.branch, run_id=lease.run_id,
                               index=lease.index, base_sha=base)
 
-    def refresh_base(self, *, lease: WorkspaceLease) -> WorkspaceLease:
-        """Exclude every inherited merge from the dependent worker's own changes."""
-        head = _get_head_sha(root=str(lease.path))
-        if not head:
-            raise WorkspaceSetupError("Cannot resolve integrated dependency revision")
-        return WorkspaceLease(path=lease.path, branch=lease.branch, run_id=lease.run_id,
-                              index=lease.index, base_sha=head)
-
     def has_uncommitted_changes(self, *, lease: WorkspaceLease) -> bool:
         """Detect verifier writes even when they created only untracked files."""
         ignored = {*_read_runtime_link_names(worktree=lease.path), _RUNTIME_LINK_MARKER}
@@ -426,13 +418,6 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
     def release(self, lease: WorkspaceLease) -> None:
         """Release a workspace lease while retaining its branch"""
         self._cleanup_worktree(root=self._run_root(lease=lease), lease=lease)
-
-    def cleanup_stale_branches(self, *, working_directory: Path, current_run_id: str | None = None) -> int:
-        """Remove old inactive subagent branches"""
-        return self._cleanup_stale_branches(
-            root=working_directory.resolve(),
-            current_run_id=current_run_id,
-        )
 
     def _run_root(self, *, lease: WorkspaceLease) -> Path:
         """Resolve the Git root that owns the lease worktree"""

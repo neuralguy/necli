@@ -51,9 +51,6 @@ _MARK_STALE_SECONDS = 300.0
 _TYPE_CHAR_DELAY = 0.008
 
 
-RemoteControlError = DesktopOperationError
-
-
 @dataclass
 class PendingMark:
     """Store one awaited marked screenshot and its original"""
@@ -62,60 +59,6 @@ class PendingMark:
     screenshot: DesktopScreenshot
     armed_at: float
     second_click_delay: float | None
-
-
-def _largest_blob(mask):
-    """Return the largest connected white region as cell count and bounding box"""
-    width, height = mask.size
-    pixels = mask.load()
-    visited = bytearray(width * height)
-    best = None
-
-    for start_y in range(height):
-        for start_x in range(width):
-            if pixels[start_x, start_y] == 0 or visited[start_y * width + start_x]:
-                continue
-
-            stack = [(start_x, start_y)]
-            visited[start_y * width + start_x] = 1
-            left = right = start_x
-            top = bottom = start_y
-            count = 0
-
-            while stack:
-                x, y = stack.pop()
-                count += 1
-
-                if x < left:
-                    left = x
-
-                if x > right:
-                    right = x
-
-                if y < top:
-                    top = y
-
-                if y > bottom:
-                    bottom = y
-
-                for dx in (-1, 0, 1):
-                    for dy in (-1, 0, 1):
-                        next_x = x + dx
-                        next_y = y + dy
-
-                        if (
-                            0 <= next_x < width
-                            and 0 <= next_y < height
-                            and pixels[next_x, next_y] > 0
-                            and not visited[next_y * width + next_x]
-                        ):
-                            visited[next_y * width + next_x] = 1
-                            stack.append((next_x, next_y))
-
-            if best is None or count > best[0]:
-                best = (count, left, top, right, bottom)
-
-    return best
 
 
 def _is_key_combination(text: str) -> bool:

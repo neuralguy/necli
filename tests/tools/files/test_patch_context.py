@@ -247,6 +247,7 @@ def test_patch_persistence_and_preview(tmp_path: Path, bound_ui_settings, mode, 
 
     rows = tool_view._compact_patch_preview(args={"path": "sample.py"}, result=result)
     preview = "\n".join(row.plain for row in rows)
+    assert rows[0].plain == "  ⎿ +0 -0 ~2"
 
     for name in ("first", "second"):
         assert f"{name} = 10" in preview

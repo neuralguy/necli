@@ -112,11 +112,6 @@ def safe_child_path(base: Path, name: str) -> Path | None:
     return candidate
 
 
-def subagents_run_dir(run_id: str) -> Path:
-    """Resolve the scratch directory for one subagent run"""
-    return SUBAGENTS_DIR / run_id
-
-
 def _seed_bundled(rel: str, *, on_warning: Callable[[str], None] | None = None) -> None:
     """Seed one bundled user-editable resource directory on first use"""
     src = resource_path("_bundle", *rel.split("/"))

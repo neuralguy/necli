@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from copy import deepcopy
 from pathlib import Path
 
 from necli.infrastructure.subagents.progress import ProgressStoreFactory
@@ -12,11 +11,12 @@ from necli.application.agent.subagents.roles import role_has_tool
 from necli.application.model_access import ApplicationModelAccess
 from necli.application.presets.service import AgentPresetService
 from necli.core.models.mode import AgentMode
-from necli.core.models.tools import ToolCall, ToolResult
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolResult
 from necli.core.ports.events import CompositeEventSink, NullEventSink
 from necli.infrastructure.presets.filesystem import FilesystemAgentPresetRepository
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
+from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 from necli.infrastructure.tools.runtime.expand_result import ExpandResultTool
 from necli.infrastructure.tools.runtime.result_cache import ResultCache
 from necli.bootstrap.prompts import build_subagent_system_extension
@@ -28,36 +28,24 @@ from necli.bootstrap.run_tools import _handler_directory
 from necli.bootstrap.workspace import create_workspace_provisioner
 
 
-class _SubagentCatalog:
-    """Expose role-eligible tool descriptors independently of interactive mode.
+class _SubagentCatalog(RegistryToolCatalog):
+    """Expose role-eligible agent schemas to the worker's planning loop"""
 
-    Subagents run a planning *loop*, but need agent-mode file/shell tools.
-    The legacy planning-mode catalog silently excluded those tools.
-    """
+    def available_descriptor(self, *, tool: RegisteredTool, mode: AgentMode) -> ToolDescriptor | None:
+        """Apply worker eligibility independently of the loop mode"""
+        descriptor = tool.descriptor
 
-    def __init__(self, *, registry, settings):
-        self.registry = registry
-        self.settings = settings
+        if not descriptor.policy.allowed_roles or descriptor.name in {"plan", "poll", "subagent"}:
+            return None
 
-    def descriptors(self, *, mode):
-        selected = []
-        disabled = self.settings.get(key="disabled_tools", default=[])
-        for tool in self.registry.values():
-            desc = tool.descriptor
-            if not desc.policy.allowed_roles or desc.name in {"plan", "poll", "subagent"}:
-                continue
-            if desc.name in disabled and not desc.policy.always_enabled:
-                continue
-            if tool.available is not None and not tool.available():
-                continue
-            schema = tool.mode_schema(mode=AgentMode.AGENT.value) if tool.mode_schema else desc.input_schema
-            selected.append(replace(desc, input_schema=deepcopy(dict(schema))))
-        return tuple(selected)
+        return self._project_descriptor(tool=tool, mode=AgentMode.AGENT)
 
-    def all_descriptors(self):
+    def all_descriptors(self) -> tuple[ToolDescriptor, ...]:
+        """List the effective worker descriptors rather than the canonical registrations"""
         return self.descriptors(mode=AgentMode.PLANNING)
 
-    def get(self, *, name):
+    def get(self, *, name: str) -> ToolDescriptor | None:
+        """Find a descriptor in the worker's effective catalog"""
         return next((desc for desc in self.all_descriptors() if desc.name == name), None)
 
 
@@ -73,14 +61,19 @@ class _RoleExecutor:
 
     async def execute(self, *, call: ToolCall, working_directory: Path) -> ToolResult:
         """Execute only configured tools available in the child catalog"""
-        allowed = {
-            descriptor.name for descriptor in self._catalog.descriptors(mode=AgentMode.PLANNING)
-            if role_has_tool(role=self._role, name=descriptor.name, preset=self._preset)
-        }
-        if call.tool_name not in allowed:
+        tool = self._catalog.registry.get(name=call.tool_name)
+
+        if (
+            tool is None
+            or not role_has_tool(role=self._role, name=call.tool_name, preset=self._preset)
+            or not self._catalog.is_enabled(name=call.tool_name)
+            or self._catalog.available_descriptor(tool=tool, mode=AgentMode.PLANNING) is None
+        ):
             return ToolResult(name=call.tool_name, status="error", output="Tool unavailable for subagent role", exit_code=1)
+
         if call.tool_name == "shell" and call.args.get("background"):
             return ToolResult(name="shell", status="error", output="Subagent shell cannot run in background", exit_code=1)
+
         return await self._delegate.execute(call=call, working_directory=working_directory)
 
 
@@ -141,7 +134,7 @@ def make_subagent_worker_resources(
 
         worker_catalog = _SubagentCatalog(registry=worker_registry, settings=settings)
         worker_executor = RegistryToolExecutor(
-            registry=worker_registry, catalog=worker_catalog, settings=settings,
+            registry=worker_registry, catalog=worker_catalog,
             permission_policy=context.permission_policy, event_sink=worker_event_sink,
             hooks=hooks, diagnostics=diagnostics,
             cancellation_factory=lambda: control.cancel_scope,

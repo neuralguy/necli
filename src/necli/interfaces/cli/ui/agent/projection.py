@@ -1,11 +1,17 @@
-from necli.core.models.agent_events import RoundProgressEvent, SubagentProgressEvent, SubagentRunFinished, SubagentRunStarted, SubagentWorkerRegistered
+from necli.core.models.agent_events import (
+    RoundProgressEvent,
+    SubagentProgressEvent,
+    SubagentRunFinished,
+    SubagentRunStarted,
+    SubagentWorkerRegistered,
+)
 from necli.core.models.usage import cache_read_part, usage_parts
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.agent.render_store import RenderStore
 from necli.interfaces.cli.ui.agent.stream_projection import StreamProjection
 from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
-from necli.interfaces.cli.ui.agent.subagent_view import SubagentTracker
 from necli.interfaces.cli.ui.agent.subagent_renderer import tool_activity
+from necli.interfaces.cli.ui.agent.subagent_view import SubagentTracker
 from necli.interfaces.cli.ui.agent.working_view import WorkingRound
 
 
@@ -136,10 +142,10 @@ class CliAgentProjection:
                 buffer.on_usage(usage_metadata=event.usage)
                 input_tokens, output_tokens = usage_parts(usage=event.usage)
                 cache_read_tokens = cache_read_part(usage=event.usage)
+
                 if self.working is not None:
                     self.working.add_subagent_usage(input_tokens=input_tokens, output_tokens=output_tokens, cache_read_tokens=cache_read_tokens)
-                if self.session is not None:
-                    self.session.add_subagent_usage(input_tokens=input_tokens, output_tokens=output_tokens, cache_read_tokens=cache_read_tokens, model=event.model_label or buffer.model_label)
+
                 if self.refresh_status is not None:
                     self.refresh_status()
             elif event.kind == "tool_started":
@@ -167,6 +173,6 @@ class CliAgentProjection:
                     buffer.on_error(error=result.error)
                 elif buffer.status not in {"done", "error"}:
                     buffer.on_done(response=result.response)
-            tracker.stop()
+            tracker.stop(run_id=event.run_id)
             del self.subagents[event.run_id]
             return

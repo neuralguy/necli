@@ -66,7 +66,6 @@ class SubagentBuffer:
         self.iteration = 0
         self.revision = 0
         self._on_change = None
-        self._usage_callback = None
         self.control = control
         self.status = "queued"
         self.error: str | None = None
@@ -163,10 +162,6 @@ class SubagentBuffer:
     def bind_cancel(self, callback) -> None:
         """Bind cancellation to the task executing this subagent"""
         self.control.bind_cancel(callback=callback)
-
-    def bind_usage(self, callback) -> None:
-        """Bind token accounting to each model response"""
-        self._usage_callback = callback
 
     def request_cancel(self) -> bool:
         """Cancel this subagent or remove it from the queue before launch"""
@@ -298,9 +293,6 @@ class SubagentBuffer:
         self.output_tokens += output_tokens
         self.total_tokens += total_tokens
         self.cache_read_tokens += cache_read_tokens
-
-        if self._usage_callback is not None:
-            self._usage_callback(self.model_label, input_tokens, output_tokens, cache_read_tokens)
 
         self._changed()
 

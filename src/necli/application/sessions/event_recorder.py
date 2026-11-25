@@ -14,6 +14,8 @@ from necli.core.models.agent_events import (
     StreamLifecycleEvent,
     SubagentProgressEvent,
     SubagentRunFinished,
+    SubagentRunStarted,
+    SubagentWorkerRegistered,
     ToolCheckpoint,
 )
 from necli.core.models.events import AgentEvent, BackgroundJobEvent
@@ -35,12 +37,14 @@ class TypedEventRecorder:
         self._last_stream_save = 0.0
         self._response_id = uuid.uuid4().hex
         self._response_completed = False
+        self._worker_models: dict[str, list[str]] = {}
 
     def replace_session(self, *, session: Session) -> None:
         """Retarget persistence when the run activates another conversation"""
         self._session = session
         self._text = ""
         self._reasoning = ""
+        self._worker_models.clear()
 
     def emit(self, *, event: AgentEvent) -> None:
         """Journal current activity before forwarding execution to the next boundary"""
@@ -129,7 +133,17 @@ class TypedEventRecorder:
 
             return
 
+        if isinstance(event, SubagentRunStarted):
+            self._worker_models[event.run_id] = list(event.model_labels)
+            return
+
+        if isinstance(event, SubagentWorkerRegistered):
+            self._worker_models[event.run_id].append(event.model_label)
+            return
+
         if isinstance(event, SubagentRunFinished):
+            self._worker_models.pop(event.run_id, None)
+
             for worker in self._session.subagent_activity:
                 if worker["run_id"] == event.run_id:
                     worker["finished"] = True
@@ -145,50 +159,45 @@ class TypedEventRecorder:
         if event.kind not in {"usage", "tool_started", "tool_finished"}:
             return
 
-        worker = next(
-            (worker for worker in self._session.subagent_activity
-             if worker["run_id"] == event.run_id and worker["index"] == event.index),
-            None,
-        )
-
-        if worker is None:
-            worker = {
-                "run_id": event.run_id,
-                "index": event.index,
-                "model": event.model_label,
-                "input_tokens": 0,
-                "cache_read_tokens": 0,
-                "output_tokens": 0,
-                "calls": [],
-            }
-            self._session.subagent_activity.append(worker)
-
-        if event.model_label:
-            worker["model"] = event.model_label
+        record = {"kind": f"subagent_{event.kind}", "run_id": event.run_id, "index": event.index, "model": event.model_label}
 
         if event.kind == "usage":
+            worker = next((worker for worker in self._session.subagent_activity if worker["run_id"] == event.run_id and worker["index"] == event.index), {})
+
+            if event.iteration <= dict.get(worker, "usage_sequence", -1):
+                return
+
+            if not record["model"]:
+                models = self._worker_models.get(event.run_id)
+
+                if models is not None:
+                    record["model"] = models[event.index]
+                else:
+                    record["model"] = worker.get("model", "")
+
             input_tokens, output_tokens = usage_parts(usage=event.usage)
-            worker["input_tokens"] += input_tokens
-            worker["cache_read_tokens"] = worker.get("cache_read_tokens", 0) + cache_read_part(usage=event.usage)
-            worker["output_tokens"] += output_tokens
+            record.update(
+                usage={"input_tokens": input_tokens, "output_tokens": output_tokens, "cache_read_tokens": cache_read_part(usage=event.usage)},
+                timestamp=time.time(), iteration=event.iteration,
+            )
         elif event.kind == "tool_started":
-            worker["calls"].append({
+            record["call"] = {
                 "id": event.call.id,
                 "name": event.call.tool_name,
                 "args": deepcopy(x=event.call.args),
                 "started_at": time.time(),
                 "finished_at": None,
                 "result": None,
-            })
+            }
         else:
-            call = next(
-                call for call in reversed(worker["calls"])
-                if call["id"] == event.call.id and call["finished_at"] is None
-            )
-            call["finished_at"] = time.time()
-            call["completion_order"] = sum(recorded_worker.get("completed_calls", 0) for recorded_worker in self._session.subagent_activity)
-            worker["completed_calls"] = worker.get("completed_calls", 0) + 1
-            call["result"] = serialize_tool_result(result=event.result)
+            worker = next(worker for worker in self._session.subagent_activity if worker["run_id"] == event.run_id and worker["index"] == event.index)
+            calls = worker["calls"]
+            record["call_index"] = next(index for index in range(len(calls) - 1, -1, -1) if calls[index]["id"] == event.call.id and calls[index]["finished_at"] is None)
+            record["finished_at"] = time.time()
+            record["completion_order"] = sum(dict.get(worker, "completed_calls", 0) for worker in self._session.subagent_activity)
+            record["result"] = serialize_tool_result(result=event.result)
 
-        if self._save_session is not None:
-            self._save_session(session=self._session)
+        if self._append_event is None:
+            self._session.apply_subagent_progress(event=record)
+        else:
+            self._append_event(session=self._session, event=record)

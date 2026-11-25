@@ -5,7 +5,7 @@ from necli.application.agent.lifecycle_operations import emit_autoprune_statuses
 from necli.core.models.agent_events import RoundProgressEvent
 from necli.application.agent.messages import gather_proof, _build_result_extras, build_structured_tool_results
 from necli.core.models.streaming import Completed
-from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, REASONING_LIMIT_CONTINUATION, OUTPUT_LIMIT_CONTINUATION, REASONING_LIMIT_CONTINUATION
+from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, OUTPUT_LIMIT_CONTINUATION, REASONING_LIMIT_CONTINUATION
 from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.turn import mark_model_request, mark_response_processing, mark_tool_execution
 from necli.application.agent.working import wait_for_background

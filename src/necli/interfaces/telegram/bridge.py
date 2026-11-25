@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import cast
 
 try:
-    from aiogram import Bot, Dispatcher, F
+    from aiogram import Bot, Dispatcher, F, loggers
     from aiogram.client.default import DefaultBotProperties
     from aiogram.enums import ParseMode
     from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter, TelegramServerError
@@ -18,6 +18,7 @@ except ModuleNotFoundError as exc:
     if exc.name != "aiogram" and not (exc.name or "").startswith("aiogram."):
         raise
     Bot = Dispatcher = F = None
+    loggers = None
     DefaultBotProperties = ParseMode = None
     BotCommand = BufferedInputFile = None
 try:
@@ -40,6 +41,9 @@ from necli.interfaces.telegram.event_mirror import format_assistant, format_task
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
 from necli.interfaces.telegram.session_history import session_history, task_preview_path
 from necli.interfaces.telegram.view_helpers import escape_html
+
+if loggers is not None:
+    loggers.dispatcher.disabled = True
 
 _SEND_INTERVAL = 0.2
 
@@ -1423,17 +1427,6 @@ class TelegramBridge:
                 message=f"Telegram coroutine scheduling failed: {error}",
                 values={"exception": error},
             )
-
-    def run_on_loop(self, coro, timeout: float):
-        """Run one coroutine on the bridge loop and block for its result"""
-        if not self._running or self._loop is None:
-            coro.close()
-            return None
-
-        return asyncio.run_coroutine_threadsafe(
-            coro=coro,
-            loop=self._loop,
-        ).result(timeout=timeout)
 
     async def edit_inline_message(self, callback_query, text: str, reply_markup=None) -> None:
         """Replace the message associated with a callback"""

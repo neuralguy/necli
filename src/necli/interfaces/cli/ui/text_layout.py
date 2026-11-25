@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import re
 import unicodedata
 from functools import lru_cache
@@ -15,14 +14,6 @@ from wcwidth import iter_graphemes
 from wcwidth import width as terminal_width
 
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-
-
-def terminal_program() -> bool | str:
-    """Return the terminal profile used for measured glyph widths"""
-    if os.environ.get("VTE_VERSION"):
-        return "vte"
-
-    return True
 
 
 def visible_width(s: str) -> int:
@@ -64,38 +55,6 @@ def clip_visible(s: str, width: int, tail: str | None = None) -> str:
         used += grapheme_width
 
     return "".join(out) + tail
-
-
-def clip_left_visible(s: str, width: int, head: str | None = None) -> str:
-    """Clip text from the left without splitting grapheme clusters"""
-    if width <= 0:
-        return ""
-
-    if visible_width(s=s) <= width:
-        return s
-
-    if head is None:
-        head = current_ui_settings().get(key="symbols.ellipsis")
-
-    head_width = visible_width(s=head)
-
-    if head_width > width:
-        return ""
-
-    graphemes = list(iter_graphemes(s))
-    out: list[str] = []
-    used = head_width
-
-    for grapheme in reversed(graphemes):
-        grapheme_width = visible_width(s=grapheme)
-
-        if used + grapheme_width > width:
-            break
-
-        out.append(grapheme)
-        used += grapheme_width
-
-    return head + "".join(reversed(out))
 
 
 def wrap_visible(text: str, width: int) -> list[str]:

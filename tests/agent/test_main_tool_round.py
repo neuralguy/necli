@@ -146,7 +146,6 @@ def test_main_loop_executes_registered_file_tool_in_isolated_workspace(tmp_path)
     executor = RegistryToolExecutor(
         registry=registry,
         catalog=catalog,
-        settings=settings,
         permission_policy=Permission(),
         event_sink=context.event_handler,
         hooks=SimpleNamespace(run=lambda **kwargs: {}),

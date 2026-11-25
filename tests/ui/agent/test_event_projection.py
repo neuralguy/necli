@@ -30,11 +30,15 @@ from necli.core.models.background import BackgroundJobSnapshot
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.infrastructure.providers.pricing import ModelPricingCatalog
-from necli.interfaces.cli.ui.agent import background_view, presenter as presenter_module, stream_projection, tool_view
+from necli.interfaces.cli.ui.agent import background_view, stream_projection, tool_view
+from necli.interfaces.cli.ui.agent import presenter as presenter_module
 from necli.interfaces.cli.ui.agent.presenter import RichAgentPresenter
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
-from necli.interfaces.cli.ui.agent.replay import build_session_render_store, session_history_tail_start
+from necli.interfaces.cli.ui.agent.replay import (
+    build_session_render_store,
+    session_history_tail_start,
+)
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 
 pytestmark = pytest.mark.usefixtures("bound_ui_settings")
@@ -53,13 +57,11 @@ def _presenter(*, shell=None):
 
 
 def test_subagent_usage_is_deduplicated_per_task_iteration(monkeypatch) -> None:
-    """Account each subagent response once in projection and session"""
+    """Account each subagent response once in the presentation counters"""
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.subagent_view.get_shell", lambda: None)
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.working_view.get_shell", lambda: None)
-    session = SimpleNamespace(usages=[])
-    session.add_subagent_usage = lambda **usage: session.usages.append(usage)
     projection = CliAgentProjection()
-    projection.session = session
+    projection.session = SimpleNamespace()
     projection.working = SimpleNamespace(
         usages=[], subagent_ai_requests=0, subagent_calls=0, invalidate=lambda: None,
     )
@@ -102,9 +104,7 @@ def test_subagent_usage_is_deduplicated_per_task_iteration(monkeypatch) -> None:
 
     assert projection.working.subagent_ai_requests == 3
     assert projection.working.subagent_calls == 2
-    assert len(session.usages) == 3
-    assert [usage["model"] for usage in session.usages] == ["m1", "m2", "m1"]
-    assert len(projection.working.usages) == 3
+    assert projection.working.usages == [{"input_tokens": 4, "output_tokens": 3, "cache_read_tokens": 2}] * 3
     assert [buffer.input_tokens for buffer in projection.subagents["r"][1]] == [8, 4]
 
 
@@ -368,6 +368,7 @@ def test_running_native_tool_keeps_only_stream_preview(monkeypatch, tool_name, s
         set_dynamic=lambda *, key, renderable: dynamic.update({key: renderable}),
         clear_dynamic=lambda *, key: dynamic.pop(key, None),
         invalidate=lambda: None,
+        _width=lambda: 160,
     )
     monkeypatch.setattr(
         target=stream_projection,
