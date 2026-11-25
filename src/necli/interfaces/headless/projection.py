@@ -10,7 +10,6 @@ class HeadlessProjection:
 
     def __init__(self) -> None:
         """Initialize event collections and usage counters"""
-        self.events: list[AgentEvent] = []
         self._outputs: list[str] = []
         self.model_calls = 0
         self.input_tokens = 0
@@ -22,8 +21,6 @@ class HeadlessProjection:
 
     def emit(self, *, event: AgentEvent) -> None:
         """Collect typed response and tool completion facts"""
-        self.events.append(event)
-
         if isinstance(event, ModelResponseReceived):
             self.model_calls += 1
             input_tokens, output_tokens = usage_parts(usage=event.usage)

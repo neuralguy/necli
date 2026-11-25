@@ -17,10 +17,12 @@ from tests.agent.subagents.test_injected_boundaries import worker
 
 @pytest.mark.parametrize(argnames="role, mode", argvalues=[
     ("scout", "recover"), ("scout", "protocol_error"),
-    ("implement", "recover"), ("implement", "protocol_error"), ("implement", "research_stalled"),
-    ("verify", "recover"), ("verify", "protocol_error"), ("verify", "research_stalled"),
-    ("merge", "recover"), ("merge", "protocol_error"), ("merge", "research_stalled"),
-    ("implement", "format_reminders"),
+    ("implement", "recover"), ("implement", "protocol_error"), ("implement", "extended_research"),
+    ("verify", "recover"), ("verify", "protocol_error"), ("verify", "extended_research"),
+    ("merge", "recover"), ("merge", "protocol_error"), ("merge", "extended_research"),
+    ("scout", "format_reminders"), ("implement", "format_reminders"), ("verify", "format_reminders"),
+    ("scout", "report_after_tools"), ("implement", "report_after_tools"), ("verify", "report_after_tools"),
+    ("merge", "plain_answer"),
 ])
 def test_worker_recovers_native_calls_or_reports_protocol_error_over_http(tmp_path, mode, role):
     """Exercise malformed streamed XML, native execution and bounded failure over HTTP"""
@@ -52,7 +54,26 @@ def test_worker_recovers_native_calls_or_reports_protocol_error_over_http(tmp_pa
             self.send_header(keyword="Content-Type", value="text/event-stream")
             self.end_headers()
 
-            if mode == "format_reminders":
+            if mode == "plain_answer":
+                deltas = [{"content": "Completed without report headings"}]
+                reason = "stop"
+            elif mode == "report_after_tools":
+                if len(requests) == 1:
+                    deltas = [{"tool_calls": [{
+                        "index": 0, "id": "native-0", "type": "function",
+                        "function": {"name": "read", "arguments": json.dumps(obj={"path": "module.py"})},
+                    }]}]
+                    reason = "tool_calls"
+                else:
+                    if len(requests) == 2:
+                        deltas = [{"content": ""}]
+                    elif len(requests) == 3:
+                        deltas = [{"content": "I stopped using tools"}]
+                    else:
+                        deltas = [{"content": final}]
+
+                    reason = "stop"
+            elif mode == "format_reminders":
                 if len(requests) <= 6:
                     deltas = [{"content": "Completed without report headings"}]
                 else:
@@ -65,13 +86,13 @@ def test_worker_recovers_native_calls_or_reports_protocol_error_over_http(tmp_pa
                     "function": {"name": "read", "arguments": json.dumps(obj={"path": f"{index}.py"})},
                 } for index in range(call_count)]}]
                 reason = "tool_calls"
-            elif mode == "research_stalled" and len(requests) == 3:
+            elif mode == "extended_research" and len(requests) == 3:
                 deltas = [{"tool_calls": [{
                     "index": index, "id": f"extra-{index}", "type": "function",
                     "function": {"name": "read", "arguments": json.dumps(obj={"path": f"extra-{index}.py"})},
                 } for index in range(12)]}]
                 reason = "tool_calls"
-            elif mode == "recover" and len(requests) == 3:
+            elif (mode == "recover" and len(requests) == 3) or (mode == "extended_research" and len(requests) == 4):
                 deltas = [{"content": final}]
                 reason = "stop"
             else:
@@ -113,16 +134,51 @@ def test_worker_recovers_native_calls_or_reports_protocol_error_over_http(tmp_pa
         server.server_close()
         thread.join(timeout=5)
 
+    if mode == "plain_answer":
+        assert result == ("Completed without report headings", 1, None)
+        assert len(requests) == 1
+        runner.executor.execute.assert_not_awaited()
+        runner.diagnostics.record.assert_not_called()
+        return
+
+    if mode == "report_after_tools":
+        assert result == (final, 4, None)
+        assert len(requests) == 4
+        runner.executor.execute.assert_awaited_once()
+        assert requests[1]["messages"][-1] == {
+            "role": "tool", "content": "tool content", "tool_call_id": "native-0",
+        }
+        assert requests[2]["messages"][-2] == {"role": "assistant", "content": ""}
+        assert requests[3]["messages"][-2] == {"role": "assistant", "content": "I stopped using tools"}
+        assert requests[2]["messages"][-1] == requests[3]["messages"][-1]
+        assert requests[2]["messages"][-1]["role"] == "user"
+        assert requests[3]["tools"] == requests[0]["tools"]
+        events = [call.kwargs["event"] for call in runner.event_sink.emit.call_args_list]
+        assert [(event.kind, event.text) for event in events if event.kind in {"done", "error"}] == [
+            ("done", final),
+        ]
+        return
+
     if mode == "format_reminders":
         assert result == (final, 7, None)
         assert len(requests) == 7
         runner.executor.execute.assert_not_awaited()
 
+        if role == "scout":
+            headings = "FINDINGS"
+            issues = "missing heading FINDINGS"
+        elif role == "implement":
+            headings = "IMPLEMENTATION, CHANGED, VERIFICATION"
+            issues = "missing heading IMPLEMENTATION; missing heading CHANGED; missing heading VERIFICATION"
+        else:
+            headings = "CHECKED, GOAL, OUTSTANDING"
+            issues = "missing heading CHECKED; missing heading GOAL; missing heading OUTSTANDING"
+
         for payload in requests[1:]:
             assert payload["tools"] == requests[0]["tools"]
             assert payload["messages"][-1] == {
                 "role": "user",
-                "content": "Continue the task with the appropriate tool call, or return your final answer in the required format. Required standalone headings: IMPLEMENTATION, CHANGED, VERIFICATION. Format warnings: missing heading IMPLEMENTATION; missing heading CHANGED; missing heading VERIFICATION",
+                "content": f"Continue the task with the appropriate tool call, or return your final answer in the required format. Required standalone headings: {headings}. Format warnings: {issues}",
             }
 
         warnings = [
@@ -134,7 +190,12 @@ def test_worker_recovers_native_calls_or_reports_protocol_error_over_http(tmp_pa
         assert all(warning["message"] == requests[1]["messages"][-1]["content"] for warning in warnings)
         return
 
-    assert len(requests) == 3, result
+    expected_requests = 3
+
+    if mode == "extended_research":
+        expected_requests = 4
+
+    assert len(requests) == expected_requests, result
     assert requests[0]["tools"][0]["function"]["name"] == "read"
     assert requests[1]["messages"][-1] == {
         "role": "user",
@@ -149,16 +210,16 @@ def test_worker_recovers_native_calls_or_reports_protocol_error_over_http(tmp_pa
             assert result == (final, 2, None)
             assert runner.executor.execute.await_count == call_count
         else:
-            assert result == ("", 2, "budget:research_stalled")
+            assert result == (final, 3, None)
             assert runner.executor.execute.await_count == 38
 
         if role != "scout":
-            assert requests[2]["messages"][-1]["role"] == "user"
-            assert requests[2]["messages"][-1]["content"] == {
-                "implement": "Research is not producing implementation or verification progress. Make the smallest justified implementation change and run focused checks. Do not keep expanding the investigation or rereading files. All tools remain available. Use further inspection only for a concrete blocker. If you cannot proceed, return the required final answer with the blocker and unverified work. Continued investigation without a successful change or actionable command will stop this worker",
-                "verify": "Research is not producing implementation or verification progress. Run the checks needed for the supplied acceptance criteria and report PASS or FAIL with evidence. Do not keep expanding the investigation or rereading files. All tools remain available. Use further inspection only for a concrete blocker. If you cannot proceed, return the required final answer with the blocker and unverified work. Continued investigation without a successful change or actionable command will stop this worker",
-                "merge": "Research is not producing implementation or verification progress. Perform the assigned merge or resolve the identified conflicts and run focused checks. Do not keep expanding the investigation or rereading files. All tools remain available. Use further inspection only for a concrete blocker. If you cannot proceed, return the required final answer with the blocker and unverified work. Continued investigation without a successful change or actionable command will stop this worker",
-            }[role]
+            assert requests[2]["messages"][-1] == {
+                "role": "tool", "content": "tool content", "tool_call_id": "native-25",
+            }
+            assert [message for message in requests[-1]["messages"] if message["role"] == "user"] == [
+                {"role": "user", "content": "task"}, requests[1]["messages"][-1],
+            ]
 
         assert requests[2]["tools"] == requests[0]["tools"]
         assert [message for message in requests[2]["messages"] if message["role"] == "tool"] == [

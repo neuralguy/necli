@@ -12,18 +12,15 @@ from necli.core.models.usage import cache_read_part, usage_parts
 
 
 class TypedEventRecorder:
-    """Record ordered events and persist background and subagent tool activity"""
+    """Persist background and subagent tool activity without retaining transient events"""
 
     def __init__(self, *, session: Session | None = None, save_session: Callable | None = None) -> None:
         """Initialize the recorder with optional session persistence"""
-        self._events: list[AgentEvent] = []
         self._session = session
         self._save_session = save_session
 
     def emit(self, *, event: AgentEvent) -> None:
         """Record one event and persist completed background or live subagent activity"""
-        self._events.append(event)
-
         if self._session is None:
             return
 
@@ -112,8 +109,3 @@ class TypedEventRecorder:
 
         if self._save_session is not None:
             self._save_session(session=self._session)
-
-    @property
-    def events(self) -> tuple[AgentEvent, ...]:
-        """Expose an immutable snapshot of the event collection"""
-        return tuple(self._events)

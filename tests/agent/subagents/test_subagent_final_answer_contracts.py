@@ -78,13 +78,13 @@ def test_format_reminders_continue_without_a_retry_limit():
 
 
 def test_tool_call_clears_format_reminder_and_valid_answer_finishes():
-    guard = FinalAnswerGuard(role="implement")
+    guard = FinalAnswerGuard(role="scout")
     assert guard.should_continue(text="oops", called_tools=False)
     assert guard.should_continue(text="", called_tools=True)
     assert guard.pending_message is None
     assert guard.should_continue(text="oops", called_tools=False)
     assert not guard.should_continue(
-        text="IMPLEMENTATION\ndone\nCHANGED\nx.py - edit\nVERIFICATION\nunit - pass",
+        text="FINDINGS\nCompleted",
         called_tools=False,
     )
 
@@ -108,20 +108,56 @@ def test_runner_nudges_and_preserves_history_without_exhaustion(tmp_path, monkey
     assert "Format warnings: missing heading FINDINGS" in nudges[-1]
 
 
-def test_runner_accepts_corrected_report_after_many_reminders(tmp_path, monkeypatch):
+@pytest.mark.parametrize(argnames="role, final", argvalues=[
+    ("scout", "FINDINGS\nCompleted"),
+    ("implement", "IMPLEMENTATION\nCompleted\nCHANGED\nnone\nVERIFICATION\nSource inspected"),
+    ("verify", "CHECKED\nSource inspected\nGOAL\nOUTSTANDING\nnone"),
+])
+def test_runner_accepts_corrected_report_after_many_reminders(tmp_path, monkeypatch, role, final):
+    """Keep every public worker active until its role report is supplied"""
     worker = runner(
         index=0, prompt="task", provider_id="p", model_id="m", proof="proof",
-        event_sink=Mock(), run_id="run", control=control(), lease=None, role="scout",
+        event_sink=Mock(), run_id="run", control=control(), lease=None, role=role,
         project_root=str(tmp_path),
     )
-    answers = iter([*["I stopped"] * 6, "FINDINGS\nCompleted"])
+    answers = iter(["", *["I stopped"] * 5, final])
 
     async def model_call():
         """Correct the report only after exceeding the former retry ceiling"""
         return next(answers), []
-    monkeypatch.setattr(worker, "_call_model", model_call)
-    final, iterations, error = asyncio.run(worker.run())
-    assert (final, iterations, error) == ("FINDINGS\nCompleted", 7, None)
+
+    monkeypatch.setattr(target=worker, name="_call_model", value=model_call)
+    result = asyncio.run(main=worker.run())
+    assert result == (final, 7, None)
     assert len([m for m in worker.messages if isinstance(m, HumanMessage)]) == 7
     assert worker.diagnostics.record.call_count == 6
     assert all(call.kwargs["level"] == "WARNING" for call in worker.diagnostics.record.call_args_list)
+
+
+def test_verifier_corrects_missing_acceptance_ids_before_completion(tmp_path, monkeypatch):
+    """Require each supplied acceptance criterion in the verifier's final report"""
+    worker = runner(
+        index=1, prompt="check", provider_id="p", model_id="m", proof="proof",
+        event_sink=Mock(), run_id="run", control=control(), lease=None, role="verify",
+        project_root=str(tmp_path), goal_items=(("1.1", "Works"), ("1.2", "Failure handled")),
+    )
+    final = (
+        "CHECKED\npytest - passed\nGOAL\n[1.1] Works - PASS\n[1.2] Failure handled - PASS\n"
+        "OUTSTANDING\nnone"
+    )
+    answers = iter([
+        "CHECKED\npytest - passed\nGOAL\n[1.1] Works - PASS\nOUTSTANDING\nnone",
+        final,
+    ])
+
+    async def model_call():
+        """Omit a supplied criterion before returning the complete report"""
+        return next(answers), []
+
+    monkeypatch.setattr(target=worker, name="_call_model", value=model_call)
+    assert asyncio.run(main=worker.run()) == (final, 2, None)
+    assert worker.messages[-2].content == (
+        "Continue the task with the appropriate tool call, or return your final answer "
+        "in the required format. Required standalone headings: CHECKED, GOAL, OUTSTANDING. "
+        "Format warnings: GOAL criteria: missing [1.2]"
+    )

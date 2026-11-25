@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import csv
 from collections.abc import Iterable
+from contextlib import ExitStack
+from io import StringIO
 from pathlib import Path
 from typing import Any, cast
 
@@ -165,13 +167,21 @@ def _read_pdf(path: Path) -> str:
 
 
 def _slice_lines(
-    content: str,
+    content: Iterable[str],
     offset: int,
     limit: int,
 ) -> tuple[str, int, int, int, bool]:
-    """Apply a one-based offset and line limit to text content"""
-    lines = content.splitlines()
-    total = len(lines)
+    """Count source lines while retaining only the requested interval"""
+    selected: list[str] = []
+    total = 0
+
+    for raw_line in content:
+        for line in raw_line.splitlines(keepends=True):
+            total += 1
+
+            if offset <= total < offset + limit:
+                selected.append(line)
+
     if total == 0:
         return "", 0, 0, 0, True
 
@@ -181,11 +191,11 @@ def _slice_lines(
     end = min(offset + limit - 1, total)
     full_content = offset == 1 and end == total
     if full_content:
-        body = content
+        body = "".join(selected)
     else:
-        selected = lines[offset - 1 : end]
         body = "\n".join(
-            f"{line_number}: {line}" for line_number, line in enumerate(selected, start=offset)
+            f"{line_number}: {line.splitlines()[0]}"
+            for line_number, line in enumerate(iterable=selected, start=offset)
         )
 
     return body, offset, end, total, full_content
@@ -200,34 +210,39 @@ def _read_file_content(
     """Read text or extracted file content with the reader selected from its extension"""
     suffix = path.suffix.lower()
     file_format = "text"
+
     if suffix:
         file_format = suffix[1:]
 
     try:
-        match suffix:
-            case ".csv" | ".tsv":
-                content = _read_csv(path=path)
-            case ".xls" | ".xlsb":
-                raise RuntimeError(
-                    f"Excel format {suffix} is not supported. To convert the file, use .xlsx"
-                )
-            case ".xlsx" | ".xlsm":
-                file_format = "excel"
-                content = _read_excel(path=path)
-            case ".pdf":
-                content = _read_pdf(path=path)
-            case ".docx":
-                content = read_docx_compact(path=path)
-            case ".pptx":
-                content = read_pptx_compact(path=path)
-            case _:
-                content = path.read_text(encoding="utf-8", errors="replace")
+        with ExitStack() as stack:
+            match suffix:
+                case ".csv" | ".tsv":
+                    content = StringIO(initial_value=_read_csv(path=path))
+                case ".xls" | ".xlsb":
+                    raise RuntimeError(
+                        f"Excel format {suffix} is not supported. To convert the file, use .xlsx"
+                    )
+                case ".xlsx" | ".xlsm":
+                    file_format = "excel"
+                    content = StringIO(initial_value=_read_excel(path=path))
+                case ".pdf":
+                    content = StringIO(initial_value=_read_pdf(path=path))
+                case ".docx":
+                    content = StringIO(initial_value=read_docx_compact(path=path))
+                case ".pptx":
+                    content = StringIO(initial_value=read_pptx_compact(path=path))
+                case _:
+                    content = stack.enter_context(
+                        cm=path.open(encoding="utf-8", errors="replace")
+                    )
 
-        body, start, end, total, full_content = _slice_lines(
-            content=content,
-            offset=offset,
-            limit=limit,
-        )
+            body, start, end, total, full_content = _slice_lines(
+                content=content,
+                offset=offset,
+                limit=limit,
+            )
+
         if full_content:
             output = f"[{path} · {file_format} · {total} lines]\n{body}"
         else:
@@ -306,7 +321,7 @@ def read(call: ToolCall) -> ToolResult:
 
         try:
             listing, start, end, total, full_content = _slice_lines(
-                content="\n".join(names), offset=offset, limit=limit
+                content=StringIO(initial_value="\n".join(names)), offset=offset, limit=limit
             )
         except ValueError as error:
             return ToolResult(

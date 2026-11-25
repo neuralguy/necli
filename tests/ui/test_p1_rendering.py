@@ -8,7 +8,10 @@ from rich.text import Text
 
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.commands import git_status
+from necli.interfaces.cli.ui import prompt as prompt_module
 from necli.interfaces.cli.ui.agent import replay, stream_blocks, working_view
+from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
+from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.agent.render_store import RenderStore
 from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
 from necli.interfaces.cli.ui.agent.subagent_view import SubagentTracker
@@ -123,6 +126,38 @@ def test_user_replay_renders_multilingual_content(monkeypatch, width, status, li
     assert "12:34" in plain
     assert any(status in getattr(call.args[0], "plain", "") for call in header.print.call_args_list if call.args)
     assert all(visible_width(s=line) <= width for line in plain.splitlines())
+
+
+@pytest.mark.parametrize("text", ["Привет 世界", "\n\nfirst\n\nsecond\n\n"])
+@pytest.mark.parametrize("expand", [False, True])
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_history_replay_preserves_submitted_input_block(monkeypatch, appearance, text, expand, asynchronous):
+    """Preserve the submitted input block through compact and expanded history replay"""
+    monkeypatch.setattr(target=prompt_module, name="_get_term_width", value=lambda: 80)
+    monkeypatch.setattr(target=replay.os, name="get_terminal_size", value=Mock(return_value=replay.os.terminal_size((80, 24))))
+    prompt = prompt_module.InputPrompt.__new__(prompt_module.InputPrompt)
+    prompt._settings = appearance
+    prompt._shell = None
+    prompt._mode = "agent"
+    prompt.pending_images = []
+    expected = prompt.render_echo(text=text, time_str="12:34:56")
+    store = RenderStore()
+    store.add_user(text=text, status="agent", time_str="12:34:56")
+    output = []
+    shell = SimpleNamespace(
+        bridge=SimpleNamespace(color_system="truecolor"),
+        print_static_raw=lambda *, text: output.append(text),
+    )
+    monkeypatch.setattr(target=replay, name="get_shell", value=lambda: shell)
+
+    with use_cli_projection(projection=CliAgentProjection()):
+        if asynchronous:
+            await replay.replay_async(store=store, expand=expand)
+        else:
+            replay.replay(store=store, expand=expand)
+
+    rows = "".join(output).splitlines(keepends=True)
+    assert "".join(rows[-len(expected.splitlines()) - 1:-1]) == expected
 
 
 @pytest.mark.parametrize("width", [40, 60, 80, 120])

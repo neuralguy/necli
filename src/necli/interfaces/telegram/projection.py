@@ -3,7 +3,13 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-from necli.core.models.agent_events import RoundProgressEvent, SubagentProgressEvent, SubagentRunFinished, SubagentRunStarted, SubagentWorkerRegistered
+from necli.core.models.agent_events import (
+    RoundProgressEvent,
+    SubagentProgressEvent,
+    SubagentRunFinished,
+    SubagentRunStarted,
+    SubagentWorkerRegistered,
+)
 from necli.core.models.usage import cache_read_part, usage_parts
 
 
@@ -55,6 +61,13 @@ class TelegramSubagentBuffer:
     phase: str = ""
     iteration: int = 0
     accounted_usage: set[int] = field(default_factory=set)
+
+    def remember_response(self, *, iteration: int, text: str) -> None:
+        """Retain recent responses without discarding the complete final answer"""
+        self.response_history[iteration] = text
+
+        while len(self.response_history) > 32:
+            del self.response_history[min(self.response_history)]
 
 
 @dataclass
@@ -184,7 +197,7 @@ class TelegramProjection:
                 buffer.status = "waiting"
             elif event.kind == "iteration":
                 if buffer.streaming_text.strip():
-                    buffer.response_history[buffer.iteration] = buffer.streaming_text
+                    buffer.remember_response(iteration=buffer.iteration, text=buffer.streaming_text[-12000:])
 
                 buffer.iteration = event.iteration
                 buffer.streaming_text = ""
@@ -194,13 +207,14 @@ class TelegramProjection:
             elif event.kind == "done":
                 buffer.status = "done"
                 buffer.streaming_text = event.text
-                buffer.response_history[event.iteration] = event.text
+                buffer.remember_response(iteration=event.iteration, text=event.text)
             elif event.kind == "error":
                 buffer.status = "error"
                 buffer.error = event.text
             elif event.kind == "tool_started":
                 buffer.status = "tools"
                 buffer.tool_events.append(TelegramSubagentToolEvent(status="running", emoji="", command=event.call.command))
+                buffer.tool_events = buffer.tool_events[-120:]
             elif event.kind == "tool_finished":
                 tool = buffer.tool_events[-1]
 
@@ -225,7 +239,7 @@ class TelegramProjection:
                     buffer.streaming_text = result.response
 
                 buffer.elapsed = result.elapsed
-                buffer.response_history[result.iterations] = result.response
+                buffer.remember_response(iteration=result.iterations, text=result.response)
                 buffer.revision += 1
 
             run.running = False

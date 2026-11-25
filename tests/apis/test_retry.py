@@ -10,7 +10,7 @@ from necli.infrastructure.providers._retry import (
     ModelRetryScheduled,
     StreamIdleTimeout,
     StreamIncompleteError,
-    _merge_stream_text,
+    _StreamTextBuffer,
     stream_with_throttle_retry,
     with_throttle_retry,
 )
@@ -376,12 +376,25 @@ def test_stream_forwards_tool_and_reasoning_callbacks(zero_backoff):
     assert result.usage_metadata == {"input_tokens": 5}
 
 
-def test_merge_stream_text_handles_delta_and_cumulative_pieces():
-    """Assert cumulative prefixes replace the buffer while deltas append"""
-    assert _merge_stream_text(current="abc", piece="abcdef") == "abcdef"
-    assert _merge_stream_text(current="abc", piece="abc") == "abc"
-    assert _merge_stream_text(current="abc", piece="xyz") == "abcxyz"
-    assert _merge_stream_text(current="abc", piece="") == "abc"
+@pytest.mark.parametrize(
+    "pieces,expected",
+    [
+        (["abc", "abcdef"], "abcdef"),
+        (["abc", "abc"], "abc"),
+        (["abc", "xyz"], "abcxyz"),
+        (["abc", ""], "abc"),
+        (["abc", "d", "abcdefgh", "!"], "abcdefgh!"),
+    ],
+)
+def test_stream_buffer_handles_delta_and_cumulative_pieces(pieces, expected):
+    """Preserve cumulative provider snapshots and ordinary deltas"""
+    buffer = _StreamTextBuffer()
+
+    for piece in pieces:
+        buffer.append(piece=piece)
+
+    assert buffer.snapshot() == expected
+    assert len(buffer) == len(expected)
 
 
 def test_permanent_provider_error_is_not_retried(zero_backoff):

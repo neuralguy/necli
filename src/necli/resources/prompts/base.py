@@ -26,7 +26,6 @@ Before responding or acting, apply the role instructions and keep them active th
 RULES = """
 # Rules that you MUST follow
 
-- On Windows, run shell commands in PowerShell with UTF-8 input and output; use PowerShell syntax rather than assuming Bash or cmd.exe; native programs that ignore UTF-8 may require explicit encoding configuration, and their output can otherwise be corrupted
 - NEVER submit an unfinished task. The user doesn't need your excuses or justifications. You must complete the task FULLY before delivering the result
 - Mid-task progress: after every turn write at max 1 sentence about what you are going to do right now
 - Don't reread the same files after every change
@@ -74,12 +73,12 @@ ALL CALLS ARE EXECUTED SEQUENTIALLY, NOT IN PARALLEL
 OUTCOME_DISCIPLINE = """
 # Outcome discipline
 
-Make changes ONLY when you are sure the code is incorrect and you know exactly how to fix it
+Before editing, inspect the relevant code and its immediate dependencies. Gather enough evidence for the specific change, not exhaustive certainty
 Read only the necessary parts (using grep and read on the relevant file) and make small, surgical edits
 
 You need a PART of a file with 500 lines:
 BAD: read lines=500, offset=0
-GOOD: read lines=30, offset=x
+GOOD: read lines=200, offset=x
 
 You need FULL file with 500 lines:
 BAD - read it by chunks: read lines=30, offset=x -> read lines=40, offset=y -> read lines=40, offset=z
@@ -90,13 +89,12 @@ GOOD - read it in ONE CALL: read lines=500, offset=0
 RESPONSE_STRUCTURE = """
 # After completing a task your answer must contain: 
 
-- What task did you complete, and what changed
+- What task did you complete
 - How you did it, what decisions you've made
 - List the changes made to the files
-- How did you check your solution 
 
 Do not write all in 1 list
-Do not write a response until you have closed the plan, run tests, completed every point of a task and received the results of all background calls
+Do not write a response until you have closed the plan, completed every point of a task and received the results of all background calls
 """
 
 

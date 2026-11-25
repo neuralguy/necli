@@ -136,6 +136,7 @@ async def test_tasks_passes_complete_subagent_response_to_model(task_runtime, fi
     control = SubagentControl(cancellation_factory=lambda: CancellationScope(processes=runtime.supervisor))
     activity = runtime.context.subagent_activity
     activity.emit(event=SubagentRunStarted(run_id="run", tasks=(SubagentTask(prompt="inspect", role="scout"),), model_labels=("one",), controls=(control,), name="goal", phased=False))
+    activity.emit(event=SubagentProgressEvent(run_id="run", index=0, kind="chunk", text="begin"))
     activity.emit(event=SubagentProgressEvent(run_id="run", index=0, kind="chunk", text=response))
 
     if finished:

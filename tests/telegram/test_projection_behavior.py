@@ -117,6 +117,31 @@ def test_subagent_event_sequence_projects_and_renders_run_state() -> None:
     assert buffer.status == "done"
 
 
+def test_subagent_presentation_history_is_bounded_and_final_answer_is_complete() -> None:
+    """Bound live history while keeping the complete final response"""
+    projection = TelegramProjection()
+    control = SimpleNamespace(request_cancel=lambda: True)
+    projection.emit(event=SubagentRunStarted(run_id="run", tasks=(SubagentTask(prompt="inspect", role="scout"),), model_labels=("model",), controls=(control,), name="inspect", phased=False))
+
+    for index in range(140):
+        projection.emit(event=SubagentProgressEvent(run_id="run", index=0, kind="chunk", text=f"{index}:" + "x" * 15000))
+        projection.emit(event=SubagentProgressEvent(run_id="run", index=0, kind="iteration", iteration=index + 1))
+        call = ToolCall(command=f"read {index}", tool_name="read")
+        projection.emit(event=SubagentProgressEvent(run_id="run", index=0, kind="tool_started", call=call))
+        projection.emit(event=SubagentProgressEvent(run_id="run", index=0, kind="tool_finished", call=call, result=ToolResult(name="read", status="ok", output="contents")))
+
+    buffer = projection.subagent_runs["run"].buffers[0]
+    assert list(buffer.response_history) == list(range(108, 140))
+    assert all(len(text) <= 12000 for text in buffer.response_history.values())
+    assert [event.command for event in buffer.tool_events] == [f"read {index}" for index in range(20, 140)]
+    assert all(event.status == "done" for event in buffer.tool_events)
+    final = "complete final response\n" * 4000
+    projection.emit(event=SubagentRunFinished(run_id="run", results=(SubagentResult(task_index=0, response=final, iterations=140),)))
+    assert len(buffer.response_history) == 32
+    assert buffer.response_history[140] == final
+    assert buffer.streaming_text == final
+
+
 def test_round_progress_projection_supplies_status_working_state() -> None:
     """Verify round progress reaches Telegram status formatting"""
     projection = TelegramProjection()

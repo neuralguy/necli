@@ -213,12 +213,13 @@ class AgentRun:
     def replace_session(self, session: Session) -> None:
         """Replace the persisted session and its context metadata"""
         self.session = session
-        self.context.session_id = session.id
         self.context.plan_dir = str(self.session_service.location(session=session, create=True))
         self.context.step_tracker.clear()
 
-        if self.context.plan_service is not None:
+        if self.context.session_id != session.id and self.context.plan_service is not None:
             self.context.plan_service.relocate(directory=Path(self.context.effective_plan_dir))
+
+        self.context.session_id = session.id
 
     async def close(self) -> None:
         """Cancel owned background tasks and close the provider conversation"""

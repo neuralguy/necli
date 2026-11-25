@@ -1,0 +1,105 @@
+import os
+import tracemalloc
+from io import StringIO
+from pathlib import Path
+
+import pytest
+
+from necli.core.models.tools import ToolCall
+from necli.infrastructure.tools.files.grep import execute_grep
+from necli.infrastructure.tools.files.read import TOOL
+
+
+def test_search_prunes_excluded_directories_before_scanning(tmp_path, monkeypatch):
+    """Never enumerate dependency or hidden directory contents"""
+    for name in ("node_modules", ".git", "target", "src"):
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / "source.txt").write_text(data="needle\n", encoding="utf-8")
+
+    scandir = os.scandir
+
+    def checked_scandir(path):
+        """Reject entry into excluded subtrees"""
+        assert Path(path).name not in {"node_modules", ".git", "target"}
+        return scandir(path=path)
+
+    monkeypatch.setattr(target=os, name="scandir", value=checked_scandir)
+    result = execute_grep(call=ToolCall(command="grep", tool_name="grep", args={
+        "path": str(tmp_path), "pattern": "needle", "case_sensitive": True,
+        "max_results": 10,
+    }))
+    assert result.status == "ok"
+    assert result.data["matches"] == 1
+    assert "src/source.txt:1:needle" in result.output
+
+
+def test_search_stops_reading_when_match_limit_is_reached(tmp_path, monkeypatch):
+    """Return the first match without consuming remaining source lines"""
+    path = tmp_path / "source.txt"
+    path.touch()
+
+    class FirstLineOnly(StringIO):
+        """Fail if searching continues after the requested match"""
+
+        def __next__(self):
+            """Permit only the first physical source line"""
+            assert self.tell() == 0
+            return super().__next__()
+
+    def open_source(self, **kwargs):
+        """Provide a source that rejects unnecessary reads"""
+        assert self == path
+        return FirstLineOnly(initial_value="needle\nnot needed\n")
+
+    monkeypatch.setattr(target=Path, name="open", value=open_source)
+    result = execute_grep(call=ToolCall(command="grep", tool_name="grep", args={
+        "path": str(path), "pattern": "needle", "case_sensitive": True,
+        "max_results": 1,
+    }))
+    assert result.status == "ok"
+    assert result.data["matches"] == 1
+    assert result.output == "1 result(s) in 1 file(s) (limited to 1):\nsource.txt:1:needle"
+
+
+def test_ranged_text_read_does_not_retain_the_entire_source(tmp_path):
+    """Keep peak read allocations below the size of the source file"""
+    path = tmp_path / "large.txt"
+    path.write_text(data=("x" * 100 + "\n") * 50000, encoding="utf-8")
+    tracemalloc.start()
+
+    try:
+        result = TOOL.handler(call=ToolCall(command="read", tool_name="read", args={
+            "path": str(path), "offset": 25000, "limit": 1,
+        }))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert result.output == f"[{path} lines 25000-25000 of 50000]\n25000: {'x' * 100}"
+    assert peak < 1000000
+
+
+@pytest.mark.parametrize("text", ["", "a\n", "a\n\nb", "a\r\nb\rc", "a\u2028b\nc"])
+@pytest.mark.parametrize("offset,limit", [(1, 1000), (2, 1)])
+def test_text_read_preserves_newlines_and_line_numbering(tmp_path, text, offset, limit):
+    """Preserve full content and splitlines numbering for ranged reads"""
+    path = tmp_path / "source.txt"
+    path.write_text(data=text, encoding="utf-8")
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.splitlines()
+    result = TOOL.handler(call=ToolCall(command="read", tool_name="read", args={
+        "path": str(path), "offset": offset, "limit": limit,
+    }))
+
+    if lines and offset > len(lines):
+        assert result.status == "error"
+        assert result.output.endswith(f"Line offset {offset} is out of bounds for {len(lines)} lines")
+        return
+
+    if offset == 1 and limit >= len(lines) or not lines:
+        assert result.output == f"[{path} · txt · {len(lines)} lines]\n{normalized}"
+    else:
+        end = min(offset + limit - 1, len(lines))
+        body = "\n".join(f"{index}: {lines[index - 1]}" for index in range(offset, end + 1))
+        assert result.output == f"[{path} lines {offset}-{end} of {len(lines)}]\n{body}"

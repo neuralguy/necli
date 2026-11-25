@@ -12,16 +12,19 @@ from necli.application.agent.requests import AgentRunRequest
 from necli.application.agent.runner import AgentRun
 from necli.application.agent.runtime import AgentRuntime
 from necli.application.agent.telemetry import RunTelemetry
+from necli.application.planning.service import PlanService, plan_command_from_args
 from necli.application.prompts.builder import PromptBuilder
 from necli.application.prompts.context import format_conversation_context
 from necli.core.models.agent import AgentMode, ModelSelection, UserRequest
-from necli.core.models.agent_events import ToolBatchFinished, ToolBatchStarted
+from necli.core.models.agent_events import PlanUpdated, ToolBatchFinished, ToolBatchStarted
 from necli.core.models.effects import ContextRetention, ResourceEffect
 from necli.core.models.messages import ModelMessage
 from necli.core.models.prompts import PromptContext, PromptTemplates
 from necli.core.models.streaming import Completed
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.infrastructure.filesystem.watcher import WorkspaceFileStateReader
+from necli.infrastructure.persistence.plans import MarkdownPlanRepository
+from necli.infrastructure.tools.plan import PlanTool
 
 
 class RecordingServices:
@@ -283,6 +286,109 @@ def test_replace_session_forgets_external_change_baselines(tmp_path):
         )
         == ""
     )
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_rebinding_same_session_preserves_plan_and_progress(tmp_path, completed):
+    """Keep active and completed plans when the terminal rebinds its current session"""
+    services = RecordingServices()
+    run = build_run(tmp_path=tmp_path, services=services, conversation=Conversation(scripts=[]))
+    run.session_service = SimpleNamespace(location=lambda *, session, create=False: tmp_path)
+    run.context.plan_service = PlanService(repository=MarkdownPlanRepository(directory=tmp_path))
+    session = SimpleNamespace(id="current")
+    run.replace_session(session=session)
+    tool = PlanTool(service=run.context.plan_service, event_sink=services)
+    created = tool.execute(call=ToolCall(command="plan", tool_name="plan", args={
+        "action": "create", "goal": "Keep progress", "steps": [
+            {"title": "First"}, {"title": "Second"}, {"title": "Third"},
+        ],
+    }))
+    assert created.status == "ok"
+
+    if completed:
+        result = tool.execute(call=ToolCall(command="plan", tool_name="plan", args={
+            "action": "update", "index": [1, 2, 3], "status": "done",
+        }))
+        assert result.status == "ok"
+
+    plan = run.context.plan
+    run.replace_session(session=SimpleNamespace(id="current"))
+
+    assert run.context.plan is plan
+    assert run.context.plan.is_complete == completed
+    result = tool.execute(call=ToolCall(command="plan", tool_name="plan", args={
+        "action": "update", "index": 1, "status": "done",
+    }))
+    assert result.status == "ok"
+    assert run.context.plan.steps[0].status.value == "done"
+
+
+@pytest.mark.parametrize("background_resume", [False, True])
+@pytest.mark.parametrize("target", ["restored", "saved", "empty"])
+def test_continuation_restores_only_current_session_plan(tmp_path, background_resume, target):
+    """Restore persisted plans on continuations without leaking another session's plan"""
+    services = RecordingServices()
+    run = build_run(tmp_path=tmp_path, services=services, conversation=Conversation(scripts=[]))
+    run.session_service = SimpleNamespace(
+        location=lambda *, session, create=False: tmp_path / session.id,
+    )
+    run.context.plan_service = PlanService(
+        repository=MarkdownPlanRepository(directory=tmp_path / "original"),
+    )
+    run.replace_session(session=SimpleNamespace(id="original"))
+    command = plan_command_from_args(args={
+        "action": "create", "goal": "Original plan", "steps": [
+            {"title": "First"}, {"title": "Second"}, {"title": "Third"},
+        ],
+    })
+    assert run.context.plan_service.apply(command=command).changed
+
+    if target == "restored":
+        run.context.plan_service = PlanService(
+            repository=MarkdownPlanRepository(directory=tmp_path / "original"),
+        )
+        session = SimpleNamespace(id="original")
+    else:
+        session = SimpleNamespace(id=target)
+
+        if target == "saved":
+            service = PlanService(repository=MarkdownPlanRepository(directory=tmp_path / target))
+            assert service.apply(command=plan_command_from_args(args={
+                "action": "create", "goal": "Target plan", "steps": [
+                    {"title": "Target first"}, {"title": "Target second"}, {"title": "Target third"},
+                ],
+            })).changed
+
+    run.replace_session(session=session)
+    assert run.context.plan is None
+    request = AgentRunRequest(
+        request=UserRequest(text="Continue"), is_continuation=True,
+        background_resume=background_resume,
+    )
+    asyncio.run(run._resolve_services(request=request).prepare(request=request))
+    tool = PlanTool(service=run.context.plan_service, event_sink=services)
+    result = tool.execute(call=ToolCall(command="plan", tool_name="plan", args={
+        "action": "update", "index": 1, "status": "done",
+    }))
+    plan_events = [event for event in services.events if isinstance(event, PlanUpdated)]
+
+    if target == "empty":
+        assert result.status == "error"
+        assert result.output == "No active plan exists"
+        assert run.context.plan is None
+        assert plan_events == []
+    else:
+        assert result.status == "ok"
+        assert run.context.plan.steps[0].status.value == "done"
+        assert len(plan_events) == 2
+
+        if target == "saved":
+            assert run.context.plan.goal == "Target plan"
+        else:
+            assert run.context.plan.goal == "Original plan"
+
+        restored = run.context.plan_service.repository.load()
+        assert restored.steps[0].status.value == "done"
 
 
 def test_turn_factory_observes_replaced_state_and_sink(tmp_path):

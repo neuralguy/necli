@@ -293,8 +293,6 @@ class _ApiSubagentRunner:
         self._scout_calls: list[tuple[str, dict]] = []
         self._scout_tool_calls = 0
         self._scout_next_reminder_at = 30
-        self._research_calls = 0
-        self._research_warning_at: int | None = None
         self._usage_sequence = 0
         self.emit_terminal_event = True
 
@@ -593,14 +591,14 @@ class _ApiSubagentRunner:
                 return None
 
             def should_continue(self, *, response: AIMessage, calls: list[ToolCall]) -> bool:
-                """Continue after tools or recoverable final-answer violations."""
+                """Continue after tools or recoverable role final-answer violations"""
                 if guard is not None:
                     return guard.should_continue(text=response.content, called_tools=bool(calls))
 
                 return bool(calls)
 
             def after_tools(self, *, response: AIMessage, calls: list[ToolCall], results: list[ToolResult]):
-                """Bound stalled research while retaining tools for actionable continuation"""
+                """Remind scouts to report findings without limiting tool calls"""
                 if runner.role == "scout":
                     if runner._scout_tool_calls >= runner._scout_next_reminder_at:
                         runner.messages.append(HumanMessage(content=(
@@ -612,49 +610,6 @@ class _ApiSubagentRunner:
                         while runner._scout_tool_calls >= runner._scout_next_reminder_at:
                             runner._scout_next_reminder_at += 10
                     return None
-
-                for call, result in zip(calls, results):
-                    changed = result.status == "ok" and any(
-                        effect.kind in {"create", "modify", "delete", "external_write"}
-                        for effect in result.effects
-                    )
-                    executed = False
-
-                    if call.tool_name == "shell" and result.status == "ok":
-                        command = call.args["command"].split()
-                        executed = bool(command) and command[0] not in {
-                            "cat", "ls", "pwd", "head", "tail", "sed", "grep", "find", "rg",
-                            "wc", "stat", "file", "tree", "less", "more",
-                        }
-
-                        if _is_git_shell_command(command=call.args["command"]) and _safe_merge_git_command(
-                            command=call.args["command"], read_only=True,
-                        ):
-                            executed = False
-
-                    if changed or executed:
-                        runner._research_calls = 0
-                        runner._research_warning_at = None
-                    else:
-                        runner._research_calls += 1
-
-                if runner._research_warning_at is not None:
-                    if runner._research_calls - runner._research_warning_at >= 12:
-                        return LoopStop(reason="research_stalled")
-                elif runner._research_calls >= 24:
-                    runner._research_warning_at = runner._research_calls
-                    guidance = {
-                        "implement": "Make the smallest justified implementation change and run focused checks",
-                        "verify": "Run the checks needed for the supplied acceptance criteria and report PASS or FAIL with evidence",
-                        "merge": "Perform the assigned merge or resolve the identified conflicts and run focused checks",
-                    }[runner.role]
-                    runner.messages.append(HumanMessage(content=(
-                        f"Research is not producing implementation or verification progress. {guidance}. "
-                        "Do not keep expanding the investigation or rereading files. All tools remain available. "
-                        "Use further inspection only for a concrete blocker. If you cannot proceed, return the "
-                        "required final answer with the blocker and unverified work. Continued investigation "
-                        "without a successful change or actionable command will stop this worker"
-                    )))
 
                 return None
 
@@ -686,7 +641,7 @@ class _ApiSubagentRunner:
         final = outcome.response.content.strip()
         error = None
 
-        if outcome.stop_reason in {"wall", "context", "timeout", "research_stalled"}:
+        if outcome.stop_reason in {"wall", "context", "timeout"}:
             error = f"budget:{outcome.stop_reason}"
 
         if self.role == "scout" and self.code:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -21,13 +22,20 @@ def _visible_files(root: Path) -> Iterator[tuple[Path, Path]]:
         yield root, Path(root.name)
         return
 
-    for path in root.rglob("*"):
-        relative = path.relative_to(root)
-        if any(part.startswith(".") or is_ignored_dir(name=part) for part in relative.parts):
-            continue
+    for directory, directories, files in os.walk(top=root):
+        directories[:] = [
+            name for name in directories
+            if not name.startswith(".") and not is_ignored_dir(name=name)
+        ]
 
-        if path.is_file():
-            yield path, relative
+        for name in files:
+            if name.startswith(".") or is_ignored_dir(name=name):
+                continue
+
+            path = Path(directory) / name
+
+            if path.is_file():
+                yield path, path.relative_to(root)
 
 
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
@@ -90,18 +98,28 @@ def execute_grep(call: ToolCall) -> ToolResult:
                 break
             continue
 
+        file_matched = False
+
         try:
-            text = file_path.read_text(encoding="utf-8", errors="replace")
+            with file_path.open(encoding="utf-8", errors="replace") as source:
+                number = 0
+
+                for raw_line in source:
+                    for line in raw_line.splitlines():
+                        number += 1
+
+                        if regex.search(string=line):
+                            results.append(f"{relative_text}:{number}:{line}")
+                            file_matched = True
+
+                            if len(results) >= limit:
+                                break
+
+                    if len(results) >= limit:
+                        break
+
         except OSError:
             continue
-
-        file_matched = False
-        for number, line in enumerate(text.splitlines(), start=1):
-            if regex.search(string=line):
-                results.append(f"{relative_text}:{number}:{line}")
-                file_matched = True
-                if len(results) >= limit:
-                    break
 
         if file_matched:
             matched_files += 1

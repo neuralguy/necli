@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.26.1] — 2026-11-04
+
+Version 3.26.1 fixes memory growth, plan persistence, and premature subagent completion
+
+### Fixed
+
+- Fixed compression of user input after `Ctrl+O`
+- Fixed memory bloat during streaming
+- Fixed plan loss when continuing a session
+- Fixed an extra file walk and streaming text handling
+- Fixed premature subagent completion
+
+### Removed
+
+- Removed stopping subagents for lack of progress
+
 ## [3.26.0] — 2026-11-04
 
 Version 3.26 bounds delegation research and makes subagent tool reporting accurate

@@ -93,7 +93,7 @@ class MainLifecycle:
                 "The tasks tool can inspect progress. After answering, wait for their results]"
             )
 
-        if not request.is_continuation and ctx.plan_service is not None and ctx.plan is None:
+        if ctx.plan_service is not None and ctx.plan is None:
             loaded_plan = ctx.plan_service.load()
 
             if loaded_plan and not loaded_plan.is_complete:

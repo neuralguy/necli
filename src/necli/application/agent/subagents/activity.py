@@ -86,7 +86,7 @@ class SubagentActivity:
             elif event.kind == "resumed":
                 worker["status"] = "running"
             elif event.kind == "chunk":
-                worker["output"] += event.text
+                worker["output"] = event.text
             elif event.kind == "usage":
                 for key, value in (event.usage or {}).items():
                     if isinstance(value, (int, float)):

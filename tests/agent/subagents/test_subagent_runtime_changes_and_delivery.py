@@ -81,23 +81,23 @@ def _run_scripted(tmp_path, monkeypatch, tasks, response):
     ))
 
 
-def test_corrected_implement_runs_verify_with_full_report_and_runtime_changes(tmp_path, monkeypatch):
+def test_corrected_implement_report_reaches_verify_with_runtime_changes(tmp_path, monkeypatch):
+    """Deliver only the corrected final report and preserve changes across reminders"""
     path = tmp_path / "module.py"
     path.write_text("old\n")
     seen = []
+    final = "IMPLEMENTATION\nFixed module.py\nCHANGED\nmodule.py - fixed\nVERIFICATION\nSource inspected"
 
     async def model(worker):
-        if worker.role == "scout":
-            return "FINDINGS\nLocated files\nCODE\nIMPORTS\nnone"
-
+        """Correct an unstructured implementation report before independent verification"""
         if worker.role == "implement":
             if worker.iterations == 1:
-                worker.changes.before_tool(ToolCall(command="", tool_name="patch_file", args={"path": "module.py"}))
-                path.write_text("fixed\n")
-            if worker.iterations <= 5:
-                return "Malformed answer with no required headings"
+                worker.changes.before_tool(call=ToolCall(command="", tool_name="patch_file", args={"path": "module.py"}))
+                path.write_text(data="fixed\n")
+                return "Fixed module.py without report headings"
 
-            return "IMPLEMENTATION\nFixed\nCHANGED\nmodule.py\nVERIFICATION\nPending review"
+            return final
+
         seen.append(worker.dep_context)
         return "CHECKED\nmodule.py - fixed\nGOAL\n[1.1] Works - ✅\nOUTSTANDING\nnone"
 
@@ -108,12 +108,13 @@ def test_corrected_implement_runs_verify_with_full_report_and_runtime_changes(tm
     results = _run_scripted(tmp_path, monkeypatch, tasks, model)
     assert [result.status for result in results] == ["ok", "ok"]
     assert results[0].error is None
-    assert results[0].iterations == 6
+    assert results[0].iterations == 2
     assert results[0].changed_ranges == {"module.py": ("1-1",)}
     assert len(seen) == 1
-    assert "IMPLEMENTATION\nFixed" in seen[0]
+    assert results[0].response == final
+    assert final in seen[0]
+    assert "Fixed module.py without report headings" not in seen[0]
     assert "CHANGED (runtime)\nmodule.py - 1-1" in seen[0]
-    assert "Malformed answer" not in seen[0]
 
 
 def test_failed_scout_skips_all_dependent_tasks(tmp_path, monkeypatch):

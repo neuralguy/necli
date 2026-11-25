@@ -3,8 +3,10 @@ import inspect
 import json
 import math
 import re
+import time
 from collections.abc import Awaitable
-from typing import Protocol, cast
+from io import StringIO
+from typing import cast
 
 from necli.core.json_parser import fix_invalid_json_escapes, loads_lenient
 from necli.infrastructure.configuration.logger import error, logger, warning
@@ -137,14 +139,30 @@ async def with_throttle_retry(coro_factory, on_retry=None, on_retry_attempt=None
     raise RuntimeError("with_throttle_retry: retries exhausted without result")
 
 
-def _merge_stream_text(current: str, piece: str) -> str:
-    if not piece:
-        return current
-    if piece == current:
-        return current
-    if current and piece.startswith(current):
-        return piece
-    return current + piece
+class _StreamTextBuffer:
+    """Accumulate deltas and accept cumulative provider snapshots"""
+
+    def __init__(self) -> None:
+        """Initialize an append-only text buffer"""
+        self.buffer = StringIO()
+
+    def append(self, *, piece: str) -> None:
+        """Append a delta or only the new suffix of a cumulative snapshot"""
+        length = self.buffer.tell()
+
+        if length and len(piece) >= length:
+            if piece.startswith(self.buffer.getvalue()):
+                piece = piece[length:]
+
+        self.buffer.write(piece)
+
+    def snapshot(self) -> str:
+        """Materialize the current response for delivery or completion"""
+        return self.buffer.getvalue()
+
+    def __len__(self) -> int:
+        """Return the accumulated character count without materializing text"""
+        return self.buffer.tell()
 
 
 async def stream_with_throttle_retry(
@@ -161,9 +179,9 @@ async def stream_with_throttle_retry(
 ):
     """Streams text content with throttle retry.
 
-    on_chunk(full_text) — called on each text update.
+    on_chunk(full_text) receives rate-limited cumulative snapshots and a final flush
     on_tool_chunk(chunks) — called with raw tool_call_chunks for native tools API.
-    on_reasoning_chunk(full_reasoning) — called on each reasoning_content update.
+    on_reasoning_chunk(full_reasoning) receives rate-limited reasoning snapshots
     Returns final AIMessageChunk (accumulated) so caller can extract tool_calls.
 
     Важно: native tool args НЕ сворачиваются через ``final_chunk + chunk`` на
@@ -354,7 +372,7 @@ async def stream_with_throttle_retry(
         merged_response_metadata["stream_incomplete"] = True
         merged_response_metadata["stream_error"] = str(exception)
         return _result_chunk(
-            full_text=full_text, full_reasoning=full_reasoning,
+            full_text=text_buffer.snapshot(), full_reasoning=reasoning_buffer.snapshot(),
             tool_acc=tool_acc, tool_order=[index for index in tool_order if index in confirmed_indexes],
             latest_direct_tool_calls=[], latest_usage=latest_usage,
             merged_additional_kwargs=merged_additional_kwargs,
@@ -366,14 +384,35 @@ async def stream_with_throttle_retry(
     # эмитим on_chunk только когда накопленный текст длиннее уже отданного.
     emitted_text_len = 0
 
+    async def publish_text(*, force: bool = False) -> None:
+        """Deliver cumulative snapshots at a bounded rate and flush pending text"""
+        nonlocal emitted_text_len, last_text_update
+        now = time.monotonic()
+
+        if len(text_buffer) <= emitted_text_len:
+            return
+
+        if not force and emitted_text_len and now - last_text_update < 0.05:
+            return
+
+        emitted_text_len = len(text_buffer)
+        last_text_update = now
+        callback_result = on_chunk(text_buffer.snapshot())
+
+        if inspect.isawaitable(object=callback_result):
+            await cast(Awaitable, callback_result)
+
     if idle_timeout is None:
         idle_timeout = _stream_idle_timeout()
 
     attempt = 0
     best_partial = None
     while attempt < _MAX_RETRIES:
-        full_text = ""
-        full_reasoning = ""
+        text_buffer = _StreamTextBuffer()
+        reasoning_buffer = _StreamTextBuffer()
+        last_text_update = 0.0
+        last_reasoning_update = 0.0
+        emitted_reasoning_len = 0
         tool_acc: dict[int, dict] = {}
         tool_order: list[int] = []
         merged_response_metadata: dict = {}
@@ -406,6 +445,12 @@ async def stream_with_throttle_retry(
                 saw_chunk = True
                 tc_chunks = getattr(chunk, "tool_call_chunks", None)
                 if tc_chunks:
+                    await publish_text(force=True)
+
+                    if on_reasoning_chunk and len(reasoning_buffer) > emitted_reasoning_len:
+                        on_reasoning_chunk(reasoning_buffer.snapshot())
+                        emitted_reasoning_len = len(reasoning_buffer)
+
                     _accumulate_tool_chunks(acc=tool_acc, order=tool_order, chunks=list(tc_chunks))
 
                     if on_tool_chunk is not None:
@@ -435,9 +480,13 @@ async def stream_with_throttle_retry(
                             merged_additional_kwargs[k] = v
                     r_piece = add_kw.get("reasoning_content") or ""
                     if r_piece:
-                        full_reasoning = _merge_stream_text(full_reasoning, r_piece)
-                        if on_reasoning_chunk:
-                            on_reasoning_chunk(full_reasoning)
+                        reasoning_buffer.append(piece=r_piece)
+                        now = time.monotonic()
+
+                        if on_reasoning_chunk and (not emitted_reasoning_len or now - last_reasoning_update >= 0.05):
+                            on_reasoning_chunk(reasoning_buffer.snapshot())
+                            emitted_reasoning_len = len(reasoning_buffer)
+                            last_reasoning_update = now
 
                 response_meta = getattr(chunk, "response_metadata", None) or {}
                 if isinstance(response_meta, dict):
@@ -464,12 +513,14 @@ async def stream_with_throttle_retry(
                 elif not isinstance(content, str):
                     content = str(content)
                 if content:
-                    full_text = _merge_stream_text(full_text, content)
-                    if len(full_text) > emitted_text_len:
-                        emitted_text_len = len(full_text)
-                        callback_result = on_chunk(full_text)
-                        if inspect.isawaitable(callback_result):
-                            await cast(Awaitable, callback_result)
+                    text_buffer.append(piece=content)
+                    await publish_text()
+
+            await publish_text(force=True)
+
+            if on_reasoning_chunk and len(reasoning_buffer) > emitted_reasoning_len:
+                on_reasoning_chunk(reasoning_buffer.snapshot())
+                emitted_reasoning_len = len(reasoning_buffer)
 
             if stream_idle:
                 if not saw_chunk:
@@ -482,8 +533,8 @@ async def stream_with_throttle_retry(
                     idle_timeout,
                 )
             result = _result_chunk(
-                full_text=full_text,
-                full_reasoning=full_reasoning,
+                full_text=text_buffer.snapshot(),
+                full_reasoning=reasoning_buffer.snapshot(),
                 tool_acc=tool_acc,
                 tool_order=tool_order,
                 latest_direct_tool_calls=latest_direct_tool_calls,
@@ -492,7 +543,7 @@ async def stream_with_throttle_retry(
                 merged_response_metadata=merged_response_metadata,
                 saw_chunk=saw_chunk,
             )
-            _raise_proxy_error(text=full_text)
+            _raise_proxy_error(text=result.content)
 
             if not merged_response_metadata.get("stream_incomplete"):
                 if not tool_order and latest_direct_tool_calls:
@@ -536,7 +587,7 @@ async def stream_with_throttle_retry(
                 attempt += 1
                 continue
 
-            if best_partial is None or len(full_text) > len(best_partial.content or ""):
+            if best_partial is None or len(text_buffer) > len(best_partial.content or ""):
                 best_partial = result
             if attempt >= _MAX_RETRIES - 1:
                 if best_partial is not None and not (
@@ -549,7 +600,19 @@ async def stream_with_throttle_retry(
             await _notify_retry(incomplete, attempt)
             attempt += 1
             continue
+        except asyncio.CancelledError:
+            await publish_text(force=True)
+
+            if on_reasoning_chunk and len(reasoning_buffer) > emitted_reasoning_len:
+                on_reasoning_chunk(reasoning_buffer.snapshot())
+
+            raise
         except Exception as e:
+            await publish_text(force=True)
+
+            if on_reasoning_chunk and len(reasoning_buffer) > emitted_reasoning_len:
+                on_reasoning_chunk(reasoning_buffer.snapshot())
+
             if confirmed_indexes:
                 return _confirmed_partial(exception=e)
 
@@ -561,8 +624,8 @@ async def stream_with_throttle_retry(
             if saw_chunk and not isinstance(e, ProxyResponseError):
                 merged_response_metadata["stream_incomplete"] = True
                 partial = _result_chunk(
-                    full_text=full_text,
-                    full_reasoning=full_reasoning,
+                    full_text=text_buffer.snapshot(),
+                    full_reasoning=reasoning_buffer.snapshot(),
                     tool_acc=tool_acc,
                     tool_order=tool_order,
                     latest_direct_tool_calls=latest_direct_tool_calls,
