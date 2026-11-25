@@ -13,7 +13,7 @@ from necli.application.agent.working import finish_working_round, wait_for_backg
 from necli.application.agent.loop_kernel import LoopStop, RunProfile, finish_text, has_work_calls
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput
-from necli.application.prompts.context import INCOMPLETE_RESPONSE_CONTINUATION, TOKEN_LIMIT_CONTINUATION
+from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, INCOMPLETE_RESPONSE_CONTINUATION, TOKEN_LIMIT_CONTINUATION
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.hooks import HookPort
 from necli.core.models.agent import AgentMode
@@ -86,6 +86,10 @@ class InteractiveServices:
     def append_assistant(self, *, response):
         """Retain the response for policy and session operations without provider persistence"""
         self.response = response
+        text = self.clean(text=response.content).strip()
+
+        if text:
+            self.final_text = text
 
     def save_assistant(self, *, text):
         """Record one assistant message in the user-visible session"""
@@ -187,9 +191,9 @@ class InteractiveServices:
         if not self.used_tools:
             return self.complete(text=text, explicit=False)
 
-        return self.retry(text="Continue executing the task or end the turn by calling finish with the final text", detail="finish_required", save_text=self.clean(text=text).strip(), system=True)
+        return self.retry(text=FINISH_REQUIRED_CONTINUATION, detail="finish_required", save_text=self.clean(text=text).strip(), system=True)
 
-    def complete(self, *, text, explicit=True):
+    def complete(self, *, text, explicit=True, already_shown=False):
         """Apply stop hooks to a chat response or explicit completion"""
         ctx = self.adapter.ctx
         self.final_text = self.clean(text=text).strip()
@@ -209,9 +213,10 @@ class InteractiveServices:
         if blocked:
             ctx.event_handler.emit(event=RoundProgressEvent(kind="finish", detail="stop_hook_limit"))
 
-        self.save_assistant(text=self.final_text)
+        if not already_shown:
+            self.save_assistant(text=self.final_text)
 
-        if explicit:
+        if explicit and not already_shown:
             ctx.event_handler.emit(event=StreamLifecycleEvent(kind="completed", model=self.adapter.model or "", index=self.iteration, text=self.final_text))
             ctx.event_handler.emit(event=ModelResponseReceived(text=self.final_text))
 
@@ -300,7 +305,12 @@ class InteractiveServices:
         text = finish_text(results=results)
 
         if text is not None:
-            if not self.complete(text=text):
+            already_shown = not text
+
+            if already_shown:
+                text = self.final_text
+
+            if not self.complete(text=text, already_shown=already_shown):
                 self.adapter.conversation.record_tool_results(results=self.adapter.canonical_request.tool_results)
                 response.content = self.final_text
                 return LoopStop(reason="complete")

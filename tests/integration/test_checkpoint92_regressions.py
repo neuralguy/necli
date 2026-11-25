@@ -25,6 +25,8 @@ def test_working_animation_recomputes_without_model_tokens():
         dynamic_render_metrics={"invalidations": 0, "conversions": 0, "render_seconds": 0.0},
         ui=SimpleNamespace(settings=SimpleNamespace(get=lambda *, key, default=None: default)),
         _width=lambda: 90,
+        _term_rows=lambda: 24,
+        _dynamic_row_budget=lambda: 24,
         _frame_id=lambda: 0,
         _resolve=lambda *, value: value() if callable(value) else value,
         bridge=SimpleNamespace(to_ansi=lambda renderable, width: renderable, color_system=None),

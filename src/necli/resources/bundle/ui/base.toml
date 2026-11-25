@@ -202,9 +202,6 @@ prefix_add = "+ " # Prefix "+ " before an added line in inline mode.
 
 [live_stream]
 refresh_per_second = 8 # Stream refresh rate in frames per second.
-reserved_lines = 14 # Terminal lines reserved for the interface; limits the compact stream block height.
-min_visible_lines = 10 # Minimum compact stream block height, even if the calculated terminal height is smaller.
-compact_active_live = false # Do not display the active stream block in the shell's dynamic area.
 
 [subagent]
 max_width = 0 # Maximum subagent panel width; 0 means no explicit limit.

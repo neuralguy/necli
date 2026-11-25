@@ -157,6 +157,8 @@ def test_native_preview_keeps_reasoning_static_without_live_duplicates(
     shell.term = Console(record=True, width=100)
     shell.ui = SimpleNamespace(settings=bound_ui_settings)
     shell._width = lambda: 100
+    shell._term_rows = lambda: 24
+    shell._dynamic_row_budget = lambda: 24
     shell.invalidate = lambda: None
     monkeypatch.setattr(
         target="necli.interfaces.cli.ui.agent.stream_projection.get_shell",
@@ -416,11 +418,12 @@ def test_math_redraw_outside_projection_context(monkeypatch, bound_ui_settings, 
     shell.app = None
     shell.bridge = RichBridge()
     shell._width = lambda: 80
+    shell._term_rows = lambda: 24
+    shell._dynamic_row_budget = lambda: 24
     shell.invalidate = lambda: None
     monkeypatch.setattr(
         "necli.interfaces.cli.ui.agent.stream_blocks.get_shell", lambda: shell
     )
-    bound_ui_settings.set_value(key="live_stream.compact_active_live", value=True)
     monkeypatch.setattr(
         "necli.interfaces.cli.ui.agent.stream_blocks.print_block",
         lambda *, renderable: None,

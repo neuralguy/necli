@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.22.0] — 2026-11-01
+
+Version 3.22 renders answers as a live stream with a bounded dynamic zone and stops rewriting model text
+
+### Added
+
+- **Live streaming answer rendering with tail truncation** of the dynamic zone and synchronized frames
+- Separate streaming-simulation harnesses for `finish` and GLM responses
+
+### Changed
+
+- **`finish` text became optional**
+- **Display cleanup is reduced to collapsing blank runs** and is synchronized with the persisted answer text
+
+### Removed
+
+- Removed proxy-marker stripping from model answers
+- Removed think-block cleanup from model answers
+
 ## [3.21.0] — 2026-11-01
 
 Version 3.21 adds task stopping and live-stream expansion, lifts swarm tool limits, and rebuilds the API catalog

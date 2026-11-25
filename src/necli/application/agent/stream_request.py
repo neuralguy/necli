@@ -7,7 +7,7 @@ from necli.core.models.provider_messages import AIMessage
 from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import Completed, ReasoningDelta, TextDelta, ToolCallDelta, UsageUpdate
 from necli.core.models.agent_events import AgentNotice, ModelResponseReceived, RoundProgressEvent
-from necli.application.agent.sanitizer import sanitize_response, strip_reasoning_tags
+from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.stream import LiveStream, StreamEarlyAbort
 from necli.core.models.agent import AgentMode
 from necli.core.models.tools import ToolDescriptor
@@ -151,7 +151,7 @@ class StreamRequestAdapter(ModelRequestPort):
             self.ctx.event_handler.emit(event=AgentNotice(code="agent.interrupted", parameters={}))
             await stream.cancel_and_drain_pending_executions()
             stream.stop(cancelled=True)
-            partial = strip_reasoning_tags(stream.buffer).strip()
+            partial = stream.buffer.strip()
             self.ctx.event_handler.emit(event=ModelResponseReceived(text=partial, usage=usage or None, reasoning=reasoning, cancelled=True))
 
             if self.session is not None:
@@ -175,7 +175,7 @@ class StreamRequestAdapter(ModelRequestPort):
             raise
 
         mark_response_processing()
-        self.ctx.event_handler.emit(event=ModelResponseReceived(text=strip_reasoning_tags(text=response), usage=usage or None, reasoning=reasoning))
+        self.ctx.event_handler.emit(event=ModelResponseReceived(text=response, usage=usage or None, reasoning=reasoning))
         self.ctx.event_handler.emit(event=RoundProgressEvent(kind="usage", index=iteration, usage=usage or None))
         visible_names = []
 

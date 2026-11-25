@@ -128,12 +128,13 @@ async def test_sync_dispatch(runtime):
 
 
 @pytest.mark.asyncio
-async def test_finish_returns_text_without_tool_presentation(runtime):
+@pytest.mark.parametrize("args, expected", [({"text": "Hello"}, "Hello"), ({}, ""), ({"text": ""}, ""), ({"text": None}, "")])
+async def test_finish_returns_optional_text_without_tool_presentation(runtime, args, expected):
     """Execute completion without publishing tool activity or tool result events"""
     runtime.registry.register(tool=FINISH)
-    call = ToolCall(tool_name="finish", command="finish", args={"text": "Hello"}, id="end")
+    call = ToolCall(tool_name="finish", command="finish", args=args, id="end")
     result = await runtime.executor.execute(call=call, working_directory=runtime.directory)
-    assert result.output == "Hello"
+    assert result.output == expected
     assert result.status == "ok"
     runtime.events.emit.assert_not_called()
     runtime.diagnostics.transcript.assert_called_once()
@@ -264,7 +265,7 @@ async def test_invalid_control_call_keeps_tool_presentation_hidden(runtime):
     """Preserve control-tool suppression when schema validation rejects input"""
     runtime.registry.register(tool=FINISH)
     result = await runtime.executor.execute(
-        call=ToolCall(tool_name="finish", command="", args={}), working_directory=runtime.directory,
+        call=ToolCall(tool_name="finish", command="", args={"text": []}), working_directory=runtime.directory,
     )
     assert result.status == "error"
     runtime.events.emit.assert_not_called()

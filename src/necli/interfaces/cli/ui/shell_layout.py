@@ -280,8 +280,6 @@ class ShellLayoutMixin:
 
             if use_alternate_screen and self.overlay is None:
                 await run_in_terminal(self._leave_overlay_screen)
-            elif self.overlay is None and self._static_queue:
-                self._schedule_static_flush()
 
             self.invalidate()
 
@@ -447,6 +445,34 @@ class ShellLayoutMixin:
             return self.app.output.get_size().rows
 
         return term_size()[1]
+
+    def _fixed_layout_rows(self) -> int:
+        """Return rows consumed by layout parts other than the dynamic zone and the completion menu"""
+        return (
+            self._top_gap_rows()
+            + self._queued_height()
+            + 2 * self._frame_height()
+            + self._input_height()
+            + self._mascot_answer_height()
+            + self._overlay_height()
+            + self._below_height()
+            + 1  # One trailing spacer row below the hint area
+        )
+
+    def _completion_height_limit(self) -> int:
+        """Limit the completion menu to the available space and input lift"""
+        rows = self._term_rows()
+        lift_cap = (rows + 1) // 2 - self._input_height() - 1 - self._below_height() - 1
+        return max(0, min(lift_cap, rows - self._fixed_layout_rows() - 1))
+
+    def _dynamic_row_budget(self) -> int:
+        """Reserve fixed controls and active completions before clipping dynamic output"""
+        available = self._term_rows() - self._fixed_layout_rows()
+
+        if has_completions() and not is_done():
+            available -= self._completion_height_limit() + 1
+
+        return max(0, available)
 
     def overlay_budget(self) -> int:
         """Return rows available to an overlay without displacing the layout"""
@@ -663,20 +689,8 @@ class ShellLayoutMixin:
 
     def _menu_max_height(self) -> int:
         """Return the maximum completion menu height"""
-        rows = self._term_rows()
-        used = (
-            ansi_rows(s=self._dynamic_ansi())
-            + self._top_gap_rows()
-            + 1
-            + self._input_height()
-            + self._overlay_height()
-            + 1
-            + self._below_height()
-            + 1
-        )
-        # Maximum upward input lift in terminal rows
-        lift_cap = (rows + 1) // 2 - self._input_height() - 1 - self._below_height() - 1
-        return max(0, min(lift_cap, rows - used - 1))
+        used = ansi_rows(s=self._dynamic_ansi()) + self._fixed_layout_rows()
+        return max(0, min(self._completion_height_limit(), self._term_rows() - used - 1))
 
     def _completions_menu(self):
         """Build the completion menu container"""

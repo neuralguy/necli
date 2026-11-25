@@ -34,6 +34,7 @@ from necli.interfaces.cli.ui.shell_layout import ShellLayoutMixin
 from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
 from necli.interfaces.cli.ui.submissions import SUBMIT_SLASH, SUBMIT_USER
 from necli.interfaces.cli.ui.terminal import (
+    TerminalApplication,
     TerminalBackground,
     color_system_for,
     detect_color_depth,
@@ -293,7 +294,6 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self._dyn_cache: tuple[Any, str] | None = None
         self._ovl_cache: tuple[Any, str] | None = None
         self._static_queue: deque[Callable[[], None]] = deque()
-        self._static_flush_pending: bool = False
         self._static_tail_blank: bool = False
         self._rows: dict[str, RowGroup] = {}
         self._rows_order: list[str] = []
@@ -709,7 +709,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             parser.feed = feed
             parser.flush = flush
 
-        self.app = Application(
+        self.app = TerminalApplication(
             layout=self.layout,
             key_bindings=self.kb,
             style=self._style(),
@@ -721,6 +721,8 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             ),
             erase_when_done=False,
             refresh_interval=0,
+            min_redraw_interval=0.033,
+            before_render=self._flush_static,
             input=base_input,
         )
         self.app.ttimeoutlen = 0.05
@@ -763,7 +765,6 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             self._ticker_task.cancel()
 
         if self._static_queue:
-            self._static_flush_pending = False
             self._drain_static()
 
         if self.app is not None and self.app.is_running:

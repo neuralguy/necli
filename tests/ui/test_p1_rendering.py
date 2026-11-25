@@ -52,6 +52,14 @@ class RenderShell(ShellOutputMixin):
         """Return the actual viewport width"""
         return self.width
 
+    def _term_rows(self):
+        """Return a fixed viewport height"""
+        return 24
+
+    def _dynamic_row_budget(self):
+        """Return a budget taller than any rendered test content"""
+        return 24
+
     def invalidate(self):
         """Accept redraw requests without an interactive application"""
         pass
@@ -187,14 +195,19 @@ def test_subagent_panels_fit_runtime(monkeypatch, width):
     assert all(visible_width(s=line) <= width for line in output.getvalue().splitlines())
 
 
-def test_stream_tail_limits_lines_and_refreshes_changed_markdown(monkeypatch):
-    """Bound a multiline Unicode tail and refresh changed Markdown"""
+def test_stream_preserves_markdown_and_refreshes_changed_content(monkeypatch):
+    """Keep complete Markdown before viewport clipping and refresh changed text"""
     monkeypatch.setattr(stream_blocks, "get_shell", lambda: None)
-    monkeypatch.setattr(stream_blocks, "_stream_max_lines", lambda: 3)
     streamer = stream_blocks.BlockStreamer(console=Console(width=40))
-    tail = streamer._tail_active(text="\n".join(["界" * 10] * 10))
-    assert len(tail.splitlines()) == 3
-    assert all(visible_width(s=line) <= 40 for line in tail.splitlines())
+    table = "| ID | Value |\n| --- | --- |\n" + "\n".join(
+        f"| ROW_{index:03d} | VALUE_{index:03d} |" for index in range(60)
+    )
+    streamer._active_text = table
+    output = StringIO()
+    Console(file=output, width=40, color_system=None).print(streamer._live_renderable())
+    assert "ROW_000" in output.getvalue()
+    assert "ROW_059" in output.getvalue()
+    assert "| ROW_059 | VALUE_059 |" not in output.getvalue()
     streamer._active_text = "First"
     first = streamer._live_renderable()
     assert streamer._live_renderable() is first

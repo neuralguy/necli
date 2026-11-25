@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 from typing import Any
 
 from rich.console import Console
@@ -42,6 +43,42 @@ def ansi_rows(s: str) -> int:
         return 0
 
     return s.count("\n") + 1
+
+
+# Match a CSI Select Graphic Rendition sequence: ESC, '[', digits and semicolons, then 'm'
+_SGR_RE = re.compile(pattern=r"\x1b\[[0-9;]*m")
+
+
+def _carry_sgr(text: str) -> str:
+    """Return the graphic state left open at the end of the clipped-off rows"""
+    active: list[str] = []
+
+    for sequence in _SGR_RE.findall(text):
+        params = sequence[2:-1]
+
+        if params in ("", "0") or params.startswith("0;"):
+            active = []
+        else:
+            active.append(sequence)
+
+    return "".join(active)
+
+
+def clip_ansi_tail(s: str, keep_rows: int) -> tuple[str, int]:
+    """Keep the last terminal rows of an ANSI block and count the dropped rows"""
+    rows = s.rstrip("\n").split("\n")
+
+    if len(rows) <= keep_rows:
+        return s, 0
+
+    dropped = rows[: len(rows) - keep_rows]
+    tail = "\n".join(rows[len(rows) - keep_rows :])
+    carried = _carry_sgr(text="\n".join(dropped))
+
+    if carried:
+        tail = carried + tail
+
+    return tail, len(dropped)
 
 
 def _renderable_ends_blank(renderable: Any) -> bool:

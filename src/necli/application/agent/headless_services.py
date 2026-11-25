@@ -5,7 +5,7 @@ from necli.application.agent.lifecycle_operations import emit_autoprune_statuses
 from necli.core.models.agent_events import RoundProgressEvent
 from necli.application.agent.messages import gather_proof, is_likely_truncated, MAX_TRUNCATION_RETRIES, _build_result_extras, build_structured_tool_results
 from necli.core.models.streaming import Completed
-from necli.application.prompts.context import TOKEN_LIMIT_CONTINUATION
+from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, TOKEN_LIMIT_CONTINUATION
 from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.turn import mark_model_request, mark_response_processing, mark_tool_execution
 from necli.application.agent.working import wait_for_background
@@ -64,6 +64,7 @@ class HeadlessTurnState:
         self.results = []
         self.repeat_tool_notice = ""
         self.used_tools = False
+        self.finished = ""
 
     def profile(self):
         """Build shared-loop ports bound to this turn's operations"""
@@ -103,7 +104,7 @@ class HeadlessTurnState:
         if not self.used_tools:
             return self.complete(text=text, explicit=False)
 
-        self.next_request(text="Continue executing the task or end the turn by calling finish with the final text")
+        self.next_request(text=FINISH_REQUIRED_CONTINUATION)
         return True
 
     def complete(self, *, text, explicit=True):
@@ -142,6 +143,9 @@ class HeadlessTurnState:
         text = finish_text(results=results)
 
         if text is not None:
+            if not text:
+                text = self.finished
+
             if not self.complete(text=text):
                 self.conversation.record_tool_results(results=self.model.canonical_request.tool_results)
                 response.content = self.finished
@@ -180,8 +184,11 @@ class HeadlessTurnState:
         return self.results
 
     def append_assistant(self, *, response):
-        """Leave response persistence to the canonical request invocation"""
-        return None
+        """Retain the latest answer without duplicating canonical response persistence"""
+        text = clean_for_save(text=sanitize_response(response.content)).strip()
+
+        if text:
+            self.finished = text
 
     def append_tool_results(self, *, native_calls, results, calls):
         """Leave native assistant-call persistence to the canonical request invocation"""
@@ -205,6 +212,5 @@ class HeadlessTurnState:
         if outcome.stop_reason == "waiting_background":
             return TurnResult(text="", state=TurnState.WAITING_BACKGROUND, tool_results=tuple(self.results))
 
-        text = getattr(self, "finished", sanitize_response(outcome.response.content))
         usage = outcome.response.usage_metadata
-        return TurnResult(text=text, state=TurnState.COMPLETED, usage=TokenUsage(input_tokens=usage.get("input_tokens", 0), output_tokens=usage.get("output_tokens", 0), cache_read_tokens=usage.get("cache_read_tokens", 0)), tool_results=tuple(self.results))
+        return TurnResult(text=self.finished, state=TurnState.COMPLETED, usage=TokenUsage(input_tokens=usage.get("input_tokens", 0), output_tokens=usage.get("output_tokens", 0), cache_read_tokens=usage.get("cache_read_tokens", 0)), tool_results=tuple(self.results))

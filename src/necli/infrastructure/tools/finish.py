@@ -6,7 +6,7 @@ from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 def execute_finish(*, call: ToolCall) -> ToolResult:
     """Return the final text for the current agent turn"""
-    return ToolResult(name="finish", status="ok", output=call.args["text"], command=call.command, full_content=True)
+    return ToolResult(name="finish", status="ok", output=call.args.get("text", ""), command=call.command, full_content=True)
 
 
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
@@ -17,11 +17,11 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="finish",
-        description="End the current turn with text shown to the user. Call when the task is complete or when yielding to pending subagents or background commands. Ordinary assistant text does not end the turn",
+        description="End the current turn or yield to pending background work",
         input_schema={
             "type": "object",
-            "properties": {"text": {"type": "string", "description": "Final answer or waiting message shown to the user"}},
-            "required": ["text"],
+            "properties": {"text": {"type": "string", "description": "Optional final answer or waiting message shown to the user. Omit to keep the answer already shown without repeating it"}},
+            "required": [],
             "additionalProperties": False,
         },
         policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="serial", stream_phase="after_stream", read_only=True, allowed_roles=frozenset({"scout", "implement", "verify", "merge"}), always_enabled=True),

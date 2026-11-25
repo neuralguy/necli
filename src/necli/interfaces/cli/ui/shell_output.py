@@ -6,14 +6,20 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from prompt_toolkit.application import run_in_terminal
+from prompt_toolkit.application import Application
 from prompt_toolkit.application.current import get_app_or_none
 from rich.console import Console, Group
 from rich.text import Text
 
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.rendering import _raw_ends_blank, _renderable_ends_blank
+from necli.interfaces.cli.ui.configuration.themes import ansi_style
+from necli.interfaces.cli.ui.rendering import (
+    _raw_ends_blank,
+    _renderable_ends_blank,
+    ansi_rows,
+    clip_ansi_tail,
+)
 from necli.interfaces.cli.ui.rows import RowGroup
 from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width
 
@@ -154,7 +160,7 @@ class ShellOutputMixin:
             return ""
 
         w = self._width()
-        key = (self._frame_id(), w, self._dynamic_version, self._static_tail_blank)
+        key = (self._frame_id(), w, self._term_rows(), self._dynamic_version, self._static_tail_blank)
         cached = self._dyn_cache
 
         # A callback is volatile *between* prompt-toolkit frames, but it must
@@ -205,8 +211,31 @@ class ShellOutputMixin:
             if not self._static_tail_blank:
                 body = "\n" + body
 
+        body = self._clip_dynamic_rows(body=body)
         self._dyn_cache = (key, body)
         return body
+
+    def _clip_dynamic_rows(self, *, body: str) -> str:
+        """Keep the dynamic zone within the terminal by showing only its tail"""
+        budget = self._dynamic_row_budget()
+
+        if budget == 0:
+            return ""
+
+        total = ansi_rows(s=body)
+
+        if total <= budget:
+            return body
+
+        if budget >= 2:
+            # One budget row is spent on the hidden-row indicator
+            visible = budget - 1
+            tail, dropped = clip_ansi_tail(s=body, keep_rows=visible)
+            indicator = f"{ansi_style(name='secondary', settings=self.ui.settings)}{tr(key='shell.more_lines', n=dropped)}\x1b[0m"
+            return f"{indicator}\n{tail}"
+
+        tail, _dropped = clip_ansi_tail(s=body, keep_rows=1)
+        return tail
 
     def _emit_static(self, write: Callable[[], None]) -> None:
         """Queue a static write above the live application frame"""
@@ -238,20 +267,16 @@ class ShellOutputMixin:
         if self.overlay is not None:
             return
 
-        self._schedule_static_flush()
+        self.invalidate()
 
-    def _schedule_static_flush(self) -> None:
-        """Schedule one terminal-safe static queue flush"""
-        if self._static_flush_pending:
+    def _flush_static(self, app: Application) -> None:
+        """Transfer queued scrollback before drawing the replacement live frame"""
+        if self.overlay is not None or not self._static_queue:
             return
 
-        self._static_flush_pending = True
-
-        try:
-            run_in_terminal(self._drain_static)
-        except RuntimeError:
-            self._static_flush_pending = False
-            self._drain_static()
+        app.renderer.erase()
+        self._drain_static()
+        app._request_absolute_cursor_position()
 
     def _drain_static(self) -> None:
         """Execute all pending static output callbacks"""
@@ -260,8 +285,6 @@ class ShellOutputMixin:
         while queue:
             write = queue.popleft()
             write()
-
-        self._static_flush_pending = False
 
     def clear_terminal(self) -> None:
         """Clear the screen and scrollback before subsequent static output"""

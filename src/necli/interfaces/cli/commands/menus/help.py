@@ -222,7 +222,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Переключить подробность вывода",
-                        "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output",
+                        "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output. Oversized live output shows its newest rendered rows while keeping input and active completions visible. Completed blocks are printed in full to terminal history",
                     ),
                 ),
             ),
@@ -515,7 +515,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("Paste text", "Ctrl+V reads text from the system clipboard. Pastes above 5,000 characters stay compact in recalled history and history suggestions after restart but are expanded when sent"),
                     _item("Paste an image", "Ctrl+V or Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model"),
                     _item("Image fallback", "Configure an image model when the main model cannot process images, or when every image should be described first"),
-                    _item("Compact or full output", "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output"),
+                    _item("Compact or full output", "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output. Oversized live output shows its newest rendered rows while keeping input and active completions visible. Completed blocks are printed in full to terminal history"),
                 ),
             ),
         ),

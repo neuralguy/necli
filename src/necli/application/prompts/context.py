@@ -3,6 +3,10 @@ TOKEN_LIMIT_CONTINUATION = (
     "Your previous reply was cut off by the token limit. Continue from where you stopped"
 )
 STOP_HOOK_CONTINUATION = "The Stop hook blocked completion. Continue the current task"
+FINISH_REQUIRED_CONTINUATION = (
+    "Continue executing the task or end the turn by calling finish. "
+    "If your final answer is already shown, call finish without text and do not repeat it"
+)
 REPEAT_TOOL_NOTICE = (
     "[repeat-tool notice]\n"
     "You repeated an identical tool call that already succeeded in the previous round. "

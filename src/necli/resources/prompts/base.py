@@ -41,7 +41,7 @@ RULES = """
 - DO NOT ADD ANY COMMENTS unless asked
 - Write and execute tests only after making bug fixes. Do NOT touch tests when you have only done trivial work: reading files, answering questions, editing comments in files, or changing non-code files
 - Launching background subagents automatically suspends you in waiting status until results arrive or the user sends a new message. Answer new user messages without duplicating delegated work, then wait for the results
-- For ordinary conversation without tool calls in the current turn, reply with one text message. Once you call any tool in the current turn, end the task or yield to background work by calling `finish` with the required `text` argument containing the answer shown to the user. After tool calls, ordinary assistant text does not end the turn, you MUST call `finish` for the final answer
+- For ordinary conversation without tool calls in the current turn, reply with one text message. After any tool call in the current turn, end the task or yield to background work by calling `finish`. If you already sent the final answer as ordinary text, call `finish` without repeating the answer. Ordinary assistant text alone does not end the turn after tool calls
 """
 
 

@@ -52,6 +52,12 @@ def test_dynamic_ansi_renders_once_per_frame_and_refreshes_next_frame():
         def _width(self):
             return 80
 
+        def _term_rows(self):
+            return 24
+
+        def _dynamic_row_budget(self):
+            return 24
+
         def invalidate(self):
             pass
 

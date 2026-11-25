@@ -42,11 +42,21 @@ from tests.agent.test_subagent_api import RecordingSink, make_runner
 pytestmark = pytest.mark.usefixtures("bound_ui_settings")
 
 
-@pytest.mark.parametrize("args", [{}, {"text": None}, {"text": []}, {"text": "ok", "extra": True}])
-def test_finish_requires_schema_valid_text(args):
+@pytest.mark.parametrize("args", [{"text": []}, {"text": "ok", "extra": True}])
+def test_finish_rejects_invalid_arguments(args):
     """Reject invalid completion arguments through the shared validator"""
     _, error = validate_and_normalize(tool_name="finish", args=args, descriptor=TOOL.descriptor)
     assert error is not None
+
+
+@pytest.mark.parametrize("args, expected", [({}, ""), ({"text": None}, ""), ({"text": ""}, ""), ({"text": "Answer"}, "Answer")])
+def test_finish_accepts_optional_text(args, expected):
+    """Complete with an optional answer through the shared argument validator"""
+    normalized, error = validate_and_normalize(tool_name="finish", args=args, descriptor=TOOL.descriptor)
+    assert error is None
+    result = execute_finish(call=ToolCall(tool_name="finish", command="finish", args=normalized))
+    assert result.status == "ok"
+    assert result.output == expected
 
 
 @pytest.mark.parametrize("mode", list(AgentMode))
@@ -230,13 +240,20 @@ def test_failed_finish_does_not_complete():
 @pytest.mark.parametrize("interactive", [False, True])
 @pytest.mark.parametrize("blocked", [False, True])
 @pytest.mark.parametrize("chat", [False, True])
-def test_turn_requires_finish_and_keeps_background_notifications(interactive, blocked, chat, monkeypatch):
+@pytest.mark.parametrize("without_text", [False, True])
+def test_turn_requires_finish_and_keeps_background_notifications(interactive, blocked, chat, without_text, monkeypatch):
     """Run text correction and explicit completion through the actual shared loop"""
-    responses = [AIMessage(content="not final"), AIMessage(content="", tool_calls=[{"id": "end", "name": "finish", "args": {"text": "Final answer"}}])]
+    completion_args = {"text": "Final answer"}
+
+    if without_text:
+        completion_args = {}
+
+    responses = [AIMessage(content="Final answer"), AIMessage(content="", tool_calls=[{"id": "end", "name": "finish", "args": completion_args}])]
+
     if chat:
         responses = [AIMessage(content="Final answer")]
     else:
-        responses.insert(0, AIMessage(content="", tool_calls=[{"id": "invalid-end", "name": "finish", "args": {}}]))
+        responses.insert(0, AIMessage(content="", tool_calls=[{"id": "invalid-end", "name": "finish", "args": {"text": []}}]))
 
     if blocked:
         if chat:
@@ -259,14 +276,17 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
         results = []
 
         for call in calls:
-            if "text" in call.args:
-                results.append(execute_finish(call=call))
+            args, error = validate_and_normalize(tool_name=call.tool_name, args=call.args, descriptor=TOOL.descriptor)
+
+            if error is not None:
+                results.append(ToolResult(name="finish", status="error", output=error, source_call_id=call.id))
             else:
-                results.append(ToolResult(name="finish", status="error", output="Missing text", source_call_id=call.id))
+                results.append(execute_finish(call=ToolCall(tool_name=call.tool_name, command=call.command, args=args, id=call.id)))
 
         return results
 
-    adapter = SimpleNamespace(canonical_request=ModelRequest(messages=(), system_prompt=""), request=request, conversation=conversation, ctx=None, model="sample", session=None, execution_state=StreamExecutionState())
+    session = SimpleNamespace(add_assistant_message=Mock(), add_system_message=Mock(), add_tool_call_message=Mock(), add_tool_result=Mock())
+    adapter = SimpleNamespace(canonical_request=ModelRequest(messages=(), system_prompt=""), request=request, conversation=conversation, ctx=None, model="sample", session=session, execution_state=StreamExecutionState())
     context = SimpleNamespace(working_dir=".", step_tracker=SimpleNamespace(reset=Mock()), event_handler=Mock(), conversation=conversation, background_manager=SimpleNamespace(running=lambda: True), waiting_for_background=False, interrupted=False, api_session=None, tool_catalog=SimpleNamespace(get=lambda **kwargs: TOOL.descriptor), result_cache=MemoryCache())
     context.has_running_subagents = lambda: False
     adapter.ctx = context
@@ -314,7 +334,7 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
     if chat:
         assert isinstance(conversation.session.messages[-1], AIMessage)
     else:
-        assert "finish" in requests[2].messages[0].content
+        assert requests[2].messages[0].content == "Continue executing the task or end the turn by calling finish. If your final answer is already shown, call finish without text and do not repeat it"
         assert isinstance(conversation.session.messages[-1], ToolMessage)
 
     if interactive:
@@ -332,7 +352,12 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
             else:
                 events.append(entry.kwargs["event"])
 
-        if chat:
+        if without_text and not chat:
+            assert stop_hooks.call_args_list[0].kwargs["final_text"] == "Final answer"
+            saved_answers = [entry.kwargs["content"] for entry in session.add_assistant_message.call_args_list]
+            assert saved_answers.count("Final answer") == 1
+
+        if chat or (without_text and not blocked):
             assert not any(isinstance(event, StreamLifecycleEvent) for event in events)
         else:
             answer_index = next(index for index, event in enumerate(events) if isinstance(event, StreamLifecycleEvent) and event.kind == "completed" and event.text == expected)
@@ -344,6 +369,7 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
         else:
             assert background.drain.call_count == 1
 
+        assert hooks.run.call_args_list[0].kwargs["payload"]["final_response"] == "Final answer"
         assert state.finished == expected
 
 

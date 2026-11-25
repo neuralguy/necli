@@ -66,7 +66,7 @@ def test_sanitizer_import_orders(first):
         args=[
             sys.executable,
             "-c",
-            f"import {first}; from necli.application.agent.sanitizer import sanitize_response; assert sanitize_response(text='*resume*hello') == 'hello'",
+            f"import {first}; from necli.application.agent.sanitizer import sanitize_response; assert sanitize_response(text='final') == 'final'",
         ],
         capture_output=True,
         text=True,

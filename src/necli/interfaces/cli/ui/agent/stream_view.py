@@ -1,7 +1,6 @@
 import json
 import os
 import re
-import shutil
 
 from rich.console import Group
 from rich.table import Table
@@ -27,14 +26,6 @@ from necli.interfaces.cli.ui.agent.projection_context import latex_converter_for
 from necli.interfaces.cli.ui.formatting import latex_to_unicode
 from necli.application.workspace_context import get_working_dir
 from necli.interfaces.cli.ui.text_layout import clip_visible
-
-
-def _stream_max_lines() -> int:
-    """Return the maximum visual height for a compact live block"""
-    term_h = shutil.get_terminal_size((80, 24)).lines
-    reserved = int(ui_for_render().get(path="live_stream.reserved_lines"))
-    min_visible = int(ui_for_render().get(path="live_stream.min_visible_lines"))
-    return max(term_h - reserved, min_visible)
 
 
 def _partial_json_arguments(body: str) -> list[tuple[str, str]]:

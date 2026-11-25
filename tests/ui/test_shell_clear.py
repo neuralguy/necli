@@ -30,13 +30,15 @@ def test_clear_terminal_starts_next_block_at_top(monkeypatch):
 def test_clear_terminal_and_panel_share_static_flush(monkeypatch):
     """Queue clearing and the welcome panel in one terminal-safe flush"""
     output = io.StringIO()
-    scheduled = []
     shell = ShellOutputMixin()
-    shell.app = SimpleNamespace()
+    shell.app = SimpleNamespace(
+        renderer=SimpleNamespace(erase=lambda: None),
+        _request_absolute_cursor_position=lambda: None,
+    )
+    shell.invalidate = lambda: None
     shell._loop = None
     shell.overlay = None
     shell._static_queue = deque()
-    shell._static_flush_pending = False
     shell._static_tail_blank = False
     shell.term = Console(file=output, width=40, color_system=None)
     monkeypatch.setattr(target=sys, name="__stdout__", value=output)
@@ -45,18 +47,12 @@ def test_clear_terminal_and_panel_share_static_flush(monkeypatch):
         name="get_app_or_none",
         value=lambda: shell.app,
     )
-    monkeypatch.setattr(
-        target=shell_output,
-        name="run_in_terminal",
-        value=lambda callback: scheduled.append(callback),
-    )
     shell.clear_terminal()
     shell.print_block(renderable=Panel(renderable="new session"))
 
     assert not output.getvalue()
-    assert len(scheduled) == 1
-    scheduled[0]()
+    assert len(shell._static_queue) == 2
+    shell._flush_static(app=shell.app)
     assert output.getvalue().startswith("\x1b[2J\x1b[H\x1b[3J")
     assert "new session" in output.getvalue()
     assert not shell._static_queue
-    assert not shell._static_flush_pending

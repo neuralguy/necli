@@ -5,7 +5,27 @@ import time
 from collections.abc import Callable
 from typing import TextIO
 
+from prompt_toolkit.application import Application
 from prompt_toolkit.output import ColorDepth
+from prompt_toolkit.output.vt100 import Vt100_Output
+
+
+class TerminalApplication(Application):
+    """Present complete terminal frames through synchronized output"""
+
+    def _redraw(self, render_as_done: bool = False) -> None:
+        """Hide intermediate frame updates from supporting VT terminals"""
+        if not isinstance(self.output, Vt100_Output):
+            super()._redraw(render_as_done=render_as_done)
+            return
+
+        self.output.write_raw(data="\x1b[?2026h")
+
+        try:
+            super()._redraw(render_as_done=render_as_done)
+        finally:
+            self.output.write_raw(data="\x1b[?2026l")
+            self.output.flush()
 
 
 class TerminalBackground:

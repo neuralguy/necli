@@ -8,7 +8,6 @@ from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings, ui_for_render
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, inline_md, is_markdown_block
 from necli.interfaces.cli.ui.agent.projection_context import CliAgentProjection
-from necli.interfaces.cli.ui.agent.stream_view import _stream_max_lines
 from necli.interfaces.cli.ui.agent.tool_view import print_block
 from necli.interfaces.cli.ui.formatting import escape_md_underscores, latex_to_unicode
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
@@ -191,15 +190,12 @@ class BlockStreamer:
 
         return _md(txt=block_text)
 
-    def _start_live(self, *, force: bool = False) -> None:
+    def _start_live(self) -> None:
         """Attach the active block to the shell dynamic area"""
         if self._live:
             return
 
         if not self._active_text:
-            return
-
-        if not force and not bool(ui_for_render().get(path="live_stream.compact_active_live")):
             return
 
         sh = get_shell()
@@ -210,59 +206,17 @@ class BlockStreamer:
         sh.set_dynamic(key=_BLOCK_ZONE, renderable=self._live_renderable)
         self._live = True
 
-    def _tail_active(self, text: str) -> str:
-        """Clip a live block to the terminal's visual height"""
-        if not text:
-            return text
-
-        max_lines = _stream_max_lines()
-        width = max(1, self.console.width)
-        lines = text.split("\n")
-        visual = 0
-
-        for ln in lines:
-            visual += max(1, (len(ln) + width - 1) // width)
-
-        if visual <= max_lines:
-            return text
-
-        tail: list[str] = []
-        acc = 0
-
-        for ln in reversed(lines):
-            h = max(1, (len(ln) + width - 1) // width)
-
-            if acc + h > max_lines and tail:
-                break
-
-            tail.append(ln)
-            acc += h
-
-        tail.reverse()
-        result = "\n".join(tail)
-
-        if acc > max_lines and len(tail) == 1:
-            keep_chars = max_lines * width
-            result = result[-keep_chars:]
-
-        return result
-
     def _live_renderable(self):
         """Reuse stable Markdown between animation frames and invalidate on theme changes."""
         settings = current_ui_settings()
         revision = getattr(settings, "appearance_revision", None)
         theme_revision = revision() if callable(revision) else None
 
-        if self.projection is not None and self.projection.expanded_preview:
-            active = self._active_text
-        else:
-            active = self._tail_active(text=self._active_text)
-
-        key = (active, self._printed_blocks, self._emitted_any, self.console.width, id(settings), theme_revision)
+        key = (self._active_text, self._printed_blocks, self._emitted_any, self.console.width, id(settings), theme_revision)
         if theme_revision is not None and self._live_cache is not None and self._live_cache[0] == key:
             return self._live_cache[1]
         inner = self._make_renderable(
-            block_text=active,
+            block_text=self._active_text,
             is_first=self._printed_blocks == 0,
         )
 
@@ -282,7 +236,7 @@ class BlockStreamer:
         if sh is not None:
             sh.clear_dynamic(key=_BLOCK_ZONE)
 
-    def update(self, full_text: str, *, live: bool = False) -> None:
+    def update(self, full_text: str) -> None:
         """Process a complete accumulated response buffer"""
         if self._done:
             return
@@ -326,9 +280,9 @@ class BlockStreamer:
         if new_active != self._active_text:
             self._active_text = new_active
 
-            if not self._live and self._active_text:
-                self._start_live(force=live)
-            elif live:
+            if not self._live:
+                self._start_live()
+            else:
                 sh = get_shell()
 
                 if sh is not None:

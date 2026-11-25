@@ -118,7 +118,6 @@ def test_static_queue_preserves_all_writes_beyond_old_limit(monkeypatch: MonkeyP
     shell._loop = None
     shell.overlay = object()
     shell._static_queue = deque()
-    shell._static_flush_pending = False
     monkeypatch.setattr(output, "get_app_or_none", lambda: object())
     delivered = []
     for i in range(525):

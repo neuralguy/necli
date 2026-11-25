@@ -10,7 +10,6 @@ from necli.application.agent.context import AgentContext
 from necli.core.models.agent_events import AgentNotice, StatusChanged, StatusRefreshRequested
 from necli.application.agent.messages import gather_proof, _truncate
 from necli.application.planning.service import strip_plan_progress
-from necli.application.agent.sanitizer import strip_reasoning_tags
 from necli.application.agent.working import finish_working_round
 from necli.application.prompts.context import build_stop_hook_continuation, format_background_results
 from necli.application.tools.tool_calls import tool_call_identity
@@ -29,8 +28,8 @@ async def stop_background_subagent_tasks(ctx: AgentContext) -> None:
 
 
 def clean_for_save(text: str) -> str:
-    """Remove reasoning and plan progress before session persistence"""
-    return strip_plan_progress(text=strip_reasoning_tags(text=text))
+    """Remove plan progress before session persistence"""
+    return strip_plan_progress(text=text)
 
 
 def handle_hard_interrupt(session, full_response, model, last_usage, *, ctx: AgentContext) -> str:

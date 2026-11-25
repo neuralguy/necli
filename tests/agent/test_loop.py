@@ -121,16 +121,20 @@ def engine(tmp_path: Path, isolated_config):
     yield context
 
 
-def test_simple_answer_returns_final_text(engine):
+@pytest.mark.parametrize(
+    "response_text",
+    ["plain answer", "<think>reasoning</think>\nanswer", "<think>unfinished reasoning"],
+)
+def test_simple_answer_returns_final_text(engine, response_text):
     """Assert a plain provider answer returns its sanitized final text"""
-    fake = FakeApi(responses=[{"text": "plain answer"}])
+    fake = FakeApi(responses=[{"text": response_text}])
     engine.conversation = fake
 
     final = asyncio.run(
         execute_context(context=engine, request=AgentRunRequest(request=UserRequest(text="hello")))
     )
 
-    assert final == "plain answer"
+    assert final == response_text
     assert len(fake.calls) == 1
     assert fake.calls[0]["request"].system_prompt
     assert fake.calls[0]["request"].tool_results == ()

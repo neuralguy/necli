@@ -15,6 +15,7 @@ from necli.application.agent.telemetry import NullTelemetrySink, RunTelemetry
 from necli.application.model_invocation import ModelInvocationService
 from necli.application.tools import model_schemas as tool_schemas
 from necli.core.models.agent_events import (
+    ModelResponseReceived,
     RoundProgressEvent,
     StreamChunkReceived,
     StreamLifecycleEvent,
@@ -112,10 +113,14 @@ def stream_context(tmp_path: Path, isolated_config):
     yield context
 
 
-def test_stream_send_returns_response_tuple(stream_context, monkeypatch):
+@pytest.mark.parametrize(
+    "response_text",
+    ["streamed answer", "<think>reasoning</think>\nanswer", "<think>unfinished reasoning"],
+)
+def test_stream_send_returns_response_tuple(stream_context, monkeypatch, response_text):
     """Assert the streaming send returns its full response tuple"""
     fake = FakeApi(
-        responses=[{"text": "streamed answer", "usage": {"input_tokens": 3, "output_tokens": 5}}]
+        responses=[{"text": response_text, "usage": {"input_tokens": 3, "output_tokens": 5}}]
     )
     monkeypatch.setattr(ModelInvocationService, "send", fake)
     monkeypatch.setattr(tool_schemas, "get_tool_schemas", lambda mode: FAKE_SCHEMA)
@@ -134,7 +139,12 @@ def test_stream_send_returns_response_tuple(stream_context, monkeypatch):
     response, inline_results, inline_keys, usage, native_calls, reasoning, finish, incomplete = (
         result
     )
-    assert response == "streamed answer"
+    assert response == response_text
+    assert [
+        event.text
+        for event in stream_context.event_handler.events
+        if isinstance(event, ModelResponseReceived)
+    ] == [response_text]
     assert inline_results == []
     assert inline_keys == []
     assert usage == {"input_tokens": 3, "output_tokens": 5, "cache_read_tokens": 0}
@@ -142,6 +152,58 @@ def test_stream_send_returns_response_tuple(stream_context, monkeypatch):
     assert reasoning == ""
     assert finish == ""
     assert incomplete is False
+
+
+@pytest.mark.parametrize(
+    "response_text", ["<think>reasoning</think>\nanswer", "<think>unfinished reasoning"]
+)
+def test_cancelled_stream_preserves_inline_think_blocks(
+    stream_context, monkeypatch, response_text
+):
+    """Preserve inline reasoning in interrupted response events and session writes"""
+    saved = []
+
+    def save_message(**kwargs):
+        """Record the interrupted assistant message sent to persistence"""
+        saved.append(kwargs)
+
+    async def send(self, *, text, **kwargs):
+        """Stream response text before cancellation interrupts the request"""
+        await kwargs["on_chunk"](response_text)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(target=ModelInvocationService, name="send", value=send)
+    monkeypatch.setattr(
+        target=tool_schemas, name="get_tool_schemas", value=lambda mode: FAKE_SCHEMA
+    )
+    adapter = StreamRequestAdapter(
+        canonical_request=ModelRequest(
+            messages=(ModelMessage(role="user", content="hello"),), system_prompt=""
+        ),
+        conversation=stream_context.conversation,
+        model="stub-model",
+        ctx=stream_context,
+        session=SimpleNamespace(add_assistant_message=save_message),
+    )
+
+    with pytest.raises(expected_exception=asyncio.CancelledError):
+        asyncio.run(main=adapter.send())
+
+    responses = [
+        event
+        for event in stream_context.event_handler.events
+        if isinstance(event, ModelResponseReceived)
+    ]
+    assert [event.text for event in responses] == [response_text]
+    assert responses[0].cancelled is True
+    assert saved == [
+        {
+            "content": f"{response_text}\n\n[Interrupted]",
+            "model": "stub-model",
+            "usage": None,
+            "reasoning": "",
+        }
+    ]
 
 
 def test_text_and_reasoning_updates_reach_event_handler(stream_context, monkeypatch):

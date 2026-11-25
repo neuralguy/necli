@@ -142,7 +142,7 @@ class StreamProjection:
         if display_text:
             self._stop_live()
             self._flush_reasoning()
-            self.block_streamer.update(full_text=display_text, live=self.completion_preview)
+            self.block_streamer.update(full_text=display_text)
         else:
             self._render_live()
 
