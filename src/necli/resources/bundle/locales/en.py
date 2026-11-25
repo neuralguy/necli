@@ -963,10 +963,7 @@ EN: dict[str, str] = {
     "stream.lines_count": "({n|line|lines})",
     "stream.lines_above": "... {n|line|lines} above ...",
     "prompt.pasted_chars": "[Pasted {n|char|chars}]",
-    "patch.stats_changed": "{n} changed",
-    "patch.stats_added": "+{n} added",
-    "patch.stats_removed": "-{n} removed",
-    "patch.find_not_found": "patches[{index}]: FIND could not be found",
+    "patch.find_not_found": "patch {index} - FIND could not be found",
     # status line snippets
     "status.compact": "compact",
     "status.plan": "plan",

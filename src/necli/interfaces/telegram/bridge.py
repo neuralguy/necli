@@ -39,7 +39,7 @@ from necli.interfaces.shared.formatting import format_tokens
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
-from necli.interfaces.telegram.event_mirror import tool_label_with_emoji
+from necli.interfaces.telegram.event_mirror import tool_emoji
 
 _SEND_INTERVAL = 0.2
 
@@ -592,7 +592,7 @@ class TelegramBridge:
         result: ToolResult,
     ) -> None:
         """Append a finished tool call to the task status history"""
-        label = tool_label_with_emoji(tool_name=result.name, call=call)
+        emoji = tool_emoji(tool_name=result.name, call=call)
         details = ""
 
         if call is not None:
@@ -610,9 +610,9 @@ class TelegramBridge:
                 details = stats.strip()
 
         if details:
-            entry = f"{label}: {_trunc(text=details, limit=120)}"
+            entry = f"{emoji} {_trunc(text=details, limit=120)}"
         else:
-            entry = label
+            entry = emoji
 
         self._task_status_data["history"].append(entry)
 
@@ -1572,6 +1572,22 @@ class TelegramBridge:
 def _summarize_call_args(call: ToolCall) -> str:
     """Return a compact single-line summary of a tool invocation context"""
     args = call.args
+
+    match call.tool_name:
+        case "read" | "patch_file":
+            return str(args.get("path", "")).split("\n", 1)[0]
+        case "shell":
+            return str(args.get("command", "")).split("\n", 1)[0]
+        case "grep":
+            pattern = args.get("pattern")
+            path = str(args.get("path", ".")).split("\n", 1)[0]
+
+            if pattern:
+                pattern = str(pattern).split("\n", 1)[0]
+                return f"{pattern} ➡️ {path}"
+
+            return path
+
     parts = []
 
     for key in ("path", "command", "pattern", "query", "name", "goal", "label"):

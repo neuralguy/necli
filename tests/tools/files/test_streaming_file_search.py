@@ -76,7 +76,7 @@ def test_ranged_text_read_does_not_retain_the_entire_source(tmp_path):
     finally:
         tracemalloc.stop()
 
-    assert result.output == f"Read file {path}, lines 25000-25000 of 50000:\n25000: {'x' * 100}"
+    assert result.output == f"Read file {path}, 1 lines of 50000:\n25000: {'x' * 100}"
     assert peak < 1000000
 
 
@@ -106,7 +106,7 @@ def test_text_read_preserves_newlines_and_line_numbering(tmp_path, text, offset,
         if offset == 0 and end == len(lines):
             header = f"Read file {path}, lines {start}-{end}:"
         else:
-            header = f"Read file {path}, lines {start}-{end} of {len(lines)}:"
+            header = f"Read file {path}, {end - offset} lines of {len(lines)}:"
 
         body = "\n".join(f"{index}: {lines[index - 1]}" for index in range(start, end + 1))
         assert result.output == f"{header}\n{body}"

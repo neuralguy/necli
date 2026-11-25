@@ -639,36 +639,6 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             break
 
     if summary:
-        # Match the parenthesized patch statistics in the success summary
-        m = re.match(r"^.*?\s+updated\s+\((.+)\)\s*$", summary)
-
-        if m:
-            stats = m.group(1)
-            parts = []
-
-            for chunk in stats.split(","):
-                chunk = chunk.strip()
-                # Match the changed-row statistic emitted as "N changed"
-                changed = re.match(r"^(\d+)\s+changed$", chunk)
-                # Match the added-row statistic emitted as "+N added"
-                added = re.match(r"^\+(\d+)\s+added$", chunk)
-                # Match the removed-row statistic emitted as "-N removed"
-                removed = re.match(r"^-(\d+)\s+removed$", chunk)
-
-                if changed:
-                    parts.append(_i18n(key="patch.stats_changed", n=int(changed.group(1))))
-                elif added:
-                    parts.append(_i18n(key="patch.stats_added", n=int(added.group(1))))
-                elif removed:
-                    parts.append(_i18n(key="patch.stats_removed", n=int(removed.group(1))))
-                else:
-                    parts.append(chunk)
-
-            if parts:
-                summary = ", ".join(parts)
-            else:
-                summary = stats
-
         out.append(
             Text(
                 f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} {summary}",

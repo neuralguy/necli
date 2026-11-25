@@ -76,8 +76,8 @@ def test_large_construct_uses_local_window(expression):
 
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("at_end", [False, True])
-def test_insertion_and_deletion_at_file_boundaries(reverse, at_end):
-    """Preserve inserted and deleted lines and valid boundary numbering"""
+def test_insertion_and_deletion_at_file_boundaries(tmp_path: Path, reverse, at_end):
+    """Preserve line counts in metadata but omit them from the patch output"""
     original = "import httpx\n"
 
     if at_end:
@@ -88,20 +88,33 @@ def test_insertion_and_deletion_at_file_boundaries(reverse, at_end):
     if reverse:
         original, modified = modified, original
 
-    changes, changed, added, removed = _build_patch_changes(
-        original=original, modified=modified, suffix=".py"
-    )
+    path = tmp_path / "sample.py"
+    path.write_text(data=original, encoding="utf-8")
+
+    with use_working_dir(path=str(tmp_path)):
+        result = patch_file(
+            call=ToolCall(
+                command="",
+                tool_name="patch_file",
+                args={"path": "sample.py", "patches": [{"find": original, "replace": modified}]},
+            )
+        )
+
+    assert result.status == "ok"
+    assert result.output == "✓ sample.py updated\n  patch 0 - success"
+    assert path.read_text(encoding="utf-8") == modified
+    changes = result.patch_changes
     assert len(changes) == 1
-    assert changed == 0
-    assert added + removed == 1
+    assert result.data["changed_lines"] == 0
+    assert result.data["added_lines"] + result.data["removed_lines"] == 1
     assert changes[0]["old_lines"] + changes[0]["new_lines"] == ["import time"]
     assert changes[0]["before_start"] >= 1
     assert changes[0]["before_new_start"] >= 1
 
     if reverse:
-        assert removed == 1
+        assert result.data["removed_lines"] == 1
     else:
-        assert added == 1
+        assert result.data["added_lines"] == 1
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -161,6 +174,38 @@ def test_large_change_preserves_every_changed_line():
     assert changes[0]["after_lines"] == after[:6]
 
 
+def test_patch_output_uses_zero_based_labels_for_success_and_errors(tmp_path: Path):
+    """Report each attempted patch with its zero-based label and actual outcome"""
+    path = tmp_path / "sample.txt"
+    path.write_text(data="first\nsecond\nsecond\n", encoding="utf-8")
+
+    with use_working_dir(path=str(tmp_path)):
+        result = patch_file(
+            call=ToolCall(
+                command="",
+                tool_name="patch_file",
+                args={
+                    "path": "sample.txt",
+                    "patches": [
+                        {"find": "first", "replace": "updated"},
+                        {"find": "missing", "replace": "unused"},
+                        {"find": "second", "replace": "unused"},
+                    ],
+                },
+            )
+        )
+
+    assert result.status == "error"
+    assert result.output == (
+        "✓ sample.txt updated\n"
+        "  patch 0 - success\n"
+        "  patch 1 - error: FIND not found in file\n"
+        "  patch 2 - error: FIND matched 2 locations in file\n"
+        "Patch failed — re-read the affected lines and retry only the failed patches"
+    )
+    assert path.read_text(encoding="utf-8") == "updated\nsecond\nsecond\n"
+
+
 @pytest.mark.parametrize("mode", ["inline", "side_by_side"])
 @pytest.mark.parametrize("separation", [1, 15])
 def test_patch_persistence_and_preview(tmp_path: Path, bound_ui_settings, mode, separation):
@@ -190,6 +235,7 @@ def test_patch_persistence_and_preview(tmp_path: Path, bound_ui_settings, mode, 
         )
 
     assert result.status == "ok"
+    assert result.output == "✓ sample.py updated\n  patch 0 - success"
     assert path.read_text(encoding="utf-8") == modified
     assert result.data["changed_lines"] == 2
     assert len(result.patch_changes) == 2

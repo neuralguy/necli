@@ -949,13 +949,13 @@ def patch_file(call: ToolCall) -> ToolResult:
 
         if match_count == 0:
             failed_count += 1
-            changes.append(f"  patches[{i}] - error: FIND not found in file")
+            changes.append(f"  patch {i} - error: FIND not found in file")
             patch_changes.append({"patch_index": i, "failed": True})
             continue
 
         if match_count > 1:
             failed_count += 1
-            changes.append(f"  patches[{i}] - error: FIND matched {match_count} locations in file")
+            changes.append(f"  patch {i} - error: FIND matched {match_count} locations in file")
             patch_changes.append({"patch_index": i, "failed": True})
             continue
 
@@ -971,7 +971,7 @@ def patch_file(call: ToolCall) -> ToolResult:
             change["patch_index"] = i
             patch_changes.append(change)
 
-        changes.append(f"  patches[{i}] - success")
+        changes.append(f"  patch {i} - success")
 
     if modified == base:
         if failed_count:
@@ -1026,17 +1026,7 @@ def patch_file(call: ToolCall) -> ToolResult:
         suffix=path.suffix.lower(),
     )
 
-    stats_parts = []
-    if changed:
-        stats_parts.append(f"{changed} changed")
-
-    if added:
-        stats_parts.append(f"+{added} added")
-
-    if removed:
-        stats_parts.append(f"-{removed} removed")
-
-    output_parts = [f"✓ {path_str} updated ({', '.join(stats_parts)})"]
+    output_parts = [f"✓ {path_str} updated"]
     output_parts.extend(changes)
 
     logger.info(f"patch_file: {path_str} (+{added} -{removed} ~{changed}, sections={len(changes)})")

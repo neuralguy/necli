@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.36.1] — 2026-11-19
+
+Version 3.36.1 strips redundant decoration from Telegram previews and patch results
+
+### Changed
+
+- **Telegram previews lost tool names, checkmarks, and dollar signs**, with arguments collected into quote lines and shorter tool details
+- **Per-patch labels were simplified** and partial reads report a line count instead of a range
+- **The mandatory `finish` rule moved into its own prompt block**
+
+### Removed
+
+- Removed changed-line counters from patch output
+
 ## [3.36.0] — 2026-11-19
 
 Version 3.36 extends reading to notebooks and service units and adds double-click to remote control

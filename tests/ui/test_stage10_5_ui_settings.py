@@ -95,7 +95,7 @@ def test_display_preferences_persist_and_control_file_rendering(tmp_path: Path, 
         ("ok", "saved", None, "saved"),
         (
             "ok",
-            "✓ example.txt updated (1 changed)",
+            "✓ example.txt updated",
             [{"old_lines": ["old_marker"], "new_lines": ["new_marker"]}],
             "new_marker",
         ),

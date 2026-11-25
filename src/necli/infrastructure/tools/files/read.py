@@ -271,12 +271,14 @@ def _read_file_content(
                 numbering=numbering,
             )
 
+        line_count = min(total, end - start + 1)
+
         if total == 0:
             output = f"Read file {path}, 0 lines:"
         elif full_content:
             output = f"Read file {path}, lines {start}-{end}:\n{body}"
         else:
-            output = f"Read file {path}, lines {start}-{end} of {total}:\n{body}"
+            output = f"Read file {path}, {line_count} lines of {total}:\n{body}"
 
         return ToolResult(
             name="read",
@@ -286,7 +288,7 @@ def _read_file_content(
             command=command,
             full_content=full_content,
             result_kind="file_content",
-            data={"path": str(path), "line_count": min(total, end - start + 1)},
+            data={"path": str(path), "line_count": line_count},
             effects=(
                 ResourceEffect(
                     kind="read",

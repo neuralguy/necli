@@ -121,10 +121,7 @@ def test_format_tool_result_ok_without_io() -> None:
         localization=_localization(),
     )
 
-    assert text.startswith("✓ ")
-    assert "<b>" in text and "Shell</b>" in text
-    assert "ls" not in text
-    assert "file.txt" not in text
+    assert text == "💻"
 
 
 def test_format_tool_result_ok_with_io() -> None:
@@ -135,7 +132,7 @@ def test_format_tool_result_ok_with_io() -> None:
         localization=_localization(),
     )
 
-    assert "<pre>$ ls</pre>" in text
+    assert "<pre>ls</pre>" in text
     assert "<pre>file.txt</pre>" in text
 
 
@@ -147,8 +144,7 @@ def test_tool_result_error_renders_exit_code() -> None:
         localization=_localization(),
     )
 
-    assert "exit=3" in text
-    assert "boom" in text
+    assert text == "✗ 💻 · exit=3\n<pre>boom</pre>"
 
 
 def test_tool_result_error_first_error_line_when_io_off() -> None:
@@ -171,7 +167,7 @@ def test_format_tool_result_shell_invocation_renders_command() -> None:
         localization=_localization(),
     )
 
-    assert "<pre>$ echo hi</pre>" in text
+    assert "<pre>echo hi</pre>" in text
 
 
 def test_format_tool_result_patch_stats() -> None:
@@ -232,16 +228,21 @@ def test_format_tool_result_elapsed_suffix() -> None:
     assert "1.2s" in text
 
 
-def test_format_invocation_lists_arguments() -> None:
+def test_format_invocation_quotes_each_argument_on_one_line() -> None:
+    """Quote each argument as a single key-value line without padding"""
     text = format_invocation(
         call=ToolCall(
-            command="grep", tool_name="grep", args={"pattern": "x", "include": ["a.py", "b.py"]}
+            command="grep",
+            tool_name="grep",
+            args={"pattern": "x\ny", "include": ["a.py", "b.py"], "max_results": 10},
         )
     )
 
-    assert text.startswith("<b>grep</b>")
-    assert "pattern: <blockquote>x</blockquote>" in text
-    assert "include: <blockquote>a.py, b.py</blockquote>" in text
+    assert text == (
+        "<blockquote>pattern=x y</blockquote>\n"
+        "<blockquote>include=a.py, b.py</blockquote>\n"
+        "<blockquote>max_results=10</blockquote>"
+    )
 
 
 def test_format_invocation_escapes_argument_markup() -> None:

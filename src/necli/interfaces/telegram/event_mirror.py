@@ -35,23 +35,15 @@ _TG_EMOJI_OVERRIDES = {
 
 
 
-def tool_label_with_emoji(tool_name: str, *, call: ToolCall | None) -> str:
-    """Return the tool label and emoji configured for Telegram display"""
+def tool_emoji(tool_name: str, *, call: ToolCall | None) -> str:
+    """Return the icon for a tool in Telegram"""
     if tool_name == "shell" and call is not None and call.args.get("background") is True:
-        return "⏳ Shell"
+        return "⏳"
 
-    if tool_name.startswith("mcp__"):
-        rest = tool_name[5:]
+    if tool_name.startswith("mcp__") and "__" in tool_name[5:]:
+        return "🔌"
 
-        if "__" in rest:
-            server, tool_name = rest.split("__", 1)
-            return f"🔌 {server}.{tool_name}"
-
-    emoji = _TG_EMOJI_OVERRIDES.get(tool_name, "●")
-    label = {"patch_file": "Patch", "create_file": "Create"}.get(
-        tool_name, tool_name.replace("_", " ").title()
-    )
-    return f"{emoji} {label}".strip()
+    return _TG_EMOJI_OVERRIDES.get(tool_name, "●")
 
 
 def line_stats(result: ToolResult) -> str:
@@ -107,18 +99,17 @@ def html_escape(text: str) -> str:
 
 def format_invocation(call: ToolCall) -> str:
     """Format a tool invocation with separately quoted Telegram arguments"""
-    name = call.tool_name
     args = call.args
 
-    if name == "shell":
+    if call.is_shell:
         command = str(args.get("command") or "").strip()
 
         if command:
-            return f"<pre>$ {html_escape(text=command)}</pre>"
+            return f"<pre>{html_escape(text=command)}</pre>"
 
-        return f"<pre>{html_escape(text=name)}</pre>"
+        return ""
 
-    lines = [f"<b>{html_escape(text=name)}</b>"]
+    lines = []
 
     for key, value in args.items():
         if isinstance(value, (list, tuple)):
@@ -126,12 +117,10 @@ def format_invocation(call: ToolCall) -> str:
         else:
             value_text = str(value)
 
-        value_text = trunc(text=value_text.strip(), limit=200)
-        lines.append(
-            f"  {html_escape(text=str(key))}: <blockquote>{html_escape(text=value_text)}</blockquote>"
-        )
+        value_text = trunc(text=" ".join(value_text.splitlines()).strip(), limit=200)
+        lines.append(f"<blockquote>{html_escape(text=key)}={html_escape(text=value_text)}</blockquote>")
 
-    return "\n\n".join(lines)
+    return "\n".join(lines)
 
 
 def format_tool_result(
@@ -142,26 +131,16 @@ def format_tool_result(
     localization: Localization,
 ) -> str:
     """Format a tool result according to the Telegram tool-output setting"""
-    if result.status == "ok":
-        icon = "✓"
-    else:
-        icon = "✗"
-
-    label = tool_label_with_emoji(tool_name=result.name, call=call)
+    icon = tool_emoji(tool_name=result.name, call=call)
     elapsed = ""
 
     if result.elapsed:
         elapsed = f" · {localization.format_duration(seconds=result.elapsed, decimal_seconds=True)}"
 
-    stats = ""
-
     if result.status == "ok":
-        stats = line_stats(result=result)
-
-    head = f"{icon} <b>{html_escape(text=label)}</b>{elapsed}{stats}"
-
-    if result.status != "ok":
-        head += f" · exit={result.exit_code}"
+        head = f"{icon}{elapsed}{line_stats(result=result)}"
+    else:
+        head = f"✗ {icon}{elapsed} · exit={result.exit_code}"
 
     if not settings.get(key="telegram_tool_io", default=True):
         if result.status == "ok":

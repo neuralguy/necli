@@ -36,7 +36,7 @@ def test_large_selected_range_reaches_main_and_subagent_messages(
     if offset == 0 and end == len(lines):
         header = f"Read file {path}, lines {start}-{end}:"
     else:
-        header = f"Read file {path}, lines {start}-{end} of {len(lines)}:"
+        header = f"Read file {path}, {end - offset} lines of {len(lines)}:"
 
     expected = f"{header}\n" + "\n".join(
         f"{index}: {lines[index - 1]}" for index in range(start, end + 1)
@@ -162,7 +162,7 @@ def test_read_paginates_systemd_service_units(tmp_path: Path, suffix: str) -> No
     ))
 
     assert (result.status, result.exit_code) == ("ok", 0)
-    assert result.output == f"Read file {path}, lines 3-4 of 5:\n3: [Service]\n4: ExecStart=/usr/bin/worker"
+    assert result.output == f"Read file {path}, 2 lines of 5:\n3: [Service]\n4: ExecStart=/usr/bin/worker"
     assert (result.effects[0].start, result.effects[0].end) == (3, 4)
 
 
@@ -231,7 +231,7 @@ def test_notebook_read_paginates_rendered_lines(tmp_path: Path) -> None:
     )
 
     assert result.status == "ok"
-    assert result.output == f"Read file {path}, lines 3-4 of 5:\n\nCell 2:"
+    assert result.output == f"Read file {path}, 2 lines of 5:\n\nCell 2:"
     assert result.data["line_count"] == 2
     assert (result.effects[0].start, result.effects[0].end) == (3, 4)
     assert result.full_content is False

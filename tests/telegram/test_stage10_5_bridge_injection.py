@@ -85,17 +85,44 @@ def bridge(*, settings=None, background=None, diagnostics=None, localization=Non
 
 
 @pytest.mark.parametrize("background, icon", [(True, "⏳"), (False, "💻")])
-def test_shell_result_labels_match_in_status_and_message(*, background, icon):
-    """Distinguish background and foreground shell results in both Telegram views"""
+async def test_task_status_and_result_messages_use_icons_without_tool_names(*, background, icon):
+    """Publish tool icons and call details in status and result messages without tool names"""
     instance = bridge()
+    instance.send_immediate = AsyncMock(return_value=42)
+    instance.pin_message_by_id = AsyncMock(return_value=True)
+    instance.edit_message_text_by_id = AsyncMock(return_value=True)
+    instance.begin_turn()
+    await instance.begin_task_status(text="working")
     call = ToolCall(command="run", tool_name="shell", args={"command": "run", "background": background})
     result = ToolResult(name="shell", status="ok", output="output")
 
     instance.record_tool_result(call=call, result=result)
     message = format_tool_result(call=call, result=result, settings=FakeSettings(), localization=FakeLocalization())
 
-    assert instance._task_status_data["history"] == [f"{icon} Shell: command=run"]
-    assert message == f"✓ <b>{icon} Shell</b>\n<pre>$ run</pre>\n<pre>output</pre>"
+    for name, args in (
+        ("read", {"path": "src/app.py"}),
+        ("grep", {"pattern": "TODO", "path": "src"}),
+        ("grep", {"pattern": "FIXME"}),
+        ("grep", {"path": "tests", "include": "*.py"}),
+        ("patch_file", {"path": "src/app.py", "patches": [{"find": "old", "replace": "new"}]}),
+    ):
+        instance.record_tool_result(
+            call=ToolCall(command=name, tool_name=name, args=args),
+            result=ToolResult(name=name, status="ok", output=""),
+        )
+
+    instance.record_tool_result(call=None, result=ToolResult(name="mcp__server__tool", status="ok", output=""))
+    await instance.end_turn()
+
+    instance.edit_message_text_by_id.assert_awaited_once_with(
+        message_id=42,
+        text=(
+            f"working\n\n<b>Requests:</b> 0\n<b>Tokens:</b> ♻️0 · ⬆️0 · ⬇️0\n\n1. {icon} run\n"
+            "2. 📖 src/app.py\n3. 🔍 TODO ➡️ src\n4. 🔍 FIXME ➡️ .\n"
+            "5. 🔍 tests\n6. ✏️ src/app.py\n7. 🔌"
+        ),
+    )
+    assert message == f"{icon}\n<pre>run</pre>\n<pre>output</pre>"
 
 
 def test_task_status_formats_token_counts():
