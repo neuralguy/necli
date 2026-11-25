@@ -88,7 +88,7 @@ class FinalAnswerGuard:
         self.nudges += 1
         required = ROLE_HEADINGS[self.role]
         self.pending_message = (
-            "Continue the task with the appropriate tool call, or call finish with text containing your final answer "
+            "Continue the task with the appropriate tool call, or return your final answer "
             "in the required format. Required standalone headings: " + ", ".join(required)
             + ". Format errors: " + "; ".join(issues)
             + f". Correction {self.nudges}/{self.max_nudges}."

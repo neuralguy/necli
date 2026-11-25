@@ -57,7 +57,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/commit": "Передать текущие изменения фоновому агенту, который проверит diff и создаст один или несколько git-коммитов. После команды можно продолжать диалог",
             "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset",
             "/sessions": "Найти и открыть сохранённый диалог. Сессии можно закреплять, чтобы часто используемые оставались сверху",
-            "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown: сообщения, ответы ассистента с моделью, временем и токенами, а также вызовы инструментов с их входными данными и выводом",
+            "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown: сообщения, ответы ассистента с моделью, временем и токенами, а также вызовы инструментов с их входными данными и выводом, включая субагентов: завершённые вызовы по времени окончания, работающие — в конце",
             "/compress": "Сжать старую часть контекста для модели, когда диалог стал слишком длинным. Полная история на диске не удаляется",
             "/reflect": "Попросить модель найти полезные выводы из текущей сессии и предложить обновление AGENTS.md для следующих запусков",
             "/mentor": "Включить режим наставника, выбрать его модель и автоматически проверять каждое завершённое задание до принятия результата",
@@ -86,7 +86,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/commit": "Send current changes to a background agent that reviews the diff and creates one or more Git commits",
             "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset",
             "/sessions": "Search, pin, and reopen saved conversations",
-            "/export": "Copy the complete current conversation to the clipboard as Markdown: messages, assistant replies with model, duration, and tokens, plus tool calls with their inputs and outputs",
+            "/export": "Copy the complete current conversation to the clipboard as Markdown: messages, assistant replies with model, duration, and tokens, plus tool calls with their inputs and outputs, including subagents: completed calls by completion time and running calls at the end",
             "/compress": "Summarize old active context when a conversation becomes too long without deleting the complete stored history",
             "/reflect": "Analyze the current session and propose reusable project guidance for AGENTS.md",
             "/mentor": "Enable mentor mode, choose its model, and review every completed task automatically until accepted",
@@ -199,7 +199,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Вставить изображение",
-                        "Ctrl+P сохраняет изображение из буфера и добавляет в сообщение маркер [imageN]. При отправке маркер заменяется самим изображением",
+                        "Ctrl+V или Ctrl+P сохраняет изображение из буфера и добавляет в сообщение маркер [imageN]. При отправке маркер заменяется самим изображением",
                     ),
                     _item(
                         "Если основная модель не принимает изображения",
@@ -345,7 +345,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Панель выполнения",
-                        "У каждой задачи есть короткая метка и название фазы. Панель показывает активные, ожидающие и завершённые задачи и позволяет открыть их вывод",
+                        "У каждой задачи есть короткая метка и название фазы. Панель показывает активные, ожидающие и завершённые задачи и позволяет открыть их вывод. Запуск фоновых субагентов или фаз автоматически переводит главного агента в waiting до получения результатов без вызова finish",
                     ),
                 ),
             ),
@@ -538,7 +538,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Clipboard and output",
                     _item("Paste text", "Ctrl+V reads text from the system clipboard. Pastes above 5,000 characters stay compact in recalled history and history suggestions after restart but are expanded when sent"),
-                    _item("Paste an image", "Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model"),
+                    _item("Paste an image", "Ctrl+V or Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model"),
                     _item("Image fallback", "Configure an image model when the main model cannot process images, or when every image should be described first"),
                     _item("Compact or full output", "Ctrl+O redraws the session with shortened or expanded tool-result blocks"),
                 ),
@@ -600,6 +600,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("isolate=true", "Give every task a separate git worktree and branch when their changes could overlap"),
                     _item("Shared mode", "Without isolation, completed edits already exist in the current working directory and must not overlap"),
                     _item("Live panel", "Phase and label names identify each task and let you inspect waiting, active, and completed work"),
+                    _item("Automatic waiting", "Launching background subagents or phases suspends the main agent in waiting status until results arrive. No finish call is needed"),
                 ),
             ),
         ),
@@ -632,7 +633,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Context and reports",
                     _item("/autoprune", "Configure repeated-read deduplication, old tool-result folding, context compaction, and model-based history compression"),
-                    _item("/stats", "Inspect tokens and cost by period, session, model, tool, and history"),
+                    _item("/stats", "Inspect tokens and cost by period, session, and model with separate main-agent and subagent usage"),
                     _item("/insights", "Analyze stored conversations and generate a standalone HTML report"),
                     _item("/copy [N]", "Copy the latest N assistant responses to the system clipboard"),
                 ),

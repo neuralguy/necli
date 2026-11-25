@@ -11,9 +11,6 @@ ROLE_TOOLS: dict[str, frozenset[str]] = {
 
 def role_has_tool(*, role: str, name: str) -> bool:
     """Decide tool exposure and execution by one matching rule."""
-    if name == "finish":
-        return role in ROLE_TOOLS
-
     return name in ROLE_TOOLS.get(role, ())
 
 

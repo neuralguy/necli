@@ -301,6 +301,9 @@ async def _continue_mentor_work(state: InteractiveState, evaluation: MentorEvalu
 
 async def _resume_agent_for_background(state: InteractiveState) -> bool:
     """Run a continuation turn for newly completed background work"""
+    if state.agent_run.context.has_running_subagents():
+        return False
+
     state.agent_run.runtime.background.clear_finish_event()
 
     notice, background_notifications = partition_background_results(results=state.agent_run.runtime.background.drain(), context=state.agent_run.context)

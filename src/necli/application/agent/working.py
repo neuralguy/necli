@@ -1,6 +1,8 @@
 from typing import Any
 
+from necli.application.agent.turn import mark_background_wait
 from necli.core.models.agent_events import RoundProgressEvent
+from necli.core.models.tools import ToolResult
 
 
 def begin_working_round(ctx: Any, model: str = "", message_num: int = 1) -> None:
@@ -15,6 +17,17 @@ def continue_working_round(ctx: Any, model: str = "", message_num: int = 1) -> N
     ctx.event_handler.emit(
         RoundProgressEvent(kind="continue", model=model, index=message_num)
     )
+
+
+def wait_for_background(*, ctx: Any, results: list[ToolResult]) -> bool:
+    """Suspend the main turn when a tool schedules work requiring exclusive waiting"""
+    if not any(result.status == "ok" and result.data.get("wait_for_background") for result in results):
+        return False
+
+    mark_background_wait()
+    ctx.waiting_for_background = True
+    ctx.event_handler.emit(event=RoundProgressEvent(kind="waiting"))
+    return True
 
 
 def finish_working_round(

@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import json
 
-from necli.interfaces.cli.ui.configuration.i18n import format_duration
+from necli.application.sessions.session import Session
+from necli.application.sessions.transcript import (
+    deserialize_tool_result,
+    message_tool_calls,
+    pair_tool_results,
+    parse_tool_results,
+)
 from necli.core.models.session import Message
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.tokens import TokenCounter
-from necli.application.sessions.session import Session
-from necli.interfaces.shared.time import format_local
-from necli.application.sessions.transcript import deserialize_tool_result, message_tool_calls, parse_tool_results, pair_tool_results
+from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.formatting import format_tokens
+from necli.interfaces.shared.time import format_local
 
 
 def _fence(text: str, language: str = "") -> str:
@@ -81,7 +86,7 @@ def _tool_block(
             "**Input:**",
             _fence(text=input_json, language="json"),
             "**Output:**",
-            _fence(text=result.output),
+            _fence(text=result.output or "(no output)"),
         )
     )
 
@@ -110,21 +115,21 @@ def build_export_markdown(session: Session) -> str:
             f"**Tokens:** {tokens_line}",
         )
     )
-    blocks: list[str] = []
+    blocks: list[tuple[float, int, str]] = []
     pending_calls: list[ToolCall] = []
 
-    for message in session.messages:
+    for message_index, message in enumerate(session.messages):
         if message.role == "user":
 
             if message.content.startswith("[BACKGROUND WORK FINISHED]"):
                 continue
 
-            blocks.append(f"## User\n\n{message.content}")
+            blocks.append((message.timestamp, message_index, f"## User\n\n{message.content}"))
             continue
 
         if message.role == "assistant":
             meta = _assistant_meta(message=message)
-            blocks.append(f"## Assistant{meta}\n\n{message.content}")
+            blocks.append((message.timestamp, message_index, f"## Assistant{meta}\n\n{message.content}"))
             continue
 
         if message.role == "tool_call":
@@ -143,15 +148,51 @@ def build_export_markdown(session: Session) -> str:
 
         for call, result in pair_tool_results(pending_calls=pending_calls, results=results):
             blocks.append(
-                _tool_block(
+                (message.timestamp, message_index, _tool_block(
                     call=call,
                     result=result,
                     token_counter=session.token_counter,
                     model=session.last_model,
-                )
+                ))
             )
 
-    if not blocks:
+    running_blocks: list[tuple[float, int, str]] = []
+
+    for worker in session.subagent_activity:
+        meta = _assistant_meta(message=Message(
+            role="assistant", content="", model=worker["model"],
+            usage={"input": worker["input_tokens"], "output": worker["output_tokens"]},
+        ))
+
+        for activity in worker["calls"]:
+            call = ToolCall(command="", tool_name=activity["name"], args=activity["args"], id=activity["id"])
+            started = format_local(ts=activity["started_at"])
+            heading = f"## Subagent {worker['index'] + 1}{meta}\n\n---\n\n**Started:** {started}"
+
+            if activity["finished_at"] is None:
+                input_json = json.dumps(call.args, ensure_ascii=False, indent=2, default=str)
+                input_tokens = format_tokens(n=session.token_counter.count(text=input_json, model=worker["model"]))
+                block = "\n\n".join((
+                    heading,
+                    f"**Tool: {call.tool_name} · ↑{input_tokens} · running**",
+                    "**Input:**",
+                    _fence(text=input_json, language="json"),
+                ))
+                running_blocks.append((activity["started_at"], len(running_blocks), block))
+            else:
+                result = deserialize_tool_result(d=activity["result"])
+                tool_block = _tool_block(
+                    call=call, result=result, token_counter=session.token_counter,
+                    model=worker["model"],
+                )
+
+                finished = format_local(ts=activity["finished_at"])
+                blocks.append((activity["finished_at"], activity["completion_order"], f"{heading}\n\n**Finished:** {finished}\n\n{tool_block}"))
+
+    blocks.sort(key=lambda block: block[:2])
+    running_blocks.sort(key=lambda block: block[0])
+
+    if not blocks and not running_blocks:
         return header + "\n"
 
-    return "\n\n---\n\n".join([header, *blocks]) + "\n"
+    return "\n\n---\n\n".join([header, *(block for _, _, block in blocks + running_blocks)]) + "\n"

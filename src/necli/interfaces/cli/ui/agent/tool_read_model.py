@@ -14,7 +14,7 @@ def tool_title_arg(tool_name: str) -> str | None:
         case "poll":
             return "question"
         case "subagent":
-            return "prompt"
+            return "role"
         case "expand_tool_result":
             return "id"
         case "read" | "docx" | "pptx":

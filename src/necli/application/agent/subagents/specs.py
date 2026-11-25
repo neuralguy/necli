@@ -29,13 +29,20 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
         raise ValueError(f"{location}: implement requires acceptance criteria")
 
     model = raw.get("model")
+    provider = raw.get("provider")
 
     if model is not None:
         model = model.strip()
 
+        if model in ("main", "help"):
+            raise ValueError(f"{location}: model {model!r} is reserved for internal routing")
+
+    if (model is None) != (provider is None):
+        raise ValueError(f"{location}: model and provider must be specified together")
+
     return SubagentTask(
         prompt=raw["prompt"].strip(), label=raw["label"].strip(),
-        role=role, model=model, preset=preset_name, preset_snapshot=preset,
+        role=role, model=model, provider=provider, preset=preset_name, preset_snapshot=preset,
         depends_on=list(raw.get("depends_on", [])), acceptance=acceptance,
         phase=phase, phase_index=phase_index, brief=brief,
     )

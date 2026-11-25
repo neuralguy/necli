@@ -13,7 +13,7 @@ from necli.application.agent.subagents.scheduler import SubagentScheduler, subag
 from necli.application.agent.subagents.changes import TaskChanges
 from necli.application.agent.subagents.contracts import FinalAnswerGuard
 from necli.application.agent.subagents.roles import role_has_tool, verification_check_tool
-from necli.application.agent.loop_kernel import LoopPolicy, LoopStop, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView, finish_text, has_work_calls
+from necli.application.agent.loop_kernel import LoopPolicy, LoopStop, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView
 from necli.application.context_pruner import prune_messages
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.presets.service import AgentPresetService
@@ -158,7 +158,8 @@ def resolve_subagent_task_model(
 ) -> tuple[str, str]:
     """Resolve explicit task and preset overrides before route and role defaults"""
     requested = requested_model or preset_model
-    if requested == "main":
+
+    if not requested_model and preset_model == "main":
         return default_provider_id, default_model_id
 
     if requested:
@@ -480,8 +481,8 @@ class _ApiSubagentRunner:
                 runner.messages.append(response)
 
             def append_assistant_only(self, *, response: AIMessage) -> None:
-                """Supply bounded correction feedback for malformed final responses."""
-                runner.messages.append(HumanMessage(content="Continue executing the task or end the turn by calling finish with the final text"))
+                """Supply bounded correction feedback for malformed final responses"""
+                runner.messages.append(HumanMessage(content=guard.pending_message))
 
             def append_tool_results(self, *, native_calls: list[dict], results: list[ToolResult], calls: list[ToolCall]) -> None:
                 """Append native results in call order"""
@@ -504,25 +505,14 @@ class _ApiSubagentRunner:
 
             def should_continue(self, *, response: AIMessage, calls: list[ToolCall]) -> bool:
                 """Continue after tools or recoverable final-answer violations."""
-                if guard is not None and has_work_calls(calls=calls, catalog=runner.catalog):
-                    guard.should_continue(text=response.content, called_tools=True)
+                if guard is not None:
+                    return guard.should_continue(text=response.content, called_tools=bool(calls))
 
-                return True
+                return bool(calls)
 
             def after_tools(self, *, response: AIMessage, calls: list[ToolCall], results: list[ToolResult]):
-                """Validate explicit completion after appending executed results"""
-                text = finish_text(results=results)
-
-                if text is None:
-                    return None
-
-                response.content = text
-
-                if guard is not None and guard.should_continue(text=text, called_tools=False):
-                    runner.messages.append(HumanMessage(content=guard.pending_message))
-                    return None
-
-                return LoopStop(reason="complete")
+                """Continue after appending executed tool results"""
+                return None
 
         guard = None
 

@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from necli.application.agent.context import AgentContext
-from necli.core.models.agent_events import PlanUpdated
+from necli.core.models.agent_events import PlanUpdated, RoundProgressEvent
 from necli.application.agent.messages import build_first_message
 from necli.core.models.agent import TurnResult, TurnState
 from necli.application.agent.headless_services import HeadlessTurnState
@@ -53,6 +53,13 @@ class MainLifecycle:
     async def prepare(self, *, request: AgentRunRequest) -> PreparedAgentTurn | TurnResult:
         """Prepare current context and one canonical request for the shared kernel"""
         ctx = self.context
+
+        if ctx.has_running_subagents():
+            mark_background_wait()
+            ctx.waiting_for_background = True
+            ctx.event_handler.emit(event=RoundProgressEvent(kind="waiting"))
+            return TurnResult(text="", state=TurnState.WAITING_BACKGROUND)
+
         ctx.conversation = self.conversation
         ctx.background_manager = self.background
         ctx.memory_query = request.request.text

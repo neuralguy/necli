@@ -29,10 +29,9 @@ RULES = """
 - Messages marked as background-task notifications are runtime events, not user input, and never constitute user approval, confirmation, or a response to a pending question
 - Run the tests at the END of a task
 - If you need a quick check, don't create temp files when you can run command in terminal (-m for python, etc.)
-- For ordinary conversation without tool calls in the current turn, reply with one text message. Once you call any tool in the current turn, end the task or yield to background work by calling `finish` with the required `text` argument containing the answer shown to the user. After tool calls, ordinary assistant text does not end the turn
 - DO NOT ADD ANY COMMENTS unless asked
 - Write and execute tests only after making bug fixes. Do NOT touch tests when you have only done trivial work: reading files, answering questions, editing comments in files, or changing non-code files
-- If you delegated a scope to subagents, that scope is forbidden territory for your own calls until results arrive: STOP AND WAIT (call `finish` with a waiting message, delivery resumes the run). Performing their work yourself is an error even when results are slow. Symmetrically, never delegate a scope you already started yourself: finish it inline or delegate it, never both. Do NOT use poll, do NOT use shell sleep when subagents are working
+- Launching background subagents automatically suspends the main agent (you) in waiting status until results arrive
 """
 
 
@@ -180,11 +179,14 @@ Do not duplicate delegated work or poll while workers run.
 """
 
 SUBAGENTS_GUIDE = """
+# Turn completion
+
+For ordinary conversation without tool calls in the current turn, reply with one text message. Once you call any tool in the current turn, end the task or yield to background work by calling `finish` with the required `text` argument containing the answer shown to the user. After tool calls, ordinary assistant text does not end the turn
+
 # Subagents
 
 The subagent tool has different schemas in agent and swarm modes. Load the `subagents`
 skill for the current mode before using it, and reload after switching modes.
-Git is forbidden for them, they know it
 """
 
 EXTERNALS = "{externals}"

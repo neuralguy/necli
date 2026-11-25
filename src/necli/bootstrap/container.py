@@ -63,7 +63,7 @@ class ApplicationContainer:
         if event_sink is not None:
             sink = event_sink
 
-        recorder = TypedEventRecorder()
+        recorder = TypedEventRecorder(session=session, save_session=self.session_service.save)
         telemetry_projection = TypedEventTelemetry(sink=self.runtime.telemetry.sink)
         sink = CompositeEventSink(sinks=(sink, recorder, telemetry_projection))
         selection = ModelSelection(provider_id=provider_id, model_id=model_id, display_name=display_name)

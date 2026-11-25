@@ -183,6 +183,9 @@ class Snapshot:
     cache_read: int = 0
     total_cost: float = 0.0
     subagent_cost: float = 0.0
+    subagent_input: int = 0
+    subagent_output: int = 0
+    subagent_cache_read: int = 0
     elapsed: float = 0.0
     turns: list[Turn] = field(default_factory=list)
 
@@ -306,16 +309,13 @@ def collect(session: Session, active_model: str = "", *, catalog: ModelStatistic
 
     snap.total_cost = float(session.total_cost or 0.0)
     snap.subagent_cost = float(session.subagent_cost or 0.0)
-    snap.billed_input = session.input_tokens + int(
-        getattr(session, "subagent_input_tokens", 0) or 0
-    )
-    snap.output = session.output_tokens + int(
-        getattr(session, "subagent_output_tokens", 0) or 0
-    )
+    snap.billed_input = session.input_tokens
+    snap.output = session.output_tokens
+    snap.subagent_input = int(getattr(session, "subagent_input_tokens", 0) or 0)
+    snap.subagent_output = int(getattr(session, "subagent_output_tokens", 0) or 0)
     snap.reasoning = sum(turn.reasoning for turn in snap.turns)
-    snap.cache_read = session.cache_read_tokens + int(
-        getattr(session, "subagent_cache_read_tokens", 0) or 0
-    )
+    snap.cache_read = session.cache_read_tokens
+    snap.subagent_cache_read = int(getattr(session, "subagent_cache_read_tokens", 0) or 0)
     snap.elapsed = max(0.0, session.updated_at - session.created_at)
     return snap
 
@@ -333,16 +333,17 @@ class Body:
 def _section_session(snap: Snapshot, width: int) -> Body:
     """Build the current-session summary section"""
     body = Body(selectable=False)
-    total_tokens = snap.billed_input + snap.output
-    inner = max(12, min(width - GUTTER, 64))
-    lines = _inline_metrics(
+    total_tokens = snap.billed_input + snap.output + snap.subagent_input + snap.subagent_output
+    inner = max(12, width - GUTTER)
+    lines = _metric_grid(
         metrics=[
             (tr(key="stats.metric_cost"), _money(cost=snap.total_cost), "accent"),
             (tr(key="stats.metric_tokens"), format_tokens(n=total_tokens), ""),
             (tr(key="stats.tab_turns"), str(len(snap.turns)), ""),
             (tr(key="stats.metric_elapsed"), _dur(seconds=snap.elapsed), ""),
         ],
-        width=inner,
+        width=width,
+        max_columns=4,
     )
 
     lines.append(spacer())
@@ -378,7 +379,14 @@ def _section_session(snap: Snapshot, width: int) -> Body:
     lines.append(clip(s=context_detail, width=inner))
 
     lines.append(spacer())
+    column_width = inner
+
+    if inner >= 96:
+        column_width = (inner - 4) // 2
+
+    main_lines = [section(title=tr(key="stats.metric_main"), width=column_width, indent=0)]
     usage = [
+        (tr(key="stats.metric_cost"), _money(cost=snap.total_cost - snap.subagent_cost), "accent"),
         (tr(key="stats.col_input"), format_tokens(n=snap.billed_input), ""),
         (tr(key="stats.col_output"), format_tokens(n=snap.output), ""),
     ]
@@ -389,22 +397,47 @@ def _section_session(snap: Snapshot, width: int) -> Body:
     if snap.reasoning:
         usage.append((tr(key="stats.metric_reasoning"), format_tokens(n=snap.reasoning), ""))
 
-    lines.extend(_inline_metrics(metrics=usage, width=inner))
+    main_lines.extend(_metric_grid(metrics=usage, width=column_width + GUTTER, max_columns=3))
+    subagent_lines = []
 
-    if snap.subagent_cost:
-        lines.append(spacer())
-        lines.extend(
-            _inline_metrics(
+    if snap.subagent_cost or snap.subagent_input or snap.subagent_output or snap.subagent_cache_read:
+        subagent_lines.append(section(title=tr(key="stats.metric_subagents"), width=column_width, indent=0))
+        subagent_lines.extend(
+            _metric_grid(
                 metrics=[
                     (
-                        tr(key="stats.metric_subagents"),
+                        tr(key="stats.metric_cost"),
                         _money(cost=snap.subagent_cost),
                         "accent",
-                    )
+                    ),
+                    (tr(key="stats.col_input"), format_tokens(n=snap.subagent_input), ""),
+                    (tr(key="stats.col_output"), format_tokens(n=snap.subagent_output), ""),
+                    (tr(key="stats.metric_cache"), format_tokens(n=snap.subagent_cache_read), "success"),
                 ],
-                width=inner,
+                width=column_width + GUTTER,
+                max_columns=3,
             )
         )
+
+    if inner >= 96 and subagent_lines:
+        for index in range(max(len(main_lines), len(subagent_lines))):
+            left = ""
+            right = ""
+
+            if index < len(main_lines):
+                left = main_lines[index]
+
+            if index < len(subagent_lines):
+                right = subagent_lines[index]
+
+            lines.append(f"{_cell(text=left, width=column_width)}    {right}")
+
+    else:
+        lines.extend(main_lines)
+
+        if subagent_lines:
+            lines.append(spacer())
+            lines.extend(subagent_lines)
 
     body.rows = _body_rows(lines=lines)
     return body
@@ -547,8 +580,46 @@ def _section_history(
     )
     body.head.append(spacer())
 
+    subagent_input = int(stats.get("subagent_input_tokens", 0))
+    subagent_output = int(stats.get("subagent_output_tokens", 0))
+    subagent_cost = float(stats.get("subagent_cost", 0.0))
+
+    for label, input_tokens, output_tokens, cost in (
+        (tr(key="stats.metric_main"), int(stats["total_input_tokens"]) - subagent_input,
+         int(stats["total_output_tokens"]) - subagent_output, stats["total_cost"] - subagent_cost),
+        (tr(key="stats.metric_subagents"), subagent_input, subagent_output, subagent_cost),
+    ):
+        body.head.append(section(title=label, indent=GUTTER - 1))
+        body.head.extend(
+            " " * (GUTTER - 1) + line
+            for line in _inline_metrics(
+                metrics=[
+                    (tr(key="stats.col_input"), format_tokens(n=input_tokens), ""),
+                    (tr(key="stats.col_output"), format_tokens(n=output_tokens), ""),
+                    (tr(key="stats.metric_cost"), _money(cost=cost), "accent"),
+                ],
+                width=max(20, width - GUTTER),
+            )
+        )
+
+    body.head.append(spacer())
+    model_rows = []
+
+    for model, values in stats["by_model"].items():
+        main_values = dict(values)
+        subagent_values = stats.get("subagents_by_model", {}).get(model)
+
+        if subagent_values is not None:
+            for key in ("input_tokens", "output_tokens", "cost"):
+                main_values[key] -= subagent_values[key]
+
+            model_rows.append((f"{tr(key='stats.metric_subagents')} · {model}", subagent_values))
+
+        if main_values["input_tokens"] or main_values["output_tokens"] or main_values["cost"] or main_values.get("sessions"):
+            model_rows.append((f"{tr(key='stats.metric_main')} · {model}", main_values))
+
     items = sorted(
-        stats["by_model"].items(),
+        model_rows,
         key=lambda item: (
             -float(item[1].get("cost") or 0),
             -(int(item[1].get("input_tokens") or 0) + int(item[1].get("output_tokens") or 0)),

@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -174,12 +175,13 @@ class _ImageHighlighter(Processor):
 class InputPrompt:
     """Add clipboard, image, submission-expansion, and echo behavior to the shell"""
 
-    def __init__(self, *, shell, ui: UiDependencies, diagnostics: DiagnosticSink):
+    def __init__(self, *, shell, ui: UiDependencies, diagnostics: DiagnosticSink, session_location: Callable[..., Path]):
         """Initialize prompt-specific state with required shell and UI dependencies"""
         self._settings = ui.settings
         self._localization = ui.localization
         self._diagnostics = diagnostics
         self._clipboard_image_reader = ui.clipboard_image_reader
+        self._session_location = session_location
         self.pending_images: list[Path] = []
         self._image_counter = 0
         self._mode: str = "agent"
@@ -320,23 +322,18 @@ class InputPrompt:
 
     def _session_images_dir(self) -> Path | None:
         """Return the current session clipboard-image directory"""
-        sess = self.session
-
-        if sess is not None:
-            sess_dir = getattr(sess, "dir", None)
-        else:
-            sess_dir = None
-
-        if sess_dir is None:
+        if self.session is None:
             return None
 
-        return Path(sess_dir) / "clipboard_images"
+        return self._session_location(session=self.session, create=True) / "clipboard_images"
 
     def _try_grab_image(self) -> Path | None:
         """Try to save an image from the system clipboard"""
         directory = self._session_images_dir()
+
         if directory is None:
             return None
+
         return grab_image_from_clipboard(
             dest_dir=directory, pillow_reader=self._clipboard_image_reader
         )

@@ -60,7 +60,10 @@ class StreamRequestAdapter(ModelRequestPort):
         """Process one canonical request through the live stream and return its response and execution state"""
         self.cancelled = False
         mark_model_request()
-        stream = LiveStream(model=self.model, ctx=self.ctx, message_num=iteration)
+        stream = LiveStream(
+            model=self.model, ctx=self.ctx, message_num=iteration,
+            defer_execution=any(descriptor.name == "subagent" for descriptor in request.tools),
+        )
         stream.start()
         stats = getattr(self.ctx, "_turn_stats", None)
         round_start = time.monotonic()

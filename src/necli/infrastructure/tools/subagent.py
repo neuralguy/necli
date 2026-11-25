@@ -99,10 +99,15 @@ class SubagentTool:
                          if preset.path is not None and preset.path.parent == self.preset_service.repository.directory},
             )
             for index, task in enumerate(tasks, start=1):
-                if task.model and task.model != "main":
-                    found = self.providers.resolve_model(query=task.model)
-                    if found is None:
-                        raise ValueError(f"task {index}: unknown model {task.model!r}")
+                if task.model:
+                    provider = self.providers.get_provider(provider_id=task.provider)
+
+                    if provider is None or not provider.enabled:
+                        raise ValueError(f"task {index}: unavailable provider {task.provider!r}")
+
+                    if not any(model.model_id == task.model for model in provider.models):
+                        raise ValueError(f"task {index}: unknown model {task.model!r} for provider {task.provider!r}")
+
                 if task.preset:
                     selected = task.preset_snapshot
                     if selected is None or selected.base != task.role:
@@ -249,13 +254,11 @@ class SubagentTool:
         # when the user stops only one queued task in a later phase.
         return ToolResult(
             name="subagent", status="ok", exit_code=0, command=call.command, result_kind="subagent",
+            data={"wait_for_background": True},
             output=(
                 f"Started subagent run {summary} in background. "
-                "The delegated scope is now off-limits for your own tool calls until "
-                "its results are delivered: do NOT investigate, read, or implement "
-                "the same work yourself. End your turn with no further calls and the "
-                "run resumes automatically on delivery, or wait with poll. Only "
-                "non-overlapping work (report skeleton, unrelated tasks) is allowed"
+                "The main agent is automatically suspended in waiting status "
+                "until the run results are delivered"
             ),
         )
 
@@ -279,7 +282,8 @@ def _subagent_task_schema(*, phased: bool) -> dict:
         "role": {"type": "string", "enum": ["scout", "implement", "verify"], "description": "Worker role. Merge is scheduled automatically"},
         "prompt": {"type": "string", "minLength": 1, "pattern": r"\S"},
         "acceptance": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": r"\S"}},
-        "model": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Model ID or main; role defaults apply"},
+        "model": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Concrete model ID. Specify together with provider or omit both to use role defaults"},
+        "provider": {"type": "string", "minLength": 1, "description": "Provider ID. Specify together with model or omit both"},
     }
     if phased:
         properties["depends_on"] = {

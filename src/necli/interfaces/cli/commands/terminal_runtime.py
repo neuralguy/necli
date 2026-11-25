@@ -141,6 +141,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
 
         state.prompt_input = InputPrompt(
             shell=shell, ui=shell.ui, diagnostics=state.agent_run.runtime.diagnostics,
+            session_location=state.frontend_services.sessions.location,
         )
         state.prompt_input.session = state.session
         callbacks.activity(state=state, status="idle")

@@ -48,7 +48,7 @@ Write a separate numbered task clause for **every** worker in the phase. State d
 
 ## 6. Worker pipeline
 
-Choose roles according to need, typically **scout → implement → verify** per logical task or group. A scout must return directly relevant file paths, line ranges and imports so the implementer can inspect indicated code and act without a second full investigation. An implementer receives complete final replies of explicit predecessors, and the runtime also reports changed files and line ranges from implementation tasks. The implementer makes a targeted fix, adds relevant regression tests, and runs targeted checks. A verifier receives the acceptance criteria, implementation result, and runtime change ranges. It checks actual behavior independently rather than recreating the entire investigation. Assign a verifier per implementer or per coherent group; **every implement must have a later `verify` directly depending on it**. Use `model:"main"` for difficult verification, such as cross-module behavior or concurrency.
+Choose roles according to need, typically **scout → implement → verify** per logical task or group. A scout must return directly relevant file paths, line ranges and imports so the implementer can inspect indicated code and act without a second full investigation. An implementer receives complete final replies of explicit predecessors, and the runtime also reports changed files and line ranges from implementation tasks. The implementer makes a targeted fix, adds relevant regression tests, and runs targeted checks. A verifier receives the acceptance criteria, implementation result, and runtime change ranges. It checks actual behavior independently rather than recreating the entire investigation. Assign a verifier per implementer or per coherent group; **every implement must have a later `verify` directly depending on it**. 
 
 Scouts respond with `FINDINGS` and `IMPORTS`. Implementers respond with `IMPLEMENTATION`, `CHANGED`, `VERIFICATION`. Verifiers respond with `CHECKED`, `GOAL`, `OUTSTANDING`. `GOAL` contains the runtime-numbered criteria with PASS or FAIL; each failure needs evidence and an actionable discrepancy in `OUTSTANDING`. A final reply without the required headings triggers up to three nudges. Malformed output does not prove the task was completed. A failed implement can still produce partial file changes that its verifier must inspect; runtime reports worker failures to main.
 
@@ -60,23 +60,17 @@ With `isolate:true`, workers use isolated Git worktrees. The dedicated automatic
 
 In nonisolated workflows, concurrent writes require particularly careful nonoverlapping file ownership. Do not ask any scout, implement or verify agent to run Git. No worker may use `cd`: working directories are set by the runtime.
 
-## 8. Models and role selection
+## 8. Tools and permitted actions
 
-The default model for `scout` and `verify` is `helper`; for `implement` and automatic `merge`, it is `main`. `model:"main"` explicitly uses your current model, while another listed model ID overrides the default for that task. If helper is unavailable, runtime falls back to main. Do not manually request role `merge`. Only `scout`, `implement`, `verify` and automatic `merge` exist. `/agents` can add instructions and a model to a fixed role without changing its permissions or output contract
+- `scout`: `grep`, `read`, `web_search`
+- `implement`: `grep`, `read`, `shell`, `patch_file`, `create_file`, `expand_tool_result`
+- `verify`: `grep`, `read`, `shell`, `expand_tool_result`
+- `merge`: `grep`, `read`, `patch_file`, `shell`
 
-## 9. Tools and permitted actions
-
-- `scout`: `grep`, `read`, `web_search`. No editing or shell.
-- `implement`: `grep`, `read`, `shell`, `patch_file`, `create_file`, `expand_tool_result`. No Git.
-- `verify`: `grep`, `read`, `shell`, `expand_tool_result`. No edits or Git.
-- Automatic `merge`: `grep`, `read`, `patch_file`, `shell` with restricted Git in its integration worktree. Merge uses `git merge --no-ff --no-edit subagent/<branch>`, stages project paths with `git add`, and finishes with `git commit --no-edit` or `git commit -m <message>`. Inspection commands accept only listed options. History rewriting, autostash, shell chaining and expansion are rejected
-
-Git filtering is a workflow restriction, not a process sandbox. Arbitrary scripts can invoke Git indirectly, so role instructions still prohibit indirect Git use
-
-## 10. After verification
+## 9. After verification
 
 Read verifier verdicts and the runtime status summary, not every intermediate report by default. If all acceptance criteria pass, conclude the workflow without repeating checks already performed. For a failure fitting at most five tool calls and a small local scope, fix it directly. Otherwise create another specific implement → verify cycle using `OUTSTANDING` and the original criteria. If a worker failed or was skipped, address that explicitly. Do not run indefinite retries; on repeated failure escalate to a stronger model or report the precise blocker. For large tasks keep checkpoints and compact context between checkpoints without dropping their contracts, outstanding issues or integration base.
 
-## 11. Explicit prohibitions
+## 10. Explicit prohibitions
 
 Never send the entire project to one worker; never set fake dependencies merely to force order; never launch merge manually; never tell non-merge workers to use Git; never ask any worker to `cd`; never reproduce active delegated work; never sleep/poll for background workers; never accept an unverified implementation as complete.

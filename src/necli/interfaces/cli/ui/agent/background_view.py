@@ -21,7 +21,6 @@ from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width
 
 _VIEWS: dict[str, BackgroundTaskView] = {}
 _VIEWS_LOCK = threading.RLock()
-_SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
 def _short(text: str, width: int) -> str:
@@ -47,8 +46,7 @@ def _status(job) -> tuple[str, str]:
     if job.status == "cancelled":
         return "■", t(role="warning")
 
-    frame = int(time.monotonic() * 10) % len(_SPIN)
-    return _SPIN[frame], t(role="warning")
+    return "◯", t(role="warning")
 
 
 class BackgroundTaskView:

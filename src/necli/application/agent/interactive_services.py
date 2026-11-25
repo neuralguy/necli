@@ -9,7 +9,7 @@ from necli.application.agent.turn import mark_tool_execution
 from necli.core.models.agent import TurnResult, TurnState
 from necli.application.agent.lifecycle_operations import handle_hard_interrupt
 from necli.application.agent import lifecycle_operations
-from necli.application.agent.working import finish_working_round
+from necli.application.agent.working import finish_working_round, wait_for_background
 from necli.application.agent.loop_kernel import LoopStop, RunProfile, finish_text, has_work_calls
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput
@@ -277,7 +277,7 @@ class InteractiveServices:
         notice = ""
         notifications = []
 
-        if finish_text(results=results) is None:
+        if finish_text(results=results) is None and not any(result.data.get("wait_for_background") for result in results):
             notice, notifications = self.partition_background(results=self.background.drain(), context=ctx)
 
         for addition in (notice, self.repeat_tool_notice):
@@ -299,6 +299,10 @@ class InteractiveServices:
             finish_working_round(ctx=self.adapter.ctx)
             return LoopStop(reason="fatal_tool")
 
+        if wait_for_background(ctx=self.adapter.ctx, results=results):
+            self.adapter.conversation.record_tool_results(results=self.adapter.canonical_request.tool_results)
+            return LoopStop(reason="waiting_background")
+
         text = finish_text(results=results)
 
         if text is not None:
@@ -311,6 +315,9 @@ class InteractiveServices:
 
     def finish(self, *, request, outcome) -> TurnResult:
         """Return the recorded continuation policy's final text"""
+        if outcome.stop_reason == "waiting_background":
+            return TurnResult(text="", state=TurnState.WAITING_BACKGROUND)
+
         return TurnResult(text=self.final_text, state=TurnState.COMPLETED)
 
     def cancel(self) -> TurnResult:

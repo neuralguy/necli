@@ -19,11 +19,12 @@ class StreamEarlyAbort(Exception):
 class LiveStream:
     """Streaming with provider-native tool-call execution"""
 
-    def __init__(self, model: str, ctx: AgentContext, message_num: int = 1):
+    def __init__(self, model: str, ctx: AgentContext, message_num: int = 1, defer_execution: bool = False):
         """Initialize stream state for one model response"""
         self.model = model
         self.ctx = ctx
         self.message_num = message_num
+        self.defer_execution = defer_execution
         self._assembler = ResponseAssembler()
         self._tool_pipeline = StreamingToolPipeline()
         self._reasoning_started_at: float | None = None
@@ -178,6 +179,9 @@ class LiveStream:
 
     def _schedule_native_call(self, call: NativeCall, *, final: bool = False) -> None:
         """Schedules an executable sealed native call"""
+
+        if self.defer_execution:
+            return
 
         descriptor = self.ctx.tool_catalog.get(name=call.name)
 

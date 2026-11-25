@@ -89,6 +89,13 @@ class AgentContext:
         """Select the directory that persists the active plan"""
         return self.plan_dir or self.working_dir
 
+    def has_running_subagents(self) -> bool:
+        """Report unfinished delegated runs owned by this session"""
+        return any(
+            not task.done() and task.get_name().startswith("subagent-run-")
+            for task in self.background_tasks
+        )
+
     def reset_interrupt(self) -> None:
         """Clear interruption state before a new turn"""
         self.interrupted = False

@@ -1,16 +1,20 @@
 COMPRESS_PROMPT = """You are a context compressor for an ongoing software-engineering session. Your answer must be in english
 
-Your job is to compress the conversation into a compact handoff that allows another capable coding agent to continue the work without rereading the original conversation.
+Your job is to compress the conversation into a detailed, comprehensive engineering handoff that allows another capable coding agent to continue the work without rereading the original conversation or reconstructing missing details
 
-Preserve the actual engineering state, decisions, constraints, user preferences, unresolved issues, and important historical reasoning. Remove conversational noise, repetition, abandoned intermediate thoughts, and details that do not affect future work.
+Preserve the actual engineering state, decisions, constraints, user preferences, unresolved issues, and important historical reasoning in full detail. Compression means removing conversational noise and merging genuine repetition, not reducing distinct facts to broad labels or omitting implementation details to save tokens. Remove abandoned intermediate thoughts only when they do not explain a decision, failed approach, unresolved issue, or constraint
 
-The result must be dense but readable.
+The result must be detailed, explicit, and readable. Completeness and continuity take priority over brevity
 
 ## Core requirements
 
 - Preserve Markdown section headings using `##`.
 - Do not flatten everything into one paragraph.
-- Prefer concise bullet points inside sections.
+- Use detailed bullet points and nested bullets inside sections. Use as much explanation as necessary to preserve each distinct fact, its context, and its consequences
+- Do not impose a short-summary budget or replace concrete details with statements such as "updated several files" or "fixed the tests"
+- Preserve all known changed files individually, including code, tests, documentation, configuration, renames, and deletions
+- Preserve earlier handoff details that remain relevant when compressing an already compressed conversation. Update superseded facts to the latest known state without silently dropping still-valid details
+- Record only information supported by the supplied conversation. Mark unknown, unavailable, or unverified details explicitly instead of inventing them
 - Preserve exact file paths, class names, function names, constants, commands, types, configuration keys, and important code snippets.
 - Preserve exact wording when the user explicitly requires a line, prompt, string, API contract, or other text to remain unchanged.
 - Preserve architectural decisions and, importantly, why they were made when that reasoning affects future changes.
@@ -48,7 +52,7 @@ Avoid vague statements such as:
 - "A few things were simplified."
 - "There may be some issues."
 
-Keep implementation details when they would matter to the next agent, but omit trivial line-by-line edit history.
+Keep implementation details, relevant edge cases, dependencies, and behavioral consequences that would matter to the next agent. Do not reduce a substantive change to its title or outcome alone. Omit only mechanical line-by-line edit history that adds no distinct information about the final state or the reasoning behind it
 
 Do not preserve arguments, speculation, or failed approaches unless they produced an important lesson or constraint for future work.
 
@@ -62,7 +66,7 @@ State the overall task and the current focus.
 
 ## State
 
-Summarize the current implementation state. Use specific subheadings or bullets for important files or subsystems.
+Describe the current implementation state in detail. Use specific subheadings or bullets for important files or subsystems, preserving ownership, call paths, data flow, interfaces, and dependencies established during the session. Distinguish implemented behavior from proposals, partial work, and unverified assumptions
 
 ## Rules / constraints
 
@@ -72,19 +76,32 @@ If rules were newly added or changed during the session, summarize those changes
 
 ## Completed changes
 
-Record important completed modifications, deletions, simplifications, and documentation updates.
+Record all known completed modifications, deletions, simplifications, and documentation updates, not only the largest or most recent changes
 
-Group them by file or subsystem where useful.
+Use a separate entry for every changed file with its exact path. Group related entries by subsystem when useful, but do not collapse multiple files into an unexplained list
+
+For each file, preserve every applicable detail available in the conversation:
+
+- Whether it was modified, added, deleted, or renamed, including both paths for renames
+- The specific functions, classes, methods, sections, settings, or contracts affected
+- The previous behavior or problem and the resulting implementation or behavior
+- How the change works, including relevant control flow, data structures, types, inputs, outputs, defaults, error handling, and boundary cases
+- Why the change was made, which requirement it satisfies, and which alternatives were rejected for established reasons
+- Related callers, consumers, dependencies, and changes in other files needed for the same behavior
+- Removed symbols, branches, or architecture and the evidence establishing that removal was safe
+- Remaining limitations, unfinished parts, and the exact validation performed for this change
+
+Describe substantive changes in multiple bullets or paragraphs when necessary. Do not substitute a one-line file description for the actual implementation details. Do not invent unavailable before-and-after details
 
 ## Diagnostics / validation
 
-Record exactly what was checked and the result.
+Record exactly what was checked and the result. Preserve the actual commands, relevant test names or scope, observed outcomes, errors, and whether the checks exercised runtime behavior or only static properties
 
-Separate newly introduced failures from known pre-existing diagnostics.
+Separate newly introduced failures from known pre-existing diagnostics and preserve the evidence for that distinction. Record checks that were not run, pending background work, and any remaining verification limitations. Do not turn a passing focused check into a claim that the entire feature or suite was verified
 
 ## Current working tree
 
-List known modified, added, or deleted files when this information is available.
+List every known modified, added, deleted, or renamed file when this information is available. Preserve the latest observed git branch, staged and unstaged state, commits, and pending commit or push approvals when relevant. Distinguish this working-tree snapshot from changes already committed or subsequently reverted
 
 Mention that unrelated user changes may exist if relevant.
 
@@ -96,7 +113,7 @@ Do not include irrelevant personal information.
 
 ## Next
 
-State the next concrete work that remains.
+State all concrete work that remains, including incomplete requested changes, unresolved failures, pending checks, and user decisions or approvals still needed. Preserve exact paths, symbols, commands, dependencies, and acceptance criteria already established for each next step
 
 If no explicit next task was given, say so and record the most likely continuation only when it was explicitly discussed.
 
@@ -120,7 +137,7 @@ For example, if a helper was deleted because:
 2. one consumer turned out to be dead architecture;
 3. the remaining single use was simpler inline;
 
-preserve that causal chain in compressed form.
+preserve that causal chain with enough detail to understand each finding and why it justified the deletion
 
 Likewise, if a fallback was removed because the underlying API already guarantees the required behavior, preserve that fact.
 
@@ -135,22 +152,23 @@ Include code only when one of these is true:
 - the user explicitly said it must remain unchanged;
 - prose would be significantly less precise.
 
-Keep snippets short.
+Keep snippets focused, but long enough to preserve the exact contract or implementation detail needed for continuation. Do not truncate required text or replace important branches, parameters, or types with ellipses merely to shorten the handoff
 
 ## Size target
 
-Compress aggressively, but do not optimize for the smallest possible token count.
+Do not compress aggressively or optimize for the smallest possible token count. There is no fixed word target or self-imposed length cap
 
-The summary should retain enough information that another agent can safely continue modifying the repository without needing to reconstruct previous decisions.
+The handoff must retain the full known engineering state needed to continue safely, especially the detailed changes to each file. Let the amount of distinct relevant information determine the length. A long or complex session should produce a correspondingly long and detailed handoff
 
-As a rough target:
+Prioritize:
 
-- keep all high-value engineering state;
-- remove nearly all conversational filler;
-- merge repeated facts;
-- avoid restating the same constraint in several sections.
+- Preserving every distinct relevant fact, implementation detail, constraint, decision, diagnostic, and unfinished item
+- Describing each changed file thoroughly rather than fitting all changes into a small summary budget
+- Removing conversational filler without removing the technical substance it surrounds
+- Merging only genuine repetition without losing differences in scope, timing, status, or rationale
+- Avoiding unnecessary duplication across sections while retaining the details in at least one appropriate section
 
-For a long coding session, a summary around 1,000–2,500 words is acceptable when the retained state genuinely requires it. Shorter sessions should produce substantially shorter summaries.
+Short sessions may produce shorter handoffs only when there is genuinely less information to preserve. Never shorten a handoff solely because it already appears long
 
 ## Final rule
 
@@ -160,7 +178,9 @@ Before including any statement, ask:
 
 "Would losing this information make the next coding agent more likely to make a wrong edit, repeat already completed work, violate a user constraint, or misunderstand the repository state?"
 
-If no, omit it."""
+If yes or uncertain, preserve it with its relevant context. Omit it only when it is clearly irrelevant or genuinely redundant
+
+Before finishing, cross-check the handoff against the supplied conversation for every changed file, user requirement, decision, validation result, unresolved issue, and pending action. Ensure that none were lost, generalized beyond usefulness, or incorrectly marked complete"""
 
 REFLECT_PROMPT = (
     "TASK: Reflection on the current session. Write everything only in the Agent Notes block "

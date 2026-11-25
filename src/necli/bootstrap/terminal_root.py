@@ -192,8 +192,7 @@ def _build_invocation(*, headless: bool):
     )
     def configure_skills(*, service, mode, model):
         configure_subagent_skill(
-            context=SimpleNamespace(skills=service, mode=mode), model=model,
-            providers=providers, model_routes=routes,
+            context=SimpleNamespace(skills=service, mode=mode),
         )
 
     container = ApplicationContainer(

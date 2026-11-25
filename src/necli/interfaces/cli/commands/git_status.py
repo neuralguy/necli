@@ -213,11 +213,9 @@ def build_status_line(state, extra: str = "") -> str:
     """Build the complete status line within the available terminal width"""
     session = state.session
     message_count = session.message_count
-    cache_tokens = int(getattr(session, "cache_read_tokens", 0) or 0) + int(
-        getattr(session, "subagent_cache_read_tokens", 0) or 0
-    )
-    input_tokens = session.input_tokens + session.subagent_input_tokens
-    output_tokens = session.output_tokens + session.subagent_output_tokens
+    cache_tokens = session.cache_read_tokens
+    input_tokens = session.input_tokens
+    output_tokens = session.output_tokens
     context_tokens = session.context_tokens
     # Model metadata and the selected provider must come from this terminal run,
     # not the global API configuration of another run.
@@ -237,7 +235,8 @@ def build_status_line(state, extra: str = "") -> str:
         if state.mascot_hooks is not None:
             state.mascot_hooks.context_ratio(context_tokens / context_limit)
 
-    cost = format_cost(session.total_cost)
+    cost = format_cost(cost=session.total_cost)
+    subagent_cost = session.subagent_cost
     provider_balance = ""
 
     if api_id:
@@ -266,17 +265,25 @@ def build_status_line(state, extra: str = "") -> str:
     message_text = ""
     io_text = ""
     cost_text = ""
+    subagent_text = ""
 
     if message_count > 0:
         message_text = f"{message_count}msg"
         io_text = (
-            f"↑{format_tokens(cache_tokens)}/{format_tokens(input_tokens)} "
-            f"↓{format_tokens(output_tokens)}"
+            f"main c{format_tokens(n=cache_tokens)} ↑{format_tokens(n=input_tokens)} "
+            f"↓{format_tokens(n=output_tokens)} ≈{format_cost(cost=session.total_cost - subagent_cost)}"
         )
         cost_text = f"≈{cost}"
 
-    usage = [item for item in (message_text, io_text, cost_text, context) if item]
-    removable = [cost_text, io_text, message_text]
+    if session.subagent_input_tokens or session.subagent_output_tokens or session.subagent_cache_read_tokens:
+        subagent_text = (
+            f"sub c{format_tokens(n=session.subagent_cache_read_tokens)} "
+            f"↑{format_tokens(n=session.subagent_input_tokens)} ↓{format_tokens(n=session.subagent_output_tokens)} "
+            f"≈{format_cost(cost=subagent_cost)}"
+        )
+
+    usage = [item for item in (message_text, io_text, subagent_text, cost_text, context) if item]
+    removable = [message_text, cost_text, io_text, subagent_text]
 
     budget = max(
         0,

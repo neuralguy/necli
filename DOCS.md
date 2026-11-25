@@ -60,7 +60,7 @@ These files own workflows and policies, independent of concrete HTTP clients, fi
 - **`application/prompts/`** — system prompt and context assembly: `__init__.py`, `assembler.py`, `builder.py`, `context.py`, `helpers.py`
 - **`application/providers/`** — provider administration and coordination: `__init__.py`, `service.py`
 - **`application/sessions/`** — sessions, transcript recording, compression and accounting: `__init__.py`, `accounting.py`, `compression.py`, `event_recorder.py`, `service.py`, `session.py`, `transcript.py`
-- **`application/skills/`** — skill activation and mode-specific instructions: `__init__.py`, `service.py`, `subagent_instructions.py`
+- **`application/skills/`** — skill activation and mode-specific instructions: `__init__.py`, `service.py`
 - **`application/tools/`** — tool execution services and model-facing schema projection: `execution.py`, `model_schemas.py`, `service.py`, `tool_calls.py`
 
 ### 1.3 Bootstrap
@@ -389,7 +389,7 @@ Routers are managed under `/models` and persisted in `apis.json`. After streamin
 
 `application/model_routes.py:ModelRouteResolver` derives the effective route from settings and the current main model. Named actions such as compression, autoprune, recap, `/poke`, `/commit`, reflection and insights can choose main or helper independently. Missing/unavailable helper configuration falls back to the main model.
 
-For subagents, an explicit task or preset model takes precedence. `scout` and `verify` default to the helper route, while `implement` and automatic `merge` use the main model. `model:"main"` explicitly selects the current main model. The image route supports fallback behavior or a mode that describes images before the main request. An image-model choice does not itself imply every model/API supports vision.
+For subagents, an explicit task or preset model takes precedence. `scout` and `verify` default to the helper route, while `implement` and automatic `merge` use the main model. Tasks either omit both `model` and `provider` to use configured role defaults or specify both with concrete IDs. `main` and `help` are not valid task model choices. The image route supports fallback behavior or a mode that describes images before the main request. An image-model choice does not itself imply every model/API supports vision.
 
 ## 6. Agent execution, streaming, and events
 
@@ -406,7 +406,7 @@ The central execution abstraction is `application/agent/loop_kernel.py:ModelTool
 
 `RunProfile` bundles these collaborators; `RunBudget` supplies an optional iteration ceiling; `ToolCatalogView` provides the effective registered schemas. On each iteration the loop checks stop policy, requests a response, appends it, extracts native tool calls, executes them as required, appends results, and decides whether to continue. It does not contain Telegram or terminal widgets.
 
-`application/agent/engine.py:AgentEngine` prepares and finalizes a turn around that loop. `AgentRun` (`application/agent/runner.py`) owns the execution context, events and close operation. Main-agent policy and streaming support live in adjacent `application/agent` modules. An absent `max_iterations` represents an unbounded main run. Main agents can complete ordinary conversation with one text message before any tool call in the current turn. After a tool call, and for working subagents, completion requires a successful `finish` tool call with a required string `text`, which supplies the final user-visible answer. Completion text is rendered as an ordinary assistant answer before the work summary. The control call is not displayed as a tool or counted as a work-tool invocation. Plain assistant text after a tool call receives a reminder to continue the task or call `finish`. Stop hooks and subagent answer contracts still apply to explicit completion. Cancellation, failures and resource budgets remain independent stop conditions
+`application/agent/engine.py:AgentEngine` prepares and finalizes a turn around that loop. `AgentRun` (`application/agent/runner.py`) owns the execution context, events and close operation. Main-agent policy and streaming support live in adjacent `application/agent` modules. An absent `max_iterations` represents an unbounded main run. Main agents can complete ordinary conversation with one text message before any tool call in the current turn. After a main-agent tool call, completion requires a successful `finish` tool call with a required string `text`, which supplies the final user-visible answer. Completion text is rendered as an ordinary assistant answer before the work summary. The control call is not displayed as a tool or counted as a work-tool invocation. Plain assistant text after a tool call receives a reminder to continue the task or call `finish`. Stop hooks still apply to main-agent completion. Subagents have no `finish` tool or built-in instructions about it and complete with ordinary text validated against their role's required headings. Cancellation, failures and resource budgets remain independent stop conditions
 
 ### 6.2 Request and response normalization
 
@@ -428,9 +428,9 @@ Cancellation can arrive from the terminal, a frontend command, a running tool or
 
 ### 6.5 Working view and background jobs
 
-The interactive UI presents one active `Working` region with time, request/tool activity and token usage. Background shell processes and subagent runs appear as independently cancellable work. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
+The interactive UI presents one active `Working` region with time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. Background shell processes and subagent runs appear as independently cancellable work. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
 
-The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
+The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields for background shell work by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Launching background subagents, including phased runs, automatically suspends the main agent in `waiting` status. If a response contains a subagent call, every non-subagent call in that response is discarded without execution, including calls listed before delegation and calls accompanying a failed launch. When subagent delegation is available, streaming tool execution waits for the complete response so earlier calls cannot execute before a later subagent call arrives. No further model request is made while a delegated run is active. Unrelated background completions cannot resume the main agent before all delegated runs finish. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
 
 ## 7. Tool system
 
@@ -502,6 +502,8 @@ The definitive tool availability is each `ToolPolicy.allowed_modes` plus any mod
 
 `application/planning/service.py:PlanService` owns plan operations over a `PlanRepository`. Plans contain a goal, steps and statuses (pending, in progress, done, skipped). The native `plan` tool supports creating and editing the active plan, adding/removing steps and updating progress. The repository persists the active plan in session data and restores it on resume. Plan changes are surfaced as typed events and as a terminal panel that can be expanded through `/plan`.
 
+The terminal omits `plan` command and result blocks from static scrollback and transcript replay. Updates remain visible in the live plan panel, and completion preserves one final plan snapshot
+
 Plan updates are stateful operations, not text that should be re-parsed from model prose. Invalid step references or inconsistent updates must leave the existing plan intact.
 
 ### 8.3 Permission decisions
@@ -560,7 +562,7 @@ A task selects `scout`, `implement` or `verify`. The default is `implement`. `me
 
 The shared role capability matrix controls exposed and executable tools. Scout has read, grep and web search. Implement has read, grep, shell, patch_file, create_file and expand_tool_result. Verify has read, grep, shell and expand_tool_result but no file-editing tools. Automatic merge has read, grep, patch and shell. Merge cannot be scheduled explicitly
 
-An explicit `model` ID or `"main"` and an optional role profile model override default routing. Only `scout`, `implement`, `verify` and automatic `merge` exist. Their prompts live in `resources/bundle/agents/<role>/AGENT.md`. `/agents` manages additional instructions and model choices for fixed roles, without changing their permissions or answer contracts. Load the mode-specific subagents skill before delegation and reload it after switching modes
+An explicit pair of concrete `model` and `provider` IDs overrides default routing. Omit both to use the configured role profile and default route. Task model shortcuts `"main"` and `"help"` are rejected. Only `scout`, `implement`, `verify` and automatic `merge` exist. Their prompts live in `resources/bundle/agents/<role>/AGENT.md`. `/agents` manages additional instructions and model choices for fixed roles, without changing their permissions or answer contracts. Load the mode-specific subagents skill before delegation and reload it after switching modes. The skill does not include a configured model or provider catalog
 
 ### 9.3 Input forms and dependencies
 
@@ -603,7 +605,7 @@ Swarm mode accepts only phased workflows:
 }
 ```
 
-`label` and `prompt` are required. Optional task fields are `role`, `model` and `acceptance`, plus `depends_on` in swarm mode. Dependencies use global **1-based task indexes** from earlier phases. Every swarm implement task requires a directly dependent verify task. Implement tasks require nonempty acceptance criteria. Phases with more than three tasks require a shared `brief` of at most 12,000 characters
+`label` and `prompt` are required. Optional task fields are `role`, `model`, `provider` and `acceptance`, plus `depends_on` in swarm mode. Specify `model` and `provider` together or omit both to use role defaults. Dependencies use global **1-based task indexes** from earlier phases. Every swarm implement task requires a directly dependent verify task. Implement tasks require nonempty acceptance criteria. Phases with more than three tasks require a shared `brief` of at most 12,000 characters
 
 The shared argument validator checks JSON Schema constraints before handlers run, including types, unknown fields, nonblank strings, duplicate dependencies and conditional requirements. The task parser resolves installed roles and checks cross-task semantics, including earlier-phase dependencies, verification coverage and the total task limit across phases. It does not repeat schema validation
 
@@ -623,7 +625,7 @@ This filter is defense in depth, not a security sandbox. Arbitrary interpreters 
 
 `application/agent/subagents/scheduler.py:subagent_budgets` currently returns a budget of **500,000 active-context tokens and one hour** for a one-task run, and **1,000,000 tokens and two hours** for a multi-task run. There is no fixed iteration count in this helper. These are execution budgets, not promises about model context support, price or duration.
 
-Results and progress are persisted per run under the resolved data root's `subagents/` directory. Terminal overlays expose task activity; `/tasks` exposes completed subagent runs. Background subagent execution uses the same supervisor completion/notification path as background shell work. Cancellation preserves worktrees with uncommitted changes or an uncertain clean state and records them in `recovery.json` and `RECOVERY.md`. This is not indefinite retention: startup cleanup still deletes expired subagent run directories after 14 days without checking recovery reports. Recover uncommitted files outside that directory before it expires
+Results and progress are persisted per run under the resolved data root's `subagents/` directory. Terminal overlays expose task activity; `/tasks` exposes completed subagent runs. Worker tool and activity events stay out of the main-agent transcript and working status. Subagent progress is delivered through run-scoped subagent events. Background subagent execution uses the same supervisor completion/notification path as background shell work. Cancellation preserves worktrees with uncommitted changes or an uncertain clean state and records them in `recovery.json` and `RECOVERY.md`. This is not indefinite retention: startup cleanup still deletes expired subagent run directories after 14 days without checking recovery reports. Recover uncommitted files outside that directory before it expires
 
 ## 10. Sessions, history, context, and usage
 
@@ -637,7 +639,7 @@ Each record carries a role and content plus execution metadata where appropriate
 
 `application/sessions/compression.py:CompressionService` records compression boundaries rather than simply deleting old messages. A compression summary can replace the old prefix for future model input, while archived session messages remain available for review and the active tail can be preserved. The record keeps the boundary message ID, compression type, round count, model, and summary. Full compression and partial compression share validation that prevents inconsistent boundaries.
 
-`/compress` runs a model-assisted summarization flow. Automatic context-safety compression is separately configured by the autoprune settings and can select a helper route. Compression changes the model's next prompt, not the historical amount of tokens already billed.
+`/compress` runs a model-assisted summarization flow. Its prompt requests a detailed engineering handoff rather than aggressive shortening, retaining per-file implementation changes, decision rationale, constraints, validation results, and pending work without a fixed word target. The existing Markdown section structure is preserved. Automatic context-safety compression uses the same prompt, is separately configured by the autoprune settings, and can select a helper route. Compression changes the model's next prompt, not the historical amount of tokens already billed
 
 ### 10.3 Pruning and token efficiency
 
@@ -649,11 +651,11 @@ Pruning applies to **provider request context**, not to the user's persisted con
 
 `application/sessions/accounting.py`, `infrastructure/session/tokens.py` and `token_counter.py` handle usage and estimates. The application records input, output and cache-related usage, with the provider's reported usage preferred when available. Estimated token counts and configured price metadata are approximations and can differ from actual vendor billing.
 
-The active working view, provider/model status, `/stats`, session previews and reports may show different aggregates because they cover different scopes: current request, current session, auxiliary subagents, or historical sessions. For routers, the selected child provider must be used for usage accounting. Never count a tool result twice merely because it was shown in multiple frontends.
+The active working view, provider/model status, `/stats`, session previews and reports may show different aggregates because they cover different scopes: current turn, current session, auxiliary subagents, or historical sessions. `Working` separates main-agent and subagent token usage, including persisted completed-turn replay. The input header separates their input, output, cache-read tokens and estimated costs when terminal width permits. `/stats` separates main-agent and subagent usage and costs in the current session and historical totals, with separate role/model rows even when both use the same model. The session view uses the available terminal width, placing main-agent metrics on the left and subagent metrics on the right on wide terminals, and stacking them on narrow terminals. For routers, the selected child provider must be used for usage accounting. Never count a tool result twice merely because it was shown in multiple frontends.
 
 ### 10.5 Session notes and exports
 
-`infrastructure/session/notes.py` manages session-local notes used to retain task context across turns. `/export` serializes an existing conversation for copying; it is not a live external database export. `/reflect` asks a model to review the current session and propose project-instruction improvements; applying changes to an `AGENTS.md` should remain a deliberate reviewed edit.
+`infrastructure/session/notes.py` manages session-local notes used to retain task context across turns. `/export` copies a Markdown snapshot of the conversation and subagent tool calls. Completed calls are interleaved by completion time, with each subagent block showing its model, token usage, arguments, output, and start/end times. Running calls are included immediately at the end of the snapshot in start-time order. Tool activity is persisted independently of the bounded UI history and does not enter the main model context. Previously copied snapshots do not update automatically. Older subagent archives without recorded tool timestamps cannot provide this timeline. `/reflect` asks a model to review the current session and propose project-instruction improvements; applying changes to an `AGENTS.md` should remain a deliberate reviewed edit
 
 ## 11. Persistent memory, skills, agent presets, and prompts
 
@@ -726,7 +728,7 @@ Input remains responsive during long model or tool operations. The command queue
 | `Ctrl+Space` | Refresh completion |
 | `@` in input | Start path/file completion where supported |
 
-Input handling also supports terminal clipboard workflows and pasted-image attachments through the terminal UI. Exact clipboard behavior depends on the host system and available clipboard utilities. Standard navigation keys work in the input buffer or an active overlay according to focus.
+Input handling also supports terminal clipboard workflows and pasted-image attachments through the terminal UI. Ctrl+V tries an image first, then plain text. Ctrl+P pastes only an image. Images are saved in the active session's repository-owned clipboard directory. Exact clipboard behavior depends on the host system and available clipboard utilities. Standard navigation keys work in the input buffer or an active overlay according to focus
 
 ### 12.3 Slash commands
 

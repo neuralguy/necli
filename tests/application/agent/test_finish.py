@@ -23,7 +23,7 @@ from necli.core.models.agent_events import (
 from necli.core.models.mode import AgentMode
 from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
 from necli.core.models.request import ModelRequest
-from necli.core.models.tools import ToolResult
+from necli.core.models.tools import ToolCall, ToolResult
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.finish import TOOL, execute_finish
 from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
@@ -204,29 +204,27 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
 
 @pytest.mark.parametrize("role, text", [("scout", "FINDINGS\nFound it\nIMPORTS\nNone"), ("implement", "IMPLEMENTATION\nDone\nCHANGED\nNone\nVERIFICATION\nChecked"), ("verify", "CHECKED\nRead\nGOAL\nNone\nOUTSTANDING\nNone"), ("merge", "Merged")])
 @pytest.mark.parametrize("malformed", [False, True])
-def test_subagent_requires_finish(monkeypatch, role, text, malformed):
-    """Require explicit completion for every auxiliary role and retain native results"""
+def test_subagent_completes_with_text(monkeypatch, role, text, malformed):
+    """Complete auxiliary roles with ordinary text and bounded format correction"""
     runner = make_runner(index=0, prompt="task", provider_id="sample", model_id="sample", proof="", event_sink=RecordingSink(), run_id="run", control=control(), lease=None, role=role)
     registry = ToolRegistry()
     registry.register(tool=TOOL)
     runner.catalog = RegistryToolCatalog(registry=registry, settings=SimpleNamespace(get=lambda *, key, default=None: default))
-    responses = [("plain answer", []), ("", [{"id": "end", "name": "finish", "args": {"text": text}}])]
+    responses = [(text, [])]
 
     if malformed and role != "merge":
-        responses.insert(1, ("", [{"id": "bad-end", "name": "finish", "args": {"text": "missing headings"}}]))
+        responses.insert(0, ("missing headings", []))
 
     async def request():
-        """Return plain text followed by explicit completion"""
+        """Return scripted ordinary answers"""
         return responses.pop(0)
 
-    async def execute(*, calls):
-        """Use the actual finish handler for auxiliary completion"""
-        return [execute_finish(call=call) for call in calls]
-
     monkeypatch.setattr(runner, "_call_model_with_retry", request)
-    monkeypatch.setattr(runner, "_execute_tool_calls", execute)
-    assert any(schema["function"]["name"] == "finish" for schema in runner._tools_schema())
+    assert not any(schema["function"]["name"] == "finish" for schema in runner._tools_schema())
+    assert "`finish`" not in runner._build_system_prompt()
+    rejected = asyncio.run(runner._execute_tool_calls(calls=[ToolCall(tool_name="finish", command="finish", args={"text": text})]))
+    assert rejected[0].status == "error"
     iterations = len(responses)
     assert asyncio.run(runner._run_kernel()) == (text, iterations, None)
-    assert any(isinstance(message, HumanMessage) and "finish" in message.content for message in runner.messages)
-    assert any(isinstance(message, ToolMessage) and message.tool_call_id == "end" for message in runner.messages)
+    assert not any(isinstance(message, HumanMessage) and "finish" in message.content for message in runner.messages)
+    assert not any(isinstance(message, ToolMessage) for message in runner.messages)

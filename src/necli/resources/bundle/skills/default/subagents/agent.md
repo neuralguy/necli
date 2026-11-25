@@ -1,21 +1,24 @@
 # Subagents: agent mode
 
-The main agent decides the task and checks the result. Use a subagent when an independent context is useful; do not delegate trivial work merely to avoid doing it.
+Use a subagent when an independent context is useful: for discovery, simple independent tasks
 
 ## Invocation
 
 `subagent` accepts **one** task, never `phases`:
+`{"label":"bounded task","role":"scout","prompt":"What to inspect"}`
 
-`{"label":"bounded task","role":"scout","prompt":"What to inspect","model":"main"}`
+Fields: required `label` and `prompt`. Optional `role`, `acceptance`, `model`, `provider`. Default role is `implement`, this role requires a nonempty `acceptance` list of observable requirements. Omit both `model` and `provider` to use the configured role defaults, or specify both with a concrete model ID and provider ID only when the user has specified them. `main` and `help` are not valid model choices
+Only one subagent can be active at a time. later tasks may run sequentially
 
-Fields: required `label` and `prompt`; optional `role`, `acceptance`, `model`. Default role is `implement`; this role requires a nonempty `acceptance` list of observable requirements. Only one subagent can be active at a time; later tasks may run sequentially. No obligatory verification layer in this mode.
 
 ## Delegation rules
 
 - Assign one concrete objective with a bounded scope. For implementations, include measurable acceptance criteria.
-- `scout` locates the relevant files, ranges and imports; `implement` makes and tests the change; `verify` checks independently. Only `scout`, `implement`, `verify` and automatic `merge` exist. `/agents` can add instructions and a model to a fixed role without changing its permissions or output contract
-- Default models: `scout` and `verify` use helper, `implement` uses main. `model:"main"` forces the current main model; an explicit listed ID overrides the default.
-- Tool sets: scout `grep, read, web_search`; implement `grep, read, shell, patch_file, create_file, expand_tool_result`; verify `grep, read, shell, expand_tool_result`.
-- Scouts, implementers and verifiers cannot use Git. The automatically scheduled `merge` role is not available for manual invocation. No subagent uses `cd`.
-- A subagent answers in its role's fixed format; do not ask it to invent its own rules.
-- Do not work on the same delegated scope until its result is delivered; never poll or sleep for progress.
+- `scout` locates the relevant files, ranges and imports
+- `implement` makes and tests the change
+- `verify` checks independently 
+- Default roles: `scout`, `implement`, `verify`. If you see another - it is user's custom roles, use it when needed
+- Tool sets: scout `grep, read, web_search`. implement `grep, read, shell, patch_file, create_file, expand_tool_result`. verify `grep, read, shell, expand_tool_result`
+- Subagents cannot use Git. No subagent uses `cd`
+- A subagent answers in its role's fixed format
+- Do not ask it to invent its own rules. You must give a task without specific instructions how to do it

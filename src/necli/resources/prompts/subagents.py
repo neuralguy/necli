@@ -24,27 +24,19 @@ def build_subagent_system_extension(
         )
     else:
         workspace = (
-            f"Working directory: {working_dir} (shared). "
+            f"Working directory: {working_dir}\n"
             "Write only to your assigned independent files.\n"
         )
 
     prompt = (
-        "\n\n━━━ SUBAGENT ━━━\n"
-        "You are an autonomous worker with one bounded task. Do not ask the user questions. "
-        "You cannot refuse or return BLOCKED: complete every feasible part and report "
-        "unresolved facts within the required answer sections.\n"
+        "You are an autonomous worker with one bounded task. Do not ask questions. "
+        "You cannot refuse: complete every feasible part.\n"
         f"{workspace}"
-        + ("Merge role only: Git is permitted exclusively in your assigned integration worktree "
-         "for merge/status/diff/add/commit and read-only inspection. "
-         if role == "merge" else
-         "Git is forbidden in every form, including git status, diff and log. ")
+        + "Git is forbidden in every form, including git status, diff and log. " if role != "merge" else ""
         + "Never use cd: the tool already starts in your working directory.\n"
-        + "Use grep for searches and read for file contents, not shell commands such as "
-        "grep, cat, sed, head, tail or find. Modify files with native patch_file/create_file, "
-        "never shell redirection. Do not write comments or refactor unrelated code.\n"
-        "Read only useful ranges, reuse dependency findings, and batch independent tool calls. "
-        "Stop as soon as the task's acceptance criteria are satisfied by calling finish with text containing the required final answer. Ordinary text does not complete a worker task. "
-        f"Shell has no background mode here and foreground commands time out at {foreground_timeout_seconds:g}s.\n"
+        + "Use grep for searches and read for file contents, NOT shell commands such as grep, cat, sed, head, tail or find. "
+        "Stop as soon as the task's acceptance criteria are satisfied by returning an ordinary text response in the required final-answer format. "
+        f"Shell commands time out at {foreground_timeout_seconds:g}s.\n"
     )
 
     prompt += "\n" + files(package="necli.resources.bundle").joinpath("agents", role, "AGENT.md").read_text(encoding="utf-8")
@@ -59,8 +51,7 @@ def build_subagent_system_extension(
     if brief:
         prompt += (
             "\n━━━ PHASE BRIEF ━━━\n"
-            "Follow ONLY the numbered task assigned in your task prompt; "
-            "the other sections belong to peers.\n"
+            "Follow ONLY the numbered task assigned in your task prompt, the other sections belong to peers.\n"
             f"{brief}\n"
         )
     if dependency_context:
@@ -70,9 +61,8 @@ def build_subagent_system_extension(
             f"{dependency_context}\n"
         )
     prompt += (
-        "\nDo not poll or sleep while waiting for peer agents. "
         "Only explicitly declared dependencies grant access to preceding results.\n"
-        "Answer in the task language. Section headings remain in English.\n"
+        "Answer only in English.\n"
     )
     if wave_size <= 1:
         prompt += "There are no concurrent peers in this wave.\n"

@@ -293,6 +293,9 @@ def show_command(
     skipped: bool = False,
 ):
     """Render and store one tool command"""
+    if tool_name == "plan":
+        return
+
     if args is None:
         args = {}
 
@@ -369,7 +372,7 @@ def _compact_preview_content(
 
         out.append(
             Text(
-                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ')}{_i18n(key='compact.lines_n', n=n)}",
+                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} {_i18n(key='compact.lines_n', n=n)}",
                 style=t(role="info"),
             )
         )
@@ -487,7 +490,14 @@ def _compact_preview_content(
             )
 
         for i, ln in enumerate(head, start=offset + 1):
-            num = Text(f"      {str(i).rjust(num_w)} ", style=t(role="fg_primary"))
+            if i == offset + 1 and offset == 0:
+                num = Text(
+                    text=f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} {i} ",
+                    style=t(role="fg_primary"),
+                )
+            else:
+                num = Text(f"      {str(i).rjust(num_w)} ", style=t(role="fg_primary"))
+
             out.append(num + Text(ln))
 
         if offset == 0 and total > len(head):
@@ -526,8 +536,8 @@ def _compact_preview_content(
                 styled_count_text(
                     message=_i18n(key="compact.queries_n", n=len(queries)),
                     n=len(queries),
-                    prefix=f"{indent}\u23bf ",
-                    base_style=f"italic {t(role='dim_text')}",
+                    prefix=f"{indent}{ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} ",
+                    base_style=t(role="dim_text"),
                     number_style=f"bold {t(role='info')}",
                 )
             ]
@@ -536,7 +546,7 @@ def _compact_preview_content(
 
         for i, query in enumerate(queries):
             if i == 0:
-                prefix = "\u23bf "
+                prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ").rstrip() + " "
             else:
                 prefix = "  "
 
@@ -594,7 +604,7 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
             else:
                 suffix = str(requested_lines)
 
-        line = Text(f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ')}", style=t(role="info"))
+        line = Text(f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} ", style=t(role="info"))
         line.append(
             _relative_display_path(path=path, workdir=get_working_dir()),
             style=_renderer_file_link_style(raw_path=path, base_color="info", resolve_path=resolve_path),
@@ -626,7 +636,7 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
 
     for i, txt in enumerate(info_texts):
         if i == 0:
-            prefix = "\u23bf "
+            prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ").rstrip() + " "
         else:
             prefix = "  "
 
@@ -689,7 +699,7 @@ def _compact_memory_preview(result: ToolResult) -> list | None:
     if meta_parts:
         out.append(
             Text(
-                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ')}{', '.join(meta_parts)}",
+                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} {', '.join(meta_parts)}",
                 style=t(role="info"),
             )
         )
@@ -749,7 +759,7 @@ def _compact_memory_catalog_preview(result: ToolResult) -> list | None:
 
     for i, line in enumerate(head):
         if i == 0:
-            prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ")
+            prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ").rstrip() + " "
             style = t(role="info")
         else:
             prefix = "   "
@@ -822,7 +832,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
 
         out.append(
             Text(
-                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ')}{summary}",
+                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} {summary}",
                 style=t(role="warning"),
             )
         )
@@ -1369,20 +1379,10 @@ def _show_tool_compact(
             sum_color = t(role="info")
 
         lines = summary.split("\n")
-        single = len(lines) == 1
+        indent = "  "
+        prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ").rstrip() + " "
 
-        for i, line in enumerate(lines):
-            if single:
-                indent = "  "
-                prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ")
-            else:
-                indent = "  "
-
-                if i == len(lines) - 1:
-                    prefix = ui_for_render().get("symbols.tree_last", "└─ ")
-                else:
-                    prefix = ui_for_render().get("symbols.tree_branch", "├─ ")
-
+        for line in lines:
             rendered = Text(f"{indent}{prefix}{line}", style=sum_color)
 
             if "ctrl+o" in line.lower():
@@ -1408,6 +1408,9 @@ def show_tool_combined(
     subtitle: str = "",
 ):
     """Render one panel with command arguments above its result output"""
+    if call.tool_name == "plan":
+        return
+
     tool_name = call.tool_name
     args = call.args
     cmd = call.command.strip()
@@ -1516,7 +1519,7 @@ def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
 
         for i, (path, suffix) in enumerate(info_items):
             if i == 0:
-                prefix = "\u23bf "
+                prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ").rstrip() + " "
             else:
                 prefix = "  "
 
@@ -1544,8 +1547,8 @@ def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
             styled_count_text(
                 message=_i18n(key=count_key, n=n),
                 n=n,
-                prefix=f"{indent}\u23bf ",
-                base_style=f"italic {t(role='dim_text')}",
+                prefix=f"{indent}{ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} ",
+                base_style=t(role="dim_text"),
                 number_style=f"bold {t(role='info')}",
             )
         )

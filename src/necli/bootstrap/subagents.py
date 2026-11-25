@@ -7,12 +7,12 @@ from pathlib import Path
 from necli.infrastructure.subagents.progress import ProgressStoreFactory
 from necli.application.workspace_context import get_working_dir
 from necli.application.agent.subagents.scheduler import SubagentScheduler
-from necli.application.skills.subagent_instructions import format_subagent_instructions
 from necli.application.agent.subagents.roles import role_has_tool
 from necli.application.model_access import ApplicationModelAccess
 from necli.application.presets.service import AgentPresetService
 from necli.core.models.mode import AgentMode
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.core.ports.events import NullEventSink
 from necli.infrastructure.presets.filesystem import FilesystemAgentPresetRepository
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
@@ -84,6 +84,9 @@ def make_subagent_worker_resources(
     background_process_control, model_gateway, worker_event_sink=None,
 ):
     """Compose private role-restricted child tools and model access for a run."""
+    if worker_event_sink is None:
+        worker_event_sink = NullEventSink()
+
     child_catalog = _SubagentCatalog(registry=registry, settings=settings)
     model_access = ApplicationModelAccess(
         schema_provider=lambda *, mode: get_tool_schemas(
@@ -126,7 +129,7 @@ def make_subagent_worker_resources(
         worker_catalog = _SubagentCatalog(registry=worker_registry, settings=settings)
         worker_executor = RegistryToolExecutor(
             registry=worker_registry, catalog=worker_catalog, settings=settings,
-            permission_policy=context.permission_policy, event_sink=worker_event_sink or context.event_handler,
+            permission_policy=context.permission_policy, event_sink=worker_event_sink,
             hooks=hooks, diagnostics=diagnostics,
             cancellation_factory=lambda: control.cancel_scope,
             mode=AgentMode.PLANNING, handler_context=_handler_directory,
@@ -137,28 +140,20 @@ def make_subagent_worker_resources(
     return child_catalog, model_access, make_worker_executor
 
 
-def configure_subagent_skill(*, context, model, providers, model_routes) -> None:
+def configure_subagent_skill(*, context) -> None:
     """Bind an up-to-date, mode-specific skill view to this agent run."""
     if context.skills is None or context.mode not in {"agent", "swarm"}:
         return
 
     def render(skill):
-        enabled_models = []
-        for provider in providers.list_providers():
-            if not provider.enabled:
-                continue
-            for available in provider.models:
-                if providers.resolve_model(query=available.model_id) == (available.provider_id, available.model_id):
-                    enabled_models.append(available.model_id)
-        helper_route = model_routes.effective_route(
-            kind="helper", main_provider=model.provider_id, main_model=model.model_id,
-        )
+        """Read the delegation instructions for the current mode"""
         variant = skill.path / f"{context.mode}.md"
-        template = variant.read_text(encoding="utf-8") if variant.is_file() else skill.body
-        return format_subagent_instructions(
-            template=template, models=enabled_models,
-            helper_model=helper_route.model_id, main_model=model.model_id,
-        )
+
+        if variant.is_file():
+            return variant.read_text(encoding="utf-8").strip()
+
+        return skill.body.strip()
+
     context.skills.configure_subagents(mode=context.mode, renderer=render)
 
 
@@ -173,10 +168,7 @@ def make_subagent_handler_factory(
     provisioner = create_workspace_provisioner()
 
     def factory(*, context, model, catalog, executor, background):
-        configure_subagent_skill(
-            context=context, model=model, providers=providers,
-            model_routes=model_routes,
-        )
+        configure_subagent_skill(context=context)
         child_catalog, model_access, make_worker_executor = make_subagent_worker_resources(
             context=context, registry=registry, settings=settings, hooks=hooks,
             diagnostics=diagnostics, memory_repository=memory_repository,

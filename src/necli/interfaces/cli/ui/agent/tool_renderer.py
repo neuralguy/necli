@@ -6,6 +6,7 @@ from necli.core.ports.tokens import TokenCounter
 from necli.interfaces.shared.localization import Localization
 from rich.text import Text
 
+from necli.interfaces.cli.ui.configuration.settings import UIConfig
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.formatting import format_tokens
@@ -25,7 +26,16 @@ def result_list_preview(*, result: ToolResult, expanded: bool, ui: UiDependencie
     else:
         shown = rows[:2]
 
-    out = [Text(text=f"      {line.strip()}", style=t(role="dim_text", settings=ui.settings)) for line in shown]
+    out = []
+
+    for index, line in enumerate(shown):
+        if index == 0:
+            prefix = f"  {UIConfig(settings=ui.settings).get(path='symbols.summary_prefix', default='⎿ ').rstrip()} "
+        else:
+            prefix = "      "
+
+        out.append(Text(text=f"{prefix}{line.strip()}", style=t(role="dim_text", settings=ui.settings)))
+
     remaining = len(rows) - len(shown)
 
     if remaining:
@@ -241,6 +251,9 @@ def compact_summary_line(
         first_line = clip_visible(s=(result.output or "").strip().split("\n")[0], width=80)
         return first_line or ui.localization.t(key="compact.error")
 
+    if tool_name == "subagent":
+        return args.get("label", "")
+
     if tool_name in ("web_search", "web_fetch"):
         if result is not None:
             data = result.data
@@ -352,6 +365,8 @@ def compact_summary_line(
 
                 if text.startswith(("✓", "⚠", "✗")) or "patch" in text.lower():
                     return clip_visible(s=text, width=100)
+
+            return clip_visible(s=(result.output or "").strip().split("\n", 1)[0], width=100)
 
         return ""
 

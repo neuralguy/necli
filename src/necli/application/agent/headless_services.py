@@ -8,6 +8,7 @@ from necli.core.models.streaming import Completed
 from necli.application.prompts.context import TOKEN_LIMIT_CONTINUATION
 from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.turn import mark_model_request, mark_response_processing, mark_tool_execution
+from necli.application.agent.working import wait_for_background
 from necli.core.models.agent import TurnResult, TurnState
 from necli.application.agent.loop_kernel import LoopStop, RunProfile, finish_text, has_work_calls
 from necli.application.agent.model_request import CanonicalModelRequestAdapter
@@ -144,6 +145,10 @@ class HeadlessTurnState:
                 self.finished = result.output
                 return LoopStop(reason="fatal_tool")
 
+        if wait_for_background(ctx=self.context, results=results):
+            self.conversation.record_tool_results(results=self.model.canonical_request.tool_results)
+            return LoopStop(reason="waiting_background")
+
         text = finish_text(results=results)
 
         if text is not None:
@@ -163,7 +168,7 @@ class HeadlessTurnState:
         background_notice = ""
         background_notifications = []
 
-        if finish_text(results=self.results) is None:
+        if finish_text(results=self.results) is None and not any(result.data.get("wait_for_background") for result in self.results):
             background_notice, background_notifications = partition_background_results(results=self.background.drain(), context=self.context)
 
         extras = _build_result_extras(working_dir=self.context.working_dir, step_tracker=self.context.step_tracker, ctx=self.context)
@@ -207,6 +212,9 @@ class HeadlessTurnState:
 
     def finish(self, *, request, outcome):
         """Return the final result using captured stop-hook output"""
+        if outcome.stop_reason == "waiting_background":
+            return TurnResult(text="", state=TurnState.WAITING_BACKGROUND, tool_results=tuple(self.results))
+
         text = getattr(self, "finished", sanitize_response(outcome.response.content))
         usage = outcome.response.usage_metadata
         return TurnResult(text=text, state=TurnState.COMPLETED, usage=TokenUsage(input_tokens=usage.get("input_tokens", 0), output_tokens=usage.get("output_tokens", 0), cache_read_tokens=usage.get("cache_read_tokens", 0)), tool_results=tuple(self.results))

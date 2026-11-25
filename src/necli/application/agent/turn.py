@@ -27,6 +27,7 @@ _ALLOWED_TRANSITIONS = {
         TurnState.FAILED,
     },
     TurnState.EXECUTING_TOOLS: {
+        TurnState.WAITING_BACKGROUND,
         TurnState.REQUESTING_MODEL,
         TurnState.PROCESSING_RESPONSE,
         TurnState.FINALIZING,
@@ -143,7 +144,7 @@ class AgentTurn:
 
             if interrupted:
                 self._terminate(state=TurnState.INTERRUPTED)
-            else:
+            elif self.state is not TurnState.WAITING_BACKGROUND:
                 self._terminate(state=TurnState.COMPLETED)
 
             return TurnResult(

@@ -4,6 +4,36 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.3.0] — 2026-10-12
+
+Version 3.3 tightens the subagent turn contract and separates delegated work from the main transcript
+
+### Added
+
+- **A `provider` override in the subagent schema**
+- **Subagent actions in `/export`**
+- **Separate statistics for subagents**
+
+### Changed
+
+- **Calling subagents switches the run to waiting automatically**, and further tool execution in that turn is forbidden
+- **The subagent block shows the task label instead of the prompt**, with a reworked layout and normalized tool blocks
+- The compression prompt is more detailed, spinners were removed from subagent and command rows, and empty patches are not displayed
+- Agent and subagent prompts were revised
+
+### Fixed
+
+- Fixed subagent calls leaking into the main log
+- Fixed subagent schema incompatibility with ChatGPT OAuth
+- Fixed photo paste
+
+### Removed
+
+- Removed the `main` and `helper` variants from the subagent schema
+- Removed `finish` from subagents
+- Removed the model list from the bundled subagents skill
+- Removed automatic exit from Git after a commit
+
 ## [3.2.0] — 2026-10-12
 
 Version 3.2 introduces explicit turn completion and cleans up tool block presentation

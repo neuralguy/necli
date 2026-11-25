@@ -1269,7 +1269,6 @@ async def git_interactive(*, workdir: str, git: GitRepository, shell: Shell | No
     """Run the interactive Git workflow"""
     notice = ""
     error = ""
-    ran = False
     reopen: tuple[str, int] | None = None
 
     while True:
@@ -1307,18 +1306,6 @@ async def git_interactive(*, workdir: str, git: GitRepository, shell: Shell | No
                 summary.append(tr(key="git.clean"))
 
             Console().print(summary)
-            return
-
-        if ran and not snapshot.files:
-            for line in (notice, error):
-                if line:
-                    style = "green"
-
-                    if line is error:
-                        style = "red"
-
-                    Console().print(Text(line, style=style))
-
             return
 
         overlay = GitOverlay(
@@ -1421,5 +1408,3 @@ async def git_interactive(*, workdir: str, git: GitRepository, shell: Shell | No
                 notice = tr(key=f"git.done.reset.{action.reset_mode}", sha=sha)
         except GitError as exc:
             error = str(exc)
-        else:
-            ran = True

@@ -161,6 +161,17 @@ def _add_subagent_model_stats(
         model_stats["input_tokens"] += tokens["input_tokens"]
         model_stats["output_tokens"] += tokens["output_tokens"]
         model_stats["cost"] += cost
+        subagent_stats = stats["subagents_by_model"].setdefault(
+            model, {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cost": 0.0}
+        )
+        subagent_stats["input_tokens"] += tokens["input_tokens"]
+        subagent_stats["output_tokens"] += tokens["output_tokens"]
+        subagent_stats["cache_read_tokens"] += tokens["cache_read_tokens"]
+        subagent_stats["cost"] += cost
+        stats["subagent_input_tokens"] += tokens["input_tokens"]
+        stats["subagent_output_tokens"] += tokens["output_tokens"]
+        stats["subagent_cache_read_tokens"] += tokens["cache_read_tokens"]
+        stats["subagent_cost"] += cost
         stats["total_input_tokens"] += tokens["input_tokens"]
         stats["total_output_tokens"] += tokens["output_tokens"]
         stats["total_cost"] += cost
@@ -200,6 +211,7 @@ def _save_history(session: Any, *, directory: Path) -> None:
             getattr(session, "subagent_cache_read_tokens", 0) or 0
         ),
         "subagent_runs": session.subagent_runs,
+        "subagent_activity": session.subagent_activity,
         "subagent_usage": session.subagent_usage,
     }
     path = directory / "history.json"
@@ -332,6 +344,7 @@ def _load_from_dir(session_dir: Path, *, session_factory: Callable, token_counte
             if isinstance(tokens, dict)
         }
 
+    session.subagent_activity = data.get("subagent_activity", [])
     raw_subagent_runs = data.get("subagent_runs", [])
 
     if isinstance(raw_subagent_runs, list):
@@ -756,6 +769,11 @@ def _empty_statistics(days: int | None = None) -> dict:
         "total_input_tokens": 0,
         "total_output_tokens": 0,
         "total_cost": 0.0,
+        "subagent_input_tokens": 0,
+        "subagent_output_tokens": 0,
+        "subagent_cache_read_tokens": 0,
+        "subagent_cost": 0.0,
+        "subagents_by_model": {},
         "by_model": {},
     }
 

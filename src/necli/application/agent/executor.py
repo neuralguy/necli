@@ -15,10 +15,19 @@ async def execute_and_show_async(
 ) -> list[ToolResult]:
     """Execute through the turn executor that owns permissions and call lifecycle"""
     results = []
+    has_subagents = any(call.tool_name == "subagent" for call in calls)
     event_handler.emit(event=ToolBatchStarted(calls=tuple(calls)))
 
     try:
         for call in calls:
+            if (has_subagents and call.tool_name != "subagent") or context.has_running_subagents() or any(result.status == "ok" and result.data.get("wait_for_background") for result in results):
+                results.append(ToolResult(
+                    name=call.tool_name, status="error", exit_code=1, command=call.command,
+                    source_call_id=call.id,
+                    output="Discarded because this response delegates to subagents or a delegated run is active",
+                ))
+                continue
+
             mark_tool_execution()
             result = await context.tool_executor.execute(call=call, working_directory=Path(context.working_dir))
             result.source_call_id = call.id

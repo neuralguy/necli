@@ -1,5 +1,6 @@
 import time
 import uuid
+from copy import deepcopy
 from datetime import datetime
 
 from necli.application.sessions.accounting import UsageAccounting
@@ -179,6 +180,7 @@ class Session:
         self.subagent_output_tokens: int = 0
         self.subagent_cache_read_tokens: int = 0
         self.subagent_runs: list[dict] = []
+        self.subagent_activity: list[dict] = []
         self.subagent_usage: dict[str, dict[str, int]] = {}
         self.accounting = UsageAccounting(pricing=pricing)
         self.token_counter = token_counter
@@ -203,6 +205,7 @@ class Session:
             getattr(source, "subagent_cache_read_tokens", 0) or 0
         )
         self.subagent_runs = [dict(run) for run in source.subagent_runs]
+        self.subagent_activity = deepcopy(x=source.subagent_activity)
         self.subagent_usage = {
             model: dict(tokens) for model, tokens in source.subagent_usage.items()
         }

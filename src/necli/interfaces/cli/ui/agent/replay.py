@@ -370,6 +370,17 @@ def _replay_item(
         details.append(f"↓{output_prefix}{format_tokens(n=output_tokens)}", style=theme(role="fg_primary"))
         _out().print(header)
         _out().print(details)
+        subagent_input = int(p.get("subagent_input_tokens", 0))
+        subagent_output = int(p.get("subagent_output_tokens", 0))
+        subagent_cache = int(p.get("subagent_cache_read_tokens", 0))
+
+        if subagent_input or subagent_output or subagent_cache:
+            _out().print(Text(
+                f"  ⎿ {tr(key='stats.metric_subagents')} · c{format_tokens(n=subagent_cache)} "
+                f"↑{format_tokens(n=subagent_input)} ↓{format_tokens(n=subagent_output)}",
+                style=theme(role="fg_primary"),
+            ))
+
         return
 
     if kind == "compressed":
