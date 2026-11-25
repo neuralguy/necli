@@ -15,7 +15,7 @@ from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
 from necli.interfaces.cli.ui.rendering import _raw_ends_blank, _renderable_ends_blank
 from necli.interfaces.cli.ui.rows import RowGroup
-from necli.interfaces.cli.ui.text_layout import clip_visible
+from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width
 
 _STATIC_QUEUE_MAX = 500
 ROW_WINDOW_SIZE = 4
@@ -318,7 +318,7 @@ class ShellOutputMixin:
         """Return queued-message card capacity for the current terminal"""
         rows = self._term_rows()
         reserved = self._input_height() + 2 + self._below_height() + 1
-        return max(2, min(3, ((rows + 1) // 2 - reserved) // 2))
+        return max(2, min(3, ((rows + 1) // 2 - reserved) // 2)) + 1
 
     def _visible_queued_messages(self) -> list[tuple[str, bool]]:
         """Return visible queued messages and summary rows"""
@@ -337,10 +337,17 @@ class ShellOutputMixin:
     def _queued_fragments(self):
         """Build prompt-toolkit fragments for queued messages"""
         rows = self._visible_queued_messages()
+
+        if not rows:
+            return []
+
+        width = self._width()
+        indent = " " * min(2, max(0, width - 1))
+        card_width = max(0, width - visible_width(s=indent) - 2)
         out: list[tuple[str, str]] = []
-        width = max(1, self._width() - 6)
         card_count = sum(not summary for _message, summary in rows)
         card_index = 0
+        number_width = len(str(len(self._queued_messages)))
 
         for message, summary in rows:
             if out:
@@ -349,18 +356,31 @@ class ShellOutputMixin:
             text = " ".join(message.split())
 
             if summary:
-                out.append(("class:queue.summary", f"  {text}"))
+                out.append(
+                    (
+                        "class:queue.summary",
+                        indent + clip_visible(
+                            s=text, width=max(0, width - visible_width(s=indent))
+                        ),
+                    )
+                )
                 continue
 
             card_index += 1
-            level = 3 - card_count + card_index
+            number = len(self._queued_messages) - card_count + card_index
+            prefix = clip_visible(
+                s=f"│ {number:>{number_width}}  ", width=card_width, tail=""
+            )
+            text_width = max(0, card_width - visible_width(s=prefix) - 1)
+            preview = clip_visible(s=text, width=text_width)
+            padding = " " * max(
+                0, card_width - visible_width(s=prefix) - visible_width(s=preview)
+            )
             out.extend(
                 [
-                    ("", "  "),
-                    (
-                        f"class:queue.card.{level}",
-                        f" {clip_visible(s=text, width=width)} ",
-                    ),
+                    ("", indent),
+                    ("class:queue.card class:queue.number", prefix),
+                    ("class:queue.card", preview + padding),
                 ]
             )
 

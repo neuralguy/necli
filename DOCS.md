@@ -47,7 +47,7 @@ This inventory lists the source files, resource files, and tests in the supplied
 These files own workflows and policies, independent of concrete HTTP clients, filesystem repositories, and terminal widgets.
 
 - **`application/`** — context pruning, conversation and model services: `__init__.py`, `autoprune_policy.py`, `context_pruner.py`, `conversation.py`, `diagnostics.py`, `history_mapper.py`, `model_access.py`, `model_helpers.py`, `model_images.py`, `model_invocation.py`, `model_routes.py`, `workspace_context.py`
-- **`application/agent/`** — agent turn ownership, streaming, execution and lifecycle: `__init__.py`, `commit_agent.py`, `context.py`, `dependencies.py`, `engine.py`, `executor.py`, `file_changes.py`, `headless_services.py`, `interactive_lifecycle.py`, `interactive_services.py`, `lifecycle_operations.py`, `loop_kernel.py`, `main_lifecycle.py`, `main_policies.py`, `messages.py`, `model_request.py`, `native_tool_stream.py`, `project_stats.py`, `requests.py`, `runner.py`, `runtime.py`, `sanitizer.py`, `stream.py`, `stream_execution.py`, `stream_parser.py`, `stream_request.py`, `streaming.py`, `subagent_api.py`, `telemetry.py`, `turn.py`, `working.py`
+- **`application/agent/`** — agent turn ownership, streaming, execution and lifecycle: `__init__.py`, `context.py`, `dependencies.py`, `engine.py`, `executor.py`, `file_changes.py`, `headless_services.py`, `interactive_lifecycle.py`, `interactive_services.py`, `lifecycle_operations.py`, `loop_kernel.py`, `main_lifecycle.py`, `main_policies.py`, `messages.py`, `model_request.py`, `native_tool_stream.py`, `project_stats.py`, `requests.py`, `runner.py`, `runtime.py`, `sanitizer.py`, `stream.py`, `stream_execution.py`, `stream_parser.py`, `stream_request.py`, `streaming.py`, `subagent_api.py`, `telemetry.py`, `turn.py`, `working.py`
 - **`application/agent/subagents/`** — task execution graph, role capabilities, answer contracts, change reports and integration review: `__init__.py`, `changes.py`, `contracts.py`, `control.py`, `format.py`, `integration_review.py`, `orchestrator.py`, `roles.py`, `scheduler.py`, `specs.py`
 - **`application/frontend/`** — frontend-facing application services, contracts and maintenance: `contracts.py`, `dependencies.py`, `maintenance.py`, `runtime.py`, `session_service.py`
 - **`application/insights/`** — session analytics and report generation: `__init__.py`, `metrics.py`, `schema.py`, `service.py`, `sessions.py`
@@ -75,7 +75,7 @@ These files own workflows and policies, independent of concrete HTTP clients, fi
 
 - **`core/`** — `__init__.py`, `json_parser.py`, `model_mapper.py`
 - **`core/models/`** — `__init__.py`, `agent.py`, `agent_events.py`, `agent_exceptions.py`, `background.py`, `constants.py`, `desktop.py`, `effects.py`, `events.py`, `filesystem.py`, `git.py`, `interaction.py`, `memory.py`, `messages.py`, `mode.py`, `permission.py`, `planning.py`, `primitives.py`, `prompts.py`, `provider_definitions.py`, `provider_messages.py`, `providers.py`, `request.py`, `session.py`, `skills.py`, `streaming.py`, `subagents.py`, `telegram.py`, `telemetry.py`, `tools.py`, `update.py`, `usage.py`, `workspace.py`
-- **`core/ports/`** — `__init__.py`, `background.py`, `cancellation.py`, `desktop.py`, `diagnostics.py`, `events.py`, `frontend_settings.py`, `git.py`, `hooks.py`, `interaction.py`, `memory.py`, `model.py`, `model_access.py`, `onboarding.py`, `permission.py`, `plans.py`, `pricing.py`, `providers.py`, `result_cache.py`, `session.py`, `session_notes.py`, `settings.py`, `skills.py`, `subagents.py`, `telemetry.py`, `tokens.py`, `tools.py`, `update.py`, `user_prompts.py`, `workspace.py`
+- **`core/ports/`** — `__init__.py`, `background.py`, `cancellation.py`, `desktop.py`, `diagnostics.py`, `events.py`, `frontend_settings.py`, `git.py`, `hooks.py`, `interaction.py`, `memory.py`, `model.py`, `model_access.py`, `onboarding.py`, `permission.py`, `plans.py`, `pricing.py`, `providers.py`, `result_cache.py`, `session.py`, `session_notes.py`, `settings.py`, `skills.py`, `subagents.py`, `telemetry.py`, `tokens.py`, `tools.py`, `telegram_pool.py`, `update.py`, `user_prompts.py`, `workspace.py`
 
 ### 1.5 Infrastructure packages
 
@@ -136,14 +136,14 @@ These files are packaged content, not runtime state; user-owned versions of prom
 - **`resources/bundle/skills/default/frontend-design/`** — `SKILL.md`
 - **`resources/bundle/skills/default/pptx-mastery/`** — `SKILL.md`
 - **`resources/bundle/skills/default/subagents/`** — `SKILL.md`, `agent.md`, `swarm.md`
-- **`resources/prompts/`** — `__init__.py`, `commit_agent.py`, `insights.py`, `memory.py`, `mentor.py`, `native.py`, `notices.py`, `session.py`, `skills.py`, `subagents.py`
+- **`resources/prompts/`** — `__init__.py`, `insights.py`, `memory.py`, `mentor.py`, `native.py`, `notices.py`, `session.py`, `skills.py`, `subagents.py`
 
 ### 1.8 Test suite
 
 Test filenames are retained, including stage/checkpoint regression names, because they identify existing behavioral coverage. These tests do not imply that the suite has been run as part of this documentation update.
 
 - **`tests/`** — `README.md`, `__init__.py`, `conftest.py`, `markers.py`; marker classification and fixtures
-- **`tests/agent/`** — `__init__.py`, `explicit_services.py`, `import_baseline.json`, `main_execution.py`, `subagent_execution.py`, `test_architecture.py`, `test_checkpoint87_proxy_retry.py`, `test_commit_agent.py`, `test_executor.py`, `test_interactive_iteration.py`, `test_loop.py`, `test_loop_subagent_events.py`, `test_native_tool_stream.py`, `test_runner.py`, `test_stage10_5_checkpoint26_main_tool_round.py`, `test_stage10_5_checkpoint26_stream_result_order.py`, `test_stage10_5_injection.py`, `test_stage10_run_telemetry.py`, `test_stage10_telemetry.py`, `test_stage3_tools_gate.py`, `test_stage4_aux_model_gate.py`, `test_stage4_terminal_fields.py`, `test_stage8_prompt_paths.py`, `test_stage8_skill_continuations.py`, `test_stream.py`, `test_stream_request.py`, `test_streaming.py`, `test_subagent_api.py`, `test_subagent_control.py`, `test_turn.py`
+- **`tests/agent/`** — `__init__.py`, `explicit_services.py`, `import_baseline.json`, `main_execution.py`, `subagent_execution.py`, `test_architecture.py`, `test_checkpoint87_proxy_retry.py`, `test_executor.py`, `test_interactive_iteration.py`, `test_loop.py`, `test_loop_subagent_events.py`, `test_native_tool_stream.py`, `test_runner.py`, `test_stage10_5_checkpoint26_main_tool_round.py`, `test_stage10_5_checkpoint26_stream_result_order.py`, `test_stage10_5_injection.py`, `test_stage10_run_telemetry.py`, `test_stage10_telemetry.py`, `test_stage3_tools_gate.py`, `test_stage4_aux_model_gate.py`, `test_stage4_terminal_fields.py`, `test_stage8_prompt_paths.py`, `test_stage8_skill_continuations.py`, `test_stream.py`, `test_stream_request.py`, `test_streaming.py`, `test_subagent_api.py`, `test_subagent_control.py`, `test_turn.py`
 - **`tests/agent/subagents/`** — `__init__.py`, `helpers.py`, `test_injected_boundaries.py`, `test_orchestrator.py`
 - **`tests/apis/`** — `__init__.py`, `test_chatgpt_auth.py`, `test_chatgpt_usage.py`, `test_checkpoint84_lsp_process.py`, `test_checkpoint88_empty_sse.py`, `test_context_pruner.py`, `test_helper_models.py`, `test_lsp_client.py`, `test_messages.py`, `test_registry.py`, `test_retry.py`, `test_router_provider.py`, `test_stage10_5_admin_injection.py`, `test_stage10_5_checkpoint57_chatgpt_ownership.py`, `test_stage10_5_discovery_injection.py`, `test_stage10_5_provider_capabilities.py`, `test_stage10_5_provider_gateway.py`, `test_stage10_5_registry_ownership.py`, `test_stage3_execution_records.py`, `test_stage4_capabilities.py`, `test_stage4_chatgpt_package.py`, `test_stage4_management_runtime.py`, `test_stage4_model_gateway.py`, `test_stage4_plugin_discovery.py`, `test_stage4_provider_management.py`, `test_stream_response.py`, `test_tool_schemas.py`
 - **`tests/application/`** — `test_conversation_history.py`, `test_memory_explicit_dependencies.py`, `test_model_helpers.py`, `test_model_invocation.py`, `test_model_transport.py`, `test_stage10_5_closure_fixes.py`, `test_stage10_5_frontend_services.py`, `test_stage10_5_no_session_locator.py`, `test_stage10_5_owned_inversion.py`, `test_stage10_5_sessions.py`, `test_stage10_bootstrap.py`, `test_stage10_diagnostics.py`, `test_stage10_lifecycle.py`, `test_stage5_boundaries.py`, `test_stage8_legacy_cleanup.py`, `test_stage8_memory.py`, `test_stage8_presets.py`, `test_stage8_prompts.py`, `test_stage8_skills.py`, `test_stage9_frontend_services.py`, `test_stage9_maintenance.py`, `test_stage9_session_boundaries.py`
@@ -318,7 +318,7 @@ Runtime files and directories are created under `NECLI_HOME` or the resolved dat
 | `prompts/<name>.md` | Named user-role instructions |
 | `memory/` | Project and global memory files |
 | `skills/user/<name>/SKILL.md` | User-authored skills |
-| `subagents/<run-id>/` | Subagent status, artifacts and worktrees |
+| `subagents/<run-id>/` | Subagent status and artifacts |
 | `sessions/<session-id>/` | Transcript, session summary, plan and notes |
 | `insights/` | Generated HTML reports |
 | `clipboard_images/` | Clipboard images |
@@ -362,7 +362,7 @@ Provider orchestration belongs to `application/providers/service.py`; concrete d
 
 Built-in families include OpenAI-compatible chat completions, Anthropic Messages, ChatGPT OAuth, and virtual router providers. Onboarding templates also expose named endpoints such as OpenAI, Anthropic, Google through its compatible endpoint, OpenRouter, Groq, xAI and Ollama. Other compatible endpoints may be configured manually.
 
-The provider configuration uses `apis.json` collections for `providers`, `keys` and `routers`. A definition contains an ID/name, wire type and API format, base URL, model catalog and default, timeouts/retries, authentication settings, optional headers, proxy, enabled/streaming flags, and provider-specific `extra` options. API keys may be stored as multiple named entries with request limits/balance metadata. Credential rotation and per-request refresh are implemented in the provider infrastructure rather than in the agent loop.
+The provider configuration uses `apis.json` collections for `providers`, `keys` and `routers`. A definition contains an ID/name, wire type and API format, base URL, model catalog and default, timeouts/retries, authentication settings, optional headers, proxy, enabled/streaming flags, and provider-specific `extra` options. API keys may be stored as multiple named entries with request limits/balance metadata. Credential balances are bounded at zero, including when a request costs more than the remaining balance. Credential rotation and per-request refresh are implemented in the provider infrastructure rather than in the agent loop.
 
 ### 5.2 ChatGPT OAuth
 
@@ -387,7 +387,7 @@ Routers are managed under `/models` and persisted in `apis.json`. After streamin
 
 ### 5.5 Helper, image, and task model choices
 
-`application/model_routes.py:ModelRouteResolver` derives the effective route from settings and the current main model. Named actions such as compression, autoprune, recap, `/poke`, `/commit`, reflection and insights can choose main or helper independently. Missing/unavailable helper configuration falls back to the main model.
+`application/model_routes.py:ModelRouteResolver` derives the effective route from settings and the current main model. Named actions such as compression, autoprune, recap, `/poke`, reflection and insights can choose main or helper independently. Missing/unavailable helper configuration falls back to the main model.
 
 For subagents, an explicit task or preset model takes precedence. `scout` and `verify` default to the helper route, while `implement` and automatic `merge` use the main model. Tasks either omit both `model` and `provider` to use configured role defaults or specify both with concrete IDs. `main` and `help` are not valid task model choices. The image route supports fallback behavior or a mode that describes images before the main request. An image-model choice does not itself imply every model/API supports vision.
 
@@ -418,17 +418,19 @@ Native function calling is the supported tool protocol. Schemas presented to a m
 
 `application/agent/native_tool_stream.py`, `stream.py`, `stream_execution.py`, and related modules handle incremental assembly, live tool previews, inline execution of eligible sealed native calls, and deferred calls. Each `ToolPolicy` declares whether execution is inline or `after_stream` and whether scheduling is serial or parallel-safe. State-changing operations such as planning and subagent orchestration are deferred when their policy requires it.
 
+In the interactive terminal, the `finish` call's leading `text` string is decoded incrementally, including split JSON escapes and Unicode surrogate pairs, and displayed through the normal Markdown block streamer. Its active block is live even when ordinary active-block streaming is disabled. Preview text stays separate from model message content, and confirming the same answer does not print or replay it twice. Visible previews remain provisional until schema validation and stop hooks complete. Interrupted previews remain visible without completing the turn. The provider retry layer publishes only `finish` previews before accepting an attempt, and resets preview assembly when another attempt begins. Other tool calls remain buffered until the winning attempt is accepted
+
 Invalid or incomplete JSON arguments must not execute. The tool runtime validates normalized arguments before calling a handler; the model can receive a structured error rather than allowing a malformed request to reach the operating system.
 
 ### 6.4 Events, projections, and cancellation
 
 Typed event models live under `core/models/agent_events.py` and `core/models/events.py`. Event sinks form the boundary between workflows and presentation. The terminal presenter (`interfaces/cli/ui/agent`), Telegram mirror and headless projection interpret the same execution events differently. Typed session/event recording preserves the information needed for replay and reports.
 
-Cancellation can arrive from the terminal, a frontend command, a running tool or an individual subagent. Run-scoped cancellation and the supervisor avoid treating interruption as a new user instruction. Completed background tool results can resume work through a notification delivery path, controlled by `background_autoresume`.
+Cancellation can arrive from the terminal, a frontend command, a running tool or an individual subagent. Run-scoped cancellation and the supervisor avoid treating interruption as a new user instruction. Completed background tool results can resume work through a notification delivery path, controlled by `background_autoresume`. Ctrl+X immediately cancels the focused subagent task even during tool execution and force-stops a focused background command's process group without a termination grace period. Cancellation updates its displayed status without waking the main agent. A delegated run with a cancelled task does not publish an automatic continuation result
 
 ### 6.5 Working view and background jobs
 
-The interactive UI presents one active `Working` region with time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. Background shell processes and subagent runs appear as independently cancellable work. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
+The interactive UI presents one active `Working` region with time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. Background shell processes and subagent runs appear as independently cancellable work. Subagent displays, archived task views, and background-command output views are borderless while retaining their headings, status indicators, and navigation. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
 
 The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields for background shell work by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Launching background subagents, including phased runs, automatically suspends the main agent in `waiting` status. If a response contains a subagent call, every non-subagent call in that response is discarded without execution, including calls listed before delegation and calls accompanying a failed launch. When subagent delegation is available, streaming tool execution waits for the complete response so earlier calls cannot execute before a later subagent call arrives. No further model request is made while a delegated run is active. Unrelated background completions cannot resume the main agent before all delegated runs finish. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
 
@@ -500,7 +502,7 @@ The definitive tool availability is each `ToolPolicy.allowed_modes` plus any mod
 
 ### 8.2 Plans
 
-`application/planning/service.py:PlanService` owns plan operations over a `PlanRepository`. Plans contain a goal, steps and statuses (pending, in progress, done, skipped). The native `plan` tool supports creating and editing the active plan, adding/removing steps and updating progress. The repository persists the active plan in session data and restores it on resume. Plan changes are surfaced as typed events and as a terminal panel that can be expanded through `/plan`.
+`application/planning/service.py:PlanService` owns plan operations over a `PlanRepository`. Plans contain a goal, steps and statuses (pending, in progress, done, skipped). The native `plan` tool supports creating and editing the active plan, adding/removing steps and updating progress. The repository persists the active plan in session data. The terminal restores its live panel immediately on resume or when switching to a saved session, without waiting for another message. Plan changes are surfaced as typed events and as a terminal panel that can be expanded through `/plan`.
 
 The terminal omits `plan` command and result blocks from static scrollback and transcript replay. Updates remain visible in the live plan panel, and completion preserves one final plan snapshot
 
@@ -611,9 +613,9 @@ The shared argument validator checks JSON Schema constraints before handlers run
 
 ### 9.4 Shared vs isolated workspaces
 
-`isolate=false` is the default. Subagents then write directly to the main working directory: parallel implementers must own disjoint files or changes will conflict. This is not isolated sandboxing.
+`isolate=false` is the default. Subagents then write directly to the main working directory: parallel implementers must own disjoint files or changes will conflict. This is not isolated sandboxing. Filesystem write effects from these workers are passed to the main agent for both foreground and background results, so delegated writes are not reported as external file changes. Changes confined to isolated worktrees do not suppress notifications about the main workspace
 
-`isolate=true` provisions a branch and Git worktree per task. Automatic merge workers integrate dependencies and final results on separate integration branches. A separate integration verifier can block publication. Successful publication advances a checkout-specific Git handoff ref with compare-and-swap, without changing the user's checkout
+`isolate=true` provisions a branch and Git worktree per task under the current project's common Git directory at `subagents/<run-id>/` (normally `.git/subagents/<run-id>/`). Worktrees are not stored in the application's data directory. Automatic merge workers integrate dependencies and final results on separate integration branches. A separate integration verifier can block publication. Successful publication advances a checkout-specific Git handoff ref with compare-and-swap, without changing the user's checkout
 
 `start_from:"latest"` resumes the last published integration revision. `start_from:"working"` starts a new chain from the checkout HEAD. An explicit `start_from` requires `isolate:true`. Failed integrations are not published. Results report branch, commit, changed-file and integration details
 
@@ -625,7 +627,7 @@ This filter is defense in depth, not a security sandbox. Arbitrary interpreters 
 
 `application/agent/subagents/scheduler.py:subagent_budgets` currently returns a budget of **500,000 active-context tokens and one hour** for a one-task run, and **1,000,000 tokens and two hours** for a multi-task run. There is no fixed iteration count in this helper. These are execution budgets, not promises about model context support, price or duration.
 
-Results and progress are persisted per run under the resolved data root's `subagents/` directory. Terminal overlays expose task activity; `/tasks` exposes completed subagent runs. Worker tool and activity events stay out of the main-agent transcript and working status. Subagent progress is delivered through run-scoped subagent events. Background subagent execution uses the same supervisor completion/notification path as background shell work. Cancellation preserves worktrees with uncommitted changes or an uncertain clean state and records them in `recovery.json` and `RECOVERY.md`. This is not indefinite retention: startup cleanup still deletes expired subagent run directories after 14 days without checking recovery reports. Recover uncommitted files outside that directory before it expires
+Results and progress are persisted per run under the resolved data root's `subagents/` directory. Terminal overlays expose task activity; `/tasks` exposes completed subagent runs. Worker tool and activity events stay out of the main-agent transcript and main-agent working counters. The working status aggregates their request and tool-call counts in a separate subagent row. Subagent progress is delivered through run-scoped subagent events. Background subagent execution uses the same supervisor completion/notification path as background shell work. Cancellation preserves worktrees with uncommitted changes or an uncertain clean state and records them in `recovery.json` and `RECOVERY.md`. Startup cleanup deletes expired status and artifact directories after 14 days without checking recovery reports, but does not delete project-local worktrees. Recover the reports before they expire and remove retained worktrees manually after recovering their changes
 
 ## 10. Sessions, history, context, and usage
 
@@ -639,7 +641,7 @@ Each record carries a role and content plus execution metadata where appropriate
 
 `application/sessions/compression.py:CompressionService` records compression boundaries rather than simply deleting old messages. A compression summary can replace the old prefix for future model input, while archived session messages remain available for review and the active tail can be preserved. The record keeps the boundary message ID, compression type, round count, model, and summary. Full compression and partial compression share validation that prevents inconsistent boundaries.
 
-`/compress` runs a model-assisted summarization flow. Its prompt requests a detailed engineering handoff rather than aggressive shortening, retaining per-file implementation changes, decision rationale, constraints, validation results, and pending work without a fixed word target. The existing Markdown section structure is preserved. Automatic context-safety compression uses the same prompt, is separately configured by the autoprune settings, and can select a helper route. Compression changes the model's next prompt, not the historical amount of tokens already billed
+`/compress` runs a model-assisted summarization flow. Its prompt requests a detailed engineering handoff rather than aggressive shortening, retaining per-file implementation changes, decision rationale, constraints, validation results, and pending work without a fixed word target. The existing Markdown section structure is preserved. Automatic context-safety compression uses the same prompt, is separately configured by the autoprune settings, and can select a helper route. Manual compression displays the current attempt in the terminal UI. Automatic compression and pruning do not print static terminal notices, while their events and diagnostics remain available. Both compression paths make at most three summary-generation attempts per operation. Exceptions and empty summaries count as failed attempts. After three failures, the active history and existing compression boundaries remain unchanged. Automatic compression does not restart for the same round after exhausting its attempts. Compression changes the model's next prompt, not the historical amount of tokens already billed
 
 ### 10.3 Pruning and token efficiency
 
@@ -651,7 +653,7 @@ Pruning applies to **provider request context**, not to the user's persisted con
 
 `application/sessions/accounting.py`, `infrastructure/session/tokens.py` and `token_counter.py` handle usage and estimates. The application records input, output and cache-related usage, with the provider's reported usage preferred when available. Estimated token counts and configured price metadata are approximations and can differ from actual vendor billing.
 
-The active working view, provider/model status, `/stats`, session previews and reports may show different aggregates because they cover different scopes: current turn, current session, auxiliary subagents, or historical sessions. `Working` separates main-agent and subagent token usage, including persisted completed-turn replay. The input header separates their input, output, cache-read tokens and estimated costs when terminal width permits. `/stats` separates main-agent and subagent usage and costs in the current session and historical totals, with separate role/model rows even when both use the same model. The session view uses the available terminal width, placing main-agent metrics on the left and subagent metrics on the right on wide terminals, and stacking them on narrow terminals. For routers, the selected child provider must be used for usage accounting. Never count a tool result twice merely because it was shown in multiple frontends.
+The active working view, provider/model status, `/stats`, session previews and reports may show different aggregates because they cover different scopes: current turn, current session, auxiliary subagents, or historical sessions. With subagent activity, `Working` displays `├ main` and `└ subagents` rows with separate model-request, tool-call and token counters, including persisted completed-turn replay. Without subagents, the single-row layout stays unchanged. The input header separates their input, output, cache-read tokens and estimated costs when terminal width permits, without repeating the combined cost. `/stats` separates main-agent and subagent usage and costs in the current session and historical totals, with separate role/model rows even when both use the same model. The session view uses the available terminal width, placing main-agent metrics on the left and subagent metrics on the right on wide terminals, and stacking them on narrow terminals. For routers, the selected child provider must be used for usage accounting. Never count a tool result twice merely because it was shown in multiple frontends.
 
 ### 10.5 Session notes and exports
 
@@ -714,6 +716,8 @@ The project's root `AGENTS.md` is an agent-facing instruction file. It describes
 
 Input remains responsive during long model or tool operations. The command queue serializes agent turns rather than launching overlapping turns against one mutable session. Rendered history can be replayed from the session's event/read model, allowing compact and full views without repeating executed tools.
 
+Waiting messages appear above the input in a compact block with queue positions and up to four equal-width preview rows. All preview rows share the same background derived from the active theme. Long messages are clipped to terminal width, and older hidden messages are represented by a count. Press Up on an empty input field to return the newest waiting message to the editor
+
 ### 12.2 Keyboard shortcuts
 
 | Shortcut | Behavior |
@@ -724,7 +728,7 @@ Input remains responsive during long model or tool operations. The command queue
 | `Ctrl+C` | Cancel an overlay or input draft; interrupt work when input is empty |
 | `Ctrl+D` | Confirm exit when input is empty |
 | `Ctrl+O` | Switch between compact/full session replay |
-| `Ctrl+X` | Cancel selected cancellable background work or all when none is selected |
+| `Ctrl+X` | Immediately cancel only the focused subagent task or force-stop the focused background command's process group. Do nothing when no task has focus |
 | `Ctrl+Space` | Refresh completion |
 | `@` in input | Start path/file completion where supported |
 
@@ -738,10 +742,9 @@ The authoritative command list is `interfaces/cli/commands/definitions/catalog.p
 |---|---|
 | `/new` | Start a fresh chat/session, clear the terminal and scrollback, and show the welcome panel at the top |
 | `/branch` | Fork current session history |
-| `/commit` | Generate and apply a Git commit with optional hint |
 | `/git` | Git status, change inspection and Git actions |
 | `/mentor` | Configure the model-driven review and repair mode |
-| `/sessions` | Browse and restore stored sessions |
+| `/sessions` | Browse and restore sessions in the current folder. Ctrl+A shows or hides other projects, keeping the current folder first and pins first within each group |
 | `/export` | Export the current conversation transcript |
 | `/compress` | Model-assisted conversation compression |
 | `/reflect` | Reflect on the conversation and project instructions |
@@ -768,7 +771,7 @@ The menu implementation is split among `interfaces/cli/commands/menus/` modules.
 
 ### 12.4 Git, diffs and history
 
-The Git menu displays file status and diffs, allows selecting changes and provides repository operations such as commit/stash/reset. The source uses dedicated Git backend services, not ad hoc shell text parsing inside widgets. Patch-tool results can display structured changes with contextual source formatting; `Ctrl+O` changes replay detail without mutating files.
+The Git menu displays file status and diffs, allows selecting changes and provides repository operations such as commit/stash/reset. The source uses dedicated Git backend services, not ad hoc shell text parsing inside widgets. Patch-tool results can display structured changes with contextual source formatting; `Ctrl+O` changes replay detail without mutating files. Created-file previews and patch diffs preserve syntax context across lines, including JavaScript inside HTML `<script>` blocks. HTML patch results retain preceding source context for replay, and HTML Git diffs include full source context so isolated changes and paginated views retain embedded-language highlighting
 
 ### 12.5 Themes, localization and UI configuration
 
@@ -778,7 +781,7 @@ The terminal ships semantic color themes (including Dracula, Monokai, Catppuccin
 
 ### 12.6 Notifications and updates
 
-Desktop completion notifications are implemented under `interfaces/cli/ui/notifications.py`; whether the terminal is focused influences delivery. Update checks are implemented in `infrastructure/update.py` and scheduled by application lifecycle when enabled. Both are optional user-facing conveniences: failure must not turn an otherwise successful agent run into a failed model execution.
+Desktop completion notifications are implemented under `interfaces/cli/ui/notifications.py`. They apply to completed user-initiated turns lasting at least a minute while the terminal is unfocused. Waiting for background commands or subagents and automatic background continuations never trigger desktop notifications. Update checks are implemented in `infrastructure/update.py` and scheduled by application lifecycle when enabled. Both are optional user-facing conveniences: failure must not turn an otherwise successful agent run into a failed model execution.
 
 ## 13. Telegram bridge
 
@@ -786,9 +789,19 @@ Desktop completion notifications are implemented under `interfaces/cli/ui/notifi
 
 `interfaces/telegram/` is another frontend for the same application runtime. It does not create an independent model conversation engine. `TelegramBridge` handles bot transport; `event_mirror.py` and `presenter.py` turn events into messages; `projection.py` retains frontend display state; `callbacks.py`, `commands.py`, `keyboards.py` and the menu modules implement interactions.
 
-Configure the bot token, authorized chat, enable/disable state, and silent-delivery preference through `/tg` or Telegram-related settings. The corresponding persisted keys include `telegram_bot_token`, `telegram_chat_id`, `telegram_enabled` and `telegram_silent_mode`. Restrict access to the configured chat because the bridge can trigger real tool execution and, when enabled, desktop control.
+Manage a shared bot pool through `/tg`. Each entry contains a display name, bot token and authorized chat ID. The live menu shows every bot, its connection state, and the owning instance ID, PID and working directory. When Telegram is enabled at startup, the instance atomically claims the first free configured bot. If none is available, the terminal continues without Telegram. Use the menu to retry or switch to a free bot while no task, background job or interactive answer is pending
+
+Instances must run on the same machine and share the same runtime home (`NECLI_HOME` or the default data directory). `infrastructure/persistence/telegram_pool.py` stores the catalog in `telegram/pool.sqlite3` and holds an operating-system file lock for each reserved bot. Occupied bots are not polled by other instances. Kernel locks are released on process exit, including crashes, while stable lock files remain on disk. This is local coordination, not a distributed pool across machines
+
+`application/telegram_pool.py` owns catalog workflows through `core/ports/telegram_pool.py`. Bootstrap supplies the adapter and instance identity. The previous `telegram_bot_token` and `telegram_chat_id` settings are imported once into the pool. The `telegram_enabled` setting remains a preference for future launches. Toggling it only starts or stops the current instance, without disconnecting other running instances. Existing event-delivery settings, including `telegram_silent_mode`, remain unchanged
+
+Editing and deleting entries require an unowned bot. Chat discovery also takes an exclusive reservation and never runs alongside an active polling transport. Switching reserves and checks the target before stopping the old connection. Old queues, pending interactions and frontend tasks are finished before the new transport starts. Restrict access to every authorized chat because the bridge can trigger real tool execution and, when enabled, desktop control
 
 The bridge sends progress and final results through the event projection. Silent mode buffers routine turn delivery while allowing urgent/interactive prompts and specific controls to bypass the buffer. Long messages and tool details may be represented through separate messages or interactive cards rather than raw terminal ANSI output.
+
+The SQLite catalog file is stored with owner-only permissions inside a private pool directory. Keep the runtime home private because bot tokens are stored there
+
+The pool coordination adapter currently requires POSIX file locking and is supported on Linux. Entries without a chat ID remain visible but are skipped during automatic assignment
 
 ### 13.2 Telegram commands and menus
 
@@ -866,7 +879,7 @@ Reports summarize local historical sessions and can include statistics, usage pa
 
 ### 16.3 One-off helper actions
 
-`/poke` sends a separate question outside the main conversation context as configured. `/commit` uses model assistance to prepare a Git commit; `/reflect` analyzes session behavior and can suggest new project instructions. Helper/main route selection is managed centrally in `application/model_routes.py`; each command should use that route resolution instead of hardcoding a provider.
+`/poke` sends a separate question outside the main conversation context as configured. `/reflect` analyzes session behavior and can suggest new project instructions. Helper/main route selection is managed centrally in `application/model_routes.py`; each command should use that route resolution instead of hardcoding a provider.
 
 ### 16.4 Onboarding and update checks
 

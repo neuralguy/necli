@@ -225,7 +225,7 @@ class ProviderModelConversation:
         def on_tools(value: list) -> None:
             """Publish provider tool-call fragments"""
             for tool in value:
-                queue.put_nowait(ToolCallDelta(index=tool.get("index", 0), id=tool.get("id") or "", name=tool.get("name") or "", args_chunk=tool.get("args") or ""))
+                queue.put_nowait(ToolCallDelta(index=tool.get("index", 0), id=tool.get("id") or "", name=tool.get("name") or "", args_chunk=tool.get("args") or "", reset=tool.get("reset", False)))
 
         async def produce() -> None:
             """Execute the provider request and publish its result"""

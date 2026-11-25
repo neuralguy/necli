@@ -336,7 +336,7 @@ class ApplicationModelConversation:
         def on_tools(value: list) -> None:
             """Forward native tool fragments without changing their identity"""
             for tool in value:
-                queue.put_nowait(ToolCallDelta(index=tool.get("index", 0), id=tool.get("id") or "", name=tool.get("name") or "", args_chunk=tool.get("args") or ""))
+                queue.put_nowait(ToolCallDelta(index=tool.get("index", 0), id=tool.get("id") or "", name=tool.get("name") or "", args_chunk=tool.get("args") or "", reset=tool.get("reset", False)))
 
         async def produce() -> None:
             """Prepare canonical input and invoke the application service"""

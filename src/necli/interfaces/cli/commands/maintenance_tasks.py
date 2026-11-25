@@ -164,16 +164,20 @@ async def _generate_round_compress(
     """Generate a round-compression summary outside the sequential turn queue"""
 
     try:
-        compressed, compression_model = await state.frontend_maintenance.generate_compression(history_text=history_text)
-        compressed = compressed.strip()
+        for attempt in range(1, 4):
+            try:
+                compressed, compression_model = await state.frontend_maintenance.generate_compression(history_text=history_text)
+                compressed = compressed.strip()
 
-        if not compressed:
-            _diagnose(state=state, level="warning", event_name="terminal.compress_empty", message="Generated compression summary empty")
+                if not compressed:
+                    raise RuntimeError(tr(key="sh.compress_empty"))
 
-            if getattr(state, "_round_compress_rounds", 0) == rounds:
-                state._round_compress_rounds = 0
+                break
+            except Exception as exc:
+                _diagnose(state=state, level="warning", event_name="terminal.compress_attempt_failed", message="Round compression attempt failed", error=exc, attempt=attempt)
 
-            return
+                if attempt == 3:
+                    return
 
         state._round_compress_pending = {
             "session_id": session_id,
@@ -191,13 +195,7 @@ async def _generate_round_compress(
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        if getattr(state, "_round_compress_rounds", 0) == rounds:
-            state._round_compress_rounds = 0
-
         _diagnose(state=state, level="warning", event_name="terminal.compress_generation_failed", message="Round compression generation failed", error=exc)
-        _static(
-            renderable=f"[{t(role='error')}]✗ {tr(key='autoprune.round_compress_failed', error=str(exc))}[/{t(role='error')}]"
-        )
     finally:
         current = asyncio.current_task()
 
@@ -234,7 +232,6 @@ async def _apply_pending_round_compress(state: InteractiveState) -> bool:
     state._round_compress_pending = None
 
     try:
-        rounds = int(pending["rounds"])
         await state.frontend_maintenance.commit_compression(
             agent_run=state.agent_run,
             session=sess,
@@ -246,15 +243,6 @@ async def _apply_pending_round_compress(state: InteractiveState) -> bool:
         state._last_compress_round = sess.compression_round_count
         state._round_compress_rounds = sess.compression_round_count
         _diagnose(state=state, level="info", event_name="terminal.compress_applied", message="Round compression applied", rounds=sess.compression_round_count, context_tokens=sess.context_tokens)
-        saved_chars = max(
-            0,
-            len(str(pending["history_text"])) - len(str(pending["compressed"])),
-        )
-        _static(
-            renderable=f"[{t(role='success')}]✓[/{t(role='success')}] "
-            f"{tr(key='autoprune.round_compress_done', rounds=rounds, saved=saved_chars)}"
-        )
-        _static(renderable="")
 
         try:
             if state.mascot_hooks is not None:
@@ -268,9 +256,6 @@ async def _apply_pending_round_compress(state: InteractiveState) -> bool:
             state._round_compress_rounds = 0
 
         _diagnose(state=state, level="warning", event_name="terminal.compress_apply_failed", message="Compression could not be applied", error=exc)
-        _static(
-            renderable=f"[{t(role='error')}]✗ {tr(key='autoprune.round_compress_failed', error=str(exc))}[/{t(role='error')}]"
-        )
         return False
 
 
@@ -322,7 +307,6 @@ async def _maybe_auto_compress(state: InteractiveState) -> None:
             session_id=sess.id, rounds=rounds, context_tokens=ctx_tokens,
             hit_rounds=hit_rounds, hit_tokens=hit_tokens, hit_percent=hit_percent,
         )
-        _static(renderable=f"[dim]⚙︎ {tr(key='autoprune.round_compress_start', n=rounds)}[/dim]")
 
         tail_index = sess.tail_split_index(keep_recent_rounds=4)
 
@@ -350,6 +334,3 @@ async def _maybe_auto_compress(state: InteractiveState) -> None:
         )
     except Exception as exc:
         _diagnose(state=state, level="warning", event_name="terminal.auto_compress_failed", message="Automatic compression failed", error=exc)
-        _static(
-            renderable=f"[{t(role='error')}]✗ {tr(key='send.auto_compress_failed', error=str(exc))}[/{t(role='error')}]"
-        )

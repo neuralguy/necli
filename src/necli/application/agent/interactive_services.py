@@ -217,8 +217,7 @@ class InteractiveServices:
         self.save_assistant(text=self.final_text)
 
         if explicit:
-            ctx.event_handler.emit(event=StreamLifecycleEvent(kind="started", model=self.adapter.model or "", index=self.iteration))
-            ctx.event_handler.emit(event=StreamLifecycleEvent(kind="finished", model=self.adapter.model or "", index=self.iteration, text=self.final_text))
+            ctx.event_handler.emit(event=StreamLifecycleEvent(kind="completed", model=self.adapter.model or "", index=self.iteration, text=self.final_text))
             ctx.event_handler.emit(event=ModelResponseReceived(text=self.final_text))
 
         finish_working_round(ctx=ctx)

@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 from necli.interfaces.cli.ui.menu import select_api_model_menu
 
-_HELPER_ACTIONS = ("compress", "autoprune", "recap", "poke", "commit", "reflect", "insights")
+_HELPER_ACTIONS = ("compress", "autoprune", "recap", "poke", "reflect", "insights")
 
 
 def _available_models(*, services: FrontendServices) -> tuple[list[ModelConfigurationView], list[str], list[str]]:

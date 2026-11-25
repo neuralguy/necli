@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 
 from rich.console import Console, Group
 from rich.text import Text
@@ -9,7 +10,6 @@ from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, inline_md, is_markdown_block
 from necli.interfaces.cli.ui.agent.stream_view import _stream_max_lines
 from necli.interfaces.cli.ui.agent.tool_view import print_block
-from necli.interfaces.cli.ui.agent.projection_context import latex_converter_for_render
 from necli.interfaces.cli.ui.formatting import escape_md_underscores, latex_to_unicode
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 
@@ -95,10 +95,17 @@ def _split_into_blocks(text: str) -> list[str]:
 class BlockStreamer:
     """Emit completed Markdown blocks and maintain one active live block"""
 
-    def __init__(self, console: Console, *, diagnostics: DiagnosticSink | None = None):
-        """Initialize block-stream state for a Rich console and its diagnostic sink."""
+    def __init__(
+        self,
+        console: Console,
+        *,
+        diagnostics: DiagnosticSink | None = None,
+        convert_fragment: Callable[[str], str] | None = None,
+    ):
+        """Initialize block-stream state and its rendering dependencies"""
         self.console = console
         self.diagnostics = diagnostics
+        self.convert_fragment = convert_fragment
         self._printed_blocks: int = 0
         self._emitted_blocks: list[str] = []
         self._active_text: str = ""
@@ -133,7 +140,7 @@ class BlockStreamer:
 
         def _md(txt: str):
             """Render one normalized Markdown fragment"""
-            txt = escape_md_underscores(text=latex_to_unicode(text=txt, convert_fragment=latex_converter_for_render()))
+            txt = escape_md_underscores(text=latex_to_unicode(text=txt, convert_fragment=self.convert_fragment))
 
             try:
                 return ResponseMarkdown(
@@ -151,7 +158,7 @@ class BlockStreamer:
                 return Text(txt)
 
         if is_first:
-            block_text = latex_to_unicode(text=block_text, convert_fragment=latex_converter_for_render())
+            block_text = latex_to_unicode(text=block_text, convert_fragment=self.convert_fragment)
             stripped = block_text.lstrip("\n").rstrip()
             first_nl = stripped.find("\n")
 
@@ -178,7 +185,7 @@ class BlockStreamer:
 
         return _md(txt=block_text)
 
-    def _start_live(self) -> None:
+    def _start_live(self, *, force: bool = False) -> None:
         """Attach the active block to the shell dynamic area"""
         if self._live:
             return
@@ -186,7 +193,7 @@ class BlockStreamer:
         if not self._active_text:
             return
 
-        if not bool(ui_for_render().get("live_stream.compact_active_live", False)):
+        if not force and not bool(ui_for_render().get("live_stream.compact_active_live", False)):
             return
 
         sh = get_shell()
@@ -259,7 +266,7 @@ class BlockStreamer:
         if sh is not None:
             sh.clear_dynamic(key=_BLOCK_ZONE)
 
-    def update(self, full_text: str) -> None:
+    def update(self, full_text: str, *, live: bool = False) -> None:
         """Process a complete accumulated response buffer"""
         if self._done:
             return
@@ -292,7 +299,12 @@ class BlockStreamer:
             self._active_text = new_active
 
             if not self._live and self._active_text:
-                self._start_live()
+                self._start_live(force=live)
+            elif live:
+                sh = get_shell()
+
+                if sh is not None:
+                    sh.set_dynamic(key=_BLOCK_ZONE, renderable=self._live_renderable)
 
     def finalize(self) -> None:
         """Emit the remaining active block and close the stream"""

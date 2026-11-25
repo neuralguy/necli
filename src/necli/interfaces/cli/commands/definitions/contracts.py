@@ -24,12 +24,9 @@ class SlashResult:
     mentor_text: str = ""
     switch_session: str | None = None
     do_compress: bool = False
-    do_commit: bool = False
-    commit_hint: str = ""
     poke_question: str | None = None
     switch_api: str | None = None
     switch_api_model: str | None = None
-    tg_toggle: bool | None = None
 
 
 @dataclass(frozen=True)

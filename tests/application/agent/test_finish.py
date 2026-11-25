@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -12,18 +13,21 @@ from necli.application.agent.loop_kernel import (
     ToolCatalogView,
     finish_text,
 )
+from necli.application.agent.native_tool_stream import NativeToolStreamParser
 from necli.application.agent.stream import LiveStream
 from necli.application.agent.stream_execution import StreamExecutionState
 from necli.application.history_mapper import _pending_native_tool_calls
 from necli.core.models.agent_events import (
     NativeToolProgress,
     RoundProgressEvent,
+    StreamChunkReceived,
     StreamLifecycleEvent,
 )
 from necli.core.models.mode import AgentMode
-from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
+from necli.core.models.provider_messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from necli.core.models.request import ModelRequest
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.infrastructure.providers._retry import stream_with_throttle_retry
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.finish import TOOL, execute_finish
 from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
@@ -68,13 +72,153 @@ def test_completion_text_renders_as_one_assistant_block(monkeypatch):
 def test_finish_stream_hides_native_tool_progress():
     """Keep completion arguments in the protocol without displaying partial tool UI"""
     events = []
-    context = SimpleNamespace(tool_catalog=SimpleNamespace(get=lambda **kwargs: TOOL.descriptor), event_handler=SimpleNamespace(emit=lambda *, event: events.append(event)))
+    context = SimpleNamespace(tool_catalog=SimpleNamespace(get=lambda **kwargs: TOOL.descriptor), event_handler=SimpleNamespace(emit=lambda *, event: events.append(event)), diagnostics=SimpleNamespace(record=Mock()))
     stream = LiveStream(model="sample", ctx=context)
     stream.on_native_tool_update(chunks=[{"index": 0, "id": "end", "name": "finish", "args": '{"text":"Hel'}])
     stream.on_native_tool_update(chunks=[{"index": 0, "args": 'lo"}'}])
     assert stream._native_parser.calls[0].parsed_args() == {"text": "Hello"}
+    assert [event.text for event in events if isinstance(event, StreamChunkReceived)] == ["Hel", "Hello"]
+    assert stream.buffer == ""
     assert not any(isinstance(event, NativeToolProgress) for event in events)
     assert not any(isinstance(event, RoundProgressEvent) and event.call for event in events)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_completion_preview_finalizes_without_duplicate(monkeypatch, cancelled):
+    """Keep partial completion visible and store it once without a second answer"""
+    output = []
+    monkeypatch.setattr("necli.interfaces.cli.ui.agent.stream_blocks.print_block", lambda *, renderable: output.append(renderable))
+    projection = SimpleNamespace(render_store=RenderStore(), context=None)
+    stream = StreamProjection(projection=projection)
+    stream.emit(event=StreamLifecycleEvent(kind="started", index=4))
+    stream.emit(event=StreamChunkReceived(kind="finish", text="Hel"))
+    stream.emit(event=StreamChunkReceived(kind="finish", text="Hello"))
+    stream.emit(event=StreamLifecycleEvent(kind="finished", text="", cancelled=cancelled))
+
+    if not cancelled:
+        stream.emit(event=StreamLifecycleEvent(kind="completed", text="Hello", index=4))
+
+    assert len(output) == 1
+    assert [item.payload["text"] for item in projection.render_store.items] == ["Hello"]
+    assert projection.render_store.items[0].payload["message_num"] == 4
+    assert stream.cancelled == cancelled
+
+
+def test_completion_preview_updates_live_paragraph(monkeypatch):
+    """Refresh the active paragraph even with ordinary live streaming disabled"""
+    frames = []
+    shell = SimpleNamespace(set_dynamic=lambda *, key, renderable: frames.append(renderable()), clear_dynamic=lambda **kwargs: None)
+    monkeypatch.setattr("necli.interfaces.cli.ui.agent.stream_blocks.get_shell", lambda: shell)
+    monkeypatch.setattr("necli.interfaces.cli.ui.agent.stream_blocks.ui_for_render", lambda: {})
+    stream = StreamProjection(projection=SimpleNamespace(render_store=RenderStore(), context=None))
+    stream.emit(event=StreamLifecycleEvent(kind="started"))
+    stream.emit(event=StreamChunkReceived(kind="finish", text="First"))
+    stream.emit(event=StreamChunkReceived(kind="finish", text="First second"))
+    assert len(frames) == 2
+    stream.emit(event=StreamChunkReceived(kind="tool_prefix", text="Prefix"))
+    assert stream.text == "First second"
+    stream.block_streamer.reset()
+
+
+def test_completion_without_preview_and_corrected_completion(monkeypatch):
+    """Render nonstreamed answers and distinct corrected completions normally"""
+    output = []
+    monkeypatch.setattr("necli.interfaces.cli.ui.agent.stream_blocks.print_block", lambda *, renderable: output.append(renderable))
+    projection = SimpleNamespace(render_store=RenderStore(), context=None)
+    stream = StreamProjection(projection=projection)
+    stream.emit(event=StreamLifecycleEvent(kind="completed", text="First", index=2))
+    stream.emit(event=StreamLifecycleEvent(kind="started", index=3))
+    stream.emit(event=StreamChunkReceived(kind="finish", text="Draft"))
+    stream.emit(event=StreamLifecycleEvent(kind="finished"))
+    stream.emit(event=StreamLifecycleEvent(kind="completed", text="Corrected", index=3))
+    assert len(output) == 3
+    assert [item.payload["text"] for item in projection.render_store.items] == ["First", "Draft", "Corrected"]
+
+
+@pytest.mark.parametrize("cumulative", [False, True])
+@pytest.mark.parametrize("text", ['Hello\n"quoted"\\tab\tПривет', "Unicode \U0001f680 end", ""])
+def test_completion_preview_decodes_every_fragment_boundary(text, cumulative):
+    """Decode partial strings and escape sequences without exposing JSON syntax"""
+    parser = NativeToolStreamParser()
+    arguments = json.dumps(obj={"text": text}, ensure_ascii=True)
+    preview = ""
+
+    for position in range(len(arguments)):
+        if cumulative:
+            piece = arguments[:position + 1]
+        else:
+            piece = arguments[position]
+
+        parser.feed(chunks=[{"index": 0, "name": "finish", "args": piece}])
+        updated = parser.calls[0].preview_text()
+        assert updated.startswith(preview)
+        assert text.startswith(updated)
+        preview = updated
+
+    assert preview == text
+    assert parser.calls[0].parsed_args() == {"text": text}
+
+
+@pytest.mark.parametrize("arguments", ['{"text":null}', '{"text":42}', '{"other":"value"}', '{"text":"safe\\qbad', '{"text":"safe\\uZZZZ'])
+def test_completion_preview_nonstring_and_invalid_escape(arguments):
+    """Keep invalid values and unfinished escapes out of visible text"""
+    parser = NativeToolStreamParser()
+    parser.feed(chunks=[{"index": 0, "name": "finish", "args": arguments}])
+    preview = parser.calls[0].preview_text()
+    assert preview in {"", "safe"}
+    assert parser.calls[0].preview_text() == preview
+
+
+def test_completion_preview_arrives_before_json_closes():
+    """Expose text before its enclosing string or object is complete"""
+    parser = NativeToolStreamParser()
+    parser.feed(chunks=[{"index": 0, "name": "finish", "args": '  { "text" : "First'}])
+    assert parser.calls[0].preview_text() == "First"
+    assert parser.calls[0].parsed_args() is None
+    parser.feed(chunks=[{"index": 0, "args": ' second"}'}])
+    assert parser.calls[0].preview_text() == "First second"
+
+
+def test_completion_preview_resets_abandoned_attempt():
+    """Replace failed provider arguments rather than concatenate separate attempts"""
+    events = []
+    context = SimpleNamespace(tool_catalog=SimpleNamespace(get=lambda **kwargs: TOOL.descriptor), event_handler=SimpleNamespace(emit=lambda *, event: events.append(event)), diagnostics=SimpleNamespace(record=Mock()))
+    stream = LiveStream(model="sample", ctx=context)
+    stream.on_native_tool_update(chunks=[{"index": 0, "name": "finish", "args": '{"text":"Abandoned', "reset": True}])
+    stream.on_native_tool_update(chunks=[{"index": 0, "name": "finish", "args": '{"text":"Recovered"}', "reset": True}])
+    assert stream._native_parser.calls[0].parsed_args() == {"text": "Recovered"}
+    assert [event.text for event in events if isinstance(event, StreamChunkReceived)] == ["Abandoned", "Recovered"]
+    assert len([event for event in events if isinstance(event, StreamLifecycleEvent) and event.kind == "started"]) == 2
+
+
+def test_retry_publishes_completion_preview_before_accepting_attempt(monkeypatch):
+    """Stream only completion previews and reset them when a provider attempt fails"""
+    monkeypatch.setattr("necli.infrastructure.providers._retry._backoff_delay", lambda *args: 0)
+    published = []
+    attempts = []
+
+    def factory():
+        """Create a failed preview followed by a confirmed completion"""
+        attempts.append(len(attempts))
+        attempt = attempts[-1]
+
+        async def chunks():
+            """Assert preview delivery before yielding the terminal metadata"""
+            yield AIMessageChunk(content="", tool_call_chunks=[{"index": 0, "id": "end", "name": "finish", "args": '{"text":"Preview'}])
+            assert published[-1][0]["args"] == '{"text":"Preview'
+            assert published[-1][0]["reset"]
+
+            if attempt == 0:
+                raise RuntimeError("transient preview error")
+
+            yield AIMessageChunk(content="", tool_call_chunks=[{"index": 0, "args": '"}'}], response_metadata={"finish_reason": "tool_calls"})
+
+        return chunks()
+
+    result = asyncio.run(stream_with_throttle_retry(astream_factory=factory, on_chunk=lambda _: None, on_tool_chunk=published.append))
+    assert len(attempts) == 2
+    assert result.tool_calls[0]["args"] == {"text": "Preview"}
+    assert len([chunk for batch in published for chunk in batch if chunk.get("reset")]) == 2
 
 
 def test_failed_finish_does_not_complete():
@@ -190,7 +334,7 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
         if chat:
             assert not any(isinstance(event, StreamLifecycleEvent) for event in events)
         else:
-            answer_index = next(index for index, event in enumerate(events) if isinstance(event, StreamLifecycleEvent) and event.kind == "finished" and event.text == expected)
+            answer_index = next(index for index, event in enumerate(events) if isinstance(event, StreamLifecycleEvent) and event.kind == "completed" and event.text == expected)
             completion_index = next(index for index, event in enumerate(events) if isinstance(event, RoundProgressEvent) and event.kind == "waiting")
             assert answer_index < completion_index
     else:

@@ -28,26 +28,6 @@ def set_active_api_model(model_id: str) -> None:
     set_value(key="active_api_model", value=model_id)
 
 
-def get_telegram_bot_token() -> str:
-    """Return the Telegram bot token"""
-    return cast(str, get(key="telegram_bot_token", default=""))
-
-
-def set_telegram_bot_token(token: str) -> None:
-    """Persist the Telegram bot token"""
-    set_value(key="telegram_bot_token", value=token)
-
-
-def get_telegram_chat_id() -> str:
-    """Return the Telegram chat identifier"""
-    return cast(str, get(key="telegram_chat_id", default=""))
-
-
-def set_telegram_chat_id(chat_id: str) -> None:
-    """Persist the Telegram chat identifier"""
-    set_value(key="telegram_chat_id", value=chat_id)
-
-
 def get_telegram_enabled() -> bool:
     """Report whether the Telegram bridge is enabled"""
     return bool(get(key="telegram_enabled", default=False))

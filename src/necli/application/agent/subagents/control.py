@@ -21,9 +21,8 @@ class SubagentControl:
             return
 
         def cancel_task(in_tool_thread: bool) -> None:
-            """Cancel the bound task unless a synchronous tool is active"""
-            if not in_tool_thread:
-                task.cancel()
+            """Cancel the bound task regardless of the reported tool state"""
+            task.cancel()
 
         self._cancel_callback = cancel_task
 

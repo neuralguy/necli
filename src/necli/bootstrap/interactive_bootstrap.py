@@ -47,7 +47,6 @@ class TerminalBootstrap:
     memory_repository: object = None
     permissions: object = None
     confirmation: PermissionPolicy | None = None
-    commit_agent_factory: Callable[..., Callable[..., Awaitable[str]]] | None = None
     make_telegram_frontend: Callable[..., object] | None = None
     resolve_model: Callable[[str], str | None] | None = None
     list_models: Callable[[], list[str]] | None = None
@@ -238,19 +237,28 @@ def initialize_state(*, model, workdir, resume, console, lifecycle, bootstrap: T
     state.permissions = bootstrap.permissions
     state.memory_repository = bootstrap.memory_repository
     compose_agent_run(state=state, api_session=api_session, provider_id=provider_id, model_id=model_id, bootstrap=bootstrap)
-    if bootstrap.make_telegram_frontend is not None and bootstrap.settings.get(key="telegram_enabled", default=False):
+    if bootstrap.make_telegram_frontend is not None:
         frontend = bootstrap.make_telegram_frontend(
             services=state.frontend_services,
             diagnostics=state.agent_run.runtime.diagnostics,
         )
         state.telegram_frontend = frontend
         state.telegram_bridge = frontend.bridge
-        state.telegram_on_connected = frontend.connected
+        frontend_can_switch = frontend.bridge.can_switch
+
+        def can_switch_telegram() -> bool:
+            """Reject switching while the terminal has active or queued submissions"""
+            queue = getattr(state, "agent_queue", None)
+
+            if queue is not None and queue.busy:
+                return False
+
+            return frontend_can_switch()
+
+        frontend.bridge.can_switch = can_switch_telegram
         state.telegram_events = lambda: frontend.presenter
     if bootstrap.make_model_helpers is not None:
         helpers = bootstrap.make_model_helpers(session=api_session)
         state.poke_answer = create_active_poke_runner(state=state, bootstrap=bootstrap, initial_session=api_session)
         state.insights_analyze = helpers.insights
-    if bootstrap.commit_agent_factory is not None:
-        state.commit_agent = bootstrap.commit_agent_factory(state=state)
     return state, restored

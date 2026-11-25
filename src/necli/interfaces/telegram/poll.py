@@ -252,6 +252,11 @@ class TelegramPollInteraction:
 
         await self._bridge.answer_callback(callback_query=callback_query)
 
+    @property
+    def has_pending(self) -> bool:
+        """Report whether switching would interrupt a poll answer"""
+        return bool(self._pending)
+
     async def close(self) -> None:
         """Cancel pending steps and poll tasks owned by this interaction"""
         self._closed = True
@@ -262,5 +267,14 @@ class TelegramPollInteraction:
 
         self._pending.clear()
 
-        for task in tuple(self._tasks):
+        tasks = tuple(self._tasks)
+
+        for task in tasks:
             task.cancel()
+
+        if tasks:
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            for result in results:
+                if isinstance(result, Exception):
+                    self._diagnostics.record(level="error", event_name="telegram.poll.close_failed", message=str(result), values={})

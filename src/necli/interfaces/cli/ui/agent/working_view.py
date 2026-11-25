@@ -136,6 +136,8 @@ class WorkingRound:
     subagent_output_tokens: int = 0
     subagent_cache_read_tokens: int = 0
     ai_requests: int = 0
+    subagent_ai_requests: int = 0
+    subagent_calls: int = 0
     _started_stream_indexes: set[int] = field(default_factory=set, repr=False)
     _usage_accounted_stream_indexes: set[int] = field(default_factory=set, repr=False)
     current: str = ""
@@ -394,21 +396,33 @@ class WorkingRound:
         if self.estimated_output_tokens or self.token_estimate:
             output_prefix = "~"
 
-        details = Text("  ⎿ ", style=t(role="dim_text"))
+        has_subagents = bool(
+            self.subagent_ai_requests or self.subagent_calls
+            or self.subagent_input_tokens or self.subagent_output_tokens or self.subagent_cache_read_tokens
+        )
+
+        if has_subagents:
+            details = Text("  ├ ", style=t(role="dim_text"))
+            details.append("main ", style=t(role="fg_primary"))
+        else:
+            details = Text("  ⎿ ", style=t(role="dim_text"))
+
         details.append(f"{self.ai_requests} ⟳", style=t(role="fg_primary"))
         details.append(" · ", style="dim")
         details.append(f"{self.call_count} ⚒︎", style=t(role="fg_primary"))
         details.append(" · ", style="dim")
-        details.append(f"{tr(key='stats.metric_main')} · c{_fmt_tokens(n=self.cache_read_tokens)}", style=t(role="fg_primary"))
+
+        details.append(f"c{_fmt_tokens(n=self.cache_read_tokens)}", style=t(role="fg_primary"))
         details.append(" ", style="dim")
         details.append(f"↑{_fmt_tokens(n=self.input_tokens)}", style=t(role="fg_primary"))
         details.append(" ", style="dim")
         details.append(f"↓{output_prefix}{_fmt_tokens(n=output_tokens)}", style=t(role="fg_primary"))
 
-        if self.subagent_input_tokens or self.subagent_output_tokens or self.subagent_cache_read_tokens:
-            subagents = Text("  ⎿ ", style=t(role="dim_text"))
+        if has_subagents:
+            subagents = Text("  └ ", style=t(role="dim_text"))
             subagents.append(
-                f"{tr(key='stats.metric_subagents')} · c{_fmt_tokens(n=self.subagent_cache_read_tokens)} "
+                f"subagents {self.subagent_ai_requests} ⟳ · {self.subagent_calls} ⚒︎ · "
+                f"c{_fmt_tokens(n=self.subagent_cache_read_tokens)} "
                 f"↑{_fmt_tokens(n=self.subagent_input_tokens)} ↓{_fmt_tokens(n=self.subagent_output_tokens)}",
                 style=t(role="fg_primary"),
             )
@@ -454,6 +468,8 @@ class WorkingRound:
             "subagent_input_tokens": self.subagent_input_tokens,
             "subagent_output_tokens": self.subagent_output_tokens,
             "subagent_cache_read_tokens": self.subagent_cache_read_tokens,
+            "subagent_ai_requests": self.subagent_ai_requests,
+            "subagent_calls": self.subagent_calls,
             "tokens": self.input_tokens + output_tokens + self.subagent_input_tokens + self.subagent_output_tokens,
             "current": self.current,
             "outcome": self.outcome,
@@ -469,6 +485,7 @@ class WorkingRound:
                             "elapsed", "ai_requests", "calls", "cache_read_tokens",
                             "input_tokens", "output_tokens", "output_estimated", "outcome",
                             "subagent_input_tokens", "subagent_output_tokens", "subagent_cache_read_tokens",
+                            "subagent_ai_requests", "subagent_calls",
                         )
                     },
                     ensure_ascii=False,

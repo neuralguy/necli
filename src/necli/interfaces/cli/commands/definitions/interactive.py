@@ -234,8 +234,9 @@ async def api(context: CommandContext) -> SlashResult:
 
 
 async def telegram(context: CommandContext) -> SlashResult:
-    """Return the requested Telegram enablement transition"""
-    return SlashResult(tg_toggle=await telegram_interactive(bridge=context.telegram_bridge, settings=context.services.settings, shell=context.shell, ui=context.shell.ui, diagnostics=context.services.diagnostics))
+    """Apply shared bot pool actions to the current terminal connection"""
+    await telegram_interactive(bridge=context.telegram_bridge, settings=context.services.settings, shell=context.shell, ui=context.shell.ui, diagnostics=context.services.diagnostics)
+    return SlashResult()
 
 
 async def autoprune(context: CommandContext) -> SlashResult:

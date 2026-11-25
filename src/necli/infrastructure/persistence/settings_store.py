@@ -49,7 +49,6 @@ _DEFAULT_CONFIG: dict[str, object] = {
     "helper_autoprune": True,
     "helper_recap": True,
     "helper_poke": False,
-    "helper_commit": False,
     "helper_reflect": False,
     "helper_insights": False,
     "telegram_bot_token": "",

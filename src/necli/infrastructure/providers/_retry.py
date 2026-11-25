@@ -344,6 +344,8 @@ async def stream_with_throttle_retry(
         stream = astream_factory()
         iterator = stream.__aiter__()
         stream_idle = False
+        preview_started = False
+
         try:
             while True:
                 try:
@@ -361,8 +363,14 @@ async def stream_with_throttle_retry(
                 if direct_tool_calls:
                     latest_direct_tool_calls = list(direct_tool_calls)
 
-                # Tool arguments are buffered, not published to an executor:
-                # only the finally accepted attempt may perform side effects.
+                if on_tool_chunk:
+                    for index in tool_order:
+                        tool = tool_acc[index]
+
+                        if tool.get("name") == "finish":
+                            on_tool_chunk([{"index": index, "id": tool["id"], "name": tool["name"], "args": "".join(tool["parts"]), "reset": not preview_started}])
+                            preview_started = True
+                            break
 
                 add_kw = getattr(chunk, "additional_kwargs", None) or {}
                 if isinstance(add_kw, dict):

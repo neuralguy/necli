@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from rich import box
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
@@ -44,7 +45,7 @@ def show_subagent_start(
     text.append(f"\n  {short_prompt}", style="dim")
     pad = tuple(ui_for_render().get("paddings.subagent_panel", [0, 1]))
     console.print(
-        Panel(text, border_style=t(role="magenta"), padding=pad, width=_w()),
+        Panel(text, box=box.SIMPLE, border_style=t(role="magenta"), padding=pad, width=_w()),
     )
 
 
@@ -69,7 +70,7 @@ def show_subagent_done(index: int, result=None):
         text = Text()
         text.append(f"  {err_emoji} Subagent {index + 1} ", style=f"bold {t(role='error')}")
         text.append(f"FAILED: {result.error[:200]}", style=t(role="error"))
-        console.print(Panel(text, border_style=t(role="error"), padding=pad, width=_w()))
+        console.print(Panel(text, box=box.SIMPLE, border_style=t(role="error"), padding=pad, width=_w()))
     else:
         elapsed = ""
 
@@ -101,5 +102,5 @@ def show_subagent_done(index: int, result=None):
 
         text.append(f"\n  {response_preview}", style="")
         console.print(
-            Panel(text, border_style=t(role="success"), padding=pad, width=_w()),
+            Panel(text, box=box.SIMPLE, border_style=t(role="success"), padding=pad, width=_w()),
         )

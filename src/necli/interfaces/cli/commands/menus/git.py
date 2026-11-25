@@ -34,7 +34,7 @@ from necli.interfaces.cli.ui.overlays import (
 )
 from necli.interfaces.cli.ui.rendering import RichBridge
 from necli.interfaces.cli.ui.shell import Shell
-from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP
+from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP, HtmlContextLexer
 
 _ACTIONS = ("commit", "stash", "show")
 
@@ -196,18 +196,22 @@ def _lexer_for(path: str) -> str:
 
 
 def _highlight_code(code: str, lexer: str, *, diagnostics: DiagnosticSink) -> Text:
-    """Highlight one diff source line"""
+    """Highlight diff source while preserving embedded language context"""
+    selected_lexer = lexer
+
+    if lexer == "html":
+        selected_lexer = HtmlContextLexer()
 
     try:
         rendered = Syntax(
-            code or " ",
-            lexer,
+            code=code or " ",
+            lexer=selected_lexer,
             theme="monokai",
             line_numbers=False,
             padding=(0, 0),
             background_color="default",
             word_wrap=False,
-        ).highlight(code or " ")
+        ).highlight(code=code or " ")
 
         if rendered.plain.endswith("\n"):
             rendered.right_crop(1)
@@ -258,8 +262,24 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
     number_width = len(str(max_number))
     lexer = _lexer_for(path=path)
     output: list[str] = []
+    highlighted: dict[tuple[int, str], Text] = {}
 
-    for content, old_number, new_number, kind in numbered:
+    for side, excluded in (("old", "add"), ("new", "delete")):
+        source = [
+            (index, content)
+            for index, (content, _, _, kind) in enumerate(numbered)
+            if kind not in {"hunk", "meta", excluded}
+        ]
+        rendered = _highlight_code(
+            code="\n".join(content for _, content in source),
+            lexer=lexer,
+            diagnostics=diagnostics,
+        ).split(separator="\n", allow_blank=True)
+
+        for (index, _), line in zip(source, rendered, strict=False):
+            highlighted[index, side] = line
+
+    for index, (content, old_number, new_number, kind) in enumerate(numbered):
         old_text = ""
         new_text = ""
 
@@ -295,7 +315,12 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
                 marker_role = "error"
 
             body = Text(f"{marker} ", style=f"bold {t(role=marker_role)}")
-            body.append_text(_highlight_code(code=content, lexer=lexer, diagnostics=diagnostics))
+            side = "new"
+
+            if kind == "delete":
+                side = "old"
+
+            body.append_text(highlighted[index, side])
 
         body_width = max(1, width - gutter.cell_len)
         body.truncate(
@@ -690,7 +715,7 @@ class GitOverlay(Overlay):
         if not rows:
             file_rows.append("  " + paint(text=tr(key="git.clean"), role="success"))
 
-        if not wide:
+        if not wide or not rows:
             return file_rows[: self._body_rows]
 
         diff = self._diff_lines(width=right_width)

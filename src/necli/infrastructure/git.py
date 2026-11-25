@@ -281,6 +281,9 @@ def file_diff(
                 ("diff", "--no-ext-diff", "--no-color", "--", *paths),
             ]
 
+    if Path(file.path).suffix.lower() in {".html", ".htm", ".vue", ".svelte"}:
+        commands = [("diff", "--unified=2147483647", *args[1:]) for args in commands]
+
     lines: list[str] = []
     skipped = 0
 

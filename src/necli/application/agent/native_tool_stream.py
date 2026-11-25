@@ -45,6 +45,10 @@ class NativeCall:
     _json_in_string: bool = False
     _json_escape: bool = False
     _json_stack: list[str] = field(default_factory=list, repr=False)
+    _text_position: int = 0
+    _text_started: bool = False
+    _text_complete: bool = False
+    _text_parts: list[str] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
         """Initialize structural state when arguments were provided directly"""
@@ -122,6 +126,94 @@ class NativeCall:
 
         self.arguments += piece
         self._scan_json_fragment(fragment=piece)
+
+    def preview_text(self) -> str:
+        """Decode the leading text field without requiring a closed JSON string"""
+        if self._text_complete:
+            return "".join(self._text_parts)
+
+        if not self._text_started:
+            prefix = self.arguments.lstrip()
+
+            if not prefix.startswith("{"):
+                return ""
+
+            key_start = len(self.arguments) - len(prefix) + 1
+
+            while key_start < len(self.arguments) and self.arguments[key_start].isspace():
+                key_start += 1
+
+            try:
+                key, position = json.JSONDecoder().raw_decode(s=self.arguments, idx=key_start)
+            except json.JSONDecodeError:
+                return ""
+
+            if key != "text":
+                return ""
+
+            while position < len(self.arguments) and self.arguments[position].isspace():
+                position += 1
+
+            if position >= len(self.arguments) or self.arguments[position] != ":":
+                return ""
+
+            position += 1
+
+            while position < len(self.arguments) and self.arguments[position].isspace():
+                position += 1
+
+            if position >= len(self.arguments) or self.arguments[position] != '"':
+                return ""
+
+            self._text_position = position + 1
+            self._text_started = True
+
+        while self._text_position < len(self.arguments):
+            character = self.arguments[self._text_position]
+
+            if character == '"':
+                self._text_complete = True
+                break
+
+            if character == "\\":
+                end = self._text_position + 2
+
+                if end > len(self.arguments):
+                    break
+
+                if self.arguments[self._text_position + 1] == "u":
+                    end = self._text_position + 6
+
+                if end > len(self.arguments):
+                    break
+
+                try:
+                    decoded = json.loads(s=f'"{self.arguments[self._text_position:end]}"')
+
+                    if len(decoded) == 1 and 0xD800 <= ord(decoded) <= 0xDBFF:
+                        end += 6
+
+                        if end > len(self.arguments):
+                            break
+
+                        decoded = json.loads(s=f'"{self.arguments[self._text_position:end]}"')
+
+                    if any(0xD800 <= ord(value) <= 0xDFFF for value in decoded):
+                        break
+
+                except json.JSONDecodeError:
+                    break
+
+                self._text_parts.append(decoded)
+                self._text_position = end
+            else:
+                if ord(character) < 0x20:
+                    break
+
+                self._text_parts.append(character)
+                self._text_position += 1
+
+        return "".join(self._text_parts)
 
     @property
     def is_valid_json(self) -> bool:

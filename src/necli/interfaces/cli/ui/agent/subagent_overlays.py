@@ -1,5 +1,6 @@
 import shutil
 
+from rich import box
 from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
@@ -47,7 +48,7 @@ class TasksOverlay(Overlay):
             budget = shutil.get_terminal_size(fallback=(80, 24)).lines - 3
 
         if not self._runs:
-            return Panel(renderable=tr(key="tasks.empty"), title="Tasks", border_style=t(role="accent"), width=width, height=max(3, budget))
+            return Panel(renderable=tr(key="tasks.empty"), box=box.SIMPLE, title="Tasks", border_style=t(role="accent"), width=width, height=max(3, budget))
 
         run = self._runs[self._run_index]
         buffers = self._buffers()
@@ -77,7 +78,7 @@ class TasksOverlay(Overlay):
 
         title = f" Tasks · {run.get('name', 'subagents')} · {agent_name}"
         subtitle = tr(key="tasks.position", run=self._run_index + 1, runs=len(self._runs), agent=self._agent_index + 1, agents=len(buffers))
-        return Panel(renderable=Group(*visible), title=clip_visible(s=title, width=max(8, width - 2)), subtitle=f" {subtitle} ", subtitle_align="right", border_style=t(role="accent"), padding=(0, 1), width=width, height=max(3, budget))
+        return Panel(renderable=Group(*visible), box=box.SIMPLE, title=clip_visible(s=title, width=max(8, width - 2)), subtitle=f" {subtitle} ", subtitle_align="right", border_style=t(role="accent"), padding=(0, 1), width=width, height=max(3, budget))
 
     def hint(self):
         """Return archive navigation hints"""

@@ -121,6 +121,11 @@ class CliAgentProjection:
                 buffer.on_chunk(text=event.text)
             elif event.kind == "iteration":
                 buffer.on_iteration(n=event.iteration)
+
+                if self.working is not None:
+                    self.working.subagent_ai_requests += 1
+                    self.working.invalidate()
+
             elif event.kind == "usage" and (event.index, event.iteration) not in accounted:
                 accounted.add((event.index, event.iteration))
                 buffer.on_usage(usage_metadata=event.usage)
@@ -133,6 +138,10 @@ class CliAgentProjection:
                 if self.refresh_status is not None:
                     self.refresh_status()
             elif event.kind == "tool_started":
+                if self.working is not None:
+                    self.working.subagent_calls += 1
+                    self.working.invalidate()
+
                 command, emoji = tool_activity(call=event.call)
                 buffer.on_tool_start(tool_name=event.call.tool_name, command=command, args=event.call.args)
                 buffer.tool_events[-1].emoji = emoji

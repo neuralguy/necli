@@ -54,9 +54,8 @@ def _command_description(name: str, *, localization: Localization) -> str:
         descriptions = {
             "/new": "Начать новый диалог с пустым контекстом и очистить экран и историю прокрутки терминала. Текущая сессия сохранится и останется доступной через /sessions",
             "/branch": "Создать отдельную копию текущего диалога. Подходит для эксперимента, который не должен менять дальнейшую историю исходной сессии",
-            "/commit": "Передать текущие изменения фоновому агенту, который проверит diff и создаст один или несколько git-коммитов. После команды можно продолжать диалог",
             "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset",
-            "/sessions": "Найти и открыть сохранённый диалог. Сессии можно закреплять, чтобы часто используемые оставались сверху",
+            "/sessions": "Найти и открыть диалог текущей папки. Ctrl+A показывает или скрывает остальные проекты. Сессии можно закреплять",
             "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown: сообщения, ответы ассистента с моделью, временем и токенами, а также вызовы инструментов с их входными данными и выводом, включая субагентов: завершённые вызовы по времени окончания, работающие — в конце",
             "/compress": "Сжать старую часть контекста для модели, когда диалог стал слишком длинным. Полная история на диске не удаляется",
             "/reflect": "Попросить модель найти полезные выводы из текущей сессии и предложить обновление AGENTS.md для следующих запусков",
@@ -83,9 +82,8 @@ def _command_description(name: str, *, localization: Localization) -> str:
         descriptions = {
             "/new": "Start a clean conversation and clear the terminal screen and scrollback. The current session remains saved and can be reopened through /sessions",
             "/branch": "Create an independent copy of the current conversation before exploring a different direction",
-            "/commit": "Send current changes to a background agent that reviews the diff and creates one or more Git commits",
             "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset",
-            "/sessions": "Search, pin, and reopen saved conversations",
+            "/sessions": "Search, pin, and reopen conversations in the current folder. Ctrl+A shows or hides other projects",
             "/export": "Copy the complete current conversation to the clipboard as Markdown: messages, assistant replies with model, duration, and tokens, plus tool calls with their inputs and outputs, including subagents: completed calls by completion time and running calls at the end",
             "/compress": "Summarize old active context when a conversation becomes too long without deleting the complete stored history",
             "/reflect": "Analyze the current session and propose reusable project guidance for AGENTS.md",
@@ -165,11 +163,11 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Писать, пока агент работает",
-                        "Поле ввода не блокируется во время ответа. Обычные сообщения ждут в очереди, а команды с / выполняются сразу",
+                        "Поле ввода не блокируется во время ответа. Над вводом видны до четырёх ожидающих сообщений с номерами. У всех сообщений одинаковый фон",
                     ),
                     _item(
                         "Остановить работу",
-                        "Ctrl+C с текстом в поле очищает ввод. На пустом поле во время ответа первое нажатие просит агента остановиться, а повторное отменяет текущую работу жёстко",
+                        "Ctrl+C с текстом в поле очищает ввод. На пустом поле во время ответа первое нажатие просит агента остановиться, а повторное отменяет текущую работу жёстко. Ctrl+X немедленно отменяет выбранного субагента даже во время выполнения инструмента или принудительно останавливает фоновую команду, не пробуждая основного агента",
                     ),
                 ),
                 _page(
@@ -341,7 +339,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "isolate=true",
-                        "Создаёт отдельный git-worktree и ветку для каждой задачи. Изменения не попадают в основной каталог, пока координатор явно их не объединит",
+                        "Создаёт отдельный git-worktree в Git-каталоге текущего проекта и ветку для каждой задачи. Изменения не попадают в основной каталог, пока координатор явно их не объединит",
                     ),
                     _item(
                         "Панель выполнения",
@@ -408,7 +406,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "/sessions",
-                        "Ищет и открывает прошлые диалоги. Часто используемые сессии можно закрепить, чтобы они оставались вверху списка",
+                        "Ищет и открывает диалоги текущей папки. Ctrl+A показывает или скрывает остальные проекты, текущая папка остаётся первой. Закреплённые сессии идут первыми внутри каждой группы",
                     ),
                     _item(
                         "/branch",
@@ -531,8 +529,9 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Messages and files",
                     _item("Send or add a line", "Enter sends the message. Esc+Enter or a trailing backslash inserts a newline without sending"),
-                    _item("Keep typing during a run", "New messages and slash commands enter a queue and execute in order while the current response continues"),
+                    _item("Keep typing during a run", "New messages and slash commands enter a queue and execute in order while the current response continues. Numbered previews appear above the input with a uniform background"),
                     _item("Edit a queued message", "Press Up on an empty input field to bring the newest waiting message back into the editor"),
+                    _item("Cancel background work", "Ctrl+X immediately cancels the focused subagent even during tool execution or force-stops the focused background command without waking the main agent"),
                     _item("Attach project context", "Use @path for a file or directory. File references include the complete file, so describe the relevant lines in your message. Ctrl+Space opens completion"),
                 ),
                 _page(
@@ -597,7 +596,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 ),
                 _page(
                     "Isolation and progress",
-                    _item("isolate=true", "Give every task a separate git worktree and branch when their changes could overlap"),
+                    _item("isolate=true", "Give every task a separate git worktree in the current project's Git directory and a branch when their changes could overlap"),
                     _item("Shared mode", "Without isolation, completed edits already exist in the current working directory and must not overlap"),
                     _item("Live panel", "Phase and label names identify each task and let you inspect waiting, active, and completed work"),
                     _item("Automatic waiting", "Launching background subagents or phases suspends the main agent in waiting status until results arrive. No finish call is needed"),
@@ -626,7 +625,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Sessions",
                     _item("/new", "Start a clean conversation while preserving the current session on disk"),
-                    _item("/sessions", "Search, pin, and reopen saved conversations with their messages and usage information"),
+                    _item("/sessions", "Search, pin, and reopen conversations in the current folder. Ctrl+A shows or hides other projects, keeping the current folder first and pinned sessions first within each group"),
                     _item("/branch", "Create an independent copy of the current conversation before exploring another direction"),
                     _item("/compress", "Replace old active model context with a summary while preserving the complete stored history"),
                 ),

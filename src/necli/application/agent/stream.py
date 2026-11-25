@@ -204,6 +204,11 @@ class LiveStream:
     def on_native_tool_update(self, chunks: list[dict]) -> None:
         """Accumulates native call deltas and schedules newly sealed calls"""
 
+        if any(chunk.get("reset") for chunk in chunks):
+            self._native_parser = NativeToolStreamParser(diagnostics=self.ctx.diagnostics)
+            self._native_tool_chunks.clear()
+            self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="started", model=self.model, index=self.message_num))
+
         saw_real_tool = False
 
         for chunk in chunks:
@@ -251,6 +256,17 @@ class LiveStream:
             self.ctx.event_handler.emit(event=RoundProgressEvent(kind="stream", index=index + 1, call=str(current["name"]), detail=current["args"]))
 
         ready = self._native_parser.feed(chunks)
+
+        for call in self._native_parser.calls:
+            if call.name == "finish":
+                text = call.preview_text()
+
+                if text:
+                    self._init_first_chunk()
+                    self.ctx.event_handler.emit(event=StreamChunkReceived(text=text, kind="finish"))
+
+                break
+
         for call in ready:
             self._schedule_native_call(call)
 

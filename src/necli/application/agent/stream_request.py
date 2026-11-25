@@ -89,7 +89,7 @@ class StreamRequestAdapter(ModelRequestPort):
                 reasoning = event.text
 
             elif isinstance(event, ToolCallDelta):
-                stream.on_native_tool_update(chunks=[{"index": event.index, "id": event.id, "name": event.name, "args": event.args_chunk}])
+                stream.on_native_tool_update(chunks=[{"index": event.index, "id": event.id, "name": event.name, "args": event.args_chunk, "reset": event.reset}])
 
             elif isinstance(event, UsageUpdate):
                 usage = {"input_tokens": event.usage.input_tokens, "output_tokens": event.usage.output_tokens, "cache_read_tokens": event.usage.cache_read_tokens}

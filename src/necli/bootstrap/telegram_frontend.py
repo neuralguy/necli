@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from necli.application.frontend.dependencies import FrontendServices
+from necli.application.telegram_pool import TelegramPoolService
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.user_prompts import UserPromptRepository
 from necli.infrastructure.desktop import DesktopAdapter
@@ -46,8 +47,38 @@ class TelegramFrontend:
             diagnostics=self.diagnostics,
         )
 
+    def can_switch(self) -> bool:
+        """Reject switching while remote interactions or agent work are pending"""
+        if self.menu.pending is not None or self.poll.has_pending:
+            return False
+
+        return not self.services.background.has_running()
+
+    async def reset(self) -> None:
+        """Finish the previous bot's collaborators and create fresh interaction state"""
+        await self.menu.close()
+        await self.poll.close()
+        await self.subagents.close()
+        await self.remote.close()
+        self.menu = TelegramMenuState(
+            runtime=self.services.runtime, projection=self.presenter.projection, diagnostics=self.diagnostics,
+        )
+        self.poll = TelegramPollInteraction(
+            bridge=self.bridge, state=self.menu, localization=self.localization, diagnostics=self.diagnostics,
+        )
+        self.remote = TelegramRemoteControl(
+            bridge=self.bridge, state=self.menu, localization=self.localization,
+            desktop=self.remote.desktop, diagnostics=self.diagnostics,
+        )
+        self.subagents = TelegramSubagentViews(
+            bridge=self.bridge, localization=self.localization, diagnostics=self.diagnostics,
+        )
+        self.presenter.on_subagent_run = self.subagents.on_subagent_run
+
     async def close(self) -> None:
         """Release all owned work, including an incompletely started bridge."""
+        self.bridge.on_disconnect = None
+
         try:
             await self.menu.close()
         finally:
@@ -68,10 +99,11 @@ def create_telegram_frontend(
     services: FrontendServices,
     diagnostics: DiagnosticSink,
     user_prompts: UserPromptRepository,
+    pool: TelegramPoolService | None = None,
 ) -> TelegramFrontend:
     """Create isolated transport, callbacks, event projection and owned tasks."""
     localization = Localization(settings=services.settings)
-    bridge = TelegramBridge(services=services, localization=localization, diagnostics=diagnostics)
+    bridge = TelegramBridge(services=services, localization=localization, diagnostics=diagnostics, pool=pool)
     projection = TelegramProjection()
     menu = TelegramMenuState(
         runtime=services.runtime, projection=projection, diagnostics=diagnostics,
@@ -90,8 +122,12 @@ def create_telegram_frontend(
         bridge=bridge, projection=projection, settings=services.settings,
         localization=localization, on_subagent_run=subagents.on_subagent_run,
     )
-    return TelegramFrontend(
+    frontend = TelegramFrontend(
         bridge=bridge, menu=menu, poll=poll, remote=remote,
         subagents=subagents, presenter=presenter, services=services,
         localization=localization, user_prompts=user_prompts, diagnostics=diagnostics,
     )
+    bridge.on_disconnect = frontend.reset
+    bridge.on_connect = frontend.connected
+    bridge.can_switch = frontend.can_switch
+    return frontend

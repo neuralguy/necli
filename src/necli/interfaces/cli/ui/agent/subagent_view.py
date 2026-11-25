@@ -6,6 +6,7 @@ import time
 from contextlib import suppress
 from collections.abc import Callable
 
+from rich import box
 from rich.console import Group
 from rich.panel import Panel
 from rich.style import Style
@@ -727,6 +728,7 @@ class SubagentTracker:
 
         frame = Panel(
             grid,
+            box=box.SIMPLE,
             border_style=t(role="accent"),
             padding=(0, 0),
             width=width,
@@ -839,6 +841,7 @@ class SubagentTracker:
 
         return Panel(
             Group(*phase_lines),
+            box=box.SIMPLE,
             title="Phases",
             title_align="left",
             border_style=t(role="magenta"),
@@ -910,6 +913,7 @@ class SubagentTracker:
 
         return Panel(
             Group(*agent_lines),
+            box=box.SIMPLE,
             title=f"{shown} {shown_done}/{len(shown_bufs)}",
             title_align="left",
             border_style=t(role="accent"),
@@ -940,7 +944,7 @@ class SubagentTracker:
         else:
             border = t(role="magenta")
 
-        return Panel(Group(*lines), border_style=border, padding=pad, width=width)
+        return Panel(Group(*lines), box=box.SIMPLE, border_style=border, padding=pad, width=width)
 
 
 def _follow_anchor(bufs: list[SubagentBuffer]) -> int:
@@ -1071,6 +1075,7 @@ class AgentOverlay(Overlay):
 
         return Panel(
             Group(*visible),
+            box=box.SIMPLE,
             title=title,
             title_align="left",
             subtitle=f" {metrics} ",
@@ -1229,6 +1234,7 @@ class SwarmOverlay(Overlay):
 
         return Panel(
             view,
+            box=box.SIMPLE,
             border_style=t(role="muted"),
             padding=(0, 0),
             width=width,
@@ -1244,7 +1250,9 @@ class SwarmOverlay(Overlay):
 
         bufs = self._visible()
         can_cancel = bool(
-            bufs and bufs[min(self._sel, len(bufs) - 1)].status not in ("done", "error")
+            self._focus == "agents"
+            and bufs
+            and bufs[min(self._sel, len(bufs) - 1)].status not in ("done", "error")
         )
 
         if can_cancel:
@@ -1263,7 +1271,7 @@ class SwarmOverlay(Overlay):
 
         if key in ("escape", "c-c", "q", "Q"):
             self.finish(None)
-        elif key == "c-x" and total:
+        elif key == "c-x" and self._focus == "agents" and total:
             self._visible()[min(self._sel, total - 1)].request_cancel()
         elif key in ("up", "k", "c-p"):
             if self._focus == "phases":

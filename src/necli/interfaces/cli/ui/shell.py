@@ -646,15 +646,8 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
                 "mode": f"bold {t(role='accent')}",
                 "arrow": f"bold {t(role='success')}",
                 "hint": t(role="dim_text"),
-                "queue.card.1": (
-                    f"{t(role='fg_primary')} "
-                    f"bg:{mix(a=t(role='bg_output'), b=t(role='bg_select'), k=0.35)}"
-                ),
-                "queue.card.2": (
-                    f"{t(role='fg_primary')} "
-                    f"bg:{mix(a=t(role='bg_output'), b=t(role='bg_select'), k=0.65)}"
-                ),
-                "queue.card.3": f"{t(role='fg_primary')} bg:{t(role='bg_select')}",
+                "queue.card": f"{t(role='fg_primary')} bg:{t(role='bg_select')}",
+                "queue.number": t(role="dim_text"),
                 "queue.summary": f"italic {t(role='dim_text')}",
                 "queue.hint": t(role="dim_text"),
                 "row": t(role="accent"),

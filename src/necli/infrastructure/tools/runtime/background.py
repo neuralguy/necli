@@ -351,7 +351,7 @@ class BackgroundSupervisor:
 
                     if cancel_sent_at is None:
                         cancel_sent_at = time.monotonic()
-                        _stop_process(process=process)
+                        _stop_process(process=process, force=cancelled)
                     elif time.monotonic() - cancel_sent_at >= 2:
                         _stop_process(process=process, force=True)
 
@@ -374,7 +374,7 @@ class BackgroundSupervisor:
                         timed_out = True
                     if pipe_cancel_sent_at is None:
                         pipe_cancel_sent_at = now
-                        _stop_process(process=process)
+                        _stop_process(process=process, force=cancelled)
                     elif now - pipe_cancel_sent_at >= 2:
                         _stop_process(process=process, force=True)
 
@@ -494,8 +494,14 @@ class BackgroundSupervisor:
                 return False
 
             job.cancel_requested = True
+            job.deliver_result = False
+            job.delivered = True
             job.revision += 1
+            process = job.process
             snapshot = self._snapshot_locked(job=job)
+
+        if process is not None:
+            _stop_process(process=process, force=True)
 
         self._emit(snapshot=snapshot, kind="updated")
         return True

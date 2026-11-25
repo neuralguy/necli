@@ -4,6 +4,7 @@ import asyncio
 import shutil
 import sys
 import time
+from pathlib import Path
 
 from collections.abc import Callable
 
@@ -543,6 +544,7 @@ async def select_session_menu(
     shell: Shell,
     ui: UiDependencies,
     pinned: PinnedSessions | None,
+    working_dir: str,
 ) -> int | None:
     """Run the searchable session-selection menu"""
     if not sessions:
@@ -550,6 +552,12 @@ async def select_session_menu(
 
     pinned_ids = pinned.get_pinned() if pinned is not None else set()
     query = ""
+    show_all = False
+    current_dir = Path(working_dir).resolve()
+    local_sessions = [
+        bool(s.get("working_dir")) and Path(s["working_dir"]).resolve() == current_dir
+        for s in sessions
+    ]
 
     static: list[tuple[str, str, str, str, str]] = []
 
@@ -571,20 +579,23 @@ async def select_session_menu(
     ]
 
     def _filtered_order() -> list[int]:
-        """Return visible session indices with pinned sessions first"""
+        """Return matching sessions with the current folder first and pins within each scope"""
         q = query.casefold()
-        pinned_pos, rest = [], []
+        visible = []
 
-        for i, s in enumerate(sessions):
+        for i in range(len(sessions)):
+            if not show_all and not local_sessions[i]:
+                continue
+
             if q and q not in haystacks[i]:
                 continue
 
-            if s.get("id") in pinned_ids:
-                pinned_pos.append(i)
-            else:
-                rest.append(i)
+            visible.append(i)
 
-        return pinned_pos + rest
+        return sorted(
+            visible,
+            key=lambda i: (not local_sessions[i], sessions[i].get("id") not in pinned_ids),
+        )
 
     order = _filtered_order()
     total = len(order)
@@ -715,8 +726,8 @@ async def select_session_menu(
         return "\n".join(lines)
 
     def on_key(key: str, sel: int):
-        """Handle search and pin keys for the session selector"""
-        nonlocal order, query, total, version, pinned_ids
+        """Handle search, scope, and pin keys for the session selector"""
+        nonlocal order, query, total, version, pinned_ids, show_all
         key = _normalize_panel_key(key=key)
 
         def _refilter(keep: int):
@@ -739,6 +750,10 @@ async def select_session_menu(
                 return _refilter(sel)
 
             return (False, sel, total)
+
+        if key in ("c-a", "ctrl-a"):
+            show_all = not show_all
+            return _refilter(0)
 
         if key == "ctrl-p" and pinned is not None and 0 <= sel < len(order):
             sid = sessions[order[sel]].get("id", "")
@@ -766,6 +781,7 @@ async def select_session_menu(
             ("pgup/pgdn", "page"),
             ("enter", "open"),
             ("^p", "pin"),
+            ("^a", "show/hide other projects"),
             ("esc", "close"),
         ),
         total=total,

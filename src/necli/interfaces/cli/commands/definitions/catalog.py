@@ -9,7 +9,6 @@ async def _unbound(context: CommandContext) -> SlashResult:
 COMMAND_DEFINITIONS = (
     CommandDefinition(name="/new", category="session", desc_key="help.new", handler=_unbound, action=True),
     CommandDefinition(name="/branch", category="session", desc_key="help.branch", handler=_unbound, action=True),
-    CommandDefinition(name="/commit", category="session", desc_key="help.commit", handler=_unbound, args_hint="[hint]", action=True),
     CommandDefinition(name="/git", category="session", desc_key="help.git", handler=_unbound, immediate=True),
     CommandDefinition(name="/mentor", category="session", desc_key="help.mentor", handler=_unbound, immediate=True),
     CommandDefinition(name="/sessions", category="session", desc_key="help.sessions", handler=_unbound),

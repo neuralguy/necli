@@ -9,12 +9,12 @@ from prompt_toolkit.patch_stdout import patch_stdout
 from rich.markup import escape
 from rich.text import Text
 
+from necli.interfaces.cli.commands.agent_presentation import restore_session_plan
 from necli.interfaces.cli.commands.agent_queue import AgentQueue
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.commands.helpers import _print_welcome, _save_termios
 from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
 from necli.interfaces.cli.commands.mentor import Mentor, _resolve_saved_model
-from necli.interfaces.cli.commands.slash_handler import stop_background_commit_tasks
 from necli.core.ports.update import UpdateService
 from necli.interfaces.cli.commands.update_ui import startup_check
 from necli.interfaces.cli.ui.configuration.themes import t
@@ -79,14 +79,11 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
         telegram_info = ""
 
         if state.frontend_services.settings.get(key="telegram_enabled", default=False):
-            token = state.frontend_services.settings.get(key="telegram_bot_token", default="")
-            chat = state.frontend_services.settings.get(key="telegram_chat_id", default="")
-
-            if token and chat and bridge is None:
+            if bridge is None:
                 console.print("[yellow]Telegram integration is not composed for this terminal run[/yellow]")
-            elif token and chat:
+            else:
                 try:
-                    started, telegram_info = await bridge.start(token=token, chat_id=int(chat))
+                    started, telegram_info = await bridge.set_enabled(enabled=True)
                 except Exception as error:
                     state.frontend_services.diagnostics.record(
                         level="error", event_name="terminal.telegram_start_failed",
@@ -96,13 +93,8 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                     started = False
                     telegram_info = str(error)
 
-                if started:
-                    if state.telegram_on_connected is not None:
-                        await state.telegram_on_connected()
-                else:
+                if not started:
                     console.print(f"[{t(role='warning', settings=state.frontend_services.settings)}]Telegram: {escape(telegram_info)}[/{t(role='warning', settings=state.frontend_services.settings)}]")
-            else:
-                console.print(localization.t(key="boot.telegram_enabled_not_configured"))
 
         with console.capture() as captured:
             _print_welcome(model=state.cur_model, session=state.session, workdir=workdir, n_lsp=lsp_count, n_mcp=mcp_count, mcp_tools=tool_count, tg_info=telegram_info, sessions=state.frontend_services.sessions, localization=localization, diagnostics=state.agent_run.runtime.diagnostics, colors=partial(t, settings=state.frontend_services.settings), active_api=state.frontend_services.settings.get(key="active_api", default=""))
@@ -161,6 +153,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                 if resume and restored:
                     clear_terminal()
                     print_session_history(session=state.session, store=state.projection.render_store, projection=state.projection)
+                    restore_session_plan(state=state)
 
                 callbacks.refresh_status(state=state)
                 providers = state.frontend_services.providers
@@ -213,7 +206,6 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                 await queue.stop()
                 await callbacks.stop_recap(state=state)
                 await callbacks.stop_compression(state=state)
-                await stop_background_commit_tasks(state=state)
                 await state.insights_tasks.close()
                 await shell.stop()
 

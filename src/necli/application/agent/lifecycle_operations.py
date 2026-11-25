@@ -68,6 +68,10 @@ def refresh_agent_status(ctx: AgentContext | None) -> None:
 
 def partition_background_results(results: list[ToolResult | BackgroundTaskNotification], *, context: AgentContext) -> tuple[str, list[BackgroundTaskNotification]]:
     """Separate shell task notifications from other background results"""
+    for result in results:
+        if isinstance(result, ToolResult):
+            context.step_tracker.record(result=result, working_dir=context.working_dir, file_state=context.file_state)
+
     notifications = [result for result in results if isinstance(result, BackgroundTaskNotification)]
     outputs = [_truncate(text=result.output, result_cache=context.result_cache) for result in results if isinstance(result, ToolResult) and result.output]
 

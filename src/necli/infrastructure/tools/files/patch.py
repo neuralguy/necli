@@ -886,6 +886,22 @@ def _build_patch_changes(
                 "after_lines": after_lines,
             }
         )
+
+    if suffix in {".html", ".htm", ".svelte", ".vue"}:
+        for change in changes:
+            change["old_prefix"] = "".join(
+                f"{line}\n" for line in old_lines[:change["before_start"] - 1]
+            )
+            change["new_prefix"] = "".join(
+                f"{line}\n" for line in new_lines[:change["before_new_start"] - 1]
+            )
+            change["old_suffix"] = "".join(
+                f"\n{line}" for line in old_lines[change["after_old_start"] - 1 + len(change["after_lines"]):]
+            )
+            change["new_suffix"] = "".join(
+                f"\n{line}" for line in new_lines[change["after_new_start"] - 1 + len(change["after_lines"]):]
+            )
+
     return changes, changed, added, removed
 
 

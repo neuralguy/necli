@@ -2,7 +2,6 @@ import re
 import textwrap
 
 from rich.console import Group
-from rich.syntax import Syntax
 from rich.text import Text
 
 from necli.core.models.tools import ToolCall, ToolResult
@@ -114,7 +113,7 @@ from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, inline_md, is_markdown_block
 from necli.interfaces.cli.ui.formatting import escape_md_underscores, format_tokens, latex_to_unicode
-from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP
+from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP, highlight_lines
 from necli.interfaces.cli.ui.text_layout import visible_width
 from necli.interfaces.cli.ui.text_styles import styled_count_text
 from necli.interfaces.cli.ui.agent.renderer_primitives import (
@@ -398,20 +397,8 @@ def _compact_preview_content(
 
         num_w = len(str(total))
 
-        for i, ln in enumerate(head, start=1):
+        for i, code in enumerate(highlight_lines(lines=lines, lexer=lexer)[:len(head)], start=1):
             num = Text(f"      {str(i).rjust(num_w)} ", style=t(role="fg_primary"))
-            code = Syntax(
-                ln or " ",
-                lexer,
-                theme="monokai",
-                line_numbers=False,
-                padding=(0, 0),
-                background_color="default",
-                word_wrap=False,
-            ).highlight(ln or " ")
-
-            if code.plain.endswith("\n"):
-                code.right_crop(1)
 
             code_width = max(1, console.width - visible_width(s=num.plain))
             wrapped = [
@@ -865,6 +852,10 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                 "after_old_start": int(change.get("after_old_start", 1) or 1),
                 "after_new_start": int(change.get("after_new_start", 1) or 1),
                 "after_lines": [str(v) for v in (change.get("after_lines") or [])],
+                "old_prefix": str(change.get("old_prefix", "")),
+                "new_prefix": str(change.get("new_prefix", "")),
+                "old_suffix": str(change.get("old_suffix", "")),
+                "new_suffix": str(change.get("new_suffix", "")),
             }
         )
 
@@ -891,9 +882,12 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             )
 
             if hunk["connected"]:
+                prefix = "".join(f"{line}\n" for line in hunk["before_lines"][:overlap])
                 hunk["before_lines"] = hunk["before_lines"][overlap:]
                 hunk["before_start"] += overlap
                 hunk["before_new_start"] += overlap
+                hunk["old_prefix"] += prefix
+                hunk["new_prefix"] += prefix
 
         if not hunk["connected"]:
             groups.append([])
@@ -915,6 +909,22 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                 hunk[key] = dedented[offset : offset + count]
                 offset += count
 
+    for hunk in hunks:
+        for side in ("old", "new"):
+            keys = ("before_lines", f"{side}_lines", "after_lines")
+            highlighted = highlight_lines(
+                lines=[line for key in keys for line in hunk[key]],
+                lexer=lexer,
+                prefix=hunk[f"{side}_prefix"],
+                suffix=hunk[f"{side}_suffix"],
+            )
+            offset = 0
+
+            for key in keys:
+                count = len(hunk[key])
+                hunk[f"{side}_{key}_styled"] = highlighted[offset:offset + count]
+                offset += count
+
     total_rows = sum(
         len(hunk["old_lines"]) + len(hunk["new_lines"])
         for hunk in hunks
@@ -930,23 +940,6 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         remaining = total_rows
     else:
         remaining = max(0, int(limit))
-
-    def _highlight(line: str) -> Text:
-        """Syntax-highlight one patch row"""
-        rendered = Syntax(
-            line or " ",
-            lexer,
-            theme="monokai",
-            line_numbers=False,
-            padding=(0, 0),
-            background_color="default",
-            word_wrap=False,
-        ).highlight(line or " ")
-
-        if rendered.plain.endswith("\n"):
-            rendered.right_crop(1)
-
-        return rendered
 
     bg_del = ui_for_render().get("diff_colors.bg_delete") or t(role="diff_del_bg")
     bg_add = ui_for_render().get("diff_colors.bg_add") or t(role="diff_add_bg")
@@ -973,7 +966,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
     )
     num_w = len(str(max_num))
 
-    def _inline_row(number: int, line: str, sign: str, fg: str, bg: str) -> list[Text]:
+    def _inline_row(number: int, line: Text, sign: str, fg: str, bg: str) -> list[Text]:
         """Build wrapped inline diff rows"""
         prefix = Text(f"      {str(number).rjust(num_w)} ", style=t(role="fg_primary"))
         sign_text = Text(sign, style=f"bold {fg} on {bg}")
@@ -984,7 +977,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         rows = []
 
         for index, body in enumerate(
-            _wrap_styled_text(text=_highlight(line), width=body_width, console=console)
+            _wrap_styled_text(text=line.copy(), width=body_width, console=console)
         ):
             body.stylize(f"on {bg}")
 
@@ -1010,9 +1003,9 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
 
     def _side_row(
         old_number: int | None,
-        old_line: str | None,
+        old_line: Text | None,
         new_number: int | None,
-        new_line: str | None,
+        new_line: Text | None,
         unchanged: bool = False,
     ) -> list[Text]:
         """Build wrapped side-by-side diff or context rows"""
@@ -1035,14 +1028,14 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             old_bodies: list[Text | None] = [None]
         else:
             old_bodies = list(
-                _wrap_styled_text(text=_highlight(old_line or ""), width=cell_width, console=console)
+                _wrap_styled_text(text=old_line.copy(), width=cell_width, console=console)
             )
 
         if new_number is None:
             new_bodies: list[Text | None] = [None]
         else:
             new_bodies = list(
-                _wrap_styled_text(text=_highlight(new_line or ""), width=cell_width, console=console)
+                _wrap_styled_text(text=new_line.copy(), width=cell_width, console=console)
             )
 
         rows = []
@@ -1110,14 +1103,14 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
 
         return rows
 
-    def _context_row(old_number: int, new_number: int, line: str) -> list[Text]:
+    def _context_row(old_number: int, new_number: int, old_line: Text, new_line: Text) -> list[Text]:
         """Build wrapped unchanged context using the active diff layout"""
         if mode == "side_by_side" and console.width >= 72:
             return _side_row(
                 old_number=old_number,
-                old_line=line,
+                old_line=old_line,
                 new_number=new_number,
-                new_line=line,
+                new_line=new_line,
                 unchanged=True,
             )
 
@@ -1129,7 +1122,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         rows = []
 
         for index, body in enumerate(
-            _wrap_styled_text(text=_highlight(line=line), width=body_width, console=console)
+            _wrap_styled_text(text=new_line.copy(), width=body_width, console=console)
         ):
             body.stylize("dim")
 
@@ -1144,8 +1137,8 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
     rendered_hunks = 0
 
     for _hunk_index, hunk in enumerate(hunks):
-        old_lines = hunk["old_lines"]
-        new_lines = hunk["new_lines"]
+        old_lines = hunk["old_old_lines_styled"]
+        new_lines = hunk["new_new_lines_styled"]
         before_lines = hunk["before_lines"]
         after_lines = hunk["after_lines"]
 
@@ -1172,11 +1165,12 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             )
             continue
 
-        for offset, line in enumerate(before_lines):
+        for offset in range(len(before_lines)):
             out.extend(_context_row(
                 old_number=hunk["before_start"] + offset,
                 new_number=hunk["before_new_start"] + offset,
-                line=line,
+                old_line=hunk["old_before_lines_styled"][offset],
+                new_line=hunk["new_before_lines_styled"][offset],
             ))
 
         if mode == "side_by_side" and console.width >= 72:
@@ -1218,7 +1212,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                     break
 
                 out.extend(
-                    _inline_row(hunk["old_start"] + offset, line, prefix_del, fg_del, bg_del)
+                    _inline_row(number=hunk["old_start"] + offset, line=line, sign=prefix_del, fg=fg_del, bg=bg_del)
                 )
                 remaining -= 1
                 shown_rows += 1
@@ -1228,16 +1222,17 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                     break
 
                 out.extend(
-                    _inline_row(hunk["new_start"] + offset, line, prefix_add, fg_add, bg_add)
+                    _inline_row(number=hunk["new_start"] + offset, line=line, sign=prefix_add, fg=fg_add, bg=bg_add)
                 )
                 remaining -= 1
                 shown_rows += 1
 
-        for offset, line in enumerate(after_lines):
+        for offset in range(len(after_lines)):
             out.extend(_context_row(
                 old_number=hunk["after_old_start"] + offset,
                 new_number=hunk["after_new_start"] + offset,
-                line=line,
+                old_line=hunk["old_after_lines_styled"][offset],
+                new_line=hunk["new_after_lines_styled"][offset],
             ))
 
     rest_rows = max(0, total_rows - shown_rows)

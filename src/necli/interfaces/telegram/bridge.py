@@ -26,6 +26,8 @@ except ModuleNotFoundError as exc:
     split_html_for_telegram = None
 
 from necli.application.frontend.dependencies import FrontendServices
+from necli.application.telegram_pool import TelegramPoolService
+from necli.core.ports.telegram_pool import TelegramLease
 from necli.interfaces.shared.formatting import format_tokens
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.diagnostics import DiagnosticSink
@@ -120,11 +122,19 @@ def _trunc(text: str, limit: int) -> str:
 class TelegramBridge:
     """Own the Telegram bot, dispatcher, queues, and background tasks"""
 
-    def __init__(self, *, services: FrontendServices, localization: Localization, diagnostics: DiagnosticSink) -> None:
+    def __init__(self, *, services: FrontendServices, localization: Localization, diagnostics: DiagnosticSink, pool: TelegramPoolService | None = None) -> None:
         """Initialize inactive transport state with injected dependencies"""
         self.services = services
         self.localization = localization
         self.diagnostics = diagnostics
+        self.pool = pool
+        self._lease: TelegramLease | None = None
+        self._pool_lock = asyncio.Lock()
+        self.on_disconnect = None
+        self.on_connect = None
+        self.can_switch = None
+        self.enabled = bool(services.settings.get(key="telegram_enabled", default=False))
+        self.pool_status = "tg.pool_disabled"
         self._bot: Bot | None = None
         self._dp: Dispatcher | None = None
         self._polling_task: asyncio.Task | None = None
@@ -161,8 +171,121 @@ class TelegramBridge:
         """Return the configured Telegram chat identifier"""
         return self._chat_id
 
+    @property
+    def active_bot_id(self) -> int | None:
+        """Return the currently reserved shared bot identity"""
+
+        if self._lease is not None:
+            return self._lease.bot.bot_id
+
+        return None
+
+    async def connect_pool(self, *, bot_id: int | None = None) -> tuple[bool, str]:
+        """Claim a free bot before starting or switching its transport"""
+
+        async with self._pool_lock:
+            if self.pool is None:
+                raise RuntimeError("Telegram pool is not composed")
+
+            if self.is_running and (bot_id is None or bot_id == self.active_bot_id):
+                return True, self.pool_status
+
+            if self.can_switch is not None and not self.can_switch():
+                raise RuntimeError(self.localization.t(key="tg.pool_busy"))
+
+            if self.agent_busy or self._turn_active or self._pending_approvals:
+                raise RuntimeError(self.localization.t(key="tg.pool_busy"))
+
+            entries = self.pool.list_bots()
+
+            if bot_id is not None:
+                entries = [entry for entry in entries if entry.bot.bot_id == bot_id]
+
+            for entry in entries:
+                if entry.bot.chat_id is None:
+                    continue
+
+                lease = self.pool.acquire(bot_id=entry.bot.bot_id)
+
+                if lease is None:
+                    continue
+
+                adopted = False
+
+                try:
+                    if Bot is None:
+                        raise RuntimeError("Telegram transport dependency is unavailable")
+
+                    candidate = Bot(token=lease.bot.token)
+
+                    try:
+                        me = await candidate.get_me()
+                    finally:
+                        await candidate.session.close()
+
+                    if me.id != lease.bot.bot_id:
+                        raise RuntimeError("Bot identity does not match its token")
+
+                    if self.can_switch is not None and not self.can_switch():
+                        raise RuntimeError(self.localization.t(key="tg.pool_busy"))
+
+                    if self.agent_busy or self._turn_active or self._pending_approvals:
+                        raise RuntimeError(self.localization.t(key="tg.pool_busy"))
+
+                    await self.stop()
+                    self._lease = lease
+                    adopted = True
+                    started, info = await self.start(token=lease.bot.token, chat_id=lease.bot.chat_id)
+
+                    if not started:
+                        await self.stop()
+                        self.pool_status = info
+                        return False, info
+
+                    if self.on_connect is not None:
+                        await self.on_connect()
+
+                    lease.set_state(state="running")
+                    self.pool_status = info
+                    return True, info
+                except BaseException:
+                    if adopted:
+                        await self.stop()
+
+                    if not self.is_running:
+                        self.pool_status = "tg.pool_stopped"
+
+                    raise
+                finally:
+                    if not adopted:
+                        lease.release()
+
+            return False, self.localization.t(key="tg.pool_no_free")
+
+    async def set_enabled(self, *, enabled: bool) -> tuple[bool, str]:
+        """Apply enablement only to this instance and persist the startup preference"""
+        self.enabled = enabled
+        self.services.settings.set_value(key="telegram_enabled", value=enabled)
+
+        if enabled:
+            started, info = await self.connect_pool()
+
+            if not started:
+                self.pool_status = info
+
+            return started, info
+
+        async with self._pool_lock:
+            await self.stop()
+            self.pool_status = "tg.pool_disabled"
+
+        return True, self.localization.t(key=self.pool_status)
+
     async def start(self, token: str, chat_id: int) -> tuple[bool, str]:
         """Connect the bot and start polling and queued delivery"""
+        if self.pool is not None and (self._lease is None or self._lease.bot.token != token or self._lease.bot.chat_id != chat_id):
+            raise RuntimeError("Bot transport requires an exclusive pool reservation")
+
         if Bot is None or split_html_for_telegram is None:
             missing = "aiogram" if Bot is None else "chatgpt-md-converter"
             error = RuntimeError(f"Telegram support requires {missing}")
@@ -184,6 +307,10 @@ class TelegramBridge:
                     default=DefaultBotProperties(parse_mode=ParseMode.HTML),
                 )
                 me = await self._bot.get_me()
+
+                if self._lease is not None and me.id != self._lease.bot.bot_id:
+                    raise RuntimeError("Bot identity does not match its reservation")
+
                 self.diagnostics.record(
                     level="info",
                     event_name="telegram.bot.connected",
@@ -365,6 +492,11 @@ class TelegramBridge:
                 values={"exception": error},
             )
             self._running = False
+        finally:
+            if self._polling_task is asyncio.current_task():
+                self._polling_task = None
+                await self.stop()
+                self.pool_status = "tg.pool_stopped"
 
     async def _run_sender(self) -> None:
         """Deliver messages from the outbound queue"""
@@ -584,10 +716,12 @@ class TelegramBridge:
     async def stop(self) -> None:
         """Stop background work and release transport resources"""
         async with self._lock:
-            if not self._running and self._bot is None:
+            if not self._running and self._bot is None and self._lease is None:
                 return
 
             self._running = False
+            polling_task = self._polling_task
+            self._polling_task = None
 
             try:
                 if self._dp is not None:
@@ -601,7 +735,7 @@ class TelegramBridge:
                 )
 
             for task in (
-                self._polling_task,
+                polling_task,
                 self._sender_task,
                 self._typing_task,
                 self._task_status_task,
@@ -619,6 +753,19 @@ class TelegramBridge:
                             message="Telegram task stop failed",
                             values={"exception": error},
                         )
+            if self._dp is not None:
+                update_tasks = tuple(self._dp._handle_update_tasks)
+
+                for task in update_tasks:
+                    task.cancel()
+
+                if update_tasks:
+                    results = await asyncio.gather(*update_tasks, return_exceptions=True)
+
+                    for result in results:
+                        if isinstance(result, Exception):
+                            self.diagnostics.record(level="warning", event_name="telegram.update.stop_failed", message=str(result), values={})
+
             self._typing_task = None
             self._task_status_task = None
             self._task_status_message_id = None
@@ -660,6 +807,16 @@ class TelegramBridge:
                         )
             self._pending_approvals = {}
             self._loop = None
+            self._chat_id = None
+
+            try:
+                if self.on_disconnect is not None:
+                    await self.on_disconnect()
+            finally:
+                if self._lease is not None:
+                    self._lease.release()
+                    self._lease = None
+
             self.diagnostics.record(
                 level="info",
                 event_name="telegram.bridge.stopped",

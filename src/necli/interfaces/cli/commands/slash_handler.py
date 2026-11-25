@@ -27,7 +27,7 @@ from necli.resources.prompts.session import REFLECT_PROMPT
 from necli.application.sessions.compression import CompressionService
 from necli.interfaces.cli.ui.agent.mentor_view import MentorView
 from necli.interfaces.cli.ui.agent.plan_view import reset_plan_panel
-from necli.interfaces.cli.commands.agent_presentation import create_run_presenter
+from necli.interfaces.cli.commands.agent_presentation import create_run_presenter, restore_session_plan
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.agent.replay import (
     clear_terminal,
@@ -35,7 +35,6 @@ from necli.interfaces.cli.ui.agent.replay import (
     print_session_history,
 )
 from necli.interfaces.cli.ui.shell import Shell
-from necli.interfaces.cli.ui.task_indicator import TaskIndicator
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
 
@@ -122,11 +121,6 @@ async def handle_slash_result(act: SlashResult, state: InteractiveState) -> bool
 
         return True
 
-    if act.do_commit:
-        _handle_commit(act=act, state=state)
-
-        return True
-
     if act.poke_question is not None:
         _handle_poke(state=state, question=act.poke_question)
 
@@ -202,9 +196,6 @@ async def handle_slash_result(act: SlashResult, state: InteractiveState) -> bool
 
     if act.switch_api is not None:
         await _handle_switch_api(act=act, state=state)
-
-    if act.tg_toggle is not None:
-        await _handle_tg_toggle(enable=act.tg_toggle, state=state)
 
     return True
 
@@ -332,47 +323,6 @@ def _handle_poke(state: InteractiveState, question: str) -> None:
     )
 
 
-async def _handle_tg_toggle(enable: bool, state: InteractiveState) -> None:
-    """Start or stop the Telegram bridge for the current interactive state"""
-    bridge = state.telegram_bridge
-    if bridge is None:
-        if enable:
-            _diagnose(state=state, level="warning", event_name="terminal.telegram_unavailable", message="Telegram integration is not composed for this run")
-        return
-
-    if enable:
-        if bridge.is_running:
-            return
-
-        token = state.frontend_services.settings.get(key="telegram_bot_token", default="")
-        chat_id = state.frontend_services.settings.get(key="telegram_chat_id", default="")
-
-        if not token or not chat_id:
-            return
-
-        try:
-            started = await bridge.start(token=token, chat_id=int(chat_id))
-        except Exception as exc:
-            _diagnose(state=state, level="warning", event_name="terminal.telegram_start_failed", message="Telegram bridge start failed", error=exc)
-
-            return
-
-        if started[0]:
-            if state.telegram_on_connected is not None:
-                await state.telegram_on_connected()
-
-        return
-
-    if not bridge.is_running:
-        return
-
-    try:
-        bridge.send(text="🔴 <b>Bridge disabled</b>")
-        await bridge.stop()
-    except Exception as exc:
-        _diagnose(state=state, level="warning", event_name="terminal.telegram_stop_failed", message="Telegram bridge stop failed", error=exc)
-
-
 async def _detach_previous_session_background(state: InteractiveState) -> None:
     """Prevent old-session subagent and shell completions reaching another chat."""
     agent_run = state.agent_run
@@ -442,6 +392,7 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
     else:
         print_session_history(session=new_session, projection=state.projection)
 
+    restore_session_plan(state=state)
     _diagnose(state=state, level="info", event_name="terminal.switch_session_complete", message="Terminal session switched", session_id=session_id[:16])
 
 
@@ -461,19 +412,24 @@ async def _handle_compress(state: InteractiveState) -> str | None:
     if state.agent_run is None:
         raise RuntimeError("Cannot compress history without an owned agent run")
 
-    try:
-        with _busy(state=state, label=_tr(state, key="sh.compressing")):
-            compressed, compression_model = await state.frontend_maintenance.generate_compression(
-                history_text=history_text, action="compress",
-            )
-    except Exception as exc:
-        _diagnose(state=state, level="warning", event_name="terminal.compress_failed", message="Manual compression failed", error=exc)
-        _print(state, renderable=f"  [{t(role='error')}]{escape(str(exc))}[/{t(role='error')}]")
-        return
+    for attempt in range(1, 4):
+        try:
+            with _busy(state=state, label=f"{_tr(state, key='sh.compressing')} ({attempt}/3)"):
+                compressed, compression_model = await state.frontend_maintenance.generate_compression(
+                    history_text=history_text, action="compress",
+                )
+                compressed = compressed.strip()
 
-    compressed = compressed.strip()
-    if not compressed:
-        return
+                if not compressed:
+                    raise RuntimeError(_tr(state, key="sh.compress_empty"))
+
+            break
+        except Exception as exc:
+            _diagnose(state=state, level="warning", event_name="terminal.compress_failed", message="Manual compression attempt failed", error=exc, attempt=attempt)
+            _print(state, renderable=f"  [{t(role='error')}]({attempt}/3) {escape(str(exc))}[/{t(role='error')}]")
+
+            if attempt == 3:
+                return None
 
     try:
         await state.frontend_sessions.compress(
@@ -495,55 +451,6 @@ async def _handle_compress(state: InteractiveState) -> str | None:
     _diagnose(state=state, level="info", event_name="terminal.compress_complete", message="Manual compression completed", session_id=state.session.id[:16])
 
     return compressed
-
-
-async def stop_background_commit_tasks(*, state: InteractiveState) -> None:
-    """Cancel and join only commit tasks owned by this interactive session."""
-    tasks = list(state.commit_tasks)
-    state.commit_tasks.clear()
-
-    for task in tasks:
-        task.cancel()
-
-    if tasks:
-        await asyncio.gather(*tasks, return_exceptions=True)
-
-
-def _handle_commit(act: SlashResult, state: InteractiveState) -> None:
-    """Start one owned background commit action with an explicitly bound runner."""
-    if state.commit_agent is None:
-        _print(state, renderable="/commit is not composed for this terminal run")
-        return
-
-    # Background commits also run in headless/test sessions with no shell.
-    shell = getattr(state, "shell", None)
-    indicator = TaskIndicator(key="commit", title="/commit", shell=shell, ui=shell.ui) if shell is not None else None
-
-    async def runner() -> str:
-        return await state.commit_agent(
-            hint=act.commit_hint,
-            on_status=(lambda iteration: indicator.update(f"Step {iteration}")) if indicator is not None else lambda iteration: None,
-        )
-
-    def done(task: asyncio.Task) -> None:
-        state.commit_tasks.discard(task)
-        if indicator is not None:
-            indicator.finish()
-        try:
-            result = task.result().strip()
-        except asyncio.CancelledError:
-            return
-        except Exception as exc:
-            _diagnose(state=state, level="warning", event_name="terminal.commit_failed", message="Background commit failed", error=exc)
-            _print(state, renderable=f"✗ commit: {escape(str(exc))}")
-            return
-        _diagnose(state=state, level="info", event_name="terminal.commit_complete", message="Background commit completed", result=result.replace(chr(10), " ")[:200])
-
-    task = asyncio.create_task(runner(), name="terminal-commit")
-    state.commit_tasks.add(task)
-    task.add_done_callback(done)
-    if indicator is not None:
-        indicator.start()
 
 
 async def _handle_new_chat(state: InteractiveState) -> None:

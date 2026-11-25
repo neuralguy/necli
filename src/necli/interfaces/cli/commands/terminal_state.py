@@ -36,7 +36,6 @@ class InteractiveState:
     mascot_hooks: object | None = None
     telegram_bridge: object | None = None
     telegram_frontend: object | None = None
-    telegram_on_connected: Callable[..., Awaitable[None]] | None = None
     telegram_events: Callable[[], object] | None = None
     notifications: object | None = None
     projection: CliAgentProjection = field(default_factory=CliAgentProjection)
@@ -82,8 +81,6 @@ class InteractiveState:
     poke_answer: Callable[..., Awaitable[tuple[str, str]]] | None = None
     insights_analyze: Callable[..., Awaitable[str]] | None = None
     poke_history: deque[tuple[str, str]] = field(default_factory=lambda: deque(maxlen=5))
-    commit_agent: Callable[..., Awaitable[str]] | None = None
-    commit_tasks: set[object] = field(default_factory=set)
     insights_tasks: InsightsTasks = field(default_factory=InsightsTasks)
     insights_generate: object = None
     settings_action: Callable[[], Awaitable[None]] | None = None

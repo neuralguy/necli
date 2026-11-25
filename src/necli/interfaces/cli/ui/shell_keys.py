@@ -291,22 +291,15 @@ class ShellKeyBindings:
 
         @kb.add("c-x", eager=True)
         def ctrl_x(event) -> None:
-            """Cancel the focused row or all cancellable background rows"""
+            """Cancel only the focused background row"""
             if overlay_takes(key="c-x", event=event):
                 shell.invalidate()
                 return
 
             groups = shell._focus_rows()
 
-            if shell._row_focus >= 0:
-                if 0 <= shell._row_focus < len(groups):
-                    groups[shell._row_focus].cancel()
-
-                shell.invalidate()
-                return
-
-            for group in groups:
-                group.cancel()
+            if 0 <= shell._row_focus < len(groups):
+                groups[shell._row_focus].cancel()
 
             shell.invalidate()
 

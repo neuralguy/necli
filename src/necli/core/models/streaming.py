@@ -52,6 +52,7 @@ class ToolCallDelta(ModelEvent):
     id: str = ""
     name: str = ""
     args_chunk: str = ""
+    reset: bool = False
 
 
 @dataclass(frozen=True, slots=True)

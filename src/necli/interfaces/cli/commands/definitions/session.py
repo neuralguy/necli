@@ -20,11 +20,6 @@ async def branch(context: CommandContext) -> SlashResult:
     return SlashResult(do_branch=context.session.message_count > 0)
 
 
-async def commit(context: CommandContext) -> SlashResult:
-    """Request a commit using the supplied hint"""
-    return SlashResult(do_commit=True, commit_hint=context.rest.strip())
-
-
 async def reflect(context: CommandContext) -> SlashResult:
     """Request a reflection turn"""
     return SlashResult(do_reflect=True)
@@ -45,6 +40,7 @@ async def sessions(context: CommandContext) -> SlashResult:
     choice = await select_session_menu(
         sessions=saved, current_id=context.session.id, shell=context.shell,
         ui=context.shell.ui, pinned=context.services.pinned,
+        working_dir=context.session.working_dir,
     )
 
     if choice is None or saved[choice]["id"] == context.session.id:

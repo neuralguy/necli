@@ -63,12 +63,20 @@ def _set_activity_status(state: InteractiveState, status: str) -> None:
 
 
 def _notify_turn_done(elapsed: float | None, *, state: InteractiveState, cancelled: bool = False) -> None:
-    """Dispatch through the notifications instance owned by this terminal run."""
+    """Dispatch a completion notification only when the main agent is finished"""
     notifications = getattr(state, "notifications", None)
+
     if notifications is None:
         return
+
+    context = state.agent_run.context
+
+    if context.waiting_for_background or context.has_running_subagents():
+        return
+
     shell = state.shell
     focused = shell is not None and getattr(shell, "focused", False)
+
     try:
         notifications.notify_turn_finished(
             elapsed=elapsed, focused=bool(focused), now=time.monotonic(), cancelled=cancelled,

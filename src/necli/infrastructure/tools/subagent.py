@@ -21,6 +21,7 @@ from necli.application.prompts.builder import PromptBuilder
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import ModelSelection
 from necli.core.models.subagents import SubagentResult
+from necli.core.models.effects import ResourceEffect
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.cancellation import CancellationSourceFactory
 from necli.core.ports.diagnostics import DiagnosticSink
@@ -185,21 +186,9 @@ class SubagentTool:
                 status = "error"
 
             merge_report = f"\n\n{orchestrator.merge_status}" if orchestrator.merge_status else ""
-            return ToolResult(name="subagent", status=status, output=f"Subagent run {summary}\n\n{format_subagent_results(results=results, run_dir=orchestrator.run_dir, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, result_kind="subagent")
+            return ToolResult(name="subagent", status=status, output=f"Subagent run {summary}\n\n{format_subagent_results(results=results, run_dir=orchestrator.run_dir, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed])
 
         background_started = False
-
-        def publish_cancellation() -> None:
-            """Deliver a terminal result for the original tool call on cancellation.
-
-            Merely decrementing the supervisor's running counter strands the
-            parent turn in its waiting state without a result to consume.
-            """
-            self.background_supervisor.publish_external_result(result=ToolResult(
-                name="subagent", status="error", exit_code=1, command=call.command,
-                output="[background subagents cancelled]", source_call_id=call.id,
-                result_kind="subagent",
-            ))
 
         async def finish_in_background() -> None:
             """Publish one scheduled run's completion result"""
@@ -209,10 +198,18 @@ class SubagentTool:
             try:
                 results = await run_and_emit()
             except asyncio.CancelledError:
-                publish_cancellation()
+                self.background_supervisor.finish_external_work()
                 raise
             except Exception as error:
+                if any(control.cancel_requested for control in controls):
+                    self.background_supervisor.finish_external_work()
+                    return
+
                 self.background_supervisor.publish_external_result(result=ToolResult(name="subagent", status="error", output=f"[background subagents failed] {type(error).__name__}: {error}", exit_code=1, command=call.command, source_call_id=call.id, result_kind="subagent"))
+                return
+
+            if any(control.cancel_requested for control in controls):
+                self.background_supervisor.finish_external_work()
                 return
 
             status = "ok"
@@ -221,7 +218,7 @@ class SubagentTool:
                 status = "error"
 
             merge_report = f"\n\n{orchestrator.merge_status}" if orchestrator.merge_status else ""
-            self.background_supervisor.publish_external_result(result=ToolResult(name="subagent", status=status, output=f"[background subagents finished] Subagent run {summary}\n\n{format_subagent_results(results=results, run_dir=orchestrator.run_dir, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, source_call_id=call.id, result_kind="subagent"))
+            self.background_supervisor.publish_external_result(result=ToolResult(name="subagent", status=status, output=f"[background subagents finished] Subagent run {summary}\n\n{format_subagent_results(results=results, run_dir=orchestrator.run_dir, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, source_call_id=call.id, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed]))
 
         self.background_supervisor.register_external_work()
 
@@ -243,7 +240,7 @@ class SubagentTool:
                 for control in controls:
                     control.request_cancel()
 
-                publish_cancellation()
+                self.background_supervisor.finish_external_work()
                 self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=()))
 
         self.background_tasks.add(job)

@@ -373,8 +373,6 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
             state.background_resume_blocked = not agent_run.context.waiting_for_background
             _set_activity_status(state=state, status="done")
 
-        _notify_turn_done(elapsed=state.last_elapsed, state=state, cancelled=cancelled)
-
         if not cancelled:
             await _evaluate_completed_mentor(state=state, continue_work=_continue_mentor_work)
 

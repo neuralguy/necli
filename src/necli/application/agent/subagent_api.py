@@ -234,6 +234,7 @@ class _ApiSubagentRunner:
         self.activity_start_time = time.monotonic()
         self.messages: list[BaseMessage] = []
         self.changes = TaskChanges(root=Path(self.working_dir))
+        self.files_changed: set[str] = set()
         self.observed_checks = 0
         self._usage_sequence = 0
         self.emit_terminal_event = True
@@ -398,7 +399,17 @@ class _ApiSubagentRunner:
             except Exception as error:
                 result = ToolResult(name=call.tool_name, status="error", output=f"Tool crashed: {type(error).__name__}: {error}", exit_code=1, command=call.command)
 
+            for effect in result.effects:
+                if effect.metadata.get("resource_type") == "filesystem" and effect.kind in {"create", "modify", "delete"}:
+                    path = Path(effect.resource)
+
+                    if not path.is_absolute():
+                        path = execution_dir / path
+
+                    self.files_changed.add(str(path.absolute()))
+
             results.append(result)
+
             if self.role == "verify" and verification_check_tool(call.tool_name) and result.status == "ok":
                 self.observed_checks += 1
             if descriptor.category != "control":
@@ -463,7 +474,7 @@ class _ApiSubagentRunner:
                 return AIMessage(content=sanitize_response(text=text), tool_calls=native_calls)
 
             async def execute(self, *, calls: list[ToolCall]) -> list[ToolResult]:
-                """Execute tools while preserving deferred cancellation cleanup"""
+                """Execute tools and restore execution state on immediate cancellation"""
                 runner.control.set_in_tool_thread(in_tool_thread=True)
 
                 try:
@@ -702,6 +713,7 @@ async def run_api_subagents(
         result = SubagentResult(
             task_index=runner.index, response=text, iterations=iterations, error=error,
             status=status, changed_ranges=runner.changes.report(),
+            files_changed=sorted(runner.files_changed),
             elapsed=time.monotonic() - runner.activity_start_time,
             model_label=runner.model_id, phase=task.phase or "", label=task.label or "",
         )

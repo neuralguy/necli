@@ -3,23 +3,23 @@ from __future__ import annotations
 import asyncio
 import json
 import urllib.request
-
-from necli.interfaces.cli.commands.menus._style import card_menu, facts_line
-from necli.core.ports.settings import SettingsPort
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.dependencies import UiDependencies
 from typing import TYPE_CHECKING
+
+from rich.text import Text
+
+from necli.core.models.telegram import TelegramBot, TelegramPoolEntry
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.settings import SettingsPort
+from necli.interfaces.cli.commands.menus._style import CardMenu, card_menu, confirm_delete
+from necli.interfaces.cli.ui import overlays
+from necli.interfaces.cli.ui.dependencies import UiDependencies
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
-from necli.interfaces.cli.ui import overlays
 
 
 def _mask_token(token: str) -> str:
     """Mask a bot token for safe terminal display"""
-
-    if not token:
-        return "—"
 
     if len(token) <= 12:
         return token[:4] + "…"
@@ -27,306 +27,326 @@ def _mask_token(token: str) -> str:
     return token[:6] + "…" + token[-4:]
 
 
-def _flag(value: bool, *, ui: UiDependencies) -> str:
-    """Return the localized on or off label for a boolean setting"""
+def _entry_item(*, entry: TelegramPoolEntry, bridge, ui: UiDependencies) -> dict:
+    """Present live ownership without exposing bot credentials"""
+    tr = ui.localization.t
+    badge = tr(key="tg.pool_free")
+    style = "success"
+    owner_hint = ""
 
-    if value:
-        return ui.localization.t(key="tg.on")
+    if entry.occupied:
+        badge = tr(key="tg.pool_other")
+        style = "warning"
 
-    return ui.localization.t(key="tg.off")
+        if entry.owner is not None:
+            owner_hint = f" · {entry.owner.instance_id} · PID {entry.owner.pid} · {entry.owner.workdir}"
+
+            if entry.owner.instance_id == bridge.pool.instance_id:
+                badge = tr(key="tg.pool_this")
+                style = "info"
+
+            badge = f"{badge} · {tr(key=f'tg.pool_{entry.owner.state}')}"
+    elif entry.bot.chat_id is None:
+        badge = tr(key="tg.pool_unconfigured")
+        style = "dim"
+
+    return {
+        "id": entry.bot.bot_id, "label": entry.bot.name,
+        "hint": f"ID {entry.bot.bot_id} · Chat {entry.bot.chat_id}{owner_hint}",
+        "badge": badge, "badge_style": style,
+    }
 
 
-async def _discover_chat_id(token: str, *, settings: SettingsPort, shell: Shell, ui: UiDependencies) -> None:
-    """Fetch recent bot updates and offer discovered chats for selection"""
-    url = f"https://api.telegram.org/bot{token}/getUpdates"
+class TelegramPoolMenu(CardMenu):
+    """Refresh a shared bot catalog while preserving the selected identity"""
 
-    def _fetch() -> dict:
-        """Fetch and decode one Telegram getUpdates response"""
+    def __init__(self, *, bridge, shell: Shell, ui: UiDependencies) -> None:
+        """Bind the live pool and initialize the first catalog snapshot"""
+        self.bridge = bridge
+        self._revision = 0
+        super().__init__(items=self._pool_items(ui=ui), shell=shell, ui=ui, title=ui.localization.t(key="tg.pool_title"))
+        self.shell = shell
+        self.facts = [f"{ui.localization.t(key='tg.pool_instance')}: {bridge.pool.instance_id} · PID {bridge.pool.pid} · {bridge.pool.workdir}"]
+        self._set_status()
 
-        with urllib.request.urlopen(url=url, timeout=10) as response:
-            text = response.read().decode(encoding="utf-8")
+    def _pool_items(self, *, ui: UiDependencies) -> list[dict]:
+        """Build actions and bot rows from a fresh shared snapshot"""
+        toggle = "tg.enable"
 
-        return json.loads(s=text)
+        if self.bridge.enabled:
+            toggle = "tg.disable"
 
-    data = await asyncio.to_thread(_fetch)
+        return [
+            {"id": "toggle", "label": ui.localization.t(key=toggle), "hint": ui.localization.t(key="tg.pool_toggle_hint")},
+            {"id": "claim", "label": ui.localization.t(key="tg.pool_claim")},
+            {"id": "add", "label": ui.localization.t(key="tg.pool_add")},
+            {"id": "delivery", "label": ui.localization.t(key="tg.pool_delivery")},
+            *[_entry_item(entry=entry, bridge=self.bridge, ui=ui) for entry in self.bridge.pool.list_bots()],
+        ]
+
+    def _set_status(self) -> None:
+        """Show this instance's connection even when no bot is assigned"""
+        self.status = self.bridge.pool_status
+
+        if self.status.startswith("tg."):
+            self.status = self.ui.localization.t(key=self.status)
+
+    def version(self) -> tuple:
+        """Include ownership updates in the render cache key"""
+        return (*super().version(), self._revision)
+
+    async def refresh(self) -> None:
+        """Read external changes until the overlay is closed"""
+
+        while True:
+            await asyncio.sleep(delay=1)
+            items = self._pool_items(ui=self.ui)
+            old_status = self.status
+            self._set_status()
+
+            if items == self._all_items and old_status == self.status:
+                continue
+
+            selected_id = None
+
+            if self.items:
+                selected_id = self.items[self.selected]["id"]
+
+            self._all_items = items
+            self.on_text_changed(text=self.text)
+
+            for index, item in enumerate(self.items):
+                if item["id"] == selected_id:
+                    self.selected = index
+                    break
+
+            self._revision += 1
+            self.invalidate()
+
+    async def choose(self) -> str | int | None:
+        """Run the overlay and finish its refresh task on every exit path"""
+        task = asyncio.create_task(coro=self.refresh(), name="telegram-pool-menu")
+        choice = None
+
+        try:
+            choice = await self.shell.run_overlay(overlay=self)
+        finally:
+            task.cancel()
+
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+        if choice is not None:
+            return self._all_items[choice]["id"]
+
+        return None
+
+
+async def _discover_chat_id(token: str, *, shell: Shell, ui: UiDependencies) -> int | None:
+    """Select a chat while the caller holds an idle bot reservation"""
+
+    def fetch() -> dict:
+        """Fetch recent Telegram updates without running a polling dispatcher"""
+
+        with urllib.request.urlopen(url=f"https://api.telegram.org/bot{token}/getUpdates", timeout=10) as response:
+            return json.loads(s=response.read().decode(encoding="utf-8"))
+
+    data = await asyncio.to_thread(fetch)
 
     if not data.get("ok"):
-        raise RuntimeError(str(data))
+        raise RuntimeError("Telegram chat discovery failed")
 
-    updates = data.get("result", [])
+    chats = {}
 
-    if not updates:
-        return
-
-    seen: dict[int, tuple[str, str]] = {}
-
-    for update in updates:
-        message = (
-            update.get("message")
-            or update.get("edited_message")
-            or update.get("channel_post")
-        )
+    for update in data.get("result", []):
+        message = update.get("message") or update.get("edited_message") or update.get("channel_post")
 
         if not message:
             continue
 
-        chat = message.get("chat") or {}
-        chat_id = chat.get("id")
-        title = (
-            chat.get("title")
-            or chat.get("username")
-            or chat.get("first_name")
-            or ""
-        )
+        chat = message["chat"]
+        chats[chat["id"]] = str(chat.get("title") or chat.get("username") or chat.get("first_name") or "")
 
-        if chat_id and chat_id not in seen:
-            seen[int(chat_id)] = (str(chat.get("type", "?")), str(title))
+    if not chats:
+        shell.print_block(renderable=Text(ui.localization.t(key="tg.no_updates")))
+        return None
 
-    if not seen:
-        return
-
-    tr = ui.localization.t
     choice = await card_menu(
-        shell=shell, ui=ui,
-        items=[
-            {
-                "label": str(chat_id),
-                "hint": title,
-                "badge": chat_type,
-                "badge_style": "dim",
-            }
-            for chat_id, (chat_type, title) in seen.items()
-        ],
-        title=tr(key="tg.discovered"),
-        facts=[tr(key="tg.save_chat_hint")],
+        shell=shell, ui=ui, title=ui.localization.t(key="tg.discovered"),
+        items=[{"label": str(chat_id), "hint": title} for chat_id, title in chats.items()],
     )
 
-    if isinstance(choice, int) and 0 <= choice < len(seen):
-        chosen = list(seen)[choice]
-        settings.set_value(key="telegram_chat_id", value=str(chosen))
+    if isinstance(choice, int) and 0 <= choice < len(chats):
+        return list(chats)[choice]
+
+    return None
 
 
-async def _test_send(token: str, chat_id: str, *, bridge, diagnostics: DiagnosticSink) -> None:
-    """Send one connectivity test message to the configured chat"""
+async def _edit_bot(*, bot: TelegramBot | None, bridge, shell: Shell, ui: UiDependencies) -> None:
+    """Collect catalog credentials and save only an unowned bot"""
+    token = await overlays.ask_text(shell=shell, ui=ui, label=ui.localization.t(key="tg.field_token"), password=True)
 
-    try:
-        parsed_chat_id = int(chat_id)
-    except ValueError:
-        diagnostics.record(level="warning", event_name="telegram.invalid_chat_id", message="Invalid Telegram chat id", values={"chat_id": chat_id})
+    if not token:
+        if bot is None:
+            return
+
+        token = bot.token
+
+    name = await overlays.ask_text(shell=shell, ui=ui, label=ui.localization.t(key="tg.pool_name"))
+
+    if not name:
+        if bot is None:
+            name = token.partition(":")[0]
+        else:
+            name = bot.name
+
+    chat_id = await overlays.ask_text(shell=shell, ui=ui, label=ui.localization.t(key="tg.field_chat"))
+
+    if not chat_id:
+        chat_id = ""
+
+        if bot is not None and bot.chat_id is not None:
+            chat_id = str(bot.chat_id)
+
+    if bot is not None and token.partition(":")[0] != str(bot.bot_id):
+        raise ValueError(ui.localization.t(key="tg.pool_identity"))
+
+    bridge.pool.save(token=token, name=name, chat_id=chat_id)
+
+
+async def _bot_menu(*, bot_id: int, bridge, shell: Shell, ui: UiDependencies) -> None:
+    """Offer bot actions while rechecking ownership at execution time"""
+    entry = next((entry for entry in bridge.pool.list_bots() if entry.bot.bot_id == bot_id), None)
+
+    if entry is None:
         return
+
+    bot = entry.bot
+    choice = await card_menu(
+        shell=shell, ui=ui, title=bot.name,
+        facts=[f"ID {bot.bot_id} · Chat {bot.chat_id} · {ui.localization.t(key='tg.token_label')} {_mask_token(token=bot.token)}"],
+        items=[
+            {"label": ui.localization.t(key="tg.pool_switch"), "skip": entry.occupied and bot_id != bridge.active_bot_id},
+            {"label": ui.localization.t(key="tg.pool_edit"), "skip": entry.occupied},
+            {"label": ui.localization.t(key="tg.discover"), "skip": entry.occupied},
+            {"label": ui.localization.t(key="tg.test_send"), "skip": entry.occupied and bot_id != bridge.active_bot_id},
+            {"label": ui.localization.t(key="tg.pool_delete"), "skip": entry.occupied},
+        ],
+    )
+
+    if choice == 0:
+        started, info = await bridge.connect_pool(bot_id=bot_id)
+
+        if not started:
+            raise RuntimeError(info)
+
+        bridge.enabled = True
+        bridge.services.settings.set_value(key="telegram_enabled", value=True)
+    elif choice == 1:
+        await _edit_bot(bot=bot, bridge=bridge, shell=shell, ui=ui)
+    elif choice == 2:
+        lease = bridge.pool.acquire(bot_id=bot_id)
+
+        if lease is None:
+            raise RuntimeError(ui.localization.t(key="tg.pool_other"))
+
+        try:
+            chat_id = await _discover_chat_id(token=lease.bot.token, shell=shell, ui=ui)
+
+            if chat_id is not None:
+                lease.set_chat_id(chat_id=chat_id)
+        finally:
+            lease.release()
+    elif choice == 3:
+        lease = None
+
+        if bot_id != bridge.active_bot_id:
+            lease = bridge.pool.acquire(bot_id=bot_id)
+
+            if lease is None:
+                raise RuntimeError(ui.localization.t(key="tg.pool_other"))
+
+            bot = lease.bot
+
+        try:
+            if bot.chat_id is None:
+                raise ValueError(ui.localization.t(key="tg.token_and_chat_required"))
+
+            sent, info = await bridge.test_send(token=bot.token, chat_id=bot.chat_id, text="<b>Connectivity test</b>")
+
+            if not sent:
+                raise RuntimeError(info)
+
+            shell.print_block(renderable=Text(ui.localization.t(key="tg.sent")))
+        finally:
+            if lease is not None:
+                lease.release()
+    elif choice == 4:
+        if await confirm_delete(question=bot.name, shell=shell, ui=ui):
+            bridge.pool.delete(bot_id=bot_id)
+
+
+async def _delivery_menu(*, bridge, settings: SettingsPort, shell: Shell, ui: UiDependencies) -> None:
+    """Keep existing event mirroring options separate from the shared bot catalog"""
+    options = [
+        ("silent_mode", False), ("show_thinking", False), ("tool_io", True),
+        ("assistant_header", False), ("approve", False),
+    ]
+    items = []
+
+    for name, default in options:
+        value = settings.get(key=f"telegram_{name}", default=default)
+        badge = ui.localization.t(key="tg.off")
+
+        if value:
+            badge = ui.localization.t(key="tg.on")
+
+        items.append({"label": ui.localization.t(key=f"tg.{name}"), "hint": ui.localization.t(key=f"tg.{name}_hint"), "badge": badge})
+
+    choice = await card_menu(shell=shell, ui=ui, title=ui.localization.t(key="tg.pool_delivery"), items=items)
+
+    if choice is not None:
+        name, default = options[choice]
+        enabled = not settings.get(key=f"telegram_{name}", default=default)
+
+        if name == "silent_mode":
+            await bridge.set_silent_mode(enabled=enabled)
+        else:
+            settings.set_value(key=f"telegram_{name}", value=enabled)
+
+
+async def telegram_interactive(*, bridge, settings: SettingsPort, shell: Shell, ui: UiDependencies, diagnostics: DiagnosticSink) -> None:
+    """Manage the shared pool and apply bot changes to this terminal immediately"""
 
     if bridge is None:
-        raise RuntimeError("Telegram transport has not been composed")
-    await bridge.test_send(
-        token=token,
-        chat_id=parsed_chat_id,
-        text="<b>API</b>: connectivity test ✅",
-    )
-
-
-async def telegram_interactive(*, bridge, settings: SettingsPort, shell: Shell, ui: UiDependencies, diagnostics: DiagnosticSink) -> bool | None:
-    """Open Telegram bridge configuration and return an enablement change"""
-    toggled: bool | None = None
-    tr = ui.localization.t
+        shell.print_block(renderable=Text(ui.localization.t(key="tg.pool_unavailable"), style="yellow"))
+        return
 
     while True:
-        token = settings.get(key="telegram_bot_token", default="")
-        chat_id = settings.get(key="telegram_chat_id", default="")
-        enabled = settings.get(key="telegram_enabled", default=False)
-        running = bridge is not None and bridge.is_running
-        silent_mode = settings.get(key="telegram_silent_mode", default=False)
-        show_thinking = settings.get(key="telegram_show_thinking", default=False)
-        tool_io = settings.get(key="telegram_tool_io", default=True)
-        assistant_header = settings.get(key="telegram_assistant_header", default=False)
-        approve = settings.get(key="telegram_approve", default=False)
+        try:
+            choice = await TelegramPoolMenu(bridge=bridge, shell=shell, ui=ui).choose()
 
-        if chat_id:
-            chat_badge = chat_id
-        else:
-            chat_badge = "—"
+            if choice is None:
+                return
 
-        if enabled:
-            toggle_label = tr(key="tg.disable")
-            toggle_icon = "●"
-            toggle_style = "success"
-            status = tr(key="tg.on")
-            status_style = "success"
-        else:
-            toggle_label = tr(key="tg.enable")
-            toggle_icon = "○"
-            toggle_style = "muted"
-            status = tr(key="tg.off")
-            status_style = "muted"
+            if choice == "toggle":
+                started, info = await bridge.set_enabled(enabled=not bridge.enabled)
 
-        if running:
-            running_label = tr(key="tg.bot_running")
-        else:
-            running_label = tr(key="tg.bot_stopped")
+                if not started:
+                    shell.print_block(renderable=Text(info, style="yellow"))
+            elif choice == "claim":
+                started, info = await bridge.set_enabled(enabled=True)
 
-        if silent_mode:
-            silent_mode_style = "success"
-        else:
-            silent_mode_style = "dim"
-
-        if show_thinking:
-            show_thinking_style = "success"
-        else:
-            show_thinking_style = "dim"
-
-        if tool_io:
-            tool_io_style = "success"
-        else:
-            tool_io_style = "dim"
-
-        if assistant_header:
-            assistant_header_style = "success"
-        else:
-            assistant_header_style = "dim"
-
-        if approve:
-            approve_style = "success"
-        else:
-            approve_style = "dim"
-
-        items = [
-            {
-                "label": toggle_label,
-                "hint": tr(key="tg.enable_hint"),
-                "icon": toggle_icon,
-                "icon_style": toggle_style,
-            },
-            {
-                "label": tr(key="tg.set_token"),
-                "hint": tr(key="tg.set_token_hint"),
-                "badge": _mask_token(token=token),
-                "badge_style": "dim",
-            },
-            {
-                "label": tr(key="tg.set_chat"),
-                "hint": tr(key="tg.set_chat_hint"),
-                "badge": chat_badge,
-                "badge_style": "dim",
-            },
-            {
-                "label": tr(key="tg.discover"),
-                "hint": tr(key="tg.discover_hint"),
-            },
-            {
-                "label": tr(key="tg.test_send"),
-                "hint": tr(key="tg.test_send_hint"),
-            },
-            {
-                "label": tr(key="tg.silent_mode"),
-                "hint": tr(key="tg.silent_mode_hint"),
-                "badge": _flag(value=silent_mode, ui=ui),
-                "badge_style": silent_mode_style,
-            },
-            {
-                "label": tr(key="tg.show_thinking"),
-                "hint": tr(key="tg.show_thinking_hint"),
-                "badge": _flag(value=show_thinking, ui=ui),
-                "badge_style": show_thinking_style,
-            },
-            {
-                "label": tr(key="tg.tool_io"),
-                "hint": tr(key="tg.tool_io_hint"),
-                "badge": _flag(value=tool_io, ui=ui),
-                "badge_style": tool_io_style,
-            },
-            {
-                "label": tr(key="tg.assistant_header"),
-                "hint": tr(key="tg.assistant_header_hint"),
-                "badge": _flag(value=assistant_header, ui=ui),
-                "badge_style": assistant_header_style,
-            },
-            {
-                "label": tr(key="tg.approve"),
-                "hint": tr(key="tg.approve_hint"),
-                "badge": _flag(value=approve, ui=ui),
-                "badge_style": approve_style,
-            },
-        ]
-        choice = await card_menu(
-            shell=shell, ui=ui,
-            items=items,
-            title=tr(key="tg.title"),
-            status=status,
-            status_style=status_style,
-            facts=[
-                facts_line(
-                    tr(key="tg.header"),
-                    running_label,
-                    f"{tr(key='tg.token_label')} {_mask_token(token=token)}",
-                    f"{tr(key='tg.chat_id_label')} {chat_badge}",
-                )
-            ],
-        )
-
-        if choice is None:
-            return toggled
-
-        if choice == 0:
-            toggled = not enabled
-            settings.set_value(key="telegram_enabled", value=toggled)
-            continue
-
-        if choice == 1:
-            new_token = await overlays.ask_text(
-                shell=shell, ui=ui,
-                label=f"{tr(key='tg.field_token')}:",
-                password=True,
-            )
-
-            if new_token:
-                settings.set_value(key="telegram_bot_token", value=new_token)
-
-            continue
-
-        if choice == 2:
-            new_chat = await overlays.ask_text(
-                shell=shell, ui=ui,
-                label=(
-                    f"{tr(key='tg.field_chat')} "
-                    f"({tr(key='tg.field_chat_hint')}):"
-                )
-            )
-
-            if new_chat:
-                settings.set_value(key="telegram_chat_id", value=new_chat)
-
-            continue
-
-        if choice == 3:
-            if token:
-                await _discover_chat_id(token=token, settings=settings, shell=shell, ui=ui)
-
-            continue
-
-        if choice == 4:
-            if token and chat_id:
-                await _test_send(token=token, chat_id=chat_id, bridge=bridge, diagnostics=diagnostics)
-
-            continue
-
-        if choice == 5:
-            if bridge is not None:
-                await bridge.set_silent_mode(enabled=not silent_mode)
+                if not started:
+                    shell.print_block(renderable=Text(info, style="yellow"))
+            elif choice == "add":
+                await _edit_bot(bot=None, bridge=bridge, shell=shell, ui=ui)
+            elif choice == "delivery":
+                await _delivery_menu(bridge=bridge, settings=settings, shell=shell, ui=ui)
             else:
-                settings.set_value(key="telegram_silent_mode", value=not silent_mode)
-            continue
-
-        if choice == 6:
-            settings.set_value(key="telegram_show_thinking", value=not show_thinking)
-            continue
-
-        if choice == 7:
-            settings.set_value(key="telegram_tool_io", value=not tool_io)
-            continue
-
-        if choice == 8:
-            settings.set_value(key="telegram_assistant_header", value=not assistant_header)
-            continue
-
-        if choice == 9:
-            settings.set_value(key="telegram_approve", value=not approve)
-            continue
+                await _bot_menu(bot_id=choice, bridge=bridge, shell=shell, ui=ui)
+        except Exception as error:
+            diagnostics.record(level="warning", event_name="telegram.pool.action_failed", message=type(error).__name__, values={})
+            shell.print_block(renderable=Text(f"{ui.localization.t(key='tg.pool_error')}: {error}", style="red"))

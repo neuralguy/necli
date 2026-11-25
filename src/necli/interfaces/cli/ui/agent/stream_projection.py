@@ -21,7 +21,11 @@ class StreamProjection:
         """Initialize stream presentation state for one CLI projection"""
         self.projection = projection
         self.console = Console()
-        self.block_streamer = BlockStreamer(console=self.console, diagnostics=getattr(projection, "diagnostics", None))
+        self.block_streamer = BlockStreamer(
+            console=self.console,
+            diagnostics=getattr(projection, "diagnostics", None),
+            convert_fragment=getattr(projection, "latex_converter", None),
+        )
         self.text = ""
         self.reasoning = ""
         self.native_tools: dict[int, NativeToolProgress] = {}
@@ -35,6 +39,7 @@ class StreamProjection:
         self.dynamic = False
         self._spinner = cycle(spinner_frames())
         self._message_index = 1
+        self.completion_preview = False
 
     def emit(self, event) -> None:
         """Apply one stream event to presentation state and output"""
@@ -50,13 +55,26 @@ class StreamProjection:
                 shell = get_shell()
                 if shell is not None:
                     shell.invalidate()
-            elif event.kind == "finished":
+            elif event.kind == "completed":
+                if self.completion_preview and _clean_display_text(text=self.text) == _clean_display_text(text=event.text):
+                    return
+
+                self._message_index = event.index
+                self._start()
                 self.text = event.text
+                self._stop()
+            elif event.kind == "finished":
+                if not self.completion_preview:
+                    self.text = event.text
+
                 self.reasoning = event.reasoning
                 self.cancelled = event.cancelled
                 self.show_final = event.show_final
                 self._stop()
         elif isinstance(event, StreamChunkReceived):
+            if event.kind == "tool_prefix" and self.completion_preview:
+                return
+
             if event.kind == "reasoning":
                 if event.text != self.reasoning:
                     if self.reasoning_started_at is None and event.text.strip():
@@ -65,6 +83,12 @@ class StreamProjection:
                     self._store_reasoning()
                     self._render()
             else:
+                if event.kind == "finish" and not self.completion_preview:
+                    self._stop()
+                    self.block_streamer.reset()
+                    self.stored_text_end = 0
+                    self.completion_preview = True
+
                 self.text = event.text
                 self._render()
         elif isinstance(event, NativeToolProgress):
@@ -79,6 +103,7 @@ class StreamProjection:
         self._stop_live()
         self.text = ""
         self.reasoning = ""
+        self.completion_preview = False
         self.native_tools.clear()
         self.cancelled = False
         self.show_final = True
@@ -98,7 +123,7 @@ class StreamProjection:
         if display_text:
             self._stop_live()
             self._flush_reasoning()
-            self.block_streamer.update(display_text)
+            self.block_streamer.update(full_text=display_text, live=self.completion_preview)
         else:
             self._render_live()
 

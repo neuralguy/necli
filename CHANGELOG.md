@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.4.0] — 2026-10-13
+
+Version 3.4 streams completion text, removes `/commit`, and rebuilds cancellation and background presentation
+
+### Added
+
+- **Streaming of `finish` text**
+- **Project sessions are listed first, with `Ctrl+A` showing all sessions**
+- Syntax highlighting for `script` blocks in HTML
+
+### Changed
+
+- **Opening a session shows its plan immediately**
+- **Compression uses up to three attempts**
+- **`Ctrl+X` cancels only the focused task, does it instantly, and no longer wakes the agent**
+- Deferred messages were restyled, autoprune notices left the static area, the subagent view is frameless, and the balance display is floored at zero
+
+### Fixed
+
+- Fixed subagent statistics display
+- The agent no longer treats subagent edits as external file changes
+- Fixed background task paging shifting the terminal
+- Fixed notifications for subagents and background work
+- Fixed a LaTeX error and Telegram bot polling
+- Fixed `isolate` always running inside the necli directory
+- Removed the duplicate label in `/git` and the extra working-block caption
+
+### Removed
+
+- Removed the `/commit` command
+
 ## [3.3.0] — 2026-10-12
 
 Version 3.3 tightens the subagent turn contract and separates delegated work from the main transcript

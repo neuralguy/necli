@@ -5,6 +5,7 @@ import threading
 import time
 from contextlib import suppress
 
+from rich import box
 from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
@@ -290,6 +291,7 @@ class BackgroundTaskOverlay(Overlay):
         subtitle = f" {self.job.status} · {format_duration(seconds=_elapsed(job=self.job))} "
         return Panel(
             Group(*visible),
+            box=box.SIMPLE,
             title=title,
             title_align="left",
             subtitle=subtitle,

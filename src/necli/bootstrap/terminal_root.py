@@ -4,22 +4,22 @@ import necli.infrastructure.providers.model_catalog as model_catalog
 
 import base64
 import mimetypes
+import os
 from functools import partial
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 from rich.console import Console
 
 from necli.infrastructure.filesystem.watcher import WorkspaceFileStateReader
-from necli.application.agent.commit_agent import run_commit_agent
-from necli.application.model_access import ApplicationModelAccess
-from necli.resources.prompts.commit_agent import COMMIT_AGENT_SYSTEM_EXTENSION, build_commit_task_prompt
 from necli.application.agent.runtime import AgentRuntime
 from necli.application.agent.subagents.control import SubagentControl
 from necli.application.agent.sanitizer import sanitize_response
 from necli.application.model_invocation import ApplicationModelConversation, ApplicationModelGateway, ModelInvocationService
 from necli.application.tools.service import ToolService
+from necli.application.telegram_pool import TelegramPoolService
+from necli.infrastructure.persistence.telegram_pool import SqliteTelegramPool
 from necli.application.prompts.builder import PromptBuilder
 from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.model_gateway import ProviderModelGateway
@@ -216,57 +216,25 @@ def _build_invocation(*, headless: bool):
             permissions=permissions,
         )
 
-    class CommitToolCatalog:
-        """Expose only the shell descriptor to the background commit model."""
-        def descriptors(self, *, mode):
-            return tuple(d for d in catalog.descriptors(mode=mode) if d.name == "shell")
-        def get(self, *, name):
-            return catalog.get(name=name) if name == "shell" else None
-        def all_descriptors(self):
-            return self.descriptors(mode=AgentMode.AGENT)
-
-    commit_catalog = CommitToolCatalog()
-    commit_access = ApplicationModelAccess(schema_provider=lambda *, mode: [], gateway=gateway)
-
-    def make_commit_agent(*, state):
-        async def commit(*, hint="", on_status=None):
-            provider_id = str(settings.get(key="active_api", default="") or "")
-            model_id = str(settings.get(key="active_api_model", default="") or "")
-            if not provider_id or not model_id:
-                raise RuntimeError("Select an API model before using /commit")
-            # A fresh terminal run has only a placeholder executor in its
-            # AgentContext until the first normal turn. Never pass that
-            # placeholder to /commit: it has no permission policy or turn-local
-            # shell handler, and fails on the very first Git command.
-            commit_context = replace(
-                state.agent_run.context,
-                mode=AgentMode.AGENT.value,
-                permission_policy=state.permission_policy,
-                event_handler=NullEventSink(),
-                tool_cancel_scope=None,
-                background_tasks=set(),
-            )
-            commit_tools = state.agent_run.run_tools(
-                context=commit_context, model=state.agent_run.model,
-                interaction=None, background=False,
-            )
-            return await run_commit_agent(
-                provider_id=provider_id, model_id=model_id,
-                working_dir=state.workdir, model_access=commit_access,
-                prompt_assembler=assembler_factory(model=ModelSelection(provider_id=provider_id, model_id=model_id)),
-                prompt_builder=prompt_builder, system_extension=lambda: COMMIT_AGENT_SYSTEM_EXTENSION,
-                build_task_prompt=build_commit_task_prompt, catalog=commit_catalog,
-                executor=commit_tools.executor,
-                hint=hint, on_status=on_status,
-            )
-        return commit
-
     def make_telegram_frontend(*, services, diagnostics):
         """Load and compose Telegram dependencies when the frontend is requested"""
         from necli.bootstrap.telegram_frontend import create_telegram_frontend
 
+        pool = TelegramPoolService(
+            repository=SqliteTelegramPool(directory=BASE_DIR / "telegram"),
+            instance_id=uuid4().hex[:12], pid=os.getpid(), workdir=os.getcwd(),
+        )
+
+        try:
+            pool.migrate(
+                token=services.settings.get(key="telegram_bot_token", default=""),
+                chat_id=services.settings.get(key="telegram_chat_id", default=""),
+            )
+        except ValueError as error:
+            diagnostics.record(level="warning", event_name="telegram.pool.migration_failed", message=str(error), values={})
+
         return create_telegram_frontend(
-            services=services, diagnostics=diagnostics, user_prompts=user_prompts,
+            services=services, diagnostics=diagnostics, user_prompts=user_prompts, pool=pool,
         )
 
     bootstrap = TerminalBootstrap(
@@ -283,7 +251,6 @@ def _build_invocation(*, headless: bool):
             model_id=settings.get(key="active_api_model", default=""),
         )).compress_history(compress_prompt=compress_prompt, action=action),
         make_model_helpers=make_helpers,
-        commit_agent_factory=make_commit_agent,
         memory_repository=memory, permissions=permissions,
         make_telegram_frontend=make_telegram_frontend,
         confirmation=TerminalPermissionConfirmation(permissions=permissions, diagnostics=diagnostics),

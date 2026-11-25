@@ -4,7 +4,6 @@ import necli.interfaces.cli.commands.definitions.session as session
 COMMAND_ACTIONS = {
     "/new": session.new,
     "/branch": session.branch,
-    "/commit": session.commit,
     "/git": interactive.git,
     "/mentor": interactive.mentor,
     "/sessions": session.sessions,

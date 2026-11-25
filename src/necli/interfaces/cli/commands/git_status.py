@@ -235,7 +235,6 @@ def build_status_line(state, extra: str = "") -> str:
         if state.mascot_hooks is not None:
             state.mascot_hooks.context_ratio(context_tokens / context_limit)
 
-    cost = format_cost(cost=session.total_cost)
     subagent_cost = session.subagent_cost
     provider_balance = ""
 
@@ -264,7 +263,6 @@ def build_status_line(state, extra: str = "") -> str:
     )
     message_text = ""
     io_text = ""
-    cost_text = ""
     subagent_text = ""
 
     if message_count > 0:
@@ -273,7 +271,6 @@ def build_status_line(state, extra: str = "") -> str:
             f"main c{format_tokens(n=cache_tokens)} ↑{format_tokens(n=input_tokens)} "
             f"↓{format_tokens(n=output_tokens)} ≈{format_cost(cost=session.total_cost - subagent_cost)}"
         )
-        cost_text = f"≈{cost}"
 
     if session.subagent_input_tokens or session.subagent_output_tokens or session.subagent_cache_read_tokens:
         subagent_text = (
@@ -282,8 +279,8 @@ def build_status_line(state, extra: str = "") -> str:
             f"≈{format_cost(cost=subagent_cost)}"
         )
 
-    usage = [item for item in (message_text, io_text, subagent_text, cost_text, context) if item]
-    removable = [message_text, cost_text, io_text, subagent_text]
+    usage = [item for item in (message_text, io_text, subagent_text, context) if item]
+    removable = [message_text, io_text, subagent_text]
 
     budget = max(
         0,

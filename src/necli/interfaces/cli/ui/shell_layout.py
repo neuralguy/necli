@@ -26,7 +26,12 @@ from prompt_toolkit.layout.scrollable_pane import ScrollablePane
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.formatting import BAR_EMPTY_END, BAR_EMPTY_START, BAR_FILLED_END, BAR_FILLED_START
+from necli.interfaces.cli.ui.formatting import (
+    BAR_EMPTY_END,
+    BAR_EMPTY_START,
+    BAR_FILLED_END,
+    BAR_FILLED_START,
+)
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.rendering import ansi_rows
 from necli.interfaces.cli.ui.terminal import term_size
@@ -406,7 +411,14 @@ class ShellLayoutMixin:
             out.append(
                 (
                     "class:queue.hint",
-                    clip_visible(s=hint, width=max(1, self._width() - 2)),
+                    clip_visible(
+                        s=hint,
+                        width=max(
+                            0,
+                            self._width()
+                            - sum(visible_width(s=text) for _style, text in out),
+                        ),
+                    ),
                 )
             )
 

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import time
 
-from necli.core.models.events import ContextPruned
 from necli.core.models.streaming import ModelRetryScheduled
 from necli.core.models.agent_events import (
     ActivityChanged,
@@ -82,8 +81,6 @@ class RichAgentPresenter:
             self.projection.emit(event=event)
         elif isinstance(event, (SubagentRunStarted, SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished)):
             self.projection.emit(event=event)
-        elif isinstance(event, ContextPruned):
-            self._render_status(event=StatusChanged(message=tr(key=f"autoprune.applied_{event.feature}", blocks=event.blocks, saved=event.saved_chars), level="success", indent=0))
         elif isinstance(event, ToolBatchStarted):
             self._scan_batch = sum(call.tool_name in {"read", "grep"} for call in event.calls) >= 2
             self._scan_pairs = []
@@ -203,10 +200,9 @@ class RichAgentPresenter:
 
     def _render_notice(self, event: AgentNotice) -> None:
         """Render a localized factual application notice"""
-        # The WorkingRound header already displays Stopped/Interrupted.  The
-        # application notice is still emitted for other sinks and diagnostics.
-        if event.code == "agent.interrupted":
+        if event.code == "agent.interrupted" or event.code.startswith("autoprune."):
             return
+
         message = tr(key=event.code, **event.parameters)
         self._render_status(event=StatusChanged(message=message, level=event.level, indent=event.indent))
 

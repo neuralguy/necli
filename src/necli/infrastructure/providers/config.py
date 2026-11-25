@@ -27,7 +27,7 @@ def normalize_base_url(base_url: str) -> str:
 def _parse_balance(value: Any) -> float:
     """Convert a credential numeric value"""
     try:
-        return float(value)
+        return max(0.0, float(value))
     except (TypeError, ValueError):
         return 0.0
 
@@ -537,7 +537,7 @@ class ApiConfiguration:
                 if entry is None or entry["key"] != key:
                     continue
 
-                balance = round(entry["balance"] - amount, 6)
+                balance = max(0.0, round(entry["balance"] - amount, 6))
 
                 if not isinstance(item, dict):
                     item = {"key": entry["key"]}

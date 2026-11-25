@@ -29,8 +29,8 @@ _SUBAGENT_INDEX_OFFSET = 1
 class GitWorktreeProvisioner(WorkspaceProvisioner):
     """Own worktree setup, commit, summary, and cleanup"""
 
-    def __init__(self, *, scratch_root: Path) -> None:
-        """Store the scratch root for isolated worktrees"""
+    def __init__(self, *, scratch_root: Path | None = None) -> None:
+        """Store an optional explicit scratch root for isolated worktrees"""
         self.scratch_root = scratch_root
         self._project_roots: dict[str, Path] = {}
 
@@ -471,7 +471,13 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
         self, *, root: Path, index: int, run_id: str, base_sha: str
     ) -> WorkspaceLease:
         """Create an isolated branch and worktree for one task"""
-        worktree_path = self.scratch_root / run_id / f"sub-{index + _SUBAGENT_INDEX_OFFSET}"
+        if self.scratch_root is None:
+            _, git_directory, _ = _run_git(args=["rev-parse", "--git-common-dir"], cwd=str(root))
+            scratch_root = (root / git_directory).resolve() / "subagents"
+        else:
+            scratch_root = self.scratch_root
+
+        worktree_path = scratch_root / run_id / f"sub-{index + _SUBAGENT_INDEX_OFFSET}"
         worktree_path.parent.mkdir(parents=True, exist_ok=True)
 
         # A cancelled run may have preserved this directory with uncommitted
