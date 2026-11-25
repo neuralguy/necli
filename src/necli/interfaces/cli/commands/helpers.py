@@ -16,6 +16,7 @@ try:
 except ImportError:
     _termios = None
 
+from rich import box
 from rich.align import Align
 from rich.console import Console, Group
 from rich.markup import escape
@@ -24,7 +25,8 @@ from rich.table import Table
 from rich.text import Text
 
 from necli.application.agent.context import AgentContext, get_current_context
-from necli.interfaces.cli.ui.configuration.themes import ansi_24bit
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.application.frontend.session_service import FrontendSessionService
 from necli.application.sessions.session import Session
@@ -223,8 +225,8 @@ class InterruptController:
                 _restore_termios(diagnostics=self._diagnostics)
             _write_now(
                 text=(
-                    f"\r\033[K  \033[{ansi_24bit(color=(self._colors or (lambda *, role: '#ff5555'))(role='error'))}m■■■\033[0m "
-                    "\033[2mForce exit\033[0m\n"
+                    f"\r\033[K  \033[{ansi_24bit(color=(self._colors or theme_color)(role='error'))}m{current_ui_settings().get(key='symbols.stopped') * 3}\033[0m "
+                    f"{ansi_style(name='secondary')}Force exit\033[0m\n"
                 ), diagnostics=self._diagnostics,
             )
             os._exit(130)
@@ -290,8 +292,8 @@ async def _run_with_interrupt(
                 controller.restore_stderr()
                 _write_now(
                     text=(
-                        f"\r\033[K  \033[{ansi_24bit(color=colors(role='error'))}m■■\033[0m "
-                        "\033[2mTask did not cancel in time — force exit\033[0m\n"
+                        f"\r\033[K  \033[{ansi_24bit(color=colors(role='error'))}m{current_ui_settings().get(key='symbols.stopped') * 2}\033[0m "
+                        f"{ansi_style(name='secondary')}Task did not cancel in time — force exit\033[0m\n"
                     ), diagnostics=diagnostics,
                 )
                 os._exit(130)
@@ -328,7 +330,7 @@ async def _run_with_interrupt(
         if not cancelled:
             _notice(
                 shell=shell, markup=(
-                    f"\n  [{colors(role='error')}]✗ API connection error"
+                    f"\n  [{colors(role='error')}]{current_ui_settings().get(key='symbols.error')} API connection error"
                     f"[/{colors(role='error')}]"
                 )
             )
@@ -342,7 +344,7 @@ async def _run_with_interrupt(
         if not cancelled:
             _notice(
                 shell=shell, markup=(
-                    f"\n  [{colors(role='error')}]✗ {escape(str(exc))}"
+                    f"\n  [{colors(role='error')}]{current_ui_settings().get(key='symbols.error')} {escape(str(exc))}"
                     f"[/{colors(role='error')}]"
                 )
             )
@@ -369,7 +371,7 @@ def _resolve_or_exit(
     )
 
     for model in list_models():
-        _console.print(f"  • {model}")
+        _console.print(f"  {settings.get(key='symbols.bullet')} {model}")
 
     raise SystemExit(1)
 
@@ -412,50 +414,51 @@ def _build_left_content(
 ) -> Group:
     """Build model, workspace, integration, and session welcome metadata"""
     heading = Text()
-    heading.append("✦  ", style=f"bold {colors(role='accent')}")
-    heading.append(localize(key="welcome.tagline"), style=f"bold {colors(role='success')}")
+    heading.append(current_ui_settings().get(key="symbols.welcome") + "  ", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+    heading.append(localize(key="welcome.tagline"), style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='success')}")
     heading.append("\n")
-    heading.append(model, style=f"bold {colors(role='accent')}")
+    heading.append(model, style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
     api_id = active_api
 
     if api_id:
-        heading.append(f"  ·  {api_id}", style="dim")
+        heading.append(f"{current_ui_settings().get(key='symbols.metric_separator')}{api_id}", style=current_ui_settings().get(key="styles.secondary"))
 
     metadata = Text("\n\n")
-    metadata.append("cwd  ", style="dim")
-    metadata.append(display_workdir, style=f"bold {colors(role='success')}")
+    metadata.append("cwd  ", style=current_ui_settings().get(key="styles.secondary"))
+    metadata.append(display_workdir, style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='success')}")
 
     if n_lsp > 0:
         metadata.append("\n")
-        metadata.append("lsp  ", style="dim")
+        metadata.append("lsp  ", style=current_ui_settings().get(key="styles.secondary"))
         metadata.append(
             localize(key="welcome.lsp_ready", n=n_lsp),
-            style=f"bold {colors(role='success')}",
+            style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='success')}",
         )
-        metadata.append(" (lazy)", style="dim")
+        metadata.append(" (lazy)", style=current_ui_settings().get(key="styles.secondary"))
 
     if n_mcp > 0:
         metadata.append("\n")
-        metadata.append("mcp  ", style="dim")
+        metadata.append("mcp  ", style=current_ui_settings().get(key="styles.secondary"))
         metadata.append(
             localize(key="welcome.mcp_ready", n=n_mcp, tools=mcp_tools),
-            style=f"bold {colors(role='success')}",
+            style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='success')}",
         )
 
     if telegram_info:
         metadata.append("\n")
-        metadata.append("tg   ", style="dim")
-        metadata.append(telegram_info, style=f"bold {colors(role='success')}")
+        metadata.append("tg   ", style=current_ui_settings().get(key="styles.secondary"))
+        metadata.append(telegram_info, style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='success')}")
 
     if session.message_count > 0:
         metadata.append("\n")
-        metadata.append("sess ", style="dim")
-        metadata.append(session.id[:16], style="bold")
+        metadata.append("sess ", style=current_ui_settings().get(key="styles.secondary"))
+        metadata.append(session.id[:16], style=current_ui_settings().get(key="styles.strong"))
         metadata.append(
-            f"  ·  {session.message_count} msg  ·  "
-            f"↑{format_tokens(session.raw_input_tokens)} "
-            f"↓{format_tokens(session.output_tokens)}",
-            style="dim",
+            f"{current_ui_settings().get(key='symbols.metric_separator')}{session.message_count} msg" 
+            f"{current_ui_settings().get(key='symbols.metric_separator')}"
+            f"{current_ui_settings().get(key='symbols.input_tokens')}{format_tokens(session.raw_input_tokens)} "
+            f"{current_ui_settings().get(key='symbols.output_tokens')}{format_tokens(session.output_tokens)}",
+            style=current_ui_settings().get(key="styles.secondary"),
         )
 
     return Group(Align.center(heading), metadata)
@@ -464,22 +467,22 @@ def _build_left_content(
 def _build_right_content(*, sessions: FrontendSessionService, localize: Callable[..., str], colors: Callable[..., str], diagnostics: DiagnosticSink) -> Group:
     """Build welcome tips and recent-session information"""
     tips = Text()
-    tips.append(localize(key="welcome.tips_title") + "\n", style=f"bold {colors(role='accent')}")
+    tips.append(localize(key="welcome.tips_title") + "\n", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
     tips.append(localize(key="welcome.tip_type") + " ")
-    tips.append("/help", style=f"bold {colors(role='accent')}")
-    tips.append(" " + localize(key="welcome.tip_help") + "\n", style="dim")
+    tips.append("/help", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+    tips.append(" " + localize(key="welcome.tip_help") + "\n", style=current_ui_settings().get(key="styles.secondary"))
     tips.append(localize(key="welcome.tip_use") + " ")
-    tips.append("@file", style=f"bold {colors(role='accent')}")
-    tips.append(" " + localize(key="welcome.tip_at") + "\n", style="dim")
+    tips.append("@file", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+    tips.append(" " + localize(key="welcome.tip_at") + "\n", style=current_ui_settings().get(key="styles.secondary"))
     tips.append(localize(key="welcome.tip_press") + " ")
-    tips.append("Tab", style=f"bold {colors(role='accent')}")
-    tips.append(" " + localize(key="welcome.tip_tab") + "\n", style="dim")
+    tips.append("Tab", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+    tips.append(" " + localize(key="welcome.tip_tab") + "\n", style=current_ui_settings().get(key="styles.secondary"))
     tips.append(localize(key="welcome.tip_press") + " ")
-    tips.append("Ctrl+C", style=f"bold {colors(role='accent')}")
-    tips.append(" " + localize(key="welcome.tip_ctrl_c"), style="dim")
+    tips.append("Ctrl+C", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+    tips.append(" " + localize(key="welcome.tip_ctrl_c"), style=current_ui_settings().get(key="styles.secondary"))
     recent = Text()
     recent.append(
-        "\n\n" + localize(key="welcome.recent") + "\n", style=f"bold {colors(role='accent')}"
+        "\n\n" + localize(key="welcome.recent") + "\n", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}"
     )
 
     try:
@@ -493,13 +496,13 @@ def _build_right_content(*, sessions: FrontendSessionService, localize: Callable
             timestamp = session_data.get("updated_at") or session_data.get("created_at") or 0
             relative = _format_relative_time(timestamp=timestamp)
             title = (session_data.get("title") or session_data.get("id", ""))[:38]
-            recent.append(f"{relative:>7}  ", style="dim")
+            recent.append(f"{relative:>7}  ", style=current_ui_settings().get(key="styles.secondary"))
             recent.append(f"{title}\n")
 
-        recent.append("/sessions", style=f"bold {colors(role='accent')}")
-        recent.append(" " + localize(key="welcome.for_more"), style="dim")
+        recent.append("/sessions", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+        recent.append(" " + localize(key="welcome.for_more"), style=current_ui_settings().get(key="styles.secondary"))
     else:
-        recent.append(localize(key="welcome.no_sessions_yet"), style="dim")
+        recent.append(localize(key="welcome.no_sessions_yet"), style=current_ui_settings().get(key="styles.secondary"))
 
     return Group(tips, recent)
 
@@ -538,12 +541,12 @@ def _build_welcome_panel(
     )
     right = _build_right_content(sessions=sessions, localize=localize, colors=colors, diagnostics=diagnostics)
 
-    if _console.size.width >= 118:
-        divider = Text("\n".join(["│"] * 10), style=f"dim {colors(role='accent')}")
-        table = Table.grid(padding=(0, 2), expand=False, pad_edge=False)
-        table.add_column(width=50, no_wrap=False)
+    if _console.size.width >= current_ui_settings().get(key="limits.welcome_columns_threshold"):
+        divider = Text("\n".join([current_ui_settings().get(key="symbols.vertical")] * current_ui_settings().get(key="limits.welcome_divider_lines")), style=f"{current_ui_settings().get(key='styles.secondary')} {colors(role='accent')}")
+        table = Table.grid(padding=tuple(current_ui_settings().get(key="paddings.welcome_grid")), expand=False, pad_edge=False)
+        table.add_column(width=current_ui_settings().get(key="limits.welcome_column_width"), no_wrap=False)
         table.add_column(width=1, no_wrap=True)
-        table.add_column(width=50, no_wrap=False)
+        table.add_column(width=current_ui_settings().get(key="limits.welcome_column_width"), no_wrap=False)
         table.add_row(left, divider, right)
         body = table
     else:
@@ -551,10 +554,11 @@ def _build_welcome_panel(
 
     return Panel(
         body,
-        title=f"[bold {colors(role='accent')}]✦[/bold {colors(role='accent')}]",
+        box=getattr(box, current_ui_settings().get(key="borders.welcome")),
+        title=Text(current_ui_settings().get(key="symbols.welcome"), style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}"),
         title_align="left",
         border_style=colors(role="accent"),
-        padding=(1, 2),
+        padding=tuple(current_ui_settings().get(key="paddings.welcome")),
         expand=False,
     )
 

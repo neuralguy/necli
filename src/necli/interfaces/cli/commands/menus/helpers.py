@@ -3,9 +3,9 @@ from __future__ import annotations
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.frontend.dependencies import FrontendServices
 from necli.core.models.providers import ModelConfigurationView
-from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -15,7 +15,7 @@ from necli.interfaces.cli.ui.menu import select_api_model_menu
 _HELPER_ACTIONS = ("compress", "autoprune", "recap", "poke", "reflect", "insights")
 
 
-def _available_models(*, services: FrontendServices) -> tuple[list[ModelConfigurationView], list[str], list[str]]:
+def _available_models(*, services: FrontendServices, ui: UiDependencies) -> tuple[list[ModelConfigurationView], list[str], list[str]]:
     """Return enabled provider models with parallel provider and group metadata"""
     active = services.settings.get(key="active_api", default="")
     service = services.providers
@@ -36,6 +36,7 @@ def _available_models(*, services: FrontendServices) -> tuple[list[ModelConfigur
     models: list[ModelConfigurationView] = []
     providers: list[str] = []
     labels: list[str] = []
+    separator = ui.settings.get(key="symbols.separator")
 
     for provider in ordered_providers:
         label = provider.descriptor.name
@@ -43,9 +44,9 @@ def _available_models(*, services: FrontendServices) -> tuple[list[ModelConfigur
         usage = service.usage(provider_id=provider.descriptor.id).values
 
         if provider.descriptor.capabilities.usage_reporting:
-            label = f"{label} · {format_provider_usage(usage=usage)}"
+            label = f"{label}{separator}{format_provider_usage(usage=usage)}"
         elif usage.get("balance"):
-            label = f"{label} · {usage['balance']:g}$"
+            label = f"{label}{separator}{usage['balance']:g}$"
 
         for model in provider.models:
             models.append(model)
@@ -58,7 +59,7 @@ def _available_models(*, services: FrontendServices) -> tuple[list[ModelConfigur
 async def _choose_route(kind: str, *, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Select one explicit model route for a helper kind"""
     tr = ui.localization.t
-    models, providers, labels = _available_models(services=services)
+    models, providers, labels = _available_models(services=services, ui=ui)
 
     if not models:
         return

@@ -21,7 +21,9 @@ from necli.application.sessions.transcript import message_tool_calls, pair_tool_
 from necli.interfaces.cli.ui.agent.working_view import _finished_header
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t as theme
+from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style
 from necli.application.sessions.session import Session
 from necli.interfaces.shared.time import format_local
 from necli.core.models.tools import ToolCall, ToolResult
@@ -334,7 +336,7 @@ def _replay_item(
 
         if label:
             _out().print()
-            _out().print(f"[grey50]⏱ {label}[/grey50]")
+            _out().print(f"[{ui_for_render().get(path='styles.timer')}]{ui_for_render().get(path='symbols.timer')} {label}[/]")
 
         return
 
@@ -366,27 +368,31 @@ def _replay_item(
         has_subagents = bool(subagent_requests or subagent_calls or subagent_input or subagent_output or subagent_cache)
 
         if has_subagents:
-            details = Text("  ├ ", style=theme(role="dim_text"))
-            details.append("main ", style=theme(role="fg_primary"))
+            details = Text(ui_for_render().get(path="symbols.summary_branch"), style=theme(role="dim_text"))
+            details.append(f"{tr(key='status.main')} ", style=theme(role="fg_primary"))
         else:
-            details = Text("  ⎿ ", style=theme(role="dim_text"))
+            details = Text("  " + ui_for_render().get(path="symbols.summary_prefix"), style=theme(role="dim_text"))
 
-        details.append(f"{ai_requests} ⟳", style=theme(role="fg_primary"))
-        details.append(" · ", style="dim")
-        details.append(f"{calls} ⚒︎", style=theme(role="fg_primary"))
-        details.append(" · ", style="dim")
-        details.append(f"c{format_tokens(n=cache_read_tokens)}", style=theme(role="fg_primary"))
-        details.append(" ", style="dim")
-        details.append(f"↑{format_tokens(n=input_tokens)}", style=theme(role="fg_primary"))
-        details.append(" ", style="dim")
-        details.append(f"↓{output_prefix}{format_tokens(n=output_tokens)}", style=theme(role="fg_primary"))
+        details.append(f"{ai_requests} {ui_for_render().get(path='symbols.requests')}", style=theme(role="fg_primary"))
+        details.append(ui_for_render().get(path="symbols.separator"), style=ui_for_render().get(path="styles.secondary"))
+        details.append(f"{calls} {ui_for_render().get(path='symbols.calls')}", style=theme(role="fg_primary"))
+        details.append(ui_for_render().get(path="symbols.separator"), style=ui_for_render().get(path="styles.secondary"))
+        details.append(f"{ui_for_render().get(path='symbols.cache_tokens')}{format_tokens(n=cache_read_tokens)}", style=theme(role="fg_primary"))
+        details.append(" ", style=ui_for_render().get(path="styles.secondary"))
+        details.append(f"{ui_for_render().get(path='symbols.input_tokens')}{format_tokens(n=input_tokens)}", style=theme(role="fg_primary"))
+        details.append(" ", style=ui_for_render().get(path="styles.secondary"))
+        details.append(f"{ui_for_render().get(path='symbols.output_tokens')}{output_prefix}{format_tokens(n=output_tokens)}", style=theme(role="fg_primary"))
         _out().print(header)
         _out().print(details)
 
         if has_subagents:
             _out().print(Text(
-                f"  └ subagents {subagent_requests} ⟳ · {subagent_calls} ⚒︎ · c{format_tokens(n=subagent_cache)} "
-                f"↑{format_tokens(n=subagent_input)} ↓{format_tokens(n=subagent_output)}",
+                f"{ui_for_render().get(path='symbols.summary_last')}{tr(key='status.subagents')} {subagent_requests} "
+                f"{ui_for_render().get(path='symbols.requests')}"
+                f"{ui_for_render().get(path='symbols.separator')}{subagent_calls} "
+                f"{ui_for_render().get(path='symbols.calls')}"
+                f"{ui_for_render().get(path='symbols.separator')}{ui_for_render().get(path='symbols.cache_tokens')}{format_tokens(n=subagent_cache)} "
+                f"{ui_for_render().get(path='symbols.input_tokens')}{format_tokens(n=subagent_input)} {ui_for_render().get(path='symbols.output_tokens')}{format_tokens(n=subagent_output)}",
                 style=theme(role="fg_primary"),
             ))
 
@@ -407,7 +413,7 @@ def _replay_item(
             _out().print()
             line = Text()
             line.append("\u2500 ", style=theme(role="muted"))
-            line.append(cmd_text, style=f"bold {theme(role='accent')}")
+            line.append(cmd_text, style=f"{ui_for_render().get(path='styles.strong')} {theme(role='accent')}")
             _out().print(line)
 
         if output:
@@ -430,10 +436,11 @@ def print_compressed_marker(summary: str = "", timestamp: float | None = None) -
 
     tool_view.print_block(
         renderable=Group(
-            Text("─" * _term_width(), style=theme(role="muted")),
+            Text(ui_for_render().get(path="symbols.horizontal") * _term_width(), style=theme(role="muted")),
             Text(
-                f"🗜 {tr(key='sh.compressed')} · {format_local(ts=ts).rsplit(' ', 1)[-1]}",
-                style=f"bold {theme(role='warning')}",
+                f"{ui_for_render().get(path='symbols.compressed')} {tr(key='sh.compressed')}"
+                f"{ui_for_render().get(path='symbols.separator')}{format_local(ts=ts).rsplit(' ', 1)[-1]}",
+                style=f"{ui_for_render().get(path='styles.strong')} {theme(role='warning')}",
             ),
             ResponseMarkdown(summary),
             Text(""),
@@ -579,7 +586,7 @@ def _print_user_line(text: str, status: str = "", time_str: str = "") -> None:
     if status:
         styles = {
             "class:separator": theme(role="muted"),
-            "class:status-text": f"bold {theme(role='fg_primary')}",
+            "class:status-text": f"{ui_for_render().get(path='styles.strong')} {theme(role='fg_primary')}",
             "class:bar-filled": theme(role="accent"),
             "class:bar-empty": theme(role="muted"),
         }
@@ -593,9 +600,9 @@ def _print_user_line(text: str, status: str = "", time_str: str = "") -> None:
 
         _out().print(line)
     else:
-        _out().print(Text("\u2500" * width, style=theme(role="muted")))
+        _out().print(Text(ui_for_render().get(path="symbols.horizontal") * width, style=theme(role="muted")))
 
-    mode_prefix = "⇢ agent > "
+    mode_prefix = ui_for_render().get(path="symbols.mode_agent") + ui_for_render().get(path="symbols.echo_suffix")
     bg = theme(role="bg_code")
     bg_seq = ""
 
@@ -603,6 +610,7 @@ def _print_user_line(text: str, status: str = "", time_str: str = "") -> None:
         r, g, b = int(bg[1:3], 16), int(bg[3:5], 16), int(bg[5:7], 16)
         bg_seq = f"48;2;{r};{g};{b}"
 
+    foreground = ansi_24bit(color=theme(role="fg_primary"))
     rows: list[str] = []
 
     for index, input_line in enumerate(text.split("\n")):
@@ -616,13 +624,14 @@ def _print_user_line(text: str, status: str = "", time_str: str = "") -> None:
         body = filled + " " * padding
 
         if bg_seq:
-            rows.append(f"\033[1;97;{bg_seq}m{body}\033[0m\n")
+            rows.append(f"{ansi_style(name='strong')}\033[{foreground};{bg_seq}m{body}\033[0m\n")
         else:
-            rows.append(f"\033[1;97m{body}\033[0m\n")
+            rows.append(f"{ansi_style(name='strong')}\033[{foreground}m{body}\033[0m\n")
 
     if time_str:
         time_padding = " " * max(0, width - _vw(time_str))
-        rows.append(f"\033[38;5;250m{time_padding}{time_str}\033[0m\n")
+        timestamp_color = ansi_24bit(color=theme(role="dim_alt"))
+        rows.append(f"\033[{timestamp_color}m{time_padding}{time_str}\033[0m\n")
 
     _raw(text="".join(rows))
 

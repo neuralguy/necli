@@ -150,8 +150,6 @@ class BlockStreamer:
             try:
                 return ResponseMarkdown(
                     txt,
-                    code_theme="monokai",
-                    inline_code_theme="monokai",
                 )
             except (TypeError, ValueError) as exc:
                 if self.diagnostics is not None:
@@ -176,7 +174,7 @@ class BlockStreamer:
 
             is_block = is_markdown_block(first_line=first_line, rest=rest)
             header = Text()
-            header.append("● ", style=f"bold {t(role='success')}")
+            header.append(ui_for_render().get(path="symbols.active") + " ", style=f"{ui_for_render().get(path='styles.strong')} {t(role='success')}")
 
             if first_line and not is_block:
                 header.append(Text.from_markup(inline_md(text=first_line)))
@@ -198,7 +196,7 @@ class BlockStreamer:
         if not self._active_text:
             return
 
-        if not force and not bool(ui_for_render().get("live_stream.compact_active_live", False)):
+        if not force and not bool(ui_for_render().get(path="live_stream.compact_active_live")):
             return
 
         sh = get_shell()

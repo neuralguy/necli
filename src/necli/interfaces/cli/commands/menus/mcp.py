@@ -16,17 +16,17 @@ if TYPE_CHECKING:
 def _status_of(cfg: dict, info: dict, *, ui: UiDependencies) -> tuple[str, str, str]:
     """Return icon, color role, and status text for one MCP server"""
     if not cfg.get("enabled", True):
-        return "○", "muted", ui.localization.t(key="mcp.status_off")
+        return ui.settings.get(key="menu_icons.disabled"), "muted", ui.localization.t(key="mcp.status_off")
 
     status = str(info.get("status", "disconnected"))
 
     if status == "connected":
-        return "●", "success", ui.localization.t(key="mcp.status_tools", n=info.get("tool_count", 0))
+        return ui.settings.get(key="menu_icons.enabled"), "success", ui.localization.t(key="mcp.status_tools", n=info.get("tool_count", 0))
 
     if status == "error":
-        return "✗", "error", ui.localization.t(key="mcp.status_error", msg=str(info.get("error", ""))[:40])
+        return ui.settings.get(key="menu_icons.deny"), "error", ui.localization.t(key="mcp.status_error", msg=str(info.get("error", ""))[:40])
 
-    return "·", "dim", status
+    return ui.settings.get(key="menu_icons.unknown"), "dim", status
 
 
 async def _reconnect_one(*, service: IntegrationService, server_id: str, shell: Shell, ui: UiDependencies) -> None:
@@ -94,10 +94,10 @@ async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, 
 
         if enabled:
             status = str(info.get("status", "disconnected"))
-            toggle_label, toggle_icon, toggle_style = ui.localization.t(key="mcp.disable"), "○", "warning"
+            toggle_label, toggle_icon, toggle_style = ui.localization.t(key="mcp.disable"), ui.settings.get(key="menu_icons.disabled"), "warning"
         else:
             status = "off"
-            toggle_label, toggle_icon, toggle_style = ui.localization.t(key="mcp.enable"), "●", "success"
+            toggle_label, toggle_icon, toggle_style = ui.localization.t(key="mcp.enable"), ui.settings.get(key="menu_icons.enabled"), "success"
 
         if status == "connected":
             status_style = "success"
@@ -106,7 +106,7 @@ async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, 
 
         tools = list(info.get("tools", []))
         env = cfg.get("env") or {}
-        facts = [facts_line(str(cfg.get("command", "")), " ".join(cfg.get("args", [])))]
+        facts = [facts_line(str(cfg.get("command", "")), " ".join(cfg.get("args", [])), ui=ui)]
 
         if env:
             facts.append(f"{ui.localization.t(key='mcp.env_keys_label')} {', '.join(env.keys())}")
@@ -124,9 +124,9 @@ async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, 
 
         choice = await card_menu(
             items=[
-                {"label": ui.localization.t(key="mcp.reconnect"), "hint": ui.localization.t(key="mcp.reconnect_hint"), "icon": "↻", "icon_style": "accent", "action": True},
+                {"label": ui.localization.t(key="mcp.reconnect"), "hint": ui.localization.t(key="mcp.reconnect_hint"), "icon": ui.settings.get(key="menu_icons.refresh"), "icon_style": "accent", "action": True},
                 {"label": toggle_label, "icon": toggle_icon, "icon_style": toggle_style, "action": True},
-                {"label": ui.localization.t(key="api.delete"), "hint": ui.localization.t(key="api.delete_permanent"), "icon": "✗", "icon_style": "error", "action": True},
+                {"label": ui.localization.t(key="api.delete"), "hint": ui.localization.t(key="api.delete_permanent"), "icon": ui.settings.get(key="menu_icons.deny"), "icon_style": "error", "action": True},
             ],
             title=server_id,
             status=status,

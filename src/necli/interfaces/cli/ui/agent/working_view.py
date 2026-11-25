@@ -11,6 +11,7 @@ from rich.text import Text
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.core.models.usage import cache_read_part, usage_parts
 from necli.interfaces.cli.ui.formatting import format_tokens as _fmt_tokens
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
@@ -51,7 +52,7 @@ def _retry_reason(error: Exception | str | None) -> str:
         if needle in lowered:
             return tr(key=key)
 
-    return clip_visible(s=text, width=80, tail="…")
+    return clip_visible(s=text, width=ui_for_render().get(path="limits.retry_reason_width"))
 
 
 def _finished_header(
@@ -62,39 +63,39 @@ def _finished_header(
 ) -> Text:
     """Build the completed-turn header used by live rendering and replay"""
     if outcome == _FINISH_INTERRUPTED:
-        color = _darken(color=t(role="error"), factor=0.70)
+        color = _darken(color=t(role="error"), factor=ui_for_render().get(path="animation.error_brightness"))
 
         if color is None:
             color = t(role="error")
 
-        icon = "■ "
-        label = "Interrupted"
+        icon = ui_for_render().get(path="symbols.stopped") + " "
+        label = tr(key="status.interrupted")
     elif outcome == _FINISH_STOPPED:
         color = t(role="warning")
-        icon = "■ "
+        icon = ui_for_render().get(path="symbols.stopped") + " "
 
         if stopping:
-            label = "Stopping..."
+            label = tr(key="status.stopping")
         else:
-            label = "Stopped"
+            label = tr(key="status.stopped")
     else:
         color = t(role="success")
-        icon = "✓ "
-        label = "Worked"
+        icon = ui_for_render().get(path="symbols.done") + " "
+        label = tr(key="status.worked")
 
     header = Text()
-    header.append(icon, style=f"bold {color}")
-    header.append(label, style=f"bold {color}")
-    header.append(f" {format_duration(seconds=elapsed)}", style="dim")
+    header.append(icon, style=f"{ui_for_render().get(path='styles.strong')} {color}")
+    header.append(label, style=f"{ui_for_render().get(path='styles.strong')} {color}")
+    header.append(f" {format_duration(seconds=elapsed)}", style=ui_for_render().get(path="styles.secondary"))
     return header
 
 
 def _waiting_header(elapsed: float) -> Text:
     """Build the header for a turn awaiting background work"""
     header = Text()
-    header.append("⧖ ", style=f"bold {t(role='dim_text')}")
-    header.append("Waiting", style=f"bold {t(role='dim_text')}")
-    header.append(f" {format_duration(seconds=elapsed)}", style="dim")
+    header.append(ui_for_render().get(path="symbols.waiting") + " ", style=f"{ui_for_render().get(path='styles.strong')} {t(role='dim_text')}")
+    header.append(tr(key="status.waiting"), style=f"{ui_for_render().get(path='styles.strong')} {t(role='dim_text')}")
+    header.append(f" {format_duration(seconds=elapsed)}", style=ui_for_render().get(path="styles.secondary"))
     return header
 
 
@@ -144,7 +145,7 @@ class WorkingRound:
     retry_status: str = ""
     declared_calls: int = 0
     calls: list[str] = field(default_factory=list)
-    active_calls: list[str] = field(default_factory=list)
+    active_calls: list[tuple[str, str]] = field(default_factory=list)
     active: bool = True
     waiting: bool = False
     outcome: str = _FINISH_WORKED
@@ -295,9 +296,9 @@ class WorkingRound:
         active_call = name
 
         if detail:
-            active_call = f"{name} · {detail}"
+            active_call = f"{name}{ui_for_render().get(path='symbols.separator')}{detail}"
 
-        self.active_calls.append(active_call)
+        self.active_calls.append((name, active_call))
         self.current = active_call
         self.invalidate()
 
@@ -307,12 +308,12 @@ class WorkingRound:
             return
 
         for index in range(len(self.active_calls) - 1, -1, -1):
-            if not name or self.active_calls[index].split(" · ", 1)[0] == name:
+            if not name or self.active_calls[index][0] == name:
                 self.active_calls.pop(index)
                 break
 
         if self.active_calls:
-            self.current = self.active_calls[-1]
+            self.current = self.active_calls[-1][1]
         else:
             self.current = tr(key="working.processing")
 
@@ -335,23 +336,25 @@ class WorkingRound:
 
     def _shimmer(self) -> Text:
         """Build the animated live status label"""
-        label = "Working"
+        label = tr(key="status.working")
         result = Text()
         accent = t(role="accent")
-        cycle = len(label) + 6
-        position = ((time.monotonic() - self.started_at) / 0.275) % cycle - 3
+        cycle = len(label) + ui_for_render().get(path="animation.shimmer_padding")
+        position = (
+            (time.monotonic() - self.started_at) / ui_for_render().get(path="animation.shimmer_step_seconds")
+        ) % cycle - ui_for_render().get(path="animation.shimmer_offset")
 
         for index, character in enumerate(label):
-            strength = max(0.0, 1.0 - abs(index - position) / 2.1)
-            shade = _darken(color=accent, factor=1.0 - 0.75 * strength)
+            strength = max(0.0, 1.0 - abs(index - position) / ui_for_render().get(path="animation.shimmer_radius"))
+            shade = _darken(color=accent, factor=1.0 - ui_for_render().get(path="animation.shimmer_depth") * strength)
 
             if shade is not None:
-                result.append(character, style=f"bold {shade}")
+                result.append(character, style=f"{ui_for_render().get(path='styles.strong')} {shade}")
             else:
-                style = f"bold {accent}"
+                style = f"{ui_for_render().get(path='styles.strong')} {accent}"
 
-                if strength > 0.45:
-                    style = f"bold dim {accent}"
+                if strength > ui_for_render().get(path="animation.shimmer_dim_threshold"):
+                    style = f"{ui_for_render().get(path='styles.strong')} {ui_for_render().get(path='styles.secondary')} {accent}"
 
                 result.append(character, style=style)
 
@@ -384,12 +387,13 @@ class WorkingRound:
                 header = Text()
 
                 if self.retry_status:
-                    header.append(self.retry_status, style=f"bold {t(role='warning')}")
+                    header.append(self.retry_status, style=f"{ui_for_render().get(path='styles.strong')} {t(role='warning')}")
                 else:
                     header.append_text(self._shimmer())
 
-                header.append(f" {format_duration(seconds=self.elapsed)}", style="dim")
+                header.append(f" {format_duration(seconds=self.elapsed)}", style=ui_for_render().get(path="styles.secondary"))
 
+        separator = ui_for_render().get(path="symbols.separator")
         output_tokens = self.output_tokens + self.estimated_output_tokens + self.token_estimate
         output_prefix = ""
 
@@ -402,28 +406,33 @@ class WorkingRound:
         )
 
         if has_subagents:
-            details = Text("  ├ ", style=t(role="dim_text"))
-            details.append("main ", style=t(role="fg_primary"))
+            details = Text(ui_for_render().get(path="symbols.summary_branch"), style=t(role="dim_text"))
+            details.append(f"{tr(key='status.main')} ", style=t(role="fg_primary"))
         else:
-            details = Text("  ⎿ ", style=t(role="dim_text"))
+            details = Text("  " + ui_for_render().get(path="symbols.summary_prefix"), style=t(role="dim_text"))
 
-        details.append(f"{self.ai_requests} ⟳", style=t(role="fg_primary"))
-        details.append(" · ", style="dim")
-        details.append(f"{self.call_count} ⚒︎", style=t(role="fg_primary"))
-        details.append(" · ", style="dim")
+        details.append(f"{self.ai_requests} {ui_for_render().get(path='symbols.requests')}", style=t(role="fg_primary"))
+        details.append(separator, style=ui_for_render().get(path="styles.secondary"))
+        details.append(f"{self.call_count} {ui_for_render().get(path='symbols.calls')}", style=t(role="fg_primary"))
+        details.append(separator, style=ui_for_render().get(path="styles.secondary"))
 
-        details.append(f"c{_fmt_tokens(n=self.cache_read_tokens)}", style=t(role="fg_primary"))
-        details.append(" ", style="dim")
-        details.append(f"↑{_fmt_tokens(n=self.input_tokens)}", style=t(role="fg_primary"))
-        details.append(" ", style="dim")
-        details.append(f"↓{output_prefix}{_fmt_tokens(n=output_tokens)}", style=t(role="fg_primary"))
+        details.append(f"{ui_for_render().get(path='symbols.cache_tokens')}{_fmt_tokens(n=self.cache_read_tokens)}", style=t(role="fg_primary"))
+        details.append(" ", style=ui_for_render().get(path="styles.secondary"))
+        details.append(f"{ui_for_render().get(path='symbols.input_tokens')}{_fmt_tokens(n=self.input_tokens)}", style=t(role="fg_primary"))
+        details.append(" ", style=ui_for_render().get(path="styles.secondary"))
+        details.append(f"{ui_for_render().get(path='symbols.output_tokens')}{output_prefix}{_fmt_tokens(n=output_tokens)}", style=t(role="fg_primary"))
 
         if has_subagents:
-            subagents = Text("  └ ", style=t(role="dim_text"))
+            subagents = Text(ui_for_render().get(path="symbols.summary_last"), style=t(role="dim_text"))
             subagents.append(
-                f"subagents {self.subagent_ai_requests} ⟳ · {self.subagent_calls} ⚒︎ · "
-                f"c{_fmt_tokens(n=self.subagent_cache_read_tokens)} "
-                f"↑{_fmt_tokens(n=self.subagent_input_tokens)} ↓{_fmt_tokens(n=self.subagent_output_tokens)}",
+                f"{tr(key='status.subagents')} {self.subagent_ai_requests} {ui_for_render().get(path='symbols.requests')}"
+                f"{separator}{self.subagent_calls} {ui_for_render().get(path='symbols.calls')}"
+                f"{separator}"
+                f"{ui_for_render().get(path='symbols.cache_tokens')}{_fmt_tokens(n=self.subagent_cache_read_tokens)} "
+                f"{ui_for_render().get(path='symbols.input_tokens')}"
+                f"{_fmt_tokens(n=self.subagent_input_tokens)} "
+                f"{ui_for_render().get(path='symbols.output_tokens')}"
+                f"{_fmt_tokens(n=self.subagent_output_tokens)}",
                 style=t(role="fg_primary"),
             )
             return Group(header, details, subagents)

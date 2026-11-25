@@ -9,12 +9,13 @@ import time
 from rich.cells import cell_len
 from rich.console import Console
 
-from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, t
+from necli.interfaces.cli.ui.configuration.themes import ansi_style, t
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui._keyreader import drain_keys, raw_mode
 from necli.interfaces.cli.ui.menu import run_ui_sync
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import (
-    DIM,
     RESET,
     ask_text,
     key_hints,
@@ -29,8 +30,6 @@ from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 
 _CANCELLED = "(отменено)"
 _SKIPPED = "(пропущено)"
-_CUSTOM_LABEL = "Свой ответ…"
-_DONE_LABEL = "Далее"
 _POLL_TIMEOUT = 30.0
 
 
@@ -61,12 +60,12 @@ def _get_term_width() -> int:
 def _poll_hint(multiple: bool, remaining: int = 0) -> str:
     """Format poll navigation hints"""
     if multiple:
-        pairs = [("↑↓", "выбор"), ("space", "отметить"), ("enter", "далее"), ("esc", "отмена")]
+        pairs = [("↑↓", tr(key="poll.hint_select")), ("space", tr(key="poll.hint_mark")), ("enter", tr(key="poll.hint_next")), ("esc", tr(key="poll.hint_cancel"))]
     else:
-        pairs = [("↑↓", "выбор"), ("enter", "подтвердить"), ("esc", "отмена")]
+        pairs = [("↑↓", tr(key="poll.hint_select")), ("enter", tr(key="poll.hint_confirm")), ("esc", tr(key="poll.hint_cancel"))]
 
     if remaining > 0:
-        pairs.append((f"{remaining}с", "пропуск"))
+        pairs.append((f"{remaining}{tr(key='time.unit_s')}", tr(key="poll.hint_skip")))
 
     return key_hints(*pairs)
 
@@ -84,14 +83,14 @@ def _progress(step_info: str) -> str:
     if total <= 1 or total > 10:
         return f"{done}/{total}"
 
-    dots = paint(text="●" * done, role="accent")
-    dots += paint(text="○" * max(0, total - done), role="muted")
-    return f"{dots} {DIM}{done}/{total}{RESET}"
+    dots = paint(text=ui_for_render().get(path="symbols.active") * done, role="accent")
+    dots += paint(text=ui_for_render().get(path="menu_icons.disabled") * max(0, total - done), role="muted")
+    return f"{dots} {ansi_style(name='secondary')}{done}/{total}{RESET}"
 
 
 def _header(question: str, step_info: str, width: int) -> list[str]:
     """Render the poll question header"""
-    left = paint(text="?", role="accent", bold=True)
+    left = paint(text=ui_for_render().get(path="tools.poll.emoji"), role="accent", bold=True)
     left += " " + paint(text=question, role="accent", bold=True)
     return [
         two_column(left=left, right=_progress(step_info=step_info), width=width),
@@ -105,9 +104,9 @@ def _checkbox(index: int, checked: set[int], enabled: bool) -> tuple[str, str]:
         return "", ""
 
     if index in checked:
-        return "[x]", "success"
+        return ui_for_render().get(path="symbols.poll_checked"), "success"
 
-    return "[ ]", ""
+    return ui_for_render().get(path="symbols.poll_unchecked"), ""
 
 
 def _render_poll(
@@ -175,19 +174,19 @@ def _render_poll(
 
     for i in range(n_plain, len(options)):
         label = options[i]
-        is_done = label == _DONE_LABEL
+        is_done = multiple and i == len(options) - 1
         hint = ""
 
         if is_done and multiple:
             if checked:
-                hint = f"отмечено: {len(checked)}"
+                hint = tr(key="poll.selected", n=len(checked))
             else:
-                hint = "ничего не отмечено"
+                hint = tr(key="poll.none_selected")
 
         if is_done:
-            mark = "✓"
+            mark = ui_for_render().get(path="symbols.done")
         else:
-            mark = "+"
+            mark = ui_for_render().get(path="menu_icons.add")
 
         if is_done and checked:
             mark_role = "success"
@@ -208,7 +207,7 @@ def _render_poll(
 
     if with_hint:
         lines.append(spacer())
-        lines.append(f"  {DIM}{_poll_hint(multiple=multiple, remaining=remaining)}{RESET}")
+        lines.append(f"  {ansi_style(name='secondary')}{_poll_hint(multiple=multiple, remaining=remaining)}{RESET}")
 
     return "\n".join(lines)
 
@@ -239,9 +238,9 @@ class _PollOverlay(Overlay):
     def all_options(self) -> list[str]:
         """Build selectable options including service actions"""
         if self.multiple:
-            tail = [_CUSTOM_LABEL, _DONE_LABEL]
+            tail = [tr(key="poll.custom"), tr(key="poll.done")]
         else:
-            tail = [_CUSTOM_LABEL]
+            tail = [tr(key="poll.custom")]
 
         return self.options + tail
 
@@ -410,7 +409,7 @@ class _PollOverlay(Overlay):
     async def _custom_answer(self) -> None:
         """Apply a nested custom answer to poll state"""
         try:
-            raw_answer = await ask_text(label=f"? {self.question}", shell=self.shell, ui=self.shell.ui)
+            raw_answer = await ask_text(label=f"{ui_for_render().get(path='tools.poll.emoji')} {self.question}", shell=self.shell, ui=self.shell.ui)
 
             if raw_answer is None:
                 answer = None
@@ -530,8 +529,7 @@ def _input_custom_answer(question: str) -> str:
     console.print(f"  [bold {t(role='accent')}]? {question}[/]")
     console.print()
 
-    accent = ansi_24bit(color=t(role="accent"))
-    sys.stdout.write(f"  \033[1;{accent}m▌ \033[0m")
+    sys.stdout.write(" " * ui_for_render().get(path="spacing.menu_indent") + paint(text=ui_for_render().get(path="symbols.input_cursor") + " ", role="accent", bold=True))
     sys.stdout.flush()
 
     try:
@@ -558,9 +556,9 @@ def _run_poll_step_legacy(
     options = list(options)
 
     if multiple:
-        all_options = [*options, _CUSTOM_LABEL, _DONE_LABEL]
+        all_options = [*options, tr(key="poll.custom"), tr(key="poll.done")]
     else:
-        all_options = [*options, _CUSTOM_LABEL]
+        all_options = [*options, tr(key="poll.custom")]
 
     selected = 0
     checked: set[int] = set()
@@ -650,7 +648,7 @@ def _run_poll_step_legacy(
                         options.append(answer)
                         checked.add(len(options) - 1)
 
-                    all_options = [*options, _CUSTOM_LABEL, _DONE_LABEL]
+                    all_options = [*options, tr(key="poll.custom"), tr(key="poll.done")]
                     selected = len(options) + 1
                     line_count = draw()
                     continue

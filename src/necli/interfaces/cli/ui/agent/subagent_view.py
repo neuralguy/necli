@@ -9,6 +9,7 @@ from collections.abc import Callable
 from rich import box
 from rich.console import Group
 from rich.panel import Panel
+from rich.padding import Padding
 from rich.style import Style
 from rich.table import Table
 from rich.text import Text
@@ -31,7 +32,7 @@ from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width, wra
 
 def _w() -> int:
     """Return the configured subagent width capped by terminal width"""
-    cap = int(ui_for_render().get("subagent.max_width", 0))
+    cap = int(ui_for_render().get(path="subagent.max_width"))
     term = shutil.get_terminal_size((80, 24)).columns
 
     if cap <= 0:
@@ -130,8 +131,8 @@ def _full_value_lines(value, prefix: str = "") -> list[str]:
 def _scan_group_line(group: list[ToolEvent], width: int) -> Text:
     """Build one combined row for consecutive finished read and grep calls"""
     names = {ev.tool_name for ev in group}
-    read_label = str(ui_for_render().tool(name="read").get("label") or "read")
-    grep_label = str(ui_for_render().tool(name="grep").get("label") or "grep")
+    read_label = ui_for_render().tool(name="read")["label"]
+    grep_label = ui_for_render().tool(name="grep")["label"]
 
     if names == {"read"}:
         label = read_label
@@ -140,7 +141,7 @@ def _scan_group_line(group: list[ToolEvent], width: int) -> Text:
     else:
         label = f"{read_label} + {grep_label}"
 
-    emoji = (ui_for_render().tool(name="read").get("emoji") or "•").strip() or "•"
+    emoji = ui_for_render().tool(name="read")["emoji"]
     paths: list[str] = []
 
     for ev in group:
@@ -157,8 +158,8 @@ def _scan_group_line(group: list[ToolEvent], width: int) -> Text:
     elapsed = sum(ev.elapsed for ev in group)
     elapsed_text = "  " + format_duration(seconds=elapsed, decimal_seconds=True)
 
-    line = Text(f"  ✓ {emoji} {label}", style=t(role="success"))
-    line.append(f" ×{len(group)}", style="dim")
+    line = Text(f"  {ui_for_render().get(path='subagent.done_emoji')} {emoji} {label}", style=t(role="success"))
+    line.append(f" {ui_for_render().get(path='symbols.multiplier')}{len(group)}", style=ui_for_render().get(path="styles.secondary"))
 
     detail_budget = width - visible_width(s=line.plain) - visible_width(s=elapsed_text) - 2
 
@@ -168,7 +169,7 @@ def _scan_group_line(group: list[ToolEvent], width: int) -> Text:
         line.append("  ")
         line.append_text(detail_text)
 
-    line.append(elapsed_text, style="dim")
+    line.append(elapsed_text, style=ui_for_render().get(path="styles.secondary"))
     line.truncate(width, overflow="ellipsis")
     return line
 
@@ -448,7 +449,7 @@ class SubagentTracker:
 
     def row_label(self) -> str:
         """Build the compact run summary shown beneath the input area"""
-        emoji = str(ui_for_render().get("subagent.header_emoji", "◉"))
+        emoji = str(ui_for_render().get(path="subagent.header_emoji"))
         total = len(self._buffers)
         done = sum(1 for b in self._buffers if b.status in ("done", "error"))
         parts = [
@@ -470,14 +471,14 @@ class SubagentTracker:
         failed = sum(1 for b in self._buffers if b.status == "error")
 
         if failed:
-            parts.append(f"✗{failed}")
+            parts.append(f"{ui_for_render().get(path='symbols.error')}{failed}")
 
         queued = sum(1 for b in self._buffers if b.status == "queued")
 
         if queued:
             parts.append(tr(key="subagent.queued_n", n=queued))
 
-        line = " · ".join(parts)
+        line = ui_for_render().get(path="symbols.separator").join(parts)
         limit = max(12, _w() - 4)
 
         return clip_visible(s=line, width=limit)
@@ -485,15 +486,19 @@ class SubagentTracker:
     def agent_row_label(self, buffer: SubagentBuffer) -> str:
         """Build one stable row for an independently attached subagent"""
         glyph, _style = SubagentRenderer(buffer=buffer).status_glyph()
-        name = buffer.label or f"Sub{buffer.index + 1}"
-        metrics = f"{SubagentRenderer(buffer=buffer).token_metrics()} · {len(buffer.tool_events)} calls · {self._fmt_clock(secs=buffer.elapsed)}"
-        left = f"{glyph} ◉ {name}"
+        name = buffer.label or tr(key="subagent.short_n", n=buffer.index + 1)
+        metrics = (
+            f"{SubagentRenderer(buffer=buffer).token_metrics()}"
+            f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.calls_n', n=len(buffer.tool_events))}"
+            f"{ui_for_render().get(path='symbols.separator')}{self._fmt_clock(secs=buffer.elapsed)}"
+        )
+        left = f"{glyph} {ui_for_render().get(path='subagent.header_emoji')} {name}"
 
         if buffer.role:
-            left = f"{left} · {buffer.role}"
+            left = f"{left}{ui_for_render().get(path='symbols.separator')}{buffer.role}"
 
         if buffer.model_label:
-            left = f"{left} · {buffer.model_label}"
+            left = f"{left}{ui_for_render().get(path='symbols.separator')}{buffer.model_label}"
 
         budget = max(12, _w() - visible_width(s=metrics) - 7)
         left = _short(text=left, limit=budget)
@@ -505,35 +510,40 @@ class SubagentTracker:
         failed = sum(1 for b in self._buffers if b.status == "error")
 
         if failed:
-            glyph = "✗"
+            glyph = ui_for_render().get(path="subagent.error_emoji")
             style = t(role="error")
         else:
-            glyph = "✓"
+            glyph = ui_for_render().get(path="subagent.done_emoji")
             style = t(role="success")
 
         header = Text()
-        header.append(f"{glyph} Subagents", style=f"bold {style}")
+        header.append(f"{glyph} {tr(key='subagent.panel_title')}", style=f"{ui_for_render().get(path='styles.strong')} {style}")
         header.append(
-            f" · {self._name} · {done}/{len(self._buffers)} done", style="dim"
+            f"{ui_for_render().get(path='symbols.separator')}{self._name}"
+            f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.done_n', done=done, total=len(self._buffers))}",
+            style=ui_for_render().get(path="styles.secondary")
         )
 
         if failed:
-            header.append(f" · {failed} failed", style=t(role="error"))
+            header.append(f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.failed_n', n=failed)}", style=t(role="error"))
 
-        header.append(f" · {self._fmt_clock(secs=self._total_elapsed())}", style="dim")
+        header.append(
+            f"{ui_for_render().get(path='symbols.separator')}{self._fmt_clock(secs=self._total_elapsed())}",
+            style=ui_for_render().get(path="styles.secondary"),
+        )
         rows = [header]
         shown = self._buffers[:4]
 
         for buffer in shown:
-            row = Text("  " + ui_for_render().get("symbols.summary_prefix", "⎿ "), style="dim")
+            row = Text("  " + ui_for_render().get(path="symbols.summary_prefix"), style=ui_for_render().get(path="styles.secondary"))
             row.append(self.agent_row_label(buffer=buffer), style=t(role="dim_text"))
             rows.append(row)
 
         if len(self._buffers) > len(shown):
             rows.append(
                 Text(
-                    f"   … +{len(self._buffers) - len(shown)} agents",
-                    style="dim italic",
+                    f"   {ui_for_render().get(path='symbols.ellipsis')} +{tr(key='subagent.agents_count', n=len(self._buffers) - len(shown))}",
+                    style=ui_for_render().get(path="styles.thought"),
                 )
             )
 
@@ -683,16 +693,19 @@ class SubagentTracker:
             shown = active
 
         header = Text("  ")
-        header.append("Subagents", style=f"bold {t(role='magenta')}")
+        header.append(tr(key="subagent.panel_title"), style=f"{ui_for_render().get(path='styles.strong')} {t(role='magenta')}")
 
         if self._name:
-            header.append(f" · {self._name}", style=t(role="accent"))
+            header.append(f"{ui_for_render().get(path='symbols.separator')}{self._name}", style=t(role="accent"))
 
-        right = f"{done}/{total} agents · {self._fmt_clock(secs=self._total_elapsed())}"
+        right = (
+            f"{tr(key='subagent.agents_n', done=done, total=total)}{ui_for_render().get(path='symbols.separator')}"
+            f"{self._fmt_clock(secs=self._total_elapsed())}"
+        )
         gap = width - visible_width(s=header.plain) - visible_width(s=right)
         gap = max(gap, 1)
         header.append(" " * gap)
-        header.append(right, style="dim")
+        header.append(right, style=ui_for_render().get(path="styles.secondary"))
 
         frame_width = max(40, width - 4)
         left_w = max(18, int(frame_width * 0.22))
@@ -721,16 +734,16 @@ class SubagentTracker:
             rows_budget=rows_budget,
         )
 
-        grid = Table.grid(padding=(0, 1))
+        grid = Table.grid(padding=tuple(ui_for_render().get(path="paddings.subagent_grid")))
         grid.add_column()
         grid.add_column()
         grid.add_row(left_panel, right_panel)
 
         frame = Panel(
             grid,
-            box=box.SIMPLE,
+            box=getattr(box, ui_for_render().get(path="borders.subagent")),
             border_style=t(role="accent"),
-            padding=(0, 0),
+            padding=tuple(ui_for_render().get(path="paddings.subagent_frame")),
             width=width,
         )
 
@@ -781,7 +794,7 @@ class SubagentTracker:
                         end=p_end,
                         total=len(phases),
                     ),
-                    style="dim",
+                    style=ui_for_render().get(path="styles.secondary"),
                 )
             )
 
@@ -792,17 +805,17 @@ class SubagentTracker:
             is_done = bool(ph_bufs) and ph_done == len(ph_bufs) and ph != active
 
             if is_done:
-                marker = "✓ "
-                mstyle = f"bold {t(role='success')}"
+                marker = ui_for_render().get(path="subagent.done_emoji") + " "
+                mstyle = f"{ui_for_render().get(path='styles.strong')} {t(role='success')}"
                 name_style = t(role="success")
             elif ph == active:
-                marker = "› "
-                mstyle = f"bold {t(role='accent')}"
-                name_style = f"bold {t(role='accent')}"
+                marker = ui_for_render().get(path="symbols.phase_active") + " "
+                mstyle = f"{ui_for_render().get(path='styles.strong')} {t(role='accent')}"
+                name_style = f"{ui_for_render().get(path='styles.strong')} {t(role='accent')}"
             else:
                 marker = "  "
-                mstyle = "dim"
-                name_style = "dim"
+                mstyle = ui_for_render().get(path="styles.secondary")
+                name_style = ui_for_render().get(path="styles.secondary")
 
             count = f"{ph_done}/{len(ph_bufs)}"
             prefix = f"{marker}{i + 1}. "
@@ -819,7 +832,7 @@ class SubagentTracker:
             row.append(f"{i + 1}. ", style=mstyle)
             row.append(name, style=name_style)
             row.append(" " * gap)
-            row.append(count, style="dim")
+            row.append(count, style=ui_for_render().get(path="styles.secondary"))
 
             if cursor and ph == shown:
                 row.style = Style(bgcolor=t(role="bg_select"))
@@ -835,17 +848,17 @@ class SubagentTracker:
                         end=p_end,
                         total=len(phases),
                     ),
-                    style="dim",
+                    style=ui_for_render().get(path="styles.secondary"),
                 )
             )
 
         return Panel(
             Group(*phase_lines),
-            box=box.SIMPLE,
-            title="Phases",
+            box=getattr(box, ui_for_render().get(path="borders.subagent")),
+            title=tr(key="subagent.phases_title"),
             title_align="left",
             border_style=t(role="magenta"),
-            padding=(0, 1),
+            padding=tuple(ui_for_render().get(path="paddings.subagent_panel")),
             width=left_w,
         )
 
@@ -883,7 +896,7 @@ class SubagentTracker:
                         end=end,
                         total=len(shown_bufs),
                     ),
-                    style="dim",
+                    style=ui_for_render().get(path="styles.secondary"),
                 )
             )
 
@@ -897,7 +910,7 @@ class SubagentTracker:
             agent_lines.append(row)
 
         if not agent_lines:
-            agent_lines = [Text("(no agents)", style="dim")]
+            agent_lines = [Text(tr(key="subagent.no_agents"), style=ui_for_render().get(path="styles.secondary"))]
         elif end < len(shown_bufs):
             agent_lines.append(
                 Text(
@@ -907,44 +920,41 @@ class SubagentTracker:
                         end=end,
                         total=len(shown_bufs),
                     ),
-                    style="dim",
+                    style=ui_for_render().get(path="styles.secondary"),
                 )
             )
 
         return Panel(
             Group(*agent_lines),
-            box=box.SIMPLE,
+            box=getattr(box, ui_for_render().get(path="borders.subagent")),
             title=f"{shown} {shown_done}/{len(shown_bufs)}",
             title_align="left",
             border_style=t(role="accent"),
-            padding=(0, 1),
+            padding=tuple(ui_for_render().get(path="paddings.subagent_panel")),
             width=right_w,
         )
 
     def _detail_panel(self, b: SubagentBuffer, width: int, expanded: bool) -> Panel:
         """Render the optional detailed panel for one selected subagent"""
-        pad = tuple(ui_for_render().get("paddings.subagent_panel", [0, 1]))
+        pad = tuple(ui_for_render().get(path="paddings.subagent_panel"))
 
-        if len(pad) > 1:
-            h_pad = pad[1]
-        else:
-            h_pad = 1
+        _, right_pad, _, left_pad = Padding.unpack(pad=pad)
 
         # Available detail-panel content width in terminal cells
-        inner = max(20, width - 4 - 2 * h_pad)
+        inner = max(20, width - 4 - right_pad - left_pad)
         lines: list[Text] = SubagentRenderer(buffer=b).render_block(width=inner, wrap_words=_wrap_words)
 
         if expanded:
             lines.extend(_detail_tail(b=b, inner=inner))
 
         if b.status == "error":
-            border = "red"
+            border = t(role="error")
         elif b.status == "done":
             border = t(role="success")
         else:
             border = t(role="magenta")
 
-        return Panel(Group(*lines), box=box.SIMPLE, border_style=border, padding=pad, width=width)
+        return Panel(Group(*lines), box=getattr(box, ui_for_render().get(path="borders.subagent")), border_style=border, padding=pad, width=width)
 
 
 def _follow_anchor(bufs: list[SubagentBuffer]) -> int:
@@ -969,17 +979,17 @@ def _detail_tail(
     body = [ln for ln in b.streaming_text.splitlines() if ln.strip()]
 
     if body:
-        return [Text(f"  {ln[: inner - 2]}", style="dim") for ln in body[-limit:]]
+        return [Text(f"  {ln[: inner - 2]}", style=ui_for_render().get(path="styles.secondary")) for ln in body[-limit:]]
 
     out: list[Text] = []
 
     for ev in b.tool_events[-limit:]:
         if ev.status == "done":
-            mark, style = "✓", t(role="success")
+            mark, style = ui_for_render().get(path="subagent.done_emoji"), t(role="success")
         elif ev.status == "error":
-            mark, style = "✗", "red"
+            mark, style = ui_for_render().get(path="subagent.error_emoji"), t(role="error")
         else:
-            mark, style = "◯", "dim"
+            mark, style = ui_for_render().get(path="symbols.pending"), ui_for_render().get(path="styles.secondary")
 
         if ev.command:
             cmd = f" {ev.command.strip()}"
@@ -988,7 +998,7 @@ def _detail_tail(
 
         out.append(Text(f"  {mark}{ev.emoji} {ev.tool_name}{cmd}"[:inner], style=style))
 
-    return out or [Text(f"  {tr(key='subagent.no_output')}", style="dim")]
+    return out or [Text(f"  {tr(key='subagent.no_output')}", style=ui_for_render().get(path="styles.secondary"))]
 
 
 async def _overlay_ticker(sh) -> None:
@@ -1047,20 +1057,22 @@ class AgentOverlay(Overlay):
             visible.append(Text(""))
 
         glyph, _style = SubagentRenderer(buffer=self._buffer).status_glyph()
-        name = self._buffer.label or f"Sub{self._buffer.index + 1}"
-        title = f" {glyph} ◉ {name}"
+        name = self._buffer.label or tr(key="subagent.short_n", n=self._buffer.index + 1)
+        title = f" {glyph} {ui_for_render().get(path='subagent.header_emoji')} {name}"
 
         if self._buffer.role:
-            title = f"{title} · {self._buffer.role}"
+            title = f"{title}{ui_for_render().get(path='symbols.separator')}{self._buffer.role}"
 
         if self._buffer.model_label:
-            title = f"{title} · {self._buffer.model_label}"
+            title = f"{title}{ui_for_render().get(path='symbols.separator')}{self._buffer.model_label}"
 
         title = f"{clip_visible(s=title, width=max(8, width - 2))} "
         metrics = clip_visible(
             s=(
-                f"{SubagentRenderer(buffer=self._buffer).token_metrics()} · "
-                f"{len(self._buffer.tool_events)} calls · "
+                f"{SubagentRenderer(buffer=self._buffer).token_metrics()}"
+                f"{ui_for_render().get(path='symbols.separator')}"
+                f"{tr(key='subagent.calls_n', n=len(self._buffer.tool_events))}"
+                f"{ui_for_render().get(path='symbols.separator')}"
                 f"{self._tracker._fmt_clock(secs=self._buffer.elapsed)}"
             ),
             width=max(8, width - 2),
@@ -1075,23 +1087,30 @@ class AgentOverlay(Overlay):
 
         return Panel(
             Group(*visible),
-            box=box.SIMPLE,
+            box=getattr(box, ui_for_render().get(path="borders.subagent")),
             title=title,
             title_align="left",
             subtitle=f" {metrics} ",
             subtitle_align="right",
             border_style=border,
-            padding=(0, 1),
+            padding=tuple(ui_for_render().get(path="paddings.subagent_panel")),
             width=width,
             height=max(3, budget),
         )
 
     def hint(self) -> str:
         """Return the key-hint text for the agent overlay"""
-        hint = tr(key="subagent.agent_hint")
+        separator = ui_for_render().get(path="symbols.separator")
+        hint = separator.join(
+            tr(key=key)
+            for key in (
+                "subagent.hint_scroll", "subagent.hint_page",
+                "subagent.hint_follow", "subagent.hint_back",
+            )
+        )
 
         if self._buffer.status not in ("done", "error"):
-            hint += f" · {tr(key='subagent.cancel_hint')}"
+            hint += f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.cancel_hint')}"
 
         return hint
 
@@ -1234,9 +1253,9 @@ class SwarmOverlay(Overlay):
 
         return Panel(
             view,
-            box=box.SIMPLE,
+            box=getattr(box, ui_for_render().get(path="borders.subagent")),
             border_style=t(role="muted"),
-            padding=(0, 0),
+            padding=tuple(ui_for_render().get(path="paddings.subagent_frame")),
             width=width,
             height=max(3, available),
         )
@@ -1246,7 +1265,7 @@ class SwarmOverlay(Overlay):
         if self._tracker.running:
             tail = ""
         else:
-            tail = f" · {tr(key='subagent.finished')}"
+            tail = f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.finished')}"
 
         bufs = self._visible()
         can_cancel = bool(
@@ -1256,14 +1275,17 @@ class SwarmOverlay(Overlay):
         )
 
         if can_cancel:
-            cancel = f" · {tr(key='subagent.cancel_hint')}"
+            cancel = f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.cancel_hint')}"
         else:
             cancel = ""
 
-        if _w() < 84:
-            return tr(key="subagent.hint_narrow") + cancel + tail
+        keys = ["subagent.hint_column", "subagent.hint_move"]
 
-        return tr(key="subagent.hint") + cancel + tail
+        if _w() >= 84:
+            keys.extend(("subagent.hint_page", "subagent.hint_details"))
+
+        keys.append("subagent.hint_back")
+        return ui_for_render().get(path="symbols.separator").join(tr(key=key) for key in keys) + cancel + tail
 
     def handle_key(self, key: str, event) -> bool:
         """Handle navigation and actions for the swarm overlay"""

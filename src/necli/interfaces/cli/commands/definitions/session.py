@@ -58,12 +58,12 @@ async def export(context: CommandContext) -> SlashResult:
 
     if error:
         ensure_static_blank()
-        print_static(renderable=f"[{theme_color(role='error')}]✗ {escape(tr(key='export.failed', err=error))}[/{theme_color(role='error')}]")
+        print_static(renderable=f"[{theme_color(role='error')}]{context.shell.ui.settings.get(key='symbols.error')} {escape(tr(key='export.failed', err=error))}[/{theme_color(role='error')}]")
         ensure_static_blank()
         return SlashResult()
 
     ensure_static_blank()
-    print_static(renderable=f"[{theme_color(role='success')}]✓ {escape(tr(key='export.saved'))}[/{theme_color(role='success')}]")
+    print_static(renderable=f"[{theme_color(role='success')}]{context.shell.ui.settings.get(key='symbols.done')} {escape(tr(key='export.saved'))}[/{theme_color(role='success')}]")
     ensure_static_blank()
     return SlashResult()
 

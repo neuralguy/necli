@@ -4,7 +4,8 @@ import asyncio
 import html
 import time
 from traceback import format_exception
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from necli.application.agent.context import get_current_context
@@ -12,11 +13,14 @@ if TYPE_CHECKING:
     from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.commands.git_status import build_status_line
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.agent.replay import clear_terminal, replay
 from necli.interfaces.cli.ui.agent.tool_view import is_expanded_preview
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
+from rich.console import Console
+from rich.spinner import Spinner
 from rich.text import Text
 
 
@@ -31,6 +35,39 @@ def _diagnose(*, state: InteractiveState, level: str, event_name: str, message: 
     )
 
 
+@contextmanager
+def _busy(*, state: InteractiveState, label: str) -> Iterator[None]:
+    """Expose a busy indicator through the active shell or Rich fallback"""
+    shell = state.shell
+    strong = current_ui_settings().get(key="styles.strong")
+
+    if shell is None:
+        with Console().status(
+            status=f"[{strong} {t(role='info')}]{label}[/]",
+            spinner=current_ui_settings().get(key="spinner.rich_name"),
+        ):
+            yield
+
+        return
+
+    spinner = Spinner(
+        name=current_ui_settings().get(key="spinner.rich_name"),
+        text=label,
+        style=f"{strong} {t(role='info')}",
+    )
+
+    def busy_provider() -> Spinner:
+        """Return the live spinner so shell refreshes animate the busy zone"""
+        return spinner
+
+    shell.set_dynamic(key="busy", renderable=busy_provider)
+
+    try:
+        yield
+    finally:
+        shell.clear_dynamic(key="busy")
+
+
 def _log_task_error(task: asyncio.Task, *, state: InteractiveState) -> None:
     """Report a failure from one detached asyncio task"""
 
@@ -42,7 +79,7 @@ def _log_task_error(task: asyncio.Task, *, state: InteractiveState) -> None:
     if exc is not None:
         _diagnose(state=state, level="warning", event_name="terminal.task_failed", message="Detached terminal task failed", error=exc, task_name=task.get_name())
         if state.shell is not None:
-            state.shell.print_block(renderable=Text(f"Task {task.get_name()} failed: {exc}", style="red"))
+            state.shell.print_block(renderable=Text(f"Task {task.get_name()} failed: {exc}", style=t(role="error", settings=state.frontend_services.settings)))
 
 
 def _set_activity_status(state: InteractiveState, status: str) -> None:
@@ -99,7 +136,7 @@ def _set_memory_cleanup_indicator(*, state: InteractiveState, active: bool) -> N
         shell.clear_dynamic(key=key)
         return
 
-    frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+    frames = shell.ui.settings.get(key="spinner.frames")
 
     def _frame() -> Text:
         """Render the current memory-cleanup spinner frame"""

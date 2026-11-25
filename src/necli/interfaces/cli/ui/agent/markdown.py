@@ -10,7 +10,9 @@ from rich.segment import Segment
 from rich.style import Style
 from rich.table import Table
 
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.syntax import syntax_theme
 
 
 def starts_table(text: str) -> bool:
@@ -61,11 +63,11 @@ class ResponseTable(TableElement):
     ) -> RenderResult:
         """Produce the compact Rich table representation"""
         table = Table(
-            box=box.SQUARE,
+            box=getattr(box, ui_for_render().get(path="borders.markdown_table")),
             border_style=t(role="muted"),
-            header_style=f"bold {t(role='accent')}",
+            header_style=f"{ui_for_render().get(path='styles.strong')} {t(role='accent')}",
             pad_edge=True,
-            padding=(0, 1),
+            padding=tuple(ui_for_render().get(path="paddings.markdown_table")),
             collapse_padding=True,
             show_edge=True,
             show_lines=True,
@@ -87,6 +89,12 @@ class ResponseMarkdown(Markdown):
 
     elements: ClassVar = {**Markdown.elements, "table_open": ResponseTable}
 
+    def __init__(self, markup: str, **kwargs) -> None:
+        """Use inherited token colors for fenced and inline Markdown code"""
+        super().__init__(markup=markup, **kwargs)
+        self.code_theme = syntax_theme()
+        self.inline_code_theme = self.code_theme
+
 
 class ThoughtMarkdown(ResponseMarkdown):
     """Markdown for thoughts that preserves soft line breaks and stays muted"""
@@ -96,8 +104,6 @@ class ThoughtMarkdown(ResponseMarkdown):
         super().__init__(
             markup,
             style=style,
-            code_theme="monokai",
-            inline_code_theme="monokai",
         )
         self._muted_style = style
 
@@ -111,7 +117,7 @@ class ThoughtMarkdown(ResponseMarkdown):
     ) -> RenderResult:
         """Apply muted reasoning styles to rendered segments"""
         muted = console.get_style(self._muted_style)
-        pale = Style(dim=True)
+        pale = Style.parse(style_definition=ui_for_render().get(path="styles.secondary"))
 
         for segment in super().__rich_console__(console, options):
             if segment.control:

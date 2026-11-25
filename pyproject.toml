@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "necli"
-version = "3.6.0"
+version = "3.7.0"
 description = "API-first terminal AI agent with interactive and headless modes."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -40,6 +40,7 @@ dependencies = [
     "wcwidth>=0.8.2",
     "websockets>=15.0,<17",
     "chatgpt-md-converter>=0.3.12",
+    "tomlkit>=0.15.2",
 ]
 
 [project.scripts]
@@ -50,7 +51,7 @@ where = ["src"]
 include = ["necli*"]
 
 [tool.setuptools.package-data]
-"necli.resources.bundle" = ["agents/*/AGENT.md", "skills/default/*/SKILL.md"]
+"necli.resources.bundle" = ["agents/*/AGENT.md", "skills/default/*/SKILL.md", "ui/*.toml", "ui/themes/*.toml"]
 "necli.interfaces.shared.insights" = ["static/*.css", "static/*.js", "templates/*.html"]
 
 [project.optional-dependencies]

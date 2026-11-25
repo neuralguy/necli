@@ -13,11 +13,11 @@ from necli.core.models.git import GitCommit, GitError, GitFile, GitSnapshot, Lin
 from necli.core.ports.git import GitRepository
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.interfaces.cli.ui.configuration.themes import ansi_style
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import (
-    BOLD,
-    DIM,
     RESET,
     cell_width,
     clip,
@@ -34,7 +34,7 @@ from necli.interfaces.cli.ui.overlays import (
 )
 from necli.interfaces.cli.ui.rendering import RichBridge
 from necli.interfaces.cli.ui.shell import Shell
-from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP, HtmlContextLexer
+from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP, HtmlContextLexer, syntax_theme
 
 _ACTIONS = ("commit", "stash", "show")
 
@@ -206,9 +206,9 @@ def _highlight_code(code: str, lexer: str, *, diagnostics: DiagnosticSink) -> Te
         rendered = Syntax(
             code=code + "\n",
             lexer=selected_lexer,
-            theme="monokai",
+            theme=syntax_theme(),
             line_numbers=False,
-            padding=(0, 0),
+            padding=tuple(current_ui_settings().get(key="paddings.code")),
             background_color="default",
             word_wrap=False,
         ).highlight(code=code + "\n")
@@ -295,7 +295,7 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
         )
 
         if kind == "hunk":
-            body = Text(content, style=f"bold {t(role='warning')}")
+            body = Text(content, style=f"{current_ui_settings().get(key='styles.strong')} {t(role='warning')}")
         elif kind == "meta":
             role = "info"
 
@@ -314,7 +314,7 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
                 marker = "-"
                 marker_role = "error"
 
-            body = Text(f"{marker} ", style=f"bold {t(role=marker_role)}")
+            body = Text(f"{marker} ", style=f"{current_ui_settings().get(key='styles.strong')} {t(role=marker_role)}")
             side = "new"
 
             if kind == "delete":
@@ -417,18 +417,18 @@ class GitOverlay(Overlay):
                 prefix = role_bg(role="bg_select")
 
                 if self.focus == "header":
-                    prefix += BOLD + role_fg(role="accent")
+                    prefix += ansi_style(name="strong") + role_fg(role="accent")
                 else:
-                    prefix += BOLD
+                    prefix += ansi_style(name="strong")
 
                 tabs.append(f"{prefix} {label} {RESET}")
             else:
-                tabs.append(f"{DIM} {label} {RESET}")
+                tabs.append(f"{ansi_style(name='secondary')} {label} {RESET}")
 
         if self.commit is not None:
             return self._commit_header(width=width, counts=counts)
 
-        title = paint(text=f"Git · {self.snapshot.branch}", role="accent", bold=True)
+        title = paint(text=f"Git{current_ui_settings().get(key='symbols.separator')}{self.snapshot.branch}", role="accent", bold=True)
         left = f"  {counts}  {title}"
         right = "  ".join(tabs)
         room = width - cell_width(s=left) - 2
@@ -509,7 +509,7 @@ class GitOverlay(Overlay):
         if current:
             selected_bg = role_bg(role="bg_select")
             body = body.replace(RESET, RESET + selected_bg)
-            body = selected_bg + BOLD + body
+            body = selected_bg + ansi_style(name="strong") + body
             body += " " * max(0, width - cell_width(s=body)) + RESET
 
         return clip(s=body, width=width)
@@ -523,12 +523,12 @@ class GitOverlay(Overlay):
         chosen = sum(1 for path in node.paths if path in self.selected_paths)
 
         if chosen == 0:
-            return paint(text="○", role="dim_alt", dim=True)
+            return paint(text=current_ui_settings().get(key="menu_icons.disabled"), role="dim_alt", dim=True)
 
         if chosen == len(node.paths):
-            return paint(text="●", role="success")
+            return paint(text=current_ui_settings().get(key="menu_icons.enabled"), role="success")
 
-        return paint(text="◐", role="warning")
+        return paint(text=current_ui_settings().get(key="menu_icons.partial"), role="warning")
 
     def _dir_line(self, node: _TreeNode, depth: int, width: int) -> str:
         """Render one directory row"""
@@ -536,18 +536,18 @@ class GitOverlay(Overlay):
         cursor = " "
         checkbox = ""
         arrow_role = "dim_alt"
-        arrow_symbol = "▶"
+        arrow_symbol = current_ui_settings().get(key="menu_icons.collapsed")
         gap = "  "
 
         if current:
-            cursor = paint(text="❯", role="accent", bold=True)
+            cursor = paint(text=current_ui_settings().get(key="menu_icons.cursor"), role="accent", bold=True)
 
         if self.commit is None:
             checkbox = self._dir_checkbox(node=node)
 
         if node.path not in self.collapsed:
             arrow_role = "accent"
-            arrow_symbol = "▼"
+            arrow_symbol = current_ui_settings().get(key="menu_icons.expanded")
 
         arrow = paint(text=arrow_symbol, role=arrow_role)
 
@@ -574,13 +574,13 @@ class GitOverlay(Overlay):
         checkbox = ""
 
         if current:
-            cursor = paint(text="❯", role="accent", bold=True)
+            cursor = paint(text=current_ui_settings().get(key="menu_icons.cursor"), role="accent", bold=True)
 
         if self.commit is None:
-            checkbox = paint(text="○", role="dim_alt", dim=True)
+            checkbox = paint(text=current_ui_settings().get(key="menu_icons.disabled"), role="dim_alt", dim=True)
 
             if checked:
-                checkbox = paint(text="●", role="success")
+                checkbox = paint(text=current_ui_settings().get(key="menu_icons.enabled"), role="success")
 
         status = _status_badge(status=file.status)
         _, _, name = file.path.rpartition("/")
@@ -779,7 +779,7 @@ class GitOverlay(Overlay):
             author = ""
 
             if selected:
-                prefix = " ❯ "
+                prefix = f" {current_ui_settings().get(key='menu_icons.cursor')} "
 
             if commit.author:
                 author = paint(text=_safe_terminal(text=commit.author), role="info")
@@ -800,7 +800,7 @@ class GitOverlay(Overlay):
             )
 
             if selected:
-                line = role_bg(role="bg_select") + BOLD + line
+                line = role_bg(role="bg_select") + ansi_style(name="strong") + line
                 line += " " * max(0, width - cell_width(s=line) - 1) + RESET
 
             output.append(clip(s=line, width=width - 1))
@@ -830,7 +830,7 @@ class GitOverlay(Overlay):
             cursor = " "
 
             if selected:
-                cursor = paint(text="❯", role="accent", bold=True)
+                cursor = paint(text=current_ui_settings().get(key="menu_icons.cursor"), role="accent", bold=True)
 
             line = (
                 f" {cursor} "
@@ -842,7 +842,7 @@ class GitOverlay(Overlay):
             if selected:
                 selected_bg = role_bg(role="bg_select")
                 line = line.replace(RESET, RESET + selected_bg)
-                line = selected_bg + BOLD + line
+                line = selected_bg + ansi_style(name="strong") + line
                 line += " " * max(0, width - cell_width(s=line) - 1) + RESET
 
             output.append(clip(s=line, width=width - 1))
@@ -878,7 +878,7 @@ class GitOverlay(Overlay):
                     value=self.text,
                     width=width,
                     cursor=cursor,
-                    icon="❯",
+                    icon=current_ui_settings().get(key="menu_icons.cursor"),
                     focused=self.focus == "message",
                 )
             )
@@ -920,7 +920,7 @@ class GitOverlay(Overlay):
 
             return key_hints(
                 ("↑↓", tr(key="git.hint.file")),
-                ("enter", tr(key="git.hint.expand")),
+                ("space", tr(key="git.hint.expand")),
                 ("→", tr(key="git.hint.diff")),
                 ("tab", tr(key="git.hint.scroll")),
                 ("esc", tr(key="git.hint.back")),
@@ -966,8 +966,8 @@ class GitOverlay(Overlay):
 
         return key_hints(
             ("↑↓", tr(key="git.hint.file")),
-            ("enter", tr(key="git.hint.expand")),
-            ("space", tr(key="git.hint.toggle")),
+            ("enter", tr(key="git.hint.toggle")),
+            ("space", tr(key="git.hint.expand")),
             ("→", tr(key="git.hint.diff")),
             ("tab", tr(key="git.hint.header")),
             ("esc", tr(key="git.hint.close")),
@@ -1195,7 +1195,7 @@ class GitOverlay(Overlay):
                     if rows:
                         self.file_index = len(rows) - 1
                         self.diff_top = 0
-                elif key == "enter":
+                elif key == "space":
                     self._toggle_collapse()
 
             return True
@@ -1233,9 +1233,9 @@ class GitOverlay(Overlay):
                     self.file_index = len(rows) - 1
                     self.diff_top = 0
             elif key == "enter":
-                self._toggle_collapse()
-            elif key == "space":
                 self._toggle_row_selection()
+            elif key == "space":
+                self._toggle_collapse()
             elif key in ("right", "l") and self.snapshot.files:
                 self.focus = "diff"
         elif self.focus == "diff":
@@ -1301,7 +1301,7 @@ async def git_interactive(*, workdir: str, git: GitRepository, shell: Shell | No
             snapshot, commits = await _load_view(workdir=workdir, git=git)
         except GitError as exc:
             if shell is None:
-                Console().print(Text(str(exc), style="red"))
+                Console().print(Text(str(exc), style=t(role="error")))
                 return
 
             empty = GitSnapshot(root=workdir, branch="—", files=[])
@@ -1320,7 +1320,7 @@ async def git_interactive(*, workdir: str, git: GitRepository, shell: Shell | No
             continue
 
         if shell is None:
-            summary = Text(f"Git · {snapshot.branch}\n", style="bold")
+            summary = Text(f"Git{current_ui_settings().get(key='symbols.separator')}{snapshot.branch}\n", style=current_ui_settings().get(key="styles.strong"))
 
             for file in snapshot.files:
                 summary.append(f"{file.status} {file.path}  ")

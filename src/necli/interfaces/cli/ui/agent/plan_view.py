@@ -9,6 +9,7 @@ from necli.interfaces.cli.ui.agent.projection_context import CliAgentProjection
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.shell import Shell
+from necli.interfaces.cli.ui.text_layout import clip_visible
 
 def render_plan_panel(plan: Plan, *, focus_index: int | None = None, full: bool = True, collapsed: bool = False, hint: str = "Ctrl+O", ui) -> Group:
     """Render the CLI projection of a neutral plan"""
@@ -28,44 +29,49 @@ def render_plan_panel(plan: Plan, *, focus_index: int | None = None, full: bool 
         else:
             indices = list(range(max(0, focus_index - 1), min(len(plan.steps), focus_index + 2)))
 
-    status_styles = {StepStatus.PENDING: ("[ ]", "dim"), StepStatus.IN_PROGRESS: ("[•]", f"bold {t(role='info', settings=ui.settings)}"), StepStatus.DONE: ("[✓]", t(role="success", settings=ui.settings)), StepStatus.SKIPPED: ("[–]", f"dim {t(role='warning', settings=ui.settings)}")}
+    symbols = ui.settings.get(key="symbols")
+    status_styles = {
+        StepStatus.PENDING: (symbols["plan_pending"], ui.settings.get(key="styles.secondary")),
+        StepStatus.IN_PROGRESS: (symbols["plan_active"], f"{ui.settings.get(key='styles.strong')} {t(role='info', settings=ui.settings)}"),
+        StepStatus.DONE: (symbols["plan_done"], t(role="success", settings=ui.settings)),
+        StepStatus.SKIPPED: (symbols["plan_skipped"], f"{ui.settings.get(key='styles.secondary')} {t(role='warning', settings=ui.settings)}"),
+    }
     lines = Text()
 
     for position, index in enumerate(indices):
         step = plan.steps[index]
         icon, style = status_styles[step.status]
-        lines.append(text="   ")
+        lines.append(text=" " * ui.settings.get(key="spacing.plan_indent"))
         lines.append(text=f"{index + 1}. ", style=style)
         lines.append(text=f"{icon} ", style=style)
 
         if step.status == StepStatus.SKIPPED:
-            style = f"{style} strikethrough"
+            style = f"{style} {ui.settings.get(key='styles.plan_skipped')}"
 
         lines.append(text=step.title, style=style)
 
         if position < len(indices) - 1:
             lines.append(text="\n")
 
-    title = f"☷ Plan [{plan.progress_str}]"
+    title = f"{ui.settings.get(key='tools.plan.emoji')} Plan [{plan.progress_str}]"
     border_style = t(role="info", settings=ui.settings)
 
     if plan.is_complete:
-        title = f"{title} ✓"
+        title = f"{title} {symbols['done']}"
         border_style = t(role="success", settings=ui.settings)
     elif plan.current_step is None:
-        border_style = f"dim {border_style}"
+        border_style = f"{ui.settings.get(key='styles.secondary')} {border_style}"
 
     header = Text()
-    header.append(text=title, style=f"bold {border_style}")
+    header.append(text=title, style=f"{ui.settings.get(key='styles.strong')} {border_style}")
     subtitle = plan.goal.replace("\n", " ").strip()
 
-    if len(subtitle) > 60:
-        subtitle = f"{subtitle[:59]}…"
+    subtitle = clip_visible(s=subtitle, width=ui.settings.get(key="limits.plan_goal_width"), tail=symbols["ellipsis"])
 
     if subtitle:
-        header.append(text=f"  {subtitle}", style="dim")
+        header.append(text=f"  {subtitle}", style=ui.settings.get(key="styles.secondary"))
 
-    header.append(text=f"  {hint}", style="dim")
+    header.append(text=f"  {hint}", style=ui.settings.get(key="styles.secondary"))
     return Group(header, lines)
 
 

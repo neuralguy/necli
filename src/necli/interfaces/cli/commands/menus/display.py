@@ -33,7 +33,7 @@ async def _choose_mode(*, compact: bool, services: FrontendServices, shell: Shel
             shell=shell,
             ui=ui,
             title=title,
-            facts=[facts_line(ui.localization.t(key="display.choose"), f"{len(selected)}/{len(blocks)}")],
+            facts=[facts_line(ui.localization.t(key="display.choose"), f"{len(selected)}/{len(blocks)}", ui=ui)],
             multi=True,
             checked=checked,
         )
@@ -89,7 +89,7 @@ async def full_blocks_interactive(*, services: FrontendServices, shell: Shell, u
             shell=shell,
             ui=ui,
             title=ui.localization.t(key="display.title"),
-            facts=[facts_line(ui.localization.t(key="display.compact"), compact, ui.localization.t(key="display.full"), full)],
+            facts=[facts_line(ui.localization.t(key="display.compact"), compact, ui.localization.t(key="display.full"), full, ui=ui)],
         )
 
         if choice is None:

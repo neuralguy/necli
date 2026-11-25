@@ -1,0 +1,418 @@
+display_full_blocks_compact = []
+display_full_blocks_full = ["*"]
+
+# Semantic colors used throughout the terminal interface
+[colors]
+accent = "#4a9eff"
+success = "#50fa7b"
+warning = "#f1fa8c"
+error = "#ff5555"
+info = "#8be9fd"
+magenta = "#ff79c6"
+purple = "#bd93f9"
+muted = "#444444"
+dim_text = "#666666"
+fg_primary = "#e8e8e8"
+dim_alt = "#888888"
+bar_filled = "#5b21b6"
+bg_code = "#1a1a2e"
+bg_output = "#0d1117"
+bg_select = "#1e1e2e"
+bg_thinking = "#25272b"
+diff_del_fg = "#ff6b6b"
+diff_del_bg = "#2a0808"
+diff_add_fg = "#6bff6b"
+diff_add_bg = "#082a08"
+
+[mascot]
+enabled = true
+sleep_after_min = 5
+
+# Widths are measured in terminal cells, heights in lines
+[limits]
+max_width = 100
+plan_goal_width = 60
+retry_reason_width = 80
+progress_bar_width = 10
+tool_argument_width = 120
+subagent_response_width = 200
+welcome_divider_lines = 10
+welcome_columns_threshold = 118
+welcome_column_width = 50
+compact_preview_lines = 8
+compact_preview_lines_shell = 5
+reasoning_gutter_width = 6
+tool_summary_error_width = 80
+tool_summary_url_width = 120
+tool_summary_output_width = 100
+compact_head_lines = 10
+compact_tail_lines = 10
+partial_lang_bypass_threshold = 50000
+subagent_hint_item_width = 60
+subagent_hint_width = 80
+subagent_error_width = 80
+subagent_command_width = 48
+theme_preview_width = 76
+theme_preview_horizontal_margin = 6
+theme_list_extra_width = 4
+onboarding_vertical_reserve = 5
+
+[spacing]
+stats_gutter = 5
+dynamic_gap_rows = 1
+menu_indent = 2
+menu_row_indent = 4
+menu_column_gap = 2
+plan_indent = 3
+tool_task_indent = 2
+tool_task_section_indent = 4
+tool_task_detail_indent = 6
+
+[paddings]
+subagent_panel = [0, 1]
+code = [0, 0]
+markdown_table = [0, 1]
+subagent_frame = [0, 0]
+subagent_grid = [0, 1]
+welcome = [1, 2]
+onboarding = [0, 1]
+welcome_grid = [0, 2]
+notice = [0, 1]
+stream = [0, 0]
+
+[borders]
+welcome = "ROUNDED"
+onboarding = "ROUNDED"
+notice = "ROUNDED"
+subagent = "SIMPLE"
+markdown_table = "SQUARE"
+
+[menu_icons]
+overview = "≡"
+add = "+"
+delete = "×"
+balance = "$"
+rate = "#"
+enabled = "●"
+disabled = "○"
+allow = "✓"
+deny = "✗"
+unknown = "·"
+edit = "✎"
+refresh = "↻"
+checked = "☑"
+unchecked = "☐"
+partial = "◐"
+collapsed = "▶"
+expanded = "▼"
+cursor = "❯"
+back = "◄"
+favorite = "★"
+pinned = "✱"
+provider = "◉"
+models = "▦"
+router = "◆"
+switch = "⇄"
+limits = "≋"
+plan = "☷"
+keyboard = "⌨"
+modes = "◈"
+commands = "⌘"
+skill = "◇"
+context = "▰"
+settings = "⚙"
+search = "⌕"
+swatch = "█"
+bar_filled = "█"
+bar_empty = "░"
+
+[menu_permission_roles]
+ask = "dim"
+allow = "success"
+deny = "error"
+
+[symbols]
+separator = " · "
+bullet = "•"
+multiplier = "×"
+metric_separator = "  ·  "
+context_files = "▱"
+provider = "⌁"
+estimate = "≈"
+progress_filled = "▮"
+progress_empty = "▯"
+poll_checked = "[x]"
+poll_unchecked = "[ ]"
+input_edge = "▎"
+input_cursor = "▌"
+password = "•"
+welcome = "✦"
+warning = "⚠"
+compressed = "🗜"
+mentor = "🎓"
+timer = "⏱"
+question = "❓"
+answer = "→"
+hourglass = "⌛︎"
+vertical = "│"
+horizontal = "─"
+status_prefix = "─── "
+requests = "⟳"
+calls = "⚒︎"
+input_tokens = "↑"
+output_tokens = "↓"
+cache_tokens = "c"
+summary_branch = "  ├ "
+summary_last = "  └ "
+dependency = "↷"
+echo_suffix = " > "
+mode_planning = "◈ plan"
+mode_swarm = "◊ swarm"
+mode_agent = "⇢ agent"
+tree_branch = "├─ "
+tree_last = "└─ "
+summary_prefix = "⎿ "
+diff_separator = "  │  "
+patch_hunk_separator = "︙"
+ellipsis = "…"
+thinking_emoji = "⋯"
+prompt = "❯"
+active = "●"
+done = "✓"
+error = "✗"
+stopped = "■"
+waiting = "⧖"
+pending = "◯"
+plan_pending = "[ ]"
+plan_active = "[•]"
+phase_active = "›"
+plan_done = "[✓]"
+plan_skipped = "[–]"
+
+[spinner]
+rich_name = "dots"
+frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+[diff]
+mode = "inline"
+
+# Empty colors use the corresponding semantic diff color
+[diff_colors]
+bg_delete = ""
+bg_add = ""
+fg_delete = ""
+fg_add = ""
+prefix_delete = "- "
+prefix_add = "+ "
+
+[live_stream]
+refresh_per_second = 8
+reserved_lines = 14
+min_visible_lines = 10
+compact_active_live = false
+
+[subagent]
+max_width = 0
+header_emoji = "◉"
+done_emoji = "✓"
+error_emoji = "×"
+prompt_lines = 2
+
+# Tool labels, symbols and semantic color roles
+[tools._default]
+label = "Tool"
+emoji = "●"
+color_role = "warning"
+[tools._mcp]
+label = "{server}.{tool}"
+emoji = "⌁"
+color_role = "magenta"
+[tools.poll]
+label = "Poll"
+emoji = "?"
+color_role = "accent"
+[tools.shell]
+label = "Shell"
+emoji = "●"
+color_role = "warning"
+[tools.read]
+label = "Read"
+emoji = "≡"
+color_role = "info"
+[tools.grep]
+label = "Grep"
+emoji = "⌕"
+color_role = "info"
+[tools.patch_file]
+label = "Patch"
+emoji = "⚒︎"
+color_role = "warning"
+[tools.create_file]
+label = "Create"
+emoji = "✦"
+color_role = "success"
+[tools.web_search]
+label = "Search"
+emoji = "◎"
+color_role = "accent"
+[tools.web_fetch]
+label = "Fetch"
+emoji = "◎"
+color_role = "accent"
+[tools.subagent]
+label = "Subagent"
+emoji = "◉"
+color_role = "magenta"
+[tools.plan]
+label = "Plan"
+emoji = "☷"
+color_role = "accent"
+[tools.skill]
+label = "Skill"
+emoji = "◇"
+color_role = "info"
+[tools.docx]
+label = "DOCX"
+emoji = "▱"
+color_role = "success"
+[tools.pptx]
+label = "PPTX"
+emoji = "▥"
+color_role = "success"
+[tools.expand_tool_result]
+label = "Expand"
+emoji = "⌕"
+color_role = "info"
+[tools.memory]
+label = "Memory"
+emoji = "◈"
+color_role = "purple"
+
+[tool_categories.filesystem]
+emoji = "≡"
+color_role = "info"
+[tool_categories.files]
+emoji = "≡"
+color_role = "info"
+[tool_categories.network]
+emoji = "◎"
+color_role = "accent"
+[tool_categories.process]
+emoji = "●"
+color_role = "warning"
+[tool_categories.interaction]
+emoji = "?"
+color_role = "accent"
+[tool_categories.agent]
+emoji = "◉"
+color_role = "magenta"
+[tool_categories.context]
+emoji = "◇"
+color_role = "info"
+[tool_categories.planning]
+emoji = "☷"
+color_role = "accent"
+[tool_categories.mcp]
+emoji = "⌁"
+color_role = "magenta"
+
+[animation]
+preview_brightness = [1.0, 0.92, 0.70, 0.45, 0.60, 0.84, 1.0]
+error_brightness = 0.70
+shimmer_padding = 6
+shimmer_offset = 3
+shimmer_step_seconds = 0.275
+shimmer_radius = 2.1
+shimmer_depth = 0.75
+shimmer_dim_threshold = 0.45
+
+[styles]
+inline_code = "cyan"
+plain = "default"
+secondary = "dim"
+strong = "bold"
+file_link = "bold underline"
+emphasis = "italic"
+thought = "dim italic"
+maintenance = "italic grey62"
+timer = "grey50"
+onboarding_border = "dim"
+plan_skipped = "strike"
+
+[activity_icons]
+idle = "∼"
+working = "⚙︎"
+poll = "?"
+done = "✓"
+
+# Prompt-toolkit styles reference semantic colors using braces
+[terminal_styles]
+frame = "{muted}"
+status = "bold {fg_primary}"
+mode = "bold {accent}"
+arrow = "bold {success}"
+hint = "{dim_text}"
+"queue.card" = "{fg_primary} bg:{bg_select}"
+"queue.number" = "{dim_text}"
+"queue.summary" = "italic {dim_text}"
+"queue.hint" = "{dim_text}"
+row = "{accent}"
+"row.sel" = "bold {fg_primary} bg:{bg_select}"
+"row.summary" = "italic {dim_text}"
+mentor = "{dim_text}"
+"mentor.sel" = "bold {fg_primary} bg:{bg_select}"
+"mentor.checking" = "{fg_primary} bg:{bg_output}"
+"mentor.checking.sel" = "bold {fg_primary} bg:{bg_select}"
+"mentor.pass" = "{success} bg:{bg_output}"
+"mentor.pass.sel" = "bold {success} bg:{bg_select}"
+"mentor.fail" = "{error} bg:{bg_output}"
+"mentor.fail.sel" = "bold {error} bg:{bg_select}"
+"bar-filled" = "{bar_filled}"
+"bar-empty" = "{muted}"
+"auto-suggestion" = "{dim_alt}"
+mascot = "{accent}"
+"mascot.hint" = "italic {dim_alt}"
+"mascot.answer" = "{dim_text}"
+"mascot.answer.bold" = "bold {fg_primary}"
+"completion-menu" = "bg:default noinherit"
+"completion-menu.completion" = "bg:default {dim_alt} noinherit"
+"completion-menu.completion.current" = "bg:default {accent} noinherit"
+"completion-menu.meta.completion" = "bg:default {dim_alt} noinherit"
+"completion-menu.meta.completion.current" = "bg:default {accent} noinherit"
+"scrollbar.background" = "bg:default noinherit"
+"scrollbar.button" = "bg:default noinherit"
+
+# Pygments token styles, inherited by descendant token types
+[syntax]
+background = "#272822"
+highlight = "#49483e"
+[syntax.tokens]
+"Token" = "#f8f8f2"
+"Token.Error" = "#ed007e bg:#1e0010"
+"Token.Comment" = "#959077"
+"Token.Keyword" = "#66d9ef"
+"Token.Keyword.Namespace" = "#ff4689"
+"Token.Operator" = "#ff4689"
+"Token.Punctuation" = "#f8f8f2"
+"Token.Name" = "#f8f8f2"
+"Token.Name.Attribute" = "#a6e22e"
+"Token.Name.Class" = "#a6e22e"
+"Token.Name.Constant" = "#66d9ef"
+"Token.Name.Decorator" = "#a6e22e"
+"Token.Name.Exception" = "#a6e22e"
+"Token.Name.Function" = "#a6e22e"
+"Token.Name.Other" = "#a6e22e"
+"Token.Name.Tag" = "#ff4689"
+"Token.Literal" = "#ae81ff"
+"Token.Literal.Number" = "#ae81ff"
+"Token.Literal.Date" = "#e6db74"
+"Token.Literal.String" = "#e6db74"
+"Token.Literal.String.Escape" = "#ae81ff"
+"Token.Generic.Deleted" = "#ff4689"
+"Token.Generic.Emph" = "italic"
+"Token.Generic.Inserted" = "#a6e22e"
+"Token.Generic.Output" = "#66d9ef"
+"Token.Generic.Prompt" = "bold #ff4689"
+"Token.Generic.Strong" = "bold"
+"Token.Generic.EmphStrong" = "bold italic"
+"Token.Generic.Subheading" = "#959077"

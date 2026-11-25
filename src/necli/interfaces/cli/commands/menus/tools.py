@@ -27,11 +27,11 @@ def _tool_item(tool: dict[str, object], *, ui: UiDependencies) -> dict:
     enabled = bool(tool["enabled"])
 
     if enabled:
-        icon = "●"
+        icon = ui.settings.get(key="menu_icons.enabled")
         style = "success"
         badge = ui.localization.t(key="tools.enabled")
     else:
-        icon = "○"
+        icon = ui.settings.get(key="menu_icons.disabled")
         style = "muted"
         badge = ui.localization.t(key="tools.disabled")
 
@@ -62,6 +62,7 @@ async def tools_interactive(*, services: FrontendServices, shell: Shell, ui: UiD
                         enabled=sum(bool(t["enabled"]) for t in tools),
                         total=len(tools),
                     ),
+                    ui=ui,
                 )
             ],
         )
@@ -75,14 +76,14 @@ async def tools_interactive(*, services: FrontendServices, shell: Shell, ui: UiD
         if enabled:
             action_label = ui.localization.t(key="tools.disable")
             action_hint = ui.localization.t(key="tools.disable_hint")
-            action_icon = "○"
+            action_icon = ui.settings.get(key="menu_icons.disabled")
             action_style = "warning"
             status = ui.localization.t(key="tools.enabled")
             status_style = "success"
         else:
             action_label = ui.localization.t(key="tools.enable")
             action_hint = ui.localization.t(key="tools.enable_hint")
-            action_icon = "●"
+            action_icon = ui.settings.get(key="menu_icons.enabled")
             action_style = "success"
             status = ui.localization.t(key="tools.disabled")
             status_style = "muted"

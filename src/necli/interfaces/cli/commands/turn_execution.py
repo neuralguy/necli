@@ -149,7 +149,7 @@ async def _run_turn(
             files_str += "..."
 
         if state.shell is not None:
-            state.shell.print_static(renderable=f"[dim]▱ {state.shell.localization.t(key='send.context_files', files=files_str)}[/dim]")
+            state.shell.print_static(renderable=f"[{state.shell.ui.settings.get(key='styles.secondary')}]{state.shell.ui.settings.get(key='symbols.context_files')} {state.shell.localization.t(key='send.context_files', files=files_str)}[/]")
         agent_message = file_context_block + "\n\n" + agent_message
 
     if state.mode_state["changed"]:
@@ -223,7 +223,7 @@ async def _run_turn(
         _set_activity_status(state=state, status="idle")
         _diagnose(state=state, level="error", event_name="terminal.turn_failed", message="Interactive turn failed", error=exc)
         if state.shell is not None:
-            state.shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style="red"))
+            state.shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=theme_color(role="error", settings=state.frontend_services.settings)))
     finally:
         if tg_bridge is not None and tg_bridge.is_running:
             await tg_bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled))
@@ -384,7 +384,7 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.resume_failed", message="Background-resume turn failed", error=exc)
         if state.shell is not None:
-            state.shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style="red"))
+            state.shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=theme_color(role="error", settings=state.frontend_services.settings)))
         _set_activity_status(state=state, status="idle")
     finally:
         if tg_bridge is not None and tg_bridge.is_running:

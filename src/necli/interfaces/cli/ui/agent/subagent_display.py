@@ -8,13 +8,14 @@ from rich.text import Text
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.text_layout import clip_visible
 
 console = Console()
 
 
 def _w() -> int:
     """Return the configured subagent panel width capped by terminal width"""
-    cap = int(ui_for_render().get("subagent.max_width", 0))
+    cap = int(ui_for_render().get(path="subagent.max_width"))
 
     if cap <= 0:
         return console.width
@@ -29,31 +30,31 @@ def show_subagent_start(
     model_label: str = "",
 ):
     """Render one subagent start panel"""
-    mode_icon = ui_for_render().get("subagent.header_emoji", "◉")
-    short_prompt = prompt[:120]
-
-    if len(prompt) > 120:
-        short_prompt += "…"
+    mode_icon = ui_for_render().get(path="subagent.header_emoji")
+    short_prompt = clip_visible(s=prompt, width=ui_for_render().get(path="limits.tool_argument_width"))
 
     text = Text()
-    text.append(f"  {mode_icon} ", style=f"bold {t(role='magenta')}")
-    text.append(f"Subagent {index + 1}/{total}", style=f"bold {t(role='magenta')}")
+    text.append(f"  {mode_icon} ", style=f"{ui_for_render().get(path='styles.strong')} {t(role='magenta')}")
+    text.append(f"Subagent {index + 1}/{total}", style=f"{ui_for_render().get(path='styles.strong')} {t(role='magenta')}")
 
     if model_label:
-        text.append(f" · {model_label}", style="dim")
+        text.append(
+            f"{ui_for_render().get(path='symbols.separator')}{model_label}",
+            style=ui_for_render().get(path="styles.secondary"),
+        )
 
-    text.append(f"\n  {short_prompt}", style="dim")
-    pad = tuple(ui_for_render().get("paddings.subagent_panel", [0, 1]))
+    text.append(f"\n  {short_prompt}", style=ui_for_render().get(path="styles.secondary"))
+    pad = tuple(ui_for_render().get(path="paddings.subagent_panel"))
     console.print(
-        Panel(text, box=box.SIMPLE, border_style=t(role="magenta"), padding=pad, width=_w()),
+        Panel(text, box=getattr(box, ui_for_render().get(path="borders.subagent")), border_style=t(role="magenta"), padding=pad, width=_w()),
     )
 
 
 def show_subagent_status(index: int, message: str):
     """Render one subagent status line"""
-    icon = ui_for_render().get("subagent.header_emoji", "◉")
+    icon = ui_for_render().get(path="subagent.header_emoji")
     console.print(
-        f"  [dim {t(role='magenta')}]{icon} Subagent {index + 1}: {message}[/dim {t(role='magenta')}]",
+        Text(f"  {icon} Subagent {index + 1}: {message}", style=f"{ui_for_render().get(path='styles.secondary')} {t(role='magenta')}"),
     )
 
 
@@ -62,15 +63,15 @@ def show_subagent_done(index: int, result=None):
     if result is None:
         return
 
-    pad = tuple(ui_for_render().get("paddings.subagent_panel", [0, 1]))
-    err_emoji = ui_for_render().get("subagent.error_emoji", "×")
-    done_emoji = ui_for_render().get("subagent.done_emoji", "\u2713")
+    pad = tuple(ui_for_render().get(path="paddings.subagent_panel"))
+    err_emoji = ui_for_render().get(path="subagent.error_emoji")
+    done_emoji = ui_for_render().get(path="subagent.done_emoji")
 
     if result.error:
         text = Text()
-        text.append(f"  {err_emoji} Subagent {index + 1} ", style=f"bold {t(role='error')}")
-        text.append(f"FAILED: {result.error[:200]}", style=t(role="error"))
-        console.print(Panel(text, box=box.SIMPLE, border_style=t(role="error"), padding=pad, width=_w()))
+        text.append(f"  {err_emoji} Subagent {index + 1} ", style=f"{ui_for_render().get(path='styles.strong')} {t(role='error')}")
+        text.append("FAILED: " + clip_visible(s=result.error, width=ui_for_render().get(path="limits.subagent_response_width")), style=t(role="error"))
+        console.print(Panel(text, box=getattr(box, ui_for_render().get(path="borders.subagent")), border_style=t(role="error"), padding=pad, width=_w()))
     else:
         elapsed = ""
 
@@ -85,22 +86,22 @@ def show_subagent_done(index: int, result=None):
         stats = ", ".join(filter(None, [iters, elapsed]))
         text = Text()
         text.append(
-            f"  {done_emoji} Subagent {index + 1} ", style=f"bold {t(role='success')}"
+            f"  {done_emoji} Subagent {index + 1} ", style=f"{ui_for_render().get(path='styles.strong')} {t(role='success')}"
         )
         model_label = getattr(result, "model_label", "")
 
         if model_label:
-            text.append(f" · {model_label}", style="dim")
+            text.append(
+                f"{ui_for_render().get(path='symbols.separator')}{model_label}",
+                style=ui_for_render().get(path="styles.secondary"),
+            )
 
         if stats:
-            text.append(f" ({stats})", style="dim")
+            text.append(f" ({stats})", style=ui_for_render().get(path="styles.secondary"))
 
-        response_preview = result.response[:200]
-
-        if len(result.response) > 200:
-            response_preview += "…"
+        response_preview = clip_visible(s=result.response, width=ui_for_render().get(path="limits.subagent_response_width"))
 
         text.append(f"\n  {response_preview}", style="")
         console.print(
-            Panel(text, box=box.SIMPLE, border_style=t(role="success"), padding=pad, width=_w()),
+            Panel(text, box=getattr(box, ui_for_render().get(path="borders.subagent")), border_style=t(role="success"), padding=pad, width=_w()),
         )

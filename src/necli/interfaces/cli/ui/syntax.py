@@ -4,8 +4,12 @@ from pygments.lexer import using
 from pygments.lexers.css import CssLexer
 from pygments.lexers.html import HtmlLexer
 from pygments.lexers.javascript import JavascriptLexer
-from rich.syntax import Syntax
+from pygments.style import Style as PygmentsStyle
+from pygments.token import string_to_tokentype
+from rich.syntax import PygmentsSyntaxTheme, Syntax
 from rich.text import Text
+
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 
 EXT_LEXER_MAP = {
     "py": "python",
@@ -71,6 +75,21 @@ class HtmlContextLexer(HtmlLexer):
     }
 
 
+def syntax_theme() -> PygmentsSyntaxTheme:
+    """Construct syntax colors from the current inherited token styles"""
+    configuration = ui_for_render().get(path="syntax")
+    style = type(
+        "ConfiguredStyle",
+        (PygmentsStyle,),
+        {
+            "background_color": configuration["background"],
+            "highlight_color": configuration["highlight"],
+            "styles": {string_to_tokentype(s=token): value for token, value in configuration["tokens"].items()},
+        },
+    )
+    return PygmentsSyntaxTheme(theme=style)
+
+
 def highlight_lines(*, lines: list[str], lexer: str, prefix: str = "", suffix: str = "") -> list[Text]:
     """Highlight source with preceding context and preserve its display rows"""
     code = prefix + "\n".join(lines) + suffix
@@ -82,9 +101,9 @@ def highlight_lines(*, lines: list[str], lexer: str, prefix: str = "", suffix: s
     rendered = Syntax(
         code=code,
         lexer=selected_lexer,
-        theme="monokai",
+        theme=syntax_theme(),
         line_numbers=False,
-        padding=(0, 0),
+        padding=tuple(ui_for_render().get(path="paddings.code")),
         background_color="default",
         word_wrap=False,
     ).highlight(code=code)

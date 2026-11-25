@@ -21,7 +21,7 @@ def is_immediate(name: str) -> bool:
     return command.immediate
 
 
-def command_label(name: str, *, include_action: bool = False) -> str:
+def command_label(name: str) -> str:
     """Render one canonical command label"""
     command = lookup(name=name)
 
@@ -32,9 +32,6 @@ def command_label(name: str, *, include_action: bool = False) -> str:
 
     if command.args_hint:
         label = f"{label} {command.args_hint}"
-
-    if include_action and command.action:
-        label += " · act"
 
     return label
 

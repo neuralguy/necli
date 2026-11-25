@@ -1,6 +1,7 @@
 import re
 from collections.abc import Callable
 
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.constants import (
     BAR_EMPTY_END,
     BAR_EMPTY_START,
@@ -187,8 +188,11 @@ def format_cost(cost: float) -> str:
     return f"${cost:.2f}"
 
 
-def progress_bar(current: int, total: int, width: int = 10) -> str:
+def progress_bar(current: int, total: int, width: int | None = None) -> str:
     """Build a segmented terminal progress bar"""
+    if width is None:
+        width = current_ui_settings().get(key="limits.progress_bar_width")
+
     width = max(int(width), 0)
 
     if total <= 0:
@@ -198,8 +202,8 @@ def progress_bar(current: int, total: int, width: int = 10) -> str:
 
     filled = int(width * ratio)
     empty = width - filled
-    filled_str = "▮" * filled
-    empty_str = "▯" * empty
+    filled_str = current_ui_settings().get(key="symbols.progress_filled") * filled
+    empty_str = current_ui_settings().get(key="symbols.progress_empty") * empty
     return (
         BAR_FILLED_START + filled_str + BAR_FILLED_END + BAR_EMPTY_START + empty_str + BAR_EMPTY_END
     )

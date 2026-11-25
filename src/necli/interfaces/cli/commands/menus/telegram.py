@@ -13,6 +13,7 @@ from necli.core.ports.settings import SettingsPort
 from necli.interfaces.cli.commands.menus._style import CardMenu, card_menu, confirm_delete
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.configuration.themes import t
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -33,26 +34,30 @@ def _entry_item(*, entry: TelegramPoolEntry, bridge, ui: UiDependencies) -> dict
     badge = tr(key="tg.pool_free")
     style = "success"
     owner_hint = ""
+    separator = ui.settings.get(key="symbols.separator")
 
     if entry.occupied:
         badge = tr(key="tg.pool_other")
         style = "warning"
 
         if entry.owner is not None:
-            owner_hint = f" · {entry.owner.instance_id} · PID {entry.owner.pid} · {entry.owner.workdir}"
+            owner_hint = (
+                f"{separator}{entry.owner.instance_id}{separator}"
+                f"PID {entry.owner.pid}{separator}{entry.owner.workdir}"
+            )
 
             if entry.owner.instance_id == bridge.pool.instance_id:
                 badge = tr(key="tg.pool_this")
                 style = "info"
 
-            badge = f"{badge} · {tr(key=f'tg.pool_{entry.owner.state}')}"
+            badge = f"{badge}{separator}{tr(key=f'tg.pool_{entry.owner.state}')}"
     elif entry.bot.chat_id is None:
         badge = tr(key="tg.pool_unconfigured")
         style = "dim"
 
     return {
         "id": entry.bot.bot_id, "label": entry.bot.name,
-        "hint": f"ID {entry.bot.bot_id} · Chat {entry.bot.chat_id}{owner_hint}",
+        "hint": f"ID {entry.bot.bot_id}{separator}Chat {entry.bot.chat_id}{owner_hint}",
         "badge": badge, "badge_style": style,
     }
 
@@ -66,7 +71,11 @@ class TelegramPoolMenu(CardMenu):
         self._revision = 0
         super().__init__(items=self._pool_items(ui=ui), shell=shell, ui=ui, title=ui.localization.t(key="tg.pool_title"))
         self.shell = shell
-        self.facts = [f"{ui.localization.t(key='tg.pool_instance')}: {bridge.pool.instance_id} · PID {bridge.pool.pid} · {bridge.pool.workdir}"]
+        separator = ui.settings.get(key="symbols.separator")
+        self.facts = [
+            f"{ui.localization.t(key='tg.pool_instance')}: {bridge.pool.instance_id}"
+            f"{separator}PID {bridge.pool.pid}{separator}{bridge.pool.workdir}"
+        ]
         self._set_status()
 
     def _pool_items(self, *, ui: UiDependencies) -> list[dict]:
@@ -224,9 +233,14 @@ async def _bot_menu(*, bot_id: int, bridge, shell: Shell, ui: UiDependencies) ->
         return
 
     bot = entry.bot
+    separator = ui.settings.get(key="symbols.separator")
     choice = await card_menu(
         shell=shell, ui=ui, title=bot.name,
-        facts=[f"ID {bot.bot_id} · Chat {bot.chat_id} · {ui.localization.t(key='tg.token_label')} {_mask_token(token=bot.token)}"],
+        facts=[
+            f"ID {bot.bot_id}{separator}Chat {bot.chat_id}"
+            f"{separator}{ui.localization.t(key='tg.token_label')} "
+            f"{_mask_token(token=bot.token)}"
+        ],
         items=[
             {"label": ui.localization.t(key="tg.pool_switch"), "skip": entry.occupied and bot_id != bridge.active_bot_id},
             {"label": ui.localization.t(key="tg.pool_edit"), "skip": entry.occupied},
@@ -321,7 +335,7 @@ async def telegram_interactive(*, bridge, settings: SettingsPort, shell: Shell, 
     """Manage the shared pool and apply bot changes to this terminal immediately"""
 
     if bridge is None:
-        shell.print_block(renderable=Text(ui.localization.t(key="tg.pool_unavailable"), style="yellow"))
+        shell.print_block(renderable=Text(ui.localization.t(key="tg.pool_unavailable"), style=t(role="warning", settings=ui.settings)))
         return
 
     while True:
@@ -335,12 +349,12 @@ async def telegram_interactive(*, bridge, settings: SettingsPort, shell: Shell, 
                 started, info = await bridge.set_enabled(enabled=not bridge.enabled)
 
                 if not started:
-                    shell.print_block(renderable=Text(info, style="yellow"))
+                    shell.print_block(renderable=Text(info, style=t(role="warning", settings=ui.settings)))
             elif choice == "claim":
                 started, info = await bridge.set_enabled(enabled=True)
 
                 if not started:
-                    shell.print_block(renderable=Text(info, style="yellow"))
+                    shell.print_block(renderable=Text(info, style=t(role="warning", settings=ui.settings)))
             elif choice == "add":
                 await _edit_bot(bot=None, bridge=bridge, shell=shell, ui=ui)
             elif choice == "delivery":
@@ -349,4 +363,4 @@ async def telegram_interactive(*, bridge, settings: SettingsPort, shell: Shell, 
                 await _bot_menu(bot_id=choice, bridge=bridge, shell=shell, ui=ui)
         except Exception as error:
             diagnostics.record(level="warning", event_name="telegram.pool.action_failed", message=type(error).__name__, values={})
-            shell.print_block(renderable=Text(f"{ui.localization.t(key='tg.pool_error')}: {error}", style="red"))
+            shell.print_block(renderable=Text(f"{ui.localization.t(key='tg.pool_error')}: {error}", style=t(role="error", settings=ui.settings)))

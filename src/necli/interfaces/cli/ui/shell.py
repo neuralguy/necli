@@ -9,7 +9,6 @@ import time
 from collections import deque
 from collections.abc import Callable, Coroutine, Sequence
 from datetime import datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +22,6 @@ from prompt_toolkit.styles import Style
 from rich.console import Console
 
 from necli.interfaces.cli.ui.configuration.settings import UIConfig
-from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.completer import make_combined_completer
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.focus import bind_focus_reporting_to_raw_mode, wrap_input_for_focus_tracking
@@ -330,10 +328,10 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self.check_slow_response: Callable[..., None] | None = None
         ui_config = UIConfig(settings=ui.settings)
 
-        if ui_config.get(path="mascot.enabled", default=True):
+        if ui_config.get(path="mascot.enabled"):
             # Mascot idle duration in seconds
             self.mascot_idle_sec = (
-                max(1.0, float(ui_config.get(path="mascot.sleep_after_min", default=5))) * 60.0
+                max(1.0, float(ui_config.get(path="mascot.sleep_after_min"))) * 60.0
             )
             first_done = bool(ui_config.get(path="mascot.first_run_shown", default=False))
             self.mascot_talk = Talker(first_done=first_done)
@@ -629,75 +627,17 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
     def _style(self) -> Style:
         """Build the prompt-toolkit style from the active theme"""
 
-        def mix(a: str, b: str, k: float) -> str:
-            """Interpolate two validated RGB hex colors"""
-            ca = [int(a[i : i + 2], 16) for i in (1, 3, 5)]
-            cb = [int(b[i : i + 2], 16) for i in (1, 3, 5)]
-            return "#" + "".join(
-                f"{round(x + (y - x) * k):02x}"
-                for x, y in zip(ca, cb, strict=True)
-            )
+        colors = self.ui.settings.get(key="colors")
+        configured = self.ui.settings.get(key="terminal_styles")
+        resolved = {}
 
-        t = partial(theme_color, settings=self.ui.settings)
+        for name, value in configured.items():
+            for role, color in colors.items():
+                value = value.replace(f"{{{role}}}", color)
 
-        return Style.from_dict(
-            {
-                "frame": t(role="muted"),
-                "status": f"bold {t(role='fg_primary')}",
-                "mode": f"bold {t(role='accent')}",
-                "arrow": f"bold {t(role='success')}",
-                "hint": t(role="dim_text"),
-                "queue.card": f"{t(role='fg_primary')} bg:{t(role='bg_select')}",
-                "queue.number": t(role="dim_text"),
-                "queue.summary": f"italic {t(role='dim_text')}",
-                "queue.hint": t(role="dim_text"),
-                "row": t(role="accent"),
-                "row.sel": f"bold {t(role='fg_primary')} bg:{t(role='bg_select')}",
-                "row.summary": f"italic {t(role='dim_text')}",
-                "mentor": t(role="dim_text"),
-                "mentor.sel": f"bold {t(role='fg_primary')} bg:{t(role='bg_select')}",
-                "mentor.checking": (
-                    f"{t(role='fg_primary')} "
-                    f"bg:{mix(a=t(role='bg_output'), b=t(role='warning'), k=0.18)}"
-                ),
-                "mentor.checking.sel": (
-                    f"bold {t(role='fg_primary')} "
-                    f"bg:{mix(a=t(role='bg_select'), b=t(role='warning'), k=0.22)}"
-                ),
-                "mentor.pass": (
-                    f"{t(role='fg_primary')} "
-                    f"bg:{mix(a=t(role='bg_output'), b=t(role='success'), k=0.18)}"
-                ),
-                "mentor.pass.sel": (
-                    f"bold {t(role='fg_primary')} "
-                    f"bg:{mix(a=t(role='bg_select'), b=t(role='success'), k=0.22)}"
-                ),
-                "mentor.fail": (
-                    f"{t(role='fg_primary')} "
-                    f"bg:{mix(a=t(role='bg_output'), b=t(role='error'), k=0.18)}"
-                ),
-                "mentor.fail.sel": (
-                    f"bold {t(role='fg_primary')} "
-                    f"bg:{mix(a=t(role='bg_select'), b=t(role='error'), k=0.22)}"
-                ),
-                "bar-filled": t(role="bar_filled"),
-                "bar-empty": t(role="muted"),
-                "auto-suggestion": t(role="dim_alt"),
-                "mascot": t(role="accent"),
-                "mascot.hint": f"italic {t(role='dim_alt')}",
-                "mascot.answer": t(role="dim_text"),
-                "mascot.answer.bold": (
-                    f"bold {mix(a=t(role='dim_text'), b=t(role='fg_primary'), k=0.6)}"
-                ),
-                "completion-menu": "bg:default noinherit",
-                "completion-menu.completion": f"bg:default {t(role='dim_alt')} noinherit",
-                "completion-menu.completion.current": f"bg:default {t(role='accent')} noinherit",
-                "completion-menu.meta.completion": f"bg:default {t(role='dim_alt')} noinherit",
-                "completion-menu.meta.completion.current": f"bg:default {t(role='accent')} noinherit",
-                "scrollbar.background": "bg:default noinherit",
-                "scrollbar.button": "bg:default noinherit",
-            }
-        )
+            resolved[name] = value
+
+        return Style.from_dict(style_dict=resolved)
 
     async def _ticker(self) -> None:
         """Drive time-dependent shell updates"""

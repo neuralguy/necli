@@ -26,6 +26,7 @@ from prompt_toolkit.layout.scrollable_pane import ScrollablePane
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.themes import ansi_style
 from necli.interfaces.cli.ui.formatting import (
     BAR_EMPTY_END,
     BAR_EMPTY_START,
@@ -330,37 +331,37 @@ class ShellLayoutMixin:
 
         if self._recalled_queue_count and self.overlay is None:
             text = tr(key="queue.recalled", n=self._recalled_queue_count)
-            head = "─── "
-            tail = max(0, w - len(head) - visible_width(s=text) - 1)
+            head = self.ui.settings.get(key="symbols.status_prefix")
+            tail = max(0, w - visible_width(s=head) - visible_width(s=text) - 1)
             return [
                 ("class:frame", head),
                 ("class:queue.summary", text),
-                ("class:frame", " " + "─" * tail),
+                ("class:frame", " " + self.ui.settings.get(key="symbols.horizontal") * tail),
             ]
 
         if self._queued_messages and self.overlay is None:
-            return [("class:frame", "─" * w)]
+            return [("class:frame", self.ui.settings.get(key="symbols.horizontal") * w)]
 
         text = self._notice_text or self._status_text
 
         if not text:
-            return [("class:frame", "─" * w)]
+            return [("class:frame", self.ui.settings.get(key="symbols.horizontal") * w)]
 
         if self._notice_text:
             text = clip_visible(s=text, width=max(1, w - 6))
 
-        head = "─── "
+        head = self.ui.settings.get(key="symbols.status_prefix")
         has_bar = all(
             m in text
             for m in (BAR_FILLED_START, BAR_FILLED_END, BAR_EMPTY_START, BAR_EMPTY_END)
         )
 
         if not has_bar:
-            tail = max(0, w - len(head) - visible_width(s=text) - 1)
+            tail = max(0, w - visible_width(s=head) - visible_width(s=text) - 1)
             return [
                 ("class:frame", head),
                 ("class:status", text),
-                ("class:frame", " " + "─" * tail),
+                ("class:frame", " " + self.ui.settings.get(key="symbols.horizontal") * tail),
             ]
 
         rest = text
@@ -369,7 +370,7 @@ class ShellLayoutMixin:
         _skip, rest = rest.split(BAR_EMPTY_START, 1)
         empty, after = rest.split(BAR_EMPTY_END, 1)
         used = (
-            len(head)
+            visible_width(s=head)
             + visible_width(s=before)
             + visible_width(s=filled)
             + visible_width(s=empty)
@@ -382,29 +383,29 @@ class ShellLayoutMixin:
             ("class:bar-filled", filled),
             ("class:bar-empty", empty),
             ("class:status", after),
-            ("class:frame", " " + "─" * max(0, w - used)),
+            ("class:frame", " " + self.ui.settings.get(key="symbols.horizontal") * max(0, w - used)),
         ]
 
     def _line_fragments(self):
         """Build a full-width frame line"""
-        return [("class:frame", "─" * self._width())]
+        return [("class:frame", self.ui.settings.get(key="symbols.horizontal") * self._width())]
 
     def _mode_prompt(self) -> str:
         """Return the prompt label for the current interaction mode"""
         if self.mode == "planning":
-            return "◈ plan"
+            return self.ui.settings.get(key="symbols.mode_planning")
 
         if self.mode == "swarm":
-            return "◊ swarm"
+            return self.ui.settings.get(key="symbols.mode_swarm")
 
-        return "⇢ agent"
+        return self.ui.settings.get(key="symbols.mode_agent")
 
     def _prompt_fragments(self):
         """Build the prompt fragments before the input window"""
         if self.overlay:
             return []
 
-        out = [("class:mode", self._mode_prompt() + " "), ("class:arrow", "❯ ")]
+        out = [("class:mode", self._mode_prompt() + " "), ("class:arrow", self.ui.settings.get(key="symbols.prompt") + " ")]
         hint = self._queue_edit_hint()
 
         if hint:
@@ -515,7 +516,7 @@ class ShellLayoutMixin:
         if len(lines) > budget:
             keep = max(1, budget - 1)
             more = tr(key="shell.more_lines", n=len(lines) - keep)
-            lines = [*lines[:keep], f"\x1b[2m  {more}\x1b[0m"]
+            lines = [*lines[:keep], f"{ansi_style(name='secondary', settings=self.ui.settings)}{' ' * self.ui.settings.get(key='spacing.menu_indent')}{more}\x1b[0m"]
 
         body = "\n".join(lines)
         self._ovl_cache = (key, body)
@@ -547,7 +548,7 @@ class ShellLayoutMixin:
 
             if focused:
                 style = "class:row.sel"
-                marker = "❯ "
+                marker = self.ui.settings.get(key="symbols.prompt") + " "
             else:
                 style = "class:row"
                 marker = "  "
@@ -562,19 +563,22 @@ class ShellLayoutMixin:
         summary = self._hidden_row_summary()
 
         if summary:
-            out.append(("class:row.summary", f"  … {summary}\n"))
+            out.append(("class:row.summary", f"{' ' * self.ui.settings.get(key='spacing.menu_indent')}{self.ui.settings.get(key='symbols.ellipsis')} {summary}\n"))
 
         if self._mentor_text:
             width = max(0, self._width() - 7)
             mentor = clip_visible(s=self._mentor_text, width=width, tail="...")
             focused = self._row_focus == len(self._all_rows())
-            marker = "❯ " if focused else "  "
+            marker = "  "
+
+            if focused:
+                marker = self.ui.settings.get(key="symbols.prompt") + " "
             style = f"class:mentor.{self._mentor_status}"
 
             if focused:
                 style = f"{style}.sel"
 
-            out.append((style, f"\n{marker}🎓 {mentor}\n"))
+            out.append((style, f"\n{marker}{self.ui.settings.get(key='symbols.mentor')} {mentor}\n"))
 
         return prefix + out
 
@@ -617,7 +621,7 @@ class ShellLayoutMixin:
     def _dynamic_gap_rows(self) -> int:
         """Return spacing rows after dynamic output"""
         if self._dynamic_visible():
-            return 1
+            return self.ui.settings.get(key="spacing.dynamic_gap_rows")
 
         return 0
 

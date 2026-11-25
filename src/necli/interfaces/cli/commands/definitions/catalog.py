@@ -20,7 +20,7 @@ COMMAND_DEFINITIONS = (
     CommandDefinition(name="/autoprune", category="model", desc_key="help.autoprune", handler=_unbound, immediate=True),
     CommandDefinition(name="/proxy", category="model", desc_key="help.proxy", handler=_unbound, args_hint="[URL|off]", action=True, immediate=True),
     CommandDefinition(name="/permissions", category="tools", desc_key="help.permissions", handler=_unbound, immediate=True),
-    CommandDefinition(name="/tools", category="tools", desc_key="help.tools", handler=_unbound),
+    CommandDefinition(name="/tools", category="tools", desc_key="help.tools", handler=_unbound, immediate=True),
     CommandDefinition(name="/skills", category="tools", desc_key="help.skills", handler=_unbound, immediate=True),
     CommandDefinition(name="/agents", category="tools", desc_key="help.agents", handler=_unbound, immediate=True),
     CommandDefinition(name="/tasks", category="tools", desc_key="help.tasks", handler=_unbound, immediate=True),

@@ -5,103 +5,337 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from necli.infrastructure.persistence.atomic import atomic_write_json
-from necli.core.ports.settings import SettingsPort
+import tomlkit
+from prompt_toolkit.styles import Style as TerminalStyle
+from pygments.style import Style as PygmentsStyle
+from pygments.token import string_to_tokentype
+from rich import box
+from rich.color import Color, ColorParseError
+from rich.errors import StyleSyntaxError
+from rich.spinner import SPINNERS
+from rich.style import Style
+from wcwidth import width as terminal_width
 
-UI_NAMESPACES = (
-    "display_full_blocks_compact",
-    "display_full_blocks_full",
-    "mascot",
-    "limits",
-    "paddings",
-    "symbols",
-    "spinner",
-    "diff",
-    "diff_colors",
-    "tools",
-    "live_stream",
-    "subagent",
-)
+from necli.core.ports.settings import SettingsPort
+from necli.infrastructure.configuration.paths import resource_path
+from necli.infrastructure.persistence.atomic import atomic_write_text
+
+
+def _merge(*, base: dict, override: dict) -> dict:
+    """Overlay nested tables while replacing scalar values and arrays"""
+    result = deepcopy(base)
+
+    for key, value in override.items():
+        if key == "extend":
+            continue
+
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _merge(base=result[key], override=value)
+        else:
+            result[key] = deepcopy(value)
+
+    return result
+
+
+def _value(*, data: dict, key: str, default: object = None) -> Any:
+    """Read an isolated value using a dotted configuration path"""
+    current = data
+
+    for part in key.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return default
+
+        current = current[part]
+
+    return deepcopy(current)
 
 
 class UiSettingsAdapter(SettingsPort):
-    """Persist dotted UI options in the owned UI file without constructor IO"""
+    """Own inherited terminal appearance and local comment-preserving TOML writes"""
 
     def __init__(self, *, general: SettingsPort, file: Path) -> None:
-        """Store the general settings port and the owned UI file path"""
+        """Store configuration ownership without reading or creating files"""
         self._general = general
         self._file = file
+        self._documents: dict[Path, tuple[int, int, dict]] = {}
+        self._resolved: dict | None = None
+        self._resolved_stamps: dict[Path, tuple[int, int]] = {}
+
+    def _builtin_directory(self) -> Path:
+        """Locate packaged appearance resources in source and frozen installations"""
+        return resource_path("_bundle", "ui")
+
+    def _read(self, *, file: Path) -> dict:
+        """Read changed documents and retain parsed snapshots for repeated rendering"""
+        stamp = file.stat()
+        cached = self._documents.get(file)
+
+        if cached is not None and cached[:2] == (stamp.st_mtime_ns, stamp.st_size):
+            return deepcopy(cached[2])
+
+        try:
+            data = tomlkit.parse(string=file.read_text(encoding="utf-8")).unwrap()
+        except tomlkit.exceptions.ParseError as error:
+            raise ValueError(f"Invalid UI TOML in {file}: {error}") from error
+
+        self._documents[file] = (stamp.st_mtime_ns, stamp.st_size, data)
+        return deepcopy(data)
+
+    def _parent(self, *, reference: str, owner: Path) -> Path:
+        """Resolve a local parent or an explicitly named bundled resource"""
+        if reference.startswith("builtin:"):
+            root = self._builtin_directory().resolve()
+            parent = (root / reference.removeprefix("builtin:")).resolve()
+
+            if not parent.is_relative_to(root):
+                raise ValueError(f"Bundled UI path escapes its resource directory: {reference}")
+
+            return parent
+
+        return (owner.parent / Path(reference).expanduser()).resolve()
+
+    def _resolve(self, *, file: Path, chain: tuple[Path, ...] = (), local: dict | None = None) -> dict:
+        """Resolve one explicit parent chain and report cycles with their file paths"""
+        file = file.resolve()
+
+        if file in chain:
+            raise ValueError(f"UI inheritance cycle: {' -> '.join(map(str, (*chain, file)))}")
+
+        if local is None:
+            local = self._read(file=file)
+
+        base = {}
+        reference = local.get("extend")
+
+        if reference is not None:
+            if not isinstance(reference, str) or not reference.strip():
+                raise ValueError(f"{file}: extend must be one nonempty file path")
+
+            base = self._resolve(
+                file=self._parent(reference=reference, owner=file), chain=(*chain, file),
+            )
+
+        return _merge(base=base, override=local)
+
+    def _validate(self, *, data: dict, template: dict, colors: dict, path: str = "") -> None:
+        """Reject unknown appearance fields, wrong types and invalid display values"""
+        for key, value in data.items():
+            location = f"{path}{key}"
+
+            if key not in template:
+                if path == "tools.":
+                    expected = template["_default"]
+                elif path in ("syntax.tokens.", "colors."):
+                    expected = ""
+                elif path == "tool_categories.":
+                    expected = template["files"]
+                elif path.startswith("tools.") and key == "color":
+                    expected = ""
+                else:
+                    raise ValueError(f"{self._file}: unknown UI setting {location}")
+            else:
+                expected = template[key]
+
+            if type(value) is not type(expected):
+                raise ValueError(f"{self._file}: invalid type for {location}")
+
+            if isinstance(value, dict):
+                self._validate(data=value, template=expected, colors=colors, path=f"{location}.")
+            elif path == "colors." or (path == "diff_colors." and not key.startswith("prefix") and value):
+                try:
+                    Color.parse(color=value)
+                except ColorParseError as error:
+                    raise ValueError(f"{self._file}: invalid color at {location}: {value}") from error
+            elif (
+                path == "symbols."
+                and key in (
+                    "horizontal", "input_cursor", "password", "input_edge",
+                    "progress_filled", "progress_empty", "phase_active", "bullet", "multiplier",
+                )
+            ) or (path == "menu_icons." and key in ("bar_filled", "bar_empty", "swatch")):
+                if terminal_width(value) != 1:
+                    raise ValueError(f"{self._file}: {location} must occupy one terminal cell")
+
+            elif path == "borders.":
+                if not isinstance(getattr(box, value, None), box.Box):
+                    raise ValueError(f"{self._file}: invalid border at {location}: {value}")
+
+            elif path == "animation." and key in ("shimmer_radius", "shimmer_step_seconds") and value <= 0:
+                raise ValueError(f"{self._file}: {location} must be positive")
+            elif path == "styles.":
+                try:
+                    Style.parse(style_definition=value)
+                except StyleSyntaxError as error:
+                    raise ValueError(f"{self._file}: invalid style at {location}: {value}") from error
+            elif key == "color_role" and value not in colors:
+                raise ValueError(f"{self._file}: unknown color role at {location}: {value}")
+            elif isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0:
+                raise ValueError(f"{self._file}: {location} cannot be negative")
+            elif isinstance(value, list):
+                if expected and any(type(item) is not type(expected[0]) for item in value):
+                    raise ValueError(f"{self._file}: invalid array entries at {location}")
+
+                if path == "paddings.":
+                    if len(value) not in (1, 2, 4):
+                        raise ValueError(f"{self._file}: {location} requires one, two or four entries")
+
+                    if any(item < 0 for item in value):
+                        raise ValueError(f"{self._file}: {location} cannot contain negative padding")
+
+        if path == "animation." and not data["preview_brightness"]:
+            raise ValueError(f"{self._file}: animation.preview_brightness cannot be empty")
+
+        if path == "spinner.":
+            if not data.get("frames"):
+                raise ValueError(f"{self._file}: spinner.frames cannot be empty")
+
+            if data["rich_name"] not in SPINNERS:
+                raise ValueError(f"{self._file}: unknown Rich spinner: {data['rich_name']}")
+
+        if path == "diff." and data.get("mode") not in ("inline", "side_by_side"):
+            raise ValueError(f"{self._file}: diff.mode must be inline or side_by_side")
+
+    def _checked(self, *, local: dict) -> dict:
+        """Validate the complete inherited document before exposing or saving it"""
+        base = self._read(file=self._builtin_directory() / "base.toml")
+        resolved = self._resolve(file=self._file, local=local)
+        self._validate(data=resolved, template=base, colors=resolved.get("colors", {}))
+
+        for key in base:
+            if key not in resolved:
+                raise ValueError(f"{self._file}: missing UI section {key}, extend a complete base")
+
+        terminal_styles = {}
+
+        for name, value in resolved["terminal_styles"].items():
+            for role, color in resolved["colors"].items():
+                value = value.replace(f"{{{role}}}", color)
+
+            terminal_styles[name] = value
+
+        TerminalStyle.from_dict(style_dict=terminal_styles)
+        type("ValidatedSyntaxStyle", (PygmentsStyle,), {
+            "styles": {string_to_tokentype(s=token): value for token, value in resolved["syntax"]["tokens"].items()},
+        })
+
+        return resolved
+
+    def _local(self) -> tomlkit.TOMLDocument:
+        """Load local overrides or migrate legacy JSON without overwriting the backup"""
+        if self._file.exists():
+            return tomlkit.parse(string=self._file.read_text(encoding="utf-8"))
+
+        legacy = self._file.with_suffix(".json")
+        data = {}
+
+        if legacy.exists():
+            data = json.loads(s=legacy.read_text(encoding="utf-8"))
+
+            if not isinstance(data, dict):
+                raise ValueError(f"UI settings file must contain a JSON object: {legacy}")
+
+        theme = self._general.get(key="theme", default="dracula")
+        document = tomlkit.document()
+        document["extend"] = f"builtin:themes/{theme}.toml"
+        colors = self._general.get(key="theme_custom", default={})
+
+        if colors:
+            document["colors"] = colors
+
+        runtime_values = {}
+
+        for section, values in data.items():
+            if isinstance(values, dict):
+                values = {key: value for key, value in values.items() if value is not None}
+
+                for runtime in ("first_run_shown", "max_concurrency"):
+                    if runtime in values:
+                        runtime_values[f"{section}.{runtime}"] = values.pop(runtime)
+
+            document[section] = values
+
+        self._checked(local=document.unwrap())
+
+        for key, value in runtime_values.items():
+            self._general.set_value(key=key, value=value)
+
+        atomic_write_text(path=self._file, text=tomlkit.dumps(data=document))
+        return document
+
+    def _appearance(self) -> dict:
+        """Reuse validated appearance until a participating document changes"""
+        if self._resolved is not None:
+            unchanged = True
+
+            for file, stamp in self._resolved_stamps.items():
+                current = file.stat()
+
+                if (current.st_mtime_ns, current.st_size) != stamp:
+                    unchanged = False
+                    break
+
+            if unchanged:
+                return self._resolved
+
+        self._local()
+        self._documents.clear()
+        self._resolved = self._checked(local=self._read(file=self._file))
+        self._resolved_stamps = {
+            file: (stamp[0], stamp[1]) for file, stamp in self._documents.items()
+        }
+        return self._resolved
 
     def get(self, *, key: str, default: object = None) -> object:
-        """Read a dotted UI option from the owned file or the general settings port"""
+        """Read resolved appearance, resource metadata or general runtime settings"""
+        if key == "ui.defaults":
+            return self._read(file=self._builtin_directory() / "base.toml")
 
-        if self._routes_to_ui_file(key=key):
-            data = self._read_ui_data()
+        if key == "ui.themes":
+            return {
+                file.stem: self._resolve(file=file)
+                for file in sorted((self._builtin_directory() / "themes").glob(pattern="*.toml"))
+            }
 
-            if data is not None:
-                return self._ui_value(data=data, key=key, default=default)
+        if key in ("mascot.first_run_shown", "subagent.max_concurrency"):
+            self._local()
+            return self._general.get(key=key, default=default)
 
-            return default
+        roots = self.get(key="ui.defaults")
 
-        return self._general.get(key=key, default=default)
+        if key.split(".")[0] not in roots and key not in ("extend", "ui.resolved"):
+            return self._general.get(key=key, default=default)
+
+        if key == "extend":
+            self._local()
+            return self._read(file=self._file).get("extend", default)
+
+        resolved = self._appearance()
+
+        if key == "ui.resolved":
+            return deepcopy(resolved)
+
+        return _value(data=resolved, key=key, default=default)
 
     def set_value(self, *, key: str, value: object) -> None:
-        """Persist a dotted UI option in the owned file or the general settings port"""
+        """Validate and atomically update only the owned local override"""
+        roots = self.get(key="ui.defaults")
 
-        if not self._routes_to_ui_file(key=key):
+        if key in ("mascot.first_run_shown", "subagent.max_concurrency") or (
+            key.split(".")[0] not in roots and key != "extend"
+        ):
             self._general.set_value(key=key, value=value)
             return
 
-        data = self._read_ui_data()
-        merged: dict[str, Any] = {}
-
-        if data is not None:
-            merged = deepcopy(data)
-
+        document = self._local()
+        current = document
         parts = key.split(".")
-        current = merged
 
         for part in parts[:-1]:
-            child = current.get(part)
-
-            if not isinstance(child, dict):
-                child = {}
-                current[part] = child
-
-            current = child
-
-        current[parts[-1]] = deepcopy(value)
-        atomic_write_json(path=self._file, data=merged)
-
-    def _routes_to_ui_file(self, *, key: str) -> bool:
-        """Report whether one settings key belongs to the owned UI file"""
-        return key.split(".")[0] in UI_NAMESPACES
-
-    def _read_ui_data(self) -> dict[str, Any] | None:
-        """Return parsed UI file contents, None for an absent file, and raise on unreadable content"""
-
-        if not self._file.exists():
-            return None
-
-        with self._file.open("r", encoding="utf-8") as stream:
-            data = json.load(stream)
-
-        if not isinstance(data, dict):
-            raise ValueError(f"UI settings file must contain a JSON object: {self._file}")
-
-        return data
-
-    def _ui_value(self, *, data: dict, key: str, default: object) -> object:
-        """Return one dotted value from parsed UI data"""
-        current: Any = data
-
-        for part in key.split("."):
-            if not isinstance(current, dict) or part not in current:
-                return default
+            if part not in current:
+                current[part] = tomlkit.table()
 
             current = current[part]
 
-        if isinstance(current, (dict, list, set)):
-            return deepcopy(current)
-
-        return current
+        current[parts[-1]] = value
+        self._checked(local=document.unwrap())
+        atomic_write_text(path=self._file, text=tomlkit.dumps(data=document))

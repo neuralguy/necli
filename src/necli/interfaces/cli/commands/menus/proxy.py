@@ -49,13 +49,13 @@ async def proxy_interactive(
             {
                 "label": translate(key="proxy.set"),
                 "hint": translate(key="proxy.set_hint"),
-                "icon": "✎",
+                "icon": ui.settings.get(key="menu_icons.edit"),
                 "icon_style": "accent",
             },
             {
                 "label": translate(key="proxy.clear"),
                 "hint": translate(key="proxy.clear_hint"),
-                "icon": "✗",
+                "icon": ui.settings.get(key="menu_icons.deny"),
                 "icon_style": "error",
             },
         ]
@@ -64,7 +64,7 @@ async def proxy_interactive(
             title=translate(key="proxy.title"),
             status=shown,
             status_style=status_style,
-            facts=[facts_line(translate(key="proxy.header"), translate(key="proxy.schemes_hint"))],
+            facts=[facts_line(translate(key="proxy.header"), translate(key="proxy.schemes_hint"), ui=ui)],
             shell=shell,
             ui=ui,
         )

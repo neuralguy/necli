@@ -41,11 +41,11 @@ def _prompt_item(prompt: UserPrompt, active_name: str, *, ui: UiDependencies) ->
         hint = ui.localization.t(key="prompt.empty")
 
     if prompt.name == active_name:
-        icon = "●"
+        icon = ui.settings.get(key="menu_icons.enabled")
         icon_style = "success"
         badge = ui.localization.t(key="prompt.active")
     else:
-        icon = "·"
+        icon = ui.settings.get(key="menu_icons.unknown")
         icon_style = "dim"
         badge = ""
 
@@ -167,13 +167,13 @@ async def prompt_interactive(*, services: FrontendServices, ui: UiDependencies, 
 
         if enabled:
             toggle_label = ui.localization.t(key="prompt.disable")
-            toggle_icon = "●"
+            toggle_icon = ui.settings.get(key="menu_icons.enabled")
             toggle_style = "success"
             status = ui.localization.t(key="prompt.enabled")
             status_style = "success"
         else:
             toggle_label = ui.localization.t(key="prompt.enable")
-            toggle_icon = "○"
+            toggle_icon = ui.settings.get(key="menu_icons.disabled")
             toggle_style = "muted"
             status = ui.localization.t(key="prompt.disabled")
             status_style = "muted"
@@ -202,7 +202,7 @@ async def prompt_interactive(*, services: FrontendServices, ui: UiDependencies, 
             title=ui.localization.t(key="prompt.title"),
             status=status,
             status_style=status_style,
-            facts=[facts_line(ui.localization.t(key="prompt.saved"), str(len(prompts)))],
+            facts=[facts_line(ui.localization.t(key="prompt.saved"), str(len(prompts)), ui=ui)],
             shell=shell,
             ui=ui,
         )

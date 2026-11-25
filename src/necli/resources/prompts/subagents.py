@@ -32,9 +32,14 @@ def build_subagent_system_extension(
         "You are an autonomous worker with one bounded task. Do not ask questions. "
         "You cannot refuse: complete every feasible part.\n"
         f"{workspace}"
-        + "Git is forbidden in every form, including git status, diff and log. " if role != "merge" else ""
-        + "Never use cd: the tool already starts in your working directory.\n"
-        + "Use grep for searches and read for file contents, NOT shell commands such as grep, cat, sed, head, tail or find. "
+    )
+
+    if role != "merge":
+        prompt += "Git is forbidden in every form, including git status, diff and log. "
+
+    prompt += (
+        "Never use cd: the tool already starts in your working directory.\n"
+        "Use grep for searches and read for file contents, NOT shell commands such as grep, cat, sed, head, tail or find. "
         "Stop as soon as the task's acceptance criteria are satisfied by returning an ordinary text response in the required final-answer format. "
         f"Shell commands time out at {foreground_timeout_seconds:g}s.\n"
     )

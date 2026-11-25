@@ -10,8 +10,6 @@ from necli.interfaces.cli.ui.dependencies import UiDependencies
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 
-_DECISION_STYLE = {"ask": "dim", "allow": "success", "deny": "error"}
-
 
 def _scope_hint(scope: PermissionScope, *, ui: UiDependencies) -> str:
     """Return the localized label for one permission scope"""
@@ -30,18 +28,18 @@ def _tool_item(tool: str, *, permissions: PermissionSettings, ui: UiDependencies
     scope = permissions.get_scope(tool=tool)
 
     if decision == "allow":
-        icon = "✓"
+        icon = ui.settings.get(key="menu_icons.allow")
     elif decision == "deny":
-        icon = "✗"
+        icon = ui.settings.get(key="menu_icons.deny")
     else:
-        icon = "·"
+        icon = ui.settings.get(key="menu_icons.unknown")
 
     if scope is None:
         hint = ""
     else:
         hint = _scope_hint(scope=scope, ui=ui)
 
-    style = _DECISION_STYLE[decision]
+    style = ui.settings.get(key=f"menu_permission_roles.{decision}")
     return {
         "icon": icon,
         "icon_style": style,
@@ -64,17 +62,17 @@ async def _tool_detail_menu(tool: str, *, permissions: PermissionSettings, shell
 
     choice = await card_menu(
         items=[
-            {"label": ui.localization.t(key="perms.allow_session_long"), "hint": ui.localization.t(key="perms.allow_session_hint_short"), "icon": "✓", "icon_style": "success"},
-            {"label": ui.localization.t(key="perms.allow_process_long"), "hint": ui.localization.t(key="perms.allow_process_hint_short"), "icon": "✓", "icon_style": "success"},
-            {"label": ui.localization.t(key="perms.allow_forever_long"), "hint": ui.localization.t(key="perms.allow_forever_hint_short"), "icon": "✓", "icon_style": "success"},
-            {"label": ui.localization.t(key="perms.deny_session_long"), "icon": "✗", "icon_style": "error"},
-            {"label": ui.localization.t(key="perms.deny_forever_long"), "icon": "✗", "icon_style": "error"},
-            {"label": ui.localization.t(key="perms.reset_one"), "hint": ui.localization.t(key="perms.reset_one_hint"), "icon": "·", "icon_style": "dim"},
+            {"label": ui.localization.t(key="perms.allow_session_long"), "hint": ui.localization.t(key="perms.allow_session_hint_short"), "icon": ui.settings.get(key="menu_icons.allow"), "icon_style": "success"},
+            {"label": ui.localization.t(key="perms.allow_process_long"), "hint": ui.localization.t(key="perms.allow_process_hint_short"), "icon": ui.settings.get(key="menu_icons.allow"), "icon_style": "success"},
+            {"label": ui.localization.t(key="perms.allow_forever_long"), "hint": ui.localization.t(key="perms.allow_forever_hint_short"), "icon": ui.settings.get(key="menu_icons.allow"), "icon_style": "success"},
+            {"label": ui.localization.t(key="perms.deny_session_long"), "icon": ui.settings.get(key="menu_icons.deny"), "icon_style": "error"},
+            {"label": ui.localization.t(key="perms.deny_forever_long"), "icon": ui.settings.get(key="menu_icons.deny"), "icon_style": "error"},
+            {"label": ui.localization.t(key="perms.reset_one"), "hint": ui.localization.t(key="perms.reset_one_hint"), "icon": ui.settings.get(key="menu_icons.unknown"), "icon_style": "dim"},
         ],
         title=tool,
         status=decision,
-        status_style=_DECISION_STYLE[decision],
-        facts=[facts_line(ui.localization.t(key="perms.detail_title", name=tool), scope_label)],
+        status_style=ui.settings.get(key=f"menu_permission_roles.{decision}"),
+        facts=[facts_line(ui.localization.t(key="perms.detail_title", name=tool), scope_label, ui=ui)],
         shell=shell,
         ui=ui,
     )
@@ -115,7 +113,7 @@ async def permissions_interactive(*, permissions: PermissionSettings, services: 
         choice = await card_menu(
             items=items,
             title=ui.localization.t(key="perms.title"),
-            facts=[facts_line(f"{counts['allow']} allow", f"{counts['deny']} deny", f"{counts['ask']} ask", f"{len(tools)} tools")],
+            facts=[facts_line(f"{counts['allow']} allow", f"{counts['deny']} deny", f"{counts['ask']} ask", f"{len(tools)} tools", ui=ui)],
             shell=shell,
             ui=ui,
         )

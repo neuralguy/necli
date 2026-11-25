@@ -7,6 +7,7 @@ from necli.interfaces.cli.commands.activity_display import _refresh_status, _set
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.commands.mentor import MentorSession
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank, print_static as _static
 
@@ -136,7 +137,7 @@ async def _evaluate_completed_mentor(
                     state.mentor_view.set_error(error=str(exc))
 
                 ensure_static_blank()
-                _static(renderable=f"[{t(role='error')}]✗ {tr(key='mentor.review_failed', error=str(exc))}[/{t(role='error')}]" )
+                _static(renderable=f"[{t(role='error')}]{current_ui_settings().get(key='symbols.error')} {tr(key='mentor.review_failed', error=str(exc))}[/{t(role='error')}]" )
                 ensure_static_blank()
                 return
 

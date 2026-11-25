@@ -1,11 +1,9 @@
 import asyncio
-from collections.abc import Iterator
 from traceback import format_exception
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 
 from rich.console import Console
 from rich.markup import escape
-from rich.spinner import Spinner
 
 from necli.application.agent.lifecycle_operations import stop_background_subagent_tasks
 from necli.core.models.agent import UserRequest
@@ -20,8 +18,10 @@ from necli.interfaces.cli.commands.helpers import (
     _run_with_interrupt,
 )
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
+from necli.interfaces.cli.commands.activity_display import _busy
 from necli.interfaces.cli.commands.mentor_review import _clear_mentor
 from necli.interfaces.cli.commands.definitions.contracts import SlashResult
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.resources.prompts.session import REFLECT_PROMPT
 from necli.application.sessions.compression import CompressionService
@@ -49,38 +49,6 @@ def _diagnose(
     state.frontend_services.diagnostics.record(
         level=level, event_name=event_name, message=message, values=values,
     )
-
-
-@contextmanager
-def _busy(*, state: InteractiveState, label: str) -> Iterator[None]:
-    """Expose a busy indicator through the active shell or Rich fallback"""
-    shell = state.shell
-
-    if shell is None:
-        with Console().status(
-            status=f"[bold {t(role='info')}]{label}[/bold {t(role='info')}]",
-            spinner="dots",
-        ):
-            yield
-
-        return
-
-    spinner = Spinner(
-        name="dots",
-        text=label,
-        style=f"bold {t(role='info')}",
-    )
-
-    def busy_provider() -> Spinner:
-        """Return the live spinner so shell refreshes animate the busy zone"""
-        return spinner
-
-    shell.set_dynamic(key="busy", renderable=busy_provider)
-
-    try:
-        yield
-    finally:
-        shell.clear_dynamic(key="busy")
 
 
 def _tr(state: InteractiveState, *, key: str, **kwargs) -> str:

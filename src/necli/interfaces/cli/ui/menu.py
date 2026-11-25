@@ -11,15 +11,15 @@ from collections.abc import Callable
 from rich.console import Console
 
 from necli.core.ports.frontend_settings import PinnedSessions
-from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.themes import ansi_style, t
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.shared.time import format_relative
 from necli.interfaces.cli.ui._keyreader import drain_keys as _drain_keys
 from necli.interfaces.cli.ui._keyreader import drain_text_keys as _drain_text_keys
 from necli.interfaces.cli.ui._keyreader import raw_mode
 from necli.interfaces.cli.ui.overlays import (
-    BOLD,
-    DIM,
     RESET,
     cell_width,
     clip,
@@ -120,9 +120,6 @@ def _format_context_limit(limit: int) -> str:
     return str(limit)
 
 
-ROW_INDENT = 4
-
-
 def cell(value: str, width: int, align: str = "left") -> str:
     """Clip and pad one table cell to a requested width"""
     return pad(s=clip(s=str(value), width=width), width=width, align=align)
@@ -135,7 +132,7 @@ def row_avail(width: int, mark: str = "") -> int:
     if mark:
         mark_width = cell_width(s=mark) + 1
 
-    return max(4, width - 1 - ROW_INDENT - mark_width)
+    return max(4, width - 1 - ui_for_render().get(path="spacing.menu_row_indent") - mark_width)
 
 
 def columns(cells, *, plain: bool = False) -> str:
@@ -162,8 +159,8 @@ class Palette:
     def __init__(self, *, ui: UiDependencies) -> None:
         """Read the supplied theme settings into the palette"""
         self.reset = RESET
-        self.dim = DIM
-        self.bold = BOLD
+        self.dim = ansi_style(name="secondary", settings=ui.settings)
+        self.bold = ansi_style(name="strong", settings=ui.settings)
         self.accent = role_fg(role="accent", settings=ui.settings)
         self.success = role_fg(role="success", settings=ui.settings)
         self.warning = role_fg(role="warning", settings=ui.settings)
@@ -195,7 +192,7 @@ def section_line(
     ui: UiDependencies,
 ) -> str:
     """Render a section heading with optional right-aligned text"""
-    room = width - ROW_INDENT - 1
+    room = width - ui.settings.get(key="spacing.menu_row_indent") - 1
 
     if right and cell_width(s=right) > room - 8:
         right = ""
@@ -213,7 +210,7 @@ def section_line(
     rendered_right = ""
 
     if right:
-        rendered_right = f"{DIM}{right}{RESET}"
+        rendered_right = f"{ansi_style(name='secondary', settings=ui.settings)}{right}{RESET}"
 
     return two_column(
         left=paint(text=left, role="accent", settings=ui.settings, bold=True),
@@ -383,8 +380,7 @@ def select_menu(
     selected = current
     total = len(items)
 
-    RESET = "\x1b[0m"
-    DIM = "\x1b[2m"
+    dim = ansi_style(name="secondary")
 
     def _hex_to_ansi_fg(h: str) -> str:
         """Convert a hex color to an ANSI foreground sequence"""
@@ -398,9 +394,9 @@ def select_menu(
         r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
         return f"\x1b[48;2;{r};{g};{b}m"
 
-    BOLD_BLUE = "\x1b[1m" + _hex_to_ansi_fg(t(role="accent"))
+    BOLD_BLUE = ansi_style(name="strong") + _hex_to_ansi_fg(t(role="accent"))
     GREEN = _hex_to_ansi_fg(t(role="success"))
-    BOLD = "\x1b[1m"
+    bold = ansi_style(name="strong")
     WHITE = _hex_to_ansi_fg(t(role="fg_primary"))
     BG_SELECT = _hex_to_ansi_bg(t(role="bg_select"))
 
@@ -414,35 +410,37 @@ def select_menu(
             is_active = item.get("active", False)
 
             if i == selected:
-                marker = f"{BOLD_BLUE}❯{RESET}"
-                text = f"{BG_SELECT}{BOLD}{WHITE} {label}{RESET}"
+                marker = f"{BOLD_BLUE}{ui_for_render().get(path='symbols.prompt')}{RESET}"
+                text = f"{BG_SELECT}{bold}{WHITE} {label}{RESET}"
 
                 if hint:
-                    text += f"  {BG_SELECT}{BOLD}{WHITE}{hint}{RESET}"
+                    text += f"  {BG_SELECT}{bold}{WHITE}{hint}{RESET}"
             else:
                 marker = " "
                 text = f"  {label}"
 
                 if hint:
-                    text += f"  {DIM}{hint}{RESET}"
+                    text += f"  {dim}{hint}{RESET}"
 
             if is_active:
-                text += f"  {GREEN}◄{RESET}"
+                text += f"  {GREEN}{ui_for_render().get(path='menu_icons.back')}{RESET}"
 
             lines.append(f"  {marker}{text}")
 
         return lines
 
+    separator = ui_for_render().get(path="symbols.separator")
+
     if allow_back and allow_forward:
-        nav_hint = " · ←→ steps"
+        nav_hint = f"{separator}{tr(key='menu.hint_steps')}"
     elif allow_back:
-        nav_hint = " · ← step"
+        nav_hint = f"{separator}{tr(key='menu.hint_prev_step')}"
     elif allow_forward:
-        nav_hint = " · → step"
+        nav_hint = f"{separator}{tr(key='menu.hint_next_step')}"
     else:
         nav_hint = ""
 
-    hint_line = f"  {DIM}↑↓ select · enter confirm{nav_hint} · esc cancel{RESET}"
+    hint_line = f"  {dim}{tr(key='menu.card_select')}{separator}{tr(key='menu.card_confirm')}{nav_hint}{separator}{tr(key='menu.card_cancel')}{RESET}"
 
     def _build_content():
         """Build the full synchronous menu frame"""
@@ -452,7 +450,7 @@ def select_menu(
             if "\x1b" in title:
                 parts.append(f"  {title}")
             else:
-                parts.append(f"  {DIM}{title}{RESET}")
+                parts.append(f"  {dim}{title}{RESET}")
 
         parts.extend(_render())
         parts.append(hint_line)
@@ -629,7 +627,7 @@ async def select_session_menu(
 
         dir_w = min(dir_w, 16)
         # Remaining session-title width in terminal cells
-        free = width - ROW_INDENT - 1 - 3
+        free = width - ui.settings.get(key="spacing.menu_row_indent") - 1 - 3
 
         for drop in range(4):
             widths = [when_w, msgs_w, tok_w, dir_w]
@@ -670,7 +668,7 @@ async def select_session_menu(
             search_line(
                 query=query,
                 width=width,
-                placeholder="type to search by title, id or model",
+                placeholder=ui.localization.t(key="menu.sessions_search_placeholder"),
                 ui=ui,
             ),
         ]
@@ -689,12 +687,12 @@ async def select_session_menu(
             is_current = sid == current_id
 
             if sid in pinned_ids:
-                pin_marker = "✱"
+                pin_marker = ui.settings.get(key="menu_icons.pinned")
             else:
                 pin_marker = " "
 
             if is_current:
-                active_marker = "● "
+                active_marker = ui_for_render().get(path="symbols.active") + " "
                 title_style = pal.success
             else:
                 active_marker = "  "
@@ -776,13 +774,13 @@ async def select_session_menu(
         shell=shell,
         ui=ui,
         hint_text=key_hints(
-            ("type", "to search"),
-            ("↑↓", "move"),
-            ("pgup/pgdn", "page"),
-            ("enter", "open"),
-            ("^p", "pin"),
-            ("^a", "show/hide other projects"),
-            ("esc", "close"),
+            ("type", ui.localization.t(key="menu.action_search")),
+            ("↑↓", ui.localization.t(key="menu.action_move")),
+            ("pgup/pgdn", ui.localization.t(key="menu.action_page")),
+            ("enter", ui.localization.t(key="menu.action_open")),
+            ("^p", ui.localization.t(key="menu.action_pin")),
+            ("^a", ui.localization.t(key="menu.action_other_projects")),
+            ("esc", ui.localization.t(key="menu.action_close")),
         ),
         total=total,
         initial_selected=initial_selected,
@@ -911,7 +909,7 @@ async def select_api_model_menu(
             ctx_w = max(ctx_w, cell_width(s=ctx))
             id_w = max(id_w, cell_width(s=mid))
 
-        free = width - ROW_INDENT - 1
+        free = width - ui.settings.get(key="spacing.menu_row_indent") - 1
 
         for drop in range(5):
             widths = [in_w, out_w, ctx_w, min(id_w, 34)]
@@ -967,7 +965,7 @@ async def select_api_model_menu(
             search_line(
                 query=query,
                 width=width,
-                placeholder="type to search by name, id or provider",
+                placeholder=ui.localization.t(key="menu.models_search_placeholder"),
                 ui=ui,
             ),
         ]
@@ -1046,7 +1044,7 @@ async def select_api_model_menu(
             is_current = mid == current_id
 
             if is_current:
-                active_marker = "● "
+                active_marker = ui_for_render().get(path="symbols.active") + " "
                 name_style = pal.success
             else:
                 active_marker = "  "
@@ -1116,11 +1114,11 @@ async def select_api_model_menu(
         shell=shell,
         ui=ui,
         hint_text=key_hints(
-            ("type", "to search"),
-            ("↑↓", "move"),
-            ("pgup/pgdn", "page"),
-            ("enter", "select"),
-            ("esc", "close"),
+            ("type", ui.localization.t(key="menu.action_search")),
+            ("↑↓", ui.localization.t(key="menu.action_move")),
+            ("pgup/pgdn", ui.localization.t(key="menu.action_page")),
+            ("enter", ui.localization.t(key="menu.action_select")),
+            ("esc", ui.localization.t(key="menu.action_close")),
         ),
         total=total,
         initial_selected=initial_selected,
@@ -1146,15 +1144,15 @@ def _panel_menu_direct(
 ) -> int | None:
     """Run a panel menu directly in a terminal stream"""
     if allow_back and allow_forward:
-        nav_suffix = " · ←→ steps"
+        nav_suffix = f"{ui_for_render().get(path='symbols.separator')}←→ steps"
     elif allow_back:
-        nav_suffix = " · ← step"
+        nav_suffix = f"{ui_for_render().get(path='symbols.separator')}← step"
     elif allow_forward:
-        nav_suffix = " · → step"
+        nav_suffix = f"{ui_for_render().get(path='symbols.separator')}→ step"
     else:
         nav_suffix = ""
 
-    hint_line = f"  {DIM}{hint_text}{nav_suffix}{RESET}"
+    hint_line = f"  {ansi_style(name='secondary')}{hint_text}{nav_suffix}{RESET}"
 
     selected = initial_selected
     panel_str = render_fn(selected)

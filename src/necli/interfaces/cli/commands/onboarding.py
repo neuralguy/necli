@@ -5,6 +5,7 @@ import shutil
 import sys
 from io import StringIO
 
+from rich import box
 from rich.align import Align
 from rich.console import Console
 from rich.panel import Panel
@@ -17,9 +18,10 @@ from functools import partial
 from necli.core.ports.onboarding import OnboardingUi
 from necli.core.models.providers import ProviderCommand
 from necli.core.ports.settings import SettingsPort
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.i18n import LANG_DISPLAY, SUPPORTED_LANGS
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.themes import BUILTIN_THEMES, get_active_theme_name, list_themes, set_theme
+from necli.interfaces.cli.ui.configuration.themes import get_active_theme_name, list_themes, set_theme
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.agent.theme_preview import render_theme_preview
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell, print_static
@@ -54,33 +56,33 @@ def _hero_panel(step: int, total: int, title_key: str) -> Panel:
     success = theme_color(role="success")
     muted = theme_color(role="muted")
     first_line = Text()
-    first_line.append("  ✦  ", style=f"bold {accent}")
-    first_line.append(tr(key="welcome.tagline"), style=f"bold {success}")
+    first_line.append(f"  {current_ui_settings().get(key='symbols.welcome')}  ", style=f"{current_ui_settings().get(key='styles.strong')} {accent}")
+    first_line.append(tr(key="welcome.tagline"), style=f"{current_ui_settings().get(key='styles.strong')} {success}")
     second_line = Text()
     second_line.append("  ", style="")
 
     for index in range(1, total + 1):
-        marker = "○"
+        marker = current_ui_settings().get(key="menu_icons.disabled")
         marker_style = muted
 
         if index < step:
-            marker = "●"
+            marker = current_ui_settings().get(key="menu_icons.enabled")
             marker_style = success
         elif index == step:
-            marker = "●"
-            marker_style = f"bold {accent}"
+            marker = current_ui_settings().get(key="menu_icons.enabled")
+            marker_style = f"{current_ui_settings().get(key='styles.strong')} {accent}"
 
         second_line.append(marker, style=marker_style)
 
         if index < total:
-            second_line.append(" ─ ", style=muted)
+            second_line.append(f" {current_ui_settings().get(key='symbols.horizontal')} ", style=muted)
 
     second_line.append(
         f"   {tr(key='onboarding.step', n=step, total=total)}: {tr(key=title_key)}",
-        style="dim",
+        style=current_ui_settings().get(key="styles.secondary"),
     )
     body = Text("\n").join([first_line, second_line])
-    return Panel(Align.left(body), border_style=accent, padding=(1, 2))
+    return Panel(Align.left(body), box=getattr(box, current_ui_settings().get(key="borders.welcome")), border_style=accent, padding=tuple(current_ui_settings().get(key="paddings.welcome")))
 
 
 def _show_hero(step: int, total: int, title_key: str) -> None:
@@ -123,13 +125,14 @@ def _theme_list_panel(
     selected: int,
     current: str,
     width: int,
+    settings: SettingsPort,
 ) -> str:
     """Render the selectable theme list for the theme step"""
     background = theme_color(role="bg_select")
     table = Table(
         show_header=False,
-        border_style="dim",
-        padding=(0, 1),
+        border_style=settings.get(key="styles.onboarding_border"),
+        padding=tuple(settings.get(key="paddings.onboarding")),
         show_edge=False,
         show_lines=False,
         expand=True,
@@ -138,27 +141,27 @@ def _theme_list_panel(
     table.add_column("Palette", no_wrap=True, ratio=2)
 
     for index, name in enumerate(names):
-        colors = BUILTIN_THEMES[name]
+        colors = settings.get(key="ui.themes")[name]["colors"]
         selected_item = index == selected
         current_item = name == current
         marker = "  "
 
         if selected_item:
-            marker = "❯ "
+            marker = settings.get(key="menu_icons.cursor") + " "
 
         name_style = ""
 
         if current_item and selected_item:
-            name_style = f"bold {theme_color(role='success')}"
+            name_style = f"{current_ui_settings().get(key='styles.strong')} {theme_color(role='success')}"
         elif current_item:
             name_style = theme_color(role="success")
         elif selected_item:
-            name_style = f"bold {theme_color(role='fg_primary')}"
+            name_style = f"{current_ui_settings().get(key='styles.strong')} {theme_color(role='fg_primary')}"
 
         suffix = ""
 
         if current_item:
-            suffix = " ●"
+            suffix = " " + settings.get(key="menu_icons.enabled")
 
         name_cell = Text(f"{marker}{name}{suffix}", style=name_style)
         swatches = Text()
@@ -172,8 +175,8 @@ def _theme_list_panel(
             "magenta",
             "purple",
         ):
-            swatches.append("██", style=colors[role])
-            swatches.append(" ", style="default")
+            swatches.append(settings.get(key="menu_icons.swatch") * 2, style=colors[role])
+            swatches.append(" ", style=settings.get(key="styles.plain"))
 
         row_style = RichStyle.null()
 
@@ -184,12 +187,13 @@ def _theme_list_panel(
 
     panel = Panel(
         table,
+        box=getattr(box, settings.get(key="borders.onboarding")),
         title=tr(key="themes.title"),
         title_align="left",
         subtitle=f"{selected + 1}/{len(names)}",
         subtitle_align="right",
-        border_style="dim",
-        padding=(0, 1),
+        border_style=settings.get(key="styles.onboarding_border"),
+        padding=tuple(settings.get(key="paddings.onboarding")),
         width=width,
     )
     buffer = StringIO()
@@ -206,12 +210,21 @@ def _theme_list_panel(
 async def _step_theme(start: int = 0, *, settings: SettingsPort, ui: OnboardingUi) -> tuple[bool, int]:
     """Let the user preview and choose the active theme"""
     _show_hero(step=2, total=3, title_key="onboarding.title_theme")
-    names = list_themes()
+    names = list_themes(settings=settings)
     current = get_active_theme_name(settings=settings)
     terminal = shutil.get_terminal_size(fallback=(100, 24))
-    preview_width = min(76, terminal.columns - 6)
-    list_width = min(terminal.columns, preview_width + 4)
-    body_budget = max(8, terminal.lines - 5)
+    preview_width = min(
+        settings.get(key="limits.theme_preview_width"),
+        terminal.columns - settings.get(key="limits.theme_preview_horizontal_margin"),
+    )
+    list_width = min(
+        terminal.columns,
+        preview_width + settings.get(key="limits.theme_list_extra_width"),
+    )
+    body_budget = max(
+        8,
+        terminal.lines - settings.get(key="limits.onboarding_vertical_reserve"),
+    )
 
     def render_theme(selected: int) -> str:
         """Render the theme list and preview for one selected index"""
@@ -220,8 +233,9 @@ async def _step_theme(start: int = 0, *, settings: SettingsPort, ui: OnboardingU
             selected=selected,
             current=current,
             width=list_width,
+            settings=settings,
         ) + render_theme_preview(
-            colors=BUILTIN_THEMES[names[selected]],
+            colors=settings.get(key="ui.themes")[names[selected]]["colors"],
             width=preview_width,
         )
 
@@ -317,7 +331,7 @@ async def _step_provider(start: int = 0, *, providers: ProviderService, settings
         )
     )
     print_static(
-        renderable=f"[{theme_color(role='success')}]✓[/{theme_color(role='success')}] "
+        renderable=f"[{theme_color(role='success')}]{current_ui_settings().get(key='symbols.done')}[/{theme_color(role='success')}] "
         f"{tr(key='api.added', name=name)}"
     )
 
@@ -357,13 +371,13 @@ async def _ask_api_key(*, provider_id: str, name: str, providers: ProviderServic
             )
         )
         print_static(
-            renderable=f"[{theme_color(role='success')}]✓[/{theme_color(role='success')}] "
+            renderable=f"[{theme_color(role='success')}]{current_ui_settings().get(key='symbols.done')}[/{theme_color(role='success')}] "
             f"{tr(key='api.key_set')}"
         )
         return
 
     print_static(
-        renderable=f"  [{theme_color(role='warning')}]⚠[/{theme_color(role='warning')}] "
+        renderable=f"  [{theme_color(role='warning')}]{current_ui_settings().get(key='symbols.warning')}[/{theme_color(role='warning')}] "
         f"{tr(key='onboarding.key_skipped', name=name)}"
     )
 
@@ -376,10 +390,10 @@ async def _ask_oauth_login(*, provider_id: str, providers: ProviderService) -> N
     try:
         await providers.authenticate(provider_id=provider_id)
     except RuntimeError as exc:
-        print_static(renderable=f"[{theme_color(role='warning')}]⚠[/{theme_color(role='warning')}] {exc}")
+        print_static(renderable=f"[{theme_color(role='warning')}]{current_ui_settings().get(key='symbols.warning')}[/{theme_color(role='warning')}] {exc}")
     else:
         print_static(
-            renderable=f"[{theme_color(role='success')}]✓[/{theme_color(role='success')}] "
+            renderable=f"[{theme_color(role='success')}]{current_ui_settings().get(key='symbols.done')}[/{theme_color(role='success')}] "
             f"{tr(key='api.chatgpt_connected')}"
         )
 
@@ -391,7 +405,7 @@ async def _ask_oauth_login(*, provider_id: str, providers: ProviderService) -> N
             )
         except Exception as exc:
             print_static(
-                renderable=f"[{theme_color(role='warning')}]⚠[/{theme_color(role='warning')}] {exc}"
+                renderable=f"[{theme_color(role='warning')}]{current_ui_settings().get(key='symbols.warning')}[/{theme_color(role='warning')}] {exc}"
             )
 
 

@@ -369,7 +369,7 @@ class ShellOutputMixin:
             card_index += 1
             number = len(self._queued_messages) - card_count + card_index
             prefix = clip_visible(
-                s=f"│ {number:>{number_width}}  ", width=card_width, tail=""
+                s=f"{self.ui.settings.get(key='symbols.vertical')} {number:>{number_width}}  ", width=card_width, tail=""
             )
             text_width = max(0, card_width - visible_width(s=prefix) - 1)
             preview = clip_visible(s=text, width=text_width)

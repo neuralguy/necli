@@ -32,11 +32,14 @@ from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.finish import TOOL, execute_finish
 from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry
-from necli.interfaces.cli.ui.agent.render_store import RenderStore
+from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.stream_projection import StreamProjection
 from tests.agent.explicit_services import MemoryCache, make_conversation
 from tests.agent.subagents.helpers import control
 from tests.agent.test_subagent_api import RecordingSink, make_runner
+
+
+pytestmark = pytest.mark.usefixtures("bound_ui_settings")
 
 
 @pytest.mark.parametrize("args", [{}, {"text": None}, {"text": []}, {"text": "ok", "extra": True}])
@@ -60,7 +63,7 @@ def test_completion_text_renders_as_one_assistant_block(monkeypatch):
     output = []
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.stream_blocks.print_block", lambda *, renderable: output.append(renderable))
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.stream_projection.print_block", lambda *, renderable: output.append(renderable))
-    projection = SimpleNamespace(render_store=RenderStore(), context=None)
+    projection = CliAgentProjection()
     stream = StreamProjection(projection=projection)
     stream.emit(event=StreamLifecycleEvent(kind="started"))
     stream.emit(event=StreamLifecycleEvent(kind="finished", text="Hello"))
@@ -88,7 +91,7 @@ def test_completion_preview_finalizes_without_duplicate(monkeypatch, cancelled):
     """Keep partial completion visible and store it once without a second answer"""
     output = []
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.stream_blocks.print_block", lambda *, renderable: output.append(renderable))
-    projection = SimpleNamespace(render_store=RenderStore(), context=None)
+    projection = CliAgentProjection()
     stream = StreamProjection(projection=projection)
     stream.emit(event=StreamLifecycleEvent(kind="started", index=4))
     stream.emit(event=StreamChunkReceived(kind="finish", text="Hel"))
@@ -109,8 +112,7 @@ def test_completion_preview_updates_live_paragraph(monkeypatch):
     frames = []
     shell = SimpleNamespace(set_dynamic=lambda *, key, renderable: frames.append(renderable()), clear_dynamic=lambda **kwargs: None)
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.stream_blocks.get_shell", lambda: shell)
-    monkeypatch.setattr("necli.interfaces.cli.ui.agent.stream_blocks.ui_for_render", lambda: {})
-    stream = StreamProjection(projection=SimpleNamespace(render_store=RenderStore(), context=None))
+    stream = StreamProjection(projection=CliAgentProjection())
     stream.emit(event=StreamLifecycleEvent(kind="started"))
     stream.emit(event=StreamChunkReceived(kind="finish", text="First"))
     stream.emit(event=StreamChunkReceived(kind="finish", text="First second"))
@@ -124,7 +126,7 @@ def test_completion_without_preview_and_corrected_completion(monkeypatch):
     """Render nonstreamed answers and distinct corrected completions normally"""
     output = []
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.stream_blocks.print_block", lambda *, renderable: output.append(renderable))
-    projection = SimpleNamespace(render_store=RenderStore(), context=None)
+    projection = CliAgentProjection()
     stream = StreamProjection(projection=projection)
     stream.emit(event=StreamLifecycleEvent(kind="completed", text="First", index=2))
     stream.emit(event=StreamLifecycleEvent(kind="started", index=3))
@@ -346,7 +348,7 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
         assert state.finished == expected
 
 
-@pytest.mark.parametrize("role, text", [("scout", "FINDINGS\nFound it\nIMPORTS\nNone"), ("implement", "IMPLEMENTATION\nDone\nCHANGED\nNone\nVERIFICATION\nChecked"), ("verify", "CHECKED\nRead\nGOAL\nNone\nOUTSTANDING\nNone"), ("merge", "Merged")])
+@pytest.mark.parametrize("role, text", [("scout", "FINDINGS\nFound it\nCODE\nIMPORTS\nNone"), ("implement", "IMPLEMENTATION\nDone\nCHANGED\nNone\nVERIFICATION\nChecked"), ("verify", "CHECKED\nRead\nGOAL\nNone\nOUTSTANDING\nNone"), ("merge", "Merged")])
 @pytest.mark.parametrize("malformed", [False, True])
 def test_subagent_completes_with_text(monkeypatch, role, text, malformed):
     """Complete auxiliary roles with ordinary text and bounded format correction"""
@@ -365,7 +367,17 @@ def test_subagent_completes_with_text(monkeypatch, role, text, malformed):
 
     monkeypatch.setattr(runner, "_call_model_with_retry", request)
     assert not any(schema["function"]["name"] == "finish" for schema in runner._tools_schema())
-    assert "`finish`" not in runner._build_system_prompt()
+    system_prompt = runner._build_system_prompt()
+    assert "by returning an ordinary text response in the required final-answer format" in system_prompt
+    assert "You are an autonomous worker with one bounded task" in system_prompt
+    assert f"Working directory: {runner.working_dir}" in system_prompt
+    assert "Never use cd: the tool already starts in your working directory" in system_prompt
+
+    if role == "merge":
+        assert "Git is forbidden in every form" not in system_prompt
+    else:
+        assert "Git is forbidden in every form" in system_prompt
+
     rejected = asyncio.run(runner._execute_tool_calls(calls=[ToolCall(tool_name="finish", command="finish", args={"text": text})]))
     assert rejected[0].status == "error"
     iterations = len(responses)

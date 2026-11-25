@@ -60,7 +60,7 @@ def append_expand_hint(target: Text, hint: str, *, base_style: str) -> None:
             hint,
             int(match.group(0)),
             base_style=base_style,
-            number_style=f"bold {_theme(role='info')}",
+            number_style=f"{ui_for_render().get(path='styles.strong')} {_theme(role='info')}",
         )
     )
 
@@ -115,10 +115,10 @@ def render_thinking_summary(
 ) -> Group:
     """Render a streaming thought summary without thought content"""
     header = Text()
-    emoji = ui_for_render().get("symbols.thinking_emoji", "⋯")
+    emoji = ui_for_render().get(path="symbols.thinking_emoji")
 
     if label is None:
-        label = "Thinking"
+        label = _i18n(key="status.thinking")
 
     header.append(f"{emoji} {label}", style=_theme(role="dim_alt"))
 
@@ -131,21 +131,21 @@ def render_thinking_summary(
     except OSError:
         terminal_width = 80
 
-    formatted = collapsed_thought_text(text=text, base_style="dim italic")
+    formatted = collapsed_thought_text(text=text, base_style=ui_for_render().get(path="styles.thought"))
     lines = _wrapped_lines(
         text=formatted.plain,
         width=max(20, terminal_width - 6),
     )
     summary = Text(
-        "  " + ui_for_render().get("symbols.summary_prefix", "⎿ "),
+        "  " + ui_for_render().get(path="symbols.summary_prefix"),
         style=_theme(role="dim_text"),
     )
     summary.append_text(
         styled_count_text(
             _i18n(key="compact.reasoning_stream", n=lines),
             lines,
-            base_style=f"italic {_theme(role='dim_text')}",
-            number_style=f"bold {_theme(role='info')}",
+            base_style=f"{ui_for_render().get(path='styles.emphasis')} {_theme(role='dim_text')}",
+            number_style=f"{ui_for_render().get(path='styles.strong')} {_theme(role='info')}",
         )
     )
     return Group(header, summary)

@@ -12,6 +12,7 @@ from necli.interfaces.cli.commands.turn_execution import _resume_agent_for_backg
 from necli.interfaces.cli.commands.slash import _handle_slash
 from necli.interfaces.cli.commands.slash_handler import _handle_compress, _handle_new_chat, handle_slash_result
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.themes import t
 
 
 async def _run_immediate_slash(*, state: InteractiveState, text: str, slash_lock: asyncio.Lock, console) -> None:
@@ -72,7 +73,7 @@ async def _run_slash(*, state: InteractiveState, text: str, console) -> None:
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.slash_failed", message="Slash command failed", error=exc, command=text.split(maxsplit=1)[0])
         if state.shell is not None:
-            state.shell.print_block(renderable=Text(f"Command {text.split(maxsplit=1)[0]} failed: {exc}", style="red"))
+            state.shell.print_block(renderable=Text(f"Command {text.split(maxsplit=1)[0]} failed: {exc}", style=t(role="error", settings=state.frontend_services.settings)))
     finally:
         _refresh_status(state=state)
         _queue_background_resume(state=state)

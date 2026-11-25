@@ -14,6 +14,7 @@ from rich.text import Text
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.cli.ui.agent.tool_view import show_tool_combined
 from necli.interfaces.cli.ui.overlay import Overlay
@@ -40,15 +41,15 @@ def _elapsed(job) -> float:
 def _status(job) -> tuple[str, str]:
     """Return the current glyph and theme color for a background job"""
     if job.status == "done":
-        return "✓", t(role="success")
+        return ui_for_render().get(path="symbols.done"), t(role="success")
 
     if job.status in ("error", "timeout"):
-        return "✗", t(role="error")
+        return ui_for_render().get(path="symbols.error"), t(role="error")
 
     if job.status == "cancelled":
-        return "■", t(role="warning")
+        return ui_for_render().get(path="symbols.stopped"), t(role="warning")
 
-    return "◯", t(role="warning")
+    return ui_for_render().get(path="symbols.pending"), t(role="warning")
 
 
 class BackgroundTaskView:
@@ -129,7 +130,7 @@ class BackgroundTaskView:
     def label(self) -> str:
         """Build the compact task-row label"""
         glyph, _style = _status(job=self.job)
-        tail = f"{self.job.id} · {format_duration(seconds=_elapsed(job=self.job))}"
+        tail = f"{self.job.id}{ui_for_render().get(path='symbols.separator')}{format_duration(seconds=_elapsed(job=self.job))}"
         # Available command width in terminal cells
         budget = max(12, 80 - visible_width(s=tail) - 8)
 
@@ -137,7 +138,7 @@ class BackgroundTaskView:
             # Available command width in terminal cells
             budget = max(12, self.shell._width() - visible_width(s=tail) - 8)
 
-        return f"{glyph} ⚙︎ {_short(text=self.job.command, width=budget)}  {tail}"
+        return f"{glyph} {ui_for_render().get(path='activity_icons.working')} {_short(text=self.job.command, width=budget)}  {tail}"
 
     def cancel(self) -> bool:
         """Cancel the running background command"""
@@ -233,7 +234,7 @@ class BackgroundTaskOverlay(Overlay):
         """Build wrapped command and output lines for the current job snapshot"""
         # Inner output width in terminal cells
         inner = max(20, width - 6)
-        lines = [Text("Command", style=f"bold {t(role='accent')}")]
+        lines = [Text("Command", style=f"{ui_for_render().get(path='styles.strong')} {t(role='accent')}")]
         command = self.job.command
 
         for raw in command.splitlines() or [""]:
@@ -243,14 +244,14 @@ class BackgroundTaskOverlay(Overlay):
 
             lines.append(Text("  " + raw, style=t(role="fg_primary")))
 
-        lines.extend([Text(""), Text("Output", style=f"bold {t(role='warning')}")])
+        lines.extend([Text(""), Text("Output", style=f"{ui_for_render().get(path='styles.strong')} {t(role='warning')}")])
         if self.snapshot_output is not None:
             output = self.snapshot_output(job_id=self.job.id, max_chars=50_000)
         else:
             output = self.job.output[-50_000:]
 
         if not output:
-            lines.append(Text("  " + tr(key="background.no_output"), style="dim"))
+            lines.append(Text("  " + tr(key="background.no_output"), style=ui_for_render().get(path="styles.secondary")))
         else:
             for raw in output.rstrip().splitlines():
                 if not raw:
@@ -289,17 +290,17 @@ class BackgroundTaskOverlay(Overlay):
             visible.append(Text(""))
 
         glyph, color = _status(job=self.job)
-        title = f" {glyph} Background · {self.job.id} "
-        subtitle = f" {self.job.status} · {format_duration(seconds=_elapsed(job=self.job))} "
+        title = f" {glyph} Background{ui_for_render().get(path='symbols.separator')}{self.job.id} "
+        subtitle = f" {self.job.status}{ui_for_render().get(path='symbols.separator')}{format_duration(seconds=_elapsed(job=self.job))} "
         return Panel(
             Group(*visible),
-            box=box.SIMPLE,
+            box=getattr(box, ui_for_render().get(path="borders.subagent")),
             title=title,
             title_align="left",
             subtitle=subtitle,
             subtitle_align="right",
             border_style=color,
-            padding=(0, 1),
+            padding=tuple(ui_for_render().get(path="paddings.subagent_panel")),
             width=width,
             height=max(3, budget),
         )
@@ -309,7 +310,7 @@ class BackgroundTaskOverlay(Overlay):
         hint = tr(key="background.task_hint")
 
         if self.job.status == "running":
-            hint += f" · {tr(key='background.cancel_hint')}"
+            hint += f"{ui_for_render().get(path='symbols.separator')}{tr(key='background.cancel_hint')}"
 
         return hint
 

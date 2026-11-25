@@ -1,6 +1,4 @@
 RESET = "\x1b[0m"
-DIM = "\x1b[2m"
-BOLD = "\x1b[1m"
 BAR_FILLED_START = "\x00BF\x00"
 BAR_FILLED_END = "\x00BE\x00"
 BAR_EMPTY_START = "\x00ES\x00"

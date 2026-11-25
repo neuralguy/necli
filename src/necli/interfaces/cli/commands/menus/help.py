@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 
 import textwrap
 from dataclasses import dataclass
@@ -68,7 +69,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/tools": "Посмотреть доступные агенту инструменты и включить или отключить каждый из них",
             "/skills": "Посмотреть и настроить дополнительные инструкции для специальных задач. Можно создавать свои навыки и отключать ненужные",
             "/agents": "Пользовательские профили в .data/agents: дополнительные инструкции и модель без отображения встроенных ролей",
-            "/ui": "Настроить темы, цвета, уведомления, полные блоки, вид изменений файлов и элементы интерфейса",
+            "/ui": "Выбрать тему, настроить уведомления, полные блоки и вид изменений файлов",
             "/plan": "Свернуть или развернуть панель текущего плана. Сами шаги и их состояния команда не меняет",
             "/help": "Открыть эту справку. Сначала выберите раздел, затем переключайте его страницы стрелками ← и →",
             "/poke": "Без аргументов открыть настройки маскота. С вопросом — получить побочный ответ вне истории диалога",
@@ -102,7 +103,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/tools": "Inspect registered tools and enable or disable each one",
             "/skills": "Manage reusable instruction packages for specialized tasks and create your own skills",
             "/agents": "Manage user profiles in .data/agents with supplemental instructions and an optional model, excluding bundled roles",
-            "/ui": "Configure themes, colors, notifications, full blocks, patch diffs, and interface elements",
+            "/ui": "Choose a theme and configure notifications, full blocks, and patch diffs",
             "/plan": "Expand or collapse the current task-plan panel without changing its steps",
             "/help": "Open this help. Choose a section first, then move through its pages with Left and Right",
             "/poke": "Open mascot settings without arguments, or ask a side question outside the conversation history",
@@ -154,13 +155,13 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
     return (
         HelpSection(
             name="Команды",
-            icon="☷",
+            icon=current_ui_settings().get(key="menu_icons.plan"),
             description="Что делает каждая команда с / и когда её использовать",
             pages=_command_pages(localization=localization),
         ),
         HelpSection(
             name="Ввод и файлы",
-            icon="⌨",
+            icon=current_ui_settings().get(key="menu_icons.keyboard"),
             description="Как писать сообщения, прикладывать файлы и работать во время ответа",
             pages=(
                 _page(
@@ -175,11 +176,11 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Писать, пока агент работает",
-                        "Поле ввода не блокируется во время ответа. Над вводом видны до четырёх ожидающих сообщений с номерами. У всех сообщений одинаковый фон",
+                        "Поле ввода не блокируется во время ответа. Сообщения ставятся в очередь, а команды быстрого доступа, включая /tools, выполняются сразу. Над вводом видны до четырёх ожидающих сообщений с номерами",
                     ),
                     _item(
                         "Остановить работу",
-                        "Ctrl+C останавливает задачу и не меняет поле ввода. Первое нажатие просит агента остановиться, повторное отменяет текущую работу жёстко. Ctrl+X вырезает весь текст активного поля в системный буфер обмена. Если копирование не удалось, текст сохраняется. В окне подробностей задачи Ctrl+X останавливает эту задачу",
+                        "Ctrl+C останавливает задачу и не меняет поле ввода. Первое нажатие просит агента остановиться, повторное отменяет текущую работу жёстко. Если выбрана строка задачи или субагента, Ctrl+X останавливает выбранную задачу. При фокусе на поле ввода Ctrl+X вырезает весь его текст в системный буфер обмена. Если копирование не удалось, текст сохраняется. В окне подробностей задачи Ctrl+X останавливает эту задачу",
                     ),
                 ),
                 _page(
@@ -224,7 +225,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Режимы работы",
-            icon="◈",
+            icon=current_ui_settings().get(key="menu_icons.modes"),
             description="Чем отличаются Agent, Planning, Swarm и планы задач",
             pages=(
                 _page(
@@ -257,7 +258,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Инструменты",
-            icon="⌘",
+            icon=current_ui_settings().get(key="menu_icons.commands"),
             description="Какие действия доступны агенту и как управлять доступом",
             pages=(
                 _page(
@@ -314,7 +315,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Субагенты",
-            icon="◇",
+            icon=current_ui_settings().get(key="menu_icons.skill"),
             description="Когда делегировать работу и как устроены параллельные задачи",
             pages=(
                 _page(
@@ -359,7 +360,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Память",
-            icon="◆",
+            icon=current_ui_settings().get(key="menu_icons.router"),
             description="Что сохраняется между сессиями и как этим управлять",
             pages=(
                 _page(
@@ -404,7 +405,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Сессии и контекст",
-            icon="▰",
+            icon=current_ui_settings().get(key="menu_icons.context"),
             description="Как сохраняются диалоги, ветки, токены и сжатие истории",
             pages=(
                 _page(
@@ -460,7 +461,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Настройка",
-            icon="⚙",
+            icon=current_ui_settings().get(key="menu_icons.settings"),
             description="Провайдеры, модели, интерфейс и внешние подключения",
             pages=(
                 _page(
@@ -494,7 +495,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "/ui, /lang",
-                        "Темы, уведомления, блоки, вид изменений файлов и элементы интерфейса находятся в /ui. Язык меняется в /lang",
+                        "Темы, уведомления, блоки и вид изменений файлов находятся в /ui. Оформление редактируется в ui.toml. Язык меняется в /lang",
                     ),
                     _item(
                         "/poke, /memory, /insights",
@@ -505,7 +506,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Внешний вид и Telegram",
                     _item(
                         "/ui",
-                        "Выбирает встроенную цветовую тему. Отдельные смысловые цвета можно переопределить вручную, изменения применяются сразу",
+                        "Выбирает встроенную тему, меняя extend в ui.toml. Цвета, символы и остальные параметры оформления редактируются вручную в TOML-секциях. Личные переопределения сохраняются при смене темы",
                     ),
                     _item(
                         "/tg",
@@ -526,26 +527,26 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
     return (
         HelpSection(
             name="Commands",
-            icon="☷",
+            icon=current_ui_settings().get(key="menu_icons.plan"),
             description="What each / command does and when to use it",
             pages=_command_pages(localization=localization),
         ),
         HelpSection(
             name="Input and files",
-            icon="⌨",
+            icon=current_ui_settings().get(key="menu_icons.keyboard"),
             description="Messages, project files, clipboard content, and the queue",
             pages=(
                 _page(
                     "Messages and files",
                     _item("Send or add a line", "Enter sends the message. Esc+Enter or a trailing backslash inserts a newline without sending"),
-                    _item("Keep typing during a run", "New messages and slash commands enter a queue and execute in order while the current response continues. Numbered previews appear above the input with a uniform background"),
+                    _item("Keep typing during a run", "New messages and non-immediate commands enter the queue while the current response continues. Immediate commands, including /tools, open without waiting. Numbered message previews appear above the input"),
                     _item("Edit a queued message", "Press Up on an empty input field to bring the newest waiting message back into the editor"),
                     _item("Stop work", "Ctrl+C interrupts work without changing input or closing overlays. Press again to force cancellation. In task detail overlays, Ctrl+X cancels the displayed task without waking the main agent"),
                     _item("Attach project context", "Use @path for a file or directory. File references include the complete file, so describe the relevant lines in your message. Ctrl+Space opens completion"),
                 ),
                 _page(
                     "Clipboard and output",
-                    _item("Cut input", "Ctrl+X cuts the entire active input field to the system clipboard. If copying fails, the input is preserved"),
+                    _item("Cut input", "Ctrl+X cancels the selected task or subagent when a task row has focus. When an input field has focus, it cuts the entire field to the system clipboard. If copying fails, the input is preserved"),
                     _item("Paste text", "Ctrl+V reads text from the system clipboard. Pastes above 5,000 characters stay compact in recalled history and history suggestions after restart but are expanded when sent"),
                     _item("Paste an image", "Ctrl+V or Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model"),
                     _item("Image fallback", "Configure an image model when the main model cannot process images, or when every image should be described first"),
@@ -555,7 +556,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Working modes",
-            icon="◈",
+            icon=current_ui_settings().get(key="menu_icons.modes"),
             description="Agent, Planning, Swarm, and task plans",
             pages=(
                 _page(
@@ -573,7 +574,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Tools",
-            icon="⌘",
+            icon=current_ui_settings().get(key="menu_icons.commands"),
             description="Project actions, web access, documents, and permissions",
             pages=(
                 _page(
@@ -595,7 +596,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Subagents",
-            icon="◇",
+            icon=current_ui_settings().get(key="menu_icons.skill"),
             description="Delegation, parallel work, phases, presets, and isolation",
             pages=(
                 _page(
@@ -616,7 +617,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Memory",
-            icon="◆",
+            icon=current_ui_settings().get(key="menu_icons.router"),
             description="Durable facts that remain useful across sessions",
             pages=(
                 _page(
@@ -630,7 +631,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Sessions and context",
-            icon="▰",
+            icon=current_ui_settings().get(key="menu_icons.context"),
             description="Saved conversations, branches, compression, and usage",
             pages=(
                 _page(
@@ -651,7 +652,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
         ),
         HelpSection(
             name="Settings",
-            icon="⚙",
+            icon=current_ui_settings().get(key="menu_icons.settings"),
             description="Providers, models, interface options, and integrations",
             pages=(
                 _page(
@@ -665,7 +666,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Interface and integrations",
                     _item("/helpers, /params, /prompts", "Configure helper models, generation parameters, and persistent model instructions"),
                     _item("/lsp, /mcp", "Manage language servers and external tool integrations"),
-                    _item("/ui, /lang", "Configure themes, notifications, blocks, patch diffs, and interface elements in /ui. Choose the language in /lang"),
+                    _item("/ui, /lang", "Choose themes and configure notifications, blocks, and patch diffs in /ui. Edit appearance sections in ui.toml, with one parent file in extend. Menu icons, panel borders, spacing, animations, and text styles have dedicated TOML sections. ANSI emphasis reads styles.strong and styles.secondary. Preview widths, tool and subagent summary widths, reasoning gutter, and progress-bar width are in limits. Task-history indentation and plan indentation are in spacing. Theme selection preserves local overrides. Choose the language in /lang"),
                     _item("/poke, /memory, /insights", "Configure the mascot, manage persistent memory, and generate or manage reports"),
                     _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking"),
                     _item("Runtime data", "Configuration, sessions, memory, skills, agent presets, and other persistent state live under .data"),
@@ -725,7 +726,7 @@ class HelpSectionsOverlay(Overlay):
     def render(self, width: int) -> str:
         """Render section names and practical descriptions"""
         lines = [
-            paint(text=f"≡ {tr(key='help.overview_title')}", role="accent", bold=True),
+            paint(text=f"{current_ui_settings().get(key='menu_icons.overview')} {tr(key='help.overview_title')}", role="accent", bold=True),
             paint(text=tr(key="help.overview_hint"), role="dim_text"),
             spacer(),
         ]
@@ -737,7 +738,7 @@ class HelpSectionsOverlay(Overlay):
         )
 
         if above:
-            lines.append(paint(text=f"  ↑ {tr(key='shell.more_lines', n=above)}", role="dim_text"))
+            lines.append(paint(text=f"  {current_ui_settings().get(key='symbols.input_tokens')} {tr(key='shell.more_lines', n=above)}", role="dim_text"))
 
         for index in range(start, end):
             section = self.sections[index]
@@ -754,7 +755,7 @@ class HelpSectionsOverlay(Overlay):
             )
 
         if below:
-            lines.append(paint(text=f"  ↓ {tr(key='shell.more_lines', n=below)}", role="dim_text"))
+            lines.append(paint(text=f"  {current_ui_settings().get(key='symbols.output_tokens')} {tr(key='shell.more_lines', n=below)}", role="dim_text"))
 
         return "\n".join(lines)
 
@@ -828,9 +829,9 @@ class HelpPagesOverlay(Overlay):
 
         for index in range(len(self.section.pages)):
             if index == self.page:
-                dots.append(paint(text="●", role="accent"))
+                dots.append(paint(text=current_ui_settings().get(key="menu_icons.enabled"), role="accent"))
             else:
-                dots.append(paint(text="○", role="dim_text"))
+                dots.append(paint(text=current_ui_settings().get(key="menu_icons.disabled"), role="dim_text"))
 
         return "\n".join(
             (heading, page_number, spacer(), body, spacer(), f"  {' '.join(dots)}")

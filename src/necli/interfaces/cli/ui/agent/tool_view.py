@@ -186,57 +186,42 @@ def _store_assistant(text: str, subtitle: str = "", message_num: int = 0) -> Non
 
 def compact_head_lines() -> int:
     """Return the configured compact preview head length"""
-    return int(ui_for_render().get("limits.compact_head_lines", 10))
+    return int(ui_for_render().get(path="limits.compact_head_lines"))
 
 
 def compact_tail_lines() -> int:
     """Return the configured compact preview tail length"""
-    return int(ui_for_render().get("limits.compact_tail_lines", 10))
+    return int(ui_for_render().get(path="limits.compact_tail_lines"))
 
 
 def spinner_frames() -> list[str]:
     """Return the configured spinner animation frames"""
-    frames = ui_for_render().get("spinner.frames", None)
-
-    if isinstance(frames, list) and frames:
-        return [str(f) for f in frames]
-
-    return [
-        "\u280b",
-        "\u2819",
-        "\u2839",
-        "\u2838",
-        "\u283c",
-        "\u2834",
-        "\u2826",
-        "\u2827",
-        "\u2807",
-        "\u280f",
-    ]
+    return ui_for_render().get(path="spinner.frames")
 
 
-def _resolve_color(entry: dict, default_role: str) -> str:
+def _resolve_color(entry: dict) -> str:
     """Resolve a direct or role-based display color"""
     direct = entry.get("color")
 
     if isinstance(direct, str) and direct.strip():
         return direct.strip()
 
-    role = entry.get("color_role", default_role) or default_role
+    role = entry["color_role"]
     return t(role=role)
 
 
 def _tool_display_entry(tool_name: str) -> tuple[str, str] | None:
     """Resolve configured display metadata for a built-in tool"""
-    entry = ui_for_render().get(f"tools.{tool_name}", None)
+    entry = ui_for_render().get(path=f"tools.{tool_name}")
 
     if not isinstance(entry, dict):
         return None
 
-    emoji = entry.get("emoji", "")
-    label = entry.get("label", tool_name) or tool_name
+    entry = ui_for_render().tool(name=tool_name)
+    emoji = entry["emoji"]
+    label = entry["label"]
     display_name = f"{emoji} {label}".strip()
-    return (display_name, _resolve_color(entry=entry, default_role="warning"))
+    return (display_name, _resolve_color(entry=entry))
 
 
 def _mcp_display_for(tool_name: str) -> tuple[str, str] | None:
@@ -250,37 +235,35 @@ def _mcp_display_for(tool_name: str) -> tuple[str, str] | None:
         return None
 
     server, tname = rest.split("__", 1)
-    info = ui_for_render().mcp_display(server, tname)
-    emoji = info.get("emoji", "⌁") or "⌁"
-    label = info.get("label", f"{server}.{tname}")
+    info = ui_for_render().mcp_display(server=server, tool=tname)
+    emoji = info["emoji"]
+    label = info["label"]
     return (
         f"{emoji} {label}".strip(),
-        _resolve_color(entry=info, default_role="magenta"),
+        _resolve_color(entry=info),
     )
 
 
-def tool_display(
-    tool_name: str,
-    default: tuple[str, str],
-) -> tuple[str, str]:
-    """Return display metadata for one tool with a caller-provided fallback"""
+def tool_display(*, tool_name: str) -> tuple[str, str]:
+    """Return configured metadata for named, MCP and generic tools"""
     entry = _tool_display_entry(tool_name=tool_name)
 
     if entry is None:
         entry = _mcp_display_for(tool_name=tool_name)
 
     if entry is None:
-        if default[0] == "● Tool":
-            return (f"● {tool_name.replace('_', ' ').title()}", default[1])
-
-        return default
+        metadata = ui_for_render().tool(name=tool_name)
+        return (
+            f"{metadata['emoji']} {metadata['label']}".strip(),
+            _resolve_color(entry=metadata),
+        )
 
     return entry
 
 
 def _w() -> int:
     """Return the active bounded render width"""
-    return min(int(ui_for_render().get("limits.max_width", 100)), console.width)
+    return min(int(ui_for_render().get(path="limits.max_width")), console.width)
 
 
 def show_command(
@@ -337,7 +320,7 @@ def _preview_limit() -> int | None:
     if is_expanded_preview():
         return None
 
-    return int(ui_for_render().get("limits.compact_preview_lines", 8))
+    return int(ui_for_render().get(path="limits.compact_preview_lines"))
 
 
 def _compact_preview_content(
@@ -371,7 +354,7 @@ def _compact_preview_content(
 
         out.append(
             Text(
-                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} {_i18n(key='compact.lines_n', n=n)}",
+                f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} {_i18n(key='compact.lines_n', n=n)}",
                 style=t(role="info"),
             )
         )
@@ -401,11 +384,7 @@ def _compact_preview_content(
             num = Text(f"      {str(i).rjust(num_w)} ", style=t(role="fg_primary"))
 
             code_width = max(1, console.width - visible_width(s=num.plain))
-            wrapped = [
-                segment
-                for segment in _wrap_styled_text(text=code, width=code_width, console=console)
-                if segment.plain
-            ]
+            wrapped = _wrap_styled_text(text=code, width=code_width, console=console)
 
             for index, segment in enumerate(wrapped):
                 if index == 0:
@@ -429,8 +408,8 @@ def _compact_preview_content(
                     message=_i18n(key="compact.more_lines", n=rest),
                     n=rest,
                     prefix="        ",
-                    base_style=f"italic {t(role='dim_text')}",
-                    number_style=f"bold {t(role='info')}",
+                    base_style=f"{ui_for_render().get(path='styles.emphasis')} {t(role='dim_text')}",
+                    number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
                 )
             )
 
@@ -452,7 +431,7 @@ def _compact_preview_content(
         if is_block_expanded(block_name=tool_name):
             limit = None
         else:
-            limit = int(ui_for_render().get("limits.compact_preview_lines_shell", 5))
+            limit = int(ui_for_render().get(path="limits.compact_preview_lines_shell"))
 
         failed = result.status != "ok"
 
@@ -475,15 +454,15 @@ def _compact_preview_content(
                     message=_i18n(key="compact.more_lines", n=offset),
                     n=offset,
                     prefix="        ",
-                    base_style="dim italic",
-                    number_style=f"bold {t(role='info')}",
+                    base_style=ui_for_render().get(path="styles.thought"),
+                    number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
                 )
             )
 
         for i, ln in enumerate(head, start=offset + 1):
             if i == offset + 1 and offset == 0:
                 num = Text(
-                    text=f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} {i} ",
+                    text=f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} {i} ",
                     style=t(role="fg_primary"),
                 )
             else:
@@ -498,8 +477,8 @@ def _compact_preview_content(
                     message=_i18n(key="compact.more_lines", n=rest),
                     n=rest,
                     prefix="        ",
-                    base_style="dim italic",
-                    number_style=f"bold {t(role='info')}",
+                    base_style=ui_for_render().get(path="styles.thought"),
+                    number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
                 )
             )
 
@@ -527,9 +506,9 @@ def _compact_preview_content(
                 styled_count_text(
                     message=_i18n(key="compact.queries_n", n=len(queries)),
                     n=len(queries),
-                    prefix=f"{indent}{ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} ",
+                    prefix=f"{indent}{ui_for_render().get(path='symbols.summary_prefix').rstrip()} ",
                     base_style=t(role="dim_text"),
-                    number_style=f"bold {t(role='info')}",
+                    number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
                 )
             ]
 
@@ -537,7 +516,7 @@ def _compact_preview_content(
 
         for i, query in enumerate(queries):
             if i == 0:
-                prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ").rstrip() + " "
+                prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
             else:
                 prefix = "  "
 
@@ -592,14 +571,14 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
             else:
                 suffix = str(requested_lines)
 
-        line = Text(f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} ", style=t(role="info"))
+        line = Text(f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} ", style=t(role="info"))
         line.append(
             _relative_display_path(path=path, workdir=get_working_dir()),
             style=_renderer_file_link_style(raw_path=path, base_color="info", resolve_path=resolve_path),
         )
 
         if suffix:
-            line.append(f" · {suffix}", style=t(role="info"))
+            line.append(f"{ui_for_render().get(path='symbols.separator')}{suffix}", style=t(role="info"))
 
         return [line]
 
@@ -624,7 +603,7 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
 
     for i, txt in enumerate(info_texts):
         if i == 0:
-            prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ").rstrip() + " "
+            prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
         else:
             prefix = "  "
 
@@ -647,7 +626,7 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
             )
 
         if suffix_part:
-            line.append(f" · {suffix_part}", style=t(role="info"))
+            line.append(f"{ui_for_render().get(path='symbols.separator')}{suffix_part}", style=t(role="info"))
 
         out.append(line)
 
@@ -687,7 +666,7 @@ def _compact_memory_preview(result: ToolResult) -> list | None:
     if meta_parts:
         out.append(
             Text(
-                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} {', '.join(meta_parts)}",
+                f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} {', '.join(meta_parts)}",
                 style=t(role="info"),
             )
         )
@@ -716,8 +695,8 @@ def _compact_memory_preview(result: ToolResult) -> list | None:
                 message=_i18n(key="compact.more_lines", n=rest_n),
                 n=rest_n,
                 prefix="      ",
-                base_style=f"italic {t(role='dim_text')}",
-                number_style=f"bold {t(role='info')}",
+                base_style=f"{ui_for_render().get(path='styles.emphasis')} {t(role='dim_text')}",
+                number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
             )
         )
 
@@ -747,7 +726,7 @@ def _compact_memory_catalog_preview(result: ToolResult) -> list | None:
 
     for i, line in enumerate(head):
         if i == 0:
-            prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ").rstrip() + " "
+            prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
             style = t(role="info")
         else:
             prefix = "   "
@@ -766,8 +745,8 @@ def _compact_memory_catalog_preview(result: ToolResult) -> list | None:
                 message=_i18n(key="compact.more_lines", n=len(rows) - limit),
                 n=len(rows) - limit,
                 prefix="      ",
-                base_style=f"italic {t(role='dim_text')}",
-                number_style=f"bold {t(role='info')}",
+                base_style=f"{ui_for_render().get(path='styles.emphasis')} {t(role='dim_text')}",
+                number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
             )
         )
 
@@ -820,7 +799,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
 
         out.append(
             Text(
-                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} {summary}",
+                f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} {summary}",
                 style=t(role="warning"),
             )
         )
@@ -946,16 +925,13 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
     bg_add = ui_for_render().get("diff_colors.bg_add") or t(role="diff_add_bg")
     fg_del = ui_for_render().get("diff_colors.fg_delete") or t(role="diff_del_fg")
     fg_add = ui_for_render().get("diff_colors.fg_add") or t(role="diff_add_fg")
-    prefix_del = str(ui_for_render().get("diff_colors.prefix_delete", "- "))
-    prefix_add = str(ui_for_render().get("diff_colors.prefix_add", "+ "))
-    hunk_separator = str(ui_for_render().get("symbols.patch_hunk_separator", "…"))
-    mode = str(ui_for_render().get("diff.mode", "inline") or "inline").lower().replace("-", "_")
-
-    if mode not in {"inline", "side_by_side"}:
-        mode = "inline"
+    prefix_del = str(ui_for_render().get(path="diff_colors.prefix_delete"))
+    prefix_add = str(ui_for_render().get(path="diff_colors.prefix_add"))
+    hunk_separator = str(ui_for_render().get(path="symbols.patch_hunk_separator"))
+    mode = ui_for_render().get(path="diff.mode")
 
     if mode == "side_by_side":
-        hunk_separator = "…"
+        hunk_separator = ui_for_render().get(path="symbols.ellipsis")
 
     max_num = max(
         [1]
@@ -970,7 +946,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
     def _inline_row(number: int, line: Text, sign: str, fg: str, bg: str) -> list[Text]:
         """Build wrapped inline diff rows"""
         prefix = Text(f"      {str(number).rjust(num_w)} ", style=t(role="fg_primary"))
-        sign_text = Text(sign, style=f"bold {fg} on {bg}")
+        sign_text = Text(sign, style=f"{ui_for_render().get(path='styles.strong')} {fg} on {bg}")
         body_width = max(
             8,
             console.width - visible_width(s=prefix.plain) - visible_width(s=sign) - 2,
@@ -997,7 +973,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
 
         return rows
 
-    separator = str(ui_for_render().get("symbols.diff_separator", "  │  "))
+    separator = str(ui_for_render().get(path="symbols.diff_separator"))
     side_fixed = 6 + num_w + 1 + len(prefix_del) + 6 + num_w + 1 + len(prefix_add) + len(separator)
     side_cell_width = max(8, (console.width - side_fixed) // 2)
     side_separator_column = 6 + num_w + 1 + len(prefix_del) + side_cell_width + len(separator) // 2
@@ -1020,8 +996,8 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         else:
             old_sign = prefix_del
             new_sign = prefix_add
-            old_style = f"bold {fg_del} on {bg_del}"
-            new_style = f"bold {fg_add} on {bg_add}"
+            old_style = f"{ui_for_render().get(path='styles.strong')} {fg_del} on {bg_del}"
+            new_style = f"{ui_for_render().get(path='styles.strong')} {fg_add} on {bg_add}"
             old_background = f"on {bg_del}"
             new_background = f"on {bg_add}"
 
@@ -1067,11 +1043,11 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                     )
 
                 if unchanged:
-                    old_body.stylize("dim")
+                    old_body.stylize(style=ui_for_render().get(path="styles.secondary"))
 
                 row.append_text(old_body)
 
-            row.append(separator, style="dim")
+            row.append(separator, style=ui_for_render().get(path="styles.secondary"))
 
             if index >= len(new_bodies) or new_bodies[index] is None:
                 row.append(" " * (num_w + 1 + len(prefix_add) + cell_width))
@@ -1096,7 +1072,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                     )
 
                 if unchanged:
-                    new_body.stylize("dim")
+                    new_body.stylize(style=ui_for_render().get(path="styles.secondary"))
 
                 row.append_text(new_body)
 
@@ -1125,7 +1101,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         for index, body in enumerate(
             _wrap_styled_text(text=new_line.copy(), width=body_width, console=console)
         ):
-            body.stylize("dim")
+            body.stylize(style=ui_for_render().get(path="styles.secondary"))
 
             if index == 0:
                 rows.append(prefix + body)
@@ -1244,8 +1220,8 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                 message=_i18n(key="compact.more_lines", n=rest_rows),
                 n=rest_rows,
                 prefix="        ",
-                base_style=f"italic {t(role='dim_text')}",
-                number_style=f"bold {t(role='info')}",
+                base_style=f"{ui_for_render().get(path='styles.emphasis')} {t(role='dim_text')}",
+                number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
             )
         )
 
@@ -1283,10 +1259,10 @@ def _show_tool_compact(
 
     is_ok = True
     icon = ""
-    status_color = "green"
+    status_color = t(role="success")
 
     if skipped:
-        icon = "■ skipped (interrupted)"
+        icon = ui_for_render().get(path="symbols.stopped") + " skipped (interrupted)"
         status_color = t(role="warning")
     elif result is not None and result.output.startswith("[permission denied]"):
         is_ok = False
@@ -1296,16 +1272,16 @@ def _show_tool_compact(
         is_ok = result.status == "ok"
 
         if is_ok:
-            icon = "✓"
+            icon = ui_for_render().get(path="symbols.done")
         elif result.exit_code == -1:
-            icon = "✗"
+            icon = ui_for_render().get(path="symbols.error")
         else:
-            icon = f"✗ exit {result.exit_code}"
+            icon = f"{ui_for_render().get(path='symbols.error')} exit {result.exit_code}"
 
         if is_ok:
-            status_color = "green"
+            status_color = t(role="success")
         else:
-            status_color = "red"
+            status_color = t(role="error")
 
     if result is not None:
         elapsed = result.elapsed or 0.0
@@ -1318,7 +1294,10 @@ def _show_tool_compact(
     if skipped:
         status_full = icon
     elif icon:
-        status_full = f"{icon}{time_str}{_renderer_format_tokens(call=call, result=result, token_counter=token_counter)}"
+        status_full = (
+            f"{icon}{time_str}"
+            f"{_renderer_format_tokens(call=call, result=result, token_counter=token_counter, ui=ui)}"
+        )
     else:
         status_full = ""
 
@@ -1376,7 +1355,7 @@ def _show_tool_compact(
 
         lines = summary.split("\n")
         indent = "  "
-        prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ").rstrip() + " "
+        prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
 
         for line in lines:
             rendered = Text(f"{indent}{prefix}{line}", style=sum_color)
@@ -1388,7 +1367,7 @@ def _show_tool_compact(
                 if count_match:
                     start = len(indent) + len(prefix) + count_match.start()
                     rendered.stylize(
-                        f"bold {t(role='info')}",
+                        f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
                         start,
                         start + len(count_match.group(0)),
                     )
@@ -1428,11 +1407,11 @@ def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
     all_ok = all(r.status == "ok" for _, r in pairs)
 
     if all_ok:
-        icon = "✓"
-        status_color = "green"
+        icon = ui_for_render().get(path="symbols.done")
+        status_color = t(role="success")
     else:
-        icon = "✗"
-        status_color = "red"
+        icon = ui_for_render().get(path="symbols.error")
+        status_color = t(role="error")
 
     total_elapsed = sum((r.elapsed or 0.0) for _, r in pairs)
     ui, token_counter = _render_dependencies()
@@ -1460,7 +1439,7 @@ def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
     else:
         synthetic_name = "grep"
 
-    status_text = f"{icon}{time_str} ↑{format_tokens(n=total_tk)}"
+    status_text = f"{icon}{time_str} {ui_for_render().get(path='symbols.input_tokens')}{format_tokens(n=total_tk)}"
 
     if names == {"read"}:
         parts: list = [
@@ -1487,8 +1466,8 @@ def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
             )
         ]
     else:
-        read_disp, read_color = tool_display(tool_name="read", default=("Read", "cyan"))
-        grep_disp, grep_color = tool_display(tool_name="grep", default=("Grep", "cyan"))
+        read_disp, read_color = tool_display(tool_name="read")
+        grep_disp, grep_color = tool_display(tool_name="grep")
 
         if "read" in names:
             display, color = f"{read_disp} + {grep_disp}", read_color
@@ -1496,7 +1475,7 @@ def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
             display, color = grep_disp, grep_color
 
         title = Text()
-        title.append(display, style=f"bold {color}")
+        title.append(display, style=f"{ui_for_render().get(path='styles.strong')} {color}")
         title.append("  ")
         title.append(status_text, style=status_color)
         parts = [title]
@@ -1509,7 +1488,7 @@ def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
 
         for i, (path, suffix) in enumerate(info_items):
             if i == 0:
-                prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ").rstrip() + " "
+                prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
             else:
                 prefix = "  "
 
@@ -1522,7 +1501,7 @@ def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
             if call.tool_name == "grep":
                 line.append(f" {suffix}", style=t(role="info"))
             else:
-                line.append(f" · {suffix}", style=t(role="info"))
+                line.append(f"{ui_for_render().get(path='symbols.separator')}{suffix}", style=t(role="info"))
 
             parts.append(line)
     else:
@@ -1537,9 +1516,9 @@ def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
             styled_count_text(
                 message=_i18n(key=count_key, n=n),
                 n=n,
-                prefix=f"{indent}{ui_for_render().get('symbols.summary_prefix', '⎿ ').rstrip()} ",
+                prefix=f"{indent}{ui_for_render().get(path='symbols.summary_prefix').rstrip()} ",
                 base_style=t(role="dim_text"),
-                number_style=f"bold {t(role='info')}",
+                number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
             )
         )
 
@@ -1613,13 +1592,15 @@ def _format_read_info(call: ToolCall, result: ToolResult) -> tuple[str, str] | N
 
     suffix = info
 
-    if "·" in info:
-        suffix = info.split("·", 1)[-1].strip()
-    else:
-        li = info.find("lines")
+    li = info.find("lines")
 
-        if li >= 0:
-            suffix = info[li:].strip()
+    if li >= 0:
+        suffix = info[li:].strip()
+    else:
+        separator = ui_for_render().get(path="symbols.separator").strip()
+
+        if separator and separator in info:
+            suffix = info.rsplit(separator, 1)[-1].strip()
 
     return (path, suffix)
 
@@ -1629,7 +1610,7 @@ def render_md_panel(text: str, subtitle: str = "", message_num: int = 0):
     _store_assistant(text=text, subtitle=subtitle, message_num=message_num)
     text = latex_to_unicode(text=text, convert_fragment=latex_converter_for_render())
     md = ResponseMarkdown(
-        escape_md_underscores(text=text), code_theme="monokai", inline_code_theme="monokai"
+        escape_md_underscores(text=text)
     )
 
     stripped = text.lstrip("\n").rstrip()
@@ -1644,7 +1625,7 @@ def render_md_panel(text: str, subtitle: str = "", message_num: int = 0):
 
     is_block = is_markdown_block(first_line=first_line, rest=rest)
     header = Text()
-    header.append("● ", style=f"bold {t(role='success')}")
+    header.append(ui_for_render().get(path="symbols.active") + " ", style=f"{ui_for_render().get(path='styles.strong')} {t(role='success')}")
 
     if first_line and not is_block:
         header.append(Text.from_markup(inline_md(text=first_line)))
@@ -1654,8 +1635,6 @@ def render_md_panel(text: str, subtitle: str = "", message_num: int = 0):
 
         rest_md = ResponseMarkdown(
             escape_md_underscores(text=rest),
-            code_theme="monokai",
-            inline_code_theme="monokai",
         )
         return Group(header, rest_md)
 

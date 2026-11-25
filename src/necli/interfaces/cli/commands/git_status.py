@@ -229,7 +229,7 @@ def build_status_line(state, extra: str = "") -> str:
         if provider is not None else None
     )
     context_limit = max(1, int(getattr(selected, "context_window", 0) or DEFAULT_CONTEXT_LIMIT))
-    context_bar = progress_bar(current=context_tokens, total=context_limit, width=10)
+    context_bar = progress_bar(current=context_tokens, total=context_limit)
 
     if context_limit > 0:
         if state.mascot_hooks is not None:
@@ -242,20 +242,20 @@ def build_status_line(state, extra: str = "") -> str:
 
         if provider is not None and provider.descriptor.capabilities.usage_reporting and provider.authenticated:
             usage = service.usage(provider_id=api_id).values
-            provider_balance = f" · {format_provider_usage(usage=usage)}"
+            provider_balance = f"{settings.get(key='symbols.separator')}{format_provider_usage(usage=usage)}"
         elif provider is not None and provider.descriptor.capabilities.composite:
             balance = service.execute(
                 command=ProviderCommand(provider_id=api_id, action="router_balance")
             )
-            provider_balance = f" · {balance:g}$"
+            provider_balance = f"{settings.get(key='symbols.separator')}{balance:g}$"
         elif provider is not None:
             balance = service.usage(provider_id=api_id).values["balance"]
-            provider_balance = f" · {balance:g}$"
+            provider_balance = f"{settings.get(key='symbols.separator')}{balance:g}$"
 
     provider_prefix = ""
 
     if api_id:
-        provider_prefix = f"⌁ {api_id} · "
+        provider_prefix = f"{settings.get(key='symbols.provider')} {api_id}{settings.get(key='symbols.separator')}"
 
     provider_section = f"{provider_prefix}{state.cur_model}{provider_balance}"
     context = (
@@ -268,15 +268,15 @@ def build_status_line(state, extra: str = "") -> str:
     if message_count > 0:
         message_text = f"{message_count}msg"
         io_text = (
-            f"main c{format_tokens(n=cache_tokens)} ↑{format_tokens(n=input_tokens)} "
-            f"↓{format_tokens(n=output_tokens)} ≈{format_cost(cost=session.total_cost - subagent_cost)}"
+            f"main {settings.get(key='symbols.cache_tokens')}{format_tokens(n=cache_tokens)} {settings.get(key='symbols.input_tokens')}{format_tokens(n=input_tokens)} "
+            f"{settings.get(key='symbols.output_tokens')}{format_tokens(n=output_tokens)} {settings.get(key='symbols.estimate')}{format_cost(cost=session.total_cost - subagent_cost)}"
         )
 
     if session.subagent_input_tokens or session.subagent_output_tokens or session.subagent_cache_read_tokens:
         subagent_text = (
-            f"sub c{format_tokens(n=session.subagent_cache_read_tokens)} "
-            f"↑{format_tokens(n=session.subagent_input_tokens)} ↓{format_tokens(n=session.subagent_output_tokens)} "
-            f"≈{format_cost(cost=subagent_cost)}"
+            f"sub {settings.get(key='symbols.cache_tokens')}{format_tokens(n=session.subagent_cache_read_tokens)} "
+            f"{settings.get(key='symbols.input_tokens')}{format_tokens(n=session.subagent_input_tokens)} {settings.get(key='symbols.output_tokens')}{format_tokens(n=session.subagent_output_tokens)} "
+            f"{settings.get(key='symbols.estimate')}{format_cost(cost=subagent_cost)}"
         )
 
     usage = [item for item in (message_text, io_text, subagent_text, context) if item]
@@ -284,7 +284,7 @@ def build_status_line(state, extra: str = "") -> str:
 
     budget = max(
         0,
-        shutil.get_terminal_size(fallback=(80, 24)).columns - len("─── ") - len(" ") - 3,
+        shutil.get_terminal_size(fallback=(80, 24)).columns - visible_width(s=settings.get(key="symbols.status_prefix")) - len(" ") - 3,
     )
 
     def render(
@@ -293,7 +293,7 @@ def build_status_line(state, extra: str = "") -> str:
         git_text: str,
     ) -> str:
         """Render one status-line candidate from already selected sections"""
-        parts = [f"[{provider_section}]", f"[{' · '.join(current_usage)}]"]
+        parts = [f"[{provider_section}]", f"[{settings.get(key='symbols.separator').join(current_usage)}]"]
 
         if git_text:
             parts.append(f"[{git_text}]")
@@ -301,7 +301,7 @@ def build_status_line(state, extra: str = "") -> str:
         if extra_text:
             parts.append(extra_text)
 
-        return " · ".join(parts)
+        return settings.get(key="symbols.separator").join(parts)
 
     current_usage = list(usage)
     # Capture the originating run's sink before the worker starts. A new terminal
@@ -343,6 +343,6 @@ def build_status_line(state, extra: str = "") -> str:
         )
 
     if _visible_len(value=line) > budget:
-        line = f"[{state.cur_model}{provider_balance}] · [{context}]"
+        line = f"[{state.cur_model}{provider_balance}]{settings.get(key='symbols.separator')}[{context}]"
 
     return line

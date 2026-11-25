@@ -45,8 +45,8 @@ class StreamProjection:
         """Apply one stream event to presentation state and output"""
         if isinstance(event, StreamLifecycleEvent):
             if event.kind == "started":
+                self._start(preserve_reasoning=event.index == self._message_index)
                 self._message_index = event.index
-                self._start()
             elif event.kind == "native_tools":
                 if self.block_streamer.has_active:
                     self.block_streamer.finalize()
@@ -98,19 +98,22 @@ class StreamProjection:
                 self.native_tools[event.index] = event
             self._render_live()
 
-    def _start(self) -> None:
-        """Reset render state for a new response"""
+    def _start(self, *, preserve_reasoning: bool = False) -> None:
+        """Reset response rendering while retaining reasoning on preview resets"""
         self._stop_live()
         self.text = ""
-        self.reasoning = ""
         self.completion_preview = False
         self.native_tools.clear()
         self.cancelled = False
         self.show_final = True
         self.started_at = time.monotonic()
-        self.reasoning_started_at = None
-        self.reasoning_printed = False
-        self.reasoning_item = None
+
+        if not preserve_reasoning:
+            self.reasoning = ""
+            self.reasoning_started_at = None
+            self.reasoning_printed = False
+            self.reasoning_item = None
+
         self.stored_text_end = 0
         self.block_streamer.reset()
 
@@ -219,11 +222,10 @@ class StreamProjection:
             shell.clear_dynamic(key="stream")
 
     def _active_tool(self) -> NativeToolProgress | None:
-        """Return the earliest active non-scan native call"""
+        """Return the earliest active native tool call"""
         for index in sorted(self.native_tools):
-            tool = self.native_tools[index]
-            if tool.name not in {"read", "grep"}:
-                return tool
+            return self.native_tools[index]
+
         return None
 
     def _elapsed(self) -> float:

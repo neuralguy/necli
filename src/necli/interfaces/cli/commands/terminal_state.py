@@ -20,6 +20,7 @@ from necli.application.conversation import ApiSession
 from rich.console import Console
 from rich.markup import escape
 
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.commands.helpers import InterruptController
 from necli.application.sessions.session import Session
@@ -97,5 +98,5 @@ class InteractiveState:
             self.frontend_sessions.save(session=self.session)
         except Exception as exc:
             Console().print(
-                f"  [{t(role='warning')}]⚠[/{t(role='warning')}] [dim]Save error: {escape(str(exc))}[/dim]"
+                f"  [{t(role='warning')}]{current_ui_settings().get(key='symbols.warning')}[/{t(role='warning')}] [dim]Save error: {escape(str(exc))}[/dim]"
             )

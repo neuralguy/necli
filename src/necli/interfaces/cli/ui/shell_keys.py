@@ -270,7 +270,7 @@ class ShellKeyBindings:
 
         @kb.add("c-x", eager=True)
         def ctrl_x(event) -> None:
-            """Cut the entire active input into the system clipboard"""
+            """Cancel the focused task or cut the active input into the clipboard"""
             buf = shell.input_buffer
 
             if shell.overlay is not None:
@@ -280,6 +280,14 @@ class ShellKeyBindings:
                     return
 
                 buf = shell.overlay_buffer
+            elif shell._row_focus >= 0:
+                groups = shell._focus_rows()
+
+                if shell._row_focus < len(groups):
+                    groups[shell._row_focus].cancel()
+
+                shell.invalidate()
+                return
 
             if buf.text:
                 text = buf.text

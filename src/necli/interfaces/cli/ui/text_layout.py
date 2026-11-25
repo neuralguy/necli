@@ -13,6 +13,8 @@ from prompt_toolkit.layout.utils import explode_text_fragments
 from wcwidth import iter_graphemes
 from wcwidth import width as terminal_width
 
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+
 
 def terminal_program() -> bool | str:
     """Return the terminal profile used for measured glyph widths"""
@@ -30,7 +32,7 @@ def visible_width(s: str) -> int:
     )
 
 
-def clip_visible(s: str, width: int, tail: str = "…") -> str:
+def clip_visible(s: str, width: int, tail: str | None = None) -> str:
     """Clip text to a terminal-cell width and append a tail marker"""
 
     if width <= 0:
@@ -38,6 +40,9 @@ def clip_visible(s: str, width: int, tail: str = "…") -> str:
 
     if visible_width(s=s) <= width:
         return s
+
+    if tail is None:
+        tail = current_ui_settings().get(key="symbols.ellipsis")
 
     tail_width = visible_width(s=tail)
 
@@ -60,13 +65,16 @@ def clip_visible(s: str, width: int, tail: str = "…") -> str:
     return "".join(out) + tail
 
 
-def clip_left_visible(s: str, width: int, head: str = "…") -> str:
+def clip_left_visible(s: str, width: int, head: str | None = None) -> str:
     """Clip text from the left without splitting grapheme clusters"""
     if width <= 0:
         return ""
 
     if visible_width(s=s) <= width:
         return s
+
+    if head is None:
+        head = current_ui_settings().get(key="symbols.ellipsis")
 
     head_width = visible_width(s=head)
 

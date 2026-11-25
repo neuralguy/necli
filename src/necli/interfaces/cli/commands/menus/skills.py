@@ -25,14 +25,14 @@ async def _skill_detail_menu(skill: SkillInfo, *, service: SkillService, ui: UiD
         if active:
             toggle_label = ui.localization.t(key="skills.toggle_disable")
             toggle_hint = ui.localization.t(key="skills.toggle_hint_off")
-            toggle_icon = "○"
+            toggle_icon = ui.settings.get(key="menu_icons.disabled")
             toggle_style = "warning"
             status = ui.localization.t(key="skills.active")
             status_style = "success"
         else:
             toggle_label = ui.localization.t(key="skills.toggle_enable")
             toggle_hint = ui.localization.t(key="skills.toggle_hint_on")
-            toggle_icon = "●"
+            toggle_icon = ui.settings.get(key="menu_icons.enabled")
             toggle_style = "success"
             status = ui.localization.t(key="skills.inactive")
             status_style = "muted"
@@ -53,14 +53,14 @@ async def _skill_detail_menu(skill: SkillInfo, *, service: SkillService, ui: UiD
                     {
                         "label": ui.localization.t(key="skills.edit"),
                         "hint": editor_command(),
-                        "icon": "✎",
+                        "icon": ui.settings.get(key="menu_icons.edit"),
                         "icon_style": "dim",
                         "action": "edit",
                     },
                     {
                         "label": ui.localization.t(key="api.delete"),
                         "hint": ui.localization.t(key="api.delete_permanent"),
-                        "icon": "✗",
+                        "icon": ui.settings.get(key="menu_icons.deny"),
                         "icon_style": "error",
                         "action": "delete",
                     },
@@ -170,11 +170,11 @@ async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell
 
             if active:
                 active_count += 1
-                icon = "●"
+                icon = ui.settings.get(key="menu_icons.enabled")
                 icon_style = "success"
                 badge = ui.localization.t(key="skills.active")
             else:
-                icon = "·"
+                icon = ui.settings.get(key="menu_icons.unknown")
                 icon_style = "dim"
                 badge = ""
 
@@ -204,7 +204,7 @@ async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell
         choice = await card_menu(
             items=items,
             title=ui.localization.t(key="skills.title"),
-            facts=[f"{len(skills)} · {active_count} {ui.localization.t(key='skills.active')}"],
+            facts=[f"{len(skills)}{ui.settings.get(key='symbols.separator')}{active_count} {ui.localization.t(key='skills.active')}"],
             ui=ui, shell=shell,
         )
 

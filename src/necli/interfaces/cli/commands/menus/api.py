@@ -18,9 +18,9 @@ from necli.interfaces.cli.commands.menus._style import (
 )
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.interfaces.cli.ui.configuration.i18n import t as _
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.menu import (
-    ROW_INDENT,
     Palette,
     _normalize_panel_key,
     _run_panel,
@@ -96,7 +96,7 @@ def _provider_rows(providers, active_api: str, *, services: FrontendServices) ->
         models_count = len(provider.models)
 
         if provider.descriptor.id == active_api:
-            badge, style = "● " + _(key="common.active"), "success"
+            badge, style = current_ui_settings().get(key="menu_icons.enabled") + " " + _(key="common.active"), "success"
         elif provider.authenticated and models_count:
             badge, style = _(key="common.ready"), "dim"
         elif not provider.authenticated:
@@ -194,7 +194,7 @@ async def _provider_menu(
         if badge_w:
             badge_space = badge_w + 2
 
-        free = width - ROW_INDENT - 1 - badge_space
+        free = width - ui.settings.get(key="spacing.menu_row_indent") - 1 - badge_space
         hint_w = max(0, min(hint_w, free - label_w - models_w - balance_w - 16))
 
         if hint_w < 8:
@@ -270,12 +270,12 @@ async def _provider_menu(
                     current_weekly_label = oauth_weekly_label()
 
                 if oauth_connected and current_weekly_label:
-                    oauth_hint = f"{oauth_hint} · {current_weekly_label}"
+                    oauth_hint = f"{oauth_hint}{current_ui_settings().get(key='symbols.separator')}{current_weekly_label}"
 
                 lines.append(
                     row_line(
                         cells=[
-                            ("◉ " + oauth_label, pal.success),
+                            (ui.settings.get(key="menu_icons.provider") + " " + oauth_label, pal.success),
                             ("  " + oauth_hint, pal.dim),
                         ],
                         width=width,
@@ -309,7 +309,7 @@ async def _provider_menu(
             active_style = ""
 
             if is_active:
-                active_icon = "● "
+                active_icon = ui.settings.get(key="menu_icons.enabled") + " "
                 active_style = pal.success
 
             cells = [
@@ -385,7 +385,7 @@ async def _provider_menu(
     result_pos = await _run_panel(
         render_fn=render_fn,
         hint_text=key_hints(
-            ("type", "to search"), ("↑↓", "move"), ("enter", "open"), ("esc", "close")
+            ("type", ui.localization.t(key="menu.action_search")), ("↑↓", ui.localization.t(key="menu.action_move")), ("enter", ui.localization.t(key="menu.action_open")), ("esc", ui.localization.t(key="menu.action_close"))
         ),
         total=total,
         initial_selected=initial_pos,
@@ -554,7 +554,7 @@ async def _api_model_add(provider_id: str, *, services: FrontendServices, shell:
 async def _api_model_edit(provider_id: str, model, *, services: FrontendServices, shell: "Shell", ui: UiDependencies):
     """Edit one configured provider model"""
 
-    head = f"{model.display_name} · "
+    head = f"{model.display_name}{current_ui_settings().get(key='symbols.separator')}"
     display_name = await overlays.ask_text(
         f"{head}{_(key='api.field_display_name')}:",
         default=model.display_name,
@@ -680,7 +680,7 @@ async def _api_provider_edit(provider_id: str, *, services: FrontendServices, sh
         return
 
     configuration = view.configuration
-    head = f"{view.descriptor.name} · "
+    head = f"{view.descriptor.name}{current_ui_settings().get(key='symbols.separator')}"
     name = await overlays.ask_text(
         f"{head}{_(key='api.field_name')}:",
         default=view.descriptor.name,
@@ -745,13 +745,13 @@ async def _api_provider_edit(provider_id: str, *, services: FrontendServices, sh
     services=services)
 
 
-def _mask_api_key(api_key: str) -> str:
+def _mask_api_key(api_key: str, *, ui: UiDependencies) -> str:
     """Mask a credential for menu display"""
 
     if len(api_key) <= 10:
-        return "•" * len(api_key)
+        return ui.settings.get(key="symbols.password") * len(api_key)
 
-    return f"{api_key[:6]}…{api_key[-4:]}"
+    return f"{api_key[:6]}{ui.settings.get(key='symbols.ellipsis')}{api_key[-4:]}"
 
 
 def _key_badge(item: dict) -> str:
@@ -772,7 +772,7 @@ def _key_badge(item: dict) -> str:
     if item.get("proxy"):
         parts.append(item["proxy"])
 
-    return " · ".join(parts)
+    return current_ui_settings().get(key="symbols.separator").join(parts)
 
 
 def _refresh_active_api_session(pid: str, active_api: str, *, services: FrontendServices) -> None:
@@ -793,15 +793,15 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
 
         for item in credentials:
             if item.get("main"):
-                icon = "★"
+                icon = ui.settings.get(key="menu_icons.favorite")
             else:
                 icon = " "
 
             if item.get("name"):
                 label = item["name"]
-                hint = _mask_api_key(api_key=item["key"])
+                hint = _mask_api_key(api_key=item["key"], ui=ui)
             else:
-                label = _mask_api_key(api_key=item["key"])
+                label = _mask_api_key(api_key=item["key"], ui=ui)
                 hint = ""
 
             items.append(
@@ -817,7 +817,7 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
 
         items.append(
             {
-                "icon": "+",
+                "icon": ui.settings.get(key="menu_icons.add"),
                 "icon_style": "accent",
                 "role": "accent",
                 "label": _(key="api.add_key"),
@@ -887,49 +887,49 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
 
         actions = [
             {
-                "icon": "✎",
+                "icon": ui.settings.get(key="menu_icons.edit"),
                 "icon_style": "accent",
                 "action": True,
                 "label": _(key="api.key_rename"),
                 "hint": name_hint,
             },
             {
-                "icon": "⇄",
+                "icon": ui.settings.get(key="menu_icons.switch"),
                 "icon_style": "info",
                 "action": True,
                 "label": _(key="api.key_change_proxy"),
                 "hint": proxy_hint,
             },
             {
-                "icon": "★",
+                "icon": ui.settings.get(key="menu_icons.favorite"),
                 "icon_style": "warning",
                 "action": True,
                 "label": _(key="api.key_make_primary"),
                 "hint": _(key="api.key_primary_hint"),
             },
             {
-                "icon": "$",
+                "icon": ui.settings.get(key="menu_icons.balance"),
                 "icon_style": "success",
                 "action": True,
                 "label": _(key="api.key_balance"),
                 "hint": _key_badge(item=current),
             },
             {
-                "icon": "#",
+                "icon": ui.settings.get(key="menu_icons.rate"),
                 "icon_style": "purple",
                 "action": True,
                 "label": _(key="api.key_rpm"),
                 "hint": rpm_hint,
             },
             {
-                "icon": "◉",
+                "icon": ui.settings.get(key="menu_icons.provider"),
                 "icon_style": "warning",
                 "action": True,
                 "label": _(key="api.key_show"),
                 "hint": _(key="api.key_show_hint"),
             },
             {
-                "icon": "×",
+                "icon": ui.settings.get(key="menu_icons.delete"),
                 "icon_style": "error",
                 "role": "error",
                 "action": True,
@@ -945,13 +945,14 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
 
         action = await card_menu(
             items=actions,
-            title=current["name"] or _mask_api_key(api_key=current["key"]),
+            title=current["name"] or _mask_api_key(api_key=current["key"], ui=ui),
             status=status,
             status_style="warning",
             facts=[
                 facts_line(
-                    _mask_api_key(api_key=current["key"]),
+                    _mask_api_key(api_key=current["key"], ui=ui),
                     _key_badge(item=current),
+                    ui=ui,
                 )
             ],
             shell=shell,
@@ -1097,7 +1098,7 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
             confirmed = await confirm_delete(
                 question=_(
                     key="api.key_delete_q",
-                    key_value=_mask_api_key(api_key=current["key"]),
+                    key_value=_mask_api_key(api_key=current["key"], ui=ui),
                 ),
                 shell=shell,
                 ui=ui,
@@ -1181,7 +1182,7 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
 
         if is_active:
             use_label = _(key="api.switch_model")
-            status = f"● {_(key='common.active')}"
+            status = f"{ui.settings.get(key='menu_icons.enabled')} {_(key='common.active')}"
             status_style = "success"
         else:
             use_label = _(key="api.use")
@@ -1194,7 +1195,7 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             key_style = "warning"
 
         use_action = {
-            "icon": "●",
+            "icon": ui.settings.get(key="menu_icons.enabled"),
             "icon_style": "success",
             "role": "success",
             "action": True,
@@ -1202,7 +1203,7 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             "hint": hint,
         }
         models_action = {
-            "icon": "▦",
+            "icon": ui.settings.get(key="menu_icons.models"),
             "icon_style": "info",
             "action": True,
             "label": _(key="api.manage_models"),
@@ -1211,14 +1212,14 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
         provider_actions = [
             use_action,
             {
-                "icon": "◆",
+                "icon": ui.settings.get(key="menu_icons.router"),
                 "icon_style": key_style,
                 "action": True,
                 "label": "Manage keys",
-                "hint": f"{len(credentials)} key(s) · balance: {balance_status}",
+                "hint": f"{len(credentials)} key(s){current_ui_settings().get(key='symbols.separator')}balance: {balance_status}",
             },
             {
-                "icon": "✎",
+                "icon": ui.settings.get(key="menu_icons.edit"),
                 "icon_style": "accent",
                 "action": True,
                 "label": _(key="api.edit_provider"),
@@ -1226,28 +1227,28 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             },
             models_action,
             {
-                "icon": "◉",
+                "icon": ui.settings.get(key="menu_icons.provider"),
                 "icon_style": cache_style,
                 "action": True,
                 "label": _(key="api.prompt_cache"),
                 "hint": cache_status,
             },
             {
-                "icon": "≋",
+                "icon": ui.settings.get(key="menu_icons.limits"),
                 "icon_style": streaming_style,
                 "action": True,
                 "label": _(key="api.streaming"),
                 "hint": streaming_status,
             },
             {
-                "icon": "↻",
+                "icon": ui.settings.get(key="menu_icons.refresh"),
                 "icon_style": "info",
                 "action": True,
                 "label": _(key="api.refresh_models"),
                 "hint": _(key="api.refresh_hint"),
             },
             {
-                "icon": "×",
+                "icon": ui.settings.get(key="menu_icons.delete"),
                 "icon_style": "error",
                 "role": "error",
                 "action": True,
@@ -1261,21 +1262,21 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
                 use_action,
                 models_action,
                 {
-                    "icon": "↻",
+                    "icon": ui.settings.get(key="menu_icons.refresh"),
                     "icon_style": "info",
                     "action": True,
                     "label": _(key="api.refresh_models"),
                     "hint": _(key="api.refresh_hint"),
                 },
                 {
-                    "icon": "≋",
+                    "icon": ui.settings.get(key="menu_icons.limits"),
                     "icon_style": streaming_style,
                     "action": True,
                     "label": _(key="api.streaming"),
                     "hint": streaming_status,
                 },
                 {
-                    "icon": "×",
+                    "icon": ui.settings.get(key="menu_icons.delete"),
                     "icon_style": "error",
                     "role": "error",
                     "action": True,
@@ -1294,13 +1295,14 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             status=status,
             status_style=status_style,
             facts=[
-                facts_line(f"id: {pid}", f"type: {provider.configuration.get('type', '')}", provider.base_url),
-                facts_line(key_status, f"balance: {balance_status}"),
+                facts_line(f"id: {pid}", f"type: {provider.configuration.get('type', '')}", provider.base_url, ui=ui),
+                facts_line(key_status, f"balance: {balance_status}", ui=ui),
                 facts_line(
                     f"{_(key='api.prompt_cache')}: {cache_status}",
                     f"{_(key='api.streaming')}: {streaming_status}",
+                    ui=ui,
                 ),
-                facts_line(f"{_(key='api.col_models')}: {model_names}"),
+                facts_line(f"{_(key='api.col_models')}: {model_names}", ui=ui),
             ],
             shell=shell,
             ui=ui,
@@ -1536,13 +1538,13 @@ async def api_sync_models(provider_id: str | None = None, *, services: FrontendS
     choice = await card_menu(
         items=[
             {
-                "icon": "+",
+                "icon": ui.settings.get(key="menu_icons.add"),
                 "icon_style": "accent",
                 "label": _(key="api.refresh_add_only"),
                 "hint": _(key="api.refresh_add_only_hint"),
             },
             {
-                "icon": "↻",
+                "icon": ui.settings.get(key="menu_icons.refresh"),
                 "icon_style": "info",
                 "label": _(key="api.refresh_replace"),
                 "hint": _(key="api.refresh_replace_hint"),
@@ -1601,7 +1603,7 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
         ]
         items.append(
             {
-                "icon": "+",
+                "icon": ui.settings.get(key="menu_icons.add"),
                 "icon_style": "accent",
                 "role": "accent",
                 "label": _(key="api.add_model"),
@@ -1611,7 +1613,7 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
         )
         items.append(
             {
-                "icon": "×",
+                "icon": ui.settings.get(key="menu_icons.delete"),
                 "icon_style": "error",
                 "role": "error",
                 "label": _(key="api.delete_selected"),
@@ -1623,7 +1625,7 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
         choice, checked = await card_menu(
             items=items,
             title=_(key="api.models_title", name=provider.descriptor.name),
-            facts=[f"{len(provider.models)} · {_(key='menu.model_subtitle')}"],
+            facts=[f"{len(provider.models)}{current_ui_settings().get(key='symbols.separator')}{_(key='menu.model_subtitle')}"],
             multi=True,
             shell=shell,
             ui=ui,
@@ -1666,6 +1668,7 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
                     model.model_id,
                     f"${model.input_price:.2f}/${model.output_price:.2f}",
                     _ctx_short(n=model.context_window),
+                    ui=ui,
                 )
             ],
             shell=shell,

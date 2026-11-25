@@ -30,7 +30,7 @@ async def insights_reports_interactive(
         choice = await card_menu(
             items=items,
             title=localize(key="insights.reports.title"),
-            facts=[facts_line(localize(key="insights.reports.count"), str(len(reports)))],
+            facts=[facts_line(localize(key="insights.reports.count"), str(len(reports)), ui=ui)],
             shell=shell, ui=ui,
         )
         if choice is None:
@@ -46,7 +46,7 @@ async def insights_reports_interactive(
                  "hint": localize(key="insights.reports.delete_hint"), "action": True},
             ],
             title=report.name,
-            facts=[facts_line(str(report))],
+            facts=[facts_line(str(report), ui=ui)],
             expand=True,
             shell=shell, ui=ui,
         )

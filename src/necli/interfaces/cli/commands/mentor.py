@@ -253,7 +253,7 @@ def _parse_verdict(report: str) -> MentorEvaluation:
     )
 
 
-def _available_models(*, services: FrontendServices) -> tuple[list[ModelConfigurationView], list[str], list[str]]:
+def _available_models(*, services: FrontendServices, ui) -> tuple[list[ModelConfigurationView], list[str], list[str]]:
     """Return models from every enabled provider with display metadata"""
     service = services.providers
     active_provider = str(services.settings.get(key="active_api", default=""))
@@ -280,7 +280,7 @@ def _available_models(*, services: FrontendServices) -> tuple[list[ModelConfigur
 
         if provider.descriptor.capabilities.usage_reporting:
             usage = service.usage(provider_id=provider.descriptor.id)
-            provider_label = f"{provider_label} · {format_provider_usage(usage=usage.values)}"
+            provider_label = f"{provider_label}{ui.settings.get(key='symbols.separator')}{format_provider_usage(usage=usage.values)}"
 
         for model in provider.models:
             models.append(model)
@@ -344,7 +344,7 @@ async def configure_mentor(*, services: FrontendServices, shell, ui) -> Mentor |
     if saved is not None and choice == 0:
         provider_id, model_id, model_label = saved
     else:
-        models, providers, labels = _available_models(services=services)
+        models, providers, labels = _available_models(services=services, ui=ui)
 
         if not models:
             return None
@@ -368,7 +368,7 @@ async def configure_mentor(*, services: FrontendServices, shell, ui) -> Mentor |
 
         provider_id = providers[model_choice]
         model_id = models[model_choice].model_id
-        model_label = f"{labels[model_choice].split(' · ', 1)[0]} / {models[model_choice].display_name}"
+        model_label = f"{services.providers.get_provider(provider_id=provider_id).descriptor.name} / {models[model_choice].display_name}"
 
     text = await ask_text(label=translate(key="mentor.instructions"), shell=shell, ui=ui)
 

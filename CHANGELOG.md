@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.7.0] — 2026-10-17
+
+Version 3.7 moves the entire interface into TOML themes and removes hardcoded presentation
+
+### Changed
+
+- **The interface is fully described by TOML theme files**, making custom themes straightforward
+- **Hardcoded presentation values were removed from the source** across several cleanup passes
+- **The `implement` role defaults to the helper model**
+- **Autoprune compression is presented exactly like manual compression**
+- **`Ctrl+X` acts by focus**, clearing input or stopping the focused task
+- The Git menu swaps Enter and Space actions, and streaming tool animations were unified
+
+### Fixed
+
+- Fixed `/tools` executing without waiting for the agent queue
+- Fixed empty lines in file-creation output
+- Fixed thoughts disappearing from the interface
+
 ## [3.6.0] — 2026-10-16
 
 Version 3.6 splits settings into dedicated commands and stabilizes Windows and Telegram

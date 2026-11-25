@@ -55,7 +55,7 @@ async def _pick_routes(*, services: FrontendServices, ui: UiDependencies, shell:
         items=[
             {
                 "label": model.display_name,
-                "hint": f"{provider_name} · {model.model_id}",
+                "hint": f"{provider_name}{ui.settings.get(key='symbols.separator')}{model.model_id}",
                 "cols": [f"${model.input_price:.2f}", f"${model.output_price:.2f}"],
             }
             for _route, model, provider_name in available
@@ -105,12 +105,12 @@ def _next_router_id(routers: list[dict]) -> str:
     return f"router-{index}"
 
 
-def _route_title(*, route: dict, services: FrontendServices) -> tuple[str, str]:
+def _route_title(*, route: dict, services: FrontendServices, ui: UiDependencies) -> tuple[str, str]:
     """Return display name and provider details for one router route"""
     provider = services.providers.get_provider(provider_id=route["provider_id"])
 
     if provider is None:
-        return route["model_id"], f"{route['provider_id']} · {route['model_id']}"
+        return route["model_id"], facts_line(route["provider_id"], route["model_id"], ui=ui)
 
     model = next(
         (model for model in provider.models if model.model_id == route["model_id"]),
@@ -122,7 +122,7 @@ def _route_title(*, route: dict, services: FrontendServices) -> tuple[str, str]:
     else:
         name = model.display_name
 
-    return name, f"{provider.descriptor.name} · {route['model_id']}"
+    return name, facts_line(provider.descriptor.name, route["model_id"], ui=ui)
 
 
 async def _create_router(*, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
@@ -165,7 +165,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
         items: list[dict] = []
 
         for index, route in enumerate(router["routes"]):
-            label, hint = _route_title(services=services, route=route)
+            label, hint = _route_title(services=services, route=route, ui=ui)
             items.append({"label": f"{index + 1}. {label}", "hint": hint})
 
         mode_key = "routers.sequential"
@@ -181,7 +181,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
         items.extend(
             [
                 {
-                    "icon": "☷",
+                    "icon": ui.settings.get(key="menu_icons.plan"),
                     "icon_style": "info",
                     "action": True,
                     "label": translate(key="routers.change_models"),
@@ -190,7 +190,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
                 {"label": translate(key="routers.timeout"), "hint": timeout_label, "action": True},
                 {"label": translate(key="routers.mode"), "hint": translate(key=mode_key), "action": True},
                 {
-                    "icon": "×",
+                    "icon": ui.settings.get(key="menu_icons.delete"),
                     "icon_style": "error",
                     "role": "error",
                     "action": True,
@@ -319,11 +319,12 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
                     "action": True,
                 },
             ],
-            title=_route_title(services=services, route=router["routes"][choice])[0],
+            title=_route_title(services=services, route=router["routes"][choice], ui=ui)[0],
             facts=[
                 facts_line(
                     translate(key="routers.position", n=choice + 1),
                     translate(key="routers.total", n=route_count),
+                    ui=ui,
                 )
             ],
             shell=shell,
@@ -364,7 +365,7 @@ async def routers_interactive(*, services: FrontendServices, ui: UiDependencies,
             {
                 "label": router["name"],
                 "hint": " → ".join(
-                    _route_title(services=services, route=route)[0] for route in router["routes"]
+                    _route_title(services=services, route=route, ui=ui)[0] for route in router["routes"]
                 ),
                 "cols": [
                     f"{service.execute(ProviderCommand(provider_id=router['id'], action='router_balance')):g}$"

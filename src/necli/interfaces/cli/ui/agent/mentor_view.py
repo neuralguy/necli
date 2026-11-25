@@ -4,12 +4,14 @@ import asyncio
 import time
 from collections.abc import Callable
 
+from rich import box
 from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
 
 from necli.application.agent.subagents.control import SubagentControl
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
 from necli.interfaces.cli.ui.agent.subagent_renderer import execution_lines
@@ -38,7 +40,7 @@ class MentorView:
             prompt=self.text,
             model_label=self.model_label,
             phase="Mentor",
-            label=f"Review {len(self.buffers) + 1}",
+            label=tr(key="mentor.review_n", n=len(self.buffers) + 1),
             role="mentor",
             control=self._control_factory(),
         )
@@ -138,14 +140,14 @@ class MentorOverlay(Overlay):
 
             lines.append(
                 Text(
-                    f"Review {index + 1}",
-                    style=f"bold {t(role='magenta')}",
+                    tr(key="mentor.review_n", n=index + 1),
+                    style=f"{ui_for_render().get(path='styles.strong')} {t(role='magenta')}",
                 )
             )
             lines.extend(execution_lines(buffer=buffer, width=inner, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines))
 
         if not lines:
-            lines.append(Text(f"  {tr(key='mentor.no_reviews')}", style="dim"))
+            lines.append(Text(f"  {tr(key='mentor.no_reviews')}", style=ui_for_render().get(path="styles.secondary")))
 
         self._total = len(lines)
         self._page = max(1, budget - 4)
@@ -162,7 +164,10 @@ class MentorOverlay(Overlay):
             visible.append(Text(""))
 
         title = clip_visible(
-            s=f" 🎓 {self._view.text} · {self._view.model_label}",
+            s=(
+                f" {ui_for_render().get(path='symbols.mentor')} {self._view.text}"
+                f"{ui_for_render().get(path='symbols.separator')}{self._view.model_label}"
+            ),
             width=max(8, width - 2),
         )
 
@@ -174,18 +179,22 @@ class MentorOverlay(Overlay):
             border = t(role="magenta")
 
         return Panel(
-            Group(*visible),
+            renderable=Group(*visible),
+            box=getattr(box, ui_for_render().get(path="borders.notice")),
             title=f"{title} ",
             title_align="left",
             border_style=border,
-            padding=(0, 1),
+            padding=tuple(ui_for_render().get(path="paddings.notice")),
             width=width,
             height=max(3, budget),
         )
 
     def hint(self) -> str:
         """Return overlay navigation help"""
-        return tr(key="mentor.overlay_hint")
+        return ui_for_render().get(path="symbols.separator").join(
+            tr(key=key)
+            for key in ("mentor.hint_scroll", "mentor.hint_page", "mentor.hint_close")
+        )
 
     def handle_key(self, key: str, event) -> bool:
         """Handle overlay navigation and closing"""

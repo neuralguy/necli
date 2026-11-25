@@ -6,6 +6,8 @@ from rich.errors import MarkupError
 from rich.markup import escape
 from rich.text import Text
 
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+
 
 def styled_count_text(
     message: str,
@@ -13,9 +15,12 @@ def styled_count_text(
     *,
     prefix: str = "",
     base_style: str = "",
-    number_style: str = "bold",
+    number_style: str | None = None,
 ) -> Text:
     """Style a count embedded in a translated message"""
+    if number_style is None:
+        number_style = ui_for_render().get(path="styles.strong")
+
     result = Text(prefix + message, style=base_style)
     marker = str(n)
     start = message.find(marker)
@@ -31,9 +36,12 @@ def inline_markdown_text(
     text: str,
     *,
     base_style: str = "",
-    code_style: str = "cyan",
+    code_style: str | None = None,
 ) -> Text:
     """Render supported inline Markdown while preserving a caller-provided base style"""
+    if code_style is None:
+        code_style = ui_for_render().get(path="styles.inline_code")
+
     source = text
 
     # This pattern matches Markdown image or link syntax and captures the visible label

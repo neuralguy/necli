@@ -1,0 +1,18 @@
+extend = "../base.toml"
+
+[colors]
+accent = "#89b4fa"
+success = "#a6e3a1"
+warning = "#f9e2af"
+error = "#f38ba8"
+info = "#94e2d5"
+magenta = "#f5c2e7"
+purple = "#cba6f7"
+muted = "#45475a"
+dim_text = "#6c7086"
+bar_filled = "#cba6f7"
+bg_code = "#1e1e2e"
+bg_output = "#181825"
+bg_select = "#313244"
+fg_primary = "#cdd6f4"
+dim_alt = "#7f849c"

@@ -1,23 +1,27 @@
 import json
 import re
 
-from necli.core.models.tools import ToolCall, ToolResult
-from necli.core.ports.tokens import TokenCounter
-from necli.interfaces.shared.localization import Localization
 from rich.text import Text
 
+from necli.core.models.tools import ToolCall, ToolResult
+from necli.core.ports.tokens import TokenCounter
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.formatting import format_tokens
 from necli.interfaces.cli.ui.text_layout import clip_visible
+from necli.interfaces.shared.localization import Localization
 
 
 def file_link_style(raw_path: str, base_color: str, *, resolve_path) -> str:
     """Build Rich link styling for one filesystem path"""
     if not raw_path:
-        return f"bold {base_color}"
+        return f"{ui_for_render().get(path='styles.strong')} {base_color}"
 
-    return f"bold underline {base_color} link {resolve_path(path=raw_path).resolve().as_uri()}"
+    return (
+        f"{ui_for_render().get(path='styles.file_link')} {base_color} "
+        f"link {resolve_path(path=raw_path).resolve().as_uri()}"
+    )
 
 
 def format_elapsed(elapsed: float, *, localization: Localization) -> str:
@@ -28,16 +32,18 @@ def format_elapsed(elapsed: float, *, localization: Localization) -> str:
     return " " + localization.format_duration(seconds=elapsed, decimal_seconds=True)
 
 
-def format_tool_tokens(call: ToolCall | None, result: ToolResult, *, token_counter: TokenCounter) -> str:
-    """Format aggregate tool-result token usage"""
-    read_tools = {
-        "read",
-        "grep",
-        "web_search",
-        "web_fetch",
-        "skill",
-    }
+def format_tool_tokens(
+    call: ToolCall | None,
+    result: ToolResult,
+    *,
+    token_counter: TokenCounter,
+    ui: UiDependencies,
+) -> str:
+    """Format aggregate tool-result token usage with the configured markers"""
+    read_tools = {"read", "grep", "web_search", "web_fetch", "skill"}
     write_tools = {"create_file", "patch_file"}
+    input_symbol = ui.settings.get(key="symbols.input_tokens")
+    output_symbol = ui.settings.get(key="symbols.output_tokens")
     tool_name = result.name
     args: dict = {}
 
@@ -46,34 +52,28 @@ def format_tool_tokens(call: ToolCall | None, result: ToolResult, *, token_count
         args = call.args
 
     if tool_name == "memory":
-        action = str(args.get("action", ""))
-
-        if action in ("list", "read"):
-            return f" ↑{format_tokens(n=token_counter.count(text=result.output))}"
-
-        payload = json.dumps(args, ensure_ascii=False, default=str)
-        return f" ↓{format_tokens(n=token_counter.count(text=payload))}"
+        if str(args.get("action", "")) in ("list", "read"):
+            read_tools.add(tool_name)
+        else:
+            write_tools.add(tool_name)
 
     if tool_name in ("docx", "pptx"):
-        action = str(args.get("action", "")).lower()
-
-        if action == "inspect":
-            return f" ↑{format_tokens(n=token_counter.count(text=result.output))}"
-
-        payload = json.dumps(args, ensure_ascii=False, default=str)
-        return f" ↓{format_tokens(n=token_counter.count(text=payload))}"
+        if str(args.get("action", "")).lower() == "inspect":
+            read_tools.add(tool_name)
+        else:
+            write_tools.add(tool_name)
 
     if tool_name in read_tools:
-        return f" ↑{format_tokens(n=token_counter.count(text=result.output))}"
-
-    if tool_name in write_tools:
-        payload = json.dumps(args, ensure_ascii=False, default=str)
-        return f" ↓{format_tokens(n=token_counter.count(text=payload))}"
+        return f" {input_symbol}{format_tokens(n=token_counter.count(text=result.output))}"
 
     payload = json.dumps(args, ensure_ascii=False, default=str)
+
+    if tool_name in write_tools:
+        return f" {output_symbol}{format_tokens(n=token_counter.count(text=payload))}"
+
     return (
-        f" ↑{format_tokens(n=token_counter.count(text=result.output))}"
-        f" ↓{format_tokens(n=token_counter.count(text=payload))}"
+        f" {input_symbol}{format_tokens(n=token_counter.count(text=result.output))}"
+        f" {output_symbol}{format_tokens(n=token_counter.count(text=payload))}"
     )
 
 
@@ -82,15 +82,13 @@ def tasks_preview(*, result: ToolResult, expanded: bool, ui: UiDependencies) -> 
     jobs = result.data["shell_jobs"]
     runs = result.data["subagent_runs"]
     rows = []
-    summary = f"{len(jobs)} shell jobs · {len(runs)} subagent runs"
+    separator = ui.settings.get(key="symbols.separator")
+    summary = f"{ui.localization.t(key='tasks.shell_jobs', n=len(jobs))}{separator}{ui.localization.t(key='tasks.subagent_runs', n=len(runs))}"
 
     if not jobs and not runs:
-        summary = "No matching tasks"
+        summary = ui.localization.t(key="tasks.no_matches")
 
-        if ui.localization.get_lang() == "ru":
-            summary = "Нет подходящих задач"
-
-    rows.append(Text(f"  ⎿ {summary}", style=t(role="info", settings=ui.settings)))
+    rows.append(Text(f"  {ui.settings.get(key='symbols.summary_prefix')}{summary}", style=t(role="info", settings=ui.settings)))
 
     for job in jobs:
         duration = ui.localization.format_duration(seconds=job["elapsed_seconds"], decimal_seconds=True)
@@ -98,7 +96,12 @@ def tasks_preview(*, result: ToolResult, expanded: bool, ui: UiDependencies) -> 
         rows.append(Text(f"        {job['command']}", style=t(role="fg_primary", settings=ui.settings)))
 
         if expanded:
-            rows.append(Text(f"        cwd: {job['cwd']} · exit: {job['exit_code']} · cancel: {job['cancel_requested']}", style=t(role="dim_text", settings=ui.settings)))
+            rows.append(Text(
+                f"        {ui.localization.t(key='tasks.cwd')}: {job['cwd']}{separator}"
+                f"{ui.localization.t(key='tasks.exit')}: {job['exit_code']}"
+                f"{separator}{ui.localization.t(key='tasks.cancel')}: {job['cancel_requested']}",
+                style=t(role="dim_text", settings=ui.settings),
+            ))
 
             for line in job["output"].splitlines():
                 rows.append(Text(f"        {line}"))
@@ -109,18 +112,27 @@ def tasks_preview(*, result: ToolResult, expanded: bool, ui: UiDependencies) -> 
         rows.append(Text(f"        ID: {run['id']}", style=t(role="dim_text", settings=ui.settings)))
 
         for phase in run["phases"]:
-            rows.append(Text(f"        {phase['name']}  [{phase['status']}]", style=f"bold {t(role='fg_primary', settings=ui.settings)}"))
+            rows.append(Text(f"        {phase['name']}  [{phase['status']}]", style=f"{ui.settings.get(key='styles.strong')} {t(role='fg_primary', settings=ui.settings)}"))
 
             for worker in run["workers"]:
                 if worker["index"] not in phase["workers"]:
                     continue
 
                 label = worker.get("label") or worker["role"]
-                rows.append(Text(f"          #{worker['index']} {label}  [{worker['status']}]  {worker['role']} · {worker['model_label']}", style=t(role="fg_primary", settings=ui.settings)))
+                rows.append(Text(
+                    f"          #{worker['index']} {label}  [{worker['status']}]  "
+                    f"{worker['role']}{separator}{worker['model_label']}",
+                    style=t(role="fg_primary", settings=ui.settings),
+                ))
 
                 if expanded:
                     dependencies = worker.get("depends_on", [])
-                    rows.append(Text(f"            dependencies: {dependencies} · iteration: {worker['iteration']} · cancel: {worker['cancel_requested']}", style=t(role="dim_text", settings=ui.settings)))
+                    rows.append(Text(
+                        f"            {ui.localization.t(key='tasks.dependencies')}: {dependencies}{separator}"
+                        f"{ui.localization.t(key='tasks.iteration')}: {worker['iteration']}{separator}"
+                        f"{ui.localization.t(key='tasks.cancel')}: {worker['cancel_requested']}",
+                        style=t(role="dim_text", settings=ui.settings),
+                    ))
                     rows.append(Text(f"            {worker['prompt']}"))
 
                     for call in worker["calls"]:
@@ -137,7 +149,7 @@ def tasks_preview(*, result: ToolResult, expanded: bool, ui: UiDependencies) -> 
     if not expanded and len(rows) > 9:
         hidden = len(rows) - 9
         rows = rows[:9]
-        rows.append(Text(f"      {hidden} more rows · Ctrl+O", style=t(role="dim_text", settings=ui.settings)))
+        rows.append(Text(f"      {ui.localization.t(key='tasks.more_rows', n=hidden)}{separator}Ctrl+O", style=t(role="dim_text", settings=ui.settings)))
 
     return rows
 
@@ -158,7 +170,7 @@ def compact_title_text(
     ui: UiDependencies,
 ) -> Text:
     """Build the title line for a compact tool block"""
-    display_name, color = display_metadata(tool_name=tool_name, default=("● Tool", "yellow"))
+    display_name, color = display_metadata(tool_name=tool_name)
     is_background_shell = tool_name == "shell" and args.get("background") is True
 
     if is_background_shell:
@@ -182,7 +194,7 @@ def compact_title_text(
     txt = Text()
 
     if is_background_shell:
-        txt.append("⌛︎", style=t(role="dim_text", settings=ui.settings))
+        txt.append(ui.settings.get(key="symbols.hourglass"), style=t(role="dim_text", settings=ui.settings))
 
     raw_path = args.get("path", "")
 
@@ -242,7 +254,7 @@ def compact_title_text(
         arg_disp = args.get("command", "")
 
     if arg_disp:
-        txt.append(f"{display_name}(", style=f"bold {color}")
+        txt.append(f"{display_name}(", style=f"{ui.settings.get(key='styles.strong')} {color}")
         link_path: str | None = None
 
         if is_file_path:
@@ -254,11 +266,11 @@ def compact_title_text(
         if link_path:
             txt.append(arg_disp, style=link_style(raw_path=link_path, base_color=color))
         else:
-            txt.append(arg_disp, style=f"bold {color}")
+            txt.append(arg_disp, style=f"{ui.settings.get(key='styles.strong')} {color}")
 
-        txt.append(")", style=f"bold {color}")
+        txt.append(")", style=f"{ui.settings.get(key='styles.strong')} {color}")
     else:
-        txt.append(display_name, style=f"bold {color}")
+        txt.append(display_name, style=f"{ui.settings.get(key='styles.strong')} {color}")
 
     if status_icon:
         txt.append("  ")
@@ -279,8 +291,13 @@ def compact_summary_line(
     token_counter: TokenCounter,
 ) -> str:
     """Build the summary line for a compact tool result"""
+    output_width = ui.settings.get(key="limits.tool_summary_output_width")
+
     if result is not None and result.status != "ok":
-        first_line = clip_visible(s=(result.output or "").strip().split("\n")[0], width=80)
+        first_line = clip_visible(
+            s=(result.output or "").strip().split("\n")[0],
+            width=ui.settings.get(key="limits.tool_summary_error_width"),
+        )
         return first_line or ui.localization.t(key="compact.error")
 
     if tool_name == "subagent":
@@ -296,7 +313,10 @@ def compact_summary_line(
             urls = data.get("urls")
 
             if urls:
-                return clip_visible(s=str(urls[0]), width=120)
+                return clip_visible(
+                    s=str(urls[0]),
+                    width=ui.settings.get(key="limits.tool_summary_url_width"),
+                )
 
             return ""
 
@@ -308,7 +328,7 @@ def compact_summary_line(
             line_count = result.data.get("line_count")
 
             if path and line_count is not None:
-                return f"{relative_path(path=str(path), workdir=workdir)} · {line_count} lines"
+                return f"{relative_path(path=str(path), workdir=workdir)}{ui.settings.get(key='symbols.separator')}{ui.localization.t(key='compact.lines_n', n=line_count)}"
 
         return ""
 
@@ -319,12 +339,12 @@ def compact_summary_line(
             target = args.get("target")
 
             if isinstance(target, list):
-                return f"{len(target)} blocks"
+                return ui.localization.t(key="compact.blocks_n", n=len(target))
 
             if target is not None:
-                return f"block {target}"
+                return ui.localization.t(key="compact.block_id", id=target)
 
-            return "document metadata"
+            return ui.localization.t(key="compact.document_metadata")
 
         if action == "help":
             topic = args.get("topic")
@@ -333,21 +353,21 @@ def compact_summary_line(
                 return str(topic)
 
             if tool_name == "docx":
-                return "blocks"
+                return ui.localization.t(key="compact.blocks_label")
 
-            return "operations"
+            return ui.localization.t(key="compact.operations")
 
         if result is not None:
             out = (result.output or "").strip()
 
             if out:
-                return clip_visible(s=out.split("\n", 1)[0], width=100)
+                return clip_visible(s=out.split("\n", 1)[0], width=output_width)
 
         if action == "create":
             blocks = args.get("blocks")
 
             if isinstance(blocks, list):
-                return f"{len(blocks)} blocks"
+                return ui.localization.t(key="compact.blocks_n", n=len(blocks))
 
             return ""
 
@@ -358,7 +378,7 @@ def compact_summary_line(
                 ops = args.get("operations")
 
             if isinstance(ops, list):
-                return f"{len(ops)} ops"
+                return ui.localization.t(key="compact.ops_n", n=len(ops))
 
             return ""
 
@@ -388,7 +408,7 @@ def compact_summary_line(
         return ""
 
     if tool_name == "shell":
-        return clip_visible(s=cmd.split("\n", 1)[0], width=100)
+        return clip_visible(s=cmd.split("\n", 1)[0], width=output_width)
 
     if tool_name == "patch_file":
         if result is not None:
@@ -396,9 +416,12 @@ def compact_summary_line(
                 text = line.strip()
 
                 if text.startswith(("✓", "⚠", "✗")) or "patch" in text.lower():
-                    return clip_visible(s=text, width=100)
+                    return clip_visible(s=text, width=output_width)
 
-            return clip_visible(s=(result.output or "").strip().split("\n", 1)[0], width=100)
+            return clip_visible(
+                s=(result.output or "").strip().split("\n", 1)[0],
+                width=output_width,
+            )
 
         return ""
 
@@ -406,6 +429,6 @@ def compact_summary_line(
         output = (result.output or "").strip()
 
         if output:
-            return clip_visible(s=output.split("\n", 1)[0], width=100)
+            return clip_visible(s=output.split("\n", 1)[0], width=output_width)
 
     return ""

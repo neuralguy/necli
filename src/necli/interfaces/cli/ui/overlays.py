@@ -8,18 +8,16 @@ from wcwidth import width as terminal_width
 
 from necli.core.ports.settings import SettingsPort
 from necli.interfaces.shared.localization import Localization
-from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, t
+from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style, t
 from necli.interfaces.cli.ui.configuration.i18n import t as translate
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-from necli.interfaces.cli.ui.constants import BOLD, DIM, RESET
+from necli.interfaces.cli.ui.constants import RESET
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlay import Overlay
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
-
-INDENT = 2
 
 # Matches ANSI control sequences with numeric parameters and a final command letter
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -72,10 +70,10 @@ def paint(text: str, role: str = "", *, settings: SettingsPort | None = None, bo
     prefix = ""
 
     if bold:
-        prefix += BOLD
+        prefix += ansi_style(name="strong", settings=settings)
 
     if dim:
-        prefix += DIM
+        prefix += ansi_style(name="secondary", settings=settings)
 
     if role:
         prefix += role_fg(role=role, settings=settings)
@@ -113,13 +111,16 @@ def pad(s: str, width: int, align: str = "left") -> str:
     return s + " " * gap
 
 
-def clip(s: str, width: int, tail: str = "…") -> str:
+def clip(s: str, width: int, tail: str | None = None) -> str:
     """Clip text to a requested visible width from the right"""
     if width <= 0:
         return ""
 
     if cell_width(s=s) <= width:
         return s
+
+    if tail is None:
+        tail = current_ui_settings().get(key="symbols.ellipsis")
 
     tail_width = cell_width(s=tail)
 
@@ -137,13 +138,16 @@ def clip(s: str, width: int, tail: str = "…") -> str:
     )
 
 
-def _clip_left(s: str, width: int, head: str = "…") -> str:
+def _clip_left(s: str, width: int, head: str | None = None) -> str:
     """Clip text to a requested visible width from the left"""
     if width <= 0:
         return ""
 
     if cell_width(s=s) <= width:
         return s
+
+    if head is None:
+        head = current_ui_settings().get(key="symbols.ellipsis")
 
     head_width = cell_width(s=head)
 
@@ -203,18 +207,24 @@ def spacer() -> str:
     return ""
 
 
-def section(title: str, *, right: str = "", width: int = 0, indent: int = INDENT) -> str:
+def section(title: str, *, right: str = "", width: int = 0, indent: int | None = None) -> str:
     """Render a subdued section heading"""
-    left = " " * indent + DIM + title + RESET
+    if indent is None:
+        indent = current_ui_settings().get(key="spacing.menu_indent")
+
+    left = " " * indent + ansi_style(name="secondary") + title + RESET
 
     if not right:
         return left
 
-    return _join_lr(left=left, right=DIM + right + RESET, width=width)
+    return _join_lr(left=left, right=ansi_style(name="secondary") + right + RESET, width=width)
 
 
-def two_column(left: str, right: str, *, width: int = 0, indent: int = INDENT) -> str:
+def two_column(left: str, right: str, *, width: int = 0, indent: int | None = None) -> str:
     """Render left and right content on one row"""
+    if indent is None:
+        indent = current_ui_settings().get(key="spacing.menu_indent")
+
     return _join_lr(left=" " * indent + left, right=right, width=width)
 
 
@@ -236,7 +246,7 @@ def _join_lr(left: str, right: str, width: int) -> str:
 
 def key_hints(*pairs: tuple[str, str]) -> str:
     """Format key and action hint pairs"""
-    return " · ".join(f"{k} {v}".strip() for k, v in pairs if k or v)
+    return current_ui_settings().get(key="symbols.separator").join(f"{k} {v}".strip() for k, v in pairs if k or v)
 
 
 def input_line(
@@ -245,8 +255,8 @@ def input_line(
     *,
     placeholder: str = "",
     cursor: int | None = None,
-    icon: str = "⌕",
-    indent: int = INDENT,
+    icon: str | None = None,
+    indent: int | None = None,
     password: bool = False,
     focused: bool = True,
     settings: SettingsPort | None = None,
@@ -255,8 +265,14 @@ def input_line(
     if settings is None:
         settings = current_ui_settings()
 
+    if indent is None:
+        indent = settings.get(key="spacing.menu_indent")
+
+    if icon is None:
+        icon = settings.get(key="menu_icons.search")
+
     if password:
-        shown = "•" * len(value)
+        shown = settings.get(key="symbols.password") * len(value)
     else:
         shown = value
 
@@ -266,7 +282,7 @@ def input_line(
         cursor = max(0, min(cursor, len(shown)))
 
     field_width = max(8, width - indent - 1)
-    prefix = f"▎ {icon} "
+    prefix = f"{settings.get(key='symbols.input_edge')} {icon} "
     text_width = max(1, field_width - cell_width(s=prefix) - 1)
     surface = bg(hex_color=t(role="bg_code", settings=settings))
 
@@ -275,10 +291,10 @@ def input_line(
         sgr = surface
 
         if bold:
-            sgr += BOLD
+            sgr += ansi_style(name="strong", settings=settings)
 
         if dim:
-            sgr += DIM
+            sgr += ansi_style(name="secondary", settings=settings)
 
         if role:
             sgr += role_fg(role=role, settings=settings)
@@ -287,7 +303,7 @@ def input_line(
 
     if shown and focused:
         before, after = _text_around_cursor(text=shown, cursor=cursor, width=text_width)
-        body = styled(text=before, role="fg_primary") + styled(text="▌", role="accent")
+        body = styled(text=before, role="fg_primary") + styled(text=settings.get(key="symbols.input_cursor"), role="accent")
         body += styled(text=after, role="fg_primary")
         visible_body = cell_width(s=before) + 1 + cell_width(s=after)
     elif shown:
@@ -300,7 +316,7 @@ def input_line(
             hint = ""
 
         if focused:
-            prefix_cursor = "▌"
+            prefix_cursor = settings.get(key="symbols.input_cursor")
             cursor_role = "accent"
         else:
             prefix_cursor = " "
@@ -326,7 +342,7 @@ def input_line(
     return (
         " " * indent
         + surface
-        + styled(text="▎", role=marker_role, bold=focused)
+        + styled(text=settings.get(key="symbols.input_edge"), role=marker_role, bold=focused)
         + styled(text=f" {icon} ", role="dim_alt")
         + body
         + surface
@@ -335,22 +351,25 @@ def input_line(
     )
 
 
-def more_note(n: int, *, localization: Localization | None = None, up: bool = True, indent: int = 4) -> str:
+def more_note(n: int, *, localization: Localization | None = None, up: bool = True, indent: int | None = None) -> str:
     """Render a hidden-row count above or below a scroll window"""
     if n <= 0:
         return ""
 
+    if indent is None:
+        indent = current_ui_settings().get(key="spacing.menu_row_indent")
+
     if up:
-        arrow = "↑"
+        arrow = current_ui_settings().get(key="symbols.input_tokens")
     else:
-        arrow = "↓"
+        arrow = current_ui_settings().get(key="symbols.output_tokens")
 
     if localization is None:
         more = translate(key="shell.more_lines", n=n)
     else:
         more = localization.t(key="shell.more_lines", n=n)
 
-    return f"{' ' * indent}{DIM}{arrow} {more}{RESET}"
+    return f"{' ' * indent}{ansi_style(name='secondary')}{arrow} {more}{RESET}"
 
 
 def scroll_window(total: int, selected: int, budget: int) -> tuple[int, int, int, int]:
@@ -387,17 +406,23 @@ def row(
     label_width: int = 0,
     hint_width: int = 0,
     dim_label: bool = False,
-    indent: int = INDENT,
-    gap: int = 2,
+    indent: int | None = None,
+    gap: int | None = None,
     settings: SettingsPort | None = None,
 ) -> str:
     """Render one borderless selectable row"""
     if settings is None:
         settings = current_ui_settings()
 
+    if indent is None:
+        indent = settings.get(key="spacing.menu_indent")
+
+    if gap is None:
+        gap = settings.get(key="spacing.menu_column_gap")
+
     if selected:
         sel_bg = bg(hex_color=t(role="bg_select", settings=settings))
-        lead = " " * indent + "❯ "
+        lead = " " * indent + settings.get(key="symbols.prompt") + " "
         lead_role = "accent"
     else:
         sel_bg = ""
@@ -471,10 +496,10 @@ def row(
         sgr = RESET + sel_bg
 
         if bold or (selected and not dim):
-            sgr += BOLD
+            sgr += ansi_style(name="strong", settings=settings)
 
         if dim and not selected:
-            sgr += DIM
+            sgr += ansi_style(name="secondary", settings=settings)
 
         if part_role:
             sgr += role_fg(role=part_role, settings=settings)
@@ -490,16 +515,18 @@ def row(
     return "".join(out) + RESET
 
 
-def _nav_hint(allow_back: bool, allow_forward: bool) -> str:
+def _nav_hint(*, allow_back: bool, allow_forward: bool, settings: SettingsPort, localization: Localization) -> str:
     """Format optional backward and forward navigation hints"""
+    separator = settings.get(key="symbols.separator")
+
     if allow_back and allow_forward:
-        return " · ←→ steps"
+        return f"{separator}{localization.t(key='menu.hint_steps')}"
 
     if allow_back:
-        return " · ← step"
+        return f"{separator}{localization.t(key='menu.hint_prev_step')}"
 
     if allow_forward:
-        return " · → step"
+        return f"{separator}{localization.t(key='menu.hint_next_step')}"
 
     return ""
 
@@ -685,7 +712,7 @@ class SelectOverlay(Overlay):
                 mark = " "
 
             if item.get("active", False):
-                right = "◄"
+                right = self.ui.settings.get(key="menu_icons.back")
             else:
                 right = ""
 
@@ -714,9 +741,14 @@ class SelectOverlay(Overlay):
 
     def hint(self) -> str:
         """Return navigation hints for the selection overlay"""
+        separator = self.ui.settings.get(key="symbols.separator")
         return (
-            f"↑↓ select · enter confirm{_nav_hint(allow_back=self.allow_back, allow_forward=self.allow_forward)}"
-            " · pgup/pgdn page · home/end edges · esc cancel"
+            f"{self.ui.localization.t(key='menu.card_select')}"
+            f"{separator}{self.ui.localization.t(key='menu.card_confirm')}"
+            f"{_nav_hint(allow_back=self.allow_back, allow_forward=self.allow_forward, settings=self.ui.settings, localization=self.ui.localization)}"
+            f"{separator}{self.ui.localization.t(key='menu.hint_page')}"
+            f"{separator}{self.ui.localization.t(key='menu.hint_edges')}"
+            f"{separator}{self.ui.localization.t(key='menu.card_cancel')}"
         )
 
     def version(self) -> tuple[int, int]:
@@ -804,6 +836,8 @@ class PanelOverlay(Overlay):
         return self.hint_text + _nav_hint(
             allow_back=self.allow_back,
             allow_forward=self.allow_forward,
+            settings=self.ui.settings,
+            localization=self.ui.localization,
         )
 
     def _dispatch_custom(self, key: str) -> bool:
@@ -933,23 +967,24 @@ class TextOverlay(Overlay):
                 value=self.text,
                 width=width,
                 cursor=cursor,
-                icon="❯",
+                icon=self.ui.settings.get(key="symbols.prompt"),
                 password=self.password,
                 settings=self.ui.settings,
             ),
         ]
 
         if self.default and not self.text:
-            out.append(f"    {DIM}{self.ui.localization.t(key='menu.default_hint', value=self.default)}{RESET}")
+            out.append(f"{' ' * self.ui.settings.get(key='spacing.menu_row_indent')}{ansi_style(name='secondary', settings=self.ui.settings)}{self.ui.localization.t(key='menu.default_hint', value=self.default)}{RESET}")
 
         if self.error:
-            out.append("    " + paint(text=f"✗ {self.error}", role="error", settings=self.ui.settings))
+            out.append("    " + paint(text=f"{self.ui.settings.get(key='symbols.error')} {self.error}", role="error", settings=self.ui.settings))
 
         return "\n".join(out)
 
     def hint(self) -> str:
         """Return localized text-input hints"""
-        return self.ui.localization.t(key="menu.hint_input")
+        separator = self.ui.settings.get(key="symbols.separator")
+        return f"{self.ui.localization.t(key='menu.card_confirm')}{separator}{self.ui.localization.t(key='menu.card_cancel')}"
 
     def version(self) -> tuple[str, int, str | None, str, bool]:
         """Return state used by the shell render cache"""

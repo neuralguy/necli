@@ -41,10 +41,10 @@ def _record_item(scope: str, record: MemoryFile, *, ui: UiDependencies) -> dict:
 
     first = clip_visible(s=first_line, width=100)
     return {
-        "icon": "●",
+        "icon": ui.settings.get(key="menu_icons.enabled"),
         "icon_style": "accent",
         "label": record.path.name,
-        "hint": f"{ui.localization.t(key=f'memory.{scope}')} · {record.type} · {first}",
+        "hint": facts_line(ui.localization.t(key=f"memory.{scope}"), record.type, first, ui=ui),
     }
 
 
@@ -77,7 +77,7 @@ async def _record_action(
         ],
         title=record.path.name,
         status=ui.localization.t(key=f"memory.{scope}"),
-        facts=[facts_line(ui.localization.t(key="memory.type"), record.type), *preview],
+        facts=[facts_line(ui.localization.t(key="memory.type"), record.type, ui=ui), *preview],
         expand=True,
         shell=shell,
         ui=ui,
@@ -117,13 +117,13 @@ async def memory_interactive(
 
         if enabled:
             toggle_label = ui.localization.t(key="memory.disable")
-            toggle_icon = "●"
+            toggle_icon = ui.settings.get(key="menu_icons.enabled")
             toggle_style = "success"
             status = ui.localization.t(key="memory.enabled")
             status_style = "success"
         else:
             toggle_label = ui.localization.t(key="memory.enable")
-            toggle_icon = "○"
+            toggle_icon = ui.settings.get(key="menu_icons.disabled")
             toggle_style = "muted"
             status = ui.localization.t(key="memory.disabled")
             status_style = "muted"
@@ -146,7 +146,7 @@ async def memory_interactive(
             title=ui.localization.t(key="memory.title"),
             status=status,
             status_style=status_style,
-            facts=[facts_line(ui.localization.t(key="memory.records"), str(len(records)))],
+            facts=[facts_line(ui.localization.t(key="memory.records"), str(len(records)), ui=ui)],
             shell=shell,
             ui=ui,
         )

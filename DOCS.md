@@ -112,7 +112,7 @@ These directories contain concrete integrations, storage implementations, extern
 - **`interfaces/cli/`** — `__init__.py`; terminal frontend package
 - **`interfaces/cli/commands/`** — `__init__.py`, `activity_display.py`, `agent_presentation.py`, `agent_queue.py`, `command_dispatch.py`, `event_queue.py`, `export.py`, `git_status.py`, `helpers.py`, `interactive.py`, `maintenance_tasks.py`, `mentor.py`, `mentor_review.py`, `onboarding.py`, `permission_policy.py`, `permission_prompt.py`, `poll_interaction.py`, `registry.py`, `slash.py`, `slash_handler.py`, `terminal_input.py`, `terminal_runtime.py`, `terminal_state.py`, `turn_execution.py`, `update_ui.py`; interactive command routing and run control
 - **`interfaces/cli/commands/definitions/`** — `__init__.py`, `catalog.py`, `contracts.py`, `interactive.py`, `registry.py`, `session.py`; slash-command declarations and dispatch contracts
-- **`interfaces/cli/commands/menus/`** — `__init__.py`, `_editor.py`, `_style.py`, `agents.py`, `api.py`, `autoprune.py`, `display.py`, `git.py`, `help.py`, `helpers.py`, `insights.py`, `insights_reports.py`, `lang.py`, `lsp.py`, `mcp.py`, `memory.py`, `notifications.py`, `params.py`, `permissions.py`, `prompt.py`, `proxy.py`, `routers.py`, `settings.py`, `skills.py`, `stats.py`, `telegram.py`, `themes.py`, `tools.py`, `ui_customization.py`; terminal menus and settings dialogs
+- **`interfaces/cli/commands/menus/`** — `__init__.py`, `_editor.py`, `_style.py`, `agents.py`, `api.py`, `autoprune.py`, `display.py`, `git.py`, `help.py`, `helpers.py`, `insights.py`, `insights_reports.py`, `lang.py`, `lsp.py`, `mcp.py`, `memory.py`, `notifications.py`, `params.py`, `permissions.py`, `prompt.py`, `proxy.py`, `routers.py`, `settings.py`, `skills.py`, `stats.py`, `telegram.py`, `themes.py`, `tools.py`; terminal menus and settings dialogs
 - **`interfaces/cli/ui/`** — `__init__.py`, `_filters.py`, `_keyreader.py`, `buffer_editing.py`, `clipboard.py`, `clipboard_copy.py`, `completer.py`, `constants.py`, `dependencies.py`, `file_context.py`, `focus.py`, `formatting.py`, `mascot_hooks.py`, `mascot_phrases.py`, `mascot_talk.py`, `menu.py`, `notifications.py`, `onboarding_standalone.py`, `overlay.py`, `overlays.py`, `poll.py`, `prompt.py`, `provider_usage.py`, `rendering.py`, `rows.py`, `shell.py`, `shell_contracts.py`, `shell_keys.py`, `shell_layout.py`, `shell_output.py`, `submissions.py`, `syntax.py`, `task_indicator.py`, `terminal.py`, `terminal_title.py`, `text_layout.py`, `text_styles.py`; prompt_toolkit shell, input and layout
 - **`interfaces/cli/ui/agent/`** — `__init__.py`, `background_view.py`, `markdown.py`, `mentor_view.py`, `plan_view.py`, `presenter.py`, `projection.py`, `projection_context.py`, `render_store.py`, `renderer_primitives.py`, `replay.py`, `shell_scope.py`, `stream_blocks.py`, `stream_projection.py`, `stream_view.py`, `subagent_display.py`, `subagent_overlays.py`, `subagent_read_model.py`, `subagent_renderer.py`, `subagent_view.py`, `theme_preview.py`, `think_view.py`, `tool_read_model.py`, `tool_renderer.py`, `tool_view.py`, `working_view.py`; typed-event rendering, transcript replay and live panels
 - **`interfaces/cli/ui/configuration/`** — `__init__.py`, `i18n.py`, `legacy_read.py`, `settings.py`, `themes.py`; UI localization, themes and view settings
@@ -308,7 +308,7 @@ Runtime files and directories are created under `NECLI_HOME` or the resolved dat
 | `config.json` | General settings |
 | `apis.json` | Provider definitions, API keys and model routers |
 | `chatgpt_auth.json` | Browser OAuth credentials |
-| `ui.json` | Presentation overrides |
+| `ui.toml` | Inherited terminal appearance and local presentation overrides |
 | `hooks.json` | Hook definitions |
 | `mcp_servers.json` | MCP servers |
 | `lsp_servers.json` | LSP servers |
@@ -348,7 +348,7 @@ The defaults reside in `infrastructure/persistence/settings_store.py`. Important
 | `background_autoresume` | Resume on completed background work |
 | `notifications_enabled`, `update_check_enabled` | Desktop notifications and update checks |
 
-The application separates persistence (`SettingsPort`, adapter/repository) from the menus used to edit settings. The `ui.json` customization applies presentation defaults and tool appearance without altering the model/tool contracts.
+The application separates persistence (`SettingsPort`, adapter/repository) from the menus used to edit settings. The `ui.toml` customization resolves a single `extend` chain and applies section-based appearance overrides without altering model/tool contracts. Packaged TOML resources own presentation defaults and built-in palettes
 
 ### 4.4 Automatic cleanup
 
@@ -389,7 +389,7 @@ Routers are managed under `/models` and persisted in `apis.json`. After streamin
 
 `application/model_routes.py:ModelRouteResolver` derives the effective route from settings and the current main model. Named actions such as compression, autoprune, recap, `/poke`, reflection and insights can choose main or helper independently. Missing/unavailable helper configuration falls back to the main model.
 
-For subagents, an explicit task or preset model takes precedence. `scout` and `verify` default to the helper route, while `implement` and automatic `merge` use the main model. Tasks either omit both `model` and `provider` to use configured role defaults or specify both with concrete IDs. `main` and `help` are not valid task model choices. The image route supports fallback behavior or a mode that describes images before the main request. An image-model choice does not itself imply every model/API supports vision.
+For subagents, an explicit task or preset model takes precedence. `scout`, `implement` and `verify` default to the helper route, while automatic `merge` uses the main model. Tasks either omit both `model` and `provider` to use configured role defaults or specify both with concrete IDs. `main` and `help` are not valid task model choices. The image route supports fallback behavior or a mode that describes images before the main request. An image-model choice does not itself imply every model/API supports vision.
 
 ## 6. Agent execution, streaming, and events
 
@@ -406,7 +406,7 @@ The central execution abstraction is `application/agent/loop_kernel.py:ModelTool
 
 `RunProfile` bundles these collaborators; `RunBudget` supplies an optional iteration ceiling; `ToolCatalogView` provides the effective registered schemas. On each iteration the loop checks stop policy, requests a response, appends it, extracts native tool calls, executes them as required, appends results, and decides whether to continue. It does not contain Telegram or terminal widgets.
 
-`application/agent/engine.py:AgentEngine` prepares and finalizes a turn around that loop. `AgentRun` (`application/agent/runner.py`) owns the execution context, events and close operation. Main-agent policy and streaming support live in adjacent `application/agent` modules. An absent `max_iterations` represents an unbounded main run. Main agents can complete ordinary conversation with one text message before any tool call in the current turn. After a main-agent tool call, completion requires a successful `finish` tool call with a required string `text`, which supplies the final user-visible answer. Completion text is rendered as an ordinary assistant answer before the work summary. The control call is not displayed as a tool or counted as a work-tool invocation. Plain assistant text after a tool call receives a reminder to continue the task or call `finish`. Stop hooks still apply to main-agent completion. Subagents have no `finish` tool or built-in instructions about it and complete with ordinary text validated against their role's required headings. Cancellation, failures and resource budgets remain independent stop conditions
+`application/agent/engine.py:AgentEngine` prepares and finalizes a turn around that loop. `AgentRun` (`application/agent/runner.py`) owns the execution context, events and close operation. Main-agent policy and streaming support live in adjacent `application/agent` modules. An absent `max_iterations` represents an unbounded main run. Main agents can complete ordinary conversation with one text message before any tool call in the current turn. After a main-agent tool call, completion requires a successful `finish` tool call with a required string `text`, which supplies the final user-visible answer. Completion text is rendered as an ordinary assistant answer before the work summary. The control call is not displayed as a tool or counted as a work-tool invocation. Plain assistant text after a tool call receives a reminder to continue the task or call `finish`. Stop hooks still apply to main-agent completion. Subagents have no `finish` tool and complete with ordinary text validated against their role's required headings. Their role-specific extension explicitly requires ordinary-text completion, even when the shared base prompt mentions main-agent completion rules. Cancellation, failures and resource budgets remain independent stop conditions
 
 ### 6.2 Request and response normalization
 
@@ -428,7 +428,7 @@ Invalid or incomplete JSON arguments must not execute. The tool runtime validate
 
 Typed event models live under `core/models/agent_events.py` and `core/models/events.py`. Event sinks form the boundary between workflows and presentation. The terminal presenter (`interfaces/cli/ui/agent`), Telegram mirror and headless projection interpret the same execution events differently. Typed session/event recording preserves the information needed for replay and reports.
 
-Cancellation can arrive from the terminal, a frontend command, a running tool or an individual subagent. Run-scoped cancellation and the supervisor avoid treating interruption as a new user instruction. Completed background tool results can resume work through a notification delivery path, controlled by `background_autoresume`. In task detail overlays, Ctrl+X immediately cancels the displayed subagent task even during tool execution or force-stops the displayed background command's process group without a termination grace period. Cancellation updates its displayed status without waking the main agent. A delegated run with a cancelled task does not publish an automatic continuation result
+Cancellation can arrive from the terminal, a frontend command, a running tool or an individual subagent. Run-scoped cancellation and the supervisor avoid treating interruption as a new user instruction. Completed background tool results can resume work through a notification delivery path, controlled by `background_autoresume`. When a task row has focus, Ctrl+X cancels the selected task or subagent without changing the input or clipboard. In task detail overlays, Ctrl+X immediately cancels the displayed subagent task even during tool execution or force-stops the displayed background command's process group without a termination grace period. Cancellation updates its displayed status without waking the main agent. A delegated run with a cancelled task does not publish an automatic continuation result
 
 ### 6.5 Working view and background jobs
 
@@ -566,7 +566,7 @@ A task selects `scout`, `implement` or `verify`. The default is `implement`. `me
 | Role | Goal | Default model route |
 |---|---|---|
 | `scout` | Investigate and return relevant findings with runtime-expanded source ranges | Helper, else main |
-| `implement` | Make changes against acceptance criteria | Main |
+| `implement` | Make changes against acceptance criteria | Helper, else main |
 | `verify` | Independently assess outcome and run checks | Helper, else main |
 | `merge` | Automatically integrate worker branches | Main |
 
@@ -649,7 +649,7 @@ Each record carries a role and content plus execution metadata where appropriate
 
 `application/sessions/compression.py:CompressionService` records compression boundaries rather than simply deleting old messages. A compression summary can replace the old prefix for future model input, while archived session messages remain available for review and the active tail can be preserved. The record keeps the boundary message ID, compression type, round count, model, and summary. Full compression and partial compression share validation that prevents inconsistent boundaries.
 
-`/compress` runs a model-assisted summarization flow. Its prompt requests a detailed engineering handoff rather than aggressive shortening, retaining per-file implementation changes, decision rationale, constraints, validation results, and pending work without a fixed word target. The existing Markdown section structure is preserved. Automatic context-safety compression uses the same prompt, is separately configured by the autoprune settings, and can select a helper route. Manual compression displays the current attempt in the terminal UI. Automatic compression and pruning do not print static terminal notices, while their events and diagnostics remain available. Both compression paths make at most three summary-generation attempts per operation. Exceptions and empty summaries count as failed attempts. After three failures, the active history and existing compression boundaries remain unchanged. Automatic compression does not restart for the same round after exhausting its attempts. Compression changes the model's next prompt, not the historical amount of tokens already billed
+`/compress` runs a model-assisted summarization flow. Its prompt requests a detailed engineering handoff rather than aggressive shortening, retaining per-file implementation changes, decision rationale, constraints, validation results, and pending work without a fixed word target. The existing Markdown section structure is preserved. Automatic context-safety compression uses the same prompt, is separately configured by the autoprune settings, and can select a helper route. Manual and automatic compression display an animated indicator with the current attempt in the terminal UI and print the full summary after it has been successfully applied. Automatic compression generates its summary in the background and applies it at a safe history boundary. Other automatic pruning operations do not print static terminal notices, while their events and diagnostics remain available. Both compression paths make at most three summary-generation attempts per operation. Exceptions and empty summaries count as failed attempts. After three failures, the active history and existing compression boundaries remain unchanged. Automatic compression does not restart for the same round after exhausting its attempts. Compression changes the model's next prompt, not the historical amount of tokens already billed
 
 ### 10.3 Pruning and token efficiency
 
@@ -724,7 +724,7 @@ The project's root `AGENTS.md` is an agent-facing instruction file. It describes
 
 Input remains responsive during long model or tool operations. The command queue serializes agent turns rather than launching overlapping turns against one mutable session. Rendered history can be replayed from the session's event/read model, allowing compact and full views without repeating executed tools
 
-Streaming Markdown reads the LaTeX converter from its owning CLI projection at render time, including when the converter is bound after stream construction. Deferred reasoning redraws bind that same projection instead of depending on the shell redraw task's context
+Streaming Markdown reads the LaTeX converter from its owning CLI projection at render time, including when the converter is bound after stream construction. Deferred reasoning redraws bind that same projection instead of depending on the shell redraw task's context. Native tool preview resets within the same response retain reasoning, which is committed to scrollback before tool output without duplication
 
 Waiting messages appear above the input in a compact block with queue positions and up to four equal-width preview rows. All preview rows share the same background derived from the active theme. Long messages are clipped to terminal width, and older hidden messages are represented by a count. Press Up on an empty input field to return the newest waiting message to the editor
 
@@ -738,7 +738,7 @@ Waiting messages appear above the input in a compact block with queue positions 
 | `Ctrl+C` | Interrupt work without changing input or closing overlays |
 | `Ctrl+D` | Confirm exit when input is empty |
 | `Ctrl+O` | Switch between compact/full session replay |
-| `Ctrl+X` | Cut the entire active input field to the system clipboard, expanding every compact paste marker to its original text. Preserve input if copying fails. In task detail overlays, cancel the displayed task |
+| `Ctrl+X` | Cancel the selected task or subagent when a task row has focus. When an input field has focus, cut the entire field to the system clipboard, expanding every compact paste marker to its original text. Preserve input if copying fails. In task detail overlays, cancel the displayed task |
 | `Ctrl+Space` | Refresh completion |
 | `@` in input | Start path/file completion where supported |
 
@@ -767,7 +767,7 @@ The authoritative command list is `interfaces/cli/commands/definitions/catalog.p
 | `/skills` | Browse/manage reusable skill instructions |
 | `/agents` | Manage subagent presets |
 | `/tasks` | Inspect completed subagent work |
-| `/ui` | Configure themes, notifications, blocks, patch diffs, and interface elements |
+| `/ui` | Choose themes and configure notifications, blocks, and patch diffs |
 | `/plan` | Inspect/expand the current plan |
 | `/help` | Open the command reference |
 | `/poke [question]` | Configure the mascot or ask a one-off side question |
@@ -783,7 +783,7 @@ The authoritative command list is `interfaces/cli/commands/definitions/catalog.p
 | `/copy` | Copy recent assistant output |
 | `/tg` | Configure Telegram bridge |
 
-The menu implementation is split among `interfaces/cli/commands/menus/` modules. Standalone configuration commands open the existing section menus directly. `/ui` groups themes, notifications, full blocks, patch diffs, and interface customization. `/poke` without arguments opens mascot settings, while `/poke <question>` keeps its side-question workflow. `/insights` offers report generation and saved-report management. The terminal no longer exposes `/settings` or `/themes`. Telegram retains its separate `/settings` menu
+The menu implementation is split among `interfaces/cli/commands/menus/` modules. Standalone configuration commands open the existing section menus directly. `/ui` groups theme selection, notifications, full blocks, and patch diffs. Fine-grained appearance editing is performed manually in `ui.toml`, not through terminal menus `/poke` without arguments opens mascot settings, while `/poke <question>` keeps its side-question workflow. `/insights` offers report generation and saved-report management. The terminal no longer exposes `/settings` or `/themes`. Telegram retains its separate `/settings` menu
 
 ### 12.4 Git, diffs and history
 
@@ -791,9 +791,29 @@ The Git menu displays file status and diffs, allows selecting changes and provid
 
 ### 12.5 Themes, localization and UI configuration
 
-The terminal ships semantic color themes (including Dracula, Monokai, Catppuccin, Nord, Gruvbox, Tokyo Night, Solarized and One Dark) with per-role overrides. Locale assets under `resources/bundle/locales/` provide English and Russian text. Translation and formatting for interfaces live in `interfaces/shared`, while terminal-specific theme/layout logic stays under `interfaces/cli/ui`.
+The terminal ships semantic color themes (including Dracula, Monokai, Catppuccin, Nord, Gruvbox, Tokyo Night, Solarized and One Dark) as inherited TOML resources with per-role overrides Locale assets under `resources/bundle/locales/` provide English and Russian text. Translation and formatting for interfaces live in `interfaces/shared`, while terminal-specific theme/layout logic stays under `interfaces/cli/ui`.
 
-`ui.json` stores advanced presentation overrides such as symbols, colors, spacing, rendering limits and tool display preferences. These are presentation concerns and must never leak into `application/agent` or provider adapter contracts.
+`ui.toml` is the entry point for appearance. Its `extend` value is a single path, such as `builtin:themes/nord.toml` or `themes/personal.toml`. Relative paths are resolved from the containing file. Parent tables are merged recursively, arrays are replaced, and the current file wins. Multiple parents are not supported. Cycles, missing parents, unknown fields and invalid values raise errors instead of silently falling back
+
+The complete defaults and commented sections live in `resources/bundle/ui/base.toml`. Built-in themes inherit this base. Sections include `colors`, `symbols`, `menu_icons`, `menu_permission_roles`, `spacing`, `borders`, `animation`, `tools`, `tool_categories`, `terminal_styles`, `styles`, `syntax`, `limits`, `paddings`, `spinner`, `diff`, `diff_colors`, `live_stream`, `subagent`, `activity_icons` and `mascot`. Terminal styles reference semantic colors using braces, such as `"bold {accent}"`. Syntax token styles use Pygments notation. Border names use Rich box names such as `SIMPLE`, `SQUARE`, or `ROUNDED`. Unknown box and Rich spinner names are rejected. Repeated border, cursor, password and bar glyphs must occupy one terminal cell. Padding arrays accept one, two or four nonnegative entries. Menu icon overrides apply directly where menu rows are produced. ANSI emphasis uses the same `styles.strong` and `styles.secondary` settings as Rich text. `symbols.ellipsis` controls clipping markers. Preview, compact tool-summary, and subagent-summary widths, reasoning-gutter width, onboarding layout dimensions, and progress-bar width are configured under `limits`. Task-history and plan indentation are configured under `spacing`. Markdown emphasis retains its semantic formatting. Terminal reset, cursor movement and internal progress markers are protocol controls, not appearance settings. Empty diff color strings use the corresponding semantic palette role
+
+```toml
+extend = "builtin:themes/nord.toml"
+
+[colors]
+accent = "#ff8800"
+
+[tools.shell]
+label = "Terminal"
+emoji = ">"
+
+[limits]
+max_width = 110
+```
+
+Menu writes preserve comments and save only local overrides. Choosing a built-in theme changes `extend`, without clearing personal overrides. Custom themes are selected by editing `extend`. On first use, the previous `ui.json` and legacy `theme` / `theme_custom` settings are migrated when `ui.toml` does not exist. The JSON file remains unchanged as a backup and is no longer read once TOML exists. Legacy theme keys in `config.json` are no longer consulted after migration. Mascot onboarding state and subagent execution concurrency belong to general runtime settings, not theme files
+
+These are presentation concerns and must never leak into `application/agent` or provider adapter contracts
 
 ### 12.6 Notifications and updates
 

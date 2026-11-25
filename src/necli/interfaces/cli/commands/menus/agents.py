@@ -20,9 +20,9 @@ async def agents_interactive(*, service: AgentPresetService, shell: Shell, ui: U
 
         if not presets:
             choice = await card_menu(
-                items=[{"label": "Create preset…", "action": True}],
-                title="Agent presets",
-                facts=[f"No agent presets yet · {service.repository.directory}"],
+                items=[{"label": ui.localization.t(key="presets.create"), "action": True}],
+                title=ui.localization.t(key="presets.title"),
+                facts=[f"{ui.localization.t(key='presets.empty')}{ui.settings.get(key='symbols.separator')}{service.repository.directory}"],
                 shell=shell, ui=ui,
             )
 
@@ -43,14 +43,14 @@ async def agents_interactive(*, service: AgentPresetService, shell: Shell, ui: U
         ]
         items.append(
             {
-                "label": "Create preset…",
+                "label": ui.localization.t(key="presets.create"),
                 "hint": str(service.repository.directory),
                 "action": True,
             }
         )
 
         choice = await card_menu(
-            items=items, title="Agent presets", facts=[f"{len(presets)} preset(s)"], shell=shell, ui=ui
+            items=items, title=ui.localization.t(key="presets.title"), facts=[ui.localization.t(key="presets.count", n=len(presets))], shell=shell, ui=ui
         )
 
         if choice is None:
@@ -72,16 +72,16 @@ async def _preset_detail_menu(
         body_lines = [ln for ln in preset.body[:400].splitlines() if ln.strip()][:6]
         actions = [
             {
-                "label": "Edit",
+                "label": ui.localization.t(key="presets.edit"),
                 "hint": editor_command(),
-                "icon": "✎",
+                "icon": ui.settings.get(key="menu_icons.edit"),
                 "icon_style": "dim",
                 "action": True,
             },
             {
                 "label": ui.localization.t(key="api.delete"),
                 "hint": ui.localization.t(key="api.delete_permanent"),
-                "icon": "✗",
+                "icon": ui.settings.get(key="menu_icons.deny"),
                 "icon_style": "error",
                 "action": True,
             },
@@ -114,7 +114,7 @@ async def _preset_detail_menu(
             continue
 
         if choice == 1:
-            if await confirm_delete(question=f"Delete preset '{preset.name}'?", shell=shell, ui=ui):
+            if await confirm_delete(question=ui.localization.t(key="presets.delete_confirm", name=preset.name), shell=shell, ui=ui):
                 service.remove(name=preset.name)
                 return
 
@@ -123,17 +123,17 @@ async def _preset_detail_menu(
 
 async def _preset_create_interactive(*, service: AgentPresetService, shell: Shell, ui: UiDependencies) -> None:
     """Collect fields for a new preset and open it for editing"""
-    name = await overlays.ask_text(label="Role (scout/implement/verify/merge):", shell=shell, ui=ui)
+    name = await overlays.ask_text(label=ui.localization.t(key="presets.role_prompt"), shell=shell, ui=ui)
 
     if name not in {"scout", "implement", "verify", "merge"}:
         return
 
-    desc = await overlays.ask_text(label="Description:", shell=shell, ui=ui)
+    desc = await overlays.ask_text(label=ui.localization.t(key="presets.description_prompt"), shell=shell, ui=ui)
 
     if desc is None:
         return
 
-    model = await overlays.ask_text(label="Model (optional):", shell=shell, ui=ui)
+    model = await overlays.ask_text(label=ui.localization.t(key="presets.model_prompt"), shell=shell, ui=ui)
 
     if model is None:
         return

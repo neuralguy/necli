@@ -72,5 +72,5 @@ class TaskIndicator:
             parts.append(self.status)
 
         parts.append(f"{elapsed}s")
-        line = Text("⚙︎ " + " · ".join(parts), style="dim")
+        line = Text(self.ui.settings.get(key="activity_icons.working") + " " + self.ui.settings.get(key="symbols.separator").join(parts), style=self.ui.settings.get(key="styles.secondary"))
         self.shell.set_dynamic(key=self.key, renderable=line)

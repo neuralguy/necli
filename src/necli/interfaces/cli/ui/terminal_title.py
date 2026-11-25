@@ -1,21 +1,15 @@
 import os
 import sys
 
-from necli.core.ports.settings import SettingsPort
 from necli.interfaces.shared.localization import Localization
 
-_STATUS_EMOJI = {
-    "idle": "∼",
-    "working": "⚙︎",
-    "poll": "?",
-    "done": "✓",
-}
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 
 
 def set_activity_status(status: str) -> str:
     """Store a validated activity state and return it"""
 
-    if status not in _STATUS_EMOJI:
+    if status not in ("idle", "working", "poll", "done"):
         status = "idle"
 
     set_activity_status.current_status = status
@@ -31,7 +25,8 @@ def activity_emoji(status: str | None = None) -> str:
     if status is None:
         status = set_activity_status.current_status
 
-    return _STATUS_EMOJI.get(status, _STATUS_EMOJI["idle"])
+    icons = ui_for_render().get(path="activity_icons")
+    return icons.get(status, icons["idle"])
 
 
 def set_terminal_title(title: str, *, diagnostics) -> None:

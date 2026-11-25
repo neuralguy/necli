@@ -170,7 +170,7 @@ def resolve_subagent_task_model(
             routes=routes, providers=providers,
         )
 
-    if model_route == "main" or role not in ("scout", "verify"):
+    if model_route == "main" or role not in ("scout", "implement", "verify"):
         return default_provider_id, default_model_id
 
     return resolve_subagent_model(

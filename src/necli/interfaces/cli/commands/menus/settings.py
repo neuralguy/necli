@@ -14,7 +14,6 @@ from necli.interfaces.cli.commands.menus.notifications import notifications_inte
 from necli.interfaces.cli.commands.menus.params import params_interactive
 from necli.interfaces.cli.commands.menus.prompt import prompt_interactive
 from necli.interfaces.cli.commands.menus.themes import themes_interactive
-from necli.interfaces.cli.commands.menus.ui_customization import ui_customization_interactive
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.notifications import DesktopNotifications
 from necli.interfaces.cli.ui.shell import Shell
@@ -54,12 +53,17 @@ async def _open_action(
         await full_blocks_interactive(services=services, ui=ui, shell=shell)
     elif action == "patch_diff":
         await patch_diff_interactive(services=services, ui=ui, shell=shell)
-    elif action == "ui_customization":
-        await ui_customization_interactive(ui=ui, shell=shell)
     elif action == "themes":
         await themes_interactive(services=services, ui=ui, shell=shell)
     elif action == "poke":
-        await ui_customization_interactive(ui=ui, shell=shell, initial_group="mascot")
+        choice = await card_menu(
+            items=[{"label": ui.localization.t(key="display.ui_group.mascot"),
+                    "active": bool(ui.settings.get(key="mascot.enabled"))}],
+            title=ui.localization.t(key="display.ui_group.mascot"), shell=shell, ui=ui,
+        )
+
+        if choice is not None:
+            ui.settings.set_value(key="mascot.enabled", value=not ui.settings.get(key="mascot.enabled"))
     else:
         raise ValueError(f"Unknown configuration section: {action}")
 
@@ -89,7 +93,6 @@ async def settings_interactive(
         ("notifications", "notifications.title", "help.notifications"),
         ("display_blocks", "display.title", "display.hint"),
         ("patch_diff", "display.patch_diff", "display.patch_diff_hint"),
-        ("ui_customization", "display.ui_customization", "display.ui_customization_hint"),
     )
 
     while True:

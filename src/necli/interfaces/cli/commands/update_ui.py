@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 async def offer_update(info: UpdateInfo, *, updates: UpdateService, shell: Shell, ui: UiDependencies) -> None:
     """Present and handle the update choices"""
     for line in info.commits:
-        shell.print_static(renderable=f"  · {line}")
+        shell.print_static(renderable=f"  {ui.settings.get(key='menu_icons.unknown')} {line}")
 
     choice = await select_menu(
         items=[

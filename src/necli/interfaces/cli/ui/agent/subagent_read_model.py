@@ -21,7 +21,7 @@ class ToolEvent:
 
     tool_name: str
     command: str
-    emoji: str = "•"
+    emoji: str = ""
     status: str = "running"
     elapsed: float = 0.0
     iteration: int = 0

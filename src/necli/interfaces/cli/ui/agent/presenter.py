@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import time
 
+from rich import box
+
 from necli.core.models.streaming import ModelRetryScheduled
 from necli.core.models.agent_events import (
     ActivityChanged,
@@ -127,7 +129,7 @@ class RichAgentPresenter:
 
             self._clear_tool_zone()
         elif isinstance(event, ToolStarted):
-            has_stream_preview = event.call.tool_name not in {"read", "grep"} and any(
+            has_stream_preview = any(
                 tool.name == event.call.tool_name
                 for tool in self.projection.stream.native_tools.values()
             )
@@ -182,13 +184,16 @@ class RichAgentPresenter:
                 return ""
 
             indicator = Text()
-            indicator.append("⚒︎ ", style=self._color("dim_text"))
-            indicator.append(name, style=f"bold {self._color('accent')}")
+            indicator.append(self.ui.settings.get(key="symbols.calls") + " ", style=self._color("dim_text"))
+            indicator.append(name, style=f"{self.ui.settings.get(key='styles.strong')} {self._color('accent')}")
 
             if detail:
-                indicator.append(f" · {detail}", style=self._color("dim_text"))
+                indicator.append(
+                    f"{self.ui.settings.get(key='symbols.separator')}{detail}",
+                    style=self._color("dim_text"),
+                )
 
-            indicator.append(f" {format_duration(seconds=elapsed, decimal_seconds=True)}", style="dim")
+            indicator.append(f" {format_duration(seconds=elapsed, decimal_seconds=True)}", style=self.ui.settings.get(key="styles.secondary"))
             return indicator
 
         shell.set_dynamic(key="tool", renderable=frame)
@@ -211,14 +216,14 @@ class RichAgentPresenter:
         text = Text()
         for line in result.output.strip().split("\n"):
             if line.startswith("Q: "):
-                text.append("  ❓ ", style=f"bold {self._color('accent')}")
-                text.append(line[3:], style=f"bold {self._color('accent')}")
+                text.append(f"  {self.ui.settings.get(key='symbols.question')} ", style=f"{self.ui.settings.get(key='styles.strong')} {self._color('accent')}")
+                text.append(line[3:], style=f"{self.ui.settings.get(key='styles.strong')} {self._color('accent')}")
             elif line.startswith("A: "):
-                text.append("  → ", style=self._color("success"))
-                text.append(line[3:], style=f"bold {self._color('success')}")
+                text.append(f"  {self.ui.settings.get(key='symbols.answer')} ", style=self._color("success"))
+                text.append(line[3:], style=f"{self.ui.settings.get(key='styles.strong')} {self._color('success')}")
                 text.append("\n")
         if text.plain.strip():
-            print_block(renderable=Panel(text, border_style=self._color("accent"), padding=(0, 1), width=_w()))
+            print_block(renderable=Panel(text, box=getattr(box, self.ui.settings.get(key="borders.notice")), border_style=self._color("accent"), padding=tuple(self.ui.settings.get(key="paddings.notice")), width=_w()))
 
     def _flush_stream_scans(self) -> None:
         """Finalize the visible scan group before the next transcript block"""
@@ -271,10 +276,10 @@ class RichAgentPresenter:
     def _render_status(self, event: StatusChanged) -> None:
         """Render one status event with its requested indentation and level style"""
         style = {
-            "info": "dim",
-            "warning": "dim yellow",
-            "error": "red",
-            "success": "green",
-        }.get(event.level, "dim")
+            "info": self.ui.settings.get(key="styles.secondary"),
+            "warning": f"dim {t(role='warning', settings=self.ui.settings)}",
+            "error": t(role="error", settings=self.ui.settings),
+            "success": t(role="success", settings=self.ui.settings),
+        }.get(event.level, self.ui.settings.get(key="styles.secondary"))
 
         print_static(renderable=f"{' ' * event.indent}[{style}]{event.message}[/{style}]")

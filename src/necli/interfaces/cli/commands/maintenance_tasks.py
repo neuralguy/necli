@@ -1,13 +1,15 @@
 import asyncio
 
-from necli.interfaces.cli.commands.activity_display import _diagnose, _log_task_error
+from necli.interfaces.cli.commands.activity_display import _busy, _diagnose, _log_task_error
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.application.autoprune_policy import AutoprunePolicy
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import t
 from rich.markup import escape
 from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank, print_static as _static
+from necli.interfaces.cli.ui.agent.replay import print_compressed_marker
 
 
 def _maybe_launch_recap(state: InteractiveState) -> None:
@@ -67,7 +69,7 @@ def _schedule_recap_output(state: InteractiveState) -> None:
             return
 
         ensure_static_blank()
-        _static(renderable=f"[italic grey62]☷ {escape(text.strip())}[/italic grey62]")
+        _static(renderable=f"[{current_ui_settings().get(key='styles.maintenance')}]{current_ui_settings().get(key='menu_icons.plan')} {escape(text.strip())}[/]")
         ensure_static_blank()
 
     try:
@@ -166,11 +168,12 @@ async def _generate_round_compress(
     try:
         for attempt in range(1, 4):
             try:
-                compressed, compression_model = await state.frontend_maintenance.generate_compression(history_text=history_text)
-                compressed = compressed.strip()
+                with _busy(state=state, label=f"{tr(key='sh.compressing')} ({attempt}/3)"):
+                    compressed, compression_model = await state.frontend_maintenance.generate_compression(history_text=history_text)
+                    compressed = compressed.strip()
 
-                if not compressed:
-                    raise RuntimeError(tr(key="sh.compress_empty"))
+                    if not compressed:
+                        raise RuntimeError(tr(key="sh.compress_empty"))
 
                 break
             except Exception as exc:
@@ -242,6 +245,7 @@ async def _apply_pending_round_compress(state: InteractiveState) -> bool:
         state.pending_context = None
         state._last_compress_round = sess.compression_round_count
         state._round_compress_rounds = sess.compression_round_count
+        state.compressed_at = print_compressed_marker(summary=str(pending["compressed"]))
         _diagnose(state=state, level="info", event_name="terminal.compress_applied", message="Round compression applied", rounds=sess.compression_round_count, context_tokens=sess.context_tokens)
 
         try:

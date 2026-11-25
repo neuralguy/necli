@@ -6,13 +6,14 @@ from typing import Any
 
 from necli.core.models.permission import PermissionRequest, PermissionDecision
 from necli.core.ports.frontend_settings import PermissionSettings
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from traceback import format_exception
 from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.configuration.themes import t as theme_color
+from necli.interfaces.cli.ui.configuration.themes import ansi_style, t as theme_color
 from necli.interfaces.cli.ui.menu import run_ui_sync
 from necli.interfaces.cli.ui.overlay import Overlay
-from necli.interfaces.cli.ui.overlays import DIM, RESET, cell_width, clip, more_note, paint, row, scroll_window, spacer
+from necli.interfaces.cli.ui.overlays import RESET, cell_width, clip, more_note, paint, row, scroll_window, spacer
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell, print_static
 
 _GROUP_BREAK = 4
@@ -54,7 +55,7 @@ def _color(text: str, role: str, *, bold: bool = False) -> str:
     prefix = foreground
 
     if bold:
-        prefix = f"\x1b[1m{foreground}"
+        prefix = ansi_style(name="strong") + foreground
 
     return f"{prefix}{text}{RESET}"
 
@@ -113,7 +114,7 @@ def _reach_meter(level: int, role: str) -> str:
     if level >= steps:
         filled_role = "warning"
 
-    return paint(text="●" * level, role=filled_role) + paint(text="○" * (steps - level), role="muted")
+    return paint(text=current_ui_settings().get(key="menu_icons.enabled") * level, role=filled_role) + paint(text=current_ui_settings().get(key="menu_icons.disabled") * (steps - level), role="muted")
 
 
 class PermissionOverlay(Overlay):
@@ -157,7 +158,7 @@ class PermissionOverlay(Overlay):
         preview = _preview(request=self.request)
 
         if preview:
-            left += f" {DIM}({preview}){RESET}"
+            left += f" {ansi_style(name='secondary')}({preview}){RESET}"
 
         return clip(s=left, width=max(10, width - 1))
 

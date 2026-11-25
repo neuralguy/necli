@@ -16,6 +16,7 @@ from necli.interfaces.cli.ui.agent.think_view import (
 from necli.interfaces.cli.ui.configuration.legacy_read import is_block_full_for_render as is_block_full
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import plural as _plural
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.agent.markdown import ThoughtMarkdown
@@ -28,13 +29,14 @@ from necli.interfaces.cli.ui.agent.tool_view import (
 from necli.interfaces.cli.ui.agent.projection_context import latex_converter_for_render
 from necli.interfaces.cli.ui.formatting import latex_to_unicode
 from necli.application.workspace_context import get_working_dir
+from necli.interfaces.cli.ui.text_layout import clip_visible
 
 
 def _stream_max_lines() -> int:
     """Return the maximum visual height for a compact live block"""
     term_h = shutil.get_terminal_size((80, 24)).lines
-    reserved = int(ui_for_render().get("live_stream.reserved_lines", 14))
-    min_visible = int(ui_for_render().get("live_stream.min_visible_lines", 10))
+    reserved = int(ui_for_render().get(path="live_stream.reserved_lines"))
+    min_visible = int(ui_for_render().get(path="live_stream.min_visible_lines"))
     return max(term_h - reserved, min_visible)
 
 
@@ -167,8 +169,8 @@ def _partial_tool_primary_argument(
                 ),
             )
 
-        if tool_name != "shell" and len(text) > 120:
-            text = text[:119].rstrip() + "…"
+        if tool_name != "shell":
+            text = clip_visible(s=text, width=ui_for_render().get(path="limits.tool_argument_width"))
 
         return candidate, text
 
@@ -184,7 +186,6 @@ def render_partial_tool(
     """Build the compact live preview for a partial tool call"""
     display_name, color = tool_display(
         tool_name=tool_name,
-        default=("Tool", "yellow"),
     )
     primary = _partial_tool_primary_argument(
         body=body,
@@ -192,13 +193,13 @@ def render_partial_tool(
         attrs_header=attrs_header,
     )
     header = Text()
-    header.append(f"{spinner_frame or '●'} ", style=f"bold {color}")
-    header.append(display_name, style=f"bold {color}")
+    header.append(f"{spinner_frame or ui_for_render().get(path='symbols.active')} ", style=f"{ui_for_render().get(path='styles.strong')} {color}")
+    header.append(display_name, style=f"{ui_for_render().get(path='styles.strong')} {color}")
 
     if primary and primary[1]:
-        header.append("(", style=f"bold {color}")
-        header.append(primary[1], style=f"bold {color}")
-        header.append(")", style=f"bold {color}")
+        header.append("(", style=f"{ui_for_render().get(path='styles.strong')} {color}")
+        header.append(primary[1], style=f"{ui_for_render().get(path='styles.strong')} {color}")
+        header.append(")", style=f"{ui_for_render().get(path='styles.strong')} {color}")
 
     return Group(header)
 
@@ -206,8 +207,8 @@ def render_partial_tool(
 def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | None = None):
     """Build collapsed or expanded reasoning output"""
     muted = t(role="dim_text")
-    emoji = ui_for_render().get("symbols.thinking_emoji", "⋯")
-    label = "Thinking"
+    emoji = ui_for_render().get(path="symbols.thinking_emoji")
+    label = tr(key="status.thinking")
 
     raw = text
 
@@ -222,7 +223,7 @@ def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | 
     expanded = is_block_full(block_name="reasoning", compact=not is_expanded_preview())
     header = Text()
     header.append(f"{emoji} {label}", style=t(role="dim_alt"))
-    prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ")
+    prefix = ui_for_render().get(path="symbols.summary_prefix")
 
     try:
         terminal_width = os.get_terminal_size().columns
@@ -242,7 +243,7 @@ def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | 
                 )
             )
 
-        formatted = collapsed_thought_text(text=full, base_style="dim italic")
+        formatted = collapsed_thought_text(text=full, base_style=ui_for_render().get(path="styles.thought"))
         preview, expand_hint = compact_thought_preview(
             text=formatted.plain,
             prefix=prefix,
@@ -254,20 +255,20 @@ def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | 
 
         if expand_hint is not None:
             if preview:
-                summary.append(" ", style="dim italic")
+                summary.append(" ", style=ui_for_render().get(path="styles.thought"))
 
             append_expand_hint(
                 target=summary,
                 hint=expand_hint,
-                base_style="dim italic",
+                base_style=ui_for_render().get(path="styles.thought"),
             )
 
         return Group(header, summary)
 
     body = ThoughtMarkdown(markup=raw, style=muted)
     lead = Text("   " + prefix, style=muted)
-    content = Table.grid(padding=0, expand=True)
-    content.add_column(width=6)
+    content = Table.grid(padding=tuple(ui_for_render().get(path="paddings.stream")), expand=True)
+    content.add_column(width=ui_for_render().get(path="limits.reasoning_gutter_width"))
     content.add_column(ratio=1)
     content.add_row(lead, body)
     return Group(header, content)

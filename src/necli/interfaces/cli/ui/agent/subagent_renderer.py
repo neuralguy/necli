@@ -38,24 +38,36 @@ def tool_activity(*, call):
                 if isinstance(item, dict):
                     item = item.get("path", item)
 
-                items.append(clip_visible(s=str(item), width=60))
+                items.append(
+                    clip_visible(
+                        s=str(item),
+                        width=ui_for_render().get(path="limits.subagent_hint_item_width"),
+                    )
+                )
 
             hint = ", ".join(items)
 
             if len(value) > 3:
                 hint += ", …"
         elif value:
-            hint = clip_visible(s=str(value), width=80)
+            hint = clip_visible(
+                s=str(value),
+                width=ui_for_render().get(path="limits.subagent_hint_width"),
+            )
 
-    emoji = (ui_for_render().tool(name=call.tool_name).get("emoji") or "•").strip()
+    emoji = ui_for_render().tool(name=call.tool_name)["emoji"]
     return hint, emoji
 
 
 def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_group, argument_lines):
     """Build compact or full execution history from a subagent read model"""
     width = max(20, width)
-    out = [Text("Task", style=f"bold {t(role='accent')}")]
-    out.extend(Text(f"  {line}", style=t(role="fg_primary")) for line in wrap_text(text=buffer.prompt.strip() or "(empty)", width=width))
+    settings = ui_for_render()
+    indent = settings.get(path="spacing.tool_task_indent")
+    section_indent = settings.get(path="spacing.tool_task_section_indent")
+    detail_indent = settings.get(path="spacing.tool_task_detail_indent")
+    out = [Text(tr(key="subagent.task_title"), style=f"{settings.get(path='styles.strong')} {t(role='accent')}")]
+    out.extend(Text(f"{' ' * indent}{line}", style=t(role="fg_primary")) for line in wrap_text(text=buffer.prompt.strip() or tr(key="subagent.empty_prompt"), width=width))
     responses = dict(buffer.response_history)
 
     if buffer.streaming_text.strip():
@@ -71,12 +83,12 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
             out.append(Text(""))
 
             if iteration == buffer.iteration:
-                out.append(Text("Response", style=f"bold {t(role='accent')}"))
+                out.append(Text(tr(key="subagent.response_title"), style=f"{ui_for_render().get(path='styles.strong')} {t(role='accent')}"))
                 response_style = t(role="fg_primary")
             else:
                 response_style = t(role="dim_text")
 
-            out.extend(Text(f"  {line}", style=response_style) for line in wrap_text(text=response, width=max(12, width - 2)))
+            out.extend(Text(f"{' ' * indent}{line}", style=response_style) for line in wrap_text(text=response, width=max(12, width - indent)))
 
         index = 0
 
@@ -96,23 +108,25 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
             index += 1
 
             if event.status == "done":
-                mark = "✓"
+                mark = ui_for_render().get(path="subagent.done_emoji")
                 style = t(role="success")
             elif event.status == "error":
-                mark = "✗"
+                mark = ui_for_render().get(path="subagent.error_emoji")
                 style = t(role="error")
             else:
-                mark = "◯"
+                mark = ui_for_render().get(path="symbols.pending")
                 style = t(role="magenta")
 
-            label = str(ui_for_render().tool(name=event.tool_name).get("label") or event.tool_name)
+            tool_display = ui_for_render().tool(name=event.tool_name)
+            label = str(tool_display.get("label") or event.tool_name)
+            emoji = event.emoji or tool_display["emoji"]
 
             if full:
                 out.append(Text(""))
-                out.append(Text(f"  {mark} {event.emoji} {label}", style=style))
+                out.append(Text(f"{' ' * indent}{mark} {emoji} {label}", style=style))
 
                 if event.command:
-                    out.extend(Text(f"    {line}", style=t(role="dim_text")) for line in wrap_text(text=event.command, width=max(12, width - 4)))
+                    out.extend(Text(f"{' ' * section_indent}{line}", style=t(role="dim_text")) for line in wrap_text(text=event.command, width=max(12, width - section_indent)))
 
                 arguments = []
 
@@ -120,15 +134,15 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
                     arguments = argument_lines(tool_name=event.tool_name, arguments=event.arguments)
 
                 if arguments:
-                    out.append(Text("    Arguments", style=f"bold {t(role='accent')}"))
-                    out.extend(Text(f"      {line}", style=t(role="dim_text")) for line in arguments)
+                    out.append(Text(f"{' ' * section_indent}{tr(key='subagent.arguments_title')}", style=f"{settings.get(path='styles.strong')} {t(role='accent')}"))
+                    out.extend(Text(f"{' ' * detail_indent}{line}", style=t(role="dim_text")) for line in arguments)
 
                 if event.full_output:
-                    out.append(Text("    Output", style=f"bold {t(role='accent')}"))
-                    out.extend(Text(f"      {line}", style=t(role="fg_primary")) for line in wrap_text(text=event.full_output, width=max(12, width - 6)))
+                    out.append(Text(f"{' ' * section_indent}{tr(key='subagent.output_title')}", style=f"{settings.get(path='styles.strong')} {t(role='accent')}"))
+                    out.extend(Text(f"{' ' * detail_indent}{line}", style=t(role="fg_primary")) for line in wrap_text(text=event.full_output, width=max(12, width - detail_indent)))
 
                 if event.status != "running":
-                    out.append(Text(f"    {format_duration(seconds=event.elapsed, decimal_seconds=True)}", style="dim"))
+                    out.append(Text(f"{' ' * section_indent}{format_duration(seconds=event.elapsed, decimal_seconds=True)}", style=settings.get(path="styles.secondary")))
 
                 continue
 
@@ -156,16 +170,16 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
                 line.append(text="  ")
                 line.append_text(text=detail_text)
 
-            line.append(text=elapsed, style="dim")
+            line.append(text=elapsed, style=ui_for_render().get(path="styles.secondary"))
             line.truncate(max_width=width, overflow="ellipsis")
             out.append(line)
 
     if buffer.error:
         out.append(Text(""))
-        out.extend(Text(f"Error: {line}", style=t(role="error")) for line in wrap_text(text=buffer.error, width=width))
+        out.extend(Text(tr(key="subagent.error_label", detail=line), style=t(role="error")) for line in wrap_text(text=buffer.error, width=width))
 
     if len(out) <= 2:
-        out.append(Text(f"  {tr(key='subagent.no_output')}", style="dim"))
+        out.append(Text(f"  {tr(key='subagent.no_output')}", style=ui_for_render().get(path="styles.secondary")))
 
     return out
 
@@ -180,32 +194,41 @@ class SubagentRenderer:
     def status_glyph(self):
         """Return the current status glyph and Rich style"""
         if self.buffer.status == "done":
-            return "✓", f"bold {t(role='success')}"
+            return ui_for_render().get(path="subagent.done_emoji"), f"{ui_for_render().get(path='styles.strong')} {t(role='success')}"
 
         if self.buffer.status == "error":
-            return "✗", "bold red"
+            return ui_for_render().get(path="subagent.error_emoji"), f"{ui_for_render().get(path='styles.strong')} {t(role='error')}"
 
-        return "◯", "dim"
+        return ui_for_render().get(path="symbols.pending"), ui_for_render().get(path="styles.secondary")
 
     def token_metrics(self):
         """Format cache, input, and output token counts"""
         buffer = self.buffer
-        return f"c{format_tokens(tokens=buffer.cache_read_tokens)} ↑{format_tokens(tokens=buffer.input_tokens)} ↓{format_tokens(tokens=buffer.output_tokens)}"
+        return f"{ui_for_render().get(path='symbols.cache_tokens')}{format_tokens(tokens=buffer.cache_read_tokens)} {ui_for_render().get(path='symbols.input_tokens')}{format_tokens(tokens=buffer.input_tokens)} {ui_for_render().get(path='symbols.output_tokens')}{format_tokens(tokens=buffer.output_tokens)}"
 
     def head_left(self):
         """Build the detail heading from task identity and current status"""
         buffer = self.buffer
         glyph, style = self.status_glyph()
         text = Text(text=f"{glyph} ", style=style)
-        text.append(text=buffer.label or f"Sub{buffer.index + 1}", style=style)
+        text.append(text=buffer.label or tr(key="subagent.short_n", n=buffer.index + 1), style=style)
 
         for value in (buffer.phase, buffer.preset, buffer.role, buffer.model_label):
             if value:
-                text.append(text=f" · {value}", style="dim")
+                text.append(
+                    text=f"{ui_for_render().get(path='symbols.separator')}{value}",
+                    style=ui_for_render().get(path="styles.secondary"),
+                )
 
         if buffer.depends_on:
             dependencies = ",".join(str(value) for value in buffer.depends_on)
-            text.append(text=f" · ↷ {dependencies}", style="dim")
+            text.append(
+                text=(
+                    f"{ui_for_render().get(path='symbols.separator')}"
+                    f"{ui_for_render().get(path='symbols.dependency')} {dependencies}"
+                ),
+                style=ui_for_render().get(path="styles.secondary"),
+            )
 
         return text
 
@@ -214,30 +237,46 @@ class SubagentRenderer:
         buffer = self.buffer
 
         if buffer.status == "done":
-            text = f"done · {buffer.iteration} iter"
+            text = f"{tr(key='subagent.done_label')}{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.iterations_count', n=buffer.iteration)}"
 
             if buffer.files_changed:
-                text += f" · {buffer.files_changed} files"
+                text += f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.files_count', n=buffer.files_changed)}"
 
-            return Text(text=text, style="dim")
+            return Text(text=text, style=ui_for_render().get(path="styles.secondary"))
 
         if buffer.status == "error":
-            return Text(text=f"error — {clip_visible(s=buffer.error or 'unknown', width=80)}", style=t(role="error"))
+            return Text(
+                text=(
+                    tr(key="subagent.error_state", detail=clip_visible(s=buffer.error or tr(key='common.error'), width=ui_for_render().get(path='limits.subagent_error_width')))
+                ),
+                style=t(role="error"),
+            )
 
         if buffer.status == "streaming":
             lines = buffer.streaming_text.count("\n") + 1
-            return Text(text=f"iter {buffer.iteration + 1} — streaming ({lines} lines)", style="dim")
+            return Text(text=tr(key="subagent.streaming_state", i=buffer.iteration + 1, n=lines), style=ui_for_render().get(path="styles.secondary"))
 
         if buffer.status == "tools" and buffer.tool_events:
             event = buffer.tool_events[-1]
 
             if event.status == "running":
-                return Text(text=f"iter {buffer.iteration + 1} — {event.emoji} {event.tool_name} {clip_visible(s=event.command, width=48)}", style=t(role="magenta"))
+                return Text(
+                    text=(
+                        tr(
+                            key="subagent.tool_state",
+                            i=buffer.iteration + 1,
+                            icon=event.emoji or ui_for_render().tool(name=event.tool_name)["emoji"],
+                            tool=event.tool_name,
+                            command=clip_visible(s=event.command, width=ui_for_render().get(path='limits.subagent_command_width')),
+                        )
+                    ),
+                    style=t(role="magenta"),
+                )
 
         if buffer.status == "queued":
-            return Text(text=tr(key="subagent.queued"), style="dim")
+            return Text(text=tr(key="subagent.queued"), style=ui_for_render().get(path="styles.secondary"))
 
-        return Text(text="starting", style="dim")
+        return Text(text=tr(key="subagent.starting"), style=ui_for_render().get(path="styles.secondary"))
 
     def emoji_trail(self, *, budget):
         """Build a bounded trail of recent tool result indicators"""
@@ -249,20 +288,21 @@ class SubagentRenderer:
             events = self.buffer.tool_events[-count:]
 
         if len(events) < len(self.buffer.tool_events):
-            text.append(text="… ", style="dim")
+            text.append(text=ui_for_render().get(path="symbols.ellipsis") + " ", style=ui_for_render().get(path="styles.secondary"))
 
         for event in events:
             if event.status == "done":
-                glyph = "✓"
+                glyph = ui_for_render().get(path="subagent.done_emoji")
                 style = t(role="success")
             elif event.status == "error":
-                glyph = "✗"
+                glyph = ui_for_render().get(path="subagent.error_emoji")
                 style = t(role="error")
             else:
-                glyph = "◯"
-                style = "dim"
+                glyph = ui_for_render().get(path="symbols.pending")
+                style = ui_for_render().get(path="styles.secondary")
 
-            text.append(text=f"{glyph}{event.emoji} ", style=style)
+            emoji = event.emoji or ui_for_render().tool(name=event.tool_name)["emoji"]
+            text.append(text=f"{glyph}{emoji} ", style=style)
 
         return text
 
@@ -270,16 +310,20 @@ class SubagentRenderer:
         """Build the detailed status block for one task"""
         buffer = self.buffer
         head = self.head_left()
-        right = f"{format_tokens(tokens=buffer.total_tokens)} tok · {format_duration(seconds=buffer.elapsed)}"
+        right = (
+            f"{format_tokens(tokens=buffer.total_tokens)} tok"
+            f"{ui_for_render().get(path='symbols.separator')}"
+            f"{format_duration(seconds=buffer.elapsed)}"
+        )
         head.truncate(max_width=max(4, width - visible_width(s=right) - 1), overflow="ellipsis")
         head.append(text=" " * max(1, width - visible_width(s=head.plain) - visible_width(s=right)))
-        head.append(text=right, style="dim")
+        head.append(text=right, style=ui_for_render().get(path="styles.secondary"))
         lines = [head]
-        prompt_lines = max(1, int(ui_for_render().get("subagent.prompt_lines", 2)))
+        prompt_lines = max(1, int(ui_for_render().get(path="subagent.prompt_lines")))
         wrapped = wrap_words(text=buffer.prompt.strip(), width=width - 2)
 
         for line in wrapped[:prompt_lines]:
-            lines.append(Text(text=f"  {clip_visible(s=line, width=max(0, width - 2))}", style="dim"))
+            lines.append(Text(text=f"  {clip_visible(s=line, width=max(0, width - 2))}", style=ui_for_render().get(path="styles.secondary")))
 
         action = Text(text="  ")
         action.append_text(text=self.action_line())
@@ -297,22 +341,22 @@ class SubagentRenderer:
         buffer = self.buffer
         glyph, style = self.status_glyph()
         left = Text(text=f"{glyph} ", style=style)
-        left.append(text=buffer.label or f"Sub{buffer.index + 1}", style=style)
+        left.append(text=buffer.label or tr(key="subagent.short_n", n=buffer.index + 1), style=style)
 
         if buffer.role:
-            left.append(text=f" · {buffer.role}", style="dim")
+            left.append(text=f"{ui_for_render().get(path='symbols.separator')}{buffer.role}", style=ui_for_render().get(path="styles.secondary"))
 
         if buffer.model_label:
-            left.append(text=f"  {buffer.model_label}", style="dim")
+            left.append(text=f"  {buffer.model_label}", style=ui_for_render().get(path="styles.secondary"))
 
         right = f"{format_tokens(tokens=buffer.total_tokens)} tok"
 
         if buffer.tool_events:
-            right += f" · {len(buffer.tool_events)} tools"
+            right += f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.tools_n', n=len(buffer.tool_events))}"
 
-        right += f" · {format_duration(seconds=buffer.elapsed)}"
+        right += f"{ui_for_render().get(path='symbols.separator')}{format_duration(seconds=buffer.elapsed)}"
         left.truncate(max_width=max(4, width - visible_width(s=right) - 1), overflow="ellipsis")
         left.append(text=" " * max(1, width - visible_width(s=left.plain) - visible_width(s=right)))
-        left.append(text=right, style="dim")
+        left.append(text=right, style=ui_for_render().get(path="styles.secondary"))
         left.truncate(max_width=width, overflow="ellipsis")
         return left

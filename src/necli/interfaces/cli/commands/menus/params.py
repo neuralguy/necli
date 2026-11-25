@@ -161,6 +161,7 @@ async def params_interactive(*, services: FrontendServices, ui: UiDependencies, 
                     f"max_tokens={_fmt_max_tokens(value=max_tokens, localization=localization)}",
                     f"idle_timeout={_fmt_timeout(value=idle_timeout)}",
                     f"effort={_fmt_reasoning_effort(value=effort, localization=localization)}",
+                    ui=ui,
                 )
             ],
         )

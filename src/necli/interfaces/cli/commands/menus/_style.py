@@ -15,14 +15,13 @@ from rich.text import Text
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.menu import Palette, cell, columns, overlay_rows, row_avail, search_line
-from necli.interfaces.cli.ui.overlays import DIM, RESET, cell_width, clip, fg, more_note, scroll_window
+from necli.interfaces.cli.ui.overlays import RESET, cell_width, clip, fg, more_note, scroll_window
+from necli.interfaces.cli.ui.configuration.themes import ansi_style
 
-_SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
-
-def facts_line(*parts: str) -> str:
-    """Join non-empty fact fragments with the shared separator"""
-    return " · ".join(p for p in parts if p)
+def facts_line(*parts: str, ui: UiDependencies) -> str:
+    """Join non-empty fact fragments with the configured separator"""
+    return ui.settings.get(key="symbols.separator").join(p for p in parts if p)
 
 
 async def with_spinner(
@@ -36,9 +35,10 @@ async def with_spinner(
 
     def frame() -> Text:
         """Render the current spinner frame"""
-        i = int(time.monotonic() * 10) % len(_SPIN)
+        frames = ui.settings.get(key="spinner.frames")
+        i = int(time.monotonic() * 10) % len(frames)
         return Text(
-            f"  {_SPIN[i]} {label}",
+            f"  {frames[i]} {label}",
             style=overlays.t(role="info", settings=ui.settings),
         )
 
@@ -117,17 +117,19 @@ class CardMenu(overlays.SelectOverlay):
 
     def hint(self) -> str:
         """Return the keyboard hint for the current menu mode"""
+        separator = self.ui.settings.get(key="symbols.separator")
+        translate = self.ui.localization.t
 
         if self.split_focus:
             if self.search_focused:
-                target = "models"
+                target = translate(key="menu.card_tab_models")
             else:
-                target = "search"
+                target = translate(key="menu.card_tab_search")
 
-            search = f"tab {target} · "
+            search = f"{target}{separator}"
         else:
             if self._show_search or self.text:
-                search = "type to search · "
+                search = f"{translate(key='menu.card_search')}{separator}"
             else:
                 search = ""
 
@@ -135,14 +137,14 @@ class CardMenu(overlays.SelectOverlay):
             suffix = ""
 
             if not self.allow_back:
-                suffix = " · esc cancel"
+                suffix = f"{separator}{translate(key='menu.card_cancel')}"
 
-            return f"{search}↑↓ select · space toggle · enter confirm{suffix}"
+            return f"{search}{translate(key='menu.card_select')}{separator}{translate(key='menu.card_toggle')}{separator}{translate(key='menu.card_confirm')}{suffix}"
 
         if self.hint_text is not None:
             return self.hint_text
 
-        return f"{search}↑↓ select · enter confirm · esc cancel"
+        return f"{search}{translate(key='menu.card_select')}{separator}{translate(key='menu.card_confirm')}{separator}{translate(key='menu.card_cancel')}"
 
     def version(self) -> tuple:
         """Return the render-cache key for the current interactive state"""
@@ -365,7 +367,7 @@ class CardMenu(overlays.SelectOverlay):
                 right = f"{colour}{clip(s=self.status, width=28)}{RESET}"
 
                 if counter:
-                    right += f"  {DIM}{counter}{RESET}"
+                    right += f"  {ansi_style(name='secondary', settings=self.ui.settings)}{counter}{RESET}"
 
                 lines.append(
                     overlays.two_column(
@@ -383,7 +385,7 @@ class CardMenu(overlays.SelectOverlay):
                 right = ""
 
                 if counter:
-                    right = f"{DIM}{counter}{RESET}"
+                    right = f"{ansi_style(name='secondary', settings=self.ui.settings)}{counter}{RESET}"
 
                 lines.append(
                     overlays.two_column(
@@ -409,7 +411,7 @@ class CardMenu(overlays.SelectOverlay):
             else:
                 fact_lines = [clip(s=fact, width=max(4, width - 5))]
 
-            lines.extend(f"  {DIM}{line}{RESET}" for line in fact_lines)
+            lines.extend(f"  {ansi_style(name='secondary', settings=self.ui.settings)}{line}{RESET}" for line in fact_lines)
 
         if lines:
             lines.append(overlays.spacer())
@@ -471,7 +473,7 @@ class CardMenu(overlays.SelectOverlay):
                 search_line(
                     query=self.text,
                     width=width,
-                    placeholder="type to search",
+                    placeholder=self.ui.localization.t(key="menu.card_search"),
                     focused=not self.split_focus or self.search_focused,
                     ui=self.ui,
                 )
@@ -509,10 +511,10 @@ class CardMenu(overlays.SelectOverlay):
                 checked = self._original_index(visible_index=i) in self.checked
 
                 if checked:
-                    mark = "[x]"
+                    mark = self.ui.settings.get(key="symbols.poll_checked")
                     mark_role = "success"
                 else:
-                    mark = "[ ]"
+                    mark = self.ui.settings.get(key="symbols.poll_unchecked")
                     mark_role = ""
             else:
                 mark = str(item.get("icon", ""))
@@ -532,12 +534,12 @@ class CardMenu(overlays.SelectOverlay):
             ]
 
             if hint_w:
-                cells.append(("  " + cell(value=item.get("hint", ""), width=hint_w), DIM))
+                cells.append(("  " + cell(value=item.get("hint", ""), width=hint_w), pal.dim))
 
             if swatch_w:
                 swatch = item.get("swatch", ())
                 cells.append(("  ", ""))
-                cells.extend(("█ ", fg(hex_color=colour)) for colour in swatch)
+                cells.extend((self.ui.settings.get(key="menu_icons.swatch") + " ", fg(hex_color=colour)) for colour in swatch)
                 cells.append((" " * (swatch_w - len(swatch) * 2), ""))
 
             for n, cw in enumerate(col_w):
@@ -554,7 +556,7 @@ class CardMenu(overlays.SelectOverlay):
                 cells.append(
                     (
                         "  " + cell(value=value, width=cw, align="right"),
-                        DIM,
+                        pal.dim,
                     )
                 )
 
@@ -562,12 +564,12 @@ class CardMenu(overlays.SelectOverlay):
                 cells.append(
                     (
                         "  " + cell(value=item.get("badge", ""), width=badge_w, align="right"),
-                        getattr(pal, item.get("badge_style", "dim"), DIM),
+                        getattr(pal, item.get("badge_style", "dim"), pal.dim),
                     )
                 )
 
             if item.get("active"):
-                right = "◄"
+                right = self.ui.settings.get(key="menu_icons.back")
             else:
                 right = ""
 

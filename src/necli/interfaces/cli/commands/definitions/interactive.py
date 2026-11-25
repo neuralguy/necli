@@ -49,7 +49,7 @@ async def _run_model_menu(*, result: SlashResult, services: FrontendServices, sh
 
         if provider.descriptor.capabilities.usage_reporting:
             usage = service.usage(provider_id=provider.descriptor.id).values
-            label = f"{label} · {format_provider_usage(usage=usage)}"
+            label = f"{label}{shell.ui.settings.get(key='symbols.separator')}{format_provider_usage(usage=usage)}"
 
         for model in provider.models:
             indices.append(len(labels))
@@ -63,7 +63,7 @@ async def _run_model_menu(*, result: SlashResult, services: FrontendServices, sh
                 formatted = format_provider_usage(usage=snapshot.values)
 
                 for index in indices:
-                    labels[index] = f"{name} · {formatted}"
+                    labels[index] = f"{name}{shell.ui.settings.get(key='symbols.separator')}{formatted}"
 
                 refresh_active_panel(shell=shell)
 

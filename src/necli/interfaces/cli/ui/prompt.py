@@ -13,7 +13,8 @@ from prompt_toolkit.layout.utils import explode_text_fragments
 
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.clipboard import grab_image_from_clipboard
-from necli.interfaces.cli.ui.configuration.themes import ansi_24bit
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.constants import (
     BAR_EMPTY_END,
@@ -113,7 +114,7 @@ def separator_fragments(status_text: str | None = None):
         filled, rest = rest.split(BAR_FILLED_END, 1)
         _empty_part, rest = rest.split(BAR_EMPTY_START, 1)
         empty, after = rest.split(BAR_EMPTY_END, 1)
-        prefix = "─── "
+        prefix = current_ui_settings().get(key="symbols.status_prefix")
         suffix = " "
         visible_len = (
             _vw(s=prefix)
@@ -124,7 +125,7 @@ def separator_fragments(status_text: str | None = None):
             + _vw(s=suffix)
         )
         remaining = max(0, width - visible_len)
-        tail = "─" * remaining
+        tail = current_ui_settings().get(key="symbols.horizontal") * remaining
         parts.append(("class:separator", prefix))
         parts.append(("class:status-text", before))
         parts.append(("class:bar-filled", filled))
@@ -134,18 +135,18 @@ def separator_fragments(status_text: str | None = None):
         return parts
 
     if status_text:
-        prefix = "─── "
+        prefix = current_ui_settings().get(key="symbols.status_prefix")
         suffix = " "
         inner_len = _vw(s=prefix) + _vw(s=status_text) + _vw(s=suffix)
         remaining = max(0, width - inner_len)
-        tail = "─" * remaining
+        tail = current_ui_settings().get(key="symbols.horizontal") * remaining
         return [
             ("class:separator", prefix),
             ("class:status-text", status_text),
             ("class:separator", suffix + tail),
         ]
 
-    return [("class:separator", "─" * width)]
+    return [("class:separator", current_ui_settings().get(key="symbols.horizontal") * width)]
 
 
 class _PasteMarkerDisplay(Processor):
@@ -495,12 +496,12 @@ class InputPrompt:
     def _mode_prefix(self) -> str:
         """Return the display prefix for the active input mode"""
         if self.mode == "planning":
-            return "◈ plan > "
+            return self._settings.get(key="symbols.mode_planning") + self._settings.get(key="symbols.echo_suffix")
 
         if self.mode == "swarm":
-            return "◊ swarm > "
+            return self._settings.get(key="symbols.mode_swarm") + self._settings.get(key="symbols.echo_suffix")
 
-        return "⇢ agent > "
+        return self._settings.get(key="symbols.mode_agent") + self._settings.get(key="symbols.echo_suffix")
 
     def render_echo(
         self,
@@ -557,12 +558,13 @@ class InputPrompt:
             body = _linkify(prefix + ln) + " " * pad
 
             if bg_seq:
-                out.append(f"\033[1;{fg};{bg_seq}m{body}\033[0m\n")
+                out.append(f"{ansi_style(name='strong', settings=self._settings)}\033[{fg};{bg_seq}m{body}\033[0m\n")
             else:
-                out.append(f"\033[1;{fg}m{body}\033[0m\n")
+                out.append(f"{ansi_style(name='strong', settings=self._settings)}\033[{fg}m{body}\033[0m\n")
 
         now = time_str or datetime.now().strftime("%H:%M:%S")
-        out.append(f"\033[38;5;250m{' ' * max(0, w - _vw(s=now))}{now}\033[0m\n")
+        timestamp_color = ansi_24bit(color=theme_color(role="dim_alt", settings=self._settings))
+        out.append(f"\033[{timestamp_color}m{' ' * max(0, w - _vw(s=now))}{now}\033[0m\n")
         return "".join(out)
 
     def echo_submitted(
