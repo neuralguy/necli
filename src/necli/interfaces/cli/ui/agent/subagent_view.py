@@ -3,30 +3,34 @@ import itertools
 import shutil
 import textwrap
 import time
-from contextlib import suppress
 from collections.abc import Callable
+from contextlib import suppress
 
 from rich import box
 from rich.console import Group
-from rich.panel import Panel
 from rich.padding import Padding
+from rich.panel import Panel
 from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
+from necli.interfaces.cli.ui.agent.subagent_overlays import TasksOverlay
+from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer, ToolEvent
+from necli.interfaces.cli.ui.agent.subagent_renderer import (
+    ExecutionLineCache,
+    SubagentRenderer,
+    execution_lines,
+)
+from necli.interfaces.cli.ui.agent.tool_read_model import tool_title_arg
+from necli.interfaces.cli.ui.configuration.frame_cache import use_ui_frame_snapshot
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
-from necli.interfaces.cli.ui.agent.subagent_renderer import SubagentRenderer, execution_lines
-from necli.interfaces.cli.ui.agent.subagent_overlays import TasksOverlay
-from necli.interfaces.cli.ui.agent.subagent_read_model import ToolEvent
-from necli.interfaces.cli.ui.agent.tool_read_model import tool_title_arg
+from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.rows import RowGroup
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width, wrap_visible
 
 
@@ -741,7 +745,7 @@ class SubagentTracker:
 
         frame = Panel(
             grid,
-            box=getattr(box, ui_for_render().get(path="borders.subagent")),
+            box=box.ROUNDED,
             border_style=t(role="accent"),
             padding=tuple(ui_for_render().get(path="paddings.subagent_frame")),
             width=width,
@@ -854,7 +858,7 @@ class SubagentTracker:
 
         return Panel(
             Group(*phase_lines),
-            box=getattr(box, ui_for_render().get(path="borders.subagent")),
+            box=box.ROUNDED,
             title=tr(key="subagent.phases_title"),
             title_align="left",
             border_style=t(role="magenta"),
@@ -926,7 +930,7 @@ class SubagentTracker:
 
         return Panel(
             Group(*agent_lines),
-            box=getattr(box, ui_for_render().get(path="borders.subagent")),
+            box=box.ROUNDED,
             title=f"{shown} {shown_done}/{len(shown_bufs)}",
             title_align="left",
             border_style=t(role="accent"),
@@ -954,7 +958,7 @@ class SubagentTracker:
         else:
             border = t(role="magenta")
 
-        return Panel(Group(*lines), box=getattr(box, ui_for_render().get(path="borders.subagent")), border_style=border, padding=pad, width=width)
+        return Panel(Group(*lines), box=box.ROUNDED, border_style=border, padding=pad, width=width)
 
 
 def _follow_anchor(bufs: list[SubagentBuffer]) -> int:
@@ -1023,10 +1027,11 @@ class AgentOverlay(Overlay):
         self._page = 1
         self._follow = True
         self._total = 0
+        self._log_cache = ExecutionLineCache()
 
     def version(self):
         """Return the render version used by overlay invalidation"""
-        if self._tracker.running:
+        if self._tracker.running and self._buffer.status not in ("done", "error"):
             tick = int(time.monotonic() * 2)
         else:
             tick = 0
@@ -1041,7 +1046,7 @@ class AgentOverlay(Overlay):
             budget = _term_rows() - 3
 
         inner = max(20, width - 6)
-        lines = execution_lines(buffer=self._buffer, width=inner, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines)
+        lines = self._log_cache.render(buffer=self._buffer, width=inner, full=False, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines)
         self._total = len(lines)
         self._page = max(1, budget - 4)
         max_offset = max(0, len(lines) - self._page)
@@ -1228,7 +1233,12 @@ class SwarmOverlay(Overlay):
         return len(_detail_tail(b=b, inner=max(20, _w() - 6)))
 
     def render(self, width: int):
-        """Render the current interactive swarm table"""
+        """Render the swarm table with per-frame appearance lookups."""
+        with use_ui_frame_snapshot():
+            return self._render_view(width=width)
+
+    def _render_view(self, width: int):
+        """Build the panel after binding one disposable settings snapshot."""
         bufs = self._visible()
 
         if bufs:

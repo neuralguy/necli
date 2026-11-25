@@ -5,10 +5,10 @@ from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
 
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings, ui_for_render
+from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.text_layout import clip_visible
 
@@ -29,13 +29,32 @@ class TasksOverlay(Overlay):
         self._offset = 0
         self._page = 1
         self._total = 0
+        # Cache only the currently selected archive, never every agent's log.
+        self._buffer_key = None
+        self._buffer = None
+        self._lines_key = None
+        self._lines = []
 
-    def _buffers(self):
-        """Restore buffers for the selected archived run"""
+    def _source_buffers(self):
+        """Return raw archives without deserializing all of them for navigation."""
         if not self._runs:
             return []
+        return self._runs[self._run_index].get("buffers", [])
 
-        return [SubagentBuffer.from_dict(data=data) for data in self._runs[self._run_index].get("buffers", [])]
+    def _selected_buffer(self):
+        """Deserialize just the selected, immutable archived subagent once."""
+        buffers = self._source_buffers()
+        if not buffers:
+            return None
+        self._agent_index = max(0, min(self._agent_index, len(buffers) - 1))
+        data = buffers[self._agent_index]
+        key = (id(self._runs[self._run_index]), self._agent_index, id(data))
+        if self._buffer_key != key:
+            self._buffer_key = key
+            self._buffer = SubagentBuffer.from_dict(data=data)
+            self._lines_key = None
+            self._lines = []
+        return self._buffer
 
     def version(self):
         """Return navigation state used for invalidation"""
@@ -52,17 +71,19 @@ class TasksOverlay(Overlay):
             return Panel(renderable=tr(key="tasks.empty"), box=getattr(box, ui_for_render().get(path="borders.subagent")), title=tr(key="tasks.title"), border_style=t(role="accent"), width=width, height=max(3, budget))
 
         run = self._runs[self._run_index]
-        buffers = self._buffers()
-        buffer = None
-
-        if buffers:
-            self._agent_index = min(self._agent_index, len(buffers) - 1)
-            buffer = buffers[self._agent_index]
-
+        buffers = self._source_buffers()
+        buffer = self._selected_buffer()
         lines = []
 
         if buffer is not None:
-            lines = self.render_execution(buffer=buffer, width=max(20, width - 6), full=True)
+            settings = current_ui_settings()
+            revision = getattr(settings, "appearance_revision", None)
+            theme = revision() if callable(revision) else None
+            key = (self._buffer_key, width, id(settings), theme)
+            if key != self._lines_key:
+                self._lines = self.render_execution(buffer=buffer, width=max(20, width - 6), full=True)
+                self._lines_key = key
+            lines = self._lines
 
         self._total = len(lines)
         self._page = max(1, budget - 4)
@@ -116,7 +137,7 @@ class TasksOverlay(Overlay):
             self._agent_index = max(0, self._agent_index - 1)
             self._offset = 0
         elif key in ("down", "j", "c-n") and self._runs:
-            self._agent_index = min(max(0, len(self._buffers()) - 1), self._agent_index + 1)
+            self._agent_index = min(max(0, len(self._source_buffers()) - 1), self._agent_index + 1)
             self._offset = 0
         elif key == "pageup":
             self._offset = max(0, self._offset - self._page)

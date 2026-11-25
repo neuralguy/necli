@@ -11,15 +11,15 @@ from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
 
+from necli.core.models.tools import ToolCall, ToolResult
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
+from necli.interfaces.cli.ui.agent.tool_view import show_tool_combined
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings, ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.core.models.tools import ToolCall, ToolResult
-from necli.interfaces.cli.ui.agent.tool_view import show_tool_combined
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.rows import RowGroup
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width
 
 _VIEWS: dict[str, BackgroundTaskView] = {}
@@ -219,6 +219,8 @@ class BackgroundTaskOverlay(Overlay):
         self.page = 1
         self.follow = True
         self.total = 0
+        self._lines_key = None
+        self._cached_lines: list[Text] | None = None
 
     def version(self):
         """Return the render version used to refresh live job output"""
@@ -273,7 +275,16 @@ class BackgroundTaskOverlay(Overlay):
         if self.shell is not None:
             budget = self.shell.overlay_budget()
 
-        lines = self._lines(width=width)
+        settings = current_ui_settings()
+        appearance = getattr(settings, "appearance_revision", None)
+        theme = appearance() if callable(appearance) else None
+        # Refresh only when output or its wrapping/theme changes, not just
+        # because the elapsed-time header ticks five times a second.
+        key = (width, self.job.revision, id(settings), theme)
+        if self._lines_key != key or self._cached_lines is None:
+            self._cached_lines = self._lines(width=width)
+            self._lines_key = key
+        lines = self._cached_lines
         self.total = len(lines)
         # Visible output page height in terminal rows
         self.page = max(1, budget - 4)

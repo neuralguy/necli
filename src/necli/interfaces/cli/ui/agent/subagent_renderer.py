@@ -1,12 +1,52 @@
 from rich.text import Text
 
+from necli.interfaces.cli.ui.agent.tool_read_model import tool_title_arg
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings, ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width
 from necli.interfaces.shared.formatting import format_tokens
-from necli.interfaces.cli.ui.agent.tool_read_model import tool_title_arg
+
+
+class ExecutionLineCache:
+    """Cache a subagent's formatted log and its independently stable iterations.
+
+    Keep only one width/theme layout. A new token normally changes the current
+    iteration, not the many finished tool/response sections before it.
+    """
+
+    def __init__(self) -> None:
+        self._layout_key = None
+        self._snapshot_key = None
+        self._lines: list[Text] | None = None
+        self._sections: dict[int, tuple[tuple, list[Text]]] = {}
+
+    def render(self, *, buffer, width: int, full: bool, wrap_text, scan_group, argument_lines) -> list[Text]:
+        settings = current_ui_settings()
+        revision = getattr(settings, "appearance_revision", None)
+        theme = revision() if callable(revision) else None
+        layout_key = (id(buffer), width, full, id(settings), theme)
+        if layout_key != self._layout_key:
+            self._layout_key = layout_key
+            self._snapshot_key = None
+            self._sections.clear()
+            self._lines = None
+
+        # Archived buffers reconstructed from a session have revision=0;
+        # callers must keep one instance for a stable, immutable archive.
+        snapshot_key = (buffer.revision, buffer.iteration)
+        if self._snapshot_key == snapshot_key and self._lines is not None:
+            return self._lines
+
+        lines = execution_lines(
+            buffer=buffer, width=width, full=full, wrap_text=wrap_text,
+            scan_group=scan_group, argument_lines=argument_lines,
+            _sections=self._sections,
+        )
+        self._snapshot_key = snapshot_key
+        self._lines = lines
+        return lines
 
 
 def tool_activity(*, call):
@@ -59,34 +99,79 @@ def tool_activity(*, call):
     return hint, emoji
 
 
-def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_group, argument_lines):
+def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_group, argument_lines, _sections=None):
     """Build compact or full execution history from a subagent read model"""
     width = max(20, width)
     settings = ui_for_render()
-    indent = settings.get(path="spacing.tool_task_indent")
-    section_indent = settings.get(path="spacing.tool_task_section_indent")
-    detail_indent = settings.get(path="spacing.tool_task_detail_indent")
-    out = [Text(tr(key="subagent.task_title"), style=f"{settings.get(path='styles.strong')} {t(role='accent')}")]
-    out.extend(Text(f"{' ' * indent}{line}", style=t(role="fg_primary")) for line in wrap_text(text=buffer.prompt.strip() or tr(key="subagent.empty_prompt"), width=width))
+    # Resolve palette and text labels once, rather than checking TOML and
+    # locale metadata thousands of times while formatting a large archive.
+    colors: dict[str, str] = {}
+    config: dict[str, object] = {}
+    tools: dict[str, dict] = {}
+    labels: dict[str, str] = {}
+
+    def color(role: str) -> str:
+        if role not in colors:
+            colors[role] = t(role=role)
+        return colors[role]
+
+    def config_value(path: str):
+        if path not in config:
+            config[path] = settings.get(path=path)
+        return config[path]
+
+    def tool_info(name: str) -> dict:
+        if name not in tools:
+            tools[name] = settings.tool(name=name)
+        return tools[name]
+
+    def cached_label(key: str) -> str:
+        if key not in labels:
+            labels[key] = tr(key=key)
+        return labels[key]
+
+    indent = config_value("spacing.tool_task_indent")
+    section_indent = config_value("spacing.tool_task_section_indent")
+    detail_indent = config_value("spacing.tool_task_detail_indent")
+    out = [Text(cached_label("subagent.task_title"), style=f"{config_value('styles.strong')} {color('accent')}")]
+    out.extend(Text(f"{' ' * indent}{line}", style=color("fg_primary")) for line in wrap_text(text=buffer.prompt.strip() or cached_label("subagent.empty_prompt"), width=width))
     responses = dict(buffer.response_history)
 
     if buffer.streaming_text.strip():
         responses[buffer.iteration] = buffer.streaming_text
 
-    iterations = sorted(set(responses) | {event.iteration for event in buffer.tool_events})
+    events_by_iteration: dict[int, list] = {}
+    for event in buffer.tool_events:
+        events_by_iteration.setdefault(event.iteration, []).append(event)
+    iterations = sorted(set(responses) | events_by_iteration.keys())
+    used_iterations = set(iterations)
 
     for iteration in iterations:
-        events = [event for event in buffer.tool_events if event.iteration == iteration]
+        events = events_by_iteration.get(iteration, [])
         response = responses.get(iteration, "").strip()
+        signature = None
+        if _sections is not None:
+            signature = (
+                response, iteration == buffer.iteration,
+                tuple((id(event), event.tool_name, event.status, event.command,
+                       event.elapsed, event.emoji, event.output, event.full_output,
+                       repr(event.arguments)) for event in events),
+            )
+            cached = _sections.get(iteration)
+            if cached is not None and cached[0] == signature:
+                out.extend(cached[1])
+                continue
+            previous = out
+            out = []
 
         if response:
             out.append(Text(""))
 
             if iteration == buffer.iteration:
-                out.append(Text(tr(key="subagent.response_title"), style=f"{ui_for_render().get(path='styles.strong')} {t(role='accent')}"))
-                response_style = t(role="fg_primary")
+                out.append(Text(cached_label("subagent.response_title"), style=f"{config_value('styles.strong')} {color('accent')}"))
+                response_style = color("fg_primary")
             else:
-                response_style = t(role="dim_text")
+                response_style = color("dim_text")
 
             out.extend(Text(f"{' ' * indent}{line}", style=response_style) for line in wrap_text(text=response, width=max(12, width - indent)))
 
@@ -108,16 +193,16 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
             index += 1
 
             if event.status == "done":
-                mark = ui_for_render().get(path="subagent.done_emoji")
-                style = t(role="success")
+                mark = config_value("subagent.done_emoji")
+                style = color("success")
             elif event.status == "error":
-                mark = ui_for_render().get(path="subagent.error_emoji")
-                style = t(role="error")
+                mark = config_value("subagent.error_emoji")
+                style = color("error")
             else:
-                mark = ui_for_render().get(path="symbols.pending")
-                style = t(role="magenta")
+                mark = config_value("symbols.pending")
+                style = color("magenta")
 
-            tool_display = ui_for_render().tool(name=event.tool_name)
+            tool_display = tool_info(event.tool_name)
             label = str(tool_display.get("label") or event.tool_name)
             emoji = event.emoji or tool_display["emoji"]
 
@@ -126,7 +211,7 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
                 out.append(Text(f"{' ' * indent}{mark} {emoji} {label}", style=style))
 
                 if event.command:
-                    out.extend(Text(f"{' ' * section_indent}{line}", style=t(role="dim_text")) for line in wrap_text(text=event.command, width=max(12, width - section_indent)))
+                    out.extend(Text(f"{' ' * section_indent}{line}", style=color("dim_text")) for line in wrap_text(text=event.command, width=max(12, width - section_indent)))
 
                 arguments = []
 
@@ -134,15 +219,15 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
                     arguments = argument_lines(tool_name=event.tool_name, arguments=event.arguments)
 
                 if arguments:
-                    out.append(Text(f"{' ' * section_indent}{tr(key='subagent.arguments_title')}", style=f"{settings.get(path='styles.strong')} {t(role='accent')}"))
-                    out.extend(Text(f"{' ' * detail_indent}{line}", style=t(role="dim_text")) for line in arguments)
+                    out.append(Text(f"{' ' * section_indent}{cached_label('subagent.arguments_title')}", style=f"{config_value('styles.strong')} {color('accent')}"))
+                    out.extend(Text(f"{' ' * detail_indent}{line}", style=color("dim_text")) for line in arguments)
 
                 if event.full_output:
-                    out.append(Text(f"{' ' * section_indent}{tr(key='subagent.output_title')}", style=f"{settings.get(path='styles.strong')} {t(role='accent')}"))
-                    out.extend(Text(f"{' ' * detail_indent}{line}", style=t(role="fg_primary")) for line in wrap_text(text=event.full_output, width=max(12, width - detail_indent)))
+                    out.append(Text(f"{' ' * section_indent}{cached_label('subagent.output_title')}", style=f"{config_value('styles.strong')} {color('accent')}"))
+                    out.extend(Text(f"{' ' * detail_indent}{line}", style=color("fg_primary")) for line in wrap_text(text=event.full_output, width=max(12, width - detail_indent)))
 
                 if event.status != "running":
-                    out.append(Text(f"{' ' * section_indent}{format_duration(seconds=event.elapsed, decimal_seconds=True)}", style=settings.get(path="styles.secondary")))
+                    out.append(Text(f"{' ' * section_indent}{format_duration(seconds=event.elapsed, decimal_seconds=True)}", style=config_value("styles.secondary")))
 
                 continue
 
@@ -165,21 +250,31 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
             detail_budget = width - visible_width(s=line.plain) - visible_width(s=elapsed) - 2
 
             if detail and detail_budget >= 4:
-                detail_text = Text(text=detail, style=t(role="dim_text"))
+                detail_text = Text(text=detail, style=color("dim_text"))
                 detail_text.truncate(max_width=detail_budget, overflow="ellipsis")
                 line.append(text="  ")
                 line.append_text(text=detail_text)
 
-            line.append(text=elapsed, style=ui_for_render().get(path="styles.secondary"))
+            line.append(text=elapsed, style=config_value("styles.secondary"))
             line.truncate(max_width=width, overflow="ellipsis")
             out.append(line)
 
+        if _sections is not None:
+            _sections[iteration] = (signature, out)
+            section = out
+            out = previous
+            out.extend(section)
+
+    if _sections is not None:
+        for key in set(_sections) - used_iterations:
+            del _sections[key]
+
     if buffer.error:
         out.append(Text(""))
-        out.extend(Text(tr(key="subagent.error_label", detail=line), style=t(role="error")) for line in wrap_text(text=buffer.error, width=width))
+        out.extend(Text(tr(key="subagent.error_label", detail=line), style=color("error")) for line in wrap_text(text=buffer.error, width=width))
 
     if len(out) <= 2:
-        out.append(Text(f"  {tr(key='subagent.no_output')}", style=ui_for_render().get(path="styles.secondary")))
+        out.append(Text(f"  {tr(key='subagent.no_output')}", style=config_value("styles.secondary")))
 
     return out
 

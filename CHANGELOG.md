@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.9.0] — 2026-10-17
+
+Version 3.9 adds experimental standalone Rust document engines alongside the Python implementations
+
+### Added
+
+- **A standalone Rust DOCX engine** with a Python-compatibility check suite and a dedicated skill
+- **A standalone Rust PPTX engine** with compatibility checks against complex presentations and its own skill
+- A staged plan for a full migration to Rust
+
+### Changed
+
+- **Compatibility coverage was expanded** for embedded formulas, handwritten annotations, line spacing, slide images and relationships, media handling, and package writing
+
+### Fixed
+
+- Subagent, mentor, and task-archive screens are faster
+- Restored rounded frames on the phase navigation screen
+
 ## [3.8.1] — 2026-10-17
 
 Version 3.8.1 is a rendering and history-restoration performance pass

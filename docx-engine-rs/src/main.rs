@@ -18,8 +18,7 @@ fn main() {
         }
 
         let reply = std::panic::catch_unwind(|| {
-            let cmd: serde_json::Value =
-                serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            let cmd: serde_json::Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
             docx_engine_rs::handle(&cmd)
         });
 
@@ -31,11 +30,19 @@ fn main() {
             }
             Ok(Ok(None)) => break,
             Ok(Err(message)) => {
-                let _ = writeln!(stdout, "{}", serde_json::json!({"ok": false, "error": message}));
+                let _ = writeln!(
+                    stdout,
+                    "{}",
+                    serde_json::json!({"ok": false, "error": message})
+                );
                 let _ = stdout.flush();
             }
             Err(_) => {
-                let _ = writeln!(stdout, "{}", serde_json::json!({"ok": false, "error": "internal panic"}));
+                let _ = writeln!(
+                    stdout,
+                    "{}",
+                    serde_json::json!({"ok": false, "error": "internal panic"})
+                );
                 let _ = stdout.flush();
             }
         }

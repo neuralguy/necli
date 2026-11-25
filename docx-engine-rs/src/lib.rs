@@ -1,12 +1,17 @@
 mod archive;
 mod chart;
 mod commands;
+mod core;
 mod edit;
 mod generate;
+mod ink;
+mod latex;
 mod math;
+mod mathml;
 mod notes;
 mod parse;
 mod parts;
+mod shapes;
 mod sources;
 mod styles;
 mod symbols;

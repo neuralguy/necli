@@ -10,12 +10,16 @@ from rich.panel import Panel
 from rich.text import Text
 
 from necli.application.agent.subagents.control import SubagentControl
+from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
+from necli.interfaces.cli.ui.agent.subagent_renderer import ExecutionLineCache
+from necli.interfaces.cli.ui.agent.subagent_view import (
+    _full_argument_lines,
+    _scan_group_line,
+    _wrap_preserve,
+)
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
-from necli.interfaces.cli.ui.agent.subagent_renderer import execution_lines
-from necli.interfaces.cli.ui.agent.subagent_view import _full_argument_lines, _scan_group_line, _wrap_preserve
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.text_layout import clip_visible
 
@@ -117,11 +121,15 @@ class MentorOverlay(Overlay):
         self._page = 1
         self._follow = True
         self._total = 0
+        self._log_caches: dict[SubagentBuffer, ExecutionLineCache] = {}
 
     def version(self):
         """Return the state used for overlay invalidation"""
         revisions = tuple(buffer.revision for buffer in self._view.buffers)
-        tick = int(time.monotonic() * 2)
+        active = self._view.status == "checking" and any(
+            buffer.status not in ("done", "error") for buffer in self._view.buffers
+        )
+        tick = int(time.monotonic() * 2) if active else 0
         return revisions, self._offset, self._follow, tick
 
     def render(self, width: int):
@@ -133,6 +141,9 @@ class MentorOverlay(Overlay):
 
         inner = max(20, width - 6)
         lines: list[Text] = []
+        active = set(self._view.buffers)
+        for obsolete in set(self._log_caches) - active:
+            del self._log_caches[obsolete]
 
         for index, buffer in enumerate(self._view.buffers):
             if index:
@@ -144,7 +155,10 @@ class MentorOverlay(Overlay):
                     style=f"{ui_for_render().get(path='styles.strong')} {t(role='magenta')}",
                 )
             )
-            lines.extend(execution_lines(buffer=buffer, width=inner, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines))
+            cache = self._log_caches.get(buffer)
+            if cache is None:
+                cache = self._log_caches[buffer] = ExecutionLineCache()
+            lines.extend(cache.render(buffer=buffer, width=inner, full=False, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines))
 
         if not lines:
             lines.append(Text(f"  {tr(key='mentor.no_reviews')}", style=ui_for_render().get(path="styles.secondary")))

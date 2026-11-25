@@ -18,7 +18,8 @@ pub struct DocxArchive {
 
 impl DocxArchive {
     pub fn open(bytes: &[u8]) -> Result<Self, String> {
-        let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("invalid ZIP: {e}"))?;
+        let mut zip =
+            ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("invalid ZIP: {e}"))?;
         let mut entries = BTreeMap::new();
 
         for i in 0..zip.len() {
@@ -47,7 +48,10 @@ impl DocxArchive {
     }
 
     pub fn xml(&self, name: &str) -> Result<String, String> {
-        let bytes = self.entries.get(name).ok_or_else(|| format!("missing part: {name}"))?;
+        let bytes = self
+            .entries
+            .get(name)
+            .ok_or_else(|| format!("missing part: {name}"))?;
         String::from_utf8(bytes.clone()).map_err(|e| format!("{name}: {e}"))
     }
 
@@ -56,7 +60,8 @@ impl DocxArchive {
     }
 
     pub fn set_xml(&mut self, name: &str, xml: impl Into<String>) {
-        self.entries.insert(name.to_string(), xml.into().into_bytes());
+        self.entries
+            .insert(name.to_string(), xml.into().into_bytes());
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
@@ -64,11 +69,16 @@ impl DocxArchive {
         let options = FileOptions::default().compression_method(CompressionMethod::Deflated);
 
         for (name, contents) in &self.entries {
-            writer.start_file(name.as_str(), options).map_err(|e| e.to_string())?;
+            writer
+                .start_file(name.as_str(), options)
+                .map_err(|e| e.to_string())?;
             writer.write_all(contents).map_err(|e| e.to_string())?;
         }
 
-        writer.finish().map(|cursor| cursor.into_inner()).map_err(|e| e.to_string())
+        writer
+            .finish()
+            .map(|cursor| cursor.into_inner())
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -113,7 +123,9 @@ fn numbering_xml() -> String {
     let mut xml = format!("{XML_DECL}<w:numbering xmlns:w=\"{W_NS}\">");
 
     for (abstract_id, kind) in [(0, "bullet"), (1, "decimal")] {
-        xml.push_str(&format!("<w:abstractNum w:abstractNumId=\"{abstract_id}\">"));
+        xml.push_str(&format!(
+            "<w:abstractNum w:abstractNumId=\"{abstract_id}\">"
+        ));
 
         for level in 0..5 {
             let (fmt, marker, font) = if kind == "bullet" {
@@ -132,7 +144,9 @@ fn numbering_xml() -> String {
 }
 
 pub fn blank_docx(east_asia: Option<&str>) -> Result<Vec<u8>, String> {
-    let mut archive = DocxArchive { entries: BTreeMap::new() };
+    let mut archive = DocxArchive {
+        entries: BTreeMap::new(),
+    };
     archive.set_xml("[Content_Types].xml", format!(
         "{XML_DECL}<Types xmlns=\"{CT_NS}\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/><Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/></Types>"
     ));
