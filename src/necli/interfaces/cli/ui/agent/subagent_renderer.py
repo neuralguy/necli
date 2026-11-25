@@ -22,7 +22,7 @@ class ExecutionLineCache:
         self._lines: list[Text] | None = None
         self._sections: dict[int | None, tuple[object, list[Text]]] = {}
 
-    def render(self, *, buffer, width: int, full: bool, wrap_text, scan_group, argument_lines) -> list[Text]:
+    def render(self, *, buffer, width: int, full: bool, wrap_text, argument_lines) -> list[Text]:
         settings = current_ui_settings()
         revision = getattr(settings, "appearance_revision", None)
         theme = revision() if callable(revision) else None
@@ -41,7 +41,7 @@ class ExecutionLineCache:
 
         lines = execution_lines(
             buffer=buffer, width=width, full=full, wrap_text=wrap_text,
-            scan_group=scan_group, argument_lines=argument_lines,
+            argument_lines=argument_lines,
             _sections=self._sections,
         )
         self._snapshot_key = snapshot_key
@@ -54,7 +54,24 @@ def tool_activity(*, call):
     args = call.args
     hint = call.command
 
-    if call.tool_name == "shell":
+    if call.tool_name == "read":
+        try:
+            start = int(args.get("offset") or 1)
+            limit = int(args.get("limit") or 1000)
+        except (TypeError, ValueError):
+            hint = str(args.get("path", hint))
+        else:
+            end_line = start + limit - 1
+            hint = f"{args.get('path', hint)}:{start}-{end_line}"
+    elif call.tool_name == "grep":
+        path = args.get("path") or "."
+        pattern = args.get("pattern") or args.get("include") or ""
+
+        if isinstance(pattern, list):
+            pattern = ", ".join(pattern)
+
+        hint = f"{path} /{pattern}/"
+    elif call.tool_name == "shell":
         command = args.get("command") or call.command
 
         if command:
@@ -99,7 +116,7 @@ def tool_activity(*, call):
     return hint, emoji
 
 
-def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_group, argument_lines, _sections=None):
+def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, argument_lines, _sections=None):
     """Build compact or full execution history from a subagent read model"""
     width = max(20, width)
     settings = ui_for_render()
@@ -189,23 +206,7 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
 
             out.extend(Text(f"{' ' * indent}{line}", style=response_style) for line in wrap_text(text=response, width=max(12, width - indent)))
 
-        index = 0
-
-        while index < len(events):
-            group_end = index
-
-            if not full:
-                while group_end < len(events) and events[group_end].tool_name in ("read", "grep") and events[group_end].status == "done":
-                    group_end += 1
-
-            if group_end - index >= 2:
-                out.append(scan_group(group=events[index:group_end], width=width))
-                index = group_end
-                continue
-
-            event = events[index]
-            index += 1
-
+        for event in events:
             if event.status == "done":
                 mark = config_value("subagent.done_emoji")
                 style = color("success")
@@ -263,8 +264,16 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
             line = Text(f"  {mark} {event.emoji} {label}", style=style)
             detail_budget = width - visible_width(s=line.plain) - visible_width(s=elapsed) - 2
 
+            detail_lines = [detail]
+
+            if event.tool_name in ("read", "grep") and detail:
+                if detail_budget < 8:
+                    detail_budget = 0
+
+                detail_lines = wrap_text(text=detail, width=max(8, detail_budget))
+
             if detail and detail_budget >= 4:
-                detail_text = Text(text=detail, style=color("dim_text"))
+                detail_text = Text(text=detail_lines[0], style=color("dim_text"))
                 detail_text.truncate(max_width=detail_budget, overflow="ellipsis")
                 line.append(text="  ")
                 line.append_text(text=detail_text)
@@ -272,6 +281,15 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
             line.append(text=elapsed, style=config_value("styles.secondary"))
             line.truncate(max_width=width, overflow="ellipsis")
             out.append(line)
+
+            if event.tool_name in ("read", "grep"):
+                if detail_budget < 4:
+                    detail_lines = wrap_text(text=detail, width=max(8, width - section_indent))
+                    remaining_details = detail_lines
+                else:
+                    remaining_details = detail_lines[1:]
+
+                out.extend(Text(text=f"{' ' * section_indent}{value}", style=color("dim_text")) for value in remaining_details)
 
         if _sections is not None:
             _sections[iteration] = (signature, out)

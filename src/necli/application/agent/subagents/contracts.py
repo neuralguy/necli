@@ -98,34 +98,30 @@ def validate_final_answer(
 
 @dataclass(slots=True)
 class FinalAnswerGuard:
-    """Require a correctly formatted final answer, nudging at most three times."""
+    """Request corrected final answers without failing a worker for formatting"""
     role: str
     goal_ids: Sequence[str] | None = None
     code: bool = False
-    max_nudges: int = 3
-    nudges: int = 0
     pending_message: str | None = None
-    failed_reason: str | None = None
 
     def should_continue(self, *, text: str, called_tools: bool) -> bool:
-        """Continue after a tool batch or a recoverable malformed final turn."""
+        """Continue after tools or remind the worker to correct its final answer"""
         self.pending_message = None
+
         if called_tools:
-            self.nudges = 0
             return True
+
         issues = validate_final_answer(answer=text, role=self.role, goal_ids=self.goal_ids, code=self.code)
+
         if not issues:
             return False
-        if self.nudges >= self.max_nudges:
-            self.failed_reason = "invalid_final_answer: " + "; ".join(issues)
-            return False
-        self.nudges += 1
+
         required = required_headings(role=self.role, code=self.code)
 
         self.pending_message = (
             "Continue the task with the appropriate tool call, or return your final answer "
             "in the required format. Required standalone headings: " + ", ".join(required)
-            + ". Format errors: " + "; ".join(issues)
-            + f". Correction {self.nudges}/{self.max_nudges}."
+            + ". Format warnings: " + "; ".join(issues)
         )
+
         return True

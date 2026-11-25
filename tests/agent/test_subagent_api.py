@@ -17,7 +17,7 @@ from necli.core.models.prompts import PromptTemplates
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.core.models.workspace import WorkspaceOutcome
-from necli.resources.prompts import base
+from necli.resources.prompts import base, subagents
 from tests.agent.subagents.helpers import collaborators
 from tests.agent.subagents.helpers import control as SubagentControl
 
@@ -334,14 +334,13 @@ def test_runner_prompt_is_independent_of_main_instructions(role):
     assert f"ROLE: {role.upper()}" in prompt
     assert f"Working directory: {runner.working_dir}" in prompt
 
+    assert base.TOOL_CALL_FORMAT in prompt
     if role == "implement":
-        assert base.TOOL_CALL_FORMAT in prompt
-        assert base.OUTCOME_DISCIPLINE in prompt
-        assert base.VERIFICATION in prompt
+        assert subagents.OUTCOME_DISCIPLINE in prompt
+        assert subagents.VERIFICATION in prompt
     else:
-        assert base.TOOL_CALL_FORMAT not in prompt
-        assert base.OUTCOME_DISCIPLINE not in prompt
-        assert base.VERIFICATION not in prompt
+        assert subagents.OUTCOME_DISCIPLINE not in prompt
+        assert subagents.VERIFICATION not in prompt
 
 
 def test_runner_emits_usage_with_explicit_iteration():
@@ -384,7 +383,7 @@ def test_runner_emits_iteration_with_zero_based_index(monkeypatch):
     )
 
     async def fake_call_model():
-        return "done", []
+        return "FINDINGS\ndone", []
 
     monkeypatch.setattr(runner, "_call_model", fake_call_model)
     asyncio.run(runner.run())
@@ -481,7 +480,7 @@ def test_run_api_subagents_skips_dependency_merge_for_cancelled_task(monkeypatch
     """Verify a cancelled dependent never triggers workspace inheritance or merges"""
 
     async def fake_call_model(runner):
-        return f"FINDINGS\nresult {runner.index}\nIMPORTS\nnone", []
+        return f"IMPLEMENTATION\nresult {runner.index}\nCHANGED\nnone\nVERIFICATION\nnone", []
 
     monkeypatch.setattr(_ApiSubagentRunner, "_call_model", fake_call_model)
     sink = RecordingSink()
@@ -514,7 +513,7 @@ def test_run_api_subagents_skips_dependency_merge_for_cancelled_task(monkeypatch
         )
     )
 
-    assert results[0].response == "FINDINGS\nresult 0\nIMPORTS\nnone"
+    assert results[0].response == "IMPLEMENTATION\nresult 0\nCHANGED\nnone\nVERIFICATION\nnone"
     assert results[1].error == "interrupted"
     assert results[1].status == "error"
     assert provisioner.inherited == []
@@ -559,7 +558,7 @@ def test_run_api_subagents_resolves_requested_model_and_provider(monkeypatch, tm
 
     async def fake_call_model(runner):
         calls.append((runner.provider_id, runner.model_id))
-        return "done", []
+        return "FINDINGS\ndone", []
 
     monkeypatch.setattr(_ApiSubagentRunner, "_call_model", fake_call_model)
     task = SubagentTask(prompt="task", role="scout", model="custom-model", provider="custom-prov")

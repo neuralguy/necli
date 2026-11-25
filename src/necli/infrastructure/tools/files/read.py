@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-from collections import deque
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, cast
@@ -40,72 +39,25 @@ from necli.infrastructure.tools.files.docx_tool import read_docx_compact
 from necli.infrastructure.tools.files.pptx_tool import read_pptx_compact
 from necli.core.models.tools import ToolCall, ToolResult
 
-_TABLE_HEAD_ROWS = 100
-_TABLE_TAIL_ROWS = 50
-_TABLE_TRUNCATE_THRESHOLD = 200
-_TABLE_SHOWN_ROWS = _TABLE_HEAD_ROWS + _TABLE_TAIL_ROWS + 1
+def _rows_to_markdown(row_iter: Iterable[Iterable[Any]]) -> str:
+    """Render every table row as Markdown without omitting cells or rows"""
+    markdown_lines: list[str] = []
 
-
-def _collect_limited_rows(
-    row_iter: Iterable[Iterable[Any]],
-) -> tuple[list[list[str]], int]:
-    """Retain every row of a small table or the leading and trailing rows of a large table"""
-    head: list[list[str]] = []
-    tail: deque[list[str]] = deque(maxlen=_TABLE_TAIL_ROWS)
-    total = 0
-
-    for raw in row_iter:
-        total += 1
+    for index, raw in enumerate(iterable=row_iter):
         row: list[str] = []
+
         for cell in raw:
             if cell is None:
                 row.append("")
             else:
-                row.append(str(cell))
+                row.append(str(cell).strip())
 
-        if len(head) <= _TABLE_TRUNCATE_THRESHOLD:
-            head.append(row)
-        else:
-            tail.append(row)
+        markdown_lines.append(f"| {' | '.join(row)} |")
 
-    if total <= _TABLE_TRUNCATE_THRESHOLD:
-        return head, total
-
-    trailing_rows = deque(head[_TABLE_HEAD_ROWS + 1 :], maxlen=_TABLE_TAIL_ROWS)
-    trailing_rows.extend(tail)
-    return head[: _TABLE_HEAD_ROWS + 1] + list(trailing_rows), total
-
-
-def _rows_to_markdown(rows: list[list[str]], total: int) -> str:
-    """Render retained table rows as Markdown with a truncation marker when needed"""
-    if not rows:
-        return "(empty)"
-
-    if total > _TABLE_TRUNCATE_THRESHOLD:
-        display_rows: list[list[str] | None] = [
-            *rows[: _TABLE_HEAD_ROWS + 1],
-            None,
-            *rows[-_TABLE_TAIL_ROWS:],
-        ]
-    else:
-        display_rows = list(rows)
-
-    markdown_lines: list[str] = []
-    for index, row in enumerate(display_rows):
-        if row is None:
-            skipped = total - _TABLE_SHOWN_ROWS
-            markdown_lines.append(f"| ... ({skipped} rows skipped) ... |")
-            continue
-
-        markdown_lines.append(f"| {' | '.join(cell.strip() for cell in row)} |")
         if index == 0:
             markdown_lines.append(f"| {' | '.join('---' for _ in row)} |")
 
-    result = "\n".join(markdown_lines)
-    if total > _TABLE_TRUNCATE_THRESHOLD:
-        result += f"\n\n(Showing {_TABLE_SHOWN_ROWS} of {total} rows)"
-
-    return result
+    return "\n".join(markdown_lines)
 
 
 def _read_csv(path: Path) -> str:
@@ -116,12 +68,12 @@ def _read_csv(path: Path) -> str:
         delimiter = ","
 
     with path.open(encoding="utf-8", errors="replace", newline="") as file:
-        rows, total = _collect_limited_rows(row_iter=csv.reader(file, delimiter=delimiter))
+        content = _rows_to_markdown(row_iter=csv.reader(file, delimiter=delimiter))
 
-    if not rows:
+    if not content:
         return "(empty file)"
 
-    return _rows_to_markdown(rows=rows, total=total)
+    return content
 
 
 def _read_excel(path: Path) -> str:
@@ -134,13 +86,13 @@ def _read_excel(path: Path) -> str:
         parts: list[str] = []
         for sheet_name in workbook.sheetnames:
             worksheet = workbook[sheet_name]
-            rows, total = _collect_limited_rows(row_iter=worksheet.iter_rows(values_only=True))
+            content = _rows_to_markdown(row_iter=worksheet.iter_rows(values_only=True))
 
-            if not rows:
+            if not content:
                 parts.append(f"## Sheet: {sheet_name}\n\n(empty sheet)")
                 continue
 
-            parts.append(f"## Sheet: {sheet_name}\n\n{_rows_to_markdown(rows=rows, total=total)}")
+            parts.append(f"## Sheet: {sheet_name}\n\n{content}")
 
         return "\n\n".join(parts)
     finally:
@@ -289,7 +241,7 @@ def _read_file_content(
             command=command,
             full_content=full_content,
             result_kind="file_content",
-            data={"path": str(path), "line_count": end - start + 1},
+            data={"path": str(path), "line_count": min(total, end - start + 1)},
             effects=(
                 ResourceEffect(
                     kind="read",
@@ -352,17 +304,34 @@ def read(call: ToolCall) -> ToolResult:
             else:
                 names.append(entry.name)
 
-        listing = "\n".join(names)
+        try:
+            listing, start, end, total, full_content = _slice_lines(
+                content="\n".join(names), offset=offset, limit=limit
+            )
+        except ValueError as error:
+            return ToolResult(
+                name="read",
+                status="error",
+                output=f"Read error: {error}",
+                exit_code=1,
+                command=command,
+            )
+
+        if full_content:
+            output = f"[{path_str} · directory]\n{listing}"
+        else:
+            output = f"[{path_str} · directory lines {start}-{end} of {total}]\n{listing}"
+
         return ToolResult(
             name="read",
             status="ok",
-            output=f"[{path_str} · directory]\n{listing}",
+            output=output,
             exit_code=0,
             command=command,
-            full_content=True,
+            full_content=full_content,
             result_kind="file_content",
-            data={"path": path_str},
-            effects=(ResourceEffect(kind="read", resource=path_str, metadata={"resource_type": "filesystem"}),),
+            data={"path": path_str, "line_count": min(total, end - start + 1)},
+            effects=(ResourceEffect(kind="read", resource=path_str, start=start, end=end, metadata={"resource_type": "filesystem"}),),
         )
 
     suffix = path.suffix.lower()

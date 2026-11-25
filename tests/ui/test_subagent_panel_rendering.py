@@ -24,7 +24,6 @@ from necli.interfaces.cli.ui.agent.subagent_view import (
     SubagentTracker,
     SwarmOverlay,
     _full_argument_lines,
-    _scan_group_line,
     _wrap_preserve,
     _wrap_words,
 )
@@ -91,7 +90,7 @@ def test_overlay_fragments_reuse_ansi_and_refresh_content(monkeypatch):
 def render_log(*, buffer, cache=None, wrap_text=_wrap_preserve, full=False):
     """Render log content through either the reusable or uncached producer"""
     arguments = dict(buffer=buffer, width=74, full=full, wrap_text=wrap_text,
-                     scan_group=_scan_group_line, argument_lines=_full_argument_lines)
+                     argument_lines=_full_argument_lines)
 
     if cache is not None:
         return cache.render(**arguments)

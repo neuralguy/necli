@@ -281,7 +281,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Проект и команды",
                     _item(
                         "read",
-                        "Читает текстовые файлы и каталоги, а также PDF, изображения, таблицы, DOCX и PPTX. Для большого файла можно указать начальную строку и лимит",
+                        "Читает текстовые файлы и каталоги, а также PDF, изображения, таблицы, DOCX и PPTX. offset и limit выбирают строки полного содержимого или списка каталога. Выбранный диапазон передаётся агентам без вырезания середины",
                     ),
                     _item(
                         "grep",
@@ -566,7 +566,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Project tools",
-                    _item("read and grep", "Read supported files and directories or search project text and paths without scanning dependencies and caches"),
+                    _item("read and grep", "Read supported files and sorted directories with one-based offset and limit, preserving the entire selected range for main agents and subagents. Search project text and paths without scanning dependencies and caches"),
                     _item("patch_file and create_file", "Apply exact edits to an existing file or create and fully overwrite a file"),
                     _item("shell", "Run commands in the working directory using Bash on POSIX and PowerShell on Windows, with UTF-8 input/output and background execution for long builds and test suites"),
                     _item("tasks", "Inspect background jobs and current-session subagent runs. Use include_finished for history or id for details. Use action: cancel with id to stop a job or run, optionally selecting a public 1-based worker_index"),
@@ -591,6 +591,10 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("Use them for large scopes", "Delegate a broad investigation or independent areas of work, not a small edit in one place"),
                     _item("Parallel tasks", "Each run supports up to 100 tasks with at most 30 running simultaneously. subagent.max_concurrency defaults to 30 and can lower this cap. Tasks in the same wave must own different files because they write directly to the shared working directory by default"),
                     _item("Phases and dependencies", "Phases run in order. depends_on transfers complete results from earlier phases. Implement starts directly. Main can schedule scout research independently"),
+                    _item("Scout limits", "Scout stays within the assigned scope. Tools remain available without a cumulative call cap. Repeated identical calls are rejected, and a scout that repeatedly makes no new executable calls is stopped. Wall-clock and context budgets still apply"),
+                    _item("Final-answer reminders", "Missing report headings or malformed entries produce warnings and correction reminders, not a formatting-only task failure. Reminders have no retry-count cutoff. Cancellation, API failures, resource budgets and research-progress protection remain active"),
+                    _item("Research progress", "Implement, verify and merge receive role-specific feedback after 24 calls without a successful change or actionable command. Another 12 calls without progress stop the worker with budget:research_stalled. Tools stay available. File reads, common shell inspection and read-only Git commands do not reset the counter"),
+                    _item("Tool protocol", "Textual XML tool calls and JSON batch envelopes are stopped before their arguments enter worker output. Workers receive up to two native-call corrections, then fail with a protocol error rather than a final-answer heading error"),
                     _item("Independent verification", "Main can launch verify and verify-based user roles explicitly. In swarm, use a later phase with dependencies to pass implementation results and acceptance criteria. Implement has no automatic verifier or repair loop. Main decides how to handle review findings. Isolated publication still has a separate final integration review"),
                     _item("Presets", "/agents separates protected system roles from editable user roles. Configure tools, default model and effort for each role. Role models use the searchable /models catalog with pinning and a default routing option. User roles inherit a scout, implement or verify pipeline and answer contract. Use model=default and provider=default for role routing, or concrete IDs to override it. Task effort overrides role effort. Default effort is omitted from provider requests. Verify settings also apply to integration review"),
                 ),

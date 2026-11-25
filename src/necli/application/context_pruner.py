@@ -329,18 +329,6 @@ def _should_evict_tool(
     return None
 
 
-def _should_evict_skill(block_round: int, current_round: int) -> str | None:
-    """Вытеснение skill-инструкции: после _SKILL_EVICT_ROUNDS раундов (любой размер).
-
-    Совпадает с окном активности скилла — за порогом скилл «забывается», его
-    инструменты снова скрыты, держать текст SKILL.md в контексте незачем.
-    """
-    age = current_round - block_round
-    if age >= 5:
-        return f"skill instructions expired ({age} rounds old)"
-    return None
-
-
 def _should_fold_tool(
     block_round: int,
     current_round: int,
@@ -487,7 +475,7 @@ def _prune_native(
 
             continue
 
-        if record.retention == ContextRetention.PERSISTENT:
+        if record.retention in {ContextRetention.PERSISTENT, ContextRetention.EPHEMERAL}:
             result.append(msg)
             continue
 
@@ -497,9 +485,7 @@ def _prune_native(
         reason = None
         feature = "context_compaction"
 
-        if record.retention == ContextRetention.EPHEMERAL:
-            reason = _should_evict_skill(block_round=block_round, current_round=scan.current_round)
-        elif reads:
+        if reads:
             block_range = None
 
             if reads[0].start is not None:
@@ -587,8 +573,7 @@ def prune_messages(
     """Возвращает (новый список, stats). Оригинал не модифицируется.
 
     age_eviction: когда False — возрастные триггеры C/D и tool-age
-    отключены, остаются только A/B (устаревшие/дедуп, корректность) и
-    skill-вытеснение (синхрон с окном активности скилла). Caller выставляет
+    отключены, остаются только A/B (устаревшие/дедуп, корректность). Caller выставляет
     False пока контекст мал, чтобы не дробить prompt-cache почти каждый раунд.
 
     tool_fold_rounds > 0 включает мягкое сворачивание tool-выводов старше N

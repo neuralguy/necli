@@ -64,8 +64,6 @@ class PromptContextAssembler:
 
         return PromptContext(
             working_directory=working_directory,
-            date_text=self._clock().strftime("%Y-%m-%d"),
             platform_text=self._platform_text(),
-            git_branch=self._git_branch(working_directory),
             for_subagent=True,
         )

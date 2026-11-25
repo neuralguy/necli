@@ -62,11 +62,12 @@ def _build_environment_block(context: PromptContext) -> str:
         "# Environment",
         f"- Working directory: {context.working_directory}",
         f"- Platform: {context.platform_text}",
-        f"- Date: {context.date_text}",
-        f"- Mode: {context.mode.value}",
     ]
 
-    if context.git_branch:
+    if not context.for_subagent:
+        lines.extend((f"- Date: {context.date_text}", f"- Mode: {context.mode.value}"))
+
+    if context.git_branch and not context.for_subagent:
         lines.append(f"- Git: branch={context.git_branch}")
 
     return "\n".join(lines)

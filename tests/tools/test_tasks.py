@@ -9,6 +9,7 @@ import pytest
 
 from necli.application.agent.context import AgentContext
 from necli.application.agent.executor import execute_and_show_async
+from necli.application.agent.messages import build_structured_tool_results
 from necli.application.agent.subagents.activity import SubagentActivity
 from necli.application.agent.subagents.control import SubagentControl
 from necli.bootstrap.run_tools import RegistryRunToolServicesFactory
@@ -125,6 +126,33 @@ async def test_subagent_inspection_tracks_phases_workers_and_results():
         assert result.data["subagent_runs"][0]["workers"][1]["status"] == "cancelled"
     finally:
         supervisor.close()
+
+
+@pytest.mark.parametrize(argnames="finished", argvalues=[False, True])
+async def test_tasks_passes_complete_subagent_response_to_model(task_runtime, finished):
+    """Preserve long live and completed worker responses in model tool messages"""
+    runtime = task_runtime
+    response = "begin\n" + "full worker response\n" * 4000 + "end"
+    control = SubagentControl(cancellation_factory=lambda: CancellationScope(processes=runtime.supervisor))
+    activity = runtime.context.subagent_activity
+    activity.emit(event=SubagentRunStarted(run_id="run", tasks=(SubagentTask(prompt="inspect", role="scout"),), model_labels=("one",), controls=(control,), name="goal", phased=False))
+    activity.emit(event=SubagentProgressEvent(run_id="run", index=0, kind="chunk", text=response))
+
+    if finished:
+        activity.emit(event=SubagentRunFinished(run_id="run", results=(SubagentResult(task_index=0, response=response),)))
+
+    runtime.context.tool_catalog = runtime.services.catalog
+    call = ToolCall(command="tasks", tool_name="tasks", args={"id": "run"})
+    result = await runtime.services.executor.execute(call=call, working_directory=runtime.directory)
+    messages = build_structured_tool_results(results=[result], calls=[call], round_index=0, context=runtime.context)
+    assert result.status == "ok", result.output
+    assert len(result.output) > 50000
+    assert messages[0]["output"] == result.output
+    run = json.loads(s=messages[0]["output"])["subagent_runs"][0]
+    assert run["workers"][0]["output"] == response
+
+    if finished:
+        assert run["results"][0]["response"] == response
 
 
 def test_tasks_available_to_main_modes_only():

@@ -910,6 +910,7 @@ RU: dict[str, str] = {
     "compact.page_n": "Страница {n}",
     "compact.pages_n": "Страницы {pages}",
     "compact.lines_n": "{n|строка|строки|строк}",
+    "compact.line_range": "строки {start}–{end}",
     "compact.blocks_n": "{n|блок|блока|блоков}",
     "compact.blocks_label": "блоки",
     "compact.block_id": "блок {id}",

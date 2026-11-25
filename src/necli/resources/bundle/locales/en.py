@@ -930,6 +930,7 @@ EN: dict[str, str] = {
     "compact.page_n": "Page {n}",
     "compact.pages_n": "Pages {pages}",
     "compact.lines_n": "{n|line|lines}",
+    "compact.line_range": "lines {start}–{end}",
     "compact.blocks_n": "{n|block|blocks}",
     "compact.blocks_label": "blocks",
     "compact.block_id": "block {id}",

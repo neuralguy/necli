@@ -81,7 +81,7 @@ class TasksTool:
         if cancellation is not None:
             data["cancellation"] = cancellation
 
-        return ToolResult(name="tasks", status="ok", output=json.dumps(obj=data, ensure_ascii=False, indent=2), data=data, command=call.command)
+        return ToolResult(name="tasks", status="ok", output=json.dumps(obj=data, ensure_ascii=False, indent=2), data=data, command=call.command, full_content=True)
 
 
 def execute_unbound(*, call: ToolCall) -> ToolResult:

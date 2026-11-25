@@ -2,6 +2,7 @@ import time
 from dataclasses import dataclass
 from typing import Protocol
 
+from necli.core.models.effects import ResourceEffect
 from necli.core.models.usage import cache_read_part
 
 
@@ -212,7 +213,7 @@ class SubagentBuffer:
 
         self._changed()
 
-    def on_tool_done(self, elapsed: float = 0.0, error: bool = False, output: str = "") -> None:
+    def on_tool_done(self, elapsed: float = 0.0, error: bool = False, output: str = "", effects: tuple[ResourceEffect, ...] = ()) -> None:
         """Record completion of the most recently started tool call"""
         self._mark_activity()
 
@@ -225,6 +226,17 @@ class SubagentBuffer:
             event.elapsed = elapsed
             event.output = output[:2000]
             event.full_output = output[:MAX_TOOL_OUTPUT_CHARS]
+
+            if event.tool_name == "read" and not error:
+                for effect in effects:
+                    if effect.kind == "read" and effect.start is not None and effect.end is not None:
+                        path = effect.resource
+
+                        if event.arguments is not None:
+                            path = event.arguments.get("path", path)
+
+                        event.command = f"{path}:{effect.start}-{effect.end}"
+                        break
 
         self._changed()
 

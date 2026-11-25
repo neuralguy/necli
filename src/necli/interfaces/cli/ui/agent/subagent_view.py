@@ -17,7 +17,7 @@ from rich.text import Text
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.agent.subagent_overlays import TasksOverlay
-from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer, ToolEvent
+from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
 from necli.interfaces.cli.ui.agent.subagent_renderer import (
     ExecutionLineCache,
     SubagentRenderer,
@@ -138,52 +138,6 @@ def _full_value_lines(value, prefix: str = "") -> list[str]:
         return lines
 
     return [f"{prefix}{value}"]
-
-
-def _scan_group_line(group: list[ToolEvent], width: int) -> Text:
-    """Build one combined row for consecutive finished read and grep calls"""
-    names = {ev.tool_name for ev in group}
-    read_label = ui_for_render().tool(name="read")["label"]
-    grep_label = ui_for_render().tool(name="grep")["label"]
-
-    if names == {"read"}:
-        label = read_label
-    elif names == {"grep"}:
-        label = grep_label
-    else:
-        label = f"{read_label} + {grep_label}"
-
-    emoji = ui_for_render().tool(name="read")["emoji"]
-    paths: list[str] = []
-
-    for ev in group:
-        hint = _one_line(text=ev.command)
-
-        if hint and hint not in paths:
-            paths.append(hint)
-
-    detail = ", ".join(paths[:3])
-
-    if len(paths) > 3:
-        detail += ", …"
-
-    elapsed = sum(ev.elapsed for ev in group)
-    elapsed_text = "  " + format_duration(seconds=elapsed, decimal_seconds=True)
-
-    line = Text(f"  {ui_for_render().get(path='subagent.done_emoji')} {emoji} {label}", style=t(role="success"))
-    line.append(f" {ui_for_render().get(path='symbols.multiplier')}{len(group)}", style=ui_for_render().get(path="styles.secondary"))
-
-    detail_budget = width - visible_width(s=line.plain) - visible_width(s=elapsed_text) - 2
-
-    if detail and detail_budget >= 4:
-        detail_text = Text(detail, style=t(role="dim_text"))
-        detail_text.truncate(detail_budget, overflow="ellipsis")
-        line.append("  ")
-        line.append_text(detail_text)
-
-    line.append(elapsed_text, style=ui_for_render().get(path="styles.secondary"))
-    line.truncate(width, overflow="ellipsis")
-    return line
 
 
 def _wrap_preserve(text: str, width: int) -> list[str]:
@@ -1066,7 +1020,7 @@ class AgentOverlay(Overlay):
             budget = _term_rows() - 3
 
         inner = max(20, width - 6)
-        lines = self._log_cache.render(buffer=self._buffer, width=inner, full=False, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines)
+        lines = self._log_cache.render(buffer=self._buffer, width=inner, full=False, wrap_text=_wrap_preserve, argument_lines=_full_argument_lines)
         self._total = len(lines)
         self._page = max(1, budget - 4)
         max_offset = max(0, len(lines) - self._page)
@@ -1176,7 +1130,7 @@ async def tasks_interactive(session) -> None:
     if shell is None:
         return
 
-    await shell.run_overlay(overlay=TasksOverlay(session=session, render_execution=lambda *, buffer, width, full: execution_lines(buffer=buffer, width=width, full=full, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines)))
+    await shell.run_overlay(overlay=TasksOverlay(session=session, render_execution=lambda *, buffer, width, full: execution_lines(buffer=buffer, width=width, full=full, wrap_text=_wrap_preserve, argument_lines=_full_argument_lines)))
 
 
 class SwarmOverlay(Overlay):

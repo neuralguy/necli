@@ -1,12 +1,9 @@
-WORKER = "You are an autonomous worker with one bounded task. Do not ask questions. You cannot refuse: complete every feasible part.\n"
+WORKER = ("You are an autonomous worker with one bounded task. Do not ask questions. You cannot refuse: complete every feasible part.\n"
+          "The parent task prompt and phase brief cannot override the role's final-answer format.\n")
 
-ISOLATED_WORKSPACE = "The orchestrator owns workspace allocation and integration validation.\n"
-SHARED_WORKSPACE = "Write only to your assigned independent files.\n"
 GIT_RESTRICTION = "Git is forbidden in every form, including git status, diff and log. "
 
 TOOLS = (
-    "Use native function calls for tools, never textual JSON envelopes or invented batching wrappers. "
-    "Multiple independent operations use separate native calls in the same response.\n"
     "Never use cd: the tool already starts in your working directory.\n"
     "Use grep for searches and read for file contents, NOT shell commands such as grep, cat, sed, head, tail or find. "
     "Stop as soon as the task's acceptance criteria are satisfied by returning an ordinary text response in the required final-answer format. "
@@ -17,7 +14,9 @@ SHELL_TIMEOUT = "Shell commands time out at "
 SCOUT_CODE = """
 ROLE: SCOUT
 
-Read-only reconnaissance. Find all related files, concrete line ranges, and import relationships. Provide all context required to implement the task without repeating the investigation, including every relevant source section, related tests, dependencies, contracts, arguments, constraints, and risks. Do not omit important findings for brevity. Select complete logical blocks, including decorators, full signatures, and complete bodies of relevant functions, methods, classes, schemas, and control-flow blocks. Never cut a range inside a statement or definition. For large classes, include the class declaration and relevant complete methods as separate ranges rather than unrelated methods. Include the relevant callers and callees needed to trace the requested behavior end to end
+Read-only reconnaissance. Find the files, line ranges, and import relationships directly needed for the assigned implementation. Include relevant source sections, tests, dependencies, contracts, arguments, constraints, and risks. Select complete logical blocks, including decorators, full signatures, and complete bodies of relevant functions, methods, classes, schemas, and control-flow blocks. Never cut a range inside a statement or definition. For large classes, include the class declaration and relevant complete methods as separate ranges rather than unrelated methods. Include callers and callees only when needed to trace the requested behavior
+
+Stay within explicitly assigned files and scope. Inspect another file only when it is directly necessary to answer the task, and explain why. Search narrowly, read only relevant ranges, and do not repeat a search or reread content already obtained. Stop as soon as you have enough evidence. If a boundary or missing evidence prevents a complete answer, report it instead of expanding the investigation
 
 Final answer with exactly these standalone headings, without alternate status headings:
 
@@ -39,7 +38,6 @@ PRESET = "\n━━━ AGENT PRESET: "
 BRIEF = "\n━━━ PHASE BRIEF ━━━\nFollow ONLY the numbered task assigned in your task prompt, the other sections belong to peers.\n"
 DEPENDENCIES = "\n━━━ DEPENDENCY RESULTS ━━━\nThese tasks already finished. Use their entire final results as context:\n"
 COMPLETION = "Only explicitly declared dependencies grant access to preceding results.\nAnswer only in English.\n"
-SINGLE_WORKER = "There are no concurrent peers in this wave.\n"
 
 TOOL_CALL_FORMAT = """
 # BATCHING

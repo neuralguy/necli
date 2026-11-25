@@ -41,7 +41,7 @@ class _TextToolCallError(ValueError):
 
 
 def _reject_text_tool_calls(*, text: str) -> None:
-    """Stop textual batch envelopes before their arguments reach worker output"""
+    """Stop textual tool envelopes before their arguments reach worker output"""
     content = text.lstrip()
 
     if content.startswith("```"):
@@ -49,6 +49,20 @@ def _reject_text_tool_calls(*, text: str) -> None:
 
     if content.startswith("{") and content[1:].lstrip().startswith('"tool_uses"'):
         raise _TextToolCallError("Tool calls must use native function calls, not a textual tool_uses envelope")
+
+    for line in content.splitlines():
+        line = line.lstrip()
+
+        if not line.startswith("<"):
+            continue
+
+        opening, separator, _ = line[1:].partition(">")
+        tag = opening.split()
+
+        if separator and tag and tag[0].removeprefix("/").removeprefix("antml:") in {
+            "tool_call", "tool_calls", "arg_key", "arg_value", "function_calls", "invoke", "parameter",
+        }:
+            raise _TextToolCallError("Tool calls must use native function calls, not textual XML tool-call markup")
 
     return None
 
@@ -276,6 +290,11 @@ class _ApiSubagentRunner:
         self.changes = TaskChanges(root=Path(self.working_dir))
         self.files_changed: set[str] = set()
         self.observed_checks = 0
+        self._scout_calls: list[tuple[str, dict]] = []
+        self._scout_tool_calls = 0
+        self._scout_next_reminder_at = 30
+        self._research_calls = 0
+        self._research_warning_at: int | None = None
         self._usage_sequence = 0
         self.emit_terminal_event = True
 
@@ -378,7 +397,7 @@ class _ApiSubagentRunner:
             try:
                 return await self._call_model()
             except _TextToolCallError:
-                self.messages.append(HumanMessage(content="Your previous response used a textual tool_uses envelope instead of native tool calls. Call the available functions through the native tool-call channel. Do not print tool JSON or invent a batching wrapper"))
+                self.messages.append(HumanMessage(content="Your previous response printed tool-call markup or a JSON envelope as text instead of calling a tool. Call the available functions through the native tool-call channel. Do not print XML tags, tool JSON or invented batching wrappers. If the task is complete, return ordinary text with the required final-answer headings"))
                 self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind="chunk", text="", iteration=self.iterations - 1, model_label=self.model_id))
 
         return await self._call_model()
@@ -392,11 +411,21 @@ class _ApiSubagentRunner:
             if self.control.cancel_requested:
                 break
 
+            if self.role == "scout":
+                self._scout_tool_calls += 1
+
             descriptor = available.get(call.tool_name)
 
             if descriptor is None or not role_has_tool(role=self.role, name=call.tool_name, preset=self.preset):
                 results.append(ToolResult(name=call.tool_name, status="error", output=f"Tool '{call.tool_name}' is not available for subagents", exit_code=1, command=call.command))
                 continue
+
+            if self.role == "scout" and descriptor.category != "control":
+                if (call.tool_name, call.args) in self._scout_calls:
+                    results.append(ToolResult(name=call.tool_name, status="error", output="Duplicate scout tool call. Use the previous result and return findings when sufficient", exit_code=1, command=call.command))
+                    continue
+
+                self._scout_calls.append((call.tool_name, copy.deepcopy(call.args)))
 
             if descriptor.category == "process" and _is_git_shell_command(command=call.args.get("command", "")):
                 if self.role == "verify":
@@ -480,7 +509,10 @@ class _ApiSubagentRunner:
 
             if bucket:
                 result = bucket.pop(0)
-                content = self._truncate_tool_output(text=result.output)
+                if result.name == "read":
+                    content = result.output
+                else:
+                    content = self._truncate_tool_output(text=result.output)
 
                 if result.status == "error":
                     content = f"[error exit={result.exit_code}]\n{content}"
@@ -533,8 +565,13 @@ class _ApiSubagentRunner:
                 runner.messages.append(response)
 
             def append_assistant_only(self, *, response: AIMessage) -> None:
-                """Supply bounded correction feedback for malformed final responses"""
+                """Supply a format reminder and record a nonterminal warning"""
                 runner.messages.append(HumanMessage(content=guard.pending_message))
+                runner.diagnostics.record(
+                    level="WARNING", event_name="subagent.final_answer_format",
+                    message=guard.pending_message,
+                    values={"run_id": runner.run_id, "index": runner.index, "role": runner.role},
+                )
 
             def append_tool_results(self, *, native_calls: list[dict], results: list[ToolResult], calls: list[ToolCall]) -> None:
                 """Append native results in call order"""
@@ -563,7 +600,62 @@ class _ApiSubagentRunner:
                 return bool(calls)
 
             def after_tools(self, *, response: AIMessage, calls: list[ToolCall], results: list[ToolResult]):
-                """Continue after appending executed tool results"""
+                """Bound stalled research while retaining tools for actionable continuation"""
+                if runner.role == "scout":
+                    if runner._scout_tool_calls >= runner._scout_next_reminder_at:
+                        runner.messages.append(HumanMessage(content=(
+                            f"You have requested {runner._scout_tool_calls} tools. Stop investigating now "
+                            "and return your findings in the role-required format. Use the evidence "
+                            "already collected; if anything remains uncertain, report that limitation "
+                            "instead of expanding the search."
+                        )))
+                        while runner._scout_tool_calls >= runner._scout_next_reminder_at:
+                            runner._scout_next_reminder_at += 10
+                    return None
+
+                for call, result in zip(calls, results):
+                    changed = result.status == "ok" and any(
+                        effect.kind in {"create", "modify", "delete", "external_write"}
+                        for effect in result.effects
+                    )
+                    executed = False
+
+                    if call.tool_name == "shell" and result.status == "ok":
+                        command = call.args["command"].split()
+                        executed = bool(command) and command[0] not in {
+                            "cat", "ls", "pwd", "head", "tail", "sed", "grep", "find", "rg",
+                            "wc", "stat", "file", "tree", "less", "more",
+                        }
+
+                        if _is_git_shell_command(command=call.args["command"]) and _safe_merge_git_command(
+                            command=call.args["command"], read_only=True,
+                        ):
+                            executed = False
+
+                    if changed or executed:
+                        runner._research_calls = 0
+                        runner._research_warning_at = None
+                    else:
+                        runner._research_calls += 1
+
+                if runner._research_warning_at is not None:
+                    if runner._research_calls - runner._research_warning_at >= 12:
+                        return LoopStop(reason="research_stalled")
+                elif runner._research_calls >= 24:
+                    runner._research_warning_at = runner._research_calls
+                    guidance = {
+                        "implement": "Make the smallest justified implementation change and run focused checks",
+                        "verify": "Run the checks needed for the supplied acceptance criteria and report PASS or FAIL with evidence",
+                        "merge": "Perform the assigned merge or resolve the identified conflicts and run focused checks",
+                    }[runner.role]
+                    runner.messages.append(HumanMessage(content=(
+                        f"Research is not producing implementation or verification progress. {guidance}. "
+                        "Do not keep expanding the investigation or rereading files. All tools remain available. "
+                        "Use further inspection only for a concrete blocker. If you cannot proceed, return the "
+                        "required final answer with the blocker and unverified work. Continued investigation "
+                        "without a successful change or actionable command will stop this worker"
+                    )))
+
                 return None
 
         guard = None
@@ -594,10 +686,8 @@ class _ApiSubagentRunner:
         final = outcome.response.content.strip()
         error = None
 
-        if outcome.stop_reason in {"wall", "context", "timeout"}:
+        if outcome.stop_reason in {"wall", "context", "timeout", "research_stalled"}:
             error = f"budget:{outcome.stop_reason}"
-        elif guard is not None and guard.failed_reason:
-            error = guard.failed_reason
 
         if self.role == "scout" and self.code:
             final = await expand_scout_ranges(
@@ -705,11 +795,9 @@ async def run_api_subagents(
             result.branch = lease.branch
             result.worktree_path = str(lease.path)
             try:
-                # An invalid final answer still leaves useful code to verify and
-                # merge. Runtime/API errors are not silently committed.
                 outcome = provisioner.checkpoint(
                     lease=lease, prompt=tasks[result.task_index].prompt,
-                    failed=(result.status not in {"ok", "failed"}
+                    failed=(result.status != "ok"
                             or tasks[result.task_index].role == "verify"),
                 )
                 result.commit_sha = outcome.commit_sha
@@ -757,7 +845,11 @@ async def run_api_subagents(
             text, iterations, error = "", runner.iterations, f"{type(exception).__name__}: {exception}"
             emit_error = True
 
-        status = "failed" if error and error.startswith("invalid_final_answer:") else ("error" if error else "ok")
+        status = "ok"
+
+        if error:
+            status = "error"
+
         result = SubagentResult(
             task_index=runner.index, response=text, iterations=iterations, error=error,
             status=status, changed_ranges=runner.changes.report(),
@@ -779,7 +871,6 @@ async def run_api_subagents(
             blocked = [
                 dependency for dependency in sorted(graph.dependencies[index])
                 if results[dependency].status in {"error", "skipped"}
-                or (results[dependency].status == "failed" and tasks[dependency].role != "implement")
             ]
 
             if blocked:

@@ -151,7 +151,7 @@ class CliAgentProjection:
                 buffer.on_tool_start(tool_name=event.call.tool_name, command=command, args=event.call.args)
                 buffer.tool_events[-1].emoji = emoji
             elif event.kind == "tool_finished":
-                buffer.on_tool_done(elapsed=event.elapsed, error=event.result.status == "error", output=event.result.output)
+                buffer.on_tool_done(elapsed=event.elapsed, error=event.result.status == "error", output=event.result.output, effects=event.result.effects)
             elif event.kind == "done":
                 buffer.on_done(response=event.text)
             elif event.kind == "error":

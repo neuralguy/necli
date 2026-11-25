@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.26.0] — 2026-11-04
+
+Version 3.26 bounds delegation research and makes subagent tool reporting accurate
+
+### Changed
+
+- **Scout research and working-role exploration are bounded** instead of running open-ended
+- **Malformed subagent output produces reminders** rather than hard errors
+- **Scouts keep their tools**, and reading summaries carry the requested line range
+- Subagent prompts were revised, and scout behavior was compared between the default model and glm-5.3
+
+### Fixed
+
+- Fixed text tool calls in subagents
+- Fixed full read-range passthrough, the range shown in expanded blocks, and string range parsing
+- Fixed `read` and `grep` rendering in the subagent panel
+
+### Removed
+
+- Removed automatic skill cleanup from context
+- Removed truncation of subagent answers in `/tasks`
+
 ## [3.25.1] — 2026-11-03
 
 Version 3.25.1 simplifies the subagent panel and makes stopping immediate

@@ -583,7 +583,7 @@ class SubagentOrchestrator:
                 eligible = [
                     leases[index] for index, result in enumerate(results)
                     if tasks[index].role == "implement"
-                    and result.status in {"ok", "failed"} and result.has_changes
+                    and result.status == "ok" and result.has_changes
                     and result.commits_count > 0 and leases[index] is not None
                 ]
                 self.merge_status = await self._merge_final(

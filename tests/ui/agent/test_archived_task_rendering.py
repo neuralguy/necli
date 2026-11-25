@@ -7,7 +7,6 @@ from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
 from necli.interfaces.cli.ui.agent.subagent_renderer import execution_lines
 from necli.interfaces.cli.ui.agent.subagent_view import (
     _full_argument_lines,
-    _scan_group_line,
     _wrap_preserve,
 )
 
@@ -27,7 +26,6 @@ def test_archived_task_overlay_renders_execution_output_and_response(bound_ui_se
             width=width,
             full=full,
             wrap_text=_wrap_preserve,
-            scan_group=_scan_group_line,
             argument_lines=_full_argument_lines,
         )
 

@@ -18,6 +18,7 @@ from necli.resources.prompts.mentor import (
     build_mentor_evaluation_prompt,
     build_mentor_recheck_prompt,
 )
+from necli.interfaces.cli.ui.agent.subagent_renderer import tool_activity
 from necli.interfaces.cli.ui.agent.subagent_view import SubagentBuffer
 from necli.interfaces.cli.ui.menu import select_api_model_menu
 from necli.interfaces.cli.ui.overlays import settings_menu
@@ -63,16 +64,19 @@ class MentorEventSink:
         elif event.kind == "usage":
             self.buffer.on_usage(usage_metadata=event.usage)
         elif event.kind == "tool_started":
+            command, emoji = tool_activity(call=event.call)
             self.buffer.on_tool_start(
                 tool_name=event.call.tool_name,
-                command=event.call.command,
+                command=command,
                 args=event.call.args,
             )
+            self.buffer.tool_events[-1].emoji = emoji
         elif event.kind == "tool_finished":
             self.buffer.on_tool_done(
                 elapsed=event.elapsed,
                 error=event.result.status == "error",
                 output=event.result.output,
+                effects=event.result.effects,
             )
         elif event.kind == "done":
             self.buffer.on_done(response=event.text)

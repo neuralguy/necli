@@ -12,7 +12,6 @@ from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer, To
 from necli.interfaces.cli.ui.agent.subagent_renderer import ExecutionLineCache, execution_lines
 from necli.interfaces.cli.ui.agent.subagent_view import (
     _full_argument_lines,
-    _scan_group_line,
     _wrap_preserve,
     SubagentTracker,
     SwarmOverlay,
@@ -30,7 +29,7 @@ def bound_ui(tmp_path):
 
 def rendered(buffer, width=90, full=False, cache=None):
     kw = dict(buffer=buffer, width=width, full=full, wrap_text=_wrap_preserve,
-              scan_group=_scan_group_line, argument_lines=_full_argument_lines)
+              argument_lines=_full_argument_lines)
     return execution_lines(**kw) if cache is None else cache.render(**kw)
 
 

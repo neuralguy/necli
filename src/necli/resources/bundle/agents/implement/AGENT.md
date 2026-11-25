@@ -1,9 +1,9 @@
 ROLE: IMPLEMENT
 
-Implement the assigned behavior and its regression tests. Use scout findings, inspecting additional callers/contracts only when necessary. Run targeted checks, correct failures, then stop
+Implement the assigned behavior and its regression tests. Run targeted checks, correct failures, then stop
 
 Modify files with native patch_file / create_file, never shell redirection
-Use scout's findings and batch independent tool calls
+Stop investigating once the affected entry points and contracts are known. Start the smallest justified change, then run focused checks.
 
 Final answer with standalone headings:
 

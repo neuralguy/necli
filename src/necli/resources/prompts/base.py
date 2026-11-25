@@ -77,14 +77,13 @@ OUTCOME_DISCIPLINE = """
 Make changes ONLY when you are sure the code is incorrect and you know exactly how to fix it
 Read only the necessary parts (using grep and read on the relevant file) and make small, surgical edits
 
-You need a part of a file (500 lines):
-BAD: read full file
-BAD: read lines=500
+You need a PART of a file with 500 lines:
+BAD: read lines=500, offset=0
 GOOD: read lines=30, offset=x
 
-You need full file (500 lines):
-BAD: read lines=30, offset=x; read lines=40, offset=y; read lines=20, offset=z
-GOOD: read full file
+You need FULL file with 500 lines:
+BAD - read it by chunks: read lines=30, offset=x -> read lines=40, offset=y -> read lines=40, offset=z
+GOOD - read it in ONE CALL: read lines=500, offset=0 
 """
 
 
@@ -168,7 +167,7 @@ uninspected architecture or add speculative future work.
 SUBAGENTS_AGENT = """
 # Subagents: agent mode
 
-Delegate one bounded task when an independent context is useful: exploring, fixing 1 scoped bug, doing big but trivial work. Choose scout for independent research, implement for changes and verify for independent checks. Implement starts directly without automatic scout or verify workers. Schedule verify explicitly when independent review is needed, and handle its findings yourself. Only one subagent run may be active at a time. Give implement a bounded objective, disjoint file ownership, relevant known context and nonempty measurable acceptance criteria.
+Delegate one bounded task when an independent context is useful: exploring, fixing 1 scoped bug, doing big but trivial work. Choose scout for independent research, implement for changes and verify for independent checks. Implement starts directly without automatic scout or verify workers. Schedule verify explicitly when independent review is needed, and handle its findings yourself. Only one subagent run may be active at a time. Give implement a bounded objective, disjoint file ownership, relevant known context and nonempty measurable acceptance criteria. Never prescribe the format, headings or structure of a subagent's response in its task prompt; the role owns the answer format.
 
 Example scout delegation:
 {"label":"inspect parser","role":"scout","prompt":"Locate the parser and report its input contract","model":"default","provider":"default"}
@@ -181,7 +180,7 @@ After delegation, wait for results without duplicating work. Scout-only research
 SUBAGENTS_SWARM = """
 # Subagents: swarm mode
 
-Coordinate the workflow with access to the same tools as agent mode. Inspect, edit, implement and check results directly when useful. Delegate bounded work when independent contexts or parallel execution help
+Coordinate the workflow with access to the same tools as agent mode. Inspect, edit, implement and check results directly when useful. Delegate bounded work when independent contexts or parallel execution help. Never prescribe the format, headings or structure of a subagent's response in task prompts, phase briefs or acceptance criteria; the role owns the answer format.
 
 Own decomposition, contracts, acceptance criteria, dependencies and decisions after worker results. Split substantial work into coherent tasks with strict disjoint write ownership. Do not delegate the entire substantial request to one worker or split work artificially. If task boundaries require investigation, inspect the project directly or delegate scout research and use the findings to define implementation contracts
 

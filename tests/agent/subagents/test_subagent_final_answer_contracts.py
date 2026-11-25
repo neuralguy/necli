@@ -64,29 +64,29 @@ def test_verify_goal_covers_exact_runtime_ids():
     assert validate_final_answer(text.replace("[2.2]", "[2.1]"), role="verify", goal_ids=["2.1", "2.2"])
 
 
-def test_nudge_three_retries_and_failed_after_fourth_bad_answer():
+def test_format_reminders_continue_without_a_retry_limit():
+    """Keep requesting a corrected report instead of failing after repeated malformed answers"""
     guard = FinalAnswerGuard(role="scout", code=True)
-    for expected in (1, 2, 3):
+
+    for _ in range(8):
         assert guard.should_continue(text="done", called_tools=False)
-        assert f"Correction {expected}/3" in guard.pending_message
-    assert not guard.should_continue(text="still done", called_tools=False)
-    assert guard.failed_reason == "invalid_final_answer: missing heading FINDINGS; missing heading CODE; missing heading IMPORTS"
+        assert guard.pending_message == (
+            "Continue the task with the appropriate tool call, or return your final answer "
+            "in the required format. Required standalone headings: FINDINGS, CODE, IMPORTS. "
+            "Format warnings: missing heading FINDINGS; missing heading CODE; missing heading IMPORTS"
+        )
 
 
-def test_tool_call_resets_nudge_budget_and_success_finishes():
+def test_tool_call_clears_format_reminder_and_valid_answer_finishes():
     guard = FinalAnswerGuard(role="implement")
     assert guard.should_continue(text="oops", called_tools=False)
-    assert guard.nudges == 1
     assert guard.should_continue(text="", called_tools=True)
-    assert guard.nudges == 0
     assert guard.pending_message is None
     assert guard.should_continue(text="oops", called_tools=False)
-    assert guard.nudges == 1
     assert not guard.should_continue(
         text="IMPLEMENTATION\ndone\nCHANGED\nx.py - edit\nVERIFICATION\nunit - pass",
         called_tools=False,
     )
-    assert guard.failed_reason is None
 
 
 def test_runner_nudges_and_preserves_history_without_exhaustion(tmp_path, monkeypatch):
@@ -105,19 +105,23 @@ def test_runner_nudges_and_preserves_history_without_exhaustion(tmp_path, monkey
     assert final.startswith("FINDINGS")
     nudges = [message.content for message in worker.messages if isinstance(message, HumanMessage)]
     assert len(nudges) == 2  # original task + correction
-    assert "Correction 1/3" in nudges[-1]
+    assert "Format warnings: missing heading FINDINGS" in nudges[-1]
 
 
-def test_runner_fails_after_exhausting_nudges(tmp_path, monkeypatch):
+def test_runner_accepts_corrected_report_after_many_reminders(tmp_path, monkeypatch):
     worker = runner(
         index=0, prompt="task", provider_id="p", model_id="m", proof="proof",
         event_sink=Mock(), run_id="run", control=control(), lease=None, role="scout",
         project_root=str(tmp_path),
     )
+    answers = iter([*["I stopped"] * 6, "FINDINGS\nCompleted"])
+
     async def model_call():
-        return "I stopped", []
+        """Correct the report only after exceeding the former retry ceiling"""
+        return next(answers), []
     monkeypatch.setattr(worker, "_call_model", model_call)
     final, iterations, error = asyncio.run(worker.run())
-    assert (final, iterations) == ("I stopped", 4)
-    assert error.startswith("invalid_final_answer:")
-    assert len([m for m in worker.messages if isinstance(m, HumanMessage)]) == 4
+    assert (final, iterations, error) == ("FINDINGS\nCompleted", 7, None)
+    assert len([m for m in worker.messages if isinstance(m, HumanMessage)]) == 7
+    assert worker.diagnostics.record.call_count == 6
+    assert all(call.kwargs["level"] == "WARNING" for call in worker.diagnostics.record.call_args_list)

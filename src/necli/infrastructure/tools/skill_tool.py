@@ -57,7 +57,7 @@ TOOL = RegisteredTool(
             "properties": {"name": {"type": "string", "minLength": 1, "pattern": r"^\S(?:.*\S)?$"}},
             "required": ["name"],
         },
-        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="serial", stream_phase="after_stream", context_retention=ContextRetention.EPHEMERAL),
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="serial", stream_phase="after_stream", context_retention=ContextRetention.PERSISTENT),
         category="context",
         result_kind="instructions",
     ),

@@ -113,10 +113,7 @@ class SubagentScheduler:
                 continue
 
             source_role = tasks[index].role if tasks is not None else ""
-            if result.status == "failed" and source_role == "implement":
-                body = "Agent stopped before producing a valid final answer."
-            else:
-                body = (result.response or result.error or "").strip()
+            body = (result.response or result.error or "").strip()
             header = (
                 f"--- Subagent {index + 1} ({source_role}) status: {result.status} ---"
                 if tasks is not None else f"--- Subagent {index + 1} result ---"

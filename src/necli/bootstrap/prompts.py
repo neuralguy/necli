@@ -34,12 +34,7 @@ def build_subagent_system_extension(
     """Assemble worker instructions independently of the main agent templates"""
     prompt = subagents.WORKER
 
-    if branch:
-        prompt += f"Working directory: {working_dir} (isolated worktree: {branch}). "
-        prompt += subagents.ISOLATED_WORKSPACE
-    else:
-        prompt += f"Working directory: {working_dir}\n"
-        prompt += subagents.SHARED_WORKSPACE
+    prompt += f"Working directory: {working_dir}\n"
 
     if role not in {"merge", "verify"}:
         prompt += subagents.GIT_RESTRICTION
@@ -52,9 +47,10 @@ def build_subagent_system_extension(
     else:
         prompt += "\n" + files(package="necli.resources.bundle").joinpath("agents", role, "AGENT.md").read_text(encoding="utf-8")
 
+    prompt += "\n\n" + subagents.TOOL_CALL_FORMAT
+
     if role == "implement":
-        prompt += "\n\n".join([
-            subagents.TOOL_CALL_FORMAT,
+        prompt += "\n\n" + "\n\n".join([
             subagents.OUTCOME_DISCIPLINE,
             subagents.VERIFICATION,
         ])
@@ -77,9 +73,6 @@ def build_subagent_system_extension(
         prompt += f"{subagents.DEPENDENCIES}{dependency_context}\n"
 
     prompt += subagents.COMPLETION
-
-    if wave_size <= 1:
-        prompt += subagents.SINGLE_WORKER
 
     return prompt
 

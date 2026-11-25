@@ -572,6 +572,9 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
     if not is_block_expanded(block_name="read"):
         return None
 
+    if result.data.get("line_count") is not None:
+        return None
+
     output = (result.output or "").strip()
 
     if not output:
@@ -581,32 +584,11 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
 
     if args and args.get("path") and not args.get("_combined_read_count"):
         path = str(args["path"])
-        suffix = ""
-        requested_lines = args.get("lines")
-
-        if requested_lines:
-            first = lines[0].strip()
-
-            if first.startswith("[") and first.endswith("]"):
-                info = first[1:-1]
-            else:
-                info = ""
-
-            marker = info.find("lines ")
-
-            if marker >= 0:
-                suffix = info[marker:].strip()
-            else:
-                suffix = str(requested_lines)
-
         line = Text(f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} ", style=t(role="info"))
         line.append(
             _relative_display_path(path=path, workdir=get_working_dir()),
             style=_renderer_file_link_style(raw_path=path, base_color="info", resolve_path=resolve_path),
         )
-
-        if suffix:
-            line.append(f"{ui_for_render().get(path='symbols.separator')}{suffix}", style=t(role="info"))
 
         return [line]
 

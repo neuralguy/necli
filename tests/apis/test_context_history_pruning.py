@@ -5,6 +5,7 @@ from necli.application.diagnostics import NullDiagnosticSink
 from necli.core.models.effects import ContextRetention, ResourceEffect
 from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
 from necli.core.models.tools import ToolCall, ToolExecutionRecord, ToolResult
+from necli.infrastructure.tools.skill_tool import TOOL
 
 
 def prune_messages(*args, **kwargs):
@@ -222,24 +223,30 @@ def test_prune_folds_old_tool_output_into_marker():
     assert result[2].content.startswith("[content evicted to save tokens — tool output folded")
 
 
-def test_prune_skill_instructions_expire():
-    """Assert an old skill result evicts after its activity window"""
+def test_prune_preserves_old_and_new_skill_instructions():
+    """Keep skill instructions from current and previously saved execution records"""
+    assert TOOL.descriptor.policy.context_retention == ContextRetention.PERSISTENT
     messages = [HumanMessage(content="q1")]
-    messages.extend(
-        _generic_call(
-            call_id="sk1",
-            name="skill",
-            content="SKILL.md body " + "x" * 400,
-            round_index=0,
-            retention="ephemeral",
+
+    for retention in (ContextRetention.EPHEMERAL, TOOL.descriptor.policy.context_retention):
+        messages.extend(
+            _generic_call(
+                call_id=retention.value,
+                name="skill",
+                content=f"Instructions for {retention.value} " + "x" * 400,
+                round_index=0,
+                retention=retention.value,
+            )
         )
+
+    messages.extend(HumanMessage(content=f"q{number}") for number in range(2, 30))
+    result, stats = prune_messages(
+        messages, age_eviction=True, tool_fold_rounds=1, keep_recent_rounds=1, min_context_tokens=1
     )
-    messages.extend(HumanMessage(content=f"q{number}") for number in range(2, 9))
 
-    result, stats = prune_messages(messages, age_eviction=False)
-
-    assert stats["pruned_blocks"] == 1
-    assert "skill instructions expired" in result[2].content
+    assert stats["pruned_blocks"] == 0
+    assert result[2].content == messages[2].content
+    assert result[4].content == messages[4].content
 
 
 def test_prune_summarizes_runtime_tool_results_beyond_keep_window():
@@ -361,8 +368,8 @@ def test_failed_partial_write_invalidates_previous_read():
     assert result[4].content == "partial failure"
 
 
-def test_prune_keeps_persistent_and_evicts_ephemeral_and_legacy_outputs():
-    """Preserve persistent records while expiring ephemeral reads and old legacy results"""
+def test_prune_keeps_retained_outputs_and_evicts_legacy_output():
+    """Preserve retained records while evicting old legacy results"""
     messages = [HumanMessage(content="first")]
     messages.extend(
         _generic_call(
@@ -391,6 +398,6 @@ def test_prune_keeps_persistent_and_evicts_ephemeral_and_legacy_outputs():
     messages.extend(HumanMessage(content=f"next {index}") for index in range(12))
     result, stats = prune_messages(messages=messages, min_context_tokens=0, keep_recent_rounds=1)
     assert result[2].content == "persistent data"
-    assert "expired" in result[4].content
+    assert result[4].content == "ephemeral data"
     assert "evicted" in result[5].content
-    assert stats["pruned_blocks"] == 2
+    assert stats["pruned_blocks"] == 1

@@ -333,6 +333,15 @@ def compact_summary_line(
             line_count = result.data.get("line_count")
 
             if path and line_count is not None:
+                for effect in result.effects:
+                    if (
+                        effect.kind == "read"
+                        and effect.start is not None
+                        and effect.end is not None
+                        and line_count
+                    ):
+                        return f"{relative_path(path=str(path), workdir=workdir)}{ui.settings.get(key='symbols.separator')}{ui.localization.t(key='compact.line_range', start=effect.start, end=effect.end)}"
+
                 return f"{relative_path(path=str(path), workdir=workdir)}{ui.settings.get(key='symbols.separator')}{ui.localization.t(key='compact.lines_n', n=line_count)}"
 
         return ""

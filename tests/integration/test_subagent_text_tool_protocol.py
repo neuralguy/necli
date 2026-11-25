@@ -1,0 +1,173 @@
+import asyncio
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import Mock
+
+import pytest
+
+from necli.application.model_access import ApplicationModelAccess
+from necli.core.models.agent_events import SubagentProgressEvent
+from necli.core.models.tools import ToolResult
+from necli.infrastructure.providers.base import BaseProvider
+from necli.infrastructure.providers.model_gateway import ProviderModelGateway
+from necli.infrastructure.tools.files.read import TOOL
+from tests.agent.subagents.test_injected_boundaries import worker
+
+
+@pytest.mark.parametrize(argnames="role, mode", argvalues=[
+    ("scout", "recover"), ("scout", "protocol_error"),
+    ("implement", "recover"), ("implement", "protocol_error"), ("implement", "research_stalled"),
+    ("verify", "recover"), ("verify", "protocol_error"), ("verify", "research_stalled"),
+    ("merge", "recover"), ("merge", "protocol_error"), ("merge", "research_stalled"),
+    ("implement", "format_reminders"),
+])
+def test_worker_recovers_native_calls_or_reports_protocol_error_over_http(tmp_path, mode, role):
+    """Exercise malformed streamed XML, native execution and bounded failure over HTTP"""
+    requests = []
+
+    if role == "scout":
+        final = "FINDINGS\nCompleted"
+    elif role == "verify":
+        final = "CHECKED\nSource inspected\nGOAL\nOUTSTANDING\nnone"
+    elif role == "merge":
+        final = "Merge completed"
+    else:
+        final = "IMPLEMENTATION\nCompleted\nCHANGED\nnone\nVERIFICATION\nChecked"
+
+    call_count = 26
+
+    class Handler(BaseHTTPRequestHandler):
+        """Serve fragmented tool-protocol responses and record subsequent conversation state"""
+
+        def log_message(self, format, *args):
+            """Keep fixture HTTP access messages out of test output"""
+            return None
+
+        def do_POST(self):
+            """Stream malformed XML until corrected or a native tool result is supplied"""
+            payload = json.loads(s=self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(payload)
+            self.send_response(code=200)
+            self.send_header(keyword="Content-Type", value="text/event-stream")
+            self.end_headers()
+
+            if mode == "format_reminders":
+                if len(requests) <= 6:
+                    deltas = [{"content": "Completed without report headings"}]
+                else:
+                    deltas = [{"content": final}]
+
+                reason = "stop"
+            elif mode != "protocol_error" and len(requests) == 2:
+                deltas = [{"tool_calls": [{
+                    "index": index, "id": f"native-{index}", "type": "function",
+                    "function": {"name": "read", "arguments": json.dumps(obj={"path": f"{index}.py"})},
+                } for index in range(call_count)]}]
+                reason = "tool_calls"
+            elif mode == "research_stalled" and len(requests) == 3:
+                deltas = [{"tool_calls": [{
+                    "index": index, "id": f"extra-{index}", "type": "function",
+                    "function": {"name": "read", "arguments": json.dumps(obj={"path": f"extra-{index}.py"})},
+                } for index in range(12)]}]
+                reason = "tool_calls"
+            elif mode == "recover" and len(requests) == 3:
+                deltas = [{"content": final}]
+                reason = "stop"
+            else:
+                deltas = [{"content": part} for part in (
+                    "<", "tool_", "call>read<arg_key>path</arg_key><arg_value>/project/file",
+                )]
+                reason = "stop"
+
+            events = [{"choices": [{"index": 0, "delta": delta}]} for delta in deltas]
+            events.append({"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]})
+
+            for event in events:
+                self.wfile.write(b"data: " + json.dumps(obj=event).encode() + b"\n\n")
+
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+
+    server = ThreadingHTTPServer(server_address=("127.0.0.1", 0), RequestHandlerClass=Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    provider = BaseProvider(model="fixture", streaming=True)
+    provider._api_credentials = [{"key": "fixture"}]
+    provider._api_url = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+    settings = Mock()
+    settings.get.side_effect = lambda *, key, default=None: default
+    access = ApplicationModelAccess(
+        schema_provider=lambda **kwargs: [],
+        gateway=ProviderModelGateway(provider_factory=lambda **kwargs: provider, settings=settings),
+    )
+    runner = worker(tmp_path=tmp_path, model_access=access)
+    runner.role = role
+    runner.catalog = Mock(descriptors=Mock(return_value=[TOOL.descriptor]))
+    runner.executor.execute.return_value = ToolResult(name="read", status="ok", output="tool content")
+
+    try:
+        result = asyncio.run(main=runner.run())
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    if mode == "format_reminders":
+        assert result == (final, 7, None)
+        assert len(requests) == 7
+        runner.executor.execute.assert_not_awaited()
+
+        for payload in requests[1:]:
+            assert payload["tools"] == requests[0]["tools"]
+            assert payload["messages"][-1] == {
+                "role": "user",
+                "content": "Continue the task with the appropriate tool call, or return your final answer in the required format. Required standalone headings: IMPLEMENTATION, CHANGED, VERIFICATION. Format warnings: missing heading IMPLEMENTATION; missing heading CHANGED; missing heading VERIFICATION",
+            }
+
+        warnings = [
+            call.kwargs for call in runner.diagnostics.record.call_args_list
+            if call.kwargs["event_name"] == "subagent.final_answer_format"
+        ]
+        assert len(warnings) == 6
+        assert all(warning["level"] == "WARNING" for warning in warnings)
+        assert all(warning["message"] == requests[1]["messages"][-1]["content"] for warning in warnings)
+        return
+
+    assert len(requests) == 3, result
+    assert requests[0]["tools"][0]["function"]["name"] == "read"
+    assert requests[1]["messages"][-1] == {
+        "role": "user",
+        "content": "Your previous response printed tool-call markup or a JSON envelope as text instead of calling a tool. Call the available functions through the native tool-call channel. Do not print XML tags, tool JSON or invented batching wrappers. If the task is complete, return ordinary text with the required final-answer headings",
+    }
+    events = [call.kwargs["event"] for call in runner.event_sink.emit.call_args_list]
+    chunks = [event.text for event in events if isinstance(event, SubagentProgressEvent) and event.kind == "chunk"]
+    assert not any("<arg_key>" in chunk or "/project/file" in chunk for chunk in chunks)
+
+    if mode != "protocol_error":
+        if mode == "recover":
+            assert result == (final, 2, None)
+            assert runner.executor.execute.await_count == call_count
+        else:
+            assert result == ("", 2, "budget:research_stalled")
+            assert runner.executor.execute.await_count == 38
+
+        if role != "scout":
+            assert requests[2]["messages"][-1]["role"] == "user"
+            assert requests[2]["messages"][-1]["content"] == {
+                "implement": "Research is not producing implementation or verification progress. Make the smallest justified implementation change and run focused checks. Do not keep expanding the investigation or rereading files. All tools remain available. Use further inspection only for a concrete blocker. If you cannot proceed, return the required final answer with the blocker and unverified work. Continued investigation without a successful change or actionable command will stop this worker",
+                "verify": "Research is not producing implementation or verification progress. Run the checks needed for the supplied acceptance criteria and report PASS or FAIL with evidence. Do not keep expanding the investigation or rereading files. All tools remain available. Use further inspection only for a concrete blocker. If you cannot proceed, return the required final answer with the blocker and unverified work. Continued investigation without a successful change or actionable command will stop this worker",
+                "merge": "Research is not producing implementation or verification progress. Perform the assigned merge or resolve the identified conflicts and run focused checks. Do not keep expanding the investigation or rereading files. All tools remain available. Use further inspection only for a concrete blocker. If you cannot proceed, return the required final answer with the blocker and unverified work. Continued investigation without a successful change or actionable command will stop this worker",
+            }[role]
+
+        assert requests[2]["tools"] == requests[0]["tools"]
+        assert [message for message in requests[2]["messages"] if message["role"] == "tool"] == [
+            {"role": "tool", "content": "tool content", "tool_call_id": f"native-{index}"}
+            for index in range(call_count)
+        ]
+    else:
+        assert result == (
+            "", 1,
+            "_TextToolCallError: Tool calls must use native function calls, not textual XML tool-call markup",
+        )
+        runner.executor.execute.assert_not_awaited()

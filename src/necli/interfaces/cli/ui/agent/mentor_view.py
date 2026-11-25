@@ -14,7 +14,6 @@ from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
 from necli.interfaces.cli.ui.agent.subagent_renderer import ExecutionLineCache
 from necli.interfaces.cli.ui.agent.subagent_view import (
     _full_argument_lines,
-    _scan_group_line,
     _wrap_preserve,
 )
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
@@ -158,7 +157,7 @@ class MentorOverlay(Overlay):
             cache = self._log_caches.get(buffer)
             if cache is None:
                 cache = self._log_caches[buffer] = ExecutionLineCache()
-            lines.extend(cache.render(buffer=buffer, width=inner, full=False, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines))
+            lines.extend(cache.render(buffer=buffer, width=inner, full=False, wrap_text=_wrap_preserve, argument_lines=_full_argument_lines))
 
         if not lines:
             lines.append(Text(f"  {tr(key='mentor.no_reviews')}", style=ui_for_render().get(path="styles.secondary")))

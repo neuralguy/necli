@@ -121,7 +121,7 @@ def _result_dicts(results: list["ToolResult"], *, result_cache: ResultCachePort)
         if result_dict.get("output") is None:
             result_dict["output"] = ""
 
-        if not result_dict.get("full_content"):
+        if result.name != "read" and not result_dict.get("full_content"):
             result_dict["output"] = _truncate(text=result_dict["output"], result_cache=result_cache)
 
         result_dict.pop("full_content", None)
