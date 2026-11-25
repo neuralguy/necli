@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -113,6 +114,14 @@ def _read_key_raw(fd: int, *, text_input: bool = False) -> str:
 
 
 def _read_key(*, text_input: bool = False) -> str:
+    """Read one normalized key and convert interrupts to cancellation"""
+    try:
+        return _read_key_impl(text_input=text_input)
+    except KeyboardInterrupt:
+        return "ctrl-c"
+
+
+def _read_key_impl(*, text_input: bool = False) -> str:
     """Read one normalized key through the active platform backend"""
 
     if _IS_WIN:
@@ -181,6 +190,9 @@ def _drain_keys(*, text_input: bool) -> str:
     """Collapse buffered key input to the latest actionable key"""
     last = _read_key(text_input=text_input)
 
+    if last in ("enter", "ctrl-c", "escape"):
+        return last
+
     if _IS_WIN:
         while msvcrt.kbhit():
             key = _read_key(text_input=text_input)
@@ -195,7 +207,7 @@ def _drain_keys(*, text_input: bool) -> str:
     fd = sys.stdin.fileno()
 
     while select.select([fd], [], [], 0)[0]:
-        key = _read_key_raw(fd=fd, text_input=text_input)
+        key = _read_key(text_input=text_input)
 
         if key in ("enter", "ctrl-c", "escape"):
             return key
@@ -203,6 +215,28 @@ def _drain_keys(*, text_input: bool) -> str:
         last = key
 
     return last
+
+
+def wait_for_key(*, timeout: float | None) -> bool:
+    """Wait for input without blocking past the requested timeout"""
+    if _IS_WIN:
+        deadline = None
+
+        if timeout is not None:
+            deadline = time.monotonic() + timeout
+
+        while not msvcrt.kbhit():
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+
+            time.sleep(0.025)
+
+        return True
+
+    try:
+        return bool(select.select([sys.stdin.fileno()], [], [], timeout)[0])
+    except OSError:
+        return True
 
 
 def drain_keys() -> str:

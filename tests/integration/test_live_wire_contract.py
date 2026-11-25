@@ -101,20 +101,36 @@ def test_headless_ephemeral_provider_sends_auth_and_normalized_endpoint(tmp_path
         thread.join(timeout=2)
 
 
-def test_sse_named_error_event_is_not_a_success_or_repeatable_request(tmp_path):
-    """Gateways can send `event: error` with a bare error object, not `{"error": ...}`."""
+@pytest.mark.parametrize(
+    ("error_event", "recovers"),
+    [
+        (b'event: error\ndata: {"message":"bad request 91","status":422}\n\n', False),
+        (b'event: error\ndata: {"message":"upstream stream failed"}\n\n', True),
+        (b'data: {"error":{"message":"upstream stream failed"}}\n\n', True),
+    ],
+)
+def test_headless_classifies_sse_error_events(tmp_path, error_event, recovers):
+    """Retry upstream failures through the real process while preserving permanent errors"""
     received = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
-            pass
+            """Disable request logging for the local fixture server"""
 
         def do_POST(self):
+            """Return an SSE failure followed by a successful response when retryable"""
             received.append(self.rfile.read(int(self.headers["Content-Length"])))
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
+            self.send_response(code=200)
+            self.send_header(keyword="Content-Type", value="text/event-stream")
             self.end_headers()
-            self.wfile.write(b'event: error\ndata: {"message":"bad request 91","status":422}\n\n')
+
+            if recovers and len(received) > 1:
+                self.wfile.write(
+                    b'data: {"choices":[{"delta":{"content":"UPSTREAM_RECOVERED"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+                )
+            else:
+                self.wfile.write(error_event)
+
             self.wfile.flush()
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -151,9 +167,17 @@ def test_sse_named_error_event_is_not_a_success_or_repeatable_request(tmp_path):
             text=True,
             timeout=18,
         )
-        assert len(received) == 1, f"Nonretryable SSE error replayed: {len(received)}"
-        assert proc.returncode != 0, proc.stdout + proc.stderr
-        assert "bad request 91" in proc.stdout + proc.stderr
+        if recovers:
+            assert proc.returncode == 0, proc.stdout + proc.stderr
+            report = json.loads(s=proc.stdout)
+            assert report["ok"] is True
+            assert report["text"] == "UPSTREAM_RECOVERED"
+            assert len(received) == 2
+            assert received[0] == received[1]
+        else:
+            assert len(received) == 1, f"Nonretryable SSE error replayed: {len(received)}"
+            assert proc.returncode != 0, proc.stdout + proc.stderr
+            assert "bad request 91" in proc.stdout + proc.stderr
     finally:
         server.shutdown()
         server.server_close()

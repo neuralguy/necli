@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,18 @@ def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_name, target)
+        if os.name == "nt":
+            for delay in (0.02, 0.04, 0.08, 0.16):
+                try:
+                    os.replace(src=tmp_name, dst=target)
+                    return
+                except OSError as error:
+                    if getattr(error, "winerror", None) not in {5, 32, 33}:
+                        raise
+
+                    time.sleep(delay)
+
+        os.replace(src=tmp_name, dst=target)
     except BaseException:
         if fd >= 0:
             with contextlib.suppress(OSError):

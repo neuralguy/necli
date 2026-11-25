@@ -1,6 +1,28 @@
 from copy import deepcopy
 
+from necli.application.tools.model_schemas import model_tool_schemas
 from necli.infrastructure.providers.tool_schemas import _to_strict_tool
+from necli.infrastructure.tools.finish import TOOL as FINISH
+
+
+def test_finish_text_remains_optional_for_provider():
+    """Keep empty completion arguments valid in the schema sent to the provider"""
+    tool = model_tool_schemas(descriptors=[FINISH.descriptor])[0]
+    original = deepcopy(x=tool)
+    converted = _to_strict_tool(tool=tool)
+    assert converted["function"]["strict"] is False
+    assert converted["function"]["parameters"] == {
+        "type": "object",
+        "properties": {
+            "text": {
+                "type": "string",
+                "description": "Optional final answer or waiting message shown to the user. Omit to keep the answer already shown without repeating it",
+            }
+        },
+        "required": [],
+        "additionalProperties": False,
+    }
+    assert tool == original
 
 
 def test_optional_properties_become_nullable():

@@ -93,6 +93,11 @@ def _to_strict_tool(tool: dict[str, Any]) -> dict[str, Any]:
     """Convert one compatible schema without mutating its registration"""
     params = tool["function"]["parameters"]
 
+    if tool["function"].get("name") == "finish":
+        result = copy.deepcopy(x=tool)
+        result["function"]["strict"] = False
+        return result
+
     if not _is_strict_compatible(params=params):
         return copy.deepcopy(x=tool)
 

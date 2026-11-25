@@ -13,7 +13,7 @@ dim_text = "#9aafbf"
 fg_primary = "#deebf3"
 dim_alt = "#92a8ba"
 bar_filled = "#64dfc3"
-bg_code = "#141e28"
+bg_code = "#192431"
 bg_input = "#23313e"
 bg_output = "#0f161d"
 bg_select = "#26394a"
@@ -36,7 +36,7 @@ onboarding_border = "#526b7d"
 arrow = "bold {accent}"
 
 [syntax]
-background = "#141e28"
+background = "#192431"
 highlight = "#26394a"
 
 [syntax.tokens]

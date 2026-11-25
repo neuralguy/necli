@@ -81,8 +81,56 @@ def test_stream_projection_renders_and_stores_text_reasoning_and_native_lifecycl
     assert "Answer" in captured.export_text()
 
 
+@pytest.mark.parametrize("previous_reasoning", ["", "Previous reasoning"])
+@pytest.mark.parametrize("index", [1, 2])
+def test_new_response_shows_reasoning_without_overwriting_previous_history(
+    monkeypatch, previous_reasoning, index,
+) -> None:
+    """Display fresh reasoning when a later response reuses an iteration number"""
+    dynamic = {}
+    shell = SimpleNamespace(
+        set_dynamic=lambda *, key, renderable: dynamic.update({key: renderable}),
+        clear_dynamic=lambda *, key: dynamic.pop(key, None),
+        invalidate=lambda: None,
+    )
+    monkeypatch.setattr(
+        target="necli.interfaces.cli.ui.agent.stream_projection.get_shell",
+        name=lambda: shell,
+    )
+    projection = CliAgentProjection()
+    projection.static_capture = Console(record=True, width=100)
+    stream = projection.stream
+
+    with use_cli_projection(projection=projection):
+        stream.emit(event=StreamLifecycleEvent(kind="started", index=index))
+
+        if previous_reasoning:
+            stream.emit(event=StreamChunkReceived(kind="reasoning", text=previous_reasoning))
+
+        stream.emit(event=StreamLifecycleEvent(kind="finished", index=index, reasoning=previous_reasoning))
+        previous_item = stream.reasoning_item
+        stream.emit(event=StreamLifecycleEvent(kind="started", index=index))
+        stream.emit(event=StreamChunkReceived(kind="reasoning", text="Fresh reasoning"))
+        visible = RichBridge().to_ansi(renderable=dynamic["stream"](), width=100)
+        assert Text.from_ansi(text=visible).plain.count("Fresh reasoning") == 1
+        assert not stream.reasoning_printed
+        assert stream.reasoning_item is not previous_item
+        stream.emit(event=StreamLifecycleEvent(kind="finished", index=index, reasoning="Fresh reasoning"))
+
+    reasoning_items = [item.payload["text"] for item in projection.render_store.items if item.kind == "reasoning"]
+
+    if previous_reasoning:
+        assert reasoning_items == [previous_reasoning, "Fresh reasoning"]
+        assert previous_item.payload["text"] == previous_reasoning
+    else:
+        assert reasoning_items == ["Fresh reasoning"]
+
+    assert projection.static_capture.export_text().count("Fresh reasoning") == 1
+
+
 @pytest.mark.parametrize("silent", [False, True])
-def test_native_preview_reset_preserves_reasoning(monkeypatch, tmp_path, silent) -> None:
+@pytest.mark.parametrize("tool_name", ["read", "finish"])
+def test_native_preview_reset_preserves_reasoning(monkeypatch, tmp_path, silent, tool_name) -> None:
     """Retain reasoning across tool preview resets without duplicate static output"""
     dynamic = {}
     shell = SimpleNamespace(
@@ -113,7 +161,7 @@ def test_native_preview_reset_preserves_reasoning(monkeypatch, tmp_path, silent)
         projection.stream.emit(event=StreamLifecycleEvent(kind="started", index=1))
         stream.on_reasoning_update(text="Retained reasoning")
         stream.on_native_tool_update(chunks=[{
-            "index": 0, "name": "read", "args": '{"path":"sample.py"}', "reset": True,
+            "index": 0, "name": tool_name, "args": '{"path":"sample.py"}', "reset": True,
         }])
 
         assert projection.stream.reasoning == "Retained reasoning"
@@ -121,7 +169,7 @@ def test_native_preview_reset_preserves_reasoning(monkeypatch, tmp_path, silent)
         assert projection.stream.reasoning_printed
 
         stream.on_native_tool_update(chunks=[{
-            "index": 0, "name": "read", "args": '{"path":"other.py"}', "reset": True,
+            "index": 0, "name": tool_name, "args": '{"path":"other.py"}', "reset": True,
         }])
         projection.stream.emit(event=StreamLifecycleEvent(
             kind="finished", reasoning="Retained reasoning",

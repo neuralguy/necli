@@ -128,7 +128,7 @@ async def _provider_menu(
         items.append({
             "label": row["label"],
             "search": row["hint"],
-            "cols": [row["keys"], row["models"], row["balance"]],
+            "cols": [row["hint"], row["keys"], row["models"], row["balance"]],
             "active": providers[index].descriptor.id == active_api,
         })
 
@@ -156,7 +156,7 @@ async def _provider_menu(
 
     overlay = ProviderMenu(
         items=items, title=_(key="api.title"), current=initial_pos,
-        catalog=True, column_headers=[_(key="api.col_keys"), _(key="api.col_models"), _(key="api.col_balance")],
+        catalog=True, column_headers=[_(key="api.field_base_url"), _(key="api.col_keys"), _(key="api.col_models"), _(key="api.col_balance")],
         shell=shell, ui=ui,
     )
 
@@ -164,7 +164,7 @@ async def _provider_menu(
         """Update account limits without losing the current search or selection"""
         index = next(index for index, provider in enumerate(providers) if provider.descriptor.id == usage.provider_id)
         item = items[index]
-        item["cols"][2] = format_provider_usage(usage=usage.values)
+        item["cols"][3] = format_provider_usage(usage=usage.values)
         overlay._search_values[index] = overlay._haystack(item=item)
         overlay._widths.clear()
         shell.invalidate()
@@ -202,7 +202,7 @@ async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiD
     while True:
         active_api = services.settings.get(key="active_api", default="")
         provider_service = services.providers
-        providers = provider_service.list_providers()
+        providers = [provider for provider in provider_service.list_providers() if provider.descriptor.id != "routers"]
         choice = await _provider_menu(
             providers=providers,
             active_api=active_api,
@@ -1040,6 +1040,11 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             actions = provider_actions
             title = provider.descriptor.name
 
+        facts = [provider.base_url, balance_status]
+
+        if is_oauth:
+            facts[1] = facts_line(key_status, balance_status, ui=ui)
+
         choice = await card_menu(
             current=cursor,
             items=actions,
@@ -1047,10 +1052,7 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             framed=True,
             status=status,
             status_style=status_style,
-            facts=[
-                provider.base_url,
-                facts_line(key_status, balance_status, ui=ui),
-            ],
+            facts=facts,
             shell=shell,
             ui=ui,
         )

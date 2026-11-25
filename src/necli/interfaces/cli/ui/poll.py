@@ -2,7 +2,6 @@ import asyncio
 import math
 import os
 import re
-import select
 import sys
 import time
 
@@ -12,7 +11,7 @@ from rich.console import Console
 from necli.interfaces.cli.ui.configuration.themes import ansi_style, t
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui._keyreader import drain_keys, raw_mode
+from necli.interfaces.cli.ui._keyreader import drain_keys, raw_mode, wait_for_key
 from necli.interfaces.cli.ui.menu import run_ui_sync
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import (
@@ -599,15 +598,14 @@ def _run_poll_step_legacy(
             wait = min(1.0, remaining)
 
         with raw_mode():
-            try:
-                ready, _, _ = select.select([sys.stdin.fileno()], [], [], wait)
-            except OSError:
-                ready = [sys.stdin.fileno()]
+            key = ""
 
-            if ready:
-                key = drain_keys()
-            else:
-                key = ""
+            try:
+                if wait_for_key(timeout=wait):
+                    key = drain_keys()
+
+            except KeyboardInterrupt:
+                key = "ctrl-c"
 
         if not key:
             if deadline is None:

@@ -385,7 +385,24 @@ class ShellLayoutMixin:
         ]
 
     def _line_fragments(self):
-        """Build a full-width frame line"""
+        """Build the lower input frame with the recalled history position"""
+        history_total = len(self.input_buffer._working_lines) - 1
+
+        if (
+            self.overlay is None
+            and not self._queued_messages
+            and not self._recalled_queue_count
+            and self.input_buffer.working_index < history_total
+        ):
+            text = f"{history_total - self.input_buffer.working_index}/{history_total}"
+            head = self.ui.settings.get(key="symbols.status_prefix")
+            tail = max(0, self._width() - visible_width(s=head) - visible_width(s=text) - 1)
+            return [
+                ("class:frame", head),
+                ("class:status", text),
+                ("class:frame", " " + self.ui.settings.get(key="symbols.horizontal") * tail),
+            ]
+
         return [("class:frame", self.ui.settings.get(key="symbols.horizontal") * self._width())]
 
     def _mode_prompt(self) -> str:

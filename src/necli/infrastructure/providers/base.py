@@ -619,9 +619,11 @@ class BaseProvider:
                                 f"{self._provider_name} stream error: {msg}",
                             )
 
-                        # The gateway reported a non-retryable model error inside
-                        # an HTTP 200 SSE body. Treat it like a non-2xx permanent
-                        # error so the outer retry wrapper does not replay it.
+                        if code is None and "upstream stream failed" in str(msg).casefold():
+                            raise StreamIncompleteError(
+                                f"{self._provider_name} stream error: {msg}"
+                            )
+
                         raise PermanentAPIError(
                             f"{self._provider_name} stream error: {msg}"
                         )

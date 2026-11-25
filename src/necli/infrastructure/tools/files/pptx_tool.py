@@ -8,6 +8,7 @@ from typing import Any
 
 from necli.application.workspace_context import get_working_dir, resolve_path
 from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.configuration.paths import is_protected_path
 from necli.infrastructure.documents.pptx.api import (
     Element,
     PptxDocument,
@@ -304,7 +305,7 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
         for raw_path in paths:
             full_path = os.path.realpath(str(resolve_path(path=raw_path)))
 
-            if any(full_path == directory or full_path.startswith(f"{directory}{os.sep}") for directory in ("/etc", "/usr", "/bin", "/sbin", "/boot", "/lib", "/var/lib", "/System", "/Library", "/Windows")) or (full_path != working_dir and not full_path.startswith(f"{working_dir}{os.sep}")) or f"{os.sep}.ssh{os.sep}" in full_path or full_path.endswith("/.env"):
+            if is_protected_path(path=full_path) or (full_path != working_dir and not full_path.startswith(f"{working_dir}{os.sep}")):
                 risk = "destructive"
                 facts.append("The target is outside the workspace or in a protected location")
                 break

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-import fcntl
+import pytest
+
+fcntl = pytest.importorskip(modname="fcntl", reason="POSIX terminal required")
 import json
 import os
 import pty
@@ -14,8 +16,6 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-
-import pytest
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="requires Linux PTY")

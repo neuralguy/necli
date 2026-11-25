@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
@@ -16,6 +17,20 @@ from necli.infrastructure.plugins import FilesystemPluginManager
 SKILL_FILENAME = "SKILL.md"
 
 
+def _valid_windows_child_name(*, name: str) -> bool:
+    """Reject child names invalid or ambiguous on Windows filesystems"""
+    stripped = name.strip()
+
+    if not stripped or name != stripped or name.endswith((".", " ")) or any(ord(char) < 32 for char in name):
+        return False
+
+    if any(char in '<>:"|?*' for char in stripped):
+        return False
+
+    stem = stripped.split(".", maxsplit=1)[0].casefold()
+    return stem not in {"con", "prn", "aux", "nul", *(f"com{index}" for index in range(1, 10)), *(f"lpt{index}" for index in range(1, 10))}
+
+
 class FilesystemSkillRepository(SkillRepository):
     """Own skill discovery, reading, and user skill CRUD"""
 
@@ -26,7 +41,7 @@ class FilesystemSkillRepository(SkillRepository):
 
     @property
     def user_directory(self) -> Path:
-        """Expose the configured user skill location without directory mutation."""
+        """Expose the configured user skill location without directory mutation"""
         return self.user_dir
 
     def list(self) -> Sequence[SkillSummary]:
@@ -64,8 +79,16 @@ class FilesystemSkillRepository(SkillRepository):
         self.user_dir.mkdir(parents=True, exist_ok=True)
         skill_directory = safe_child_path(base=self.user_dir, name=name)
 
-        if skill_directory is None:
+        if skill_directory is None or not _valid_windows_child_name(name=name):
             raise ValueError(f"Invalid skill name: {name!r}")
+
+        if os.name == "nt":
+            for existing in self.user_dir.iterdir():
+                if existing.name.casefold() == skill_directory.name.casefold() and existing.name != skill_directory.name:
+                    raise ValueError(f"Skill name collides with existing name: {name!r}")
+
+        if skill_directory.exists() and not skill_directory.is_dir():
+            raise ValueError(f"Skill path is not a directory: {name!r}")
 
         skill_directory.mkdir(parents=True, exist_ok=True)
         safe_description = " ".join(description.splitlines()).strip()

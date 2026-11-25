@@ -151,6 +151,19 @@ def test_live_updates_reuse_bridge_across_changes_and_reset(live_stream, monkeyp
     construct.assert_not_called()
 
 
+@pytest.mark.parametrize("marker", ["-", "1."])
+def test_live_list_has_one_separator_after_paragraph(live_stream, marker):
+    """Keep one blank row between committed text and the live list in the shell"""
+    streamer, shell, _, printed = live_stream
+    streamer.update(full_text=f"Introduction\n\n{marker} First item")
+    shell._static_tail_blank = False
+    lines = Text.from_ansi(text=shell._dynamic_ansi()).plain.splitlines()
+    assert len(printed) == 1
+    assert lines[0] == ""
+    assert lines[1].rstrip().endswith("First item")
+    assert len(lines) == 2
+
+
 def test_completed_blocks_and_finalize_bypass_throttle(live_stream):
     """Commit complete text and show a new block without retaining the throttled preview"""
     streamer, shell, clock, printed = live_stream

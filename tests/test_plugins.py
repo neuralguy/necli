@@ -1,3 +1,4 @@
+import asyncio
 import json
 from unittest.mock import Mock
 
@@ -16,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from necli.application.skills.service import ActiveSkills, SkillService
 from necli.infrastructure.configuration import mcp, paths
 from necli.infrastructure import plugins
 from necli.infrastructure.hooks import config as hook_config
@@ -357,6 +359,91 @@ def test_plugin_catalog_tabs_search_and_add_action(tmp_path, empty):
     assert overlay.handle_key(key='right', event=None)
     assert overlay.text == 'no matches'
     assert overlay.selected == 1
+
+
+@pytest.mark.asyncio
+async def test_space_toggles_filtered_plugin_and_refreshes_runtime(tmp_path, storage):
+    """Persist both toggle directions through real menu keys and runtime discovery"""
+    storage.install(source=str(package(directory=tmp_path / 'demo')))
+    storage.install(source=str(package(directory=tmp_path / 'target', name='target')))
+    settings = UiSettingsAdapter(general=Settings(), file=tmp_path / 'ui.toml')
+    ui = UiDependencies(settings=settings, localization=Localization(settings=settings), display=None)
+    skills = SkillService(repository=FilesystemSkillRepository(), formatter=Mock(), diagnostics=Mock(), state=ActiveSkills(active={'demo:review', 'target:review'}))
+    reconnect = Mock()
+    visits = []
+
+    async def run_overlay(overlay):
+        """Drive filtered Space toggles and inspect the refreshed persisted state"""
+        overlay.shell = shell
+        overlay.future = asyncio.get_running_loop().create_future()
+        shell.overlay_buffer.text = ''
+        visits.append(overlay)
+        assert FilesystemPluginManager().list()[1]['name'] == 'target'
+
+        if len(visits) == 2:
+            assert overlay.selected == 1
+            assert FilesystemPluginManager().list()[1]['enabled'] is False
+            assert skills.load(name='target:review') is None
+            assert skills.state.active == {'demo:review'}
+            assert mcp.get_server(server_id='plugin_target_example') is None
+            reconnect.assert_called_once_with()
+
+        if len(visits) == 3:
+            assert overlay.selected == 1
+            assert FilesystemPluginManager().list()[1]['enabled'] is True
+            assert skills.load(name='target:review') is not None
+            assert mcp.get_server(server_id='plugin_target_example') is not None
+            assert overlay.handle_key(key='escape', event=None)
+        else:
+            overlay.text = 'target'
+            overlay.on_text_changed(text='target')
+            assert overlay.items[overlay.selected]['label'] == 'target'
+            assert overlay.handle_key(key=' ', event=None)
+            assert overlay.text == 'target'
+
+        return await overlay.future
+
+    shell = SimpleNamespace(ui=ui, overlay_buffer=Buffer(), run_overlay=run_overlay, set_dynamic=Mock(), clear_dynamic=Mock())
+    context = SimpleNamespace(rest='', services=SimpleNamespace(plugins=storage, integrations=SimpleNamespace(reconnect_mcp=reconnect)), skills=skills, shell=shell)
+    result = await plugins_interactive(context=context)
+    assert result == SlashResult()
+    assert len(visits) == 3
+    assert reconnect.call_count == 2
+    assert FilesystemPluginManager().list()[0]['enabled'] is True
+    assert skills.state.active == {'demo:review'}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(argnames='empty', argvalues=[True, False])
+async def test_space_does_not_toggle_add_actions_or_marketplaces(tmp_path, empty):
+    """Ignore Space outside installed rows and preserve Enter confirmation"""
+    settings = UiSettingsAdapter(general=Settings(), file=tmp_path / 'ui.toml')
+    ui = UiDependencies(settings=settings, localization=Localization(settings=settings), display=None)
+    installed = []
+
+    if not empty:
+        installed = [{'name': 'demo', 'source': 'demo@examples', 'enabled': True, 'description': 'Review code', 'version': '1.0'}]
+
+    shell = SimpleNamespace(overlay_buffer=Buffer())
+    overlay = menu.PluginCatalog(installed=installed, markets=[{'name': 'examples', 'source': 'owner/market'}], tab=0, current=0, shell=shell, ui=ui)
+    overlay.shell = shell
+    overlay.future = asyncio.get_running_loop().create_future()
+    overlay.text = 'no matches'
+    overlay.on_text_changed(text='no matches')
+    assert overlay.items[overlay.selected]['action'] is True
+    assert overlay.handle_key(key='space', event=None)
+    assert overlay.text == 'no matches'
+    assert not overlay.future.done()
+    assert not overlay.toggle_requested
+    assert overlay.handle_key(key='right', event=None)
+    assert overlay.handle_key(key=' ', event=None)
+    assert not overlay.future.done()
+    assert not overlay.toggle_requested
+    overlay.text = ''
+    overlay.on_text_changed(text='')
+    assert overlay.handle_key(key='enter', event=None)
+    assert await overlay.future == 0
+    assert not overlay.toggle_requested
 
 
 @pytest.mark.asyncio

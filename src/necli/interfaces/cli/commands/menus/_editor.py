@@ -9,7 +9,12 @@ from prompt_toolkit.application.current import get_app_or_none
 
 def editor_command() -> str:
     """Return the configured editor executable name"""
-    return os.environ.get("EDITOR", "nano")
+    default_editor = "nano"
+
+    if os.name == "nt":
+        default_editor = "notepad"
+
+    return os.environ.get("EDITOR", default_editor)
 
 
 async def open_in_editor(path: str) -> None:

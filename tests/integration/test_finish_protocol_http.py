@@ -56,6 +56,10 @@ def test_headless_completion_and_finish_recovery_over_http(tmp_path, completion)
     try:
         process = subprocess.run(args=[sys.executable, "-m", "necli", "run", "Complete explicitly", "--model", "test-model", "--base-url", f"http://127.0.0.1:{server.server_port}/v1", "--workdir", str(tmp_path), "--full-json", "--timeout", "15"], env={**os.environ, "NECLI_HOME": str(tmp_path / "home"), "NECLI_LOG_DIR": str(tmp_path / "logs"), "NECLI_API_KEY": "test-only"}, capture_output=True, text=True, timeout=25)
         assert process.returncode == 0, process.stdout + process.stderr
+        finish = next(tool["function"] for tool in requests[0]["tools"] if tool["function"]["name"] == "finish")
+        assert finish["strict"] is False
+        assert finish["parameters"]["required"] == []
+        assert finish["parameters"]["properties"]["text"]["type"] == "string"
 
         if completion == "empty":
             assert json.loads(s=process.stdout)["text"] == ""
@@ -70,7 +74,7 @@ def test_headless_completion_and_finish_recovery_over_http(tmp_path, completion)
 
         assert len(requests) == 3
         assert any(tool["function"]["name"] == "finish" for tool in requests[0]["tools"])
-        assert any(message["role"] == "user" and message["content"] == "Continue executing the task or end the turn by calling finish. If your final answer is already shown, call finish without text and do not repeat it" for message in requests[2]["messages"])
+        assert any(message["role"] == "user" and message["content"] == "Continue executing the task or end the turn by calling finish. If you already gave the answer in your previous response, call finish with no arguments ({}) and do not repeat the answer" for message in requests[2]["messages"])
         assert [message["content"] for message in requests[2]["messages"] if message["role"] == "assistant" and message["content"] == "Explicit final answer"] == ["Explicit final answer"]
         assert any(message["role"] == "tool" and message["tool_call_id"] == "finish-1" for message in requests[2]["messages"])
     finally:

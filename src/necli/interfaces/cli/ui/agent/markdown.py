@@ -90,11 +90,12 @@ class ResponseMarkdown(Markdown):
 
     elements: ClassVar = {**Markdown.elements, "table_open": ResponseTable}
 
-    def __init__(self, markup: str, **kwargs) -> None:
+    def __init__(self, markup: str, *, leading_list_space: bool = True, **kwargs) -> None:
         """Use inherited token colors for fenced and inline Markdown code"""
         super().__init__(markup=markup, **kwargs)
         self.code_theme = syntax_theme()
         self.inline_code_theme = self.code_theme
+        self.leading_list_space = leading_list_space
 
     def __rich_console__(
         self, console: Console, options: ConsoleOptions
@@ -105,7 +106,18 @@ class ResponseMarkdown(Markdown):
                 styles={"markdown.code": ui_for_render().get(path="styles.inline_code")}
             )
         ):
-            yield from super().__rich_console__(console=console, options=options)
+            leading_list = bool(
+                not self.leading_list_space
+                and self.parsed
+                and self.parsed[0].type in ("bullet_list_open", "ordered_list_open")
+            )
+
+            for segment in super().__rich_console__(console=console, options=options):
+                if leading_list and segment.text == "\n":
+                    continue
+
+                leading_list = False
+                yield segment
 
 
 class ThoughtMarkdown(ResponseMarkdown):

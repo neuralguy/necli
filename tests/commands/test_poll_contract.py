@@ -1,18 +1,20 @@
 import asyncio
-import fcntl
 import os
-import pty
 import select
 import struct
 import subprocess
 import sys
-import termios
 import time
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+
+if sys.platform != "win32":
+    import fcntl
+    import pty
+    import termios
 
 from necli.core.models.interaction import PollAnswer, PollRequest, PollStep
 from necli.core.models.tools import ToolCall
@@ -133,12 +135,11 @@ def test_legacy_first_wait_is_bounded(monkeypatch, key, answer):
     monkeypatch.setattr(poll, "drain_keys", lambda: key)
     monkeypatch.setattr(poll, "_render_poll", lambda **kwargs: "question")
     monkeypatch.setattr(poll, "_clear_lines", lambda **kwargs: None)
-    readiness = Mock(return_value=([7], [], []))
-    monkeypatch.setattr(poll.select, "select", readiness)
+    readiness = Mock(return_value=True)
+    monkeypatch.setattr(poll, "wait_for_key", readiness)
     assert poll._run_poll_step_legacy(question="q", options=["a"]) == (answer, False)
     assert readiness.call_count == 1
-    assert readiness.call_args.args[:3] == ([7], [], [])
-    assert 0 < readiness.call_args.args[3] <= 1
+    assert 0 < readiness.call_args.kwargs["timeout"] <= 1
 
 
 def test_legacy_input_disables_deadline(monkeypatch):
@@ -149,11 +150,11 @@ def test_legacy_input_disables_deadline(monkeypatch):
     monkeypatch.setattr(poll, "drain_keys", lambda: next(keys))
     monkeypatch.setattr(poll, "_render_poll", lambda **kwargs: "question")
     monkeypatch.setattr(poll, "_clear_lines", lambda **kwargs: None)
-    readiness = Mock(return_value=([7], [], []))
-    monkeypatch.setattr(poll.select, "select", readiness)
+    readiness = Mock(return_value=True)
+    monkeypatch.setattr(poll, "wait_for_key", readiness)
     assert poll._run_poll_step_legacy(question="q", options=["a", "b"]) == ("b", False)
-    assert 0 < readiness.call_args_list[0].args[3] <= 1
-    assert readiness.call_args_list[1].args[3] is None
+    assert 0 < readiness.call_args_list[0].kwargs["timeout"] <= 1
+    assert readiness.call_args_list[1].kwargs["timeout"] is None
 
 
 def test_legacy_timeout(monkeypatch):
@@ -163,7 +164,7 @@ def test_legacy_timeout(monkeypatch):
     monkeypatch.setattr(poll, "_render_poll", lambda **kwargs: "question")
     monkeypatch.setattr(poll, "_clear_lines", lambda **kwargs: None)
     monkeypatch.setattr(poll, "_POLL_TIMEOUT", 0.01)
-    monkeypatch.setattr(poll.select, "select", lambda *args: ([], [], []))
+    monkeypatch.setattr(poll, "wait_for_key", lambda **kwargs: False)
     assert poll._run_poll_step_legacy(question="q", options=["a"]) == ("(пропущено)", True)
 
 
@@ -252,6 +253,7 @@ async def test_telegram_delivery_failure_skips_remaining_steps(monkeypatch):
     assert not interaction.has_pending
 
 
+@pytest.mark.skipif(condition=sys.platform == "win32", reason="POSIX terminal required")
 @pytest.mark.parametrize("key,answer", [(b"\r", "Choice"), (b"\x03", "(отменено)")])
 def test_legacy_terminal_keys_submit_or_cancel_poll(key, answer, tmp_path):
     """Drive Enter and Ctrl-C through a real pseudo-terminal and key reader"""

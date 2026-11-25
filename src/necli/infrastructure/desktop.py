@@ -2,13 +2,28 @@ from __future__ import annotations
 
 import ctypes
 import io
+import os
 import time
-from ctypes import POINTER, byref, c_char_p, c_int, c_uint, c_ulong, c_void_p
+from ctypes import (
+    POINTER,
+    Structure,
+    Union,
+    byref,
+    c_char_p,
+    c_int,
+    c_int32,
+    c_size_t,
+    c_uint,
+    c_uint16,
+    c_uint32,
+    c_ulong,
+    c_void_p,
+)
+from typing import ClassVar
 
 from PIL import Image, ImageChops, ImageGrab
 
 from necli.core.models.desktop import DesktopOperationError, DesktopScreenshot
-
 
 _KEY_ALIASES = {
     "alt": "Alt_L",
@@ -48,11 +63,16 @@ _KEY_ALIASES = {
 
 
 class DesktopAdapter:
-    """Capture and control a desktop through the X11 backend"""
+    """Capture and control the desktop using the native platform backend"""
 
     def __init__(self) -> None:
         """Prepare an adapter without opening a display"""
         self._controller = None
+
+        if os.name == "nt":
+            self._backend_type = WindowsController
+        else:
+            self._backend_type = XTestController
 
     def capture(self) -> DesktopScreenshot:
         """Capture the desktop as encoded PNG bytes"""
@@ -114,6 +134,11 @@ class DesktopAdapter:
             raise DesktopOperationError("empty key combination")
 
         controller = self._controller_instance()
+
+        if isinstance(controller, WindowsController):
+            controller.press_keys(tokens=tokens)
+            return
+
         keycodes = []
 
         for token in tokens:
@@ -142,6 +167,10 @@ class DesktopAdapter:
         """Type the supplied text one character at a time"""
         controller = self._controller_instance()
 
+        if isinstance(controller, WindowsController):
+            controller.type_text(text=text)
+            return
+
         for character in text:
             if character == "\n":
                 self.press_keys(text="enter")
@@ -160,10 +189,10 @@ class DesktopAdapter:
             self._controller.close()
             self._controller = None
 
-    def _controller_instance(self) -> XTestController:
-        """Acquire the XTEST controller on the first input operation"""
+    def _controller_instance(self) -> XTestController | WindowsController:
+        """Acquire the native controller on the first input operation"""
         if self._controller is None:
-            self._controller = XTestController()
+            self._controller = self._backend_type()
 
         return self._controller
 
@@ -219,6 +248,155 @@ class DesktopAdapter:
                     best = (count, left, top, right, bottom)
 
         return best
+
+
+class _MouseInput(Structure):
+    _fields_ = [
+        ("dx", c_int32),
+        ("dy", c_int32),
+        ("mouseData", c_uint32),
+        ("dwFlags", c_uint32),
+        ("time", c_uint32),
+        ("dwExtraInfo", c_size_t),
+    ]
+
+
+class _KeyboardInput(Structure):
+    _fields_ = [
+        ("wVk", c_uint16),
+        ("wScan", c_uint16),
+        ("dwFlags", c_uint32),
+        ("time", c_uint32),
+        ("dwExtraInfo", c_size_t),
+    ]
+
+
+class _HardwareInput(Structure):
+    _fields_ = [("uMsg", c_uint32), ("wParamL", c_uint16), ("wParamH", c_uint16)]
+
+
+class _InputUnion(Union):
+    _fields_: ClassVar = [("mi", _MouseInput), ("ki", _KeyboardInput), ("hi", _HardwareInput)]
+
+
+class _Input(Structure):
+    _anonymous_ = ("union",)
+    _fields_ = [("type", c_uint32), ("union", _InputUnion)]
+
+
+class WindowsController:
+    """Send native pointer and keyboard input through user32"""
+
+    _KEYS: ClassVar = {
+        "alt_l": 0x12, "control_l": 0x11, "shift_l": 0x10, "super_l": 0x5B,
+        "backspace": 0x08, "caps_lock": 0x14, "delete": 0x2E, "down": 0x28,
+        "end": 0x23, "return": 0x0D, "escape": 0x1B, "home": 0x24,
+        "insert": 0x2D, "left": 0x25, "next": 0x22, "prior": 0x21,
+        "pause": 0x13, "print": 0x2C, "right": 0x27, "space": 0x20,
+        "tab": 0x09, "up": 0x26,
+    }
+    _BUTTONS: ClassVar = {1: (0x0002, 0x0004), 2: (0x0020, 0x0040), 3: (0x0008, 0x0010)}
+    _KEYEVENTF_KEYUP = 0x0002
+    _KEYEVENTF_UNICODE = 0x0004
+    _INPUT_MOUSE = 0
+    _INPUT_KEYBOARD = 1
+
+    def __init__(self):
+        """Load the Win32 input API with pointer-safe ctypes signatures"""
+        try:
+            self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+        except (AttributeError, OSError) as error:
+            raise DesktopOperationError(f"Windows input API unavailable: {error}") from error
+
+        self._user32.SendInput.argtypes = [c_uint32, POINTER(_Input), c_int32]
+        self._user32.SendInput.restype = c_uint32
+        self._user32.SetCursorPos.argtypes = [c_int32, c_int32]
+        self._user32.SetCursorPos.restype = c_int32
+
+    def _send(self, event: _Input) -> None:
+        """Submit one correctly sized native input record"""
+        if self._user32.SendInput(1, byref(event), ctypes.sizeof(_Input)) != 1:
+            raise DesktopOperationError("Windows SendInput failed")
+
+    def click(self, *, x: int, y: int, button: int) -> None:
+        """Move the pointer and click a supported mouse button"""
+        flags = self._BUTTONS.get(button)
+
+        if flags is None:
+            raise DesktopOperationError(f"unsupported mouse button: {button}")
+
+        if not self._user32.SetCursorPos(x, y):
+            raise DesktopOperationError("Windows SetCursorPos failed")
+
+        for flag in flags:
+            event = _Input(type=self._INPUT_MOUSE)
+            event.mi.dwFlags = flag
+            self._send(event=event)
+
+    def _key(self, *, key: int, release: bool = False) -> None:
+        """Send one virtual-key press or release"""
+        event = _Input(type=self._INPUT_KEYBOARD)
+        event.ki.wVk = key
+
+        if release:
+            event.ki.dwFlags = self._KEYEVENTF_KEYUP
+
+        self._send(event=event)
+
+    def press_keys(self, *, tokens: list[str]) -> None:
+        """Press a key combination and release successfully pressed keys"""
+        keys = []
+
+        for token in tokens:
+            name = _KEY_ALIASES.get(token.lower(), token).lower()
+            key = self._KEYS.get(name)
+
+            if key is None and len(name) == 1 and name.isascii() and name.isalnum():
+                key = ord(name.upper())
+
+            if key is None and name.startswith("f") and name[1:].isdigit() and 1 <= int(name[1:]) <= 24:
+                key = 0x6F + int(name[1:])
+
+            if key is None:
+                raise DesktopOperationError(f"unknown Windows key: {token}")
+
+            keys.append(key)
+
+        pressed = []
+
+        try:
+            for key in keys:
+                self._key(key=key)
+                pressed.append(key)
+        finally:
+            for key in reversed(pressed):
+                self._key(key=key, release=True)
+
+    def type_text(self, *, text: str) -> None:
+        """Type Unicode text through paired UTF-16 input packets"""
+        for character in text:
+            if character == "\n":
+                self.press_keys(tokens=["enter"])
+            elif character == "\t":
+                self.press_keys(tokens=["tab"])
+            else:
+                encoded = character.encode(encoding="utf-16-le")
+
+                for offset in range(0, len(encoded), 2):
+                    for release in (False, True):
+                        event = _Input(type=self._INPUT_KEYBOARD)
+                        event.ki.wScan = int.from_bytes(encoded[offset:offset + 2], byteorder="little")
+                        event.ki.dwFlags = self._KEYEVENTF_UNICODE
+
+                        if release:
+                            event.ki.dwFlags |= self._KEYEVENTF_KEYUP
+
+                        self._send(event=event)
+
+                time.sleep(0.008)
+
+    def close(self) -> None:
+        """Release native input resources"""
 
 
 class XTestController:

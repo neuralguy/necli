@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -20,9 +21,7 @@ def scratch() -> Path:
 
     yield SCRATCH_ROOT
 
-    import shutil
-
-    shutil.rmtree(SCRATCH_ROOT, ignore_errors=True)
+    shutil.rmtree(path=SCRATCH_ROOT, ignore_errors=True)
 
     parent = SCRATCH_ROOT.parent
 
@@ -221,7 +220,7 @@ def test_prepare_rejects_missing_directory_and_conflicting_worktree(scratch) -> 
 
     with pytest.raises(WorkspaceSetupError):
         blocking = created / "sub-1"
-        subprocess.run(args=["rm", "-rf", str(blocking)], check=True, timeout=30)
+        shutil.rmtree(path=blocking)
         blocking.mkdir()
         (blocking / ".git").write_text("gitdir: nowhere\n", encoding="utf-8")
         provisioner.prepare(working_directory=working, run_id="run5", count=1)

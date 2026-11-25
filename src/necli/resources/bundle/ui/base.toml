@@ -37,6 +37,7 @@ retry_reason_width = 80 # Maximum width of the retry reason text.
 progress_bar_width = 10 # Progress bar width in terminal cells.
 tool_argument_width = 120 # Maximum width of displayed tool arguments.
 subagent_response_width = 200 # Maximum width of subagent response or error text.
+compact_preview_chars = 1000
 compact_preview_lines = 8 # Maximum number of lines in a compact preview of tool content.
 compact_preview_lines_shell = 5 # Maximum number of lines in a compact preview of shell command output.
 reasoning_gutter_width = 2 # Width of the left gutter beside the displayed reasoning text.
@@ -327,7 +328,7 @@ onboarding_border = "dim" # Muted border style for the onboarding interface.
 plan_skipped = "strike" # Strikethrough style for skipped plan items.
 
 [activity_icons]
-idle = "∼" # Icon for the idle state.
+idle = ""
 working = "⚒︎" # Icon for work in progress
 poll = "?" # Icon for waiting for a poll response.
 done = "✓" # Icon for successfully completed activity.

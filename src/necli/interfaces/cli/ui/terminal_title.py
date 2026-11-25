@@ -1,9 +1,8 @@
 import os
 import sys
 
-from necli.interfaces.shared.localization import Localization
-
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.shared.localization import Localization
 
 
 def set_activity_status(status: str) -> str:
@@ -77,7 +76,13 @@ def session_title(session, status: str | None = None, *, localization: Localizat
         title = localization.t(key="sh.new_chat")
 
     cwd = os.path.basename(os.getcwd()) or os.getcwd()
-    return f"{activity_emoji(status=status)} {cwd} — {title}"
+    title = f"{cwd} — {title}"
+    icon = activity_emoji(status=status)
+
+    if icon:
+        return f"{icon} {title}"
+
+    return title
 
 
 def set_session_terminal_title(session, status: str | None = None, *, localization: Localization, diagnostics) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from base64 import b64decode, b64encode
 from html import escape
 from io import BytesIO
@@ -710,19 +711,46 @@ def render_svg(
     return f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{tree["size"]["width"]:.0f}" height="{tree["size"]["height"]:.0f}" viewBox="0 0 {tree["size"]["width"]:.3f} {tree["size"]["height"]:.3f}">{definitions_xml}{"".join(content)}</svg>'
 
 
-def _font(size: int, bold: bool = False) -> ImageFont.ImageFont:
+def _font(
+    size: int, bold: bool = False, italic: bool = False, mono: bool = False
+) -> ImageFont.ImageFont:
     """Load an available TrueType font or fall back to Pillow's default font"""
 
-    if bold:
-        candidates = [
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
-        ]
+    if mono:
+        windows_name = "consola"
+        dejavu_name = "DejaVuSansMono"
+        liberation_name = "LiberationMono"
     else:
-        candidates = [
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
-        ]
+        windows_name = "arial"
+        dejavu_name = "DejaVuSans"
+        liberation_name = "LiberationSans"
+
+    if bold and italic:
+        windows_suffix = "bi"
+        dejavu_suffix = "-BoldOblique"
+        liberation_suffix = "BoldItalic"
+    elif bold:
+        windows_suffix = "bd"
+
+        if mono:
+            windows_suffix = "b"
+
+        dejavu_suffix = "-Bold"
+        liberation_suffix = "Bold"
+    elif italic:
+        windows_suffix = "i"
+        dejavu_suffix = "-Oblique"
+        liberation_suffix = "Italic"
+    else:
+        windows_suffix = ""
+        dejavu_suffix = ""
+        liberation_suffix = "Regular"
+
+    candidates = [
+        str(Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / f"{windows_name}{windows_suffix}.ttf"),
+        f"/usr/share/fonts/truetype/dejavu/{dejavu_name}{dejavu_suffix}.ttf",
+        f"/usr/share/fonts/truetype/liberation2/{liberation_name}-{liberation_suffix}.ttf",
+    ]
 
     for candidate in candidates:
         if not Path(candidate).is_file():
@@ -751,6 +779,8 @@ def _draw_text(
             font = _font(
                 size=round(run["font_size"]),
                 bold=run.get("bold", False),
+                italic=run.get("italic", False),
+                mono="mono" in run.get("font_family", "").lower(),
             )
             text = run["text"]
             draw.text(

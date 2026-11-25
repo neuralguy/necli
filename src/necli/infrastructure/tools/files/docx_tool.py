@@ -14,6 +14,7 @@ from PIL import Image
 
 from necli.application.workspace_context import get_working_dir, resolve_path
 from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.configuration.paths import is_protected_path
 from necli.infrastructure.documents.docx.api import (
     BLANK_BULLET_NUM_ID,
     BLANK_ORDERED_NUM_ID,
@@ -477,6 +478,34 @@ def _ensure_num_id(parsed, kind: str, options: dict) -> str:
     return str(num_id)
 
 
+def _resolve_list_spec(*, list_spec, kind, fallback_ilvl, parsed, options: dict) -> dict:
+    """Resolve a friendly or advanced list specification into the canonical numbering dict"""
+
+    if isinstance(list_spec, dict):
+        ls = dict(list_spec)
+        list_kind = str(ls.get("kind") or "bullet")
+        num_id = str(
+            ls.get("numId") or _ensure_num_id(parsed=parsed, kind=list_kind, options=options)
+        )
+        ilvl = int(ls.get("ilvl", fallback_ilvl) or 0)
+    elif list_spec is None or isinstance(list_spec, str):
+        list_kind = str(list_spec or kind or "bullet")
+        num_id = _ensure_num_id(parsed=parsed, kind=list_kind, options=options)
+        ilvl = int(fallback_ilvl or 0)
+    else:
+        raise ValueError(
+            "list must be a bullet or ordered string or a {kind, numId, ilvl} object, "
+            f"got {type(list_spec).__name__}"
+        )
+
+    if list_kind in ("bullet", "unordered"):
+        normalized_kind = "bullet"
+    else:
+        normalized_kind = "ordered"
+
+    return {"kind": normalized_kind, "numId": num_id, "ilvl": max(0, min(8, ilvl))}
+
+
 def _normalize_cell_para(entry):
     """Normalize one table cell paragraph specification"""
 
@@ -697,33 +726,16 @@ def _block_spec_to_final(spec: Any, parsed, options: dict) -> list[dict]:
         ]
 
     if low in ("li", "list", "listitem"):
-        list_spec = spec.get("list")
-
-        if isinstance(list_spec, dict):
-            ls = dict(list_spec)
-            list_kind = str(ls.get("kind") or "bullet")
-            num_id = str(
-                ls.get("numId") or _ensure_num_id(parsed=parsed, kind=list_kind, options=options)
-            )
-            ilvl = int(ls.get("ilvl", spec.get("level", 0)) or 0)
-        else:
-            list_kind = str(list_spec or spec.get("kind") or "bullet")
-            num_id = _ensure_num_id(parsed=parsed, kind=list_kind, options=options)
-            ilvl = int(spec.get("level", 0) or 0)
-
-        if list_kind in ("bullet", "unordered"):
-            normalized_kind = "bullet"
-        else:
-            normalized_kind = "ordered"
-
         block = {
             "type": "listItem",
             "runs": _runs_from_spec(spec=spec),
-            "list": {
-                "kind": normalized_kind,
-                "numId": num_id,
-                "ilvl": max(0, min(8, ilvl)),
-            },
+            "list": _resolve_list_spec(
+                list_spec=spec.get("list"),
+                kind=spec.get("kind"),
+                fallback_ilvl=spec.get("level", 0),
+                parsed=parsed,
+                options=options,
+            ),
         }
 
         if spec.get("format") is not None:
@@ -913,7 +925,7 @@ def _generated_from_source(block) -> dict:
     return model
 
 
-def _apply_set(item: dict, op: dict) -> None:
+def _apply_set(item: dict, op: dict, *, parsed, options: dict) -> None:
     """Apply a set operation to one editable item"""
     block = item.get("sourceBlock")
 
@@ -989,9 +1001,18 @@ def _apply_set(item: dict, op: dict) -> None:
         merged.update(incoming)
         model["format"] = merged
 
-    for key in ("styleId", "level", "list"):
+    for key in ("styleId", "level"):
         if key in op:
             model[key] = op[key]
+
+    if "list" in op:
+        model["list"] = _resolve_list_spec(
+            list_spec=op["list"],
+            kind=None,
+            fallback_ilvl=(model.get("list") or {}).get("ilvl", 0),
+            parsed=parsed,
+            options=options,
+        )
 
     item["final"] = {"kind": "generated", "block": model}
     return None
@@ -1054,7 +1075,7 @@ def _apply_edit_ops(parsed, ops: list[dict], options: dict) -> list[dict]:
             if len(idxs) != 1:
                 raise ValueError("set targets exactly one block")
 
-            _apply_set(item=items[idxs[0]], op=op)
+            _apply_set(item=items[idxs[0]], op=op, parsed=parsed, options=options)
 
         else:
             raise ValueError("edit op must be insert, replace, delete, or set")
@@ -1156,7 +1177,7 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
         working_dir = os.path.realpath(get_working_dir())
         full_path = os.path.realpath(str(resolve_path(path=paths[0])))
 
-        if any(full_path == directory or full_path.startswith(f"{directory}{os.sep}") for directory in ("/etc", "/usr", "/bin", "/sbin", "/boot", "/lib", "/var/lib", "/System", "/Library", "/Windows")) or (full_path != working_dir and not full_path.startswith(f"{working_dir}{os.sep}")) or f"{os.sep}.ssh{os.sep}" in full_path or full_path.endswith("/.env"):
+        if is_protected_path(path=full_path) or (full_path != working_dir and not full_path.startswith(f"{working_dir}{os.sep}")):
             risk = "destructive"
 
     return PermissionRequest(

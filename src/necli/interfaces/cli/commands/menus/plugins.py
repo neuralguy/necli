@@ -115,6 +115,7 @@ class PluginCatalog(CardMenu):
     def __init__(self, *, installed: list[dict], markets: list[dict], tab: int, current: int, shell, ui) -> None:
         """Build both catalogs and restore the active tab selection"""
         self.tab = tab
+        self.toggle_requested = False
         self.positions = [0, 0]
         self.queries = ['', '']
         self.labels = [ui.localization.t(key='plugin.title'), ui.localization.t(key='plugin.marketplaces')]
@@ -177,8 +178,24 @@ class PluginCatalog(CardMenu):
         """Invalidate rendered catalog content when the selected tab changes"""
         return (*super().version(), self.tab)
 
+    def hint(self) -> str:
+        """Include the direct plugin toggle shortcut on the installed tab"""
+        if self.tab == 0:
+            return f"{super().hint()}{self.ui.settings.get(key='symbols.separator')}{self.ui.localization.t(key='plugin.toggle_hint')}"
+
+        return super().hint()
+
     def handle_key(self, key: str, event) -> bool:
-        """Switch tabs with horizontal arrows and retain each tab's search"""
+        """Toggle installed plugins with Space or switch searchable tabs with arrows"""
+        if key in {'space', ' '} and self.tab == 0:
+            choice = self._original_index()
+
+            if choice < len(self.catalogs[0]) and not self._is_skipped(idx=self.selected):
+                self.toggle_requested = True
+                self.finish(result=choice)
+
+            return True
+
         if key in {'left', 'right'}:
             self.positions[self.tab] = self.selected
             self.queries[self.tab] = self.text
@@ -283,6 +300,10 @@ async def plugins_interactive(*, context: CommandContext) -> SlashResult:
 
         if entry['enabled']:
             toggle = 'disable'
+
+        if catalog.toggle_requested:
+            await _execute(context=context, arguments=[toggle, entry['name']])
+            continue
 
         actions = ['run', toggle, 'update', 'remove']
         selected = await card_menu(items=[{'label': translate(key=f'plugin.{action}')} for action in actions], title=entry['name'], facts=[entry['description'], entry['source']], wrap_facts=True, ui=ui, shell=context.shell)

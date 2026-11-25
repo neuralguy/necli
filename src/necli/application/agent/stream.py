@@ -198,7 +198,7 @@ class LiveStream:
             self._native_tool_chunks.clear()
 
             if any(chunk.get("name") == "finish" for chunk in chunks):
-                self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="started", model=self.model, index=self.message_num))
+                self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="preview_reset", model=self.model, index=self.message_num))
 
         saw_real_tool = False
 

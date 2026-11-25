@@ -44,11 +44,15 @@ def test_provider_search_selects_original_provider(bound_ui_settings, monkeypatc
         overlay.shell = shell
         assert overlay.catalog
         assert overlay.restore_input_to_bottom
-        assert tuple(overlay.column_headers) == (ui.localization.t(key="api.col_keys"), ui.localization.t(key="api.col_models"), ui.localization.t(key="api.col_balance"))
-        assert overlay.items[0]["cols"] == ["0", "1", "—"]
+        assert tuple(overlay.column_headers) == ("Base URL", ui.localization.t(key="api.col_keys"), ui.localization.t(key="api.col_models"), ui.localization.t(key="api.col_balance"))
+        assert overlay.items[0]["cols"] == ["https://P00.invalid/v1", "0", "1", "—"]
         overlay.on_text_changed(text="P12.invalid/v1")
         screen = strip_ansi(s=overlay.render(width=width))
         assert "P12" in screen
+
+        if width == 100:
+            assert "https://P12.invalid/v1" in screen
+
         assert [item["label"] for item in overlay.items] == ["P12"]
         overlay.on_text_changed(text="")
         overlay.selected = len(overlay.items) - 2
@@ -89,6 +93,80 @@ def test_provider_connection_actions_follow_the_complete_list(bound_ui_settings,
         expected = count
 
     assert result == expected
+
+
+@pytest.mark.parametrize("provider_ids", [("routers", "Provider"), ("Provider", "routers")])
+def test_api_catalog_excludes_routers_and_opens_selected_provider(bound_ui_settings, monkeypatch, provider_ids):
+    """Exclude the synthetic provider before building menu indices and opening details"""
+    ui = UiDependencies(settings=bound_ui_settings, localization=Localization(settings=bound_ui_settings), display=None)
+    providers = tuple(provider_view(provider_id=provider_id) for provider_id in provider_ids)
+    service = SimpleNamespace(
+        list_providers=Mock(return_value=providers),
+        usage=Mock(return_value=SimpleNamespace(values={})),
+        credentials=Mock(return_value=[]),
+    )
+    services = SimpleNamespace(providers=service, settings=SimpleNamespace(get=lambda **kwargs: "routers"))
+    selected = api.SlashResult(switch_api="Provider", switch_api_model="model-id")
+    detail = AsyncMock(return_value=selected)
+    monkeypatch.setattr(target=api, name="_api_provider_detail", value=detail)
+
+    async def run_overlay(*, overlay):
+        """Select the remaining provider using the real catalog mapping"""
+        assert overlay.items == [
+            {"label": "Provider", "search": "https://Provider.invalid/v1", "cols": ["https://Provider.invalid/v1", "0", "1", "—"], "active": False},
+            {"separator": True},
+            {"label": ui.localization.t(key="api.chatgpt_connect"), "search": ui.localization.t(key="api.chatgpt_connect_hint"), "action": True},
+            {"label": ui.localization.t(key="api.add_provider"), "search": ui.localization.t(key="api.add_hint"), "action": True},
+        ]
+        overlay.future = asyncio.get_running_loop().create_future()
+        overlay.handle_key(key="enter", event=None)
+        return await overlay.future
+
+    shell = SimpleNamespace(run_overlay=run_overlay)
+    result = asyncio.run(main=api.api_interactive(services=services, shell=shell, ui=ui))
+    assert result is selected
+    provider = next(provider for provider in providers if provider.descriptor.id == "Provider")
+    detail.assert_awaited_once_with(provider=provider, active_api="routers", services=services, shell=shell, ui=ui)
+    service.usage.assert_called_once_with(provider_id="Provider")
+    service.credentials.assert_called_once_with(provider_id="Provider")
+
+
+@pytest.mark.parametrize("selection", [None, 1, 2])
+def test_api_catalog_keeps_connection_actions_when_only_routers_exist(bound_ui_settings, monkeypatch, selection):
+    """Keep cancellation and both connection actions usable without real providers"""
+    ui = UiDependencies(settings=bound_ui_settings, localization=Localization(settings=bound_ui_settings), display=None)
+    service = SimpleNamespace(list_providers=lambda: (provider_view(provider_id="routers"),), execute=Mock())
+    services = SimpleNamespace(providers=service, settings=SimpleNamespace(get=lambda **kwargs: "routers"))
+    connect = AsyncMock()
+    add = AsyncMock()
+    monkeypatch.setattr(target=api, name="_connect_oauth_provider", value=connect)
+    monkeypatch.setattr(target=api, name="_api_add_menu", value=add)
+    selections = iter((selection, None))
+
+    async def run_overlay(*, overlay):
+        """Choose a connection action and cancel the reopened empty catalog"""
+        assert overlay.items == [
+            {"separator": True},
+            {"label": ui.localization.t(key="api.chatgpt_connect"), "search": ui.localization.t(key="api.chatgpt_connect_hint"), "action": True},
+            {"label": ui.localization.t(key="api.add_provider"), "search": ui.localization.t(key="api.add_hint"), "action": True},
+        ]
+        return next(selections)
+
+    shell = SimpleNamespace(run_overlay=run_overlay)
+    result = asyncio.run(main=api.api_interactive(services=services, shell=shell, ui=ui))
+    assert result == api.SlashResult()
+
+    if selection == 1:
+        connect.assert_awaited_once_with(provider_service=service, shell=shell, ui=ui)
+    else:
+        connect.assert_not_awaited()
+
+    if selection == 2:
+        add.assert_awaited_once_with(services=services, shell=shell, ui=ui)
+        service.execute.assert_called_once_with(command=api.ProviderCommand(provider_id="", action="reload"))
+    else:
+        add.assert_not_awaited()
+        service.execute.assert_not_called()
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -133,6 +211,7 @@ def test_live_usage_refresh_preserves_search_and_unsubscribes(bound_ui_settings,
         after = strip_ansi(s=ShellLayoutMixin._overlay_ansi(owner))
         assert overlay.version() != version
         assert "75%-1:00h|90%-1:00:00d" in after
+        assert overlay.items[0]["cols"] == ["https://Account.invalid/v1", "0", "1", "75%-1:00h|90%-1:00:00d"]
         assert overlay.text == "Account"
         assert overlay._original_index() == 0
 
@@ -199,3 +278,40 @@ def test_oauth_account_opens_without_waiting_for_usage_refresh(monkeypatch):
     assert result is selected
     detail.assert_awaited_once_with(provider=provider, active_api="Account", services=services, shell=shell, ui=ui)
     service.refresh_usage.assert_not_awaited()
+
+
+@pytest.mark.parametrize("oauth, credential_count", [(False, 0), (False, 1), (False, 2), (True, 0)])
+def test_provider_card_keeps_credentials_in_management_row(bound_ui_settings, monkeypatch, oauth, credential_count):
+    """Keep key counts out of header facts while preserving OAuth identity and balance"""
+    ui = UiDependencies(settings=bound_ui_settings, localization=Localization(settings=bound_ui_settings), display=None)
+    provider = provider_view(provider_id="Provider", oauth=oauth)
+    provider.prompt_cache = False
+    provider.streaming = True
+    provider.default_model = "model-id"
+    services = SimpleNamespace(providers=SimpleNamespace(
+        get_provider=lambda **kwargs: provider,
+        credentials=lambda **kwargs: [object() for _ in range(credential_count)],
+        get_auth_flow=lambda **kwargs: SimpleNamespace(authenticated=oauth, details={"email": "account@example.invalid"}),
+        usage=lambda **kwargs: SimpleNamespace(values={"balance": 12.5}),
+    ))
+    menu = AsyncMock(return_value=None)
+    monkeypatch.setattr(target=api, name="card_menu", value=menu)
+    result = asyncio.run(main=api._api_provider_detail(
+        provider=provider, active_api="Provider", services=services, shell=object(), ui=ui,
+    ))
+    assert result is None
+    menu.assert_awaited_once()
+    rendered = menu.await_args.kwargs
+
+    if oauth:
+        assert rendered["facts"][0] == "https://Provider.invalid/v1"
+        assert "account@example.invalid" in rendered["facts"][1]
+        assert rendered["items"][-1]["hint"] == "account@example.invalid"
+    else:
+        assert rendered["facts"] == ["https://Provider.invalid/v1", "12.5$"]
+        assert rendered["items"][1]["label"] == ui.localization.t(key="api.manage_keys")
+
+        if credential_count:
+            assert rendered["items"][1]["badge"] == ui.localization.t(key="api.credential_count", n=credential_count)
+        else:
+            assert rendered["items"][1]["badge"] == f"API key: {ui.localization.t(key='common.not_set')}"

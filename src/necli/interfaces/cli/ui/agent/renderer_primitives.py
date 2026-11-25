@@ -1,11 +1,46 @@
 from rich.color import Color
-from rich.console import Console
+from rich.console import Console, Group
 from rich.segment import ControlType, Segment, Segments
 from rich.text import Text
 from wcwidth import iter_graphemes
 
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.text_layout import visible_width
+
+
+def limit_tool_output(
+    *, rows: list, max_chars: int, hint: str, console: Console
+) -> list:
+    """Limit visible result characters while preserving rendered styles and controls"""
+    segments = []
+    remaining = max_chars
+
+    for segment in console.render(renderable=Group(*rows)):
+        if segment.control:
+            segments.append(segment)
+            continue
+
+        visible_chars = len(segment.text.replace("\n", ""))
+
+        if visible_chars > remaining:
+            for index, character in enumerate(iterable=segment.text):
+                if character == "\n":
+                    continue
+
+                if remaining == 0:
+                    segments.append(Segment(text=segment.text[:index], style=segment.style))
+
+                    if not segment.text[:index].endswith("\n"):
+                        segments.append(Segment.line())
+
+                    return [Segments(segments=segments), Text(text=hint, style=t(role="dim_text"))]
+
+                remaining -= 1
+
+        segments.append(segment)
+        remaining -= visible_chars
+
+    return rows
 
 
 def normalize_grapheme_styles(text: Text, *, console: Console) -> Text:

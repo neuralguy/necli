@@ -69,7 +69,7 @@ class RichAgentPresenter:
     def emit(self, event: AgentEvent) -> None:
         """Route one factual event to its presentation owner"""
         if isinstance(event, StreamLifecycleEvent):
-            if event.kind == "started":
+            if event.kind in {"started", "preview_reset"}:
                 self._flush_stream_scans()
                 self._streaming_tools = True
             elif event.kind in {"finished", "completed"}:

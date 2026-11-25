@@ -754,6 +754,8 @@ def _run_git(
             cwd=cwd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
             env=environment,
         )
@@ -834,27 +836,31 @@ def _link_runtime_target(source: Path, destination: Path) -> bool:
 
         return True
     except OSError as error:
-        if sys.platform != "win32" or not source.is_dir():
+        if sys.platform != "win32":
             logger.warning(f"Runtime link {destination} failed: {error}")
 
             return False
 
+        if not source.is_dir():
+            raise WorkspaceSetupError(
+                f"Cannot link live runtime file {source} in worktree; enable Windows "
+                "Developer Mode or grant symbolic link privilege"
+            ) from error
+
     result = subprocess.run(
         args=["cmd", "/c", "mklink", "/J", str(destination), str(source)],
         capture_output=True,
-        text=True,
         timeout=10,
     )
 
     if result.returncode == 0:
         logger.debug(f"Runtime junction {destination} -> {source}")
-
         return True
 
-    detail = result.stderr.strip() or result.stdout.strip()
-    logger.warning(f"Runtime junction {destination} failed: {detail}")
-
-    return False
+    raise WorkspaceSetupError(
+        f"Cannot provide live writable runtime directory {source} in worktree "
+        f"(junction command exited {result.returncode})"
+    )
 
 
 def _read_runtime_link_names(worktree: Path) -> list[str]:
@@ -936,14 +942,12 @@ def _remove_windows_junctions(path: Path) -> None:
             result = subprocess.run(
                 args=["cmd", "/c", "rmdir", str(target)],
                 capture_output=True,
-                text=True,
                 timeout=10,
             )
 
             if result.returncode != 0:
-                detail = result.stderr.strip() or result.stdout.strip()
                 raise WorkspaceSetupError(
-                    f"Failed to remove runtime junction {target}: {detail}"
+                    f"Failed to remove runtime junction {target} (exit {result.returncode})"
                 )
 
 

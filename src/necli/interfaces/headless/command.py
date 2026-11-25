@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
 import os
 import select
@@ -11,6 +12,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 import click
+
+if sys.platform == "win32":
+    import msvcrt
 
 from necli.core.models.agent_events import ToolFinished
 from necli.application.agent.requests import AgentRunRequest
@@ -72,6 +76,26 @@ class _HeadlessEventHandler(HeadlessProjection):
         return summary_line(duration=duration, model_calls=self.model_calls, tool_calls=self.tool_calls, input_tokens=self.input_tokens, output_tokens=self.output_tokens, cache_read_tokens=self.cache_read_tokens)
 
 
+def _windows_stdin_ready() -> bool:
+    """Check whether redirected Windows input can be read without waiting"""
+    try:
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetFileType.argtypes = [ctypes.c_void_p]
+        kernel32.GetFileType.restype = ctypes.c_ulong
+
+        if kernel32.GetFileType(handle) == 1:
+            return True
+
+        peek = kernel32.PeekNamedPipe
+        peek.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p]
+        peek.restype = ctypes.c_int
+        available = ctypes.c_ulong()
+        return bool(peek(handle, None, 0, None, ctypes.byref(available), None) and available.value)
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def _read_stdin_if_piped(*, has_prompt: bool = False) -> str:
     """Read piped input without hanging on an idle inherited stdin pipe.
 
@@ -83,16 +107,28 @@ def _read_stdin_if_piped(*, has_prompt: bool = False) -> str:
     For stdin-only commands, keep the blocking read so `producer | necli run`
     still waits for the producer to finish.
     """
+    descriptor = os.environ.pop("NECLI_STDIN_FD", None)
+
+    if descriptor is not None:
+        with os.fdopen(int(descriptor), "r", encoding="utf-8", errors="replace") as stream:
+            return stream.read().strip()
+
+    if os.environ.pop("NECLI_STDIN_PIPED", None) is not None:
+        return sys.stdin.read().strip()
+
     if sys.stdin.isatty():
         return ""
 
     if has_prompt:
+        if sys.platform == "win32":
+            if not _windows_stdin_ready():
+                return ""
+            return sys.stdin.read().strip()
+
         try:
             if not select.select([sys.stdin], [], [], 0.05)[0]:
                 return ""
         except (OSError, ValueError, TypeError):
-            # Click tests can supply in-memory streams without file descriptors.
-            # Such streams are already complete and safe to read.
             pass
 
     return sys.stdin.read().strip()

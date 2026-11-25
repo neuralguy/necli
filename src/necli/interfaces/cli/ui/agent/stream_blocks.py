@@ -149,7 +149,8 @@ class BlockStreamer:
 
             try:
                 return ResponseMarkdown(
-                    txt,
+                    markup=txt,
+                    leading_list_space=False,
                 )
             except (TypeError, ValueError) as exc:
                 if self.diagnostics is not None:

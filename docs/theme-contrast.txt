@@ -1,0 +1,180 @@
+THEME CONTRAST AUDIT NOTES
+
+Written after the contrast redesign of the necli, re-zero and mushoku-tensei themes
+(necli elevation fix commit: 6419c9b5). Read this before creating or editing color themes
+
+
+1. WHERE THEMES LIVE
+
+- builtin themes: src/necli/resources/bundle/ui/themes/*.toml (tracked, shipped with the app)
+- user themes: .data/themes/*.toml (gitignored, discovered as "themes/<stem>")
+- inherited defaults: src/necli/resources/bundle/ui/base.toml
+- a theme points at a parent with the extend key: "builtin:base.toml" or "builtin:themes/necli.toml"
+- a colors-only theme is incomplete: without its own [styles] and [syntax] sections it
+  inherits Monokai syntax (#272822 background) and terminal-dependent style words
+  ("default", "dim", "grey50", "cyan") from base.toml, which mismatches any custom palette
+
+
+2. CONTRAST RULES (WCAG plus dark-mode practice)
+
+- normal text on its background: at least 4.5:1
+- primary text in dark themes: target at least 7:1, halation makes 4.5 feel blurry on dark
+- non-text UI (borders, separators, bar_empty, disabled icons, the muted role): at least 3:1
+- selection background vs output background: at least 1.15
+- elevated surfaces (bg_code, bg_input, bg_thinking) vs bg_output: at least 1.1
+- syntax highlight vs syntax background: at least 1.3
+- ratio = (L1 + 0.05) / (L2 + 0.05) with WCAG relative luminance over linearized sRGB channels
+
+
+3. WHICH PAIRS ACTUALLY MATTER (role against its real background)
+
+- on bg_output: fg_primary, dim_text, dim_alt, accent, success, warning, error, info,
+  magenta, purple, bar_filled, styles.plain, styles.secondary, styles.inline_code,
+  styles.timer, styles.maintenance, styles.onboarding_border
+- on bg_input: fg_primary (submitted prompt text)
+- on bg_select: fg_primary, accent, success, error, dim_text
+  (terminal_styles row.sel, queue.number, mentor.pass.sel, mentor.fail.sel)
+- on bg_thinking: dim_text, dim_alt (reasoning block)
+- diff_del_fg on diff_del_bg, diff_add_fg on diff_add_bg
+- every syntax token on syntax.background, or on its own "bg:#hex" word
+
+
+4. TRAPS FOUND DURING THE AUDIT
+
+- muted is the most under-contrasted role: it paints borders, separators, bar_empty and
+  disabled icons; 2.0-2.6:1 looks acceptable in a color picker and disappears in a terminal
+- error on bg_select fails when bg_select is too light: selected failed rows
+  (mentor.fail.sel) must keep the error color readable on the selection surface
+- syntax token values use Pygments format ("#hex bg:#hex"); rich Style.parse rejects
+  "bg:#hex", so parse tokens by scanning words and styles with rich
+- terminal-dependent style words ("default", "dim", "grey50", "cyan") resolve differently
+  per terminal and carry no explicit color for the audit; themes must define explicit hex
+  styles the way the necli theme does
+
+
+5. BASELINE FAILURES BEFORE THE FIX
+
+- necli: bg_code and syntax background at 1.08 vs bg_output, block boundary invisible
+- re-zero: colors-only theme; muted 2.06; plain "default" 1.08; secondary and
+  onboarding_border "dim" without a color; inline_code "cyan" 4.09; dim_text on bg_select
+  4.00; bg_code 1.06; inherited Monokai syntax
+- mushoku-tensei: muted 2.64; error on bg_select 3.24; bg_code and syntax background 1.05
+
+
+6. WHAT WAS CHANGED
+
+- necli: bg_code and syntax.background #141e28 -> #192431 (1.08 -> 1.16), identity kept
+- re-zero: full rewrite on an indigo-violet night surface family
+  (bg_output #0d0a18, bg_select #291f47, bg_thinking #1e1730), Rem periwinkle accent
+  #8fa8ff, explicit styles, own coordinated syntax on #1d1630
+- mushoku-tensei: full rewrite on a deep teal-green ocean family
+  (bg_output #051410, bg_select #123528, bg_thinking #0a2419), electric cyan accent
+  #00e5ff at full saturation, muted #347059, error #ff5f7a
+- distinctness strategy: each theme owns one background hue family and one accent hue
+  family (necli 210/166, re-zero 253/227, mushoku-tensei 164/186 in HSV degrees), so the
+  palettes are told apart at a glance instead of by fine tuning
+
+
+7. HOW TO RE-RUN THE AUDIT
+
+Save the script below and run it from the repo root with uv run python; it resolves every
+discovered theme through the real UiSettingsAdapter and prints only failing pairs
+
+from pathlib import Path
+from rich.style import Style
+from necli.infrastructure.configuration.ui import UiSettingsAdapter
+
+class MemorySettings:
+    def __init__(self):
+        self.values = {}
+    def get(self, *, key, default=None):
+        return self.values.get(key, default)
+    def set_value(self, *, key, value):
+        self.values[key] = value
+
+def lum(h):
+    r, g, b = (int(h[i:i+2], 16) / 255 for i in (1, 3, 5))
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+def ratio(fg, bg):
+    a, b = lum(fg), lum(bg)
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+def style_fg(value):
+    s = Style.parse(value)
+    if s.color is None:
+        return None
+    rgb = s.color.get_truecolor()
+    return f"#{rgb.red:02x}{rgb.green:02x}{rgb.blue:02x}"
+
+def token_fg(value):
+    return next((w for w in value.split() if w.startswith("#")), None)
+
+def token_bg(value):
+    return next((w[3:] for w in value.split() if w.startswith("bg:#")), None)
+
+adapter = UiSettingsAdapter(general=MemorySettings(), file=Path(".data/ui.toml"))
+for name, th in adapter.get(key="ui.themes").items():
+    c, st = th["colors"], th["styles"]
+    pairs = [
+        (c["fg_primary"], c["bg_output"], 7.0),
+        (c["dim_text"], c["bg_output"], 4.5),
+        (c["dim_alt"], c["bg_output"], 4.5),
+        (c["accent"], c["bg_output"], 4.5),
+        (c["success"], c["bg_output"], 4.5),
+        (c["warning"], c["bg_output"], 4.5),
+        (c["error"], c["bg_output"], 4.5),
+        (c["info"], c["bg_output"], 4.5),
+        (c["magenta"], c["bg_output"], 4.5),
+        (c["purple"], c["bg_output"], 4.5),
+        (c["muted"], c["bg_output"], 3.0),
+        (c["bar_filled"], c["bg_output"], 3.0),
+        (style_fg(st["plain"]), c["bg_output"], 7.0),
+        (style_fg(st["secondary"]), c["bg_output"], 4.5),
+        (style_fg(st["inline_code"]), c["bg_output"], 4.5),
+        (style_fg(st["timer"]), c["bg_output"], 4.5),
+        (style_fg(st["maintenance"]), c["bg_output"], 4.5),
+        (style_fg(st["onboarding_border"]), c["bg_output"], 3.0),
+        (c["fg_primary"], c["bg_input"], 7.0),
+        (c["bg_input"], c["bg_output"], 1.1),
+        (c["fg_primary"], c["bg_select"], 7.0),
+        (c["accent"], c["bg_select"], 4.5),
+        (c["success"], c["bg_select"], 4.5),
+        (c["error"], c["bg_select"], 4.5),
+        (c["dim_text"], c["bg_select"], 4.5),
+        (c["bg_select"], c["bg_output"], 1.15),
+        (c["dim_text"], c["bg_thinking"], 4.5),
+        (c["dim_alt"], c["bg_thinking"], 4.5),
+        (c["bg_thinking"], c["bg_output"], 1.1),
+        (c["diff_del_fg"], c["diff_del_bg"], 4.5),
+        (c["diff_add_fg"], c["diff_add_bg"], 4.5),
+        (c["bg_code"], c["bg_output"], 1.1),
+    ]
+    syn = th["syntax"]
+    pairs.append((syn["background"], c["bg_output"], 1.1))
+    pairs.append((syn["highlight"], syn["background"], 1.3))
+    print(f"=== {name} ===")
+    for fg, bg, target in pairs:
+        if fg is None:
+            print("  FAIL style without an explicit color")
+            continue
+        r = ratio(fg, bg)
+        if r < target:
+            print(f"  FAIL {fg} on {bg}: {r:.2f} < {target}")
+    for token, value in syn["tokens"].items():
+        fg = token_fg(value)
+        if fg is None:
+            continue
+        bg = token_bg(value) or syn["background"]
+        r = ratio(fg, bg)
+        if r < 4.5:
+            print(f"  FAIL token {token}: {r:.2f}")
+
+
+8. VERIFICATION USED FOR THE REDESIGN
+
+- audit output: zero failing pairs across all three themes
+- UiSettingsAdapter validation and the set_theme -> t() apply path in a temp home
+- pytest tests/ui/test_themes.py tests/config/test_ui_toml.py (26 passed)
+- themes apply live through the theme menu without restarting the program

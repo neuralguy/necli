@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.22.2] — 2026-11-02
+
+Version 3.22.2 refines the API catalog, command history counter, and Windows compatibility
+
+### Added
+
+- **A base URL column in the API catalog**
+- **A counter when paging recent commands**, placed below the input field
+- **Plugin toggling with Space**
+
+### Changed
+
+- **Compact tool output is limited by character count**
+- Code background contrast was raised in the `necli` theme
+
+### Fixed
+
+- Fixed repeats after an upstream stream failure
+- Fixed thoughts staying hidden after a new message
+- Fixed the optional completion argument
+- Fixed double indentation before lists
+- Fixed a `set(list)` crash in the DOCX tool
+- Fixed a stale `finish` preview reset event
+- Fixed Windows compatibility issues found by audit
+
+### Removed
+
+- Removed the duplicate key count from the provider header
+- Removed routers from the API provider list
+- Removed the waiting sign from the terminal title
+
 ## [3.22.1] — 2026-11-01
 
 Version 3.22.1 bounds redraw work and removes forced exits during cancellation

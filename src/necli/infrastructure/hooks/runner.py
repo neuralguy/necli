@@ -13,6 +13,7 @@ from necli.infrastructure.configuration.paths import BASE_DIR
 from necli.infrastructure.hooks.config import load_hooks
 from necli.infrastructure.hooks.matcher import if_matches, matcher_matches
 from necli.infrastructure.hooks.schema import HookOutcome, HookSpec
+from necli.infrastructure.tools.shell_process import shell_process_args, shell_utf8_env
 
 _MAX_OUTPUT_CHARS = 50_000
 
@@ -21,8 +22,9 @@ def _run_command_hook(
     *, spec: HookSpec, payload_json: str, working_dir: str | None, event: str = ""
 ) -> tuple[int, str, str]:
     """Execute a command hook and return its exit code, stdout, and stderr"""
-    environment = dict(os.environ)
+    environment = shell_utf8_env(env=dict(os.environ))
     environment["NECLI_HOOK_EVENT"] = event
+    command, use_shell = shell_process_args(command=spec.command)
     command_working_dir = working_dir
 
     if command_working_dir is None:
@@ -30,11 +32,13 @@ def _run_command_hook(
 
     try:
         process = subprocess.run(
-            args=spec.command,
-            shell=True,
+            args=command,
+            shell=use_shell,
             input=payload_json,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=spec.timeout,
             cwd=command_working_dir,
             env=environment,
@@ -212,6 +216,7 @@ def run_hooks(
                     spec=spec,
                     payload_json=payload_json,
                     working_dir=working_dir,
+                    event=event,
                 )
 
                 continue
@@ -243,7 +248,7 @@ def run_hooks(
     return outcome
 
 
-def _spawn_async(*, spec: HookSpec, payload_json: str, working_dir: str | None) -> None:
+def _spawn_async(*, spec: HookSpec, payload_json: str, working_dir: str | None, event: str = "") -> None:
     """Start a hook in a background thread without waiting"""
     if spec.type == "http":
         thread = threading.Thread(
@@ -263,16 +268,22 @@ def _spawn_async(*, spec: HookSpec, payload_json: str, working_dir: str | None) 
             command_working_dir = str(BASE_DIR)
 
         process: subprocess.Popen[str] | None = None
+        command, use_shell = shell_process_args(command=spec.command)
+        environment = shell_utf8_env(env=dict(os.environ))
+        environment["NECLI_HOOK_EVENT"] = event
 
         try:
             process = subprocess.Popen(
-                args=spec.command,
-                shell=True,
+                args=command,
+                shell=use_shell,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 cwd=command_working_dir,
+                env=environment,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             process.communicate(input=payload_json, timeout=30)
         except subprocess.TimeoutExpired:

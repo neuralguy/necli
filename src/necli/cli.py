@@ -1,3 +1,5 @@
+import sys
+
 import click
 
 from necli.bootstrap.process import initialize_process
@@ -8,7 +10,14 @@ from necli.bootstrap.terminal_entry import deferred_headless_invocation, deferre
 @click.pass_context
 def cli(ctx: click.Context) -> None:
     """Run the AI coding agent for the terminal"""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
     initialize_process()
+
     if ctx.obj is None:
         if ctx.invoked_subcommand == "cli":
             ctx.obj = deferred_terminal_invocation()

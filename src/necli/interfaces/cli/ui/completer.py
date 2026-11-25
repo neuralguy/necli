@@ -167,8 +167,10 @@ class FileAtCompleter(Completer):
 
         base_dir = Path(self.working_dir)
 
-        if "/" in ref:
-            dir_part, filter_part = ref.rsplit("/", 1)
+        normalized_ref = ref.replace("\\", "/")
+
+        if "/" in normalized_ref:
+            dir_part, filter_part = normalized_ref.rsplit("/", 1)
             scan_dir = base_dir / Path(f"{dir_part}/").expanduser()
             prefix = dir_part + "/"
         else:

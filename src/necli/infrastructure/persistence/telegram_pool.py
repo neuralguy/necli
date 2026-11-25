@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from necli.core.models.telegram import TelegramBot, TelegramOwner, TelegramPoolEntry
+from necli.infrastructure.persistence.windows_acl import secure_private_path
 
 if os.name == "nt":
     import msvcrt
@@ -55,7 +56,16 @@ class SqliteTelegramPool:
         """Create the catalog and private lock directory"""
         self._directory = directory
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+        if os.name == "nt":
+            secure_private_path(path=directory, directory=True)
+
         self._database = directory / "pool.sqlite3"
+
+        if os.name == "nt":
+            for existing in (self._database, *directory.glob("pool.sqlite3-*")):
+                if existing.exists():
+                    secure_private_path(path=existing)
 
         with closing(sqlite3.connect(database=self._database, timeout=10)) as connection:
             connection.executescript(
@@ -67,7 +77,13 @@ class SqliteTelegramPool:
                 "CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);"
             )
 
-        os.chmod(path=self._database, mode=0o600)
+        if os.name == "nt":
+            secure_private_path(path=self._database)
+
+            for sidecar in self._directory.glob("pool.sqlite3-*"):
+                secure_private_path(path=sidecar)
+        else:
+            os.chmod(path=self._database, mode=0o600)
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

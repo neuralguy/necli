@@ -4,7 +4,6 @@ import json
 import os
 import re
 import shlex
-import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +15,7 @@ from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolRe
 from necli.core.ports.background import BackgroundProcessControl
 from necli.core.ports.cancellation import CancellationSource
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.infrastructure.tools.shell_process import shell_process_args, terminate_process_tree
 
 _FOREGROUND_TIMEOUT_SECONDS = 60
 SUBAGENT_FOREGROUND_TIMEOUT_SECONDS = 300
@@ -106,6 +106,15 @@ def _is_file_write_via_shell(command: str) -> str | None:
     ):
         return "REJECTED: Do not use 'tee' to write files. Use the create_file tool instead"
 
+    if sys.platform == "win32" and (
+        re.search(
+            pattern=r"(?i)(?:\bset-content\b|\badd-content\b|\bout-file\b|\bnew-item\b|\bclear-content\b)\s+",
+            string=unquoted_command,
+        )
+        or re.search(pattern=r"(?<![<>])>{1,2}\s*\S", string=unquoted_command)
+    ):
+        return "REJECTED: Do not write files through PowerShell shell commands. Use the create_file tool instead"
+
     return None
 
 
@@ -138,6 +147,13 @@ def _is_blocked(command: str) -> str | None:
     ):
         return "Blocked sudo command. Use tools directly without sudo"
 
+    if sys.platform == "win32":
+        if re.search(pattern=r"(?i)\b(format|diskpart|bcdedit|cipher\s+/w)\b", string=command):
+            return "Blocked destructive Windows system command"
+
+        if re.search(pattern=r"(?i)\b(remove-item|rmdir|rd|del|erase|rm)\b[^\n;&|]*(?:[a-z]:[\\/](?:\*|(?=[\s'\";]|$))|\\\\[^\\\s]+\\[^\\\s]+\\\*)", string=command):
+            return "Blocked destructive Windows root deletion command"
+
     return None
 
 
@@ -148,12 +164,7 @@ def _terminate_process_group(
 ) -> None:
     """Terminate a foreground shell and every child process in its process group."""
     try:
-        if sys.platform != "win32":
-            os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
-        elif force:
-            process.kill()
-        else:
-            process.terminate()
+        terminate_process_tree(process=process, force=force)
     except ProcessLookupError:
         return
 
@@ -164,6 +175,13 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
     # Match destructive shell operations that include recursive deletion, disk writes, privilege escalation, and irreversible system changes.
     danger_pattern = r"""(?xi)\b rm\s+(-\w*\s+)*-\w*[rf] | \bshred\b | \bmkfs | \bdd\s+if= | \bfdisk\b | :\(\)\s*\{ | \bchmod\s+-?R?\s*777 | \bchown\s+-R\b | >\s*/dev/(sd|nvme|disk) | \bkill\s+-9\b | \bpkill\b | \bkillall\b | \bsudo\b | \bsu\s+-\b | \bgit\s+(push\s+.*--force|reset\s+--hard|clean\s+-\w*[fd]) | \b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|)sh | \bshutdown\b | \breboot\b | \bsystemctl\s+(stop|disable|mask)\b | \bdocker\s+(rm|rmi|system\s+prune)\b | \bnpm\s+publish\b | \bDROP\s+(TABLE|DATABASE)\b | \bTRUNCATE\s+TABLE\b | \bhistory\s+-c\b | \bcrontab\s+-r\b"""
     destructive = bool(re.search(pattern=danger_pattern, string=command))
+
+    if sys.platform == "win32" and re.search(
+        pattern=r"(?i)\b(format|diskpart|bcdedit|remove-item|rmdir|rd|del|erase|stop-process|taskkill|clear-disk|initialize-disk|format-volume)\b|\bcipher\s+/w\b",
+        string=command,
+    ):
+        destructive = True
+
     risk_level = "read_only"
     risk_facts: tuple[str, ...] = ()
 
@@ -246,10 +264,13 @@ def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, worki
             cancel_scope.clear_job(job_id=job_id)
 
     debug(event_name="tool.shell.start", command=command[:100], cwd=working_dir)
+    shell_command, use_shell = shell_process_args(command=command)
     run_kwargs = {
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
         "cwd": working_dir,
         "env": env,
     }
@@ -258,7 +279,7 @@ def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, worki
         run_kwargs["start_new_session"] = True
 
     try:
-        process = subprocess.Popen(args=command, shell=True, **run_kwargs)
+        process = subprocess.Popen(args=shell_command, shell=use_shell, **run_kwargs)
         try:
             stdout, stderr = process.communicate(timeout=foreground_timeout)
         except subprocess.TimeoutExpired:

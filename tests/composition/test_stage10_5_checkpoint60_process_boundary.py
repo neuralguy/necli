@@ -9,15 +9,16 @@ from pathlib import Path
 import pytest
 
 
+@pytest.mark.skipif(condition=sys.platform == "win32", reason="POSIX process replacement contract")
 def test_runtime_process_replacement_preserves_original_argv_and_stdin(monkeypatch):
     """Consume piped input once, forwarding it via an inherited descriptor, not argv/env."""
     from necli.bootstrap import terminal_entry
 
     captured = {}
 
-    def fake_exec(executable, argv, environment):
-        captured.update(executable=executable, argv=argv, environment=environment)
-        descriptor = int(environment["NECLI_STDIN_FD"])
+    def fake_exec(*, file, args, env):
+        captured.update(executable=file, argv=args, environment=env)
+        descriptor = int(env["NECLI_STDIN_FD"])
         with os.fdopen(os.dup(descriptor), "rb") as stream:
             captured["stdin"] = stream.read()
         raise RuntimeError("mock-exec")
@@ -37,14 +38,15 @@ def test_runtime_process_replacement_preserves_original_argv_and_stdin(monkeypat
     ].split(os.pathsep)
 
 
+@pytest.mark.skipif(condition=sys.platform == "win32", reason="POSIX process replacement contract")
 def test_terminal_dispatch_forwards_original_args_without_stdin_descriptor(monkeypatch):
     """An interactive TTY must not allocate a synthetic input descriptor."""
     from necli.bootstrap import terminal_entry
 
     captured = {}
 
-    def fake_exec(executable, argv, environment):
-        captured.update(argv=argv, environment=environment)
+    def fake_exec(*, file, args, env):
+        captured.update(argv=args, environment=env)
         raise RuntimeError("mock-exec")
 
     monkeypatch.setattr(terminal_entry.os, "execvpe", fake_exec)

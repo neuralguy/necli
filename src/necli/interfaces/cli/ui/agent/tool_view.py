@@ -118,6 +118,7 @@ from necli.interfaces.cli.ui.text_layout import visible_width
 from necli.interfaces.cli.ui.text_styles import styled_count_text
 from necli.interfaces.cli.ui.agent.renderer_primitives import (
     create_background_row as _create_background_row,
+    limit_tool_output,
     wrap_styled_text as _wrap_styled_text,
 )
 from necli.interfaces.cli.ui.agent.tool_read_model import (
@@ -501,7 +502,7 @@ def _compact_preview_content(
             else:
                 num = Text(f"{' ' * visible_width(s=summary_prefix)}{str(i).rjust(num_w)} ", style=t(role="fg_primary"))
 
-            out.append(num + Text(ln))
+            out.append(num + Text.from_ansi(text=ln))
 
         if offset == 0 and total > len(head):
             rest = total - len(head)
@@ -1216,6 +1217,8 @@ def _show_tool_compact(
         ),
     ]
 
+    preview = None
+
     if result is None or result.status == "ok" or tool_name == "patch_file":
         preview = _compact_preview_content(
             tool_name=tool_name,
@@ -1223,47 +1226,53 @@ def _show_tool_compact(
             result=result,
         )
 
-        if preview:
-            parts.extend(preview)
-            print_block(renderable=Group(*parts))
-            return
+    if preview:
+        parts.extend(preview)
+    else:
+        summary = _compact_summary_line(
+            tool_name=tool_name,
+            args=args,
+            result=result,
+            cmd=cmd,
+            workdir=get_working_dir(),
+            relative_path=_relative_display_path,
+            ui=ui, token_counter=token_counter,
+        )
 
-    summary = _compact_summary_line(
-        tool_name=tool_name,
-        args=args,
-        result=result,
-        cmd=cmd,
-        workdir=get_working_dir(),
-        relative_path=_relative_display_path,
-        ui=ui, token_counter=token_counter,
-    )
+        if summary:
+            if result is not None and result.status != "ok":
+                sum_color = t(role="error")
+            else:
+                sum_color = t(role="info")
 
-    if summary:
-        if result is not None and result.status != "ok":
-            sum_color = t(role="error")
-        else:
-            sum_color = t(role="info")
+            lines = summary.split("\n")
+            indent = "  "
+            prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
 
-        lines = summary.split("\n")
-        indent = "  "
-        prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
+            for line in lines:
+                rendered = Text(f"{indent}{prefix}{line}", style=sum_color)
 
-        for line in lines:
-            rendered = Text(f"{indent}{prefix}{line}", style=sum_color)
+                if "ctrl+o" in line.lower():
+                    # Match the first visible count in an expandable summary row
+                    count_match = re.search(r"\d+", line)
 
-            if "ctrl+o" in line.lower():
-                # Match the first visible count in an expandable summary row
-                count_match = re.search(r"\d+", line)
+                    if count_match:
+                        start = len(indent) + len(prefix) + count_match.start()
+                        rendered.stylize(
+                            f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
+                            start,
+                            start + len(count_match.group(0)),
+                        )
 
-                if count_match:
-                    start = len(indent) + len(prefix) + count_match.start()
-                    rendered.stylize(
-                        f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
-                        start,
-                        start + len(count_match.group(0)),
-                    )
+                parts.append(rendered)
 
-            parts.append(rendered)
+    if not is_block_expanded(block_name=tool_name):
+        parts[1:] = limit_tool_output(
+            rows=parts[1:],
+            max_chars=int(ui_for_render().get(path="limits.compact_preview_chars")),
+            hint=_i18n(key="compact.output_shortened"),
+            console=console,
+        )
 
     print_block(renderable=Group(*parts))
 

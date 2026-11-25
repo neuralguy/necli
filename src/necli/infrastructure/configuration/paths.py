@@ -9,8 +9,9 @@ from necli.infrastructure.persistence.settings_store import resolve_base_dir
 
 
 def _resolve_base_dir() -> Path:
-    """Share source/frozen/overridden data-root resolution with the settings store."""
+    """Share source/frozen/overridden data-root resolution with the settings store"""
     return resolve_base_dir()
+
 
 def resource_path(*parts: str) -> Path:
     """Return the filesystem path of a bundled resource in source, wheel or frozen mode.
@@ -55,6 +56,38 @@ UI_FILE = BASE_DIR / "ui.toml"
 HOOKS_FILE = BASE_DIR / "hooks.json"
 USER_PROMPT_FILE = BASE_DIR / "user_prompt.md"
 USER_PROMPTS_DIR = BASE_DIR / "prompts"
+
+
+def is_protected_path(path: str | Path) -> bool:
+    """Recognize protected system and secret paths across Windows and POSIX forms"""
+    raw = os.fspath(path)
+    windows = os.name == "nt" or (len(raw) >= 3 and raw[0].isalpha() and raw[1] == ":" and raw[2] in "\\/") or raw.startswith("\\\\")
+
+    if windows:
+        normalized = raw.replace("\\", "/").rstrip("/").casefold()
+    else:
+        normalized = os.path.abspath(raw).rstrip("/")
+
+    protected_roots = (
+        "/etc", "/usr", "/bin", "/sbin", "/boot", "/lib", "/var/lib",
+        "/System", "/Library", "/Windows",
+    )
+
+    if windows:
+        protected_roots = tuple(root.casefold() for root in protected_roots)
+
+    if any(normalized == root or normalized.startswith(root + "/") for root in protected_roots):
+        return True
+
+    segments = normalized.split("/")
+
+    if len(segments) > 1 and segments[0].endswith(":") and segments[1] == "windows":
+        return True
+
+    if ".ssh" in segments:
+        return True
+
+    return segments[-1] == ".env" or segments[-1].startswith(".env.")
 
 
 def safe_child_path(base: Path, name: str) -> Path | None:

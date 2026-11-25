@@ -17,7 +17,7 @@ def git_changed_ranges(*, lease: WorkspaceLease) -> dict[str, tuple[str, ...]]:
     try:
         completed = subprocess.run(
             ["git", "-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-color", "-U0", lease.base_sha, "--"],
-            cwd=lease.path, capture_output=True, text=True, errors="replace",
+            cwd=lease.path, capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=20, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):

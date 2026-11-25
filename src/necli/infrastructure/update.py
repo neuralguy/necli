@@ -25,7 +25,7 @@ class RepositoryUpdateService:
         """Run Git without shell expansion in this repository."""
         return subprocess.run(
             ["git", *args], cwd=self.repo_dir, capture_output=True,
-            text=True, timeout=timeout, check=False,
+            text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
         )
 
     def _diagnose(self, *, event_name: str, error: Exception | None = None) -> None:
@@ -140,7 +140,7 @@ class RepositoryUpdateService:
         try:
             sync = subprocess.run(
                 ["uv", "sync", "--quiet"], cwd=self.repo_dir,
-                capture_output=True, text=True, timeout=600, check=False,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             self._diagnose(event_name="repository.update.dependency_sync_failed", error=error)

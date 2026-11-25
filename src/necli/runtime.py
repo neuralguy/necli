@@ -1,3 +1,4 @@
+import ctypes
 import os
 import sys
 
@@ -5,17 +6,35 @@ from necli.bootstrap.terminal_root import build_headless_invocation, build_termi
 from necli.cli import cli
 
 
+def _enable_windows_virtual_terminal() -> None:
+    """Enable VT sequences on Windows console handles when they are available"""
+    if os.name != "nt":
+        return
+
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetStdHandle.argtypes = [ctypes.c_ulong]
+        kernel32.GetStdHandle.restype = ctypes.c_void_p
+        kernel32.GetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint)]
+        kernel32.GetConsoleMode.restype = ctypes.c_int
+        kernel32.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        kernel32.SetConsoleMode.restype = ctypes.c_int
+
+        for standard_handle, flag in ((-10, 0x0200), (-11, 0x0004), (-12, 0x0004)):
+            handle = kernel32.GetStdHandle(standard_handle)
+            mode = ctypes.c_uint()
+
+            if handle and kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                kernel32.SetConsoleMode(handle, mode.value | flag)
+    except (AttributeError, OSError):
+        return
+
+
 def main() -> None:
     """Run an already-selected Click command with production-owned dependencies."""
+    _enable_windows_virtual_terminal()
     arguments = sys.argv[1:]
     sys.argv[0] = os.environ.pop("NECLI_ORIGINAL_ARGV0", sys.argv[0])
-    stdin_fd = os.environ.pop("NECLI_STDIN_FD", None)
-    if stdin_fd is not None:
-        fd = int(stdin_fd)
-        os.dup2(fd, 0)
-        if fd != 0:
-            os.close(fd)
-
     if arguments and arguments[0] == "run":
         invocation = build_headless_invocation()
     elif arguments and arguments[0] == "cli":

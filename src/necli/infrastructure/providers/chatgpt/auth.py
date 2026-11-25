@@ -18,6 +18,7 @@ import httpx
 
 from necli.infrastructure.configuration import paths
 from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.persistence.windows_acl import secure_private_path
 
 OAUTH_ISSUER = "https://auth.openai.com"
 OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -132,15 +133,30 @@ def load_chatgpt_auth(*, provider_id: str = "chatgpt") -> dict[str, Any] | None:
 def save_chatgpt_auth(data: dict[str, Any], *, provider_id: str = "chatgpt") -> None:
     """Atomically preserve all accounts while replacing one credential record"""
     with _AUTH_LOCK:
+        if os.name == "nt":
+            paths.CHATGPT_AUTH_FILE.parent.mkdir(parents=True, exist_ok=True)
+            secure_private_path(path=paths.CHATGPT_AUTH_FILE.parent, directory=True)
+
+            if paths.CHATGPT_AUTH_FILE.exists():
+                secure_private_path(path=paths.CHATGPT_AUTH_FILE)
+
         accounts = _load_chatgpt_accounts()
         accounts[provider_id] = data
         atomic_write_json(path=paths.CHATGPT_AUTH_FILE, data={"accounts": accounts})
-        os.chmod(path=paths.CHATGPT_AUTH_FILE, mode=stat.S_IRUSR | stat.S_IWUSR)
+
+        if os.name == "nt":
+            secure_private_path(path=paths.CHATGPT_AUTH_FILE)
+        else:
+            os.chmod(path=paths.CHATGPT_AUTH_FILE, mode=stat.S_IRUSR | stat.S_IWUSR)
 
 
 def clear_chatgpt_auth(*, provider_id: str = "chatgpt") -> bool:
     """Remove only the selected account without affecting other subscriptions"""
     with _AUTH_LOCK:
+        if os.name == "nt" and paths.CHATGPT_AUTH_FILE.exists():
+            secure_private_path(path=paths.CHATGPT_AUTH_FILE.parent, directory=True)
+            secure_private_path(path=paths.CHATGPT_AUTH_FILE)
+
         accounts = _load_chatgpt_accounts()
 
         if provider_id not in accounts:
@@ -150,6 +166,11 @@ def clear_chatgpt_auth(*, provider_id: str = "chatgpt") -> bool:
 
         if accounts:
             atomic_write_json(path=paths.CHATGPT_AUTH_FILE, data={"accounts": accounts})
+
+            if os.name == "nt":
+                secure_private_path(path=paths.CHATGPT_AUTH_FILE)
+            else:
+                os.chmod(path=paths.CHATGPT_AUTH_FILE, mode=stat.S_IRUSR | stat.S_IWUSR)
         else:
             paths.CHATGPT_AUTH_FILE.unlink()
 

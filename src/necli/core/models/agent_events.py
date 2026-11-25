@@ -131,7 +131,7 @@ class RoundProgressEvent(AgentEvent):
 class StreamLifecycleEvent(AgentEvent):
     """Describe a stream lifecycle transition"""
 
-    kind: Literal["started", "native_tools", "finished", "completed"]
+    kind: Literal["started", "preview_reset", "native_tools", "finished", "completed"]
     model: str = ""
     index: int = 1
     text: str = ""

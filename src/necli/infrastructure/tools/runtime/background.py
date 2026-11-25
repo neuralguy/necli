@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import codecs
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -18,6 +17,7 @@ from necli.core.models.background import BackgroundJobSnapshot, BackgroundTaskNo
 from necli.core.models.events import BackgroundJobEvent
 from necli.core.models.tools import ToolResult
 from necli.core.ports.events import EventSink
+from necli.infrastructure.tools.shell_process import shell_process_args, terminate_process_tree
 
 
 class _OutputBuffer:
@@ -101,17 +101,7 @@ class _Job:
 def _stop_process(*, process: subprocess.Popen, force: bool = False) -> None:
     """Signal an owned process group"""
     try:
-        if sys.platform != "win32":
-            selected_signal = signal.SIGTERM
-
-            if force:
-                selected_signal = signal.SIGKILL
-
-            os.killpg(process.pid, selected_signal)
-        elif force:
-            process.kill()
-        else:
-            process.terminate()
+        terminate_process_tree(process=process, force=force)
     except ProcessLookupError:
         return
 
@@ -327,6 +317,7 @@ class BackgroundSupervisor:
         try:
             kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=False, bufsize=0, cwd=job.cwd, env=env | {"PYTHONUNBUFFERED": "1"})
 
+            shell_command, use_shell = shell_process_args(command=job.command)
             if sys.platform != "win32":
                 kwargs.update(executable="/bin/bash", start_new_session=True)
 
@@ -335,7 +326,7 @@ class BackgroundSupervisor:
                     job.cancel_requested = True
                     raise RuntimeError("Background supervisor is closed")
 
-                process = subprocess.Popen(args=job.command, shell=True, **kwargs)
+                process = subprocess.Popen(args=shell_command, shell=use_shell, **kwargs)
                 job.process = process
 
                 for stream, stderr in ((process.stdout, False), (process.stderr, True)):
@@ -417,11 +408,15 @@ class BackgroundSupervisor:
                 job.revision += 1
         except Exception as error:
             if process is not None:
-                _stop_process(process=process, force=True)
-                process.wait()
+                try:
+                    _stop_process(process=process, force=True)
+                except (OSError, subprocess.SubprocessError) as stop_error:
+                    error = RuntimeError(f"{error}; process tree termination failed: {stop_error}")
+                else:
+                    process.wait()
 
             for reader in readers:
-                reader.join()
+                reader.join(timeout=0.1)
 
             with self._lock:
                 job.output = f"{job.buffer.snapshot()}\nError: {error}"

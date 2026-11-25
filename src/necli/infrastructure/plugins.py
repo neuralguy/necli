@@ -61,7 +61,7 @@ def _checkout(*, source: str, destination: Path) -> Path:
 
             remote = f"https://github.com/{source}.git"
 
-        subprocess.run(args=['git', 'clone', '--depth', '1', '--', remote, str(destination)], check=True, capture_output=True, text=True, timeout=120)
+        subprocess.run(args=['git', 'clone', '--depth', '1', '--', remote, str(destination)], check=True, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120)
 
     return destination
 

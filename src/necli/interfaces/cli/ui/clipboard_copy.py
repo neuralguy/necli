@@ -32,7 +32,10 @@ def copy_to_clipboard(*, text: str) -> str | None:
     if shutil.which("pbcopy"):
         candidates.append(("pbcopy", ["pbcopy"], False))
 
-    if shutil.which("clip.exe"):
+    if os.name == "nt" and shutil.which("powershell.exe"):
+        script = "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Set-Clipboard -Value ([Console]::In.ReadToEnd())"
+        candidates.append(("powershell.exe", ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], False))
+    elif shutil.which("clip.exe"):
         candidates.append(("clip.exe", ["clip.exe"], False))
 
     last_err = "no clipboard tool found (wl-copy/xclip/xsel/pbcopy/clip.exe)"
@@ -76,8 +79,11 @@ def copy_to_clipboard(*, text: str) -> str | None:
 
                 return None
 
+            if name == "clip.exe":
+                data = b"\xff\xfe" + text.encode(encoding="utf-16-le")
+
             r = subprocess.run(
-                cmd, input=data, env=env, capture_output=True, timeout=5
+                args=cmd, input=data, env=env, capture_output=True, timeout=5
             )
 
             if r.returncode == 0:

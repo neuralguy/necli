@@ -198,7 +198,7 @@ def test_completion_preview_resets_abandoned_attempt():
     stream.on_native_tool_update(chunks=[{"index": 0, "name": "finish", "args": '{"text":"Recovered"}', "reset": True}])
     assert stream._native_parser.calls[0].parsed_args() == {"text": "Recovered"}
     assert [event.text for event in events if isinstance(event, StreamChunkReceived)] == ["Abandoned", "Recovered"]
-    assert len([event for event in events if isinstance(event, StreamLifecycleEvent) and event.kind == "started"]) == 2
+    assert len([event for event in events if isinstance(event, StreamLifecycleEvent) and event.kind == "preview_reset"]) == 2
 
 
 def test_retry_publishes_completion_preview_before_accepting_attempt(monkeypatch):
@@ -334,7 +334,7 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
     if chat:
         assert isinstance(conversation.session.messages[-1], AIMessage)
     else:
-        assert requests[2].messages[0].content == "Continue executing the task or end the turn by calling finish. If your final answer is already shown, call finish without text and do not repeat it"
+        assert requests[2].messages[0].content == "Continue executing the task or end the turn by calling finish. If you already gave the answer in your previous response, call finish with no arguments ({}) and do not repeat the answer"
         assert isinstance(conversation.session.messages[-1], ToolMessage)
 
     if interactive:
