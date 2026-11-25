@@ -625,7 +625,8 @@ class ShellLayoutMixin:
             text = self._notice_text or self.overlay.hint()
 
             if text:
-                return [*prefix, ("class:hint", "  " + text)]
+                margin = "\n" * self.overlay.hint_margin_rows
+                return [*prefix, ("class:hint", margin + "  " + text)]
 
             return prefix
 
@@ -679,7 +680,7 @@ class ShellLayoutMixin:
 
         if self.overlay is not None:
             if self._notice_text or self.overlay.hint():
-                return extra + 1
+                return extra + self.overlay.hint_margin_rows + 1
 
             return extra
 

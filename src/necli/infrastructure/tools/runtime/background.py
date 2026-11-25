@@ -13,11 +13,21 @@ from dataclasses import dataclass, field
 from itertools import chain
 from typing import Literal
 
-from necli.core.models.background import BackgroundJobSnapshot, BackgroundJobState, BackgroundTaskNotification
+from necli.core.models.background import (
+    BackgroundJobSnapshot,
+    BackgroundJobState,
+    BackgroundTaskNotification,
+)
 from necli.core.models.events import BackgroundJobEvent, BackgroundJobProgress
 from necli.core.models.tools import ToolResult
 from necli.core.ports.events import EventSink
-from necli.infrastructure.tools.shell_process import shell_process_args, terminate_process_tree
+from necli.infrastructure.tools.shell_process import (
+    attach_windows_job,
+    close_windows_job,
+    resume_windows_process,
+    shell_process_args,
+    terminate_process_tree,
+)
 
 
 class _OutputBuffer:
@@ -462,6 +472,8 @@ class BackgroundSupervisor:
             shell_command, use_shell = shell_process_args(command=job.command)
             if sys.platform != "win32":
                 kwargs.update(executable="/bin/bash", start_new_session=True)
+            else:
+                kwargs["creationflags"] = 0x00000004  # CREATE_SUSPENDED
 
             with self._lock:
                 if self._closed:
@@ -469,6 +481,10 @@ class BackgroundSupervisor:
                     raise RuntimeError("Background supervisor is closed")
 
                 process = subprocess.Popen(args=shell_command, shell=use_shell, **kwargs)
+                if sys.platform == "win32":
+                    attach_windows_job(process=process)
+                    process._necli_suspended = True
+                    resume_windows_process(process=process)
 
                 for stream, stderr in ((process.stdout, False), (process.stderr, True)):
                     reader = threading.Thread(target=self._read_pipe, kwargs=dict(job=job, stream=stream, stderr=stderr), daemon=True)
@@ -524,6 +540,8 @@ class BackgroundSupervisor:
                 job.finished_at = time.monotonic()
                 job.revision += 1
         finally:
+            if process is not None:
+                close_windows_job(process=process)
             with self._lock:
                 snapshot = self._snapshot_locked(job=job)
 

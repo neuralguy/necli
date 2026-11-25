@@ -44,7 +44,7 @@ def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -
                 os.fchmod(fd, existing_mode)
             else:
                 os.chmod(tmp_name, existing_mode)
-        with os.fdopen(fd, "w", encoding=encoding) as fh:
+        with os.fdopen(fd, "w", encoding=encoding, newline="") as fh:
             # Ownership of fd has moved to the file object. Mark it invalid so
             # the exception path does not attempt to close it twice
             fd = -1

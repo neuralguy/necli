@@ -1,9 +1,7 @@
 import json
 import os
-import pty
 import subprocess
 import sys
-import termios
 from pathlib import Path
 
 import pytest
@@ -20,6 +18,9 @@ pytestmark = [pytest.mark.slow, pytest.mark.skipif(condition=sys.platform != "li
 @pytest.mark.parametrize("selection", [b"\r", b"3"])
 def test_resume_choice_preserves_archive_and_provider_context(tmp_path, selection):
     """Resume through the actual startup menu and send the complete active model context"""
+    import pty
+    import termios
+
     rig = TerminalRig(tmp_path=tmp_path, responder=lambda payload: ("continued answer", []))
     service = create_session_service(
         root=rig.home / "sessions", pricing=ModelPricingCatalog(), token_counter=CharacterCounter(),

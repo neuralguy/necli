@@ -2,16 +2,16 @@ import os
 import signal
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-from necli.interfaces.headless.command import DeferredHeadlessInvocation, run_command
-from necli.interfaces.headless.server import DeferredServeInvocation, serve_command
-from necli.interfaces.cli.commands.interactive import InteractiveInvocation, interactive
+from necli.bootstrap.process import enable_windows_virtual_terminal, initialize_process
+from necli.interfaces.cli.commands.interactive import InteractiveInvocation
+from necli.interfaces.headless.command import DeferredHeadlessInvocation, HeadlessInvocation
+from necli.interfaces.headless.server import DeferredServeInvocation
 from necli.interfaces.telegram.command import DeferredTelegramInvocation
 
 
-def _exec_composed_runtime(*, piped_input: str | None = None) -> None:
+def _exec_composed_runtime() -> None:
     """Run the statically composed runtime and preserve its exit status"""
     environment = dict(os.environ)
     root = str(Path(__file__).resolve().parents[2])
@@ -29,29 +29,13 @@ def _exec_composed_runtime(*, piped_input: str | None = None) -> None:
     args = [sys.executable, "-m", "necli.runtime", *sys.argv[1:]]
 
     if sys.platform != "win32":
-        if piped_input is None:
-            os.execvpe(file=sys.executable, args=args, env=environment)
-            return
-
-        with tempfile.TemporaryFile() as stream:
-            stream.write(piped_input.encode("utf-8"))
-            stream.seek(0)
-            os.set_inheritable(stream.fileno(), True)
-            environment["NECLI_STDIN_FD"] = str(stream.fileno())
-            os.execvpe(file=sys.executable, args=args, env=environment)
-
+        os.execvpe(file=sys.executable, args=args, env=environment)
         return
-
-    input_bytes = None
-
-    if piped_input is not None:
-        input_bytes = piped_input.encode("utf-8")
-        environment["NECLI_STDIN_PIPED"] = "1"
 
     previous_handler = signal.signal(signalnum=signal.SIGINT, handler=lambda signum, frame: None)
 
     try:
-        result = subprocess.run(args=args, env=environment, input=input_bytes, check=False)
+        result = subprocess.run(args=args, env=environment, check=False)
     finally:
         signal.signal(signalnum=signal.SIGINT, handler=previous_handler)
 
@@ -59,13 +43,16 @@ def _exec_composed_runtime(*, piped_input: str | None = None) -> None:
 
 
 def deferred_headless_invocation() -> DeferredHeadlessInvocation:
-    """Resolve a headless request by entering the separately composed process."""
-    def resolve(*, stdin_text, stdin_was_piped):
-        """Forward consumed stdin only when the original input was redirected"""
-        if stdin_was_piped:
-            return _exec_composed_runtime(piped_input=stdin_text)
+    """Compose a headless run after the command has validated its input"""
 
-        return _exec_composed_runtime()
+    def resolve() -> HeadlessInvocation:
+        """Initialize and compose the headless runtime in the current process"""
+        initialize_process(cleanup_terminal=False)
+        enable_windows_virtual_terminal()
+
+        from necli.bootstrap.headless_root import build_headless_invocation
+
+        return build_headless_invocation()
 
     return DeferredHeadlessInvocation(resolve=resolve)
 

@@ -12,6 +12,7 @@ from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.ui import prompt as prompt_module
 from necli.interfaces.cli.ui.agent import tool_view
 from necli.interfaces.cli.ui.agent.renderer_primitives import create_background_row
+from necli.interfaces.cli.ui.agent.theme_preview import render_theme_preview
 from necli.interfaces.cli.ui.agent.tool_view import _compact_patch_preview
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import get_active_theme_name, set_theme
@@ -104,6 +105,33 @@ def test_patch_context_occurrences(settings, monkeypatch, mode: str, width: int)
             assert occurrences == 2
         else:
             assert occurrences == 1
+
+
+def test_theme_preview_uses_previewed_theme_file_spacing(settings, tmp_path: Path) -> None:
+    """Read file preview spacing from the highlighted theme rather than the active theme"""
+    directory = tmp_path / "themes"
+    directory.mkdir()
+    (directory / "custom.toml").write_text(
+        data=(
+            'extend = "builtin:themes/necli.toml"\n'
+            '[spacing]\ntool_summary_indent = 3\ntool_summary_gap = 2\n'
+            'file_preview_line_number_gap = 3\nfile_preview_right_margin = 9\n'
+        ),
+        encoding="utf-8",
+    )
+    theme = settings.get(key="ui.themes")["themes/custom"]["dark"]
+    console = Console(width=50)
+
+    with use_ui_settings(settings=settings):
+        preview = Text.from_ansi(text=render_theme_preview(
+            colors=theme["colors"], width=console.width, configuration=theme,
+        ))
+
+    for source in ("def greet():", "- old = True"):
+        row = next(row for row in preview.split(separator="\n") if source in row.plain)
+        assert row.plain.startswith(f"      1   {source}")
+        assert row.get_style_at_offset(console=console, offset=console.width - 10).bgcolor is not None
+        assert row.get_style_at_offset(console=console, offset=console.width - 9).bgcolor is None
 
 
 def test_background_erase_is_nonprinting_and_keeps_terminal_sequence(settings) -> None:

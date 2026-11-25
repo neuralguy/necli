@@ -16,7 +16,6 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from rich.text import Text
 
 from necli.infrastructure.persistence.atomic import atomic_write_text
-from necli.infrastructure.session.token_counter import LocalTokenCounter
 from necli.interfaces.cli.commands import activity_display
 from necli.interfaces.cli.ui import shell as shell_module
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
@@ -154,16 +153,18 @@ async def test_completed_blocks_and_live_tail_share_one_terminal_transaction(run
 
 
 @pytest.mark.parametrize(argnames="busy", argvalues=[False, True])
-async def test_ctrl_o_clears_old_screen_before_replaying_history(running_shell, monkeypatch, busy):
-    """Clear visible rows and scrollback in order through the live replay path"""
+@pytest.mark.parametrize(argnames="expanded", argvalues=[False, True])
+async def test_ctrl_o_clears_old_screen_and_replays_with_mode_budget(running_shell, monkeypatch, busy, expanded):
+    """Clear scrollback and retain a large visible block only within the selected mode's budget"""
     shell, stream, frame = running_shell
     projection = CliAgentProjection()
-    projection.render_store.add_user(text="OLD_PREFIX " * 100_000)
+    projection.expanded_preview = not expanded
+    projection.render_store.add_user(text="OLDER_THAN_FULL_BUDGET " * 30_000)
+    projection.render_store.add_user(text="VISIBLE_IN_FULL_MODE " * 7_000)
     projection.render_store.add_user(text="RESTORED_HISTORY")
     projection.render_store.add(kind="raw_console", payload={"command": "/stats", "output": "Session statistics\n"})
     state = SimpleNamespace(
         projection=projection, shell=shell, agent_queue=SimpleNamespace(busy=busy),
-        session=SimpleNamespace(token_counter=LocalTokenCounter()),
         frontend_services=SimpleNamespace(diagnostics=SimpleNamespace(record=Mock())),
     )
     monkeypatch.setattr(target=activity_display, name="_refresh_status", value=lambda *, state: None)
@@ -186,7 +187,8 @@ async def test_ctrl_o_clears_old_screen_before_replaying_history(running_shell, 
         assert "\x1b[3J\x1b[H\x1b[2J" not in transfer
         assert transfer.index("\x1b[3J") < transfer.index("RESTORED_HISTORY")
         assert transfer.count("RESTORED_HISTORY") == 1
-        assert "OLD_PREFIX" not in transfer
+        assert transfer.count("VISIBLE_IN_FULL_MODE") == 7_000 * expanded
+        assert "OLDER_THAN_FULL_BUDGET" not in transfer
         assert "OLD_TERMINAL_ROW" not in transfer
         assert "/stats" not in transfer
         assert "Session statistics" not in transfer

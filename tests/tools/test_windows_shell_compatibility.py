@@ -28,6 +28,43 @@ def test_windows_shell_uses_power_shell_with_utf8(monkeypatch):
     assert "$LASTEXITCODE" not in command[-1]
 
 
+def test_windows_resume_uses_process_handle_not_closed_popen_thread(monkeypatch):
+    """Resume suspended Popen children through their still-open process handle."""
+    monkeypatch.setattr(shell_process.sys, "platform", "win32")
+    calls = []
+
+    class Function:
+        def __call__(self, handle):
+            calls.append(handle)
+            return 0
+
+    resume = Function()
+    monkeypatch.setattr(shell_process.ctypes, "WinDLL", lambda name: SimpleNamespace(NtResumeProcess=resume), raising=False)
+    process = SimpleNamespace(_handle=0x123456789, _necli_suspended=True)
+
+    shell_process.resume_windows_process(process=process)
+
+    assert len(calls) == 1 and calls[0].value == 0x123456789
+    assert resume.argtypes == [shell_process.ctypes.c_void_p]
+    assert resume.restype is shell_process.ctypes.c_long
+    assert process._necli_suspended is False
+
+
+def test_windows_resume_failure_preserves_suspended_state(monkeypatch):
+    """Surface resume errors so callers can terminate and clean the owned job."""
+    monkeypatch.setattr(shell_process.sys, "platform", "win32")
+    monkeypatch.setattr(
+        shell_process.ctypes, "WinDLL",
+        lambda name: SimpleNamespace(NtResumeProcess=lambda handle: -1), raising=False,
+    )
+    process = SimpleNamespace(_handle=123, _necli_suspended=True)
+
+    with pytest.raises(OSError, match="NtResumeProcess"):
+        shell_process.resume_windows_process(process=process)
+
+    assert process._necli_suspended is True
+
+
 def test_windows_hooks_share_shell_and_environment(monkeypatch, tmp_path):
     """Use identical shell and encoding contracts for both hook modes"""
     monkeypatch.setattr(shell_process.sys, "platform", "win32")

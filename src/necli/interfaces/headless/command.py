@@ -7,24 +7,29 @@ import os
 import select
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import click
 
 if sys.platform == "win32":
     import msvcrt
 
-from necli.core.models.agent_events import ToolFinished
 from necli.application.agent.requests import AgentRunRequest
 from necli.application.conversation import ApiSession
-from necli.interfaces.headless.projection import HeadlessProjection
-from necli.interfaces.headless.bootstrap import HeadlessRunDependencies, configure_headless_model, create_headless_run
-from necli.interfaces.headless.presenter import emit_tool_progress, summary_line
 from necli.core.models.agent import ModelSelection, UserRequest
+from necli.core.models.agent_events import ToolFinished
 from necli.core.models.events import AgentEvent
 from necli.core.ports.frontend_settings import PermissionSettings
+from necli.interfaces.headless.bootstrap import (
+    HeadlessRunDependencies,
+    configure_headless_model,
+    create_headless_run,
+)
+from necli.interfaces.headless.presenter import emit_tool_progress, summary_line
+from necli.interfaces.headless.projection import HeadlessProjection
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -39,9 +44,9 @@ class HeadlessInvocation:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DeferredHeadlessInvocation:
-    """Defer composition until a headless command actually executes."""
+    """Defer composition until a headless command actually executes"""
 
-    resolve: Callable[..., HeadlessInvocation]
+    resolve: Callable[[], HeadlessInvocation]
 
 
 class _HeadlessEventHandler(HeadlessProjection):
@@ -107,15 +112,6 @@ def _read_stdin_if_piped(*, has_prompt: bool = False) -> str:
     For stdin-only commands, keep the blocking read so `producer | necli run`
     still waits for the producer to finish.
     """
-    descriptor = os.environ.pop("NECLI_STDIN_FD", None)
-
-    if descriptor is not None:
-        with os.fdopen(int(descriptor), "r", encoding="utf-8", errors="replace") as stream:
-            return stream.read().strip()
-
-    if os.environ.pop("NECLI_STDIN_PIPED", None) is not None:
-        return sys.stdin.read().strip()
-
     if sys.stdin.isatty():
         return ""
 
@@ -205,7 +201,7 @@ def run_command(ctx: click.Context, prompt: tuple[str, ...], model: str | None, 
         _fail(message="empty prompt, pass it as an argument or through stdin", json_output=json_output)
 
     if isinstance(ctx.obj, DeferredHeadlessInvocation):
-        ctx.obj = ctx.obj.resolve(stdin_text=stdin_text, stdin_was_piped=not sys.stdin.isatty())
+        ctx.obj = ctx.obj.resolve()
 
     if not isinstance(ctx.obj, HeadlessInvocation):
         raise click.ClickException("Headless invocation dependencies must be supplied by composition")

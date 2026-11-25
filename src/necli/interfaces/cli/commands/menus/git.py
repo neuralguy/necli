@@ -473,6 +473,7 @@ def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnos
 class GitOverlay(Overlay):
     """Present worktree, diff, commit, and reset interactions"""
 
+    hint_margin_rows = 1
     expand_height = True
     restore_input_to_bottom = True
 

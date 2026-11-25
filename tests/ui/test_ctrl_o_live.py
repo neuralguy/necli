@@ -16,21 +16,24 @@ from necli.core.models.agent_events import (
     StreamChunkReceived,
     StreamLifecycleEvent,
 )
-from necli.infrastructure.session.token_counter import LocalTokenCounter
+from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.cli.commands import activity_display
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.agent.shell_scope import bind_shell, reset_shell
+from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.rendering import RichBridge
 from necli.interfaces.cli.ui.shell_keys import ShellKeyBindings
 from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
+from necli.interfaces.shared.localization import Localization
 
 
 class LiveShell(ShellOutputMixin):
     """Exercise live providers and keyboard handling with captured static output"""
 
-    def __init__(self):
+    def __init__(self, *, settings):
         """Initialize the output channels required by stream rendering"""
+        self.ui = UiDependencies(settings=settings, localization=Localization(settings=settings), display=None)
         self.app = None
         self.overlay = None
         self._dynamic = {}
@@ -62,18 +65,20 @@ class LiveShell(ShellOutputMixin):
 @pytest.mark.parametrize("phase", ["reasoning", "answer", "shell", "patch"])
 async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
     """Toggle through real key input without losing or duplicating live output"""
-    shell = LiveShell()
+    shell = LiveShell(settings=bound_ui_settings)
     projection = CliAgentProjection()
-    projection.render_store.add_user(text="OLD_PREFIX " * 100_000)
+    projection.render_store.add_user(text="visible-before-scan")
+    projection.render_store.add_scan_group(pairs=[(
+        ToolCall(id="scan", command="read", tool_name="read", args={"path": "large-result.txt"}),
+        ToolResult(name="read", status="ok", output="HIDDEN_RESULT " * 120_000, source_call_id="scan"),
+    )])
     projection.render_store.add_user(text="question")
-    projection.render_store.add(kind="raw_console", payload={"command": "/stats", "output": "Session statistics\n"})
     answer = "\n".join(f"answer-line-{index}" for index in range(80))
     arguments = '{"command":"live command\\nnext command","background":true}'
     patch_arguments = '{"path":"sample.py","patches":[{"find":"first old line","replace":"first new line"},{"find":"old line","replace":"new line'
     diagnostics = []
     state = SimpleNamespace(
         projection=projection,
-        session=SimpleNamespace(token_counter=LocalTokenCounter()),
         shell=shell,
         agent_queue=SimpleNamespace(busy=True),
         frontend_services=SimpleNamespace(
@@ -153,10 +158,10 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
 
             output = Text.from_ansi(text="".join(shell.output)).plain
             assert not diagnostics or all(event["level"] != "error" for event in diagnostics)
-            assert "OLD_PREFIX" not in output
+            assert output.count("visible-before-scan") == 3
+            assert output.count("large-result.txt") == 2
             assert output.count("question") == 3
-            assert "/stats" not in output
-            assert "Session statistics" not in output
+            assert "HIDDEN_RESULT" not in output
 
             if phase == "reasoning":
                 assert "live thought" not in output

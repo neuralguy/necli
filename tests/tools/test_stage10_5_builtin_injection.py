@@ -154,6 +154,47 @@ async def test_subagent_cancellation_queues_worker_marker_without_wakeup(tmp_pat
         supervisor.close()
 
 
+async def test_cancellation_waits_for_subagent_archive_before_releasing_run(tmp_path, monkeypatch):
+    """Join an ongoing archive write without delivering a result after cancellation"""
+    supervisor = BackgroundSupervisor(event_sink=NullEventSink())
+    tool = subagent_tool(tmp_path=tmp_path, background=True, supervisor=supervisor)
+    tool.mode = "agent"
+    archive_started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def save(*, run_id):
+        """Hold the archive until the caller has requested cancellation"""
+        assert run_id == result.data["subagent_run_id"]
+        archive_started.set()
+        await release.wait()
+        return ()
+
+    tool.save_run = save
+    monkeypatch.setattr(target=subagent_module, name="SubagentOrchestrator", value=Mock(return_value=Mock(
+        run=AsyncMock(return_value=[SubagentResult(task_index=0, response="done")]), run_dir=None, merge_status="",
+    )))
+    monkeypatch.setattr(target=subagent_module, name="resolve_subagent_task_model", value=Mock(return_value=("provider", "helper")))
+    result = await tool.execute(call=ToolCall(command="delegate", tool_name="subagent", args={"prompt": "inspect", "role": "scout", "label": "find"}))
+    task = next(iter(tool.background_tasks))
+
+    try:
+        await asyncio.wait_for(fut=archive_started.wait(), timeout=5)
+        task.cancel()
+        await asyncio.sleep(delay=0)
+        assert not task.done()
+        assert supervisor.drain() == []
+    finally:
+        release.set()
+        with pytest.raises(expected_exception=asyncio.CancelledError):
+            await task
+        supervisor.close()
+
+    assert supervisor.drain() == []
+    assert tool.event_sink.emit.call_args.kwargs["event"] == subagent_module.SubagentRunArchiveCompleted(
+        run_id=result.data["subagent_run_id"], saved=True,
+    )
+
+
 @pytest.mark.parametrize("failure", [False, True])
 @pytest.mark.asyncio
 async def test_subagent_background_publication(tmp_path, monkeypatch, failure):

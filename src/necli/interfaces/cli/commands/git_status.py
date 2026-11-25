@@ -107,6 +107,8 @@ def _numstat(workdir: str | None, extra: list[str], *, on_error: Callable[[str, 
             cwd=workdir,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=2,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -158,6 +160,8 @@ def _query_git(workdir: str | None, *, on_error: Callable[[str, Exception], None
             cwd=workdir,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=2,
         )
     except (OSError, subprocess.SubprocessError) as exc:

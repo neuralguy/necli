@@ -167,6 +167,7 @@ def make_subagent_handler_factory(
         tool = SubagentTool(
             model=model, working_directory=Path(context.working_dir),
             event_sink=CompositeEventSink(sinks=(context.subagent_activity, context.event_handler)),
+            save_run=context.save_subagent_run,
             max_concurrency=context.subagent_max_concurrency,
             background_tasks=context.background_tasks, background=background,
             background_supervisor=context.background_manager,

@@ -7,15 +7,23 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from necli.infrastructure.configuration.logger import debug, logger
+
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.core.ports.background import BackgroundProcessControl
 from necli.core.ports.cancellation import CancellationSource
+from necli.infrastructure.configuration.logger import debug, logger
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
-from necli.infrastructure.tools.shell_process import shell_process_args, terminate_process_tree
+from necli.infrastructure.tools.shell_process import (
+    attach_windows_job,
+    close_windows_job,
+    resume_windows_process,
+    shell_process_args,
+    terminate_process_tree,
+    windows_suspended_creation_flags,
+)
 
 _FOREGROUND_TIMEOUT_SECONDS = 60
 SUBAGENT_FOREGROUND_TIMEOUT_SECONDS = 300
@@ -277,9 +285,15 @@ def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, worki
     if sys.platform != "win32":
         run_kwargs["executable"] = "/bin/bash"
         run_kwargs["start_new_session"] = True
+    else:
+        run_kwargs["creationflags"] = windows_suspended_creation_flags()
 
     try:
         process = subprocess.Popen(args=shell_command, shell=use_shell, **run_kwargs)
+        if sys.platform == "win32":
+            attach_windows_job(process=process)
+            process._necli_suspended = True
+            resume_windows_process(process=process)
         try:
             stdout, stderr = process.communicate(timeout=foreground_timeout)
         except subprocess.TimeoutExpired:
@@ -288,7 +302,10 @@ def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, worki
                 partial_stdout, partial_stderr = process.communicate(timeout=2)
             except subprocess.TimeoutExpired:
                 _terminate_process_group(process=process, force=True)
-                partial_stdout, partial_stderr = process.communicate()
+                try:
+                    partial_stdout, partial_stderr = process.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    partial_stdout, partial_stderr = "", ""
 
             logger.warning(
                 f"Shell timed out after {foreground_timeout} seconds: {command[:200]!r}"
@@ -348,6 +365,9 @@ def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, worki
             exit_code=-1,
             command=command,
         )
+    finally:
+        if "process" in locals() and process is not None:
+            close_windows_job(process=process)
 
 
 class ShellTool:

@@ -2,27 +2,20 @@ from __future__ import annotations
 
 import time
 
-try:
-    from ddgs import DDGS
-except ImportError:  # Optional search backend.
-    DDGS = None
-
-
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolDescriptor, ToolPolicy
-from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.infrastructure.configuration.logger import logger
-from necli.core.models.tools import ToolCall, ToolResult
+from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 _MAX_RETRIES = 2
 
 
 def _search_with_retry(query: str, max_results: int) -> list:
     """Search the web and retry transient failures before the final attempt."""
-    if DDGS is None:
-        raise RuntimeError("web search requires the optional ddgs package")
+    from ddgs import DDGS
+
     for attempt in range(_MAX_RETRIES):
         try:
             return DDGS().text(query=query, max_results=max_results)

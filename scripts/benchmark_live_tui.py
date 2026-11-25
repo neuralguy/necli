@@ -29,7 +29,7 @@ def _load_baseline(revision: str):
     for current in (stream_parser, stream_blocks, stream_view, stream_projection):
         module = ModuleType(name=current.__name__)
         path = Path(current.__file__).relative_to(Path.cwd())
-        source = subprocess.check_output(args=["git", "show", f"{revision}:{path}"])
+        source = subprocess.check_output(args=["git", "show", f"{revision}:{path.as_posix()}"])
 
         with patch.dict(in_dict=sys.modules, values={**originals, current.__name__: module}):
             exec(compile(source, str(path), "exec"), module.__dict__)

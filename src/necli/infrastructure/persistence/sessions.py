@@ -13,7 +13,7 @@ from typing import Any
 
 import necli.infrastructure.providers.model_catalog as app_models
 from necli.core.models.session import CompressionBoundary as CompressionRecord
-from necli.core.models.session import SessionSearchMatch, SessionSearchResult, SessionSnapshot
+from necli.core.models.session import SessionSearchMatch, SessionSearchResult, SessionSnapshot, SubagentRunArchive
 from necli.core.models.usage import accumulate_usage, cache_cost_params, input_cost_with_cache
 from necli.core.ports.session_notes import SessionNotesSource
 from necli.core.ports.tokens import TokenCounter
@@ -21,7 +21,7 @@ from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import safe_child_path
 from necli.infrastructure.persistence.atomic import atomic_write_json, sync_directory
 from necli.infrastructure.persistence.session_journal import (
-    append_event,
+    append_events,
     compact_events,
     lock_journal,
     read_events,
@@ -244,6 +244,20 @@ def _compressed_total_cost(data: dict) -> float:
         return 0.0
 
 
+def _decode_subagent_run(*, payloads: SessionPayloads, session_id: str, event: dict) -> SubagentRunArchive:
+    """Resolve compact completion metadata without loading worker logs"""
+    terminal = event["terminal"]
+
+    if terminal is not None:
+        terminal = {**terminal, "buffers": [payloads.decode_mapping(session_id=session_id, data=buffer) for buffer in terminal["buffers"]]}
+
+    return SubagentRunArchive(
+        task=payloads.decode_mapping(session_id=session_id, data=event["task"]),
+        terminal=terminal,
+        telegram=tuple(payloads.reference(session_id=session_id, key=key) for key in event["telegram"]),
+    )
+
+
 def _save_history(session: Any, *, directory: Path) -> list[dict]:
     """Write a session's complete history to its storage directory"""
     payloads = SessionPayloads(root=directory.parent)
@@ -316,7 +330,7 @@ def _save_session(session: Any, *, directory: Path) -> None:
             save_session_notes(session=session, directory=directory)
 
         sync_directory(directory=directory)
-        compact_events(directory=directory, events=events, messages=messages, position=session.journal_position)
+        compact_events(directory=directory, events=events, messages=messages, position=session.journal_position, saved_subagent_runs={run["id"] for run in session.task_runs})
         logger.debug(
             f"session.save: {session.id[:16]} messages={len(session.messages)} "
             f"cost=${session.total_cost:.4f}"
@@ -460,6 +474,11 @@ def _load_from_dir(session_dir: Path, *, data: dict, events: list[dict], session
 
         if isinstance(raw_subagent_runs, list):
             session.subagent_runs = [{**run, "buffers": [payloads.decode_mapping(session_id=session.id, data=buffer) for buffer in run.get("buffers", [])]} for run in raw_subagent_runs if isinstance(run, dict)]
+
+        for event in events:
+            if event["kind"] == "subagent_run_finished":
+                archive = _decode_subagent_run(payloads=payloads, session_id=session.id, event=event)
+                session.apply_subagent_archive(task=archive.task, terminal=archive.terminal)
     # Restore unsaved last-response tokens from the final assistant message
     for m in reversed(session.messages):
         if m.role == "assistant":
@@ -1458,6 +1477,20 @@ class JsonSessionRepository:
 
         return self.snapshot_factory(session=session)
 
+    def append_subagent_run(self, *, session_id: str, run_id: str, completion: dict) -> SubagentRunArchive:
+        """Write immutable logs before atomically checkpointing their references"""
+        payloads = SessionPayloads(root=self.root)
+        task = payloads.encode_mapping(session_id=session_id, data=completion["task"], fields={"workers", "results", "phases"})
+        terminal = completion.get("terminal")
+
+        if terminal is not None:
+            terminal = {**terminal, "buffers": [payloads.encode_mapping(session_id=session_id, data=buffer, fields={"prompt", "streaming_text", "response_history", "tool_events", "error"}) for buffer in terminal["buffers"]]}
+
+        telegram = [payloads.write(session_id=session_id, payload=buffer) for buffer in completion.get("telegram", ())]
+        event = {"kind": "subagent_run_finished", "run_id": run_id, "task": task, "terminal": terminal, "telegram": telegram}
+        self.append_events(session_id=session_id, events=(event,))
+        return _decode_subagent_run(payloads=payloads, session_id=session_id, event=event)
+
     def read_payload(self, *, session_id: str, key: str) -> dict:
         """Read one complete archive detail without retaining it"""
         return SessionPayloads(root=self.root).read(session_id=session_id, key=key)
@@ -1466,9 +1499,9 @@ class JsonSessionRepository:
         """Commit an immutable archive detail before releasing live owners"""
         return SessionPayloads(root=self.root).write(session_id=session_id, payload=payload)
 
-    def append_event(self, *, session_id: str, event: dict) -> int:
-        """Commit a record to the session journal and return its sequence"""
-        return append_event(directory=self.location(session_id=session_id), event=event)
+    def append_events(self, *, session_id: str, events: tuple[dict, ...]) -> int:
+        """Commit a batch to the session journal and return its last sequence"""
+        return append_events(directory=self.location(session_id=session_id), events=events)
 
     def save_notes(self, *, session_id: str, session: SessionNotesSource) -> None:
         """Refresh derived continuity notes without replacing the session snapshot"""

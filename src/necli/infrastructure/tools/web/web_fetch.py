@@ -6,19 +6,12 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
-try:
-    import trafilatura
-except ImportError:  # Optional web-page extraction backend.
-    trafilatura = None
-
-
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolDescriptor, ToolPolicy
-from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.infrastructure.configuration.logger import logger
-from necli.core.models.tools import ToolCall, ToolResult
+from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 _MAX_RETRIES = 2
 
@@ -53,16 +46,16 @@ def _cache_put(url: str, payload: object) -> None:
 
 
 def _fetch_with_retry(url: str) -> str | None:
-    """Fetch a page with trafilatura and retry failures before the final attempt."""
-    if trafilatura is None:
-        raise RuntimeError("web fetch requires the optional trafilatura package")
+    """Download a page and retry failures before the final attempt"""
+    from trafilatura import fetch_url
+
     for attempt in range(_MAX_RETRIES):
         try:
-            return trafilatura.fetch_url(url=url)
+            return fetch_url(url=url)
         except Exception:
             time.sleep(attempt + 1)
 
-    return trafilatura.fetch_url(url=url)
+    return fetch_url(url=url)
 
 
 def _fetch_raw_html(url: str) -> str | None:
@@ -101,21 +94,20 @@ def _page_title(html: str) -> str | None:
 
 def _fetch_page(url: str) -> tuple[str | None, str | None]:
     """Fetch a page title with extracted readable text, using the payload cache."""
-    if trafilatura is None:
-        return None, "[fetch error: web fetch requires the optional trafilatura package]"
-
     cached = _cache_get(url=url)
     if isinstance(cached, tuple):
         logger.debug(f"web_fetch cache hit | url={url!r}")
         return cached
 
     try:
+        from trafilatura import extract
+
         downloaded = _fetch_with_retry(url=url)
         if not downloaded:
             return None, None
 
         title = _page_title(html=downloaded)
-        text = trafilatura.extract(
+        text = extract(
             filecontent=downloaded,
             include_links=False,
             include_tables=True,

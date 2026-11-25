@@ -44,7 +44,7 @@ def read_events(*, directory: Path, include_worker_tools: bool = True, include_c
                 logger.warning(f"session journal has an interrupted final write: {path}")
                 return
 
-            if not include_worker_tools and line.startswith((b'{"kind":"subagent_tool_started",', b'{"kind":"subagent_tool_finished",')):
+            if not include_worker_tools and line.startswith((b'{"kind":"subagent_tool_started",', b'{"kind":"subagent_tool_finished",', b'{"kind":"subagent_run_finished",')):
                 continue
 
             event = json.loads(s=line)
@@ -72,8 +72,8 @@ def _end_position(*, stream: BinaryIO, size: int) -> int:
     return 0
 
 
-def append_event(*, directory: Path, event: dict) -> int:
-    """Append and synchronize one record without serializing the conversation archive"""
+def append_events(*, directory: Path, events: tuple[dict, ...]) -> int:
+    """Append ordered records and synchronize the batch without serializing the archive"""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "journal.jsonl"
 
@@ -81,9 +81,9 @@ def append_event(*, directory: Path, event: dict) -> int:
         history = directory / "history.json"
 
         if not history.exists():
-            atomic_write_json(path=history, data={**event.get("metadata", {}), "messages": []})
+            atomic_write_json(path=history, data={**events[0].get("metadata", {}), "messages": []})
 
-        with path.open(mode="a+b") as stream:
+        with path.open(mode="a+b", buffering=0) as stream:
             stream.seek(0, os.SEEK_END)
             size = stream.tell()
             position = 0
@@ -111,16 +111,25 @@ def append_event(*, directory: Path, event: dict) -> int:
                 if size:
                     position = _end_position(stream=stream, size=size)
 
-            position += 1
-            stream.write(_line(event=event, position=position).encode(encoding="utf-8"))
-            stream.flush()
-            os.fsync(stream.fileno())
+            data = "".join(
+                _line(event=event, position=sequence)
+                for sequence, event in enumerate(events, start=position + 1)
+            ).encode(encoding="utf-8")
 
-        if not size:
-            sync_directory(directory=directory)
-            sync_directory(directory=directory.parent)
+            try:
+                if stream.write(data) != len(data):
+                    raise OSError(f"Incomplete journal batch write: {path}")
 
-    return position
+                os.fsync(stream.fileno())
+
+                if not size:
+                    sync_directory(directory=directory)
+                    sync_directory(directory=directory.parent)
+            except OSError:
+                stream.truncate(size)
+                raise
+
+    return position + len(events)
 
 
 def unresolved_events(*, events: Iterable[dict]) -> tuple[dict | None, dict[str, dict]]:
@@ -155,7 +164,7 @@ def unresolved_events(*, events: Iterable[dict]) -> tuple[dict | None, dict[str,
     return stream, pending
 
 
-def compact_events(*, directory: Path, events: list[dict], messages: list[dict], position: int) -> None:
+def compact_events(*, directory: Path, events: list[dict], messages: list[dict], position: int, saved_subagent_runs: set[str]) -> None:
     """Retain unresolved main activity and every event beyond the snapshot boundary"""
     path = directory / "journal.jsonl"
 
@@ -170,7 +179,12 @@ def compact_events(*, directory: Path, events: list[dict], messages: list[dict],
     if stream is not None and not any(message["id"] == stream["id"] for message in messages):
         retained.insert(0, stream)
 
-    retained.extend(event for event in events if event["kind"] != "checkpoint" and event.get("position", 0) > position)
+    for event in events:
+        if event["kind"] == "subagent_run_finished":
+            if event["run_id"] not in saved_subagent_runs:
+                retained.append(event)
+        elif event["kind"] != "checkpoint" and event.get("position", 0) > position:
+            retained.append(event)
     watermark = max(position, max((event.get("position", 0) for event in events), default=0))
     retained.append({"kind": "checkpoint", "position": watermark})
     text = "".join(_line(event=event, position=event.get("position", 0)) for event in retained)
@@ -180,7 +194,7 @@ def compact_events(*, directory: Path, events: list[dict], messages: list[dict],
 
 def unapplied_progress(*, events: Iterable[dict], position: int) -> Iterator[dict]:
     """Yield worker events not included in the supplied snapshot"""
-    return (event for event in events if event["kind"].startswith("subagent_") and event["position"] > position)
+    return (event for event in events if event["kind"] in {"subagent_tool_started", "subagent_tool_finished", "subagent_usage"} and event["position"] > position)
 
 
 def recover_history(*, events: list[dict], data: dict) -> dict:

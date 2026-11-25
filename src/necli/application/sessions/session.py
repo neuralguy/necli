@@ -193,6 +193,7 @@ class Session:
         self.task_runs: list[dict] = []
         self.archive_payload: Callable[..., object] | None = None
         self.subagent_runs: list[dict] = []
+        self.pending_subagent_runs: dict[str, dict] = {}
         self.subagent_activity: list[dict] = []
         self.subagent_usage: dict[str, dict[str, int]] = {}
         self.accounting = UsageAccounting(pricing=pricing)
@@ -698,11 +699,25 @@ class Session:
             worker.setdefault("usage_samples", []).append((event["timestamp"], event["model"], event["usage"]))
             self.add_subagent_usage(model=event["model"], **event["usage"])
         elif event["kind"] == "subagent_tool_started":
-            worker["calls"].append(event["call"])
+            worker["calls"].append(event["call"].copy())
         else:
             call = worker["calls"][event["call_index"]]
             call.update(finished_at=event["finished_at"], completion_order=event["completion_order"], result=event["result"])
             worker["completed_calls"] = worker.get("completed_calls", 0) + 1
+
+    def apply_subagent_archive(self, *, task: ArchivedMapping, terminal: dict | None) -> None:
+        """Merge a durable completion without changing dialogue or worker accounting"""
+        run_id = task["id"]
+
+        if not any(run["id"] == run_id for run in self.task_runs):
+            self.task_runs.append(task)
+
+        if terminal is not None and not any(run.get("run_id") == run_id for run in self.subagent_runs):
+            self.subagent_runs.append(terminal)
+
+        for worker in self.subagent_activity:
+            if worker["run_id"] == run_id:
+                worker["finished"] = True
 
     def add_subagent_run(self, run: dict) -> None:
         """Append one completed subagent run to the session archive"""

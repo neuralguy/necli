@@ -487,7 +487,35 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
             args=["worktree", "add", "-b", branch, str(worktree_path), base_sha],
             cwd=str(root),
         )
-        _setup_symlinks(worktree=worktree_path, root=root)
+        try:
+            _setup_symlinks(worktree=worktree_path, root=root)
+        except Exception as setup_error:
+            rollback_errors: list[str] = []
+            lease = WorkspaceLease(
+                path=worktree_path,
+                branch=branch,
+                run_id=run_id,
+                index=index,
+                base_sha=base_sha,
+            )
+            try:
+                self._cleanup_worktree(root=root, lease=lease)
+            except Exception as cleanup_error:
+                rollback_errors.append(f"worktree cleanup failed: {cleanup_error}")
+
+            if not worktree_path.exists():
+                code, _, error = _run_git(
+                    args=["branch", "-D", branch], cwd=str(root), check=False,
+                )
+                if code:
+                    rollback_errors.append(f"branch cleanup failed: {error or branch}")
+            else:
+                rollback_errors.append(f"worktree remains at {worktree_path}")
+
+            detail = f"Worktree setup failed for {branch}: {setup_error}"
+            if rollback_errors:
+                detail += "; rollback incomplete: " + "; ".join(rollback_errors)
+            raise WorkspaceSetupError(detail) from setup_error
         logger.info(
             f"Created worktree for subagent {index + _SUBAGENT_INDEX_OFFSET}: {worktree_path} "
             f"on {branch} from {base_sha[:8]}"

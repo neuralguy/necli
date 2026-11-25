@@ -2,22 +2,16 @@ import asyncio
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
+
 from rich.text import Text
 
 from necli.application.agent.context import get_current_context, set_current_context
 from necli.application.agent.lifecycle_operations import partition_background_results
-from necli.application.attachment_context import append_attachment_context
-from necli.core.models.telegram import IncomingDocument
-from necli.core.models.agent import AgentMode, UserRequest
 from necli.application.agent.requests import AgentRunRequest
-from necli.interfaces.cli.commands.helpers import _print_response_separator, _run_with_interrupt
-from necli.interfaces.cli.commands.maintenance_tasks import (
-    _apply_pending_round_compress,
-    _maybe_auto_compress,
-    _maybe_launch_recap,
-    _schedule_recap_output,
-)
-from necli.interfaces.cli.commands.mentor_review import _clear_mentor, _evaluate_completed_mentor
+from necli.application.attachment_context import append_attachment_context
+from necli.core.models.agent import AgentMode, UserRequest
+from necli.core.models.telegram import IncomingDocument
+from necli.core.ports.events import CompositeEventSink
 from necli.interfaces.cli.commands.activity_display import (
     _diagnose,
     _notify_turn_done,
@@ -25,18 +19,25 @@ from necli.interfaces.cli.commands.activity_display import (
     _set_activity_status,
     _turn_paused_for_background,
 )
-from necli.interfaces.cli.commands.terminal_state import InteractiveState
-from necli.interfaces.cli.commands.mentor import MentorEvaluation
-from necli.interfaces.cli.commands.git_status import build_status_line
-from necli.interfaces.shared.localization import Localization
-from necli.interfaces.shared.telegram_documents import save_telegram_documents
-from necli.interfaces.cli.ui.configuration.themes import t as theme_color
-from necli.core.ports.events import CompositeEventSink
 from necli.interfaces.cli.commands.agent_presentation import create_run_presenter
+from necli.interfaces.cli.commands.git_status import build_status_line
+from necli.interfaces.cli.commands.helpers import _print_response_separator, _run_with_interrupt
+from necli.interfaces.cli.commands.maintenance_tasks import (
+    _apply_pending_round_compress,
+    _maybe_auto_compress,
+    _maybe_launch_recap,
+    _schedule_recap_output,
+)
+from necli.interfaces.cli.commands.mentor import MentorEvaluation
+from necli.interfaces.cli.commands.mentor_review import _clear_mentor, _evaluate_completed_mentor
+from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
+from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.file_context import expand_at_references
 from necli.interfaces.cli.ui.submissions import SUBMIT_BG_RESUME
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
+from necli.interfaces.shared.localization import Localization
+from necli.interfaces.shared.telegram_documents import save_telegram_documents
 
 
 async def _save_image_descriptions(*, state: InteractiveState) -> None:
@@ -414,6 +415,8 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
         )
     )
     agent_context = agent_run.context
+    cancelled = False
+    resume_failed = False
 
     try:
         with use_cli_projection(projection=state.projection):
@@ -440,13 +443,15 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
             if shell is not None:
                 shell.submissions.put_nowait(item=(SUBMIT_BG_RESUME, None))
     except Exception as exc:
+        resume_failed = True
+        state.background_resume_blocked = True
         _diagnose(state=state, level="error", event_name="terminal.resume_failed", message="Background-resume turn failed", error=exc)
         if state.shell is not None:
             state.shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=theme_color(role="error", settings=state.frontend_services.settings)))
         _set_activity_status(state=state, status="idle")
     finally:
         if tg_bridge is not None and tg_bridge.is_running:
-            await tg_bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled))
+            await tg_bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled or resume_failed))
 
         await _save_image_descriptions(state=state)
 

@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from necli.application.agent.subagent_api import _ApiSubagentRunner, run_api_subagents, resolve_subagent_task_model
-from necli.application.agent.subagents.scheduler import SubagentScheduler
+from necli.application.agent.subagents.scheduler import MIN_SUBAGENT_NETWORK_TIMEOUT, SubagentScheduler
 from necli.application.agent.subagents.integration_review import assess_integration_review
 from necli.application.agent.subagents.changes import TaskChanges
 from necli.application.model_request_scope import model_request_scope
@@ -139,7 +139,7 @@ class SubagentOrchestrator:
         worker.prompt = self._merge_context(target=target, sources=sources, results=results)
         self._register_worker(worker=worker, label="Merge branches", phase=phase)
         try:
-            async with model_request_scope():
+            async with model_request_scope(min_network_timeout=MIN_SUBAGENT_NETWORK_TIMEOUT):
                 last_error = "No integrated commits"
 
                 for attempt in range(4):
@@ -255,7 +255,7 @@ class SubagentOrchestrator:
         self._register_worker(worker=worker, label="Integration verify", phase="Integration verify")
         report = ""
         try:
-            async with model_request_scope():
+            async with model_request_scope(min_network_timeout=MIN_SUBAGENT_NETWORK_TIMEOUT):
                 response, iterations, error = await self._run_bound_worker(worker=worker, start=worker.run)
 
             if error:

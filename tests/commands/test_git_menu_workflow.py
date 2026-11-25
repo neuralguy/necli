@@ -283,6 +283,25 @@ class LiveShell(ShellLayoutMixin):
         self._static_queue = []
         self.invalidate = Mock()
 
+
+@pytest.mark.parametrize("notice", ["", "Git action complete"])
+def test_git_footer_reserves_a_blank_row_before_text(bound_ui_settings, notice):
+    """Keep Git footer text visible on the row after its blank separator"""
+    shell = LiveShell()
+    shell._confirm_exit_until = None
+    shell._notice_text = notice
+    shell.overlay = menu.GitOverlay(
+        snapshot=GitSnapshot(root=".", branch="main", files=[]),
+        commits=[],
+        git=Mock(),
+        diagnostics=Sink(),
+    )
+    expected = notice or shell.overlay.hint()
+    rows = "".join(text for _, text in shell._below_fragments()).splitlines()
+    assert rows == ["", f"  {expected}"]
+    assert shell._below_height() == len(rows)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action_name", ["commit", "stash"])
 @pytest.mark.parametrize("leave_changes", [False, True])

@@ -4,6 +4,7 @@ from io import StringIO
 
 import pytest
 from rich.console import Console
+from rich.text import Text
 
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.cli.ui.agent import tool_view
@@ -42,8 +43,70 @@ def test_create_file_preview_preserves_blank_lines(monkeypatch, expanded, conten
 
     for index, (row, text) in enumerate(zip(preview[1:], expected_lines, strict=True), start=1):
         rendered = "".join(segment.text for segment in row.segments)
-        assert rendered.startswith(f"      {index} ")
-        assert text in rendered
+        assert rendered.rstrip() == f"    {index} {text}".rstrip()
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+@pytest.mark.parametrize(
+    ("tool_name", "mode", "width", "custom_theme", "side_by_side"),
+    [
+        ("create_file", "inline", 40, False, False),
+        ("create_file", "inline", 40, True, False),
+        ("patch_file", "inline", 40, True, False),
+        ("patch_file", "side_by_side", 40, False, False),
+        ("patch_file", "side_by_side", 40, True, True),
+        ("patch_file", "side_by_side", 82, False, True),
+        ("patch_file", "side_by_side", 83, True, True),
+    ],
+)
+def test_file_tool_output_aligns_with_summary_and_leaves_right_margin(
+    bound_ui_settings, monkeypatch, tool_name, mode, width, custom_theme, side_by_side, expanded,
+):
+    """Render numbered source and wrapped rows within the requested terminal margins"""
+    bound_ui_settings.set_value(key="diff.mode", value=mode)
+    output = StringIO()
+    console = Console(file=output, width=width, force_terminal=True, color_system="truecolor")
+    monkeypatch.setattr(target=tool_view, name="console", value=console)
+    monkeypatch.setattr(target=tool_view, name="print_block", value=lambda *, renderable: console.print(renderable))
+    source = "x" * 57
+    args = {"path": "example.txt"}
+    result = ToolResult(name=tool_name, status="ok", output="Saved")
+
+    if custom_theme:
+        bound_ui_settings.set_value(key="symbols.summary_prefix", value="🔧 ")
+        bound_ui_settings.set_value(key="spacing.tool_summary_indent", value=3)
+        bound_ui_settings.set_value(key="spacing.tool_summary_gap", value=2)
+        bound_ui_settings.set_value(key="spacing.file_preview_line_number_gap", value=3)
+        bound_ui_settings.set_value(key="spacing.file_preview_right_margin", value=7)
+        bound_ui_settings.set_value(key="limits.patch_side_by_side_min_width", value=36)
+        summary_prefix, indent, number_gap, right_margin = "   🔧  ", 7, 3, 7
+    else:
+        summary_prefix, indent, number_gap, right_margin = "  ⎿ ", 4, 1, 4
+
+    if tool_name == "create_file":
+        args["content"] = source
+    else:
+        result.data["changed_lines"] = 1
+        result.patch_changes = [{"old_lines": ["y" * 57], "new_lines": [source]}]
+
+    with use_cli_projection(projection=CliAgentProjection()):
+        tool_view.set_expanded_preview(active=expanded)
+        tool_view.show_tool_combined(
+            call=ToolCall(command="", tool_name=tool_name, args=args),
+            result=result,
+        )
+
+    rendered = output.getvalue()
+    _, summary, *rows = Text.from_ansi(text=rendered).plain.splitlines()
+    assert summary.startswith(summary_prefix)
+    source_start = indent + 1 + number_gap
+    assert rows[0][:source_start] == f"{' ' * indent}1{' ' * number_gap}"
+    assert rows[0][source_start] != " "
+    assert (bound_ui_settings.get(key="symbols.diff_separator") in rows[0]) == side_by_side
+    assert len(rows) > 1
+    assert "".join(rows).count("x") == len(source)
+    assert all(len(row) == width - right_margin for row in rows)
+    assert "\x1b[0K" not in rendered
 
 
 def test_shell_failure_preserves_full_error_in_store_and_compact_summary(monkeypatch):

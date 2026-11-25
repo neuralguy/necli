@@ -11,6 +11,10 @@ from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.text_layout import visible_width
 from necli.interfaces.cli.ui.text_styles import styled_count_text
 
+def tool_summary_prefix(*, marker: str, indent: int, gap: int) -> str:
+    """Format a summary marker using the theme's spacing"""
+    return f"{' ' * indent}{marker.rstrip()}{' ' * gap}"
+
 
 @dataclass
 class HiddenLines:
@@ -89,12 +93,13 @@ def normalize_grapheme_styles(text: Text, *, console: Console) -> Text:
     return normalized
 
 
-def create_background_row(prefix: Text, text: Text, *, width: int, console: Console) -> Segments:
-    """Build one row with background across the full width"""
+def create_background_row(
+    prefix: Text, text: Text, *, width: int, console: Console, erase_to_end: bool = True,
+) -> Segments:
+    """Build a background-filled row with optional clearing to the terminal edge"""
     prefix_width = visible_width(s=prefix.plain)
     text = normalize_grapheme_styles(text=text, console=console)
     background = t(role="bg_thinking")
-    rgb = Color.parse(color=background).get_truecolor()
     text.stylize(style=f"on {background}")
     row_width = prefix_width + max(1, width)
     row = Text()
@@ -105,16 +110,17 @@ def create_background_row(prefix: Text, text: Text, *, width: int, console: Cons
     if missing:
         row.append(" " * missing, style=f"on {background}")
 
-    return Segments(
-        [
-            *row.render(console=console),
-            Segment(
-                f"\x1b[48;2;{rgb.red};{rgb.green};{rgb.blue}m\x1b[0K\x1b[0m",
-                control=((ControlType.ERASE_IN_LINE, 0),),
-            ),
-            Segment.line(),
-        ]
-    )
+    segments = list(row.render(console=console))
+
+    if erase_to_end:
+        rgb = Color.parse(color=background).get_truecolor()
+        segments.append(Segment(
+            f"\x1b[48;2;{rgb.red};{rgb.green};{rgb.blue}m\x1b[0K\x1b[0m",
+            control=((ControlType.ERASE_IN_LINE, 0),),
+        ))
+
+    segments.append(Segment.line())
+    return Segments(segments=segments)
 
 
 def wrap_styled_text(text: Text, *, width: int, console: Console) -> list[Text]:

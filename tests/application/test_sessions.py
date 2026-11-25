@@ -55,18 +55,26 @@ class Repository:
         """Look up a saved snapshot"""
         return self.snapshots.get(session_id)
 
-    def append_event(self, *, session_id, event):
-        """Apply incremental message events to the in-memory repository."""
-        if event.get("kind") != "message":
-            return
+    def append_events(self, *, session_id, events):
+        """Apply incremental message events to the in-memory repository"""
         current = self.snapshots.get(session_id)
-        messages = list(current.messages) if current is not None else []
-        messages.append(Message.from_dict(d=event["message"]))
-        metadata = dict(current.metadata) if current is not None else {}
-        metadata.update(event["metadata"])
+        messages = []
+        metadata = {}
+
+        if current is not None:
+            messages.extend(current.messages)
+            metadata.update(current.metadata)
+
+        for event in events:
+            if event["kind"] == "message":
+                messages.append(Message.from_dict(d=event["message"]))
+                metadata.update(event["metadata"])
+
+        metadata["journal_position"] = metadata.get("journal_position", 0) + len(events)
         self.snapshots[session_id] = SessionSnapshot(
             session_id=session_id, messages=tuple(messages), metadata=metadata,
         )
+        return metadata["journal_position"]
 
     def rename(self, *, session_id, user_text):
         """Produce a distinct branch identity"""

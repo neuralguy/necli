@@ -120,6 +120,7 @@ from necli.interfaces.cli.ui.agent.renderer_primitives import (
     HiddenLines,
     create_background_row as _create_background_row,
     limit_tool_output,
+    tool_summary_prefix,
     wrap_styled_text as _wrap_styled_text,
 )
 from necli.interfaces.cli.ui.agent.tool_read_model import (
@@ -325,6 +326,16 @@ def _preview_limit() -> int | None:
     return int(ui_for_render().get(path="limits.compact_preview_lines"))
 
 
+def _render_summary_prefix() -> str:
+    """Read the tool summary prefix from the active theme"""
+    ui = ui_for_render()
+    return tool_summary_prefix(
+        marker=ui.get(path="symbols.summary_prefix"),
+        indent=ui.get(path="spacing.tool_summary_indent"),
+        gap=ui.get(path="spacing.tool_summary_gap"),
+    )
+
+
 def _compact_preview_content(
     tool_name: str, args: dict, result: ToolResult | None
 ) -> list | None:
@@ -385,9 +396,10 @@ def _compact_preview_content(
         if content and not content.endswith("\n"):
             n += 1
 
+        summary_prefix = _render_summary_prefix()
         out.append(
             Text(
-                f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} {_i18n(key='compact.lines_n', n=n)}",
+                f"{summary_prefix}{_i18n(key='compact.lines_n', n=n)}",
                 style=t(role="info"),
             )
         )
@@ -412,11 +424,13 @@ def _compact_preview_content(
             head = lines[:limit]
 
         num_w = len(str(total))
+        gutter = " " * visible_width(s=summary_prefix)
+        number_gap = ui_for_render().get(path="spacing.file_preview_line_number_gap")
+        preview_width = console.width - ui_for_render().get(path="spacing.file_preview_right_margin")
+        code_width = max(1, preview_width - len(gutter) - num_w - number_gap)
 
         for i, code in enumerate(highlight_lines(lines=lines, lexer=lexer)[:len(head)], start=1):
-            num = Text(f"      {str(i).rjust(num_w)} ", style=t(role="fg_primary"))
-
-            code_width = max(1, console.width - visible_width(s=num.plain))
+            num = Text(f"{gutter}{str(i).rjust(num_w)}{' ' * number_gap}", style=t(role="fg_primary"))
             wrapped = _wrap_styled_text(text=code, width=code_width, console=console)
 
             for index, segment in enumerate(wrapped):
@@ -431,6 +445,7 @@ def _compact_preview_content(
                         text=segment,
                         width=code_width,
                         console=console,
+                        erase_to_end=False,
                     )
                 )
 
@@ -475,7 +490,7 @@ def _compact_preview_content(
         if offset > 0:
             out.append(HiddenLines(count=offset))
 
-        summary_prefix = f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} "
+        summary_prefix = _render_summary_prefix()
 
         for index, ln in enumerate(iterable=head):
             if index == 0 and offset == 0:
@@ -512,28 +527,29 @@ def _compact_preview_content(
         if len(queries) < 2:
             return None
 
-        indent = "  "
+        summary_prefix = _render_summary_prefix()
 
         if not is_block_expanded(block_name=tool_name):
             return [
                 styled_count_text(
                     message=_i18n(key="compact.queries_n", n=len(queries)),
                     n=len(queries),
-                    prefix=f"{indent}{ui_for_render().get(path='symbols.summary_prefix').rstrip()} ",
+                    prefix=summary_prefix,
                     base_style=t(role="dim_text"),
                     number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
                 )
             ]
 
         out: list = []
+        continuation = " " * visible_width(s=summary_prefix)
 
         for i, query in enumerate(queries):
             if i == 0:
-                prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
+                prefix = summary_prefix
             else:
-                prefix = "  "
+                prefix = continuation
 
-            out.append(Text(f"{indent}{prefix}{query}", style=t(role="info")))
+            out.append(Text(f"{prefix}{query}", style=t(role="info")))
 
         return out
 
@@ -563,7 +579,7 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
 
     if args and args.get("path") and not args.get("_combined_read_count"):
         path = str(args["path"])
-        line = Text(f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} ", style=t(role="info"))
+        line = Text(_render_summary_prefix(), style=t(role="info"))
         line.append(
             _relative_display_path(path=path, workdir=get_working_dir()),
             style=_renderer_file_link_style(raw_path=path, base_color="info", resolve_path=resolve_path),
@@ -588,13 +604,14 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
         return None
 
     out: list = []
-    indent = "  "
+    summary_prefix = _render_summary_prefix()
+    continuation = " " * visible_width(s=summary_prefix)
 
     for i, txt in enumerate(info_texts):
         if i == 0:
-            prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
+            prefix = summary_prefix
         else:
-            prefix = "  "
+            prefix = continuation
 
         sep = txt.rfind("·")
 
@@ -606,7 +623,7 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
             suffix_part = ""
 
         line = Text()
-        line.append(f"{indent}{prefix}", style=t(role="info"))
+        line.append(prefix, style=t(role="info"))
 
         if path_part:
             line.append(
@@ -638,11 +655,12 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             summary_parts.append(f"{sign}{count}")
 
     summary = " ".join(summary_parts)
+    summary_prefix = _render_summary_prefix()
 
     if summary:
         out.append(
             Text(
-                f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} {summary}",
+                f"{summary_prefix}{summary}",
                 style=t(role="warning"),
             )
         )
@@ -785,14 +803,20 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         + [h["after_old_start"] + max(0, len(h["after_lines"]) - 1) for h in hunks]
     )
     num_w = len(str(max_num))
+    gutter = " " * visible_width(s=summary_prefix)
+    number_gap = " " * ui_for_render().get(path="spacing.file_preview_line_number_gap")
+    preview_width = console.width - ui_for_render().get(path="spacing.file_preview_right_margin")
+    side_by_side = mode == "side_by_side" and console.width >= ui_for_render().get(
+        path="limits.patch_side_by_side_min_width",
+    )
 
     def _inline_row(number: int, line: Text, sign: str, fg: str, bg: str) -> list[Text]:
         """Build wrapped inline diff rows"""
-        prefix = Text(f"      {str(number).rjust(num_w)} ", style=t(role="fg_primary"))
+        prefix = Text(f"{gutter}{str(number).rjust(num_w)}{number_gap}", style=t(role="fg_primary"))
         sign_text = Text(sign, style=f"{ui_for_render().get(path='styles.strong')} {fg} on {bg}")
         body_width = max(
-            8,
-            console.width - visible_width(s=prefix.plain) - visible_width(s=sign) - 2,
+            1,
+            preview_width - visible_width(s=prefix.plain) - visible_width(s=sign),
         )
         rows = []
 
@@ -817,9 +841,15 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         return rows
 
     separator = str(ui_for_render().get(path="symbols.diff_separator"))
-    side_fixed = 6 + num_w + 1 + len(prefix_del) + 6 + num_w + 1 + len(prefix_add) + len(separator)
-    side_cell_width = max(8, (console.width - side_fixed) // 2)
-    side_separator_column = 6 + num_w + 1 + len(prefix_del) + side_cell_width + len(separator) // 2
+    new_prefix_width = num_w + len(number_gap)
+    old_prefix_width = len(gutter) + new_prefix_width
+    delete_width = visible_width(s=prefix_del)
+    add_width = visible_width(s=prefix_add)
+    separator_width = visible_width(s=separator)
+    side_fixed = old_prefix_width + delete_width + separator_width + new_prefix_width + add_width
+    old_cell_width, extra_cell = divmod(max(2, preview_width - side_fixed), 2)
+    new_cell_width = old_cell_width + extra_cell
+    side_separator_column = old_prefix_width + delete_width + old_cell_width + separator_width // 2
 
     def _side_row(
         old_number: int | None,
@@ -829,11 +859,9 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         unchanged: bool = False,
     ) -> list[Text]:
         """Build wrapped side-by-side diff or context rows"""
-        cell_width = side_cell_width
-
         if unchanged:
-            old_sign = " " * len(prefix_del)
-            new_sign = " " * len(prefix_add)
+            old_sign = " " * delete_width
+            new_sign = " " * add_width
             old_style = new_style = ""
             old_background = new_background = ""
         else:
@@ -848,14 +876,14 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             old_bodies: list[Text | None] = [None]
         else:
             old_bodies = list(
-                _wrap_styled_text(text=old_line.copy(), width=cell_width, console=console)
+                _wrap_styled_text(text=old_line.copy(), width=old_cell_width, console=console)
             )
 
         if new_number is None:
             new_bodies: list[Text | None] = [None]
         else:
             new_bodies = list(
-                _wrap_styled_text(text=new_line.copy(), width=cell_width, console=console)
+                _wrap_styled_text(text=new_line.copy(), width=new_cell_width, console=console)
             )
 
         rows = []
@@ -864,24 +892,24 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             row = Text()
 
             if index >= len(old_bodies) or old_bodies[index] is None:
-                row.append(" " * (6 + num_w + 1 + len(prefix_del) + cell_width))
+                row.append(" " * (old_prefix_width + delete_width + old_cell_width))
             else:
                 if index == 0:
                     row.append(
-                        f"      {str(old_number).rjust(num_w)} ",
+                        f"{gutter}{str(old_number).rjust(num_w)}{number_gap}",
                         style=t(role="fg_primary"),
                     )
                     row.append(old_sign, style=old_style)
                 else:
-                    row.append(" " * (6 + num_w + 1))
-                    row.append(" " * len(prefix_del), style=old_background)
+                    row.append(" " * old_prefix_width)
+                    row.append(" " * delete_width, style=old_background)
 
                 old_body = old_bodies[index]
                 old_body.stylize(old_background)
 
-                if visible_width(s=old_body.plain) < cell_width:
+                if visible_width(s=old_body.plain) < old_cell_width:
                     old_body.append(
-                        " " * (cell_width - visible_width(s=old_body.plain)),
+                        " " * (old_cell_width - visible_width(s=old_body.plain)),
                         style=old_background,
                     )
 
@@ -890,24 +918,24 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             row.append(separator, style=ui_for_render().get(path="styles.secondary"))
 
             if index >= len(new_bodies) or new_bodies[index] is None:
-                row.append(" " * (num_w + 1 + len(prefix_add) + cell_width))
+                row.append(" " * (new_prefix_width + add_width + new_cell_width))
             else:
                 if index == 0:
                     row.append(
-                        f"{str(new_number).rjust(num_w)} ",
+                        f"{str(new_number).rjust(num_w)}{number_gap}",
                         style=t(role="fg_primary"),
                     )
                     row.append(new_sign, style=new_style)
                 else:
-                    row.append(" " * (num_w + 1))
-                    row.append(" " * len(prefix_add), style=new_background)
+                    row.append(" " * new_prefix_width)
+                    row.append(" " * add_width, style=new_background)
 
                 new_body = new_bodies[index]
                 new_body.stylize(new_background)
 
-                if visible_width(s=new_body.plain) < cell_width:
+                if visible_width(s=new_body.plain) < new_cell_width:
                     new_body.append(
-                        " " * (cell_width - visible_width(s=new_body.plain)),
+                        " " * (new_cell_width - visible_width(s=new_body.plain)),
                         style=new_background,
                     )
 
@@ -919,7 +947,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
 
     def _context_row(old_number: int, new_number: int, old_line: Text, new_line: Text) -> list[Text]:
         """Build wrapped unchanged context using the active diff layout"""
-        if mode == "side_by_side" and console.width >= 72:
+        if side_by_side:
             return _side_row(
                 old_number=old_number,
                 old_line=old_line,
@@ -929,10 +957,10 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             )
 
         prefix = Text(
-            f"      {str(new_number).rjust(num_w)} {' ' * len(prefix_add)}",
+            f"{gutter}{str(new_number).rjust(num_w)}{number_gap}{' ' * add_width}",
             style=t(role="fg_primary"),
         )
-        body_width = max(8, console.width - visible_width(s=prefix.plain) - 2)
+        body_width = max(1, preview_width - visible_width(s=prefix.plain))
         rows = []
 
         for index, body in enumerate(
@@ -958,11 +986,11 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             continue
 
         if rendered_hunks and not hunk["connected"]:
-            if mode == "side_by_side" and console.width >= 72:
-                marker_offset = max(0, side_separator_column - len(hunk_separator) // 2)
+            if side_by_side:
+                marker_offset = max(0, side_separator_column - visible_width(s=hunk_separator) // 2)
                 marker = (" " * marker_offset) + hunk_separator
             else:
-                marker = f"      {' ' * num_w}   {hunk_separator}"
+                marker = f"{' ' * (old_prefix_width + add_width)}{hunk_separator}"
 
             out.append(Text(marker, style=t(role="dim_text")))
 
@@ -971,7 +999,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         if hunk["failed"]:
             out.append(
                 Text(
-                    f"      {_i18n(key='patch.find_not_found', index=hunk['patch_index'])}",
+                    f"{gutter}{_i18n(key='patch.find_not_found', index=hunk['patch_index'])}",
                     style=t(role="error"),
                 )
             )
@@ -985,7 +1013,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                 new_line=hunk["new_before_lines_styled"][offset],
             ))
 
-        if mode == "side_by_side" and console.width >= 72:
+        if side_by_side:
             paired = max(len(old_lines), len(new_lines))
 
             for offset in range(paired):
@@ -1172,18 +1200,17 @@ def _show_tool_compact(
                 sum_color = t(role="info")
 
             lines = summary.split("\n")
-            indent = "  "
-            prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
+            prefix = _render_summary_prefix()
 
             for line in lines:
-                rendered = Text(f"{indent}{prefix}{line}", style=sum_color)
+                rendered = Text(f"{prefix}{line}", style=sum_color)
 
                 if "ctrl+o" in line.lower():
                     # Match the first visible count in an expandable summary row
                     count_match = re.search(r"\d+", line)
 
                     if count_match:
-                        start = len(indent) + len(prefix) + count_match.start()
+                        start = len(prefix) + count_match.start()
                         rendered.stylize(
                             f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
                             start,
@@ -1311,17 +1338,19 @@ def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
     if not info_items:
         return Group(*parts)
 
+    summary_prefix = _render_summary_prefix()
+
     if is_block_expanded(block_name=synthetic_name):
-        indent = "  "
+        continuation = " " * visible_width(s=summary_prefix)
 
         for i, (path, suffix) in enumerate(info_items):
             if i == 0:
-                prefix = ui_for_render().get(path="symbols.summary_prefix").rstrip() + " "
+                prefix = summary_prefix
             else:
-                prefix = "  "
+                prefix = continuation
 
             line = Text()
-            line.append(f"{indent}{prefix}", style=t(role="info"))
+            line.append(prefix, style=t(role="info"))
             line.append(
                 _relative_display_path(path=path, workdir=get_working_dir()),
                 style=_renderer_file_link_style(raw_path=path, base_color="info", resolve_path=resolve_path),
@@ -1333,8 +1362,6 @@ def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
 
             parts.append(line)
     else:
-        indent = "  "
-
         if names == {"read"}:
             count_key = "compact.files_n"
         else:
@@ -1344,7 +1371,7 @@ def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
             styled_count_text(
                 message=_i18n(key=count_key, n=n),
                 n=n,
-                prefix=f"{indent}{ui_for_render().get(path='symbols.summary_prefix').rstrip()} ",
+                prefix=summary_prefix,
                 base_style=t(role="dim_text"),
                 number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
             )

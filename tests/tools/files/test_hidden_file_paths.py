@@ -97,6 +97,30 @@ def test_missing_env_permission_assesses_requested_path(tmp_path: Path) -> None:
     assert risk.facts == ("Writes file content",)
 
 
+@pytest.mark.parametrize("filename", ["Report.DOCX", "REPORT.docx"])
+def test_extension_inference_is_case_insensitive(tmp_path: Path, filename: str) -> None:
+    """Resolve extensionless requests despite filename casing"""
+    document = tmp_path / filename
+    document.write_text(data="document", encoding="utf-8")
+    with use_working_dir(path=str(tmp_path)):
+        resolved = resolve_path(path="report", extensions=(".docx",))
+    assert resolved == document
+
+
+def test_classify_windows_system_and_env_paths_by_components(tmp_path: Path) -> None:
+    """Recognize Windows protected components without weakening workspace guard"""
+    with use_working_dir(path=str(tmp_path)):
+        for path in (
+            r"C:\Windows\System32\drivers\etc\hosts",
+            r"C:\Program Files\Example\config.ini",
+            r"C:\Users\me\project\.env",
+            r"C:\Users\me\.ssh\id_rsa",
+        ):
+            assert assess_write_paths(paths=(path,), facts=("write",)).level == "destructive"
+        assert assess_write_paths(paths=("ordinary\\.ssh\\note.txt",), facts=("write",)).level == "destructive"
+        assert assess_write_paths(paths=("safe.txt",), facts=("write",)).level == "tool"
+
+
 def test_visible_extensionless_file_still_resolves_by_extension(tmp_path: Path) -> None:
     """Preserve extension lookup for visible document filenames"""
     document = tmp_path / "report.docx"

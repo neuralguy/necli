@@ -134,6 +134,10 @@ def _read_key_impl(*, text_input: bool = False) -> str:
                 "P": "down",
                 "M": "right",
                 "K": "left",
+                "G": "home",
+                "O": "end",
+                "I": "page-up",
+                "Q": "page-down",
             }.get(code, "")
 
         if ch == "\x1b":
@@ -151,6 +155,8 @@ def _read_key_impl(*, text_input: bool = False) -> str:
                 "B": "down",
                 "C": "right",
                 "D": "left",
+                "H": "home",
+                "F": "end",
             }.get(code, "")
 
         if text_input:

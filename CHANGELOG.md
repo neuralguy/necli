@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.39.1] — 2026-11-25
+
+Version 3.39.1 consolidates prompt structure, moves subagent result persistence off the critical path, and speeds up headless startup
+
+### Changed
+
+- **Formatting rules are consolidated in the base prompt** with a separate `response_structure` block restored
+- **The subagent network timeout was raised to three minutes**, log records are grouped, and result saving moved to the background
+- **`create` and `patch` block indentation was aligned** and their output settings moved into the theme
+- **`Ctrl+O` limits are expressed in terminal output characters** instead of source length
+- Python `run` startup is faster
+
+### Fixed
+
+- Fixed Python-version compatibility on Windows
+
 ## [3.39.0] — 2026-11-24
 
 Version 3.39 lets Telegram deliver files into the session

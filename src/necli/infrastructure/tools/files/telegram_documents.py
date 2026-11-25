@@ -1,3 +1,4 @@
+import re
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,8 +19,12 @@ def read_telegram_document(*, filename: str | None, data: bytes) -> IncomingDocu
     if name in {"", ".", ".."}:
         name = "attachment"
 
+    suffix = Path(name).suffix.lower()
+    if not re.fullmatch(r"\.[a-z0-9]{1,10}", suffix):
+        suffix = ""
+
     with TemporaryDirectory() as directory:
-        path = Path(directory) / name
+        path = Path(directory) / f"attachment{suffix}"
         path.write_bytes(data=data)
         result = read_path(
             path=path, path_str=name, display_path=name, offset=0,

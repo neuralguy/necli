@@ -97,7 +97,12 @@ def execute_grep(call: ToolCall) -> ToolResult:
     listing: list[str] = []
     for file_path, relative in _visible_files(root=root):
         relative_text = relative.as_posix()
-        if include and not any(fnmatch.fnmatch(name=relative_text, pat=mask) for mask in include):
+        if include and not any(
+            fnmatch.fnmatchcase(
+                name=relative_text.casefold(), pat=mask.replace("\\", "/").casefold()
+            )
+            for mask in include
+        ):
             continue
 
         if regex is None:

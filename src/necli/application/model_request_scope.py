@@ -10,9 +10,10 @@ _Resource = TypeVar("_Resource")
 class ModelRequestScope:
     """Own lazily acquired transport resources on one event loop"""
 
-    def __init__(self) -> None:
-        """Bind an empty resource scope to the running loop"""
+    def __init__(self, *, min_network_timeout: int) -> None:
+        """Bind transport resources and their timeout floor to the running loop"""
         self.loop = asyncio.get_running_loop()
+        self.min_network_timeout = min_network_timeout
         self.closed = False
         self._resources: dict[Hashable, object] = {}
         self._cleanup = AsyncExitStack()
@@ -54,10 +55,20 @@ def current_model_request_scope() -> ModelRequestScope | None:
     return None
 
 
+def network_timeout(*, seconds: float) -> float:
+    """Apply the active owner's minimum to a configured network timeout"""
+    scope = current_model_request_scope()
+
+    if scope is not None:
+        return max(seconds, scope.min_network_timeout)
+
+    return seconds
+
+
 @asynccontextmanager
-async def model_request_scope() -> AsyncIterator[None]:
+async def model_request_scope(*, min_network_timeout: int = 0) -> AsyncIterator[None]:
     """Give a turn or worker an independent set of transport resources"""
-    scope = ModelRequestScope()
+    scope = ModelRequestScope(min_network_timeout=min_network_timeout)
     token = _CURRENT_SCOPE.set(scope)
 
     try:

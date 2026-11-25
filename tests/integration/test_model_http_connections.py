@@ -28,7 +28,7 @@ from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import Completed, Failed, TextDelta
 from necli.core.models.subagents import SubagentTask
 from necli.core.models.tools import ToolResult
-from necli.infrastructure.providers import _retry
+from necli.infrastructure.providers import _retry, model_gateway
 from necli.infrastructure.providers.anthropic import AnthropicProvider
 from necli.infrastructure.providers.base import BaseProvider
 from necli.infrastructure.providers.model_gateway import ProviderModelGateway
@@ -167,7 +167,7 @@ def transport(request):
     return request.param
 
 
-def model_paths(*, url, transport, timeout=20):
+def model_paths(*, url, transport, timeout=20, idle_timeout=180):
     """Build the production gateway and auxiliary access over the selected transport"""
     if transport == "openai":
         provider = BaseProvider(model="local", timeout=timeout)
@@ -180,7 +180,7 @@ def model_paths(*, url, transport, timeout=20):
     provider._api_credentials = [{"key": "local"}]
     gateway = ProviderModelGateway(
         provider_factory=lambda **kwargs: provider,
-        settings=SimpleNamespace(get=lambda *, key, default=None: default),
+        settings=SimpleNamespace(get=lambda *, key, default=None: {"stream_idle_timeout": idle_timeout}.get(key, default)),
     )
     selection = ModelSelection(provider_id="local", model_id="local")
     access = ApplicationModelAccess(gateway=gateway, schema_provider=lambda **kwargs: [])
@@ -280,10 +280,46 @@ async def test_turn_reuses_stream_and_helper_connection_without_request_state(mo
             assert timeouts == [short] * 8 + [long] * 8 + [short] * 5
 
 
-async def test_waiting_turn_closes_while_parallel_workers_keep_separate_connections(tmp_path, transport):
+async def test_waiting_turn_closes_while_parallel_workers_keep_separate_connections(tmp_path, transport, monkeypatch):
     """Continue the main turn after launch, release it on waiting, and resume on a fresh socket"""
     async with serve_models() as server:
-        _, conversation, access = model_paths(url=server.url, transport=transport)
+        provider, conversation, access = model_paths(url=server.url, transport=transport, timeout=60, idle_timeout=60)
+        idle_timeouts = []
+        transport_timeouts = []
+        retry = model_gateway.stream_with_throttle_retry
+
+        async def record_idle(**kwargs):
+            """Record the idle timeout while running the real streaming retry loop"""
+            idle_timeouts.append(kwargs["idle_timeout"])
+            return await retry(**kwargs)
+
+        monkeypatch.setattr(model_gateway, "stream_with_throttle_retry", record_idle)
+
+        if transport == "anthropic-aiohttp":
+            client_session = pytest.importorskip(modname="aiohttp").ClientSession
+            session_request = client_session._request
+
+            async def record_aiohttp(self, *args, **kwargs):
+                """Record read and total deadlines without replacing the HTTP request"""
+                timeout = kwargs["timeout"]
+                transport_timeouts.append((timeout.connect, timeout.sock_read, timeout.total))
+                return await session_request(self, *args, **kwargs)
+
+            monkeypatch.setattr(client_session, "_request", record_aiohttp)
+        else:
+            client_options = provider._http_client_kwargs
+
+            async def record_httpx(request):
+                """Record the connect and read timeouts used by the HTTP request"""
+                timeout = request.extensions["timeout"]
+                transport_timeouts.append((timeout["connect"], timeout["read"], None))
+
+            def options(dynamic_timeout):
+                """Attach the timeout observer to the real HTTP client"""
+                return {**client_options(dynamic_timeout=dynamic_timeout), "event_hooks": {"request": [record_httpx]}}
+
+            monkeypatch.setattr(provider, "_http_client_kwargs", options)
+
         services = collaborators()
         services["model_access"] = access
         corrections = {name: asyncio.Event() for name in ("worker alpha", "worker beta")}
@@ -353,6 +389,14 @@ async def test_waiting_turn_closes_while_parallel_workers_keep_separate_connecti
         assert sockets["worker beta"] == [sockets["worker beta"][0]] * 2
         assert {sockets[name][0] for name in corrections} == active_workers == {2, 3}
         assert sockets["parent resumed"] == [4]
+        assert Counter(idle_timeouts) == {60: 3, 180: 4}
+
+        if transport == "anthropic-aiohttp":
+            main_timeout = (30, None, 60)
+        else:
+            main_timeout = (30, 60, None)
+
+        assert Counter(transport_timeouts) == {main_timeout: 3, (180, 180, None): 4}
 
         for connection in (2, 3, 4):
             await server.wait_closed(connection=connection)

@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.application.agent.subagents.changes import changed_block
 
+MIN_SUBAGENT_NETWORK_TIMEOUT = 180
+
 
 def subagent_budgets(task_count: int) -> tuple[int, float]:
     """Return the context-token and wall-clock budgets for a run of the given size"""

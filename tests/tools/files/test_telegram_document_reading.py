@@ -1,4 +1,5 @@
 from io import BytesIO
+from pathlib import Path
 
 import pymupdf
 import pytest
@@ -36,6 +37,14 @@ def test_read_telegram_raster_returns_model_ready_image(*, filename, image_forma
 
     with Image.open(fp=BytesIO(document.image)) as image:
         assert image.format == suffix[1:].upper()
+
+
+@pytest.mark.parametrize("filename", [r"C:\Users\CON\..\report.py", "CON.py", "bad:name.py"])
+def test_telegram_uses_safe_internal_path_for_windows_invalid_names(filename):
+    """Read supported content without using unsafe upload basenames as local paths"""
+    document = read_telegram_document(filename=filename, data=b"safe content\n")
+    assert document.name == Path(filename.replace("\\", "/")).name
+    assert "safe content" in document.text
 
 
 def test_read_telegram_attachment_uses_shared_format_rules_and_limits():

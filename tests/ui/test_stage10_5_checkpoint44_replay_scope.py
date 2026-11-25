@@ -172,22 +172,26 @@ def test_bad_replay_items_diagnose_only_the_bound_run(monkeypatch):
     assert "ValueError" in second_sink.events[0]["values"]["traceback"]
 
 
-def test_ctrl_o_reads_tool_output_from_own_projection(monkeypatch):
+def test_ctrl_o_reads_tool_output_from_own_projection(monkeypatch, bound_ui_settings):
+    """Replay each projection with its own active mode and character budget"""
     one, two = CliAgentProjection(), CliAgentProjection()
     one.render_store.add_tool(call=ToolCall(command="first"), result=ToolResult(name="shell", status="ok", output="one"))
     two.render_store.add_tool(call=ToolCall(command="second"), result=ToolResult(name="shell", status="ok", output="two"))
     calls = []
     monkeypatch.setattr(activity_display, "clear_terminal", lambda: None)
     monkeypatch.setattr(activity_display, "_refresh_status", lambda *, state: None)
-    monkeypatch.setattr(activity_display, "replay", lambda *, store, expand: calls.append((get_cli_projection(), store, expand)))
+    monkeypatch.setattr(activity_display, "replay", lambda *, store, expand, max_chars: calls.append((get_cli_projection(), store, expand, max_chars)))
     for projection in (one, two, one):
         state = SimpleNamespace(
             projection=projection, shell=None,
-            session=SimpleNamespace(token_counter=SimpleNamespace(count=lambda *, text: len(text))),
             frontend_services=SimpleNamespace(diagnostics=Diagnostics()),
         )
         activity_display._ctrl_o_replay(state=state)
-    assert calls == [(one, one.render_store, True), (two, two.render_store, True), (one, one.render_store, False)]
+    assert calls == [
+        (one, one.render_store, True, 500_000),
+        (two, two.render_store, True, 500_000),
+        (one, one.render_store, False, 100_000),
+    ]
     assert get_cli_projection() is None
 
 

@@ -13,6 +13,7 @@ import websockets
 from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import InvalidStatus
 
+from necli.application.model_request_scope import network_timeout
 from necli.infrastructure.providers.base import BaseProvider, _format_api_error, _RetryableStreamError
 from necli.infrastructure.providers.chatgpt.auth import CHATGPT_RESPONSES_URL, get_chatgpt_access
 from necli.core.models.provider_messages import AIMessage, AIMessageChunk, BaseMessage
@@ -28,12 +29,16 @@ class _ResponsesWebSocket:
         self._lock = asyncio.Lock()
 
     async def stream(self, payload: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        """Send a request and wait for each event with the current owner's timeout"""
+        timeout = network_timeout(seconds=self._timeout)
+
         async with self._lock:
             await asyncio.wait_for(
-                self._connection.send(json.dumps(payload)), timeout=self._timeout
+                self._connection.send(json.dumps(payload)), timeout=timeout
             )
+
             while True:
-                raw = await asyncio.wait_for(self._connection.recv(), timeout=self._timeout)
+                raw = await asyncio.wait_for(self._connection.recv(), timeout=timeout)
                 if not isinstance(raw, str):
                     raise ValueError("ChatGPT websocket returned a binary event")
                 try:
@@ -280,6 +285,7 @@ class ChatGPTProvider(BaseProvider):
         raise ValueError("ChatGPT Responses URL must use HTTP or HTTPS")
 
     async def _connect_websocket(self) -> _ResponsesWebSocket:
+        """Open the Responses connection using the current owner's connect timeout"""
         timeout = float(self.timeout or 300)
         for refresh in (False, True):
             headers = await self._headers(force_refresh=refresh)
@@ -292,7 +298,7 @@ class ChatGPTProvider(BaseProvider):
                     additional_headers=headers,
                     user_agent_header=user_agent,
                     proxy=self._proxy or True,
-                    open_timeout=min(timeout, 30.0),
+                    open_timeout=network_timeout(seconds=min(timeout, 30.0)),
                     ping_interval=20.0,
                     ping_timeout=20.0,
                     close_timeout=5.0,

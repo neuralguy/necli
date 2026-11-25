@@ -4,9 +4,10 @@ import asyncio
 import time
 import uuid
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
-from necli.core.models.agent_events import SubagentProgressEvent, SubagentRunFinished, SubagentRunStarted
+from necli.core.models.agent_events import AgentNotice, SubagentProgressEvent, SubagentRunArchiveCompleted, SubagentRunFinished, SubagentRunStarted
+from necli.core.models.archive import ArchiveReference
 from necli.application.agent.subagents.control import SubagentControl
 from necli.application.agent.subagents.format import format_subagent_results
 from necli.core.models.subagents import SubagentTask
@@ -50,12 +51,13 @@ class SubagentTool:
         prompt_builder: PromptBuilder, build_system_extension: Callable[..., tuple[str, ...]],
         catalog: ToolCatalog, executor_factory: Callable[..., ToolExecutor],
         foreground_timeout_seconds: float, diagnostics: DiagnosticSink,
-        mode: str = "swarm",
+        mode: str = "swarm", save_run: Callable[..., Awaitable[tuple[ArchiveReference, ...]]] | None = None,
     ) -> None:
         """Store run-scoped orchestration, prompt, and task dependencies"""
         self.model = model
         self.working_directory = working_directory
         self.event_sink = event_sink
+        self.save_run = save_run
         self.cancellation_factory = cancellation_factory
         self.provisioner = provisioner
         self.preset_service = preset_service
@@ -147,7 +149,7 @@ class SubagentTool:
             for index, task in enumerate(tasks, start=1)
         ]
         raw_args = call.args
-        self.event_sink.emit(event=SubagentRunStarted(run_id=run_id, tasks=tuple(tasks), model_labels=tuple(task_models), controls=tuple(controls), name=str(raw_args.get("name") or raw_args.get("goal") or ""), phased=isinstance(raw_args.get("phases"), list)))
+        started = SubagentRunStarted(run_id=run_id, tasks=tuple(tasks), model_labels=tuple(task_models), controls=tuple(controls), name=str(raw_args.get("name") or raw_args.get("goal") or ""), phased=isinstance(raw_args.get("phases"), list))
         orchestrator = SubagentOrchestrator(
             model=self.model, working_dir=str(self.working_directory), event_sink=self.event_sink,
             run_id=run_id, controls=controls, max_concurrency=self.max_concurrency,
@@ -162,15 +164,43 @@ class SubagentTool:
             aux_control_factory=lambda: SubagentControl(cancellation_factory=self.cancellation_factory),
         )
 
+        async def finish_run(*, results: tuple[SubagentResult, ...]) -> None:
+            """Project completion then await durable publication before delivery"""
+            self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=results))
+
+            if self.save_run is None:
+                return
+
+            async def publish() -> None:
+                """Report the outcome and release live logs only after publication"""
+                try:
+                    telegram = await self.save_run(run_id=run_id)
+                except Exception as error:
+                    self.event_sink.emit(event=SubagentRunArchiveCompleted(run_id=run_id, saved=False))
+                    self.event_sink.emit(event=AgentNotice(code="subagent.archive_failed", parameters={"error": str(error)}, level="error"))
+                    raise
+
+                self.event_sink.emit(event=SubagentRunArchiveCompleted(run_id=run_id, saved=True, telegram=telegram))
+
+            checkpoint = asyncio.create_task(coro=publish())
+
+            try:
+                await asyncio.shield(arg=checkpoint)
+            except asyncio.CancelledError:
+                await asyncio.shield(arg=checkpoint)
+                raise
+
         async def run_and_emit() -> list[SubagentResult]:
             """Run orchestration and publish its terminal event"""
+            self.event_sink.emit(event=started)
+
             try:
                 results = await orchestrator.run(tasks=tasks)
             except asyncio.CancelledError:
                 for control in controls:
                     control.request_cancel()
 
-                self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=()))
+                await finish_run(results=())
                 raise
             except Exception as error:
                 for index, _task in enumerate(tasks):
@@ -178,10 +208,10 @@ class SubagentTool:
                         run_id=run_id, index=index, kind="error", text=f"{type(error).__name__}: {error}",
                     ))
 
-                self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=()))
+                await finish_run(results=())
                 raise
 
-            self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=tuple(results)))
+            await finish_run(results=tuple(results))
             return results
 
         if not self.background:
@@ -229,16 +259,7 @@ class SubagentTool:
             self.background_supervisor.publish_external_result(result=ToolResult(name="subagent", status=status, output=f"Subagent run {run_id} finished: {done_count} done, {len(results) - done_count} failed\n\n{format_subagent_results(results=results, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, source_call_id=call.id, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed]))
 
         self.background_supervisor.register_external_work()
-
-        try:
-            job = asyncio.create_task(coro=finish_in_background(), name=f"subagent-run-{run_id}")
-        except Exception:
-            for control in controls:
-                control.request_cancel()
-
-            self.background_supervisor.finish_external_work()
-            self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=()))
-            raise
+        job = asyncio.create_task(coro=finish_in_background(), name=f"subagent-run-{run_id}")
 
         def release_background_task(task: asyncio.Task) -> None:
             """Release task ownership and finish work cancelled before execution"""
@@ -249,7 +270,6 @@ class SubagentTool:
                     control.request_cancel()
 
                 self.background_supervisor.finish_external_work()
-                self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=()))
 
         self.background_tasks.add(job)
         job.add_done_callback(release_background_task)

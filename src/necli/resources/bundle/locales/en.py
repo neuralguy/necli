@@ -856,6 +856,7 @@ EN: dict[str, str] = {
     # subagent
     "subagent.label": "Subagent {n}/{total}",
     "subagent.failed": "Subagent {n} FAILED: {error}",
+    "subagent.archive_failed": "Could not save completed subagent logs: {error}",
     "subagent.done": "Subagent {n}",
     "tasks.loading": "Preparing execution log…",
     "tasks.empty": "This session has no completed subagent runs",

@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx
 import pytest
 
 from necli.core.models.agent import ModelSelection
@@ -10,7 +11,9 @@ from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 
 
 def _settings(**values):
-    return SimpleNamespace(get=lambda *, key, default=None: values.get(key, default))
+    return SimpleNamespace(
+        get=lambda *, key, default=None: values.get(key, {"colors.error": "red"}.get(key, default))
+    )
 
 
 def test_activity_refresh_binds_projection_and_reports_previous_activity(monkeypatch):
@@ -133,6 +136,93 @@ def test_reflect_executes_request_with_state_projection(monkeypatch):
     assert recorded == [(expected, "model")]
     assert received[0].request.text == expected
     assert received[0].event_sink.projection is state.projection
+
+
+def test_background_resume_connect_error_is_reported_and_closes_telegram_turn(monkeypatch):
+    """Preserve the network failure and close Telegram without leaving a wait active"""
+    diagnostics = []
+    printed = []
+    turn_endings = []
+    error = httpx.ConnectError("provider unavailable")
+    context = SimpleNamespace(
+        waiting_for_background=True,
+        has_running_subagents=lambda: False,
+    )
+
+    async def execute(*, request):
+        return SimpleNamespace(text="unused")
+
+    background = SimpleNamespace(
+        clear_finish_event=lambda: None,
+        drain=lambda: ["finished"],
+        has_pending_finished=Mock(return_value=True),
+    )
+    run = SimpleNamespace(
+        context=context,
+        execute=execute,
+        replace_session=lambda **kwargs: None,
+        conversation=SimpleNamespace(session=None),
+        runtime=SimpleNamespace(
+            background=background,
+            diagnostics=SimpleNamespace(
+                record=lambda **kwargs: diagnostics.append(kwargs),
+            ),
+        ),
+    )
+
+    async def end_turn(**kwargs):
+        turn_endings.append(kwargs)
+
+    bridge = SimpleNamespace(
+        is_running=True,
+        begin_turn=lambda: None,
+        end_turn=end_turn,
+    )
+    state = SimpleNamespace(
+        agent_run=run,
+        projection=CliAgentProjection(),
+        session=SimpleNamespace(add_runtime_event=lambda **kwargs: None),
+        cur_model="model",
+        msg_num=0,
+        mode_state={"mode": "agent"},
+        last_elapsed=0,
+        workdir="/tmp",
+        telegram_bridge=bridge,
+        telegram_events=lambda: object(),
+        frontend_services=SimpleNamespace(
+            settings=_settings(),
+            sessions=object(),
+            diagnostics=SimpleNamespace(
+                record=lambda **kwargs: diagnostics.append(kwargs),
+            ),
+        ),
+        shell=SimpleNamespace(print_block=lambda *, renderable: printed.append(str(renderable))),
+        interrupt_controller=object(),
+        background_resume_blocked=False,
+    )
+
+    monkeypatch.setattr(
+        turn_execution, "partition_background_results", lambda **kwargs: ("notice", [])
+    )
+    monkeypatch.setattr(turn_execution, "create_run_presenter", lambda **kwargs: object())
+    monkeypatch.setattr(turn_execution, "set_session_terminal_title", lambda **kwargs: None)
+    monkeypatch.setattr(turn_execution, "_save_image_descriptions", lambda **kwargs: asyncio.sleep(0))
+    monkeypatch.setattr(turn_execution, "_set_activity_status", lambda **kwargs: None)
+
+    async def interrupt(**kwargs):
+        await kwargs["coroutine"]
+        raise error
+
+    monkeypatch.setattr(turn_execution, "_run_with_interrupt", interrupt)
+    assert asyncio.run(turn_execution._resume_agent_for_background(state=state)) is True
+
+    assert diagnostics[0]["event_name"] == "terminal.resume_failed"
+    assert diagnostics[0]["values"]["error"] == "provider unavailable"
+    assert diagnostics[0]["values"]["error_type"] == "ConnectError"
+    assert printed == ["Agent error: ConnectError: provider unavailable"]
+    assert turn_endings == [{"waiting": False}]
+    assert state.background_resume_blocked is True
+    background.has_pending_finished.assert_not_called()
 
 
 @pytest.mark.parametrize(("waiting", "expected_status"), [(True, "working"), (False, "done")])

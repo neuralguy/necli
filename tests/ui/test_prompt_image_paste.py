@@ -85,6 +85,50 @@ def test_ctrl_v_falls_back_to_text(paste_prompt, monkeypatch):
     assert locations == [("first", True)]
 
 
+def test_windows_clipboard_reader_uses_unicode_native_api(monkeypatch):
+    """Decode CF_UNICODETEXT from the native Windows clipboard API"""
+    class NativeFunction:
+        """Mimic a ctypes function pointer, including assignable signatures"""
+        def __init__(self, result):
+            self.result = result
+
+        def __call__(self, *_args):
+            return self.result
+
+    class NativeLibrary:
+        """Provide Windows API function stubs for a portable regression test"""
+        def __init__(self):
+            self.OpenClipboard = NativeFunction(1)
+            self.GetClipboardData = NativeFunction(123)
+            self.CloseClipboard = NativeFunction(1)
+            self.GlobalLock = NativeFunction(456)
+            self.GlobalUnlock = NativeFunction(1)
+
+    monkeypatch.setattr(pillow_adapter.sys, "platform", "win32", raising=False)
+    monkeypatch.setattr(pillow_adapter.ctypes, "WinDLL", lambda *args, **kwargs: NativeLibrary(), raising=False)
+    monkeypatch.setattr(pillow_adapter.ctypes, "wstring_at", lambda pointer: "Кириллица\nстрока")
+
+    assert pillow_adapter.read_windows_clipboard_text() == "Кириллица\nстрока"
+
+
+@pytest.mark.parametrize("overlay", [False, True])
+def test_windows_unicode_clipboard_reaches_both_inputs(paste_prompt, monkeypatch, overlay):
+    """Use the native Windows text reader for Unicode in prompt and overlay fields"""
+    prompt, shell, _ = paste_prompt
+    monkeypatch.setattr(prompt_module.sys, "platform", "win32")
+    monkeypatch.setattr(prompt_module, "read_windows_clipboard_text", lambda: "Привет\r\nмир")
+    monkeypatch.setattr(pillow_adapter.ImageGrab, "grabclipboard", lambda: None)
+
+    if overlay:
+        shell.overlay = SimpleNamespace(wants_text=True)
+
+    shell.kb.get_bindings_for_keys(keys=(Keys.ControlV,))[-1].handler(SimpleNamespace())
+
+    assert shell.input_buffer.text == ("" if overlay else "Привет\nмир")
+    assert shell.overlay_buffer.text == ("Привет мир" if overlay else "")
+    assert prompt.pending_images == []
+
+
 def test_ctrl_v_overlay_does_not_capture_image(paste_prompt, monkeypatch):
     """Paste only text into an active overlay without creating image attachments"""
     prompt, shell, locations = paste_prompt

@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
+from necli.application.model_request_scope import model_request_scope
 from necli.core.models.provider_messages import AIMessage, AIMessageChunk
 from necli.core.models.providers import ModelCapabilities, PromptCacheCapability
 from necli.infrastructure.providers.router_provider import RouterProvider
@@ -187,6 +188,26 @@ def test_stream_timeout_falls_back_to_next_route() -> None:
     assert slow.calls == 1
     assert fast.calls == 1
     assert slow.closed is True
+
+
+def test_worker_waits_for_route_past_configured_first_chunk_timeout() -> None:
+    """Keep the first route when a worker can wait past the configured cutoff"""
+    slow = SlowStreamProvider(provider_id="a", model_id="m1", delay=0.05)
+    fast = FakeProvider(provider_id="b", model_id="m1", fail=False)
+    fast.chunks = [_chunk("quick")]
+    router = RouterProvider(
+        router_id="r", route_resolver=_route_resolver(providers={"a/m1": slow, "b/m1": fast}),
+        routes=[{"provider_id": "a", "model_id": "m1"}, {"provider_id": "b", "model_id": "m1"}],
+        timeout_seconds=0.01,
+    )
+
+    async def run() -> list[str]:
+        """Collect the route selected inside a worker scope"""
+        async with model_request_scope(min_network_timeout=180):
+            return [chunk.content async for chunk in router.astream(messages=[])]
+
+    assert asyncio.run(run()) == ["slow"]
+    assert fast.calls == 0
 
 
 def test_astream_delivers_all_winning_chunks() -> None:

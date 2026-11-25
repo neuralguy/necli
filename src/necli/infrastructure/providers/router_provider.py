@@ -8,6 +8,7 @@ from contextvars import Context, ContextVar, copy_context
 import httpx
 import tiktoken
 
+from necli.application.model_request_scope import network_timeout
 from necli.core.model_mapper import content_to_text
 from necli.core.models.provider_messages import (
     AIMessage,
@@ -74,7 +75,7 @@ class RouterProvider(BaseProvider):
                     str(index + 1): f"{route['provider_id']}/{route['model_id']}, strength rank {index + 1} of {len(self.routes)}"
                     for index, route in enumerate(self.routes)
                 }
-                async with httpx.AsyncClient(**self._http_client_kwargs(dynamic_timeout=self.timeout_seconds or 30)) as client:
+                async with httpx.AsyncClient(**self._http_client_kwargs(dynamic_timeout=network_timeout(seconds=self.timeout_seconds or 30))) as client:
                     response = await client.post(
                         url="https://api.typesafe.ai/v1/systemone",
                         headers={"Authorization": f"Bearer {self.jev_api_key}"},
@@ -119,9 +120,14 @@ class RouterProvider(BaseProvider):
                 if message.role != "system"
             )
             conversation = encoding.decode(tokens=encoding.encode(text=conversation, disallowed_special=())[-available_tokens:])
+            timeout = self.timeout_seconds
+
+            if timeout is not None:
+                timeout = network_timeout(seconds=timeout)
+
             response = await asyncio.wait_for(
                 fut=llm.ainvoke(messages=[SystemMessage(content=instruction), HumanMessage(content=conversation)]),
-                timeout=self.timeout_seconds,
+                timeout=timeout,
             )
             usage = response.usage_metadata
 
@@ -173,7 +179,12 @@ class RouterProvider(BaseProvider):
             result = await response
             return llm, stream, result, copy_context()
 
-        return await asyncio.wait_for(fut=respond(), timeout=self.timeout_seconds)
+        timeout = self.timeout_seconds
+
+        if timeout is not None:
+            timeout = network_timeout(seconds=timeout)
+
+        return await asyncio.wait_for(fut=respond(), timeout=timeout)
 
     async def _select(
         self, messages: list[BaseMessage], streaming: bool,

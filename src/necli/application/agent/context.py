@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from necli.core.models.archive import ArchiveReference
 from necli.core.models.planning import Plan
 from necli.application.planning.service import PlanService
 from necli.application.agent.project_stats import StepTracker
@@ -64,6 +65,7 @@ class AgentContext:
     prompt_assembler: PromptContextAssembler | None = None
     prompt_builder: PromptBuilder | None = None
     subagent_activity: SubagentActivity = field(default_factory=SubagentActivity)
+    save_subagent_run: Callable[..., Awaitable[tuple[ArchiveReference, ...]]] | None = None
     background_tasks: set[asyncio.Task] = field(default_factory=set)
     background_manager: BackgroundManager | None = None
     waiting_for_background: bool = False

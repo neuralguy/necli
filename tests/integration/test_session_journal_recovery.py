@@ -280,7 +280,7 @@ def test_recording_failure_prevents_silent_progress(service):
     """Propagate storage errors rather than pretending history was saved"""
     session = service.create()
 
-    with patch.object(target=service.repository, attribute="append_event", side_effect=OSError("disk full")):
+    with patch.object(target=service.repository, attribute="append_events", side_effect=OSError("disk full")):
         with pytest.raises(expected_exception=OSError, match="disk full"):
             session.add_user_message(content="work")
 

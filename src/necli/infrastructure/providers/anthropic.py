@@ -14,7 +14,7 @@ try:
 except ImportError:
     aiohttp = None
 
-from necli.application.model_request_scope import current_model_request_scope
+from necli.application.model_request_scope import current_model_request_scope, network_timeout
 from necli.core.models.provider_definitions import ApiProviderDefinition
 from necli.core.models.provider_messages import (
     AIMessage,
@@ -754,7 +754,15 @@ class AnthropicProvider(BaseProvider):
         if api_raw_enabled():
             raw_events = []
 
-        timeout = aiohttp.ClientTimeout(total=self._calc_timeout(params), connect=30)
+        read_timeout = self._calc_timeout(params=params)
+        connect_timeout = network_timeout(seconds=30)
+        scope = current_model_request_scope()
+
+        if scope is not None and scope.min_network_timeout:
+            timeout = aiohttp.ClientTimeout(sock_read=read_timeout, connect=connect_timeout)
+        else:
+            timeout = aiohttp.ClientTimeout(total=read_timeout, connect=connect_timeout)
+
         proxy = self._get_proxy() or None
 
         async with self._aiohttp_session(proxy=proxy) as session:
@@ -924,7 +932,7 @@ class AnthropicProvider(BaseProvider):
             raise RuntimeError("aiohttp transport is unavailable: install the aiohttp extra")
 
         url = self._build_request_url()
-        timeout = aiohttp.ClientTimeout(total=self._calc_timeout(params), connect=30)
+        timeout = aiohttp.ClientTimeout(total=self._calc_timeout(params=params), connect=network_timeout(seconds=30))
         await self._throttle_rpm()
         headers = self._get_headers()
         proxy = self._get_proxy() or None

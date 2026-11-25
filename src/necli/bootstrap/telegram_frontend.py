@@ -146,10 +146,7 @@ def create_telegram_frontend(
         services=services, localization=localization, diagnostics=diagnostics, pool=pool,
         read_document=read_telegram_document,
     )
-    projection = TelegramProjection(
-        archive_payload=lambda *, payload: services.runtime.session.archive_payload(payload=payload),
-        current_session=lambda: services.runtime.session,
-    )
+    projection = TelegramProjection(current_session=lambda: services.runtime.session)
     menu = TelegramMenuState(
         runtime=services.runtime, projection=projection, diagnostics=diagnostics,
     )

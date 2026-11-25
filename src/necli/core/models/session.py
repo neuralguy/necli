@@ -3,7 +3,7 @@ import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from necli.core.models.archive import ArchiveReference
+from necli.core.models.archive import ArchivedMapping, ArchiveReference
 
 Usage = dict[str, int | float]
 
@@ -324,6 +324,15 @@ class SessionSearchResult:
     matches: tuple[SessionSearchMatch, ...]
     has_more: bool
     warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentRunArchive:
+    """Hold the archived task and frontend logs from one completion checkpoint"""
+
+    task: ArchivedMapping
+    terminal: dict | None
+    telegram: tuple[ArchiveReference, ...]
 
 
 @dataclass(frozen=True, slots=True)

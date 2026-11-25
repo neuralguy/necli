@@ -21,6 +21,7 @@ def _run(
             cwd=workdir,
             capture_output=True,
             text=text,
+            **({"encoding": "utf-8", "errors": "replace"} if text else {}),
             timeout=20,
             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
         )

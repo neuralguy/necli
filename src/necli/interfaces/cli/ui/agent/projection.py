@@ -1,6 +1,7 @@
 from necli.core.models.agent_events import (
     RoundProgressEvent,
     SubagentProgressEvent,
+    SubagentRunArchiveCompleted,
     SubagentRunFinished,
     SubagentRunStarted,
     SubagentWorkerRegistered,
@@ -34,12 +35,12 @@ class CliAgentProjection:
         self.plan_panel = None
         self.context = None
         self.session = None
-        self.save_session = None
         self.refresh_status = None
         self.refresh_activity = None
         self.working = None
         self.stream = StreamProjection(projection=self)
         self.subagents = {}
+        self._archiving_subagents: dict[str, SubagentTracker] = {}
 
     def bind_diagnostics(self, *, diagnostics: DiagnosticSink) -> None:
         """Bind the composed run sink to the current projection and its streamer."""
@@ -100,7 +101,7 @@ class CliAgentProjection:
                 )
                 for index, task in enumerate(event.tasks)
             ]
-            tracker = SubagentTracker(buffers=buffers, name=event.name, phased=event.phased, session=self.session, save_session=self.save_session, diagnostics=self.diagnostics)
+            tracker = SubagentTracker(buffers=buffers, name=event.name, phased=event.phased, session=self.session, diagnostics=self.diagnostics)
             tracker.start()
             self.subagents[event.run_id] = (tracker, buffers, set())
             return
@@ -175,4 +176,12 @@ class CliAgentProjection:
                     buffer.on_done(response=result.response)
             tracker.stop(run_id=event.run_id)
             del self.subagents[event.run_id]
-            return
+
+            if self.session is not None:
+                self._archiving_subagents[event.run_id] = tracker
+
+        if isinstance(event, SubagentRunArchiveCompleted):
+            tracker = self._archiving_subagents.pop(event.run_id, None)
+
+            if tracker is not None and event.saved:
+                tracker.release_archived_buffers(run_id=event.run_id)

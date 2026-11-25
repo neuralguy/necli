@@ -8,6 +8,7 @@ from necli.application.sessions.session import Session
 from necli.core.models.agent_events import (
     RoundProgressEvent,
     SubagentProgressEvent,
+    SubagentRunArchiveCompleted,
     SubagentRunFinished,
     SubagentRunStarted,
     SubagentWorkerRegistered,
@@ -139,9 +140,8 @@ class TelegramSubagentRun:
 class TelegramProjection:
     """Apply events to Telegram-owned read models"""
 
-    def __init__(self, *, archive_payload: Callable | None = None, current_session: Callable[[], Session | None] | None = None) -> None:
+    def __init__(self, *, current_session: Callable[[], Session | None] | None = None) -> None:
         """Initialize empty round and subagent state"""
-        self.archive_payload = archive_payload
         self._current_session = current_session
         self._round_session_id: str | None = None
         self._working: TelegramWorkingRound | None = None
@@ -293,15 +293,26 @@ class TelegramProjection:
             run.running = False
             run.ended_at = time.monotonic()
 
-            if self.archive_payload is not None:
-                for buffer in run.buffers:
-                    payload = {"prompt": buffer.prompt, "streaming_text": buffer.streaming_text, "response_history": buffer.response_history, "error": buffer.error, "tool_events": [vars(event) for event in buffer.tool_events]}
-                    reference = self.archive_payload(payload=payload)
-                    buffer.prompt = ""
-                    buffer.streaming_text = ""
-                    buffer.response_history = {}
-                    buffer.error = ""
-                    buffer.tool_events = []
-                    buffer.control = None
-                    buffer.archive_reference = reference
-                    buffer.revision += 1
+            for buffer in run.buffers:
+                buffer.control = None
+
+            if self._current_session is not None:
+                session = self._current_session()
+
+                if session is not None:
+                    session.pending_subagent_runs.setdefault(event.run_id, {})["telegram"] = [
+                        {"prompt": buffer.prompt, "streaming_text": buffer.streaming_text, "response_history": buffer.response_history, "error": buffer.error, "tool_events": [vars(tool) for tool in buffer.tool_events]}
+                        for buffer in run.buffers
+                    ]
+
+            return
+
+        if isinstance(event, SubagentRunArchiveCompleted) and event.telegram:
+            for buffer, reference in zip(self.subagent_runs[event.run_id].buffers, event.telegram, strict=True):
+                buffer.prompt = ""
+                buffer.streaming_text = ""
+                buffer.response_history = {}
+                buffer.error = ""
+                buffer.tool_events = []
+                buffer.archive_reference = reference
+                buffer.revision += 1

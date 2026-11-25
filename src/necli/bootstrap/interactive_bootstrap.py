@@ -160,7 +160,6 @@ def bind_frontend_runtime(*, state: InteractiveState, bootstrap: TerminalBootstr
     state.frontend_services = services
     state.frontend_runtime = services.runtime
     state.frontend_sessions = services.sessions
-    state.projection.save_session = services.sessions.save
     state.frontend_maintenance = FrontendMaintenanceService(
         session_service=services.sessions,
         recap_generator=bootstrap.recap_generator,

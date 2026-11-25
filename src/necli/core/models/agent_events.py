@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from necli.core.models.archive import ArchiveReference
 from necli.core.models.events import AgentEvent, BackgroundJobEvent
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolCall, ToolResult
@@ -244,6 +245,15 @@ class SubagentRunFinished(AgentEvent):
 
     run_id: str
     results: tuple[SubagentResult, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentRunArchiveCompleted(AgentEvent):
+    """Report the outcome of committing completed inspection data"""
+
+    run_id: str
+    saved: bool
+    telegram: tuple[ArchiveReference, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

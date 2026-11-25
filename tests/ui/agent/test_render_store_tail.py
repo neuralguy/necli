@@ -1,125 +1,88 @@
-import json
-from unittest.mock import Mock
+from types import SimpleNamespace
 
 import pytest
+from rich.text import Text
 
 from necli.core.models.archive import ArchivedMapping, ArchiveReference
-from necli.core.models.tools import ToolCall, ToolResult
-from necli.interfaces.cli.ui.agent.render_store import RenderItem, RenderStore
+from necli.interfaces.cli.ui.agent import replay as history
+from necli.interfaces.cli.ui.agent.render_store import RenderStore
 
 
-class PayloadTokenCounter:
-    """Count payload text deterministically across serialized block shapes"""
-
-    def count(self, *, text, model=""):
-        """Use the payload's text length as its token budget"""
-        return len(json.loads(s=text)["text"])
-
-
+@pytest.mark.parametrize(argnames="asynchronous", argvalues=[False, True])
 @pytest.mark.parametrize(
-    ("texts", "budget", "expected_start"),
-    [([], 10, 0), (["one", "two"], 10, 0), (["old", "abcd", "efghij"], 10, 1),
-     (["old", "abcde", "fghijk"], 10, 2), (["old", "oversized latest block"], 3, 1)],
+    argnames=("budget", "visible_labels"),
+    argvalues=[(20, ["раньше", "сейчас"]), (19, ["сейчас"]), (1, ["сейчас"])],
 )
-def test_tail_keeps_whole_recent_blocks_without_mutating_history(texts, budget, expected_start):
-    """Preserve order, exact budget boundaries and a whole oversized newest block"""
+async def test_replay_budget_counts_rendered_characters_and_newlines(
+    monkeypatch, bound_ui_settings, asynchronous, budget, visible_labels,
+):
+    """Count Unicode text and line breaks but not color or hyperlink sequences"""
+    monkeypatch.setattr(history, "_term_width", lambda: 120)
+    output = []
+    monkeypatch.setattr(
+        history, "get_shell", lambda: SimpleNamespace(
+            bridge=SimpleNamespace(color_system="truecolor"),
+            print_static_raw=lambda *, text: output.append(text),
+        ),
+    )
     store = RenderStore()
+    store.add(kind="worked", payload={"label": "[bold link=https://example.test/older]раньше[/]"})
+    store.add(kind="worked", payload={"label": "[bold link=https://example.test/newest]сейчас[/]"})
+    store.add(kind="raw_console", payload={"output": "Do not replay this output"})
 
-    for text in texts:
-        store.add_user(text=text)
-
-    original = list(store.items)
-    tail = store.tail(token_counter=PayloadTokenCounter(), max_tokens=budget)
-
-    if expected_start:
-        assert tail.items[0].kind == "replay_tail_omitted"
-        assert tail.items[0].payload == {"count": expected_start}
-        selected = tail.items[1:]
+    if asynchronous:
+        await history.replay_async(store=store, max_chars=budget, batch_size=1)
     else:
-        selected = tail.items
+        history.replay(store=store, max_chars=budget)
 
-    assert selected == original[expected_start:]
-    assert store.items == original
+    ansi = "".join(output)
+    assert "\x1b]8;" in ansi
+    lines = [line for line in Text.from_ansi(text=ansi).plain.splitlines() if line]
 
+    if len(visible_labels) == 1:
+        assert lines[0] == "Hidden older output blocks: 1. Full history is preserved, model context is unchanged"
+        lines = lines[1:]
 
-@pytest.mark.parametrize("archived", [False, True])
-def test_tail_keeps_tool_calls_results_and_scan_groups_whole(archived):
-    """Select structured tool blocks together without splitting call-result pairs"""
-    store = RenderStore()
-    store.add_user(text="old question")
-    call = ToolCall(id="read-call", command="read", tool_name="read", args={"path": "file.txt"})
-    result = ToolResult(name="read", status="ok", output="file contents", source_call_id="read-call")
-    store.add_tool(call=call, result=result)
-    store.add_scan_group(pairs=[(call, result)])
-    expected = [item.to_dict() for item in store.items[1:]]
-    counter = Mock()
-    counter.count.return_value = 5
-
-    if archived:
-        for index, item in enumerate(store.items):
-            item.payload = ArchivedMapping(
-                metadata={},
-                reference=ArchiveReference(
-                    session_id="session", key=str(index), read=Mock(return_value=item.payload),
-                ),
-            )
-
-    tail = store.tail(token_counter=counter, max_tokens=10)
-    assert [item.to_dict() for item in tail.items[1:]] == expected
-    assert tail.items[0].payload == {"count": 1}
-    assert counter.count.call_args_list[0].kwargs == {
-        "text": json.dumps(obj=expected[1]["payload"], ensure_ascii=False),
-    }
+    assert [line.split()[-1] for line in lines] == visible_labels
 
 
-def test_tail_reads_only_recent_archive_payloads_and_boundary_block():
-    """Stop archive reads at the first excluded block and preserve lazy source items"""
+def test_replay_reads_only_recent_archived_payloads_and_boundary(monkeypatch, bound_ui_settings):
+    """Stop loading at the first excluded block and preserve lazy source items"""
+    monkeypatch.setattr(history, "_term_width", lambda: 120)
     reads = []
-    payloads = {"0": {"text": "old"}, "1": {"text": "boundary"}, "2": {"text": "new"}}
+    output = []
+    store = RenderStore()
+    store.add(kind="worked", payload={"label": "OLD_PREFIX"})
+    store.add(kind="worked", payload={"label": "BOUNDARY_LABEL " * 100})
+    store.add(kind="worked", payload={"label": "NEWEST_LABEL"})
+    store.add(kind="raw_console", payload={"output": "SLASH_OUTPUT"})
+    payloads = {str(index): item.payload for index, item in enumerate(store.items)}
 
     def read(*, session_id, key):
-        """Record real archive lookup arguments without loading earlier content"""
+        """Record which blocks the replay actually reads from storage"""
         reads.append((session_id, key))
         return payloads[key]
 
-    store = RenderStore()
-
-    for key in payloads:
-        store.items.append(RenderItem(
-            kind="user", payload=ArchivedMapping(
-                metadata={}, reference=ArchiveReference(session_id="session", key=key, read=read),
-            ),
-        ))
+    for index, item in enumerate(store.items):
+        item.payload = ArchivedMapping(
+            metadata={}, reference=ArchiveReference(session_id="session", key=str(index), read=read),
+        )
 
     original = list(store.items)
-    tail = store.tail(token_counter=PayloadTokenCounter(), max_tokens=5)
+    monkeypatch.setattr(
+        history, "get_shell", lambda: SimpleNamespace(
+            bridge=SimpleNamespace(color_system="truecolor"),
+            print_static_raw=lambda *, text: output.append(text),
+        ),
+    )
+    history.replay(store=store, max_chars=100)
+
     assert reads == [("session", "2"), ("session", "1")]
-    assert tail.items[0].payload == {"count": 2}
-    assert tail.items[1] is original[2]
+    terminal = Text.from_ansi(text="".join(output)).plain
+    assert "Hidden older output blocks: 2. Full history is preserved, model context is unchanged" in terminal
+    assert terminal.count("NEWEST_LABEL") == 1
+    assert "BOUNDARY_LABEL" not in terminal
+    assert "OLD_PREFIX" not in terminal
+    assert "SLASH_OUTPUT" not in terminal
     assert store.items == original
     assert all(isinstance(item.payload, ArchivedMapping) for item in store.items)
-
-
-def test_tail_does_not_charge_or_load_unreplayed_slash_output():
-    """Keep slash output out of token accounting and lazy archive reads"""
-    store = RenderStore()
-    store.add_user(text="question")
-    forbidden = Mock(side_effect=AssertionError("slash output must not be read"))
-    store.items.append(RenderItem(
-        kind="raw_console", payload=ArchivedMapping(
-            metadata={}, reference=ArchiveReference(session_id="session", key="slash", read=forbidden),
-        ),
-    ))
-    assert store.tail(token_counter=PayloadTokenCounter(), max_tokens=8) is store
-    forbidden.assert_not_called()
-
-
-def test_tail_preserves_oversized_latest_block_after_slash_output():
-    """Retain the newest visible block even when hidden slash output follows it"""
-    store = RenderStore()
-    store.add_user(text="old")
-    latest = store.add_assistant_block(text="oversized latest block")
-    store.add(kind="raw_console", payload={"text": "slash output"})
-    tail = store.tail(token_counter=PayloadTokenCounter(), max_tokens=3)
-    assert tail.items[0].payload == {"count": 1}
-    assert tail.items[1] is latest

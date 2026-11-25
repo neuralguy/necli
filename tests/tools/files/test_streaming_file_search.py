@@ -56,6 +56,21 @@ def test_search_returns_regex_diagnostics_as_tool_errors(tmp_path, pattern, erro
     assert list(recwarn) == []
 
 
+@pytest.mark.parametrize("mask", [r"nested\*.TXT", "nested/*.TXT"])
+def test_search_include_normalizes_windows_separators_case_insensitively(tmp_path, mask):
+    """Match Windows-style include masks on portable POSIX paths"""
+    path = tmp_path / "nested" / "source.txt"
+    path.parent.mkdir()
+    path.write_text(data="needle\n", encoding="utf-8")
+    result = execute_grep(call=ToolCall(command="grep", tool_name="grep", args={
+        "path": str(tmp_path), "include": mask, "pattern": "needle",
+        "case_sensitive": True, "max_results": 10,
+    }))
+    assert result.status == "ok"
+    assert result.data["matches"] == 1
+    assert "nested/source.txt:" in result.output
+
+
 def test_search_matches_whitespace_and_escaped_brackets(tmp_path):
     """Keep valid Python character classes and bracket escapes searchable"""
     path = tmp_path / "source.txt"

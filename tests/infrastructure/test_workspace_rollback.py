@@ -85,6 +85,32 @@ def test_prepare_preserves_setup_error_when_rollback_cleanup_fails(scratch, tmp_
     assert cleaned == [created[0].branch]
 
 
+def test_setup_failure_removes_new_worktree_and_branch(scratch, tmp_path, monkeypatch) -> None:
+    """A runtime-link setup failure must roll back the just-created Git worktree."""
+    working = _prepare_repository(tmp_path=tmp_path)
+    _run_git(["branch", "preexisting-branch"], cwd=working)
+    provisioner = GitWorktreeProvisioner(scratch_root=scratch)
+
+    def fail_link_setup(*, worktree: Path, root: Path) -> None:
+        raise WorkspaceSetupError("Cannot provide live writable runtime directory")
+
+    monkeypatch.setattr("necli.infrastructure.workspace.git._setup_symlinks", fail_link_setup)
+
+    with pytest.raises(WorkspaceSetupError, match="Cannot provide live writable runtime"):
+        provisioner.prepare(working_directory=working, run_id="link-failure", count=1)
+
+    worktree = scratch / "link-failure" / "sub-1"
+    assert not worktree.exists()
+    assert not (scratch / "link-failure").exists()
+    branch = subprocess.run(
+        ["git", "show-ref", "--verify", "refs/heads/subagent/link-failure-1"],
+        cwd=working, capture_output=True, text=True, timeout=60,
+    )
+    assert branch.returncode != 0
+    assert _run_git(["show-ref", "--verify", "refs/heads/preexisting-branch"], cwd=working)
+    assert (working / "seed.txt").read_text(encoding="utf-8") == "seed"
+
+
 def test_prepare_rolls_back_partial_success(scratch, tmp_path, monkeypatch) -> None:
     """Verify a partial setup failure removes the worktree created earlier"""
     working = _prepare_repository(tmp_path=tmp_path)

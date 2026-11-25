@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import json
 import time
 from dataclasses import dataclass, field
 
 from necli.core.models.archive import ArchivedMapping
 from necli.core.models.tools import ToolCall, ToolResult
-from necli.core.ports.tokens import TokenCounter
 from necli.application.sessions.transcript import serialize_tool_call as _serialize_tool_call, deserialize_tool_call, serialize_tool_result as _serialize_tool_result, deserialize_tool_result
 
 
@@ -44,42 +42,6 @@ class RenderStore:
         """Initialize an empty render-event list"""
         self.items: list[RenderItem] = []
         self.archive_session = None
-
-    def tail(self, *, token_counter: TokenCounter, max_tokens: int = 100_000) -> RenderStore:
-        """Select whole recent blocks within a token budget without changing stored history"""
-        start = len(self.items)
-        tokens = 0
-
-        for index in range(len(self.items) - 1, -1, -1):
-            if self.items[index].kind == "raw_console":
-                start = index
-                continue
-
-            payload = self.items[index].payload
-
-            if isinstance(payload, ArchivedMapping):
-                payload = payload.materialize()
-
-            item_tokens = token_counter.count(text=json.dumps(obj=payload, ensure_ascii=False))
-
-            if tokens and tokens + item_tokens > max_tokens:
-                break
-
-            tokens += item_tokens
-            start = index
-
-            if tokens >= max_tokens:
-                break
-
-        if start == 0:
-            return self
-
-        store = RenderStore()
-        store.archive_session = self.archive_session
-        store.items.append(RenderItem(kind="replay_tail_omitted", payload={"count": start}))
-
-        store.items.extend(self.items[start:])
-        return store
 
     def add(self, kind: str, payload: dict) -> RenderItem:
         """Append one typed render event"""

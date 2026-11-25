@@ -34,6 +34,20 @@ def _json(*, path: Path) -> dict:
     return value
 
 
+def _replace_plugin_root(*, value, root: Path):
+    """Expand plugin-root tokens recursively in JSON-compatible values."""
+    if isinstance(value, str):
+        return value.replace('${CLAUDE_PLUGIN_ROOT}', str(root)).replace('${PLUGIN_ROOT}', str(root))
+    if isinstance(value, list):
+        return [_replace_plugin_root(value=item, root=root) for item in value]
+    if isinstance(value, dict):
+        return {
+            _replace_plugin_root(value=key, root=root): _replace_plugin_root(value=item, root=root)
+            for key, item in value.items()
+        }
+    return value
+
+
 def _inside(*, root: Path, value: str) -> Path:
     """Resolve a package component without escaping the package directory"""
     path = (root / value).resolve()
@@ -333,8 +347,8 @@ class FilesystemPluginManager:
             if config.get('type', 'stdio') != 'stdio' or config.get('transport', 'stdio') != 'stdio' or 'command' not in config:
                 raise ValueError(f"Plugin MCP server {name} requires unsupported transport")
 
-            serialized = json.dumps(obj=config).replace('${CLAUDE_PLUGIN_ROOT}', str(root)).replace('${PLUGIN_ROOT}', str(root))
-            result.append({**json.loads(s=serialized), 'id': f"plugin_{entry['name']}_{_name(value=name)}", 'transport': 'stdio', 'enabled': True})
+            config = _replace_plugin_root(value=config, root=root)
+            result.append({**config, 'id': f"plugin_{entry['name']}_{_name(value=name)}", 'transport': 'stdio', 'enabled': True})
 
         return result
 
@@ -377,8 +391,7 @@ class FilesystemPluginManager:
                 for hook in hooks:
                     hook.validate()
 
-        serialized = json.dumps(obj=events).replace('${CLAUDE_PLUGIN_ROOT}', str(root)).replace('${PLUGIN_ROOT}', str(root))
-        return json.loads(s=serialized)
+        return _replace_plugin_root(value=events, root=root)
 
     def hooks(self) -> dict:
         """Merge hook groups contributed by enabled packages"""

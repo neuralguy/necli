@@ -5,6 +5,7 @@ from rich.text import Text
 
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.tokens import TokenCounter
+from necli.interfaces.cli.ui.agent.renderer_primitives import tool_summary_prefix
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.dependencies import UiDependencies
@@ -87,9 +88,14 @@ def tasks_preview(*, result: ToolResult, expanded: bool, ui: UiDependencies) -> 
     if not jobs and not runs:
         summary = ui.localization.t(key="tasks.no_matches")
 
+    prefix = tool_summary_prefix(
+        marker=ui.settings.get(key="symbols.summary_prefix"),
+        indent=ui.settings.get(key="spacing.tool_summary_indent"),
+        gap=ui.settings.get(key="spacing.tool_summary_gap"),
+    )
     rows.append(
         Text(
-            f"  {ui.settings.get(key='symbols.summary_prefix').rstrip()} {summary}",
+            f"{prefix}{summary}",
             style=t(role="info", settings=ui.settings),
         )
     )

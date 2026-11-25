@@ -10,6 +10,7 @@ from necli.core.models.agent_events import (
     RoundProgressEvent,
     StatusChanged,
     SubagentProgressEvent,
+    SubagentRunArchiveCompleted,
     SubagentWorkerRegistered,
     SubagentRunFinished,
     SubagentRunStarted,
@@ -62,7 +63,7 @@ class TelegramEventHandler:
 
             return
 
-        if isinstance(event, (SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished, RoundProgressEvent)):
+        if isinstance(event, (SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished, SubagentRunArchiveCompleted, RoundProgressEvent)):
             return
 
         if isinstance(event, StreamChunkReceived):

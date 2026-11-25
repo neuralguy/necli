@@ -3,28 +3,18 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import AsyncExitStack
-from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field
 from typing import Any
 
-# The optional MCP transport is resolved at module import time.  Importing necli
-# without the extra remains supported; no transport is constructed here.
-try:
-    from mcp import ClientSession, StdioServerParameters
-    from mcp.client.stdio import stdio_client
-except ImportError:
-    ClientSession = None
-    StdioServerParameters = None
-    stdio_client = None
-
-from necli.infrastructure.configuration.logger import logger
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolDescriptor, ToolPolicy
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.core.ports.tools import DynamicToolSource
+from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
-from necli.core.models.tools import ToolCall, ToolResult
 
 MCP_TOOL_PREFIX = "mcp__"
 
@@ -200,24 +190,21 @@ class MCPManager:
         await ready
 
     async def _server_task(self, server: MCPServer, ready: asyncio.Future) -> None:
-        """Единственный владелец ClientSession: вход, обработка команд, aclose."""
-        if ClientSession is None or StdioServerParameters is None or stdio_client is None:
-            if not ready.done():
-                ready.set_exception(
-                    RuntimeError("mcp package not installed. Run: uv add mcp")
-                )
-            return
-
-        cfg = server.config
-        params = StdioServerParameters(
-            command=cfg.get("command"),
-            args=cfg.get("args", []),
-            env=cfg.get("env") or None,
-        )
+        """Own the MCP session from connection through command handling and cleanup"""
         stack = AsyncExitStack()
+
         try:
-            read, write = await stack.enter_async_context(stdio_client(params))
-            session = await stack.enter_async_context(ClientSession(read, write))
+            from mcp import ClientSession, StdioServerParameters
+            from mcp.client.stdio import stdio_client
+
+            cfg = server.config
+            params = StdioServerParameters(
+                command=cfg.get("command"),
+                args=cfg.get("args", []),
+                env=cfg.get("env") or None,
+            )
+            read, write = await stack.enter_async_context(stdio_client(server=params))
+            session = await stack.enter_async_context(ClientSession(read_stream=read, write_stream=write))
             await session.initialize()
             tools_resp = await session.list_tools()
             server._exit_stack = stack

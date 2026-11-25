@@ -4,6 +4,7 @@ import pytest
 
 from necli.application.workspace_context import use_working_dir
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.infrastructure.tools.files.create_file import create_file
 from necli.infrastructure.tools.files.patch import _build_patch_changes, patch_file
 from necli.interfaces.cli.ui.agent import tool_view
 
@@ -119,6 +120,48 @@ def test_insertion_and_deletion_at_file_boundaries(tmp_path: Path, bound_ui_sett
     else:
         assert result.data["added_lines"] == 1
         assert rows[0].plain.split(maxsplit=1)[1] == "+1"
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_patch_preserves_newline_bytes_across_repeated_patches(tmp_path: Path, newline):
+    """Persist both LF and CRLF bytes exactly, including on repeated writes"""
+    path = tmp_path / "sample.txt"
+    original = newline.join(("first", "second", "third", ""))
+    path.write_bytes(original.encode("utf-8"))
+
+    with use_working_dir(path=str(tmp_path)):
+        for before, after in (("first", "updated"), ("second", "changed")):
+            result = patch_file(
+                call=ToolCall(
+                    command="",
+                    tool_name="patch_file",
+                    args={"path": "sample.txt", "patches": [{"find": before, "replace": after}]},
+                )
+            )
+            assert result.status == "ok"
+
+    expected = newline.join(("updated", "changed", "third", ""))
+    assert path.read_bytes() == expected.encode("utf-8")
+
+
+@pytest.mark.parametrize("existed", [False, True])
+def test_create_file_preserves_crlf_content(tmp_path: Path, existed):
+    """Create and overwrite writes retain caller-supplied CRLF bytes"""
+    path = tmp_path / "sample.txt"
+    if existed:
+        path.write_bytes(b"old\r\n")
+
+    with use_working_dir(path=str(tmp_path)):
+        result = create_file(
+            call=ToolCall(
+                command="",
+                tool_name="create_file",
+                args={"path": "sample.txt", "content": "first\r\nsecond\r\n"},
+            )
+        )
+
+    assert result.status == "ok"
+    assert path.read_bytes() == b"first\r\nsecond\r\n"
 
 
 def test_patch_preview_omits_summary_when_all_counts_are_zero():

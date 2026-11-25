@@ -9,6 +9,7 @@ from necli.application.agent.context import AgentContext
 from necli.core.ports.model import ModelConversation
 from necli.core.models.agent import AgentMode, ModelSelection, TurnResult, TurnState
 from necli.core.models.agent_events import TurnCompleted
+from necli.core.models.archive import ArchiveReference
 from necli.application.agent.runtime import AgentRuntime
 from necli.application.agent.turn import AgentTurn, use_agent_turn
 from necli.core.ports.events import CompositeEventSink, EventSink
@@ -132,7 +133,8 @@ class AgentRun:
         )
 
         if session is not None and session_service is not None:
-            self.context.subagent_activity.bind_session(session=session, save_session=session_service.save)
+            self.context.subagent_activity.bind_session(session=session)
+            self.context.save_subagent_run = self.save_subagent_run
 
         self._turn_lock = asyncio.Lock()
         self._closed = False
@@ -236,12 +238,17 @@ class AgentRun:
         self.context.api_session = conversation.session
         self.context.conversation = conversation
 
+    async def save_subagent_run(self, *, run_id: str) -> tuple[ArchiveReference, ...]:
+        """Commit the combined subagent completion state before delivering results"""
+        return await self.session_service.save_subagent_run(session=self.session, run_id=run_id)
+
     def replace_session(self, session: Session) -> None:
         """Replace the persisted session and its context metadata"""
         self.session = session
         self.session_service.track(session=session)
         self._recorder.replace_session(session=session)
-        self.context.subagent_activity.bind_session(session=session, save_session=self.session_service.save)
+        self.context.subagent_activity.bind_session(session=session)
+        self.context.save_subagent_run = self.save_subagent_run
         self.context.plan_dir = str(self.session_service.location(session=session, create=True))
         self.context.step_tracker.clear()
 

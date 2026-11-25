@@ -3,7 +3,6 @@ import itertools
 import shutil
 import textwrap
 import time
-from collections.abc import Callable
 from contextlib import suppress
 
 from rich import box
@@ -220,7 +219,6 @@ class SubagentTracker:
         *,
         phased: bool = False,
         session=None,
-        save_session: Callable[..., None] | None = None,
         diagnostics: DiagnosticSink | None = None,
     ):
         """Initialize a tracker for one group of subagent buffers"""
@@ -229,9 +227,7 @@ class SubagentTracker:
         self._name = name.strip() or _derive_run_name(buffers=buffers)
         self._phased = bool(phased)
         self._session = session
-        self._save_session = save_session
         self._diagnostics = diagnostics
-        self._archived = False
         self._row_keys: list[str] = []
         self._shell = None
         self._running = False
@@ -375,27 +371,14 @@ class SubagentTracker:
         if self._stopped:
             return
 
-        if self._session is not None and not self._archived:
-            if self._save_session is None:
-                raise RuntimeError("Subagent history persistence is not configured for this session")
-
-            self._session.add_subagent_run(
-                {
-                    "run_id": run_id,
-                    "name": self._name,
-                    "created_at": time.time(),
-                    "elapsed": self._total_elapsed(),
-                    "buffers": [buffer.to_dict() for buffer in self._buffers],
-                }
-            )
-
-            try:
-                self._save_session(session=self._session)
-            except Exception:
-                self._session.subagent_runs.pop()
-                raise
-
-            self._archived = True
+        if self._session is not None:
+            self._session.pending_subagent_runs.setdefault(run_id, {})["terminal"] = {
+                "run_id": run_id,
+                "name": self._name,
+                "created_at": time.time(),
+                "elapsed": self._total_elapsed(),
+                "buffers": [buffer.to_dict() for buffer in self._buffers],
+            }
 
         self._stopped = True
         self._running = False
@@ -415,9 +398,12 @@ class SubagentTracker:
 
             sh.print_block(renderable=self.render_summary())
 
-        if self._session is not None:
-            for buffer, archived in zip(self._buffers, self._session.subagent_runs[-1]["buffers"], strict=True):
-                buffer.archive(reference=archived.reference)
+    def release_archived_buffers(self, *, run_id: str) -> None:
+        """Release live buffers once their history is durably stored"""
+        run = next(run for run in self._session.subagent_runs if run["run_id"] == run_id)
+
+        for buffer, archived in zip(self._buffers, run["buffers"], strict=True):
+            buffer.archive(reference=archived.reference)
 
     def cancel_all(self) -> bool:
         """Cancel every unfinished subagent in this tracker run"""

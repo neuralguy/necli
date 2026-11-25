@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from necli.application.model_request_scope import current_model_request_scope
+from necli.application.model_request_scope import current_model_request_scope, network_timeout
 from necli.core.json_parser import loads_lenient
 from necli.core.models.provider_messages import (
     AIMessage,
@@ -176,8 +176,8 @@ class BaseProvider:
         self._cache_creation_factor: float = 1.25
         self._cache_read_factor: float = 0.1
 
-    def _calc_timeout(self, params: dict[str, Any], base: int = 20) -> int:
-        """Estimate request size without serializing or copying the conversation"""
+    def _calc_timeout(self, params: dict[str, Any], base: int = 20) -> float:
+        """Calculate the transport timeout from request size and the owner's floor"""
         pending = list(params.get("messages", []))
         total_chars = 0
 
@@ -194,7 +194,7 @@ class BaseProvider:
             else:
                 total_chars += len(str(object=value))
 
-        return min(max(base + total_chars // 1000, self.timeout), 300)
+        return network_timeout(seconds=min(max(base + total_chars // 1000, self.timeout), 300))
 
     @property
     def _credential_index(self) -> int:
@@ -231,11 +231,11 @@ class BaseProvider:
                 return proxy
         return self._proxy
 
-    def _http_client_kwargs(self, dynamic_timeout: int) -> dict[str, Any]:
+    def _http_client_kwargs(self, dynamic_timeout: float) -> dict[str, Any]:
         """Build shared httpx.AsyncClient kwargs for one API request"""
 
         kwargs: dict[str, Any] = {
-            "timeout": httpx.Timeout(dynamic_timeout, connect=30.0),
+            "timeout": httpx.Timeout(timeout=dynamic_timeout, connect=network_timeout(seconds=30.0)),
             "limits": httpx.Limits(
                 max_connections=5, max_keepalive_connections=2, keepalive_expiry=5.0
             ),
@@ -249,7 +249,7 @@ class BaseProvider:
         return kwargs
 
     @asynccontextmanager
-    async def _httpx_client(self, *, dynamic_timeout: int, api_format: str = "openai_compatible"):
+    async def _httpx_client(self, *, dynamic_timeout: float, api_format: str = "openai_compatible"):
         """Lease a client by effective proxy without retaining request cookies or timeout"""
         options = self._http_client_kwargs(dynamic_timeout=dynamic_timeout)
         timeout = options.pop("timeout", httpx.USE_CLIENT_DEFAULT)

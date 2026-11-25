@@ -47,7 +47,7 @@ class TypedEventRecorder:
         self._worker_models.clear()
 
     def emit(self, *, event: AgentEvent) -> None:
-        """Journal current activity before forwarding execution to the next boundary"""
+        """Record current activity before forwarding execution to the next boundary"""
         if self._session is None:
             return
 
@@ -143,13 +143,6 @@ class TypedEventRecorder:
 
         if isinstance(event, SubagentRunFinished):
             self._worker_models.pop(event.run_id, None)
-
-            for worker in self._session.subagent_activity:
-                if worker["run_id"] == event.run_id:
-                    worker["finished"] = True
-
-            if self._save_session is not None:
-                self._save_session(session=self._session)
 
             return
 

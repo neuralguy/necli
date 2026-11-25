@@ -42,7 +42,7 @@ def resolve_path(path: str, *, extensions: tuple[str, ...] | None = None) -> Pat
             child
             for child in candidate.parent.iterdir()
             if child.is_file()
-            and child.name.startswith(f"{candidate.name}.")
+            and child.name.casefold().startswith(f"{candidate.name}.".casefold())
             and (allowed_extensions is None or child.suffix.lower() in allowed_extensions)
         ]
     except OSError:

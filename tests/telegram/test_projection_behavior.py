@@ -8,6 +8,7 @@ from necli.bootstrap.session import create_session_service
 from necli.core.models.agent_events import (
     RoundProgressEvent,
     SubagentProgressEvent,
+    SubagentRunArchiveCompleted,
     SubagentRunFinished,
     SubagentRunStarted,
 )
@@ -139,17 +140,21 @@ def test_subagent_presentation_history_is_bounded_and_final_answer_is_complete()
     assert buffer.streaming_text == final
 
 
-def test_completed_telegram_worker_reads_archived_details_without_live_payloads(tmp_path):
+async def test_completed_telegram_worker_reads_archived_details_without_live_payloads(tmp_path):
     """Keep complete Telegram final answers and logs on disk after completion"""
     service = create_session_service(root=tmp_path, pricing=ModelPricingCatalog(), token_counter=SimpleNamespace(count=lambda *, text, model="": len(text)))
     session = service.create()
     session.add_user_message(content="work")
-    projection = TelegramProjection(archive_payload=session.archive_payload)
+    projection = TelegramProjection(current_session=lambda: session)
     control = SimpleNamespace(request_cancel=lambda: True)
     projection.emit(event=SubagentRunStarted(run_id="archived", tasks=(SubagentTask(prompt="inspect", role="scout"),), model_labels=("model",), controls=(control,)))
     final = "complete final response\n" * 4000
     projection.emit(event=SubagentRunFinished(run_id="archived", results=(SubagentResult(task_index=0, response=final, iterations=1),)))
     buffer = projection.subagent_runs["archived"].buffers[0]
+    assert buffer.streaming_text == final
+    session.pending_subagent_runs["archived"]["task"] = {"id": "archived", "status": "finished"}
+    references = await service.save_subagent_run(session=session, run_id="archived")
+    projection.emit(event=SubagentRunArchiveCompleted(run_id="archived", saved=True, telegram=references))
     assert vars(buffer)["streaming_text"] == ""
     assert vars(buffer)["response_history"] == {}
     assert buffer.control is None

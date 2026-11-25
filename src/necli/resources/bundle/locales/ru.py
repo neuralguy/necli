@@ -838,6 +838,7 @@ RU: dict[str, str] = {
     "history.tool": "ИНСТРУМЕНТ",
     "subagent.label": "Субагент {n}/{total}",
     "subagent.failed": "Субагент {n} ОШИБКА: {error}",
+    "subagent.archive_failed": "Не удалось сохранить журналы завершённых субагентов: {error}",
     "subagent.done": "Субагент {n}",
     "tasks.loading": "Подготовка журнала…",
     "tasks.empty": "В этой сессии нет завершённых прогонов субагентов",

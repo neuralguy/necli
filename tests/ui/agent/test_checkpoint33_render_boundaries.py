@@ -1,7 +1,5 @@
 from contextvars import Context
 
-import pytest
-
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.projection_context import get_cli_projection, use_cli_projection
 from necli.interfaces.cli.ui.agent.stream_view import is_block_full
@@ -22,39 +20,21 @@ class _RenderSettings:
 
 class _RecordingSession:
     def __init__(self):
-        self.subagent_runs = []
-
-    def add_subagent_run(self, data):
-        self.subagent_runs.append(data)
+        self.pending_subagent_runs = {}
 
 
-def test_tracker_persists_once_through_its_own_callback():
+def test_tracker_prepares_completion_in_its_own_session_once():
+    """Keep prepared completions isolated and retain the first completion on repeated stop"""
     first, second = _RecordingSession(), _RecordingSession()
-    first_saved, second_saved = [], []
-    t1 = SubagentTracker(
-        buffers=[],
-        name="first",
-        session=first,
-        save_session=lambda *, session: first_saved.append(session),
-    )
-    t2 = SubagentTracker(
-        buffers=[],
-        name="second",
-        session=second,
-        save_session=lambda *, session: second_saved.append(session),
-    )
-    t1.stop()
-    t2.stop()
-    t1.stop()
-    assert first_saved == [first] and second_saved == [second]
-    assert [run["name"] for run in first.subagent_runs] == ["first"]
-    assert [run["name"] for run in second.subagent_runs] == ["second"]
-
-
-def test_tracker_fails_explicitly_if_persistence_was_not_composed():
-    tracker = SubagentTracker(buffers=[], session=_RecordingSession())
-    with pytest.raises(RuntimeError, match="persistence is not configured"):
-        tracker.stop()
+    t1 = SubagentTracker(buffers=[], name="first", session=first)
+    t2 = SubagentTracker(buffers=[], name="second", session=second)
+    t1.stop(run_id="one")
+    t2.stop(run_id="two")
+    t1.stop(run_id="another")
+    assert set(first.pending_subagent_runs) == {"one"}
+    assert set(second.pending_subagent_runs) == {"two"}
+    assert first.pending_subagent_runs["one"]["terminal"]["name"] == "first"
+    assert second.pending_subagent_runs["two"]["terminal"]["name"] == "second"
 
 
 def test_projection_context_remains_bound_to_correct_concrete_projection():

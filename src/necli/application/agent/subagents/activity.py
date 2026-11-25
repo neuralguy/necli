@@ -5,6 +5,7 @@ from threading import RLock
 
 from necli.core.models.agent_events import (
     SubagentProgressEvent,
+    SubagentRunArchiveCompleted,
     SubagentRunFinished,
     SubagentRunStarted,
     SubagentWorkerRegistered,
@@ -23,16 +24,14 @@ class SubagentActivity:
         self._controls: dict[tuple[str, int], SubagentControlPort] = {}
         self._lock = RLock()
         self._session = None
-        self._save_session = None
 
-    def bind_session(self, *, session, save_session) -> None:
+    def bind_session(self, *, session) -> None:
         """Bind finished inspection archives to their application-owned session"""
         with self._lock:
             if self._session is session:
                 return
 
             self._session = session
-            self._save_session = save_session
             self._runs = {run["id"]: run for run in session.task_runs}
             self._controls.clear()
 
@@ -50,6 +49,10 @@ class SubagentActivity:
                     self._controls[(event.run_id, index)] = event.controls[index]
 
                 self._runs[event.run_id] = dict(id=event.run_id, name=event.name, phased=event.phased, status="running", started_at=time.time(), finished_at=None, workers=workers, results=[])
+                return
+
+            if isinstance(event, SubagentRunArchiveCompleted) and event.saved and self._session is not None:
+                self._runs[event.run_id] = next(run for run in self._session.task_runs if run["id"] == event.run_id)
                 return
 
             if not isinstance(event, (SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished)):
@@ -82,20 +85,10 @@ class SubagentActivity:
                     worker["in_tool_thread"] = control.in_tool_thread
 
                 if self._session is not None:
-                    reference = self._session.archive_payload(payload=run)
-                    archived = ArchivedMapping(metadata={key: value for key, value in run.items() if key not in {"workers", "results"}}, reference=reference)
-                    self._session.task_runs.append(archived)
+                    self._session.pending_subagent_runs.setdefault(event.run_id, {})["task"] = run
 
-                    try:
-                        self._save_session(session=self._session)
-                    except Exception:
-                        self._session.task_runs.pop()
-                        raise
-
-                    self._runs[event.run_id] = archived
-
-                    for worker in run["workers"]:
-                        self._controls.pop((event.run_id, worker["index"] - 1))
+                for worker in run["workers"]:
+                    self._controls.pop((event.run_id, worker["index"] - 1))
 
                 return
 

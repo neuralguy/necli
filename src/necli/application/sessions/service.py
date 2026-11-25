@@ -1,3 +1,4 @@
+import asyncio
 from copy import deepcopy
 from threading import RLock
 
@@ -20,6 +21,7 @@ def snapshot_session(*, session: Session) -> SessionSnapshot:
     metadata.pop("on_message")
     metadata.pop("archive_payload")
     metadata.pop("notes_dirty")
+    metadata.pop("pending_subagent_runs")
     return SessionSnapshot(session_id=session.id, messages=tuple(deepcopy(x=session.messages)), metadata=deepcopy(x=metadata))
 
 
@@ -42,6 +44,7 @@ class SessionService:
         self.pricing = pricing
         self.token_counter = token_counter
         self._lock = RLock()
+        self._pending_subagent_events: dict[Session, list[dict]] = {}
 
     def create(self, *, working_dir: str = "") -> Session:
         """Create a new aggregate"""
@@ -51,6 +54,7 @@ class SessionService:
 
     def load(self, *, session_id: str) -> Session | None:
         """Restore an aggregate"""
+        self._flush_subagent_events()
         snapshot = self.repository.load(session_id=session_id)
 
         if snapshot is None:
@@ -76,21 +80,38 @@ class SessionService:
         session.on_message = self.record_message
         session.archive_payload = lambda *, payload: self.archive_payload(session=session, payload=payload)
 
-    def append_event(self, *, session: Session, event: dict) -> None:
-        """Serialize incremental writes with full snapshot persistence"""
+    def _commit_events(self, *, session: Session, events: tuple[dict, ...] = ()) -> None:
+        """Commit pending worker events followed by any new dialogue events under the session lock"""
+        pending = self._pending_subagent_events.get(session, ())
+
+        if not pending and not events:
+            return
+
+        if pending and session.notes_dirty:
+            self.repository.save_notes(session_id=session.id, session=session)
+            session.notes_dirty = False
+
+        session.journal_position = self.repository.append_events(session_id=session.id, events=(*pending, *events))
+        self._pending_subagent_events.pop(session, None)
+
+    def _flush_subagent_events(self) -> None:
+        """Publish live worker progress before a repository-wide read"""
         with self._lock:
-            progress = event["kind"].startswith("subagent_")
+            for session in tuple(self._pending_subagent_events):
+                self._commit_events(session=session)
 
-            if progress and session.notes_dirty:
-                self.repository.save_notes(session_id=session.id, session=session)
-                session.notes_dirty = False
-
-            position = self.repository.append_event(session_id=session.id, event=event)
-
-            if progress:
+    def append_event(self, *, session: Session, event: dict) -> None:
+        """Apply worker progress immediately and batch its journal writes"""
+        with self._lock:
+            if event["kind"].startswith("subagent_"):
                 session.apply_subagent_progress(event=event)
+                pending = self._pending_subagent_events.setdefault(session, [])
+                pending.append(event)
 
-            session.journal_position = position
+                if len(pending) >= 10:
+                    self._commit_events(session=session)
+            else:
+                self._commit_events(session=session, events=(event,))
 
     def record_message(self, *, session: Session, message: Message, token_updates: dict[str, int] | None = None) -> None:
         """Commit a new message together with any reconciled input tokens"""
@@ -112,6 +133,7 @@ class SessionService:
     def save(self, *, session: Session) -> None:
         """Persist an aggregate and compact its incremental messages"""
         with self._lock:
+            self._commit_events(session=session)
             snapshot = snapshot_session(session=session)
             session.notes_dirty = False
 
@@ -134,6 +156,20 @@ class SessionService:
                 if session.journal_position == snapshot.metadata["journal_position"]:
                     session.subagent_activity = persisted.metadata["subagent_activity"]
 
+    async def save_subagent_run(self, *, session: Session, run_id: str) -> tuple[ArchiveReference, ...]:
+        """Checkpoint detached completion details without blocking the event loop on archival I/O"""
+        with self._lock:
+            self._commit_events(session=session)
+            completion = deepcopy(x=session.pending_subagent_runs.pop(run_id))
+            session_id = session.id
+
+        archive = await asyncio.to_thread(self.repository.append_subagent_run, session_id=session_id, run_id=run_id, completion=completion)
+
+        with self._lock:
+            session.apply_subagent_archive(task=archive.task, terminal=archive.terminal)
+
+        return archive.telegram
+
     def archive_payload(self, *, session: Session, payload: dict) -> ArchiveReference:
         """Commit an immutable detail payload through the repository boundary"""
         with self._lock:
@@ -142,11 +178,18 @@ class SessionService:
 
     def rename(self, *, session: Session, user_text: str) -> None:
         """Rename a new session through repository-owned identity"""
-        session.id = self.repository.rename(session_id=session.id, user_text=user_text)
+        with self._lock:
+            self._commit_events(session=session)
+            session.id = self.repository.rename(session_id=session.id, user_text=user_text)
 
     def delete(self, *, session_id: str) -> None:
         """Delete a saved session"""
-        self.repository.delete(session_id=session_id)
+        with self._lock:
+            self.repository.delete(session_id=session_id)
+
+            for session in tuple(self._pending_subagent_events):
+                if session.id == session_id:
+                    del self._pending_subagent_events[session]
 
     def location(self, *, session: Session, create: bool = False):
         """Return the repository-owned location"""
@@ -154,8 +197,10 @@ class SessionService:
 
     def list_sessions(self, *, limit: int = 20, fast: bool = False) -> list[dict]:
         """Query persisted summaries"""
+        self._flush_subagent_events()
         return self.repository.list_sessions(limit=limit, fast=fast)
 
     def get_statistics(self, *, days: int | None = None) -> dict:
         """Query usage statistics"""
+        self._flush_subagent_events()
         return self.repository.get_statistics(days=days)

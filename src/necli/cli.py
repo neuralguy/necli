@@ -8,10 +8,10 @@ from necli.bootstrap.terminal_entry import (
     deferred_serve_invocation,
     deferred_telegram_invocation,
     deferred_terminal_invocation,
-    interactive,
-    run_command,
-    serve_command,
 )
+from necli.interfaces.cli.commands.interactive import interactive
+from necli.interfaces.headless.command import run_command
+from necli.interfaces.headless.server import serve_command
 from necli.interfaces.telegram.command import telegram_command
 
 
@@ -25,7 +25,8 @@ def cli(ctx: click.Context) -> None:
         if reconfigure is not None:
             reconfigure(encoding="utf-8", errors="replace")
 
-    initialize_process(cleanup_terminal=ctx.invoked_subcommand != "tg")
+    if ctx.invoked_subcommand != "run":
+        initialize_process(cleanup_terminal=ctx.invoked_subcommand != "tg")
 
     if ctx.obj is None:
         if ctx.invoked_subcommand == "cli":

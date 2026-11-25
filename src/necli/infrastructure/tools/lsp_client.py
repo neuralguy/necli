@@ -5,15 +5,17 @@ import contextlib
 import json
 import os
 import shutil
+import subprocess
+import sys
 import threading
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from necli.application.workspace_context import resolve_path
 from typing import Any
 
-from necli.infrastructure.configuration.logger import logger
+from necli.application.workspace_context import resolve_path
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.infrastructure.configuration.logger import logger
 
 _EXT_TO_LANG = {
     ".py": "python",
@@ -45,6 +47,22 @@ def _lang_id_for_path(path: Path) -> str:
 
 def _uri_for_path(path: Path) -> str:
     return path.resolve().as_uri()
+
+
+def _windows_shim_command(command: str, args: list[str]) -> list[str] | None:
+    """Build a constrained cmd.exe invocation for a .cmd/.bat executable."""
+    if sys.platform != "win32":
+        return None
+    resolved = shutil.which(command) or command
+    if Path(resolved).suffix.lower() not in {".cmd", ".bat"}:
+        return None
+    if any(any(char in value for char in '&|<>^()%!"\r\n') for value in [resolved, *args]):
+        raise ValueError(
+            "Windows batch-server command and arguments cannot contain cmd.exe metacharacters"
+        )
+    comspec = os.environ.get("COMSPEC") or "cmd.exe"
+    command_line = " ".join(f'"{value}"' for value in [resolved, *args])
+    return [comspec, "/d", "/s", "/c", f'"{command_line}"']
 
 
 @dataclass
@@ -208,9 +226,20 @@ class LSPManager:
         cmd = server.config["command"]
         args = server.config.get("args") or []
         env = {**os.environ, **(server.config.get("env") or {})}
-        proc = await asyncio.create_subprocess_exec(
-            cmd,
-            *args,
+        shim_invocation = _windows_shim_command(cmd, args)
+        if shim_invocation is not None:
+            proc = await asyncio.create_subprocess_exec(
+                *shim_invocation,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                env=env,
+                cwd=server.root_path,
+            )
+        else:
+            proc = await asyncio.create_subprocess_exec(
+                cmd,
+                *args,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -535,19 +564,46 @@ class LSPManager:
                     server._proc.stdin.close()
                 except Exception as e:
                     logger.debug("lsp[{}] stdin close failed: {}", server.id, e)
-            with contextlib.suppress(OSError, ProcessLookupError):
-                server._proc.terminate()
-            try:
-                await asyncio.wait_for(server._proc.wait(), timeout=2.0)
-            except Exception:
+            is_windows_shim = sys.platform == "win32" and Path(
+                shutil.which(server.config["command"]) or server.config["command"]
+            ).suffix.lower() in {".cmd", ".bat"}
+            if is_windows_shim:
                 try:
-                    server._proc.kill()
-                except (OSError, ProcessLookupError) as e:
-                    logger.warning(
-                        "lsp proc kill failed pid={}: {}",
-                        getattr(server._proc, "pid", None),
-                        e,
+                    result = await asyncio.to_thread(
+                        subprocess.run,
+                        ["taskkill.exe", "/PID", str(server._proc.pid), "/T", "/F"],
+                        capture_output=True,
+                        check=False,
+                        timeout=10,
                     )
+                    if result.returncode != 0:
+                        raise subprocess.CalledProcessError(
+                            returncode=result.returncode,
+                            cmd=result.args,
+                            output=result.stdout,
+                            stderr=result.stderr,
+                        )
+                    await asyncio.wait_for(server._proc.wait(), timeout=5.0)
+                except Exception as e:
+                    logger.warning(
+                        "lsp process tree cleanup failed pid={}: {}", server._proc.pid, e
+                    )
+            else:
+                with contextlib.suppress(OSError, ProcessLookupError):
+                    server._proc.terminate()
+                try:
+                    await asyncio.wait_for(server._proc.wait(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    try:
+                        server._proc.kill()
+                    except (OSError, ProcessLookupError) as e:
+                        logger.warning(
+                            "lsp proc kill failed pid={}: {}",
+                            getattr(server._proc, "pid", None),
+                            e,
+                        )
+                    with contextlib.suppress(ProcessLookupError):
+                        await server._proc.wait()
             # Явно закрываем subprocess-transport, ПОКА фоновый loop ещё жив.
             # Иначе BaseSubprocessTransport.__del__ дёрнет loop.call_soon уже
             # после loop.close() → "RuntimeError: Event loop is closed" при GC.

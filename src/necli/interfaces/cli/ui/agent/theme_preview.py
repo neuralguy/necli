@@ -8,7 +8,9 @@ from rich.syntax import PygmentsSyntaxTheme, Syntax
 from rich.table import Table
 from rich.text import Text
 
+from necli.interfaces.cli.ui.agent.renderer_primitives import tool_summary_prefix
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.text_layout import visible_width
 
 
 def render_theme_preview(
@@ -18,13 +20,22 @@ def render_theme_preview(
     if configuration is None:
         configuration = {
             key: ui_for_render().get(path=key)
-            for key in ("tools", "styles", "symbols", "syntax", "diff_colors")
+            for key in ("tools", "styles", "symbols", "syntax", "diff_colors", "spacing")
         }
 
     columns = max(1, min(3, width // 26))
     column_width = (width - (columns - 1)) // columns
     styles = configuration["styles"]
     symbols = configuration["symbols"]
+    spacing = configuration["spacing"]
+    summary_prefix = tool_summary_prefix(
+        marker=symbols["summary_prefix"],
+        indent=spacing["tool_summary_indent"],
+        gap=spacing["tool_summary_gap"],
+    )
+    number_gap = " " * spacing["file_preview_line_number_gap"]
+    right_margin = spacing["file_preview_right_margin"]
+    summary_gutter = " " * visible_width(s=summary_prefix)
     syntax = configuration["syntax"]
     syntax_style = type(
         "PreviewStyle",
@@ -53,9 +64,9 @@ def render_theme_preview(
 
     def summary(*, text: str, role: str = "info") -> Text:
         """Render the shared tool summary indentation and marker"""
-        return Text(text=f"  {symbols['summary_prefix'].rstrip()} {text}", style=colors[role])
+        return Text(text=f"{summary_prefix}{text}", style=colors[role])
 
-    def code(*, source: str) -> Group:
+    def code(*, source: str, gutter: str, gap: str, width: int) -> Group:
         """Render numbered source rows with the same gutter and background as tool output"""
         highlighted = Syntax(
             code=source, lexer="python", theme=PygmentsSyntaxTheme(theme=syntax_style),
@@ -63,8 +74,8 @@ def render_theme_preview(
         rows = []
 
         for index, line in enumerate(highlighted.split(separator="\n"), start=1):
-            row = Text(text=f"      {index} ", style=colors["fg_primary"])
-            line.set_length(new_length=max(1, column_width - 8))
+            row = Text(text=f"{gutter}{index}{gap}", style=colors["fg_primary"])
+            line.set_length(new_length=max(1, width - visible_width(s=row.plain)))
             line.stylize(style=f"on {colors['bg_thinking']}")
             row.append_text(text=line)
             rows.append(row)
@@ -82,22 +93,19 @@ def render_theme_preview(
         (2, configuration["diff_colors"]["prefix_delete"], "count = 1", "del"),
         (2, configuration["diff_colors"]["prefix_add"], "count = 2", "add"),
     ):
-        row = Text(text=f"      {number} ", style=colors["fg_primary"])
-        content = f"{prefix}{source}"
-        content += " " * max(0, column_width - 8 - cell_len(content))
-        row.append(
-            text=content,
-            style=f"{colors[f'diff_{role}_fg']} on {colors[f'diff_{role}_bg']}",
-        )
+        row = Text(text=f"{summary_gutter}{number}{number_gap}", style=colors["fg_primary"])
+        content = Text(text=f"{prefix}{source}", style=f"{colors[f'diff_{role}_fg']} on {colors[f'diff_{role}_bg']}")
+        content.set_length(new_length=max(1, column_width - visible_width(s=row.plain) - right_margin))
+        row.append_text(text=content)
         patch.append(row)
 
     shell_rows = []
 
     for index, line in enumerate(("app.py", "test.py", "config.toml", "README.md", "tests/")):
         if index == 0:
-            prefix = f"  {symbols['summary_prefix'].rstrip()} "
+            prefix = summary_prefix
         else:
-            prefix = "    "
+            prefix = summary_gutter
 
         shell_rows.append(Text(text=f"{prefix}{line}", style=colors["fg_primary"]))
 
@@ -133,7 +141,7 @@ def render_theme_preview(
         Group(
             header(tool="read", argument="test.py"),
             summary(text="test.py · 1 line"),
-            code(source="value = 42"),
+            code(source="value = 42", gutter="      ", gap=" ", width=column_width),
         ),
         Group(
             header(tool="grep", argument="value"),
@@ -145,7 +153,12 @@ def render_theme_preview(
         Group(
             header(tool="create_file", argument="app.py"),
             summary(text="3 lines"),
-            code(source='def greet():\n    return "hello"\ngreet()'),
+            code(
+                source='def greet():\n    return "hello"\ngreet()',
+                gutter=summary_gutter,
+                gap=number_gap,
+                width=column_width - right_margin,
+            ),
         ),
         Group(*patch),
         Group(

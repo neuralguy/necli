@@ -7,67 +7,28 @@ from types import SimpleNamespace
 import pytest
 
 
-def test_runtime_supervisor_passes_piped_stdin_and_returns_child_status(monkeypatch):
-    """Preserve child status and keep consumed input out of process metadata"""
+def test_windows_runtime_supervisor_preserves_child_exit_status(monkeypatch):
+    """Return the exit status of the selected child without replacing stdin"""
     from necli.bootstrap import terminal_entry
 
     captured = {}
 
-    def fake_run(args, *, env, input, check):
+    def fake_run(*, args, env, check):
         """Capture the child invocation without launching a process"""
-        captured.update(args=args, env=env, input=input, check=check)
+        captured.update(args=args, env=env, check=check)
         return subprocess.CompletedProcess(args=args, returncode=7)
 
     monkeypatch.setattr(terminal_entry.sys, "platform", "win32")
     monkeypatch.setattr(terminal_entry.subprocess, "run", fake_run)
-    monkeypatch.setattr(terminal_entry.sys, "argv", ["necli", "run", "a prompt"])
-    with pytest.raises(SystemExit) as exit_error:
-        terminal_entry._exec_composed_runtime(piped_input="секретный stdin")
-
-    assert exit_error.value.code == 7
-    assert captured["input"] == "секретный stdin".encode()
-    assert captured["check"] is False
-    assert "секретный stdin" not in repr(captured["env"])
-    assert captured["args"][-2:] == ["run", "a prompt"]
-
-
-def test_windows_supervisor_runs_actual_runtime_with_unicode_input(monkeypatch, tmp_path, capfd):
-    """Run the actual child process through the Windows supervision branch"""
-    import json
-    import sys
-
-    from necli.bootstrap import terminal_entry
-
-    monkeypatch.setenv("NECLI_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("LOGURU_AUTOINIT", "0")
-    monkeypatch.setattr(terminal_entry, "sys", SimpleNamespace(platform="win32", executable=sys.executable, argv=["entry", "run", "--json", "--api", "несуществующий", "проверка"]))
-
-    with pytest.raises(SystemExit) as error:
-        terminal_entry._exec_composed_runtime(piped_input="данные из stdin")
-
-    assert error.value.code == 2
-    payload = json.loads(capfd.readouterr().out)
-    assert payload == {"ok": False, "error": "API provider not found: несуществующий"}
-
-
-def test_runtime_supervisor_uses_inherited_stdin_without_replacing_it(monkeypatch):
-    """Leave interactive standard input attached to the child"""
-    from necli.bootstrap import terminal_entry
-
-    captured = {}
-    monkeypatch.setattr(terminal_entry.sys, "platform", "win32")
-    monkeypatch.setattr(
-        terminal_entry.subprocess,
-        "run",
-        lambda args, **kwargs: captured.update(args=args, **kwargs)
-        or subprocess.CompletedProcess(args=args, returncode=0),
-    )
     monkeypatch.setattr(terminal_entry.sys, "argv", ["necli", "cli"])
+
     with pytest.raises(SystemExit) as exit_error:
         terminal_entry._exec_composed_runtime()
 
-    assert exit_error.value.code == 0
-    assert captured["input"] is None
+    assert exit_error.value.code == 7
+    assert captured["check"] is False
+    assert captured["env"]["NECLI_ORIGINAL_ARGV0"] == "necli"
+    assert captured["args"][-3:] == ["-m", "necli.runtime", "cli"]
 
 
 def test_headless_explicit_prompt_skips_idle_windows_pipe(monkeypatch):

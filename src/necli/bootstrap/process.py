@@ -1,4 +1,5 @@
 import atexit
+import ctypes
 import os
 import sys
 
@@ -8,8 +9,6 @@ except ImportError:  # Only available on Unix-like platforms.
     resource = None
 
 from necli.infrastructure.configuration import logger as logging_service
-from necli.application.diagnostics import NullDiagnosticSink
-from necli.interfaces.cli.ui.terminal_title import reset_terminal_title
 
 
 def _ignore_proxy_environment() -> None:
@@ -34,6 +33,30 @@ def _ignore_proxy_environment() -> None:
         os.environ.pop(name, None)
 
 
+def enable_windows_virtual_terminal() -> None:
+    """Enable VT sequences on Windows console handles when available"""
+    if os.name != "nt":
+        return
+
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetStdHandle.argtypes = [ctypes.c_ulong]
+        kernel32.GetStdHandle.restype = ctypes.c_void_p
+        kernel32.GetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint)]
+        kernel32.GetConsoleMode.restype = ctypes.c_int
+        kernel32.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        kernel32.SetConsoleMode.restype = ctypes.c_int
+
+        for standard_handle, flag in ((-10, 0x0200), (-11, 0x0004), (-12, 0x0004)):
+            handle = kernel32.GetStdHandle(standard_handle)
+            mode = ctypes.c_uint()
+
+            if handle and kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                kernel32.SetConsoleMode(handle, mode.value | flag)
+    except (AttributeError, OSError):
+        return
+
+
 def initialize_process(*, cleanup_terminal: bool = True) -> None:
     """Apply process startup configuration and register terminal cleanup"""
     _ignore_proxy_environment()
@@ -54,4 +77,7 @@ def initialize_process(*, cleanup_terminal: bool = True) -> None:
             )
 
     if cleanup_terminal:
+        from necli.application.diagnostics import NullDiagnosticSink
+        from necli.interfaces.cli.ui.terminal_title import reset_terminal_title
+
         atexit.register(reset_terminal_title, diagnostics=NullDiagnosticSink())

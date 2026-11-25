@@ -30,6 +30,19 @@ from necli.interfaces.cli.commands import command_dispatch
 from necli.interfaces.cli.commands.definitions.contracts import SlashResult
 
 
+def test_plugin_root_replacement_recurses_without_json_escaping(tmp_path):
+    root = tmp_path / 'папка с пробелом' / r'каталог\\sub'
+    value = {
+        '${PLUGIN_ROOT}': ['${CLAUDE_PLUGIN_ROOT}/файл с пробелом\\x', {'nested': '${PLUGIN_ROOT}/данные'}],
+        'unchanged': 7,
+    }
+
+    assert plugins._replace_plugin_root(value=value, root=root) == {
+        str(root): [f'{root}/файл с пробелом\\x', {'nested': f'{root}/данные'}],
+        'unchanged': 7,
+    }
+
+
 def package(*, directory: Path, name: str = 'demo') -> Path:
     """Create a representative local package with all supported components"""
     (directory / '.claude-plugin').mkdir(parents=True)

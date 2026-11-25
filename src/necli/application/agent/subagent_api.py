@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from necli.application.agent.sanitizer import sanitize_response
-from necli.application.agent.subagents.scheduler import SubagentScheduler, subagent_budgets
+from necli.application.agent.subagents.scheduler import MIN_SUBAGENT_NETWORK_TIMEOUT, SubagentScheduler, subagent_budgets
 from necli.application.agent.subagents.changes import TaskChanges
 from necli.application.agent.subagents.contracts import FinalAnswerGuard
 from necli.application.prompts.runtime_events import runtime_user_message
@@ -827,7 +827,7 @@ async def run_api_subagents(
             if runner.index != 0:
                 await first_response.wait()
 
-            async with semaphore, model_request_scope():
+            async with semaphore, model_request_scope(min_network_timeout=MIN_SUBAGENT_NETWORK_TIMEOUT):
                 event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="started", model_label=runner.model_id))
                 text, iterations, error = await runner.run(system_prompt=system_prompt)
         except asyncio.CancelledError:

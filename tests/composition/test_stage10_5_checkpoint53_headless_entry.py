@@ -31,12 +31,14 @@ def test_root_group_resolves_headless_only_after_click_validation(monkeypatch):
     import necli.cli as main
     from necli.bootstrap import terminal_entry
 
-    monkeypatch.setattr(main, "initialize_process", lambda **kwargs: None)
-    never = Mock(side_effect=AssertionError("runtime constructed before execution"))
-    monkeypatch.setattr(terminal_entry, "_exec_composed_runtime", never)
-    for args, expected_exit_code in ((["run", "--help"], 0), (["run", "--json", "--full-json", "hi"], 2)):
-        result = CliRunner().invoke(main.cli, args)
+    never = Mock(side_effect=AssertionError("process initialized before validation"))
+    monkeypatch.setattr(main, "initialize_process", never)
+    monkeypatch.setattr(terminal_entry, "initialize_process", never)
+
+    for args, expected_exit_code in ((["run", "--help"], 0), (["run", "--json", "--full-json", "hi"], 2), (["run", "--json"], 2)):
+        result = CliRunner().invoke(main.cli, args, input="")
         assert result.exit_code == expected_exit_code, result.output
+
     never.assert_not_called()
 
 
@@ -44,13 +46,15 @@ def test_headless_cli_executes_and_closes_composed_agent(monkeypatch):
     """Production adapters reach the execution seam without external API access."""
     import necli.bootstrap.lifecycle
     import necli.cli as main
-    from necli.bootstrap.headless_root import build_headless_invocation
+    from necli.bootstrap import headless_root, terminal_entry
 
-    monkeypatch.setattr(main, "initialize_process", lambda **kwargs: None)
+    monkeypatch.setattr(terminal_entry, "initialize_process", lambda **kwargs: None)
+    never = Mock(side_effect=AssertionError("run launched another interpreter"))
+    monkeypatch.setattr(terminal_entry, "_exec_composed_runtime", never)
     monkeypatch.setattr(
         necli.bootstrap.lifecycle.ApplicationLifecycle, "initialize_data", lambda self: None
     )
-    invocation = build_headless_invocation()
+    invocation = headless_root.build_headless_invocation()
     fake_run = SimpleNamespace(
         execute=AsyncMock(return_value=SimpleNamespace(text="local-agent-answer")),
         close=AsyncMock(),
@@ -59,21 +63,23 @@ def test_headless_cli_executes_and_closes_composed_agent(monkeypatch):
     invocation = replace(
         invocation, services=replace(invocation.services, create_agent_run=create_run)
     )
+    monkeypatch.setattr(headless_root, "build_headless_invocation", lambda: invocation)
     result = CliRunner().invoke(
         main.cli,
         ["run", "--base-url", "http://127.0.0.1:9999/v1", "--model", "local-model", "--json", "hi"],
-        input="",
-        obj=invocation,
+        input="привет из stdin\n",
     )
     assert result.exit_code == 0, (result.output, result.exception)
     assert json.loads(result.stdout)["text"] == "local-agent-answer"
     assert create_run.call_args.kwargs["working_directory"] == os.getcwd()
     fake_run.execute.assert_awaited_once()
+    assert fake_run.execute.call_args.kwargs["request"].request.text == "hi\n\n--- STDIN ---\nпривет из stdin"
     fake_run.close.assert_awaited_once()
+    never.assert_not_called()
 
 
 def test_python_module_run_fails_cleanly_for_unknown_provider(tmp_path):
-    """Unlike the old root group, 'python -m necli run' has real dependencies."""
+    """Resolve the provider through the module entry point"""
     src = Path(__file__).resolve().parents[2] / "src"
     result = subprocess.run(
         [

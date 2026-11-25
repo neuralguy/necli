@@ -188,9 +188,14 @@ def _refresh_status(state: InteractiveState) -> None:
 
 
 def _ctrl_o_replay(state: InteractiveState) -> None:
-    """Replay the recent token-budgeted history with the requested preview detail"""
+    """Replay recent history within the terminal text budget for the requested preview mode"""
 
     try:
+        existing = getattr(state, "_history_replay_task", None)
+
+        if existing is not None and not existing.done():
+            return
+
         queue = getattr(state, "agent_queue", None)
 
         busy = queue is not None and queue.busy
@@ -205,22 +210,24 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
         if len(store) == 0:
             return
 
-        existing = getattr(state, "_history_replay_task", None)
-        if existing is not None and not existing.done():
-            return
-
         if busy:
             store = state.projection.stream.snapshot_history()
 
-        store = store.tail(token_counter=state.session.token_counter)
+        if next_expanded:
+            budget_key = "limits.expanded_replay_chars"
+        else:
+            budget_key = "limits.compact_replay_chars"
+
+        max_chars = int(current_ui_settings().get(key=budget_key))
         shell = getattr(state, "shell", None)
 
         if not busy and shell is not None and getattr(shell, "app", None) is not None:
             async def draw_history():
+                """Replay the static tail while letting the terminal process other events"""
                 try:
                     clear_terminal()
                     with use_cli_projection(projection=state.projection):
-                        await replay_async(store=store, expand=next_expanded)
+                        await replay_async(store=store, expand=next_expanded, max_chars=max_chars)
                     _refresh_status(state=state)
                 except Exception as exc:
                     _diagnose(state=state, level="error", event_name="terminal.replay_failed", message="Tool preview replay failed", error=exc)
@@ -230,7 +237,7 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
             clear_terminal()
 
             with use_cli_projection(projection=state.projection):
-                replay(store=store, expand=next_expanded)
+                replay(store=store, expand=next_expanded, max_chars=max_chars)
             _refresh_status(state=state)
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.replay_failed", message="Tool preview replay failed", error=exc)

@@ -8,12 +8,13 @@ import sys
 import time
 from contextlib import nullcontext
 from contextvars import ContextVar
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from traceback import format_exception
 from typing import Any, Literal
 
 from rich.console import Console, Group
 from rich.text import Text
+from wcwidth import strip_sequences
 
 import necli.interfaces.cli.ui.agent.tool_view as tool_view
 from necli.core.models.planning import Plan, PlanStep, StepStatus
@@ -142,7 +143,7 @@ def _term_width() -> int:
         return 80
 
 
-def _open_sink() -> Callable[[], None]:
+def _open_sink(*, emit: bool = True) -> Callable[[], str]:
     """Install a task-local replay sink and restore it even for nested replays."""
 
     buf = io.StringIO()
@@ -157,11 +158,16 @@ def _open_sink() -> Callable[[], None]:
     token = _REPLAY_SINK.set((con, buf))
     tool_view.set_static_capture(target=con)
 
-    def close() -> None:
-        """Restore the previous output sink and flush the assembled replay"""
+    def close() -> str:
+        """Restore the previous sink and return the captured text, optionally emitting it"""
         _REPLAY_SINK.reset(token)
         tool_view.set_static_capture(target=saved_capture)
-        _raw(text=buf.getvalue())
+        text = buf.getvalue()
+
+        if emit:
+            _raw(text=text)
+
+        return text
 
     return close
 
@@ -181,8 +187,47 @@ def clear_terminal(*, diagnostics: DiagnosticSink | None = None) -> None:
     _raw(text="\x1b[2J\x1b[H\x1b[3J", diagnostics=diagnostics)
 
 
-def replay(store: RenderStore, *, expand: bool = False) -> None:
-    """Rebuild one render store in compact or expanded form"""
+def _render_tail(*, store: RenderStore, max_chars: int) -> Iterator[str]:
+    """Render whole blocks once, newest first, up to the visible character budget"""
+    chars = 0
+
+    for item in reversed(store.items):
+        close = _open_sink(emit=False)
+
+        try:
+            _replay_items(items=[item])
+        finally:
+            rendered = close()
+
+        size = len(strip_sequences(text=rendered))
+
+        if not size:
+            yield ""
+            continue
+
+        if chars and chars + size > max_chars:
+            break
+
+        chars += size
+        yield rendered
+
+        if chars >= max_chars:
+            break
+
+
+def _write_tail(*, parts: list[str], omitted: int) -> None:
+    """Write the welcome, omission notice and selected output in replay order"""
+    _replay_welcome()
+
+    if omitted:
+        _out().print(Text(tr(key="sh.replay_tail_omitted", count=omitted), style=theme(role="muted")))
+
+    for text in reversed(parts):
+        _raw(text=text)
+
+
+def replay(store: RenderStore, *, expand: bool = False, max_chars: int | None = None) -> None:
+    """Rebuild compact or expanded history with an optional visible character budget"""
     if not store.items:
         return
 
@@ -194,7 +239,12 @@ def replay(store: RenderStore, *, expand: bool = False) -> None:
         tool_view.set_expanded_preview(active=bool(expand))
         close = _open_sink()
         try:
-            _replay_inner(store=store)
+            if max_chars is None:
+                _replay_inner(store=store)
+            else:
+                parts = list(_render_tail(store=store, max_chars=max_chars))
+                _write_tail(parts=parts, omitted=len(store.items) - len(parts))
+
             _out().print()
         finally:
             close()
@@ -202,13 +252,11 @@ def replay(store: RenderStore, *, expand: bool = False) -> None:
         tool_view.set_replay_active(active=previous_replay)
 
 
-async def replay_async(store: RenderStore, *, expand: bool = False, batch_size: int = 8, batch_ms: float = 25.0) -> None:
-    """Render history in bounded batches and yield control to the live UI.
-
-    A batch has a separate output sink so old history is not retained as a
-    second enormous ANSI buffer while rebuilding scrollback. Context vars and
-    expansion flags remain scoped to the active projection across awaits.
-    """
+async def replay_async(
+    store: RenderStore, *, expand: bool = False, max_chars: int | None = None,
+    batch_size: int = 8, batch_ms: float = 25.0,
+) -> None:
+    """Yield between rendering batches and emit only the selected history"""
     if not store.items:
         return
     if batch_size < 1 or batch_ms <= 0:
@@ -219,6 +267,29 @@ async def replay_async(store: RenderStore, *, expand: bool = False, batch_size: 
     tool_view.set_replay_active(active=True)
     try:
         tool_view.set_expanded_preview(active=bool(expand))
+
+        if max_chars is not None:
+            total = len(store.items)
+            parts = []
+            started = time.perf_counter()
+
+            for text in _render_tail(store=store, max_chars=max_chars):
+                parts.append(text)
+
+                if len(parts) % batch_size == 0 or (time.perf_counter() - started) * 1000 >= batch_ms:
+                    await asyncio.sleep(0)
+                    started = time.perf_counter()
+
+            close = _open_sink()
+
+            try:
+                _write_tail(parts=parts, omitted=total - len(parts))
+                _out().print()
+            finally:
+                close()
+
+            return
+
         close = _open_sink()
         try:
             _replay_welcome()
@@ -278,14 +349,14 @@ def _replay_item(
 ) -> None:
     """Replay one persisted render item"""
     kind = item.kind
+
+    if kind == "raw_console":
+        return
+
     p = item.payload
 
     if isinstance(p, ArchivedMapping):
         p = p.materialize()
-
-    if kind == "replay_tail_omitted":
-        _out().print(Text(tr(key="sh.replay_tail_omitted", count=p["count"]), style=theme(role="muted")))
-        return
 
     if kind == "history_omitted":
         _out().print(Text(tr(key="sh.history_omitted", count=p["count"]), style=theme(role="muted")))

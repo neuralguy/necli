@@ -13,6 +13,7 @@ from prompt_toolkit.layout.processors import Processor, Transformation
 from prompt_toolkit.layout.utils import explode_text_fragments
 
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.infrastructure.clipboard import read_windows_clipboard_text
 from necli.interfaces.cli.ui.clipboard import grab_image_from_clipboard
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style
@@ -43,6 +44,9 @@ def _record_prompt_error(*, diagnostics: DiagnosticSink | None, event_name: str,
 
 def _get_clipboard_text(*, diagnostics: DiagnosticSink | None = None) -> str:
     """Read plain text from the system clipboard"""
+    if sys.platform == "win32":
+        return read_windows_clipboard_text()
+
     if sys.platform == "darwin":
         try:
             r = subprocess.run(

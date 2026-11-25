@@ -35,7 +35,7 @@ def create_file(call: ToolCall) -> ToolResult:
             atomic_write_text(path=path, text=content, encoding="utf-8")
             action = "Overwritten"
         else:
-            path.write_text(content, encoding="utf-8")
+            atomic_write_text(path=path, text=content, encoding="utf-8")
             action = "Created"
 
         lines = content.count("\n")

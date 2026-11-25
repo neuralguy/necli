@@ -16,6 +16,7 @@ from necli.bootstrap.run_tools import RegistryRunToolServicesFactory
 from necli.bootstrap.session import create_session_service
 from necli.core.models.agent_events import (
     SubagentProgressEvent,
+    SubagentRunArchiveCompleted,
     SubagentRunFinished,
     SubagentRunStarted,
     SubagentWorkerRegistered,
@@ -171,7 +172,7 @@ async def test_finished_subagent_inspection_uses_disk_without_retaining_payloads
     session = service.create()
     session.add_user_message(content="inspect")
     activity = SubagentActivity()
-    activity.bind_session(session=session, save_session=service.save)
+    activity.bind_session(session=session)
     control = SimpleNamespace(cancel_requested=False, in_tool_thread=False)
     output = "complete tool output\n" * 10000
     activity.emit(event=SubagentRunStarted(run_id="archived", tasks=(SubagentTask(prompt="inspect", role="scout"),), model_labels=("one",), controls=(control,), name="goal", phased=False))
@@ -179,13 +180,15 @@ async def test_finished_subagent_inspection_uses_disk_without_retaining_payloads
     activity.emit(event=SubagentProgressEvent(run_id="archived", index=0, kind="tool_started", call=call))
     activity.emit(event=SubagentProgressEvent(run_id="archived", index=0, kind="tool_finished", call=call, result=ToolResult(name="read", status="ok", output=output)))
     activity.emit(event=SubagentRunFinished(run_id="archived", results=(SubagentResult(task_index=0, response=output),)))
+    await service.save_subagent_run(session=session, run_id="archived")
+    activity.emit(event=SubagentRunArchiveCompleted(run_id="archived", saved=True))
     assert isinstance(activity._runs["archived"], ArchivedMapping)
     assert "workers" not in activity._runs["archived"]
     assert activity._controls == {}
     assert activity.snapshots(include_finished=False) == []
     reopened = service.load(session_id=session.id)
     restored = SubagentActivity()
-    restored.bind_session(session=reopened, save_session=service.save)
+    restored.bind_session(session=reopened)
     snapshot = restored.snapshots(run_id="archived")[0]
     assert snapshot["workers"][0]["calls"][0]["result"]["output"] == output
     assert snapshot["results"][0]["response"] == output

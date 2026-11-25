@@ -2,7 +2,7 @@ from datetime import date
 from pathlib import Path
 from typing import Protocol
 
-from necli.core.models.session import SessionSearchResult, SessionSnapshot
+from necli.core.models.session import SessionSearchResult, SessionSnapshot, SubagentRunArchive
 from necli.core.ports.session_notes import SessionNotesSource
 
 
@@ -29,8 +29,12 @@ class SessionRepository(Protocol):
         """Durably store one immutable payload and return its address"""
         ...
 
-    def append_event(self, *, session_id: str, event: dict) -> int:
-        """Durably append a journal record and return its position"""
+    def append_events(self, *, session_id: str, events: tuple[dict, ...]) -> int:
+        """Durably append a nonempty batch and return its last journal position"""
+        ...
+
+    def append_subagent_run(self, *, session_id: str, run_id: str, completion: dict) -> SubagentRunArchive:
+        """Publish a completed run's immutable details and final journal record"""
         ...
 
     def save_notes(self, *, session_id: str, session: SessionNotesSource) -> None:

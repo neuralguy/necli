@@ -18,6 +18,7 @@ from necli.core.models.agent_events import (
     NativeToolProgress,
     StreamLifecycleEvent,
     SubagentProgressEvent,
+    SubagentRunArchiveCompleted,
     SubagentRunFinished,
     SubagentRunStarted,
     ToolBatchFinished,
@@ -150,7 +151,7 @@ def test_compressed_replay_preserves_full_and_tail_ranges_without_resident_resul
     assert tail.items[-1].to_dict()["payload"]["result"]["output"] == "full output"
 
 
-def test_finished_subagent_releases_projection_tracker(tmp_path, monkeypatch):
+async def test_finished_subagent_releases_projection_tracker(tmp_path, monkeypatch):
     """Persist archived buffers and remove the completed projection owner"""
     monkeypatch.setattr(target="necli.interfaces.cli.ui.agent.subagent_view.get_shell", name=lambda: None)
     service = create_session_service(root=tmp_path, pricing=ModelPricingCatalog(), token_counter=SimpleNamespace(count=lambda *, text, model="": len(text)))
@@ -158,13 +159,17 @@ def test_finished_subagent_releases_projection_tracker(tmp_path, monkeypatch):
     session.add_user_message(content="question")
     projection = CliAgentProjection()
     projection.session = session
-    projection.save_session = service.save
     control = SimpleNamespace(cancel_requested=False, in_tool_thread=False)
     projection.emit(event=SubagentRunStarted(run_id="finished", tasks=(SubagentTask(prompt="work", role="scout"),), model_labels=("model",), controls=(control,)))
     projection.emit(event=SubagentProgressEvent(run_id="finished", index=0, kind="tool_started", call=ToolCall(id="call", tool_name="read", command="file")))
     projection.emit(event=SubagentProgressEvent(run_id="finished", index=0, kind="tool_finished", result=ToolResult(name="read", status="ok", output="complete output")))
     retained_buffer = projection.subagents["finished"][1][0]
     projection.emit(event=SubagentRunFinished(run_id="finished", results=(SubagentResult(task_index=0, response="done"),)))
+    assert retained_buffer.tool_events[0].full_output == "complete output"
+    assert session.subagent_runs == []
+    session.pending_subagent_runs["finished"]["task"] = {"id": "finished", "status": "finished"}
+    await service.save_subagent_run(session=session, run_id="finished")
+    projection.emit(event=SubagentRunArchiveCompleted(run_id="finished", saved=True))
     assert vars(retained_buffer)["tool_events"] == []
     assert vars(retained_buffer)["streaming_text"] == ""
     assert retained_buffer.tool_events[0].full_output == "complete output"

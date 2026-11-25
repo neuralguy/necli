@@ -12,7 +12,6 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import pymupdf
 from PIL import Image, ImageDraw, ImageFont
 
 from necli.infrastructure.documents.pptx.archive import resolve_target
@@ -1135,14 +1134,21 @@ def _pattern_tile(fill: dict[str, Any]) -> Image.Image:
     return tile
 
 
+def _raster_svg(*, data: bytes) -> Image.Image:
+    """Render SVG bytes to an RGBA image"""
+    import pymupdf
+
+    with pymupdf.open(stream=data, filetype="svg") as source:
+        pixmap = source[0].get_pixmap(alpha=True)
+        return Image.frombytes(mode="RGBa", size=(pixmap.width, pixmap.height), data=pixmap.samples).convert(mode="RGBA")
+
+
 def _raster_data(uri: str) -> Image.Image:
     """Decode a raster or SVG image using declared rendering dependencies"""
 
     data = b64decode(s=uri.partition(",")[2])
     if uri.startswith("data:image/svg+xml;"):
-        with pymupdf.open(stream=data, filetype="svg") as source:
-            pixmap = source[0].get_pixmap(alpha=True)
-            return Image.open(fp=BytesIO(initial_bytes=pixmap.tobytes(output="png"))).convert(mode="RGBA")
+        return _raster_svg(data=data)
 
     with Image.open(fp=BytesIO(initial_bytes=data)) as source:
         return source.convert(mode="RGBA")
@@ -1237,9 +1243,7 @@ def _raster_geometry(node: dict[str, Any], size: tuple[int, int]) -> Image.Image
     definitions: list[str] = []
     geometry = _shape_svg(node=plain, definitions=definitions)
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size[0]}" height="{size[1]}">{geometry}</svg>'
-    with pymupdf.open(stream=svg.encode(encoding="utf-8"), filetype="svg") as source:
-        pixmap = source[0].get_pixmap(alpha=True)
-        return Image.frombytes(mode="RGBA", size=(pixmap.width, pixmap.height), data=pixmap.samples).getchannel(channel="A")
+    return _raster_svg(data=svg.encode(encoding="utf-8")).getchannel(channel="A")
 
 
 def _raster_transform(image: Image.Image, node: dict[str, Any]) -> Image.Image:
@@ -1324,9 +1328,7 @@ def _raster_node(
             plain["flip_v"] = False
             plain["opacity"] = 1
             svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size[0]}" height="{size[1]}">{_shape_svg(node=plain, definitions=[])}</svg>'
-            with pymupdf.open(stream=svg.encode(encoding="utf-8"), filetype="svg") as source:
-                pixmap = source[0].get_pixmap(alpha=True)
-                stroke_mask = Image.frombytes(mode="RGBA", size=(pixmap.width, pixmap.height), data=pixmap.samples).getchannel(channel="A")
+            stroke_mask = _raster_svg(data=svg.encode(encoding="utf-8")).getchannel(channel="A")
 
             _masked_fill(canvas=layer, mask=stroke_mask, fill=stroke["fill"], box=box)
 
@@ -1411,9 +1413,7 @@ def _raster_node(
         layer = _raster_transform(image=layer, node=node)
     elif kind == "chart":
         svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size[0]}" height="{size[1]}">{_chart_svg(node=node)}</svg>'
-        with pymupdf.open(stream=svg.encode(encoding="utf-8"), filetype="svg") as source:
-            pixmap = source[0].get_pixmap(alpha=True)
-            layer = Image.open(fp=BytesIO(initial_bytes=pixmap.tobytes(output="png"))).convert(mode="RGBA")
+        layer = _raster_svg(data=svg.encode(encoding="utf-8"))
 
         layer = _raster_transform(image=layer, node=node)
     else:

@@ -12,6 +12,7 @@ class Overlay:
 
     wants_text: bool = False
     top_margin_rows: int = 0
+    hint_margin_rows: int = 0
     expand_height: bool = False
     restore_input_to_bottom: bool = False
     show_status: bool = False

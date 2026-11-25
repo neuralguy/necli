@@ -11,7 +11,7 @@ import pytest
 @pytest.mark.parametrize(argnames="output_flag", argvalues=["--json", "--full-json", "--quiet"])
 @pytest.mark.parametrize(argnames="raw_logging", argvalues=["0", "1"])
 def test_run_preserves_tool_protocol_and_reports(*, tmp_path, output_flag, raw_logging):
-    """Execute the actual worker process through a local streamed tool conversation"""
+    """Execute the CLI through a local streamed tool conversation"""
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -56,7 +56,7 @@ def test_run_preserves_tool_protocol_and_reports(*, tmp_path, output_flag, raw_l
                   "--allow-all", "--workdir", str(object=tmp_path), "--timeout", "20"],
             env={**os.environ, "NECLI_HOME": str(object=tmp_path / "home"),
                  "NECLI_LOG_DIR": str(object=tmp_path / "logs"), "NECLI_LOG_API_RAW": raw_logging},
-            input="", capture_output=True, text=True, timeout=30,
+            input="входные данные\n", encoding="utf-8", capture_output=True, timeout=30,
         )
     finally:
         server.shutdown()
@@ -65,6 +65,8 @@ def test_run_preserves_tool_protocol_and_reports(*, tmp_path, output_flag, raw_l
 
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert len(requests) == 2
+    user_messages = [message["content"] for message in requests[0]["messages"] if message["role"] == "user"]
+    assert user_messages[-1] == "read input then finish\n\n--- STDIN ---\nвходные данные"
     tool_results = [message for message in requests[1]["messages"] if message["role"] == "tool"]
     assert tool_results[0]["tool_call_id"] == "call_1"
     assert tool_results[0]["content"] == f"Read file {tmp_path / 'input.txt'}, lines 1-1:\n1: source contents"
@@ -95,7 +97,7 @@ def test_runtime_composition_keeps_optional_workloads_unloaded():
         args=[sys.executable, "-c", ("import sys, json; from necli.bootstrap.headless_root import build_headless_invocation; "
               "build_headless_invocation(); print(json.dumps([name for name in "
               "('prompt_toolkit', 'aiogram', 'pymupdf', 'pdfplumber', 'openpyxl', "
-              "'necli.bootstrap.terminal_root') if name in sys.modules]))")],
+              "'mcp', 'ddgs', 'trafilatura', 'necli.bootstrap.terminal_root') if name in sys.modules]))")],
         capture_output=True, text=True, check=True,
     )
     assert json.loads(s=result.stdout) == []

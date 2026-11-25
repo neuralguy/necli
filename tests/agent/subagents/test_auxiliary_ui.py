@@ -68,7 +68,6 @@ def test_automatic_workers_are_visible_and_accounted_once(monkeypatch, tmp_path,
     service = create_session_service(root=tmp_path / "sessions", pricing=ModelPricingCatalog(), token_counter=SimpleNamespace(count=lambda *, text, model="": len(text)))
     cli.session = service.create()
     cli.session.add_user_message(content="work")
-    cli.save_session = service.save
     telegram = TelegramProjection()
     start = SubagentRunStarted(
         run_id=orchestrator._run_id, tasks=tuple(tasks), model_labels=("m", "m"),

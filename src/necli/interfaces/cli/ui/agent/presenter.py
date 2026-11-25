@@ -20,6 +20,7 @@ from necli.core.models.agent_events import (
     StreamLifecycleEvent,
     SubagentFinished,
     SubagentProgressEvent,
+    SubagentRunArchiveCompleted,
     SubagentWorkerRegistered,
     SubagentRunFinished,
     SubagentRunStarted,
@@ -102,7 +103,7 @@ class RichAgentPresenter:
             self.projection.emit(event=RoundProgressEvent(kind="retry", attempt=event.attempt, total=event.total, error=str(event.error)))
         elif isinstance(event, RoundProgressEvent):
             self.projection.emit(event=event)
-        elif isinstance(event, (SubagentRunStarted, SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished)):
+        elif isinstance(event, (SubagentRunStarted, SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished, SubagentRunArchiveCompleted)):
             self.projection.emit(event=event)
         elif isinstance(event, ToolBatchStarted):
             self._scan_batch = sum(call.tool_name in {"read", "grep"} for call in event.calls) >= 2

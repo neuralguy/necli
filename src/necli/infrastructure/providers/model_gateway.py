@@ -7,6 +7,7 @@ from contextlib import aclosing, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
+from necli.application.model_request_scope import network_timeout
 from necli.core.model_mapper import content_to_text, map_model_message, map_token_usage
 from necli.core.models.agent import ModelSelection
 from necli.core.models.agent_events import RoundProgressEvent
@@ -293,7 +294,7 @@ class ProviderModelConversation:
                         on_reasoning_chunk=on_reasoning,
                         event_sink=sink,
                         on_retry_attempt=on_retry_attempt,
-                        idle_timeout=float(self.settings.get(key="stream_idle_timeout", default=180)),
+                        idle_timeout=network_timeout(seconds=float(self.settings.get(key="stream_idle_timeout", default=180))),
                         retry_on_error=request.retry_on_error,
                     )
                 else:
