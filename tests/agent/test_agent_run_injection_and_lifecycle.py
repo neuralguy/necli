@@ -7,7 +7,7 @@ import pytest
 from necli.application.agent.dependencies import RunToolServices
 from necli.application.agent.executor import execute_and_show_async
 from necli.application.agent.headless_services import CallbackDelivery, unrecorded_continuation
-from necli.application.agent.messages import _truncate, build_first_message
+from necli.application.agent.messages import _build_result_extras, _truncate, build_first_message
 from necli.application.agent.requests import AgentRunRequest
 from necli.application.agent.runner import AgentRun
 from necli.application.agent.runtime import AgentRuntime
@@ -21,6 +21,7 @@ from necli.core.models.messages import ModelMessage
 from necli.core.models.prompts import PromptContext, PromptTemplates
 from necli.core.models.streaming import Completed
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
+from necli.infrastructure.filesystem.watcher import WorkspaceFileStateReader
 
 
 class RecordingServices:
@@ -253,6 +254,35 @@ def test_real_loop_uses_turn_factory_executor_and_owned_metadata(tmp_path):
         if isinstance(event, (ToolBatchStarted, ToolBatchFinished))
     ] == [ToolBatchStarted, ToolBatchFinished, ToolBatchStarted, ToolBatchFinished]
     assert run.context._turn_stats is None
+
+
+def test_replace_session_forgets_external_change_baselines(tmp_path):
+    """Verify a replaced session drops tracked baselines so prior external edits stay unreported"""
+    services = RecordingServices()
+    conversation = Conversation(
+        scripts=[Completed(message=ModelMessage(role="assistant", content="first"))]
+    )
+    run = build_run(tmp_path=tmp_path, services=services, conversation=conversation)
+    run.session_service = SimpleNamespace(location=lambda *, session, create=False: tmp_path)
+    tracked = tmp_path / "tracked.txt"
+    tracked.write_text(data="before", encoding="utf-8")
+    run.context.file_state = WorkspaceFileStateReader()
+    run.context.step_tracker.files_used.add("tracked.txt")
+    run.context.step_tracker.file_states.update(
+        run.context.file_state.capture(working_dir=str(tmp_path), paths={"tracked.txt"})
+    )
+
+    tracked.write_text(data="edited outside", encoding="utf-8")
+    run.replace_session(session=SimpleNamespace(id="replacement"))
+
+    assert run.context.step_tracker.files_used == set()
+    assert run.context.step_tracker.file_states == {}
+    assert (
+        _build_result_extras(
+            working_dir=str(tmp_path), step_tracker=run.context.step_tracker, ctx=run.context
+        )
+        == ""
+    )
 
 
 def test_turn_factory_observes_replaced_state_and_sink(tmp_path):

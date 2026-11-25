@@ -71,6 +71,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/skills": "Посмотреть и настроить пользовательские навыки. Можно создавать свои навыки и отключать ненужные",
             "/agents": "Системные и пользовательские роли: инструменты, модель и effort. Инструкции системных ролей защищены, пользовательские роли можно создавать, менять и удалять",
             "/ui": "Открыть компактную панель настроек темы, уведомлений, полных блоков и вида изменений файлов",
+            "/statusline": "Выбрать элементы строки статуса: провайдер, модель, баланс и лимиты, сообщения, токены и стоимость агентов, контекст, Git и очередь. Enter переключает и сохраняет элемент в ui.toml, предпросмотр над меню сразу показывает результат на фиктивных данных. Можно скрыть всю строку, сохранив отдельные настройки",
             "/plan": "Свернуть или развернуть панель текущего плана. Сами шаги и их состояния команда не меняет",
             "/help": "Открыть эту справку. Сначала выберите раздел, затем переключайте его страницы стрелками ← и →",
             "/poke": "Задать маскоту побочный вопрос вне истории диалога. Без вопроса показать подсказку",
@@ -105,6 +106,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/skills": "Browse and manage user skills or create your own instruction packages",
             "/agents": "Separate system and user roles with tools, model and effort settings. System instructions are protected, user roles support creation, editing and deletion",
             "/ui": "Open the compact settings panel to choose a theme and configure notifications, full blocks, and patch diffs",
+            "/statusline": "Choose status-line elements: provider, model, balance and limits, messages, agent tokens and costs, context, Git, and queue. Enter toggles and saves each element in ui.toml, and the fictional preview above the menu updates immediately. Hide the whole line without resetting individual choices",
             "/plan": "Expand or collapse the current task-plan panel without changing its steps",
             "/help": "Open this help. Choose a section first, then move through its pages with Left and Right",
             "/poke": "Ask the mascot a side question outside the conversation history, or show a usage hint without a question",
@@ -180,7 +182,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Писать, пока агент работает",
-                        "Поле ввода не блокируется во время ответа. Сообщения ставятся в очередь, а команды быстрого доступа, включая /tools, выполняются сразу. Над вводом видны до четырёх ожидающих сообщений с номерами",
+                        "Поле ввода не блокируется во время ответа. Сообщения ставятся в очередь, а команды быстрого доступа, включая /tools, выполняются сразу. Над вводом видны до четырёх ожидающих сообщений с номерами. Накопленная очередь не отправляется в waiting и продолжается по порядку после завершения задачи. Новое сообщение во время waiting может разбудить агента, не отправляя накопленную очередь",
                     ),
                     _item(
                         "Очистить ввод или выйти",
@@ -466,6 +468,10 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "Темы, уведомления, блоки и вид изменений файлов находятся в /ui. Enter переключает уведомления и вид изменений прямо в строке с текущим значением. Оба уровня выбора блоков оформлены компактными рамками. Enter сразу переключает и сохраняет блок без Space и отдельного подтверждения. Оформление редактируется в ui.toml. Язык меняется в /lang",
                     ),
                     _item(
+                        "/statusline",
+                        "Enter переключает видимость провайдера, модели, баланса и лимитов, сообщений, токенов и стоимости основного агента и субагентов, контекста, Git и сводки очереди. Настройки сохраняются в секции statusline файла ui.toml. Предпросмотр над меню использует фиктивные данные и обновляется сразу после каждого переключения. Все включённые секции видны даже в пустой сессии. На узком терминале предпросмотр переносится, а не скрывает секции. За пределами меню отображаются настоящие данные. Отключение всей строки сохраняет выбор отдельных элементов. Скрытые элементы не возвращаются при уменьшении ширины терминала. Уведомления и управление очередью остаются доступны",
+                    ),
+                    _item(
                         "/poke, /insights",
                         "Вопросы маскоту, создание и управление отчётами Insights",
                     ),
@@ -507,7 +513,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Messages and files",
                     _item("Send or add a line", "Enter sends the message. Esc+Enter or a trailing backslash inserts a newline without sending"),
-                    _item("Keep typing during a run", "New messages and non-immediate commands enter the queue while the current response continues. Immediate commands, including /tools, open without waiting. Numbered message previews appear above the input"),
+                    _item("Keep typing during a run", "New messages and non-immediate commands enter the queue while the current response continues. Immediate commands, including /tools, open without waiting. Numbered message previews appear above the input. Existing queued messages stay pending during waiting and resume in order after the task finishes. Fresh input during waiting can wake the agent without releasing the backlog"),
                     _item("Edit a queued message", "Press Up on an empty input field to bring the newest waiting message back into the editor"),
                     _item("Recent commands", "Up and Down browse input history outside completions and overlays. The lower frame beneath the input shows position/total, such as 13/100, counting from the newest entry. Returning to the current draft hides the counter"),
                     _item("Stop work", "In menus and editors, Ctrl+C works like Esc. Outside overlays, it interrupts work without changing input. Press again to force cancellation and wait for cleanup without an automatic exit. Further presses during cleanup are ignored and never force process exit. In task detail overlays, Ctrl+X cancels the displayed task without waking the main agent"),
@@ -626,6 +632,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("/helpers, /params, /prompts", "Configure helper models, generation parameters, and persistent model instructions"),
                     _item("/lsp, /mcp", "Enter toggles a server directly in the list. Space marks servers for the bottom Delete selected action. Round icons indicate state without on/off text or square checkboxes. Servers selected for deletion have a right-aligned checkmark. Row labels share the same indentation. LSP auto-diagnostics, stop-all, and deletion share one section. MCP addition and deletion share one section without a reconnect-all button"),
                     _item("/ui, /lang", "Choose from nine themes, including the signature mint-and-ink palette with coordinated syntax colors, and configure notifications, blocks, and patch diffs in /ui. Notifications and diff layout show their current values and toggle with Enter without submenus. Both levels of block selection use compact frames. Enter immediately toggles and saves each block without Space or a separate confirmation. Edit appearance sections in ui.toml, with one parent file in extend. Menu icons, panel borders, spacing, animations, and text styles have dedicated TOML sections. ANSI emphasis reads styles.strong and styles.secondary. Preview widths, tool and subagent summary widths, reasoning gutter, and progress-bar width are in limits. Task-history indentation and plan indentation are in spacing. Git and patch previews share colors.diff_add_fg, colors.diff_add_bg, colors.diff_del_fg and colors.diff_del_bg. Supported terminals use colors.bg_output for the terminal background after reporting their original color, which is restored on exit. Nonresponsive terminals are left unchanged. Theme selection preserves local overrides and applies without restarting. Appearance is cached during each response, and manual TOML edits apply on the next message or slash command. The menu rescans user TOML files in the themes directory next to ui.toml and lists them as themes/name. Choose the language in /lang"),
+                    _item("/statusline", "Use Enter to toggle provider, model, balance and limits, messages, main-agent and subagent tokens and costs, context, Git, and the queue summary. Choices are saved under statusline in ui.toml. The preview above the menu uses fictional data and updates immediately after each toggle. Every enabled section is visible even in an empty session. Narrow terminals wrap the preview instead of omitting sections. Real data remains in use outside the menu. Hiding the whole line preserves individual choices. Hidden elements stay hidden in narrow terminals. Notices and queue controls remain available"),
                     _item("/poke, /insights", "Ask the mascot questions and generate or manage reports"),
                     _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking. Send photos with or without captions for image analysis"),
                     _item("Runtime data", "Configuration, sessions, skills, agent presets, and other persistent state live under .data"),

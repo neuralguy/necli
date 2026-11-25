@@ -141,7 +141,7 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
 
         queue = AgentQueue(
             run_turn=run_turn, run_slash=AsyncMock(), run_telegram_turn=run_turn,
-            localization=MagicMock(), diagnostics=MagicMock(),
+            localization=MagicMock(), diagnostics=MagicMock(), is_waiting=lambda: False,
         )
         state.agent_queue = queue
         adapter = InteractiveAdapter(

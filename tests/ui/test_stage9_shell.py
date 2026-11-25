@@ -281,6 +281,7 @@ def test_up_recalls_newest_queued_message():
         run_slash=None,
         localization=None,
         diagnostics=None,
+        is_waiting=lambda: False,
     )
     queue.submit_user(text="running")
     queue.submit_user(text="older")

@@ -10,6 +10,7 @@ from necli.interfaces.cli.ui.text_layout import visible_width
 def test_status_line_reflows_with_terminal_width(width, bound_ui_settings):
     """Keep the current status on a full-width line when terminal size changes"""
     shell = ShellLayoutMixin()
+    shell.overlay = None
     shell._width = lambda: width
     shell._recalled_queue_count = 0
     shell._queued_messages = []

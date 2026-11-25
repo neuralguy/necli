@@ -4,8 +4,8 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.interfaces.cli.commands.menus.settings import settings_interactive
 from necli.core.ports.user_prompts import UserPromptRepository
+from necli.interfaces.cli.commands.menus.settings import settings_interactive
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.notifications import DesktopNotifications
 

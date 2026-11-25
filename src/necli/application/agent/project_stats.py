@@ -40,3 +40,9 @@ class StepTracker:
     def reset(self) -> None:
         """Clear paths changed before the next agent step"""
         self.files_changed.clear()
+
+    def clear(self) -> None:
+        """Forget every path and baseline recorded by the replaced session"""
+        self.files_changed.clear()
+        self.files_used.clear()
+        self.file_states.clear()

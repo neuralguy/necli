@@ -35,10 +35,12 @@ class AgentQueue:
         *,
         localization: Localization,
         diagnostics: DiagnosticSink,
+        is_waiting: Callable[[], bool],
     ) -> None:
         """Initialize callbacks, queue state, and worker synchronization"""
         self._localization = localization
         self._diagnostics = diagnostics
+        self._is_waiting = is_waiting
         self._run_turn = run_turn
         self._run_telegram_turn = run_telegram_turn or run_turn
         self._run_slash = run_slash
@@ -67,7 +69,7 @@ class AgentQueue:
     def _push(self, item: QueueItem) -> None:
         """Claim or queue one item and wake the worker"""
 
-        if not self.busy and self.current_kind is None and not self.pending:
+        if not self.busy and self.current_kind is None and (not self.pending or self._is_waiting()):
             self._claimed = [item]
             self.current_kind = item.kind
         else:
@@ -130,12 +132,12 @@ class AgentQueue:
                 return batch
 
             if self.pending:
-                first = self.pending[0]
-
-                if first.kind == KIND_SLASH:
+                if not self._is_waiting():
                     return [self.pending.pop(0)]
 
-                return [self.pending.pop(0)]
+                for index, item in enumerate(self.pending):
+                    if item.kind == KIND_SLASH:
+                        return [self.pending.pop(index)]
 
             self.busy = False
             self.current_kind = None

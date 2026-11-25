@@ -13,6 +13,7 @@ from necli.interfaces.cli.commands.menus.mcp import mcp_interactive
 from necli.interfaces.cli.commands.menus.notifications import toggle_notifications
 from necli.interfaces.cli.commands.menus.params import params_interactive
 from necli.interfaces.cli.commands.menus.prompt import prompt_interactive
+from necli.interfaces.cli.commands.menus.statusline import statusline_interactive
 from necli.interfaces.cli.commands.menus.themes import themes_interactive
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.notifications import DesktopNotifications
@@ -52,6 +53,8 @@ async def _open_action(
         toggle_patch_diff(services=services)
     elif action == "themes":
         await themes_interactive(services=services, ui=ui, shell=shell)
+    elif action == "statusline":
+        await statusline_interactive(services=services, ui=ui, shell=shell)
     else:
         raise ValueError(f"Unknown configuration section: {action}")
 

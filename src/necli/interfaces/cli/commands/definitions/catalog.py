@@ -26,6 +26,7 @@ COMMAND_DEFINITIONS = (
     CommandDefinition(name="/agents", category="tools", desc_key="help.agents", handler=_unbound, immediate=True),
     CommandDefinition(name="/tasks", category="tools", desc_key="help.tasks", handler=_unbound, immediate=True),
     CommandDefinition(name="/ui", category="display", desc_key="help.ui", handler=_unbound, immediate=True),
+    CommandDefinition(name="/statusline", category="display", desc_key="help.statusline", handler=_unbound, immediate=True),
     CommandDefinition(name="/lang", category="display", desc_key="help.lang", handler=_unbound, immediate=True),
     CommandDefinition(name="/plan", category="display", desc_key="help.plan", handler=_unbound, immediate=True),
     CommandDefinition(name="/help", category="misc", desc_key="help.help", handler=_unbound, immediate=True),

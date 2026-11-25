@@ -215,6 +215,7 @@ class AgentRun:
         self.session = session
         self.context.session_id = session.id
         self.context.plan_dir = str(self.session_service.location(session=session, create=True))
+        self.context.step_tracker.clear()
 
         if self.context.plan_service is not None:
             self.context.plan_service.relocate(directory=Path(self.context.effective_plan_dir))

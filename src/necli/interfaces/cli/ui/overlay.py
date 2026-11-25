@@ -14,6 +14,8 @@ class Overlay:
     top_margin_rows: int = 0
     expand_height: bool = False
     restore_input_to_bottom: bool = False
+    show_status: bool = False
+    status_text: str | None = None
 
     def __init__(self) -> None:
         """Initialize detached overlay state"""

@@ -1,5 +1,6 @@
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from necli.core.models.agent import ModelSelection
 from necli.interfaces.cli.commands import activity_display, slash_handler, turn_execution
@@ -31,6 +32,25 @@ def test_activity_refresh_binds_projection_and_reports_previous_activity(monkeyp
     projection.refresh_activity(activity="waiting")
     assert projection.context is context and projection.session is session
     assert statuses == [(state, "working"), (state, "waiting")]
+
+
+def test_status_keeps_pending_messages_visible_while_queue_is_waiting(monkeypatch):
+    """Show the retained backlog even when no queue callback is running"""
+    shell = Mock()
+    queue = SimpleNamespace(
+        current_kind=None,
+        status_text=lambda: "2 queued",
+        pending_message_texts=lambda: ["older", "newer"],
+    )
+    state = SimpleNamespace(
+        shell=shell, agent_queue=queue, projection=CliAgentProjection(),
+        agent_run=SimpleNamespace(context=object()), session=object(),
+    )
+    monkeypatch.setattr(
+        target=activity_display, name="build_status_line", value=lambda *, state, extra: extra,
+    )
+    activity_display._refresh_status(state=state)
+    shell.set_queued_messages.assert_called_once_with(messages=["older", "newer"])
 
 
 def test_headless_reads_subagent_concurrency_from_application_settings():

@@ -1,6 +1,18 @@
 display_full_blocks_compact = [] # Blocks shown in full in compact mode; [] means no blocks are shown in full.
 display_full_blocks_full = ["*"] # Blocks shown in full in full mode; * means all blocks are shown in full.
 
+[statusline]
+enabled = true
+provider = true
+model = true
+balance = true
+messages = true
+main_usage = true
+subagent_usage = true
+context = true
+git = true
+queue = true
+
 # Semantic colors used throughout the terminal interface
 [colors]
 accent = "#4a9eff" # Primary interface accent color.

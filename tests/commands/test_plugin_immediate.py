@@ -47,7 +47,7 @@ async def test_plugin_instruction_is_queued_without_running_an_agent_turn(monkey
     run_turn = AsyncMock()
     queue = AgentQueue(
         run_turn=run_turn, run_slash=AsyncMock(),
-        localization=Mock(), diagnostics=Mock(),
+        localization=Mock(), diagnostics=Mock(), is_waiting=lambda: False,
     )
     queue.busy = busy
     monkeypatch.setattr(

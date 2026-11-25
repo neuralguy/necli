@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from necli.interfaces.cli.commands.agent_queue import AgentQueue
 from necli.interfaces.shared.localization import Localization
 
@@ -30,7 +32,8 @@ async def no_op(_):
 def make_queue(settings, diagnostics, **kwargs):
     return AgentQueue(
         run_turn=kwargs.pop("run_turn", no_op),
-        run_slash=no_op,
+        run_slash=kwargs.pop("run_slash", no_op),
+        is_waiting=kwargs.pop("is_waiting", lambda: False),
         localization=Localization(settings=settings),
         diagnostics=diagnostics,
         **kwargs,
@@ -127,3 +130,86 @@ def test_queue_displays_worker_errors_and_keeps_processing():
     assert seen == ["broken", "next"]
     assert len(shown) == 1
     assert str(shown[0]) == "example failure"
+
+
+@pytest.mark.parametrize(argnames="source", argvalues=["user", "telegram"])
+def test_waiting_preserves_backlog_until_background_continuation_finishes(source):
+    """Retain FIFO messages while allowing fresh input and background continuations"""
+
+    async def scenario():
+        """Exercise waiting, direct input, repeated suspension and final queue draining"""
+        waiting = False
+        received = []
+        idle = asyncio.Event()
+        drained = asyncio.Event()
+
+        def is_waiting():
+            """Read the current turn suspension state"""
+            return waiting
+
+        def on_change():
+            """Signal that the worker has settled into an idle wait"""
+
+            if not queue.busy and queue.current_kind is None:
+                idle.set()
+
+        async def run_turn(texts, *, images=None):
+            """Suspend the initial turn and record subsequent delivered input"""
+            nonlocal waiting
+            received.append((texts, images))
+
+            if texts == ["start"]:
+                waiting = True
+
+            if texts == ["last"]:
+                drained.set()
+
+        async def run_slash(text):
+            """Model an intermediate pause and a completed background continuation"""
+            nonlocal waiting
+            received.append(text)
+
+            if text == "resume":
+                waiting = False
+
+        queue = make_queue(
+            settings=Settings(language="en"), diagnostics=Diagnostics(),
+            run_turn=run_turn, run_telegram_turn=run_turn, run_slash=run_slash,
+            is_waiting=is_waiting, on_change=on_change,
+        )
+        queue.submit_user(text="start")
+        queue.submit_user(text="older")
+        queue.submit_telegram(text="photo", images=[b"photo"])
+        queue.submit_user(text="last")
+        queue.submit_slash(text="pause-again")
+        queue.start()
+
+        try:
+            await asyncio.wait_for(fut=idle.wait(), timeout=1)
+            assert received == [(["start"], None), "pause-again"]
+            assert queue.pending_message_texts() == ["older", "photo", "last"]
+            idle.clear()
+
+            if source == "telegram":
+                queue.submit_telegram(text="fresh", images=[b"fresh-photo"])
+            else:
+                queue.submit_user(text="fresh")
+
+            await asyncio.wait_for(fut=idle.wait(), timeout=1)
+
+            if source == "telegram":
+                assert received[-1] == (["fresh"], [b"fresh-photo"])
+            else:
+                assert received[-1] == (["fresh"], None)
+
+            assert queue.pending_message_texts() == ["older", "photo", "last"]
+            queue.submit_slash(text="resume")
+            await asyncio.wait_for(fut=drained.wait(), timeout=1)
+            assert received[-4:] == [
+                "resume", (["older"], None), (["photo"], [b"photo"]), (["last"], None),
+            ]
+            assert queue.pending_message_texts() == []
+        finally:
+            await queue.stop()
+
+    asyncio.run(main=scenario())

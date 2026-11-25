@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from necli.application.agent.context import AgentContext
-from necli.application.planning.service import PlanCommand, apply_plan_command
 from necli.bootstrap.planning import create_plan_service
 from necli.core.models.agent_events import PlanUpdated
 from necli.core.models.tools import ToolCall, ToolResult
@@ -260,30 +259,95 @@ def test_plan_batch_update_resolves_all_steps(recording_context):
     assert statuses[1] == "done"
 
 
-def test_plan_command_add_step_appends(recording_context):
-    context, _sink = recording_context
+@pytest.mark.parametrize(
+    "fields,titles,statuses,focus",
+    [
+        ({}, ["a", "b", "c", "d"], ["in_progress", "pending", "pending", "pending"], 3),
+        (
+            {"index": 2, "status": "in_progress"},
+            ["a", "d", "b", "c"],
+            ["pending", "in_progress", "pending", "pending"],
+            1,
+        ),
+    ],
+)
+def test_plan_add_step_persists_and_emits_event(recording_context, tmp_path, fields, titles, statuses, focus):
+    """Add steps through schema validation and persist their ordering and progress"""
+    context, sink = recording_context
     execute_call(call=_create_call())
-
-    planner = apply_plan_command(
-        plan=context.plan,
-        command=PlanCommand(action="add_step", data={"title": "d"}),
+    result = execute_call(
+        call=ToolCall(
+            command="plan",
+            tool_name="plan",
+            args={"action": "add_step", "title": "d", **fields},
+        )
     )
 
-    assert planner.changed is True
-    assert [step.title for step in context.plan.steps] == ["a", "b", "c", "d"]
+    assert result.status == "ok"
+    assert [step.title for step in context.plan.steps] == titles
+    assert [step.status.value for step in context.plan.steps] == statuses
+    assert len(sink.events) == 2
+    assert sink.events[-1].action == "add_step"
+    assert sink.events[-1].focus_index == focus
+    restored = create_plan_service(directory=tmp_path).load()
+    assert [step.to_dict() for step in restored.steps] == [step.to_dict() for step in context.plan.steps]
 
 
-def test_plan_command_remove_step_drops_step(recording_context):
-    context, _sink = recording_context
+@pytest.mark.parametrize(
+    "index,titles,statuses",
+    [
+        (3, ["a", "b"], ["in_progress", "pending"]),
+        (1, ["b", "c"], ["in_progress", "pending"]),
+    ],
+)
+def test_plan_remove_step_persists_and_emits_event(recording_context, tmp_path, index, titles, statuses):
+    """Remove steps through schema validation and persist the remaining active step"""
+    context, sink = recording_context
     execute_call(call=_create_call())
-
-    planner = apply_plan_command(
-        plan=context.plan,
-        command=PlanCommand(action="remove_step", data={"index": 3}),
+    result = execute_call(
+        call=ToolCall(
+            command="plan",
+            tool_name="plan",
+            args={"action": "remove_step", "index": index},
+        )
     )
 
-    assert planner.changed is True
-    assert [step.title for step in context.plan.steps] == ["a", "b"]
+    assert result.status == "ok"
+    assert [step.title for step in context.plan.steps] == titles
+    assert [step.status.value for step in context.plan.steps] == statuses
+    assert len(sink.events) == 2
+    assert sink.events[-1].action == "remove_step"
+    assert sink.events[-1].focus_index == index - 1
+    restored = create_plan_service(directory=tmp_path).load()
+    assert [step.to_dict() for step in restored.steps] == [step.to_dict() for step in context.plan.steps]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"action": "add_step"},
+        {"action": "add_step", "title": "d", "index": [1]},
+        {"action": "add_step", "title": "d", "index": 0},
+        {"action": "add_step", "title": "d", "unknown": True},
+        {"action": "remove_step"},
+        {"action": "remove_step", "index": [1]},
+        {"action": "remove_step", "index": 0},
+        {"action": "remove_step", "index": 1, "unknown": True},
+    ],
+)
+def test_plan_step_edits_reject_invalid_arguments_without_mutation(recording_context, tmp_path, args):
+    """Reject malformed step edits before changing state, persistence or events"""
+    context, sink = recording_context
+    execute_call(call=_create_call())
+    before_steps = [step.to_dict() for step in context.plan.steps]
+    before_file = (tmp_path / ".plan.md").read_text(encoding="utf-8")
+    result = execute_call(call=ToolCall(command="plan", tool_name="plan", args=args))
+
+    assert result.status == "error"
+    assert result.output.startswith("Invalid arguments for plan at $")
+    assert [step.to_dict() for step in context.plan.steps] == before_steps
+    assert (tmp_path / ".plan.md").read_text(encoding="utf-8") == before_file
+    assert len(sink.events) == 1
 
 
 def test_plan_complete_deletes_file(recording_context):

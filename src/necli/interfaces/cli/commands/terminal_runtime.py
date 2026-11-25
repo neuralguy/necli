@@ -137,7 +137,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
         )
         state.prompt_input.session = state.session
         callbacks.activity(state=state, status="idle")
-        queue = AgentQueue(run_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge), run_telegram_turn=lambda texts, images=None: callbacks.turn(state=state, texts=texts, tg_bridge=bridge, input_prefix="📱 ", images=images), run_slash=lambda text: callbacks.slash(state=state, text=text), on_change=lambda: callbacks.refresh_status(state=state), localization=localization, diagnostics=state.agent_run.runtime.diagnostics, on_error=lambda exc: shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=t(role="error", settings=state.frontend_services.settings))))
+        queue = AgentQueue(run_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge), run_telegram_turn=lambda texts, images=None: callbacks.turn(state=state, texts=texts, tg_bridge=bridge, input_prefix="📱 ", images=images), run_slash=lambda text: callbacks.slash(state=state, text=text), on_change=lambda: callbacks.refresh_status(state=state), localization=localization, diagnostics=state.agent_run.runtime.diagnostics, is_waiting=lambda: state.agent_run.context.waiting_for_background and not state.background_resume_blocked, on_error=lambda exc: shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=t(role="error", settings=state.frontend_services.settings))))
         state.agent_queue = queue
         shell.on_edit_queued = queue.pop_next_message_for_edit
         _save_termios(diagnostics=state.agent_run.runtime.diagnostics)

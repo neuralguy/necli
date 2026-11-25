@@ -169,7 +169,7 @@ def _refresh_status(state: InteractiveState) -> None:
         shell.set_status(build_status_line(state=state, extra=extra))
         queue = getattr(state, "agent_queue", None)
 
-        if queue is not None and queue.current_kind is not None:
+        if queue is not None:
             queued = queue.pending_message_texts()
         else:
             queued = []

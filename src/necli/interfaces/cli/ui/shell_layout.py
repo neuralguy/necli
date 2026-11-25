@@ -340,12 +340,17 @@ class ShellLayoutMixin:
         if self._queued_messages and self.overlay is None:
             return [("class:frame", self.ui.settings.get(key="symbols.horizontal") * w)]
 
-        text = self._notice_text or self._status_text
+        if self.overlay is not None and self.overlay.status_text is not None:
+            text = self.overlay.status_text
+        elif self.overlay is not None:
+            text = self._status_text
+        else:
+            text = self._notice_text or self._status_text
 
         if not text:
             return [("class:frame", self.ui.settings.get(key="symbols.horizontal") * w)]
 
-        if self._notice_text:
+        if self._notice_text and self.overlay is None:
             text = clip_visible(s=text, width=max(1, w - 6))
 
         head = self.ui.settings.get(key="symbols.status_prefix")
@@ -468,7 +473,8 @@ class ShellLayoutMixin:
         return (
             self._top_gap_rows()
             + self._queued_height()
-            + 2 * self._frame_height()
+            + self._status_height()
+            + self._frame_height()
             + self._input_height()
             + self._mascot_answer_height()
             + self._overlay_height()
@@ -496,7 +502,8 @@ class ShellLayoutMixin:
         used = (
             ansi_rows(s=self._dynamic_ansi())
             + self._top_gap_rows()
-            + 2 * self._frame_height()
+            + self._status_height()
+            + self._frame_height()
             + self._below_height()
             + 1
         )
@@ -655,9 +662,22 @@ class ShellLayoutMixin:
         return extra + len(self._visible_rows()) + hidden_rows + mentor_rows
 
     def _frame_height(self) -> int:
-        """Return the input frame height for the current state"""
+        """Return the lower input frame height for the current state"""
         if self.overlay is not None:
             return 0
+
+        return 1
+
+    def _status_height(self) -> int:
+        """Reserve the status row for normal input and overlays that display it"""
+        if self.overlay is not None:
+            if not self.overlay.show_status:
+                return 0
+
+            if self.overlay.status_text is not None:
+                width = max(1, self._width())
+                cells = sum(visible_width(s=text) for _, text in self._status_fragments())
+                return max(1, (cells + width - 1) // width)
 
         return 1
 
@@ -770,7 +790,8 @@ class ShellLayoutMixin:
                 ),
                 Window(
                     FormattedTextControl(self._status_fragments),
-                    height=self._frame_height,
+                    height=self._status_height,
+                    wrap_lines=True,
                 ),
                 VSplit(
                     [

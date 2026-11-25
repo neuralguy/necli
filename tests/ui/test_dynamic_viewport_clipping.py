@@ -149,6 +149,10 @@ def test_dynamic_row_budget_subtracts_fixed_layout_rows():
             """Return the fixed frame height"""
             return 1
 
+        def _status_height(self):
+            """Return the reserved status-row height"""
+            return 1
+
         def _input_height(self):
             """Return the fixed input height"""
             return 3

@@ -339,7 +339,7 @@ class ShellOutputMixin:
         """Update the framed status text"""
         self._status_text = text
 
-        if self.overlay is None:
+        if self.overlay is None or self.overlay.show_status:
             self.invalidate()
 
     def set_queued_messages(self, messages: list[str]) -> None:

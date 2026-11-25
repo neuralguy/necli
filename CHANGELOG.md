@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.23.0] — 2026-11-02
+
+Version 3.23 makes the status line configurable with a live preview
+
+### Added
+
+- **Status line configuration through `statusline`**, with a live preview backed by sample data
+
+### Changed
+
+- The message marker was replaced with a monochrome dialog symbol
+
+### Fixed
+
+- Fixed adding and removing plan steps
+- Fixed the external-change notice not resetting on `/new`
+- Fixed queue sending while the run is waiting
+
 ## [3.22.2] — 2026-11-02
 
 Version 3.22.2 refines the API catalog, command history counter, and Windows compatibility

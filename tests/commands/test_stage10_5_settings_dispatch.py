@@ -3,13 +3,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from necli.bootstrap import settings_menu
 from necli.interfaces.cli.commands.definitions.interactive import settings
 from necli.interfaces.cli.commands.menus import settings as menu
 
 
 def test_bound_settings_action_receives_exact_run_dependencies(monkeypatch):
-    from necli.bootstrap import settings_menu
-
     calls = []
 
     async def handler(**kwargs):
@@ -20,6 +19,23 @@ def test_bound_settings_action_receives_exact_run_dependencies(monkeypatch):
     action = settings_menu.bind_settings_menu(**deps)
     asyncio.run(action(action="prompts"))
     assert calls == [{**deps, "action": "prompts"}]
+
+
+def test_bound_statusline_action_receives_only_settings_and_presentation_dependencies(monkeypatch):
+    """Open the fictional preview without accessing the current session"""
+    calls = []
+
+    async def handler(**kwargs):
+        """Record the dependencies passed to the status-line menu"""
+        calls.append(kwargs)
+
+    monkeypatch.setattr(target=menu, name="statusline_interactive", value=handler)
+    deps = {key: object() for key in (
+        "services", "ui", "shell", "user_prompts", "notifications", "open_insights",
+    )}
+    action = settings_menu.bind_settings_menu(**deps)
+    asyncio.run(main=action(action="statusline"))
+    assert calls == [{key: deps[key] for key in ("services", "ui", "shell")}]
 
 
 def test_settings_slash_awaits_bound_action_and_rejects_missing_binding():

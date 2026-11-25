@@ -223,26 +223,31 @@ def build_status_line(state, extra: str = "") -> str:
     api_id = str(settings.get(key="active_api", default="") or "")
     api_model = str(settings.get(key="active_api_model", default="") or "")
     service = state.frontend_services.providers
-    provider = service.get_provider(provider_id=api_id) if api_id else None
-    selected = (
-        next((model for model in provider.models if model.model_id == api_model), None)
-        if provider is not None else None
-    )
+    provider = None
+    selected = None
+
+    if api_id:
+        provider = service.get_provider(provider_id=api_id)
+
+    if provider is not None:
+        selected = next((model for model in provider.models if model.model_id == api_model), None)
+
     context_limit = max(1, int(getattr(selected, "context_window", 0) or DEFAULT_CONTEXT_LIMIT))
-    context_bar = progress_bar(current=context_tokens, total=context_limit)
 
-    if context_limit > 0:
-        if state.mascot_hooks is not None:
-            state.mascot_hooks.context_ratio(context_tokens / context_limit)
+    if state.mascot_hooks is not None:
+        state.mascot_hooks.context_ratio(ratio=context_tokens / context_limit)
 
+    if not settings.get(key="statusline.enabled", default=True):
+        return ""
+
+    separator = settings.get(key="symbols.separator")
     subagent_cost = session.subagent_cost
     provider_balance = ""
 
-    if api_id:
-
+    if api_id and settings.get(key="statusline.balance", default=True):
         if provider is not None and provider.descriptor.capabilities.usage_reporting and provider.authenticated:
             usage = service.usage(provider_id=api_id).values
-            provider_balance = f"{settings.get(key='symbols.separator')}{format_provider_usage(usage=usage)}"
+            provider_balance = format_provider_usage(usage=usage)
         elif provider is not None and provider.descriptor.capabilities.composite:
             router = next(router for router in service.routers() if router["id"] == api_model)
             subscription_usage = []
@@ -254,37 +259,50 @@ def build_status_line(state, extra: str = "") -> str:
                     subscription_usage.append(format_provider_usage(usage=service.usage(provider_id=provider_id).values))
 
             if subscription_usage:
-                provider_balance = f"{settings.get(key='symbols.separator')}{settings.get(key='symbols.separator').join(subscription_usage)}"
+                provider_balance = separator.join(subscription_usage)
             else:
                 balance = service.execute(
                     command=ProviderCommand(provider_id=api_id, action="router_balance")
                 )
-                provider_balance = f"{settings.get(key='symbols.separator')}{balance:g}$"
+                provider_balance = f"{balance:g}$"
         elif provider is not None:
             balance = service.usage(provider_id=api_id).values["balance"]
-            provider_balance = f"{settings.get(key='symbols.separator')}{balance:g}$"
+            provider_balance = f"{balance:g}$"
 
-    provider_prefix = ""
+    provider_parts = []
 
-    if api_id and api_id != "routers":
-        provider_prefix = f"{api_id}{settings.get(key='symbols.separator')}"
+    if api_id and api_id != "routers" and settings.get(key="statusline.provider", default=True):
+        provider_parts.append(api_id)
 
-    provider_section = f"{provider_prefix}{state.cur_model}{provider_balance}"
-    context = (
-        f"{context_bar} {format_tokens(context_tokens)}/{format_tokens(context_limit)}"
-    )
+    if state.cur_model and settings.get(key="statusline.model", default=True):
+        provider_parts.append(state.cur_model)
+
+    if provider_balance:
+        provider_parts.append(provider_balance)
+
+    provider_section = separator.join(provider_parts)
+    context = ""
+
+    if settings.get(key="statusline.context", default=True):
+        context_bar = progress_bar(current=context_tokens, total=context_limit)
+        context = f"{context_bar} {format_tokens(n=context_tokens)}/{format_tokens(n=context_limit)}"
+
     message_text = ""
     io_text = ""
     subagent_text = ""
 
-    if message_count > 0:
-        message_text = f"{message_count}msg"
+    if message_count > 0 and settings.get(key="statusline.messages", default=True):
+        message_text = f"🗩 {message_count}"
+
+    if message_count > 0 and settings.get(key="statusline.main_usage", default=True):
         io_text = (
             f"main {settings.get(key='symbols.cache_tokens')}{format_tokens(n=cache_tokens)} {settings.get(key='symbols.input_tokens')}{format_tokens(n=input_tokens)} "
             f"{settings.get(key='symbols.output_tokens')}{format_tokens(n=output_tokens)} {settings.get(key='symbols.estimate')}{format_cost(cost=session.total_cost - subagent_cost)}"
         )
 
-    if session.subagent_input_tokens or session.subagent_output_tokens or session.subagent_cache_read_tokens:
+    if settings.get(key="statusline.subagent_usage", default=True) and (
+        session.subagent_input_tokens or session.subagent_output_tokens or session.subagent_cache_read_tokens
+    ):
         subagent_text = (
             f"sub {settings.get(key='symbols.cache_tokens')}{format_tokens(n=session.subagent_cache_read_tokens)} "
             f"{settings.get(key='symbols.input_tokens')}{format_tokens(n=session.subagent_input_tokens - session.subagent_cache_read_tokens)} {settings.get(key='symbols.output_tokens')}{format_tokens(n=session.subagent_output_tokens)} "
@@ -293,6 +311,9 @@ def build_status_line(state, extra: str = "") -> str:
 
     usage = [item for item in (message_text, io_text, subagent_text, context) if item]
     removable = [message_text, io_text, subagent_text]
+
+    if not settings.get(key="statusline.queue", default=True):
+        extra = ""
 
     budget = max(
         0,
@@ -305,7 +326,13 @@ def build_status_line(state, extra: str = "") -> str:
         git_text: str,
     ) -> str:
         """Render one status-line candidate from already selected sections"""
-        parts = [f"[{provider_section}]", f"[{settings.get(key='symbols.separator').join(current_usage)}]"]
+        parts = []
+
+        if provider_section:
+            parts.append(f"[{provider_section}]")
+
+        if current_usage:
+            parts.append(f"[{separator.join(current_usage)}]")
 
         if git_text:
             parts.append(f"[{git_text}]")
@@ -313,7 +340,7 @@ def build_status_line(state, extra: str = "") -> str:
         if extra_text:
             parts.append(extra_text)
 
-        return settings.get(key="symbols.separator").join(parts)
+        return separator.join(parts)
 
     current_usage = list(usage)
     # Capture the originating run's sink before the worker starts. A new terminal
@@ -321,13 +348,18 @@ def build_status_line(state, extra: str = "") -> str:
     diagnostics = state.frontend_services.diagnostics
 
     def git_error(operation: str, error: Exception) -> None:
+        """Report Git lookup failures to the originating terminal run"""
         diagnostics.record(
             level="debug", event_name="terminal.git_status_failed",
             message=f"Git status {operation} failed",
             values={"operation": operation, "error": str(error), "error_type": type(error).__name__},
         )
 
-    git = _git_section(workdir=getattr(state, "workdir", None), on_error=git_error)
+    git = ""
+
+    if settings.get(key="statusline.git", default=True):
+        git = _git_section(workdir=getattr(state, "workdir", None), on_error=git_error)
+
     line = render(
         current_usage=current_usage,
         extra_text=extra,
@@ -355,6 +387,13 @@ def build_status_line(state, extra: str = "") -> str:
         )
 
     if _visible_len(value=line) > budget:
-        line = f"[{state.cur_model}{provider_balance}]{settings.get(key='symbols.separator')}[{context}]"
+        if settings.get(key="statusline.model", default=True):
+            provider_section = separator.join(item for item in (state.cur_model, provider_balance) if item)
+
+        line = render(
+            current_usage=[item for item in (context,) if item],
+            extra_text="",
+            git_text="",
+        )
 
     return line
