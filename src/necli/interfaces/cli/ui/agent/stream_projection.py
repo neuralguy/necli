@@ -177,14 +177,15 @@ class StreamProjection:
         active = self._active_tool()
 
         if active is not None:
-            partial = render_partial_tool(
-                body=active.arguments,
-                tool_name=active.name,
-                spinner_frame=self._spinner_frames[
-                    int(self._elapsed() / 0.15) % len(self._spinner_frames)
-                ],
-                attrs_header="",
-            )
+            with use_cli_projection(projection=self.projection):
+                partial = render_partial_tool(
+                    body=active.arguments,
+                    tool_name=active.name,
+                    spinner_frame=self._spinner_frames[
+                        int(self._elapsed() / 0.15) % len(self._spinner_frames)
+                    ],
+                    attrs_header="",
+                )
 
             if partial is not None:
                 if not self.reasoning_printed and self.reasoning.strip():

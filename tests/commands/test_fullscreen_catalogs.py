@@ -7,7 +7,7 @@ import pytest
 
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.core.models.skills import SkillSummary
-from necli.interfaces.cli.commands.menus import api, skills, tools
+from necli.interfaces.cli.commands.menus import skills, tools
 from necli.interfaces.cli.commands.menus._style import CardMenu
 from necli.interfaces.cli.ui import menu
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
@@ -182,7 +182,7 @@ def test_catalogs_enter_and_leave_real_terminal_screen(tmp_path):
         rig.send("Create a saved conversation")
         rig.until(lambda: b"CATALOG_READY_REPLY" in rig.output, timeout=20)
 
-        for command in ("/tools", "/sessions", "/permissions", "/api"):
+        for command in ("/tools", "/sessions", "/permissions"):
             start = len(rig.output)
             rig.send(command)
             rig.until(lambda start=start: b"\x1b[?1049h" in rig.output[start:], timeout=15)
@@ -191,29 +191,3 @@ def test_catalogs_enter_and_leave_real_terminal_screen(tmp_path):
 
     finally:
         rig.close()
-
-
-@pytest.mark.parametrize("width", [24, 48, 100])
-def test_provider_catalog_search_and_end_selection(presentation, monkeypatch, width):
-    """Filter providers and select the final action through the full-screen selector"""
-    ui = presentation
-    monkeypatch.setattr(menu, "render_width", lambda **kwargs: width)
-    monkeypatch.setattr(api, "render_width", lambda **kwargs: width)
-    services = SimpleNamespace(providers=SimpleNamespace(usage=lambda **kwargs: SimpleNamespace(values={})))
-
-    async def run_overlay(*, overlay):
-        """Check provider filtering and the final add-provider action"""
-        assert overlay.restore_input_to_bottom
-        rendered_screen(overlay=overlay, ui=ui, width=width)
-
-        overlay.handle_key(key="x", event=None)
-        assert overlay.total == 2
-        overlay.handle_key(key="escape", event=None)
-        overlay.handle_key(key="end", event=None)
-        rendered_screen(overlay=overlay, ui=ui, width=width)
-        return overlay.selected
-
-    shell = SimpleNamespace(run_overlay=run_overlay, overlay_budget=lambda: 18)
-
-    with use_ui_settings(settings=ui.settings):
-        assert asyncio.run(api._provider_menu(providers=[], active_api="", services=services, shell=shell, ui=ui)) == 0

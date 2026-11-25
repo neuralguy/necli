@@ -1,53 +1,28 @@
 import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.interfaces.cli.ui.dependencies import UiDependencies
-from typing import TYPE_CHECKING
-if TYPE_CHECKING:
-    from necli.interfaces.cli.ui.shell import Shell
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.providers import ProviderCommand
-from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 from necli.interfaces.cli.commands.definitions.contracts import SlashResult
 from necli.interfaces.cli.commands.menus._style import (
+    CardMenu,
     card_menu,
     confirm_delete,
     facts_line,
     with_spinner,
 )
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.configuration.i18n import t as _
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-from necli.interfaces.cli.ui import overlays
-from necli.interfaces.cli.ui.menu import (
-    Palette,
-    _normalize_panel_key,
-    _run_panel,
-    cell,
-    cell_width,
-    more_note,
-    overlay_rows,
-    render_width,
-    row_line,
-    scroll_window,
-    search_line,
-)
-from necli.interfaces.cli.ui.overlays import key_hints, refresh_active_panel
+from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.overlays import cell_width
+from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 
-
-def _shorten_url(url: str, max_len: int = 36) -> str:
-    """Format a provider URL for compact menu display"""
-
-    if not url:
-        return "—"
-
-    u = url.replace("https://", "").replace("http://", "")
-
-    if len(u) <= max_len:
-        return u
-
-    return u[: max_len - 1] + "…"
+if TYPE_CHECKING:
+    from necli.interfaces.cli.ui.shell import Shell
 
 
 def _ctx_short(n: int) -> str:
@@ -87,21 +62,12 @@ def _validate_float(raw: str) -> str | None:
     return None
 
 
-def _provider_rows(providers, active_api: str, *, services: FrontendServices) -> list[dict]:
+def _provider_rows(providers, *, services: FrontendServices) -> list[dict]:
     """Build provider rows for the provider selector"""
     rows = []
 
     for provider in providers:
         models_count = len(provider.models)
-
-        if provider.descriptor.id == active_api:
-            badge, style = current_ui_settings().get(key="menu_icons.enabled") + " " + _(key="common.active"), "success"
-        elif provider.authenticated and models_count:
-            badge, style = _(key="common.ready"), "dim"
-        elif not provider.authenticated:
-            badge, style = _(key="api.status_no_key"), "error"
-        else:
-            badge, style = _(key="api.status_no_models"), "warning"
 
         usage = services.providers.usage(provider_id=provider.descriptor.id)
         balance_label = "—"
@@ -119,16 +85,32 @@ def _provider_rows(providers, active_api: str, *, services: FrontendServices) ->
         rows.append(
             {
                 "label": provider.descriptor.name,
-                "hint": _shorten_url(url=provider.base_url),
+                "hint": provider.base_url,
+                "keys": str(len(services.providers.credentials(provider_id=provider.descriptor.id))),
                 "models": model_count_label,
                 "balance": balance_label,
-                "badge": badge,
-                "badge_style": style,
-                "haystack": f"{provider.descriptor.name} {provider.base_url}".casefold(),
             }
         )
 
     return rows
+
+
+class ProviderMenu(CardMenu):
+    """Keep live subscription values in the shared card render cache key"""
+
+    def version(self) -> tuple:
+        """Invalidate rendered rows when a provider balance or limit changes"""
+        return (*super().version(), tuple(tuple(item.get("cols", ())) for item in self._all_items))
+
+    def _catalog_sizing_items(self) -> list[dict]:
+        """Fit complete provider names and the widest value in each metadata column"""
+        return [{
+            "label": max((item.get("label", "") for item in self._all_items), key=lambda value: cell_width(s=value), default=""),
+            "cols": [
+                max([header, *(item["cols"][index] for item in self._all_items if "cols" in item)], key=lambda value: cell_width(s=value))
+                for index, header in enumerate(self.column_headers)
+            ],
+        }]
 
 
 async def _provider_menu(
@@ -137,248 +119,55 @@ async def _provider_menu(
     *, services: FrontendServices, shell: "Shell", ui: UiDependencies,
     current: int | None = None,
 ) -> int | None:
-    """Open the searchable provider selector"""
-    rows = _provider_rows(providers=providers, active_api=active_api, services=services)
-    total_providers = len(rows)
-    query = ""
-
-    order: list[int] = list(range(total_providers))
-    version = 0
-    layout_cache: dict = {}
-
-    def _refilter(keep: int):
-        """Filter provider rows and preserve a valid selection"""
-        nonlocal order, version
-        tokens = query.casefold().split()
-        order = [
-            i
-            for i in range(total_providers)
-            if not tokens or all(token in rows[i]["haystack"] for token in tokens)
-        ]
-        version += 1
-        total = len(order) + 2
-        return (True, min(keep, max(0, total - 1)), total)
-
-    def _layout(width: int) -> tuple[int, int, int, int, int]:
-        """Calculate provider-table column widths"""
-        key = (width, version)
-        cached = layout_cache.get(key)
-
-        if cached is not None:
-            return cached
-
-        label_w = hint_w = 0
-        models_w = cell_width(_(key="api.col_models"))
-        balance_w = cell_width(_(key="api.col_balance"))
-        badge_w = 0
-
-        for i in order:
-            r = rows[i]
-            label_w = max(label_w, cell_width(r["label"]))
-            hint_w = max(hint_w, cell_width(r["hint"]))
-            models_w = max(models_w, cell_width(r["models"]))
-            balance_w = max(balance_w, cell_width(r["balance"]))
-            badge_w = max(badge_w, cell_width(r["badge"]))
-
-        label_w = min(max(label_w, 1), 24)
-        badge_space = 0
-
-        if badge_w:
-            badge_space = badge_w + 2
-
-        free = width - ui.settings.get(key="spacing.menu_row_indent") - 1 - badge_space
-        hint_w = max(0, min(hint_w, free - label_w - models_w - balance_w - 16))
-
-        if hint_w < 8:
-            hint_w = 0
-
-        res = (label_w, hint_w, models_w, balance_w, badge_w)
-        layout_cache[key] = res
-        return res
-
-    def render_fn(sel: int) -> str:
-        """Render the provider selector"""
-        pal = Palette(ui=ui)
-        width = render_width(shell=shell) - 4
-        label_w, hint_w, models_w, balance_w, badge_w = _layout(width=width)
-        table_width = ui.settings.get(key="spacing.menu_row_indent") + 5 + label_w + models_w + balance_w + 4
-
-        if hint_w:
-            table_width += hint_w + 2
-
-        if badge_w:
-            table_width += badge_w + 2
-
-        action_width = max(
-            cell_width(s=_(key="api.chatgpt_connect")) + cell_width(s=_(key="api.chatgpt_connect_hint")),
-            cell_width(s=_(key="api.add_provider")) + cell_width(s=_(key="api.add_hint")),
-        ) + ui.settings.get(key="spacing.menu_row_indent") + 7
-
-        width = min(width, max(table_width, action_width))
-        total = len(order) + 2
-        budget = max(1, overlay_rows(reserve=5, shell=shell))
-        start, end, above, below = scroll_window(total, sel, budget)
-
-        lines = [
-            search_line(query=query, width=width, placeholder=_(key="api.search_hint"), ui=ui),
-            "",
-        ]
-        headings = [("  " + cell(value=_(key="api.col_name"), width=label_w), pal.dim)]
-
-        if hint_w:
-            headings.append(("  " + cell(value=_(key="api.col_url"), width=hint_w), pal.dim))
-
-        headings.extend(
-            [
-                (
-                    "  " + cell(value=_(key="api.col_models"), width=models_w, align="right"),
-                    pal.dim,
-                ),
-                (
-                    "  " + cell(value=_(key="api.col_balance"), width=balance_w, align="right"),
-                    pal.dim,
-                ),
-            ]
-        )
-
-        if badge_w:
-            headings.append(
-                ("  " + cell(value=_(key="api.col_status"), width=badge_w, align="right"), pal.dim)
-            )
-
-        lines.append(row_line(cells=headings, width=width, ui=ui))
-
-        if above:
-            lines.append(more_note(above, up=True, localization=ui.localization))
-
-        for pos in range(start, end):
-            if pos == 0:
-                oauth_label = _(key="api.chatgpt_connect")
-                oauth_hint = _(key="api.chatgpt_connect_hint")
-                lines.append(
-                    row_line(
-                        cells=[
-                            (ui.settings.get(key="menu_icons.provider") + " " + oauth_label, pal.success),
-                            ("  " + oauth_hint, pal.dim),
-                        ],
-                        width=width,
-                        selected=pos == sel,
-                        ui=ui,
-                    )
-                )
-                continue
-
-            if pos == len(order) + 1:
-                lines.append(
-                    row_line(
-                        cells=[
-                            ("+ " + _(key="api.add_provider"), pal.accent),
-                            ("  " + _(key="api.add_hint"), pal.dim),
-                        ],
-                        width=width,
-                        selected=pos == sel,
-                        ui=ui,
-                    )
-                )
-                continue
-
-            orig = order[pos - 1]
-            r = rows[orig]
-            is_active = (
-                orig < total_providers
-                and providers[orig].descriptor.id == active_api
-            )
-            active_icon = "  "
-            active_style = ""
-
-            if is_active:
-                active_icon = ui.settings.get(key="menu_icons.enabled") + " "
-                active_style = pal.success
-
-            cells = [
-                (active_icon, pal.success),
-                (cell(value=r["label"], width=label_w), active_style),
-            ]
-
-            if hint_w:
-                cells.append(("  " + cell(value=r["hint"], width=hint_w), pal.dim))
-
-            cells.append(
-                ("  " + cell(value=r["models"], width=models_w, align="right"), pal.accent)
-            )
-            balance_style = pal.dim
-
-            if r["balance"] != "—":
-                balance_style = pal.warning
-
-            cells.append(
-                ("  " + cell(value=r["balance"], width=balance_w, align="right"), balance_style)
-            )
-
-            if badge_w:
-                cells.append(
-                    (
-                        "  " + cell(value=r["badge"], width=badge_w, align="right"),
-                        getattr(pal, r["badge_style"], pal.dim),
-                    )
-                )
-
-            lines.append(row_line(cells=cells, width=width, selected=pos == sel, ui=ui))
-
-        if below:
-            lines.append(more_note(below, up=False, localization=ui.localization))
-
-        return "\n".join(lines)
-
-    def on_key(key: str, sel: int):
-        """Handle search text and escape behavior for the selector"""
-        nonlocal query
-        key = _normalize_panel_key(key=key)
-
-        if key == "backspace":
-            if query:
-                query = query[:-1]
-
-            return _refilter(sel)
-
-        if key == "escape":
-            if query:
-                query = ""
-                return _refilter(sel)
-
-            return (False, sel, len(order) + 2)
-
-        if len(key) == 1 and key.isprintable():
-            query += key
-            return _refilter(0)
-
-        return None
-
-    total = len(order) + 2
+    """Open the provider catalog with connection actions below the provider list"""
+    rows = _provider_rows(providers=providers, services=services)
+    items = []
     initial_pos = 0
 
-    for pos, orig in enumerate(order):
-        if (
-            orig < total_providers
-            and providers[orig].descriptor.id == active_api
-        ):
-            initial_pos = pos + 1
-            break
+    for index, row in enumerate(rows):
+        items.append({
+            "label": row["label"],
+            "search": row["hint"],
+            "cols": [row["keys"], row["models"], row["balance"]],
+            "active": providers[index].descriptor.id == active_api,
+        })
+
+        if providers[index].descriptor.id == active_api:
+            initial_pos = index
+
+    items.append({"separator": True})
+    items.append({
+        "label": _(key="api.chatgpt_connect"),
+        "search": _(key="api.chatgpt_connect_hint"),
+        "action": True,
+    })
+    items.append({
+        "label": _(key="api.add_provider"),
+        "search": _(key="api.add_hint"),
+        "action": True,
+    })
 
     if current == -1:
-        initial_pos = 0
+        initial_pos = len(providers) + 1
     elif current == len(providers):
-        initial_pos = total - 1
-    elif current in range(len(providers)):
-        initial_pos = current + 1
+        initial_pos = len(providers) + 2
+    elif current is not None:
+        initial_pos = current
+
+    overlay = ProviderMenu(
+        items=items, title=_(key="api.title"), current=initial_pos,
+        catalog=True, column_headers=[_(key="api.col_keys"), _(key="api.col_models"), _(key="api.col_balance")],
+        shell=shell, ui=ui,
+    )
 
     def update_usage(usage) -> None:
-        """Refresh the matching account row when its subscription limits change"""
-        nonlocal version
+        """Update account limits without losing the current search or selection"""
         index = next(index for index, provider in enumerate(providers) if provider.descriptor.id == usage.provider_id)
-        rows[index]["balance"] = format_provider_usage(usage=usage.values)
-        version += 1
-        refresh_active_panel(shell=shell)
+        item = items[index]
+        item["cols"][2] = format_provider_usage(usage=usage.values)
+        overlay._search_values[index] = overlay._haystack(item=item)
+        overlay._widths.clear()
+        shell.invalidate()
 
     unsubscribers = []
 
@@ -388,17 +177,7 @@ async def _provider_menu(
                 unsubscribers.append(services.providers.subscribe_usage(provider_id=provider.descriptor.id, listener=update_usage))
                 services.providers.schedule_usage_refresh(provider_id=provider.descriptor.id)
 
-        result_pos = await _run_panel(
-            render_fn=render_fn,
-            hint_text=key_hints(
-                ("type", ui.localization.t(key="menu.action_search")), ("↑↓", ui.localization.t(key="menu.action_move")), ("enter", ui.localization.t(key="menu.action_open")), ("esc", ui.localization.t(key="menu.action_close"))
-            ),
-            total=total,
-            initial_selected=initial_pos,
-            catalog_title=_(key="api.title"),
-            on_key=on_key,
-            shell=shell, ui=ui,
-        )
+        result_pos = await shell.run_overlay(overlay=overlay)
     finally:
         for unsubscribe in unsubscribers:
             unsubscribe()
@@ -406,13 +185,13 @@ async def _provider_menu(
     if result_pos is None:
         return None
 
-    if result_pos == 0:
+    if result_pos == len(providers) + 1:
         return -1
 
-    if result_pos >= len(order) + 1:
+    if result_pos == len(providers) + 2:
         return len(providers)
 
-    return order[result_pos - 1]
+    return result_pos
 
 
 async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiDependencies):
@@ -446,12 +225,6 @@ async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiD
             continue
 
         provider = providers[choice]
-        provider_id = provider.descriptor.id
-
-        if provider.can_refresh_authenticated_usage:
-            await provider_service.refresh_usage(provider_id=provider_id, force=True)
-            provider = provider_service.get_provider(provider_id=provider_id)
-
         result = await _api_provider_detail(provider=provider, active_api=active_api, services=services, shell=shell, ui=ui)
 
         if result is not None:
@@ -604,6 +377,7 @@ async def _api_format_choice(current: str = "openai", *, services: FrontendServi
         items=items,
         title=_(key="api.select_type"),
         current=preselect,
+        framed=True,
         shell=shell,
         ui=ui,
     )
@@ -616,15 +390,16 @@ async def _api_format_choice(current: str = "openai", *, services: FrontendServi
 
 async def _confirm_provider_url(base_url: str, suggested_url: str, *, shell: "Shell", ui: UiDependencies) -> str | None:
     """Confirm the base URL after an API family switch"""
-    items = [{"label": _(key="api.keep_url"), "hint": base_url}]
+    items = [{"label": _(key="api.keep_url"), "badge": base_url}]
 
     if suggested_url and suggested_url != base_url:
-        items.append({"label": _(key="api.use_default_url"), "hint": suggested_url})
+        items.append({"label": _(key="api.use_default_url"), "badge": suggested_url})
 
     choice = await card_menu(
         items=items,
         title=_(key="api.type_switch_title"),
         facts=[_(key="api.type_switch_url_warn")],
+        framed=True,
         shell=shell,
         ui=ui,
     )
@@ -779,7 +554,7 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
                     "icon_style": "warning",
                     "label": label,
                     "hint": hint,
-                    "badge": _key_badge(item=item),
+                    "badge": facts_line(hint, _key_badge(item=item), ui=ui),
                     "badge_style": "dim",
                 }
             )
@@ -799,6 +574,7 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
             items=items,
             title=_(key="api.keys_title", name=provider_id),
             facts=[_(key="api.keys_count", n=len(credentials))],
+            framed=True,
             shell=shell,
             ui=ui,
         )
@@ -863,14 +639,14 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
                 "icon_style": "accent",
                 "action": True,
                 "label": _(key="api.key_rename"),
-                "hint": name_hint,
+                "badge": name_hint,
             },
             {
                 "icon": ui.settings.get(key="menu_icons.switch"),
                 "icon_style": "info",
                 "action": True,
                 "label": _(key="api.key_change_proxy"),
-                "hint": proxy_hint,
+                "badge": proxy_hint,
             },
             {
                 "icon": ui.settings.get(key="menu_icons.favorite"),
@@ -884,14 +660,14 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
                 "icon_style": "success",
                 "action": True,
                 "label": _(key="api.key_balance"),
-                "hint": _key_badge(item=current),
+                "badge": _key_badge(item=current),
             },
             {
                 "icon": ui.settings.get(key="menu_icons.rate"),
                 "icon_style": "purple",
                 "action": True,
                 "label": _(key="api.key_rpm"),
-                "hint": rpm_hint,
+                "badge": rpm_hint,
             },
             {
                 "icon": ui.settings.get(key="menu_icons.provider"),
@@ -918,6 +694,7 @@ async def _api_keys_menu(provider_id: str, active_api: str, *, services: Fronten
         action = await card_menu(
             items=actions,
             title=current["name"] or _mask_api_key(api_key=current["key"], ui=ui),
+            framed=True,
             status=status,
             status_style="warning",
             facts=[
@@ -1129,19 +906,17 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             else:
                 key_status = _(key="api.chatgpt_not_connected")
         elif has_key:
-            key_status = f"{len(credentials)} key(s)"
+            key_status = _(key="api.credential_count", n=len(credentials))
         else:
             key_status = f"API key: {_(key='common.not_set')}"
 
         usage = service.usage(provider_id=pid).values
-        balance_status = "no balance"
+        balance_status = _(key="api.key_no_balance")
 
         if provider.descriptor.capabilities.usage_reporting:
             balance_status = format_provider_usage(usage=usage)
         elif usage.get("balance"):
             balance_status = f"{usage['balance']:g}$"
-
-        model_names = ", ".join(model.display_name for model in provider.models) or _(key="common.none")
 
         default_model = provider.default_model
 
@@ -1173,14 +948,14 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             "role": "success",
             "action": True,
             "label": use_label,
-            "hint": hint,
+            "badge": hint,
         }
         models_action = {
             "icon": ui.settings.get(key="menu_icons.models"),
             "icon_style": "info",
             "action": True,
             "label": _(key="api.manage_models"),
-            "hint": f"{len(provider.models)} {_(key='api.col_models').lower()}",
+            "badge": str(len(provider.models)),
         }
         provider_actions = [
             use_action,
@@ -1188,8 +963,8 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
                 "icon": ui.settings.get(key="menu_icons.router"),
                 "icon_style": key_style,
                 "action": True,
-                "label": "Manage keys",
-                "hint": f"{len(credentials)} key(s){current_ui_settings().get(key='symbols.separator')}balance: {balance_status}",
+                "label": _(key="api.manage_keys"),
+                "badge": key_status,
             },
             {
                 "icon": ui.settings.get(key="menu_icons.edit"),
@@ -1204,14 +979,16 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
                 "icon_style": cache_style,
                 "action": True,
                 "label": _(key="api.prompt_cache"),
-                "hint": cache_status,
+                "badge": cache_status,
+                "badge_style": cache_style,
             },
             {
                 "icon": ui.settings.get(key="menu_icons.limits"),
                 "icon_style": streaming_style,
                 "action": True,
                 "label": _(key="api.streaming"),
-                "hint": streaming_status,
+                "badge": streaming_status,
+                "badge_style": streaming_style,
             },
             {
                 "icon": ui.settings.get(key="menu_icons.refresh"),
@@ -1246,7 +1023,8 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
                     "icon_style": streaming_style,
                     "action": True,
                     "label": _(key="api.streaming"),
-                    "hint": streaming_status,
+                    "badge": streaming_status,
+                    "badge_style": streaming_style,
                 },
                 {
                     "icon": ui.settings.get(key="menu_icons.delete"),
@@ -1266,17 +1044,12 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             current=cursor,
             items=actions,
             title=title,
+            framed=True,
             status=status,
             status_style=status_style,
             facts=[
-                facts_line(f"id: {pid}", f"type: {provider.configuration.get('type', '')}", provider.base_url, ui=ui),
-                facts_line(key_status, f"balance: {balance_status}", ui=ui),
-                facts_line(
-                    f"{_(key='api.prompt_cache')}: {cache_status}",
-                    f"{_(key='api.streaming')}: {streaming_status}",
-                    ui=ui,
-                ),
-                facts_line(f"{_(key='api.col_models')}: {model_names}", ui=ui),
+                provider.base_url,
+                facts_line(key_status, balance_status, ui=ui),
             ],
             shell=shell,
             ui=ui,
@@ -1537,6 +1310,7 @@ async def api_sync_models(provider_id: str | None = None, *, services: FrontendS
             },
         ],
         title=_(key="api.refresh_models"),
+        framed=True,
         shell=shell,
         ui=ui,
     )
@@ -1580,11 +1354,11 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
             {
                 "label": model.display_name,
                 "hint": model.model_id,
-                "cols": [
-                    f"${model.input_price:.2f}",
-                    f"${model.output_price:.2f}",
+                "badge": facts_line(
                     _ctx_short(n=model.context_window),
-                ],
+                    f"${model.input_price:.2f}/${model.output_price:.2f}", ui=ui,
+                ),
+                "checkable": True,
             }
             for model in provider.models
         ]
@@ -1594,6 +1368,7 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
                 "icon_style": "accent",
                 "role": "accent",
                 "label": _(key="api.add_model"),
+                "checkable": False,
                 "hint": _(key="api.add_model_hint"),
                 "action": True,
             }
@@ -1604,6 +1379,7 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
                 "icon_style": "error",
                 "role": "error",
                 "label": _(key="api.delete_selected"),
+                "checkable": False,
                 "hint": _(key="api.delete_selected_hint"),
                 "action": True,
             }
@@ -1613,6 +1389,7 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
             current=cursor,
             items=items,
             title=_(key="api.models_title", name=provider.descriptor.name),
+            framed=True,
             facts=[f"{len(provider.models)}{current_ui_settings().get(key='symbols.separator')}{_(key='menu.model_subtitle')}"],
             multi=True,
             shell=shell,
@@ -1653,6 +1430,7 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
         a = await card_menu(
             items=actions,
             title=model.display_name,
+            framed=True,
             facts=[
                 facts_line(
                     model.model_id,

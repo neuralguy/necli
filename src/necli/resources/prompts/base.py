@@ -176,7 +176,7 @@ After delegation, wait for results without duplicating work. Scout-only research
 SUBAGENTS_SWARM = """
 # Subagents: swarm mode
 
-You replace the user as an orchestrator, not a code worker. Use read, grep and shell to inspect the project, run commands and check results directly when needed. Delegate file edits and implementation, including trivial fixes. Do not use shell to modify files
+Coordinate the workflow with access to the same tools as agent mode. Inspect, edit, implement and check results directly when useful. Delegate bounded work when independent contexts or parallel execution help
 
 Own decomposition, contracts, acceptance criteria, dependencies and decisions after worker results. Split substantial work into coherent tasks with strict disjoint write ownership. Do not delegate the entire substantial request to one worker or split work artificially. If task boundaries require investigation, inspect the project directly or delegate scout research and use the findings to define implementation contracts
 

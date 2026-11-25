@@ -100,6 +100,31 @@ class SubagentActivity:
             elif event.kind in {"done", "error"}:
                 worker.update(status=event.kind, finished_at=time.time(), elapsed_seconds=event.elapsed, output=event.text)
 
+    def request_cancel(self, *, run_id: str, worker_index: int | None = None) -> bool | None:
+        """Cancel active workers in one owned run or one public worker index"""
+        with self._lock:
+            run = self._runs.get(run_id)
+
+            if run is None:
+                return None
+
+            workers = run["workers"]
+
+            if worker_index is not None:
+                workers = [worker for worker in workers if worker["index"] == worker_index]
+
+                if not workers:
+                    return None
+
+            requested = False
+
+            for worker in workers:
+                if worker["status"] in {"pending", "queued", "running", "waiting"}:
+                    accepted = self._controls[(run_id, worker["index"] - 1)].request_cancel()
+                    requested = accepted or requested
+
+            return requested
+
     def snapshots(self) -> list[dict]:
         """Read isolated run snapshots with live cancellation and phase facts"""
         with self._lock:

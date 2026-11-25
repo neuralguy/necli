@@ -198,6 +198,9 @@ def render_partial_tool(
         header.append(primary[1], style=t(role="dim_text"))
         header.append(")", style=f"{ui_for_render().get(path='styles.strong')} {color}")
 
+    if is_expanded_preview():
+        return Group(header, Text(text=body, style=t(role="dim_text")))
+
     return Group(header)
 
 

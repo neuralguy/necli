@@ -151,17 +151,9 @@ async def _run_turn(
 
         state.background_resume_blocked = False
 
-    _, file_context_block, file_refs = expand_at_references(text=user, working_dir=state.workdir, diagnostics=state.agent_run.runtime.diagnostics)
+    _, file_context_block, _ = expand_at_references(text=user, working_dir=state.workdir, diagnostics=state.agent_run.runtime.diagnostics)
 
     if file_context_block:
-        ref_names = [reference.raw for reference in file_refs if not reference.error]
-        files_str = ", ".join(ref_names[:5])
-
-        if len(ref_names) > 5:
-            files_str += "..."
-
-        if state.shell is not None:
-            state.shell.print_static(renderable=f"[{state.shell.ui.settings.get(key='styles.secondary')}]{state.shell.ui.settings.get(key='symbols.context_files')} {state.shell.localization.t(key='send.context_files', files=files_str)}[/]")
         agent_message = file_context_block + "\n\n" + agent_message
 
     history_for_msg = None

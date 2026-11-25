@@ -97,6 +97,7 @@ class CardMenu(overlays.SelectOverlay):
         background_fn: Callable[[int], str] | None = None,
         catalog: bool = False,
         catalog_padding: int = 0,
+        column_headers: Sequence[str] = (),
         full_width: bool = False,
         framed: bool = False,
     ) -> None:
@@ -121,6 +122,7 @@ class CardMenu(overlays.SelectOverlay):
         self.framed = framed
         self.catalog = catalog
         self.catalog_padding = catalog_padding
+        self.column_headers = column_headers
         self.full_width = full_width
         self.expand_height = expand or catalog
         self.restore_input_to_bottom = catalog
@@ -342,14 +344,11 @@ class CardMenu(overlays.SelectOverlay):
         label_w = max((cell_width(s=it.get("label", "")) for it in live), default=0)
         badge_w = max((cell_width(s=it.get("badge", "")) for it in live), default=0)
         swatch_w = max((len(it.get("swatch", ())) * 2 for it in live), default=0)
-        n_cols = max((len(it.get("cols", ())) for it in live), default=0)
+        n_cols = max(len(self.column_headers), max((len(it.get("cols", ())) for it in live), default=0))
         col_w = [
             max(
-                (
-                    cell_width(s=it.get("cols", ())[i])
-                    for it in live
-                    if len(it.get("cols", ())) > i
-                ),
+                [cell_width(s=header) for header in self.column_headers[i:i + 1]]
+                + [cell_width(s=it["cols"][i]) for it in live if len(it.get("cols", ())) > i],
                 default=0,
             )
             for i in range(n_cols)
@@ -629,7 +628,7 @@ class CardMenu(overlays.SelectOverlay):
         if self.catalog:
             search_rows += 1
 
-        head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + search_rows
+        head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + search_rows + bool(self.column_headers)
         min_rows = min(total, 3)
         rows_room = budget - head_len - len(footer_lines)
 
@@ -645,7 +644,7 @@ class CardMenu(overlays.SelectOverlay):
 
         if rows_room < min(total, 5) and facts:
             facts = facts[: max(0, len(facts) - (min(total, 5) - rows_room))]
-            head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + search_rows
+            head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + search_rows + bool(self.column_headers)
             rows_room = budget - head_len - len(footer_lines)
 
         rows_room = max(1, rows_room)
@@ -681,6 +680,17 @@ class CardMenu(overlays.SelectOverlay):
             return "\n".join(lines)
 
         icon_w, label_w, hint_w, badge_w, swatch_w, col_w = self._layout(width=width)
+
+        if self.column_headers:
+            headings = [(" " * label_w, "")]
+
+            if hint_w:
+                headings.append((" " * (hint_w + 2), ""))
+
+            for header, column_width in zip(self.column_headers, col_w, strict=True):
+                headings.append((f"  {cell(value=header, width=column_width, align='right')}", pal.dim))
+
+            lines.append(overlays.row(label=columns(cells=headings), width=width, settings=self.ui.settings))
 
         if above:
             lines.append(more_note(n=above, up=True, localization=self.ui.localization))

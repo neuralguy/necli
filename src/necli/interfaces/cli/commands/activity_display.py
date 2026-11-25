@@ -16,7 +16,7 @@ from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.agent.replay import clear_terminal, replay, replay_async
-from necli.interfaces.cli.ui.agent.tool_view import is_expanded_preview
+from necli.interfaces.cli.ui.agent.tool_view import is_expanded_preview, set_expanded_preview
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from rich.console import Console
@@ -196,12 +196,15 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
         busy = queue is not None and queue.busy
         store = state.projection.render_store
 
-        if store is None or len(store) == 0:
-            return
-
         with use_cli_projection(projection=state.projection):
             next_expanded = not is_expanded_preview()
+            set_expanded_preview(active=next_expanded)
+
         _diagnose(state=state, level="debug", event_name="terminal.replay_toggle", message="Tool preview toggled", expanded=next_expanded, item_count=len(store))
+
+        if len(store) == 0:
+            return
+
         existing = getattr(state, "_history_replay_task", None)
         if existing is not None and not existing.done():
             return

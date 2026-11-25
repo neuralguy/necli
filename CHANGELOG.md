@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.21.0] — 2026-11-01
+
+Version 3.21 adds task stopping and live-stream expansion, lifts swarm tool limits, and rebuilds the API catalog
+
+### Added
+
+- **Running tasks can be stopped through the `tasks` tool**
+- **`Ctrl+O` expands the live stream**
+- Columns in the API catalog
+
+### Changed
+
+- **Tool restrictions in swarm were lifted**
+- **The API menu was rebuilt in the shared compact style** with a full provider list and merged connect actions
+- The working icon in the terminal title changed
+
+### Fixed
+
+- Fixed duration display for running background tasks
+- Fixed file attachment through `@`
+- Fixed hidden-file substitution during path resolution
+- Fixed the delay when opening a GPT account
+
+### Removed
+
+- Removed the static context-file caption
+- Removed zero role counters from the subagent panel
+
 ## [3.20.1] — 2026-11-01
 
 Version 3.20.1 restores photo handling, fixes SVG reading, and removes the experimental Rust engines

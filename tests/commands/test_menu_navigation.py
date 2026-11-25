@@ -46,8 +46,8 @@ def test_nested_display_menu_restores_each_level_and_resets_on_reopen(bound_ui_s
     assert selected == [0, 0, 0, 1, 2, 0]
 
 
-@pytest.mark.parametrize("current, expected", [(None, 2), (-1, 0), (2, 3), (3, 4)])
-def test_provider_selector_restores_provider_and_action_rows(monkeypatch, bound_ui_settings, current, expected):
+@pytest.mark.parametrize("current, expected", [(None, 1), (-1, 4), (2, 2), (3, 5)])
+def test_provider_selector_restores_provider_and_action_rows(bound_ui_settings, current, expected):
     """Restore provider and action indices with one row per provider"""
     providers = [
         SimpleNamespace(descriptor=SimpleNamespace(
@@ -61,21 +61,20 @@ def test_provider_selector_restores_provider_and_action_rows(monkeypatch, bound_
             models=(), authenticated=True, base_url="https://example.invalid",
         ))
 
-    services = SimpleNamespace(providers=SimpleNamespace(usage=lambda **kwargs: SimpleNamespace(values={})))
+    services = SimpleNamespace(providers=SimpleNamespace(usage=lambda **kwargs: SimpleNamespace(values={}), credentials=lambda **kwargs: []))
     ui = UiDependencies(
         settings=bound_ui_settings, localization=Localization(settings=bound_ui_settings), display=Mock(),
     )
     positions = []
 
-    async def run_panel(**kwargs):
+    async def run_overlay(*, overlay):
         """Capture the initial selection without rendering terminal output"""
-        positions.append(kwargs["initial_selected"])
+        positions.append(overlay.selected)
         return None
 
-    monkeypatch.setattr(target=api, name="_run_panel", value=run_panel)
     result = asyncio.run(main=api._provider_menu(
         providers=providers, active_api="first", current=current, services=services,
-        shell=Mock(), ui=ui,
+        shell=SimpleNamespace(run_overlay=run_overlay), ui=ui,
     ))
     assert positions == [expected]
     assert result is None

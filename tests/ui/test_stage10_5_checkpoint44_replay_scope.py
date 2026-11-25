@@ -183,7 +183,7 @@ def test_ctrl_o_reads_tool_output_from_own_projection(monkeypatch):
     for projection in (one, two, one):
         state = SimpleNamespace(projection=projection, shell=None, frontend_services=SimpleNamespace(diagnostics=Diagnostics()))
         activity_display._ctrl_o_replay(state=state)
-    assert calls == [(one, one.render_store, True), (two, two.render_store, True), (one, one.render_store, True)]
+    assert calls == [(one, one.render_store, True), (two, two.render_store, True), (one, one.render_store, False)]
     assert get_cli_projection() is None
 
 

@@ -38,26 +38,11 @@ def _scan_dir(base, prefix="", filter_part=""):
 
     for name, folder in entries[:_MAX_RESULTS * 3]:
         rel = f"{prefix}{name}"
-        results.append((rel + "/" if folder else rel, folder))
 
-    return results
+        if folder:
+            rel += "/"
 
-    for entry in entries:
-        if _should_ignore(name=entry.name, is_dir=entry.is_dir()):
-            continue
-
-        if prefix:
-            rel = f"{prefix}{entry.name}"
-        else:
-            rel = entry.name
-
-        if entry.is_dir():
-            results.append((rel + "/", True))
-        else:
-            results.append((rel, False))
-
-        if len(results) >= _MAX_RESULTS * 3:
-            break
+        results.append((rel, folder))
 
     return results
 
@@ -69,25 +54,28 @@ def _find_at_reference(text, cursor_pos):
         return None
 
     left = text[:cursor_pos]
-    at_pos = -1
 
     for i in range(len(left) - 1, -1, -1):
-        ch = left[i]
+        if left[i] != "@" or (i > 0 and not left[i - 1].isspace()):
+            continue
 
-        if ch == "@":
-            if i == 0 or left[i - 1] in (" ", "\t", "\n"):
-                at_pos = i
-                break
-            else:
+        fragment = left[i + 1 :]
+
+        if fragment.startswith(('"', "'")):
+            quote = fragment[0]
+            path = fragment[1:]
+
+            if quote in path and (not path.endswith(quote) or quote in path[:-1]):
                 return None
 
-        if ch in (" ", "\t", "\n"):
+            return fragment
+
+        if any(char.isspace() for char in fragment):
             return None
 
-    if at_pos < 0:
-        return None
+        return fragment
 
-    return left[at_pos + 1 :]
+    return None
 
 
 class SlashCommandCompleter(Completer):
@@ -159,7 +147,17 @@ class FileAtCompleter(Completer):
         if ref is None:
             return
 
-        if ref == "" or "all".startswith(ref.lower()):
+        reference_length = len(ref)
+        quote = ""
+
+        if ref.startswith(('"', "'")):
+            quote = ref[0]
+            ref = ref[1:]
+
+            if ref.endswith(quote):
+                ref = ref[:-1]
+
+        if not quote and (ref == "" or "all".startswith(ref.lower())):
             yield Completion(
                 "all",
                 start_position=-len(ref),
@@ -171,7 +169,7 @@ class FileAtCompleter(Completer):
 
         if "/" in ref:
             dir_part, filter_part = ref.rsplit("/", 1)
-            scan_dir = base_dir / dir_part
+            scan_dir = base_dir / Path(f"{dir_part}/").expanduser()
             prefix = dir_part + "/"
         else:
             filter_part = ref
@@ -195,7 +193,7 @@ class FileAtCompleter(Completer):
                 if filter_lower not in name_part.lower():
                     continue
 
-            start_position = -len(ref)
+            start_position = -reference_length
 
             if is_dir:
                 display_text = rel_path
@@ -204,14 +202,23 @@ class FileAtCompleter(Completer):
                 display_text = rel_path
 
                 try:
-                    full_path = base_dir / rel_path
+                    full_path = base_dir / Path(rel_path).expanduser()
                     size = full_path.stat().st_size
                     display_meta = _format_size(size=size)
                 except OSError:
                     display_meta = self.ui.localization.t(key="ac.file")
 
+            completion_text = rel_path
+            path_quote = quote
+
+            if not path_quote and any(char.isspace() for char in rel_path):
+                path_quote = '"'
+
+            if path_quote:
+                completion_text = f"{path_quote}{rel_path}{path_quote}"
+
             yield Completion(
-                rel_path,
+                text=completion_text,
                 start_position=start_position,
                 display=display_text,
                 display_meta=display_meta,

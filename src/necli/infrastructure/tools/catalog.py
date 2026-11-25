@@ -43,12 +43,13 @@ class RegistryToolCatalog:
     def descriptors(self, *, mode: AgentMode) -> tuple[ToolDescriptor, ...]:
         """Return isolated effective schemas for enabled available tools"""
         descriptors = []
+        availability_mode = mode
+
+        if mode == AgentMode.SWARM:
+            availability_mode = AgentMode.AGENT
 
         for tool in self.registry.values():
-            if not self.is_enabled(name=tool.descriptor.name) or mode not in tool.descriptor.policy.allowed_modes:
-                continue
-
-            if mode == AgentMode.SWARM and tool.descriptor.name not in {"read", "grep", "shell", "subagent", "plan", "poll", "tasks", "finish"}:
+            if not self.is_enabled(name=tool.descriptor.name) or availability_mode not in tool.descriptor.policy.allowed_modes:
                 continue
 
             if tool.available is not None and not tool.available():

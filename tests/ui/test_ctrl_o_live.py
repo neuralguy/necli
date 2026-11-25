@@ -64,6 +64,8 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
     shell = LiveShell()
     projection = CliAgentProjection()
     projection.render_store.add_user(text="question")
+    answer = "\n".join(f"answer-line-{index}" for index in range(80))
+    arguments = '{"command":"live command","background":true}'
     diagnostics = []
     state = SimpleNamespace(
         projection=projection,
@@ -83,9 +85,9 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
             projection.stream.emit(event=StreamChunkReceived(kind="reasoning", text="live thought"))
 
             if phase == "answer":
-                projection.stream.emit(event=StreamChunkReceived(kind="finish", text="closed paragraph\n\nactive paragraph"))
+                projection.stream.emit(event=StreamChunkReceived(kind="finish", text=f"closed paragraph\n\n{answer}"))
             elif phase == "tool":
-                projection.stream.emit(event=NativeToolProgress(index=0, name="shell", arguments="live command"))
+                projection.stream.emit(event=NativeToolProgress(index=0, name="shell", arguments=arguments))
 
             providers = dict(shell._dynamic)
             original_items = list(projection.render_store.items)
@@ -119,6 +121,19 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
                         assert shell._dynamic == providers
                         assert projection.render_store.items == original_items
                         assert not hasattr(state, "_history_replay_task")
+                        console = Console(file=StringIO(), width=100)
+
+                        with console.capture() as frame:
+                            for provider in shell._dynamic.values():
+                                console.print(provider())
+
+                        visible = frame.get()
+
+                        if phase == "answer":
+                            assert ("answer-line-0 " in visible) == expanded
+                            assert "answer-line-79" in visible
+                        elif phase == "tool":
+                            assert ('"background":true' in visible) == expanded
                 finally:
                     app.exit()
                     await runner
@@ -130,7 +145,7 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
                 assert "live thought" not in output
             elif phase == "answer":
                 assert output.count("closed paragraph") == 3
-                assert "active paragraph" not in output
+                assert "answer-line-79" not in output
 
             shell.app = None
             console = Console(file=StringIO(), width=100)
@@ -144,7 +159,7 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
             if phase == "reasoning":
                 assert "live thought" in dynamic
             elif phase == "answer":
-                assert "active paragraph" in dynamic
+                assert "answer-line-79" in dynamic
             else:
                 assert "live command" in dynamic
 

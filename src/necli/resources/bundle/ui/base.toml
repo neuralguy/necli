@@ -133,7 +133,6 @@ separator = " · " # Separator for visually distinguishing interface elements.
 bullet = "•" # Bullet marker for interface lists.
 multiplier = "×" # Multiplication sign used to display a multiplier.
 metric_separator = "  ·  " # Metric separator with spaces for visual spacing.
-context_files = "▱" # Icon for files added to the context.
 provider = "⌁" # Icon for the model provider or source.
 estimate = "≈" # Icon for an approximate estimate.
 progress_filled = "▮" # Symbol for the filled portion of a progress indicator.
@@ -332,7 +331,7 @@ plan_skipped = "strike" # Strikethrough style for skipped plan items.
 
 [activity_icons]
 idle = "∼" # Icon for the idle state.
-working = "⚙︎" # Icon for work in progress.
+working = "⚒︎" # Icon for work in progress
 poll = "?" # Icon for waiting for a poll response.
 done = "✓" # Icon for successfully completed activity.
 

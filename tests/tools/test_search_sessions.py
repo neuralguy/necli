@@ -65,7 +65,7 @@ async def execute(*, runtime, arguments):
     )
 
 
-@pytest.mark.parametrize("mode", ["planning", "agent"])
+@pytest.mark.parametrize("mode", ["planning", "agent", "swarm"])
 async def test_search_excludes_current_session_and_matches_case_insensitively(runtime, mode):
     """Exercise the actual archive search in every supported main-agent mode"""
     runtime.context.mode = mode
@@ -80,19 +80,6 @@ async def test_search_excludes_current_session_and_matches_case_insensitively(ru
     assert "history.json" in result.output
     assert not result.data["has_more"]
     assert result.effects[0].kind == "read"
-
-
-async def test_swarm_rejects_archive_search_without_accessing_repository(runtime, monkeypatch):
-    """Reject session search in swarm mode before dispatching the archive repository"""
-    repository_search = Mock(side_effect=AssertionError("Archive lookup must not run"))
-    monkeypatch.setattr(target=runtime.sessions.repository, name="search", value=repository_search)
-    runtime.context.mode = "swarm"
-
-    result = await execute(runtime=runtime, arguments={"query": "Решение"})
-
-    assert result.status == "error"
-    assert "not available in swarm mode" in result.output
-    repository_search.assert_not_called()
 
 
 @pytest.mark.parametrize("arguments", [

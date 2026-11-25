@@ -61,7 +61,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/compress": "Сжать старую часть контекста для модели, когда диалог стал слишком длинным. Полная история на диске не удаляется",
             "/reflect": "Попросить модель найти полезные выводы из текущей сессии и предложить обновление AGENTS.md для следующих запусков",
             "/mentor": "Включить режим наставника, выбрать его модель и автоматически проверять каждое завершённое задание до принятия результата",
-            "/api": "Открыть полноэкранный каталог провайдеров. Настроить адрес, формат запросов, ключи, модели, стриминг и кэширование промпта или подключить ChatGPT OAuth",
+            "/api": "Открыть полноэкранный каталог провайдеров с поиском и столбцами ключей, моделей и баланса. Настроить адрес, формат запросов, ключи, модели, стриминг и кэширование промпта или подключить ChatGPT OAuth",
             "/models": "Выбрать модель, закрепить её по Ctrl+P в группе Pinned без удаления из списка провайдера, обновить каталоги API или настроить роутеры с таймером, одновременными запросами или автоматическим выбором модели",
             "/autoprune": "Настроить автоматическую экономию контекста: повторные чтения файлов, старые результаты инструментов и сжатие истории",
             "/proxy": "Открыть настройку общего прокси, сразу установить HTTP или SOCKS URL либо отключить прокси командой /proxy off",
@@ -95,7 +95,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/compress": "Summarize old active context when a conversation becomes too long without deleting the complete stored history",
             "/reflect": "Analyze the current session and propose reusable project guidance for AGENTS.md",
             "/mentor": "Enable mentor mode, choose its model, and review every completed task automatically until accepted",
-            "/api": "Open the full-screen provider catalog to configure endpoints, API formats, credentials, models, streaming, prompt caching, and multiple ChatGPT OAuth accounts",
+            "/api": "Open the full-screen provider catalog with search and separate key-count, model-count, and balance columns to configure endpoints, API formats, credentials, models, streaming, prompt caching, and multiple ChatGPT OAuth accounts",
             "/models": "Select a model, pin or unpin it with Ctrl+P in the Pinned group with the provider ID after its label while keeping it under its provider, refresh API catalogs, or configure router timers, simultaneous requests or automatic model selection once per user turn",
             "/autoprune": "Control repeated-read deduplication, old tool-result folding, context compaction, and history compression",
             "/proxy": "Open proxy settings, set an HTTP or SOCKS URL directly, or disable the proxy with /proxy off",
@@ -191,7 +191,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Файлы в контексте",
                     _item(
                         "Передать конкретный файл",
-                        "Напишите @ и начните вводить путь, затем выберите файл из подсказок. Например: @src/necli/cli.py",
+                        'Напишите @ и начните вводить путь, выберите файл стрелками и нажмите Enter для вставки. Поддерживаются кириллица и абсолютные пути внутри проекта. Пути с пробелами заключайте в кавычки: @"мои заметки.txt"',
                     ),
                     _item(
                         "Передать только нужные строки",
@@ -222,7 +222,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Переключить подробность вывода",
-                        "Ctrl+O перерисовывает текущую сессию даже во время работы агента, сохраняя живой вывод: компактный режим показывает короткие блоки, полный — развёрнутые результаты инструментов",
+                        "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output",
                     ),
                 ),
             ),
@@ -244,7 +244,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Swarm — разделить большую работу",
-                        "Главный управляет задачами через subagent, plan, poll, tasks и finish, а также может использовать read, grep и shell для изучения проекта и проверок. Правки файлов делегируются, менять файлы через shell нельзя. Scout, implement и явно запущенный verify используют helper, merge — основную модель. После PASS координатор не повторяет проверку",
+                        "Main has the same tool access as Agent and can inspect, edit, implement and check results directly alongside phased delegation. Scout, implement and explicitly scheduled verify default to helper, merge to main. The coordinator handles review findings",
                     ),
                     _item(
                         "Переключение",
@@ -283,7 +283,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "shell",
                         "Запускает команды в рабочем каталоге. Долгие сборки и тесты могут работать в фоне, а результат придёт отдельным уведомлением",
                     ),
-                    _item("tasks", "Inspect background jobs and current-session subagent runs, phases, dependencies, models, timing, cancellation, usage, tool calls, output and results. Use include_finished for retained history or id for a specific job or run"),
+                    _item("tasks", "Inspect background jobs and current-session subagent runs. Use include_finished for history or id for details. Use action: cancel with id to stop a job or run, optionally selecting a public 1-based worker_index"),
                 ),
                 _page(
                     "Интернет и документы",
@@ -338,7 +338,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Когда не использовать",
-                        "В Agent маленькие правки можно делать напрямую. В Swarm главный может использовать read, grep и shell для изучения проекта и проверок, но делегирует правки файлов",
+                        "Agent and Swarm main agents have the same tool access and can inspect, edit and verify directly. Swarm delegation uses phases",
                     ),
                 ),
                 _page(
@@ -506,7 +506,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("Keep typing during a run", "New messages and non-immediate commands enter the queue while the current response continues. Immediate commands, including /tools, open without waiting. Numbered message previews appear above the input"),
                     _item("Edit a queued message", "Press Up on an empty input field to bring the newest waiting message back into the editor"),
                     _item("Stop work", "In menus and editors, Ctrl+C works like Esc. Outside overlays, it interrupts work without changing input. Press again to force cancellation. In task detail overlays, Ctrl+X cancels the displayed task without waking the main agent"),
-                    _item("Attach project context", "Use @path for a file or directory. File references include the complete file, so describe the relevant lines in your message. Ctrl+Space opens completion"),
+                    _item("Attach project context", 'Use @path for a file or directory, including Unicode names and absolute paths inside the project. Quote spaces as @"my notes.txt". @all attaches the project. Files are included whole, so describe relevant lines in your message. Ctrl+Space opens completion, arrows select a path, and Enter inserts it'),
                 ),
                 _page(
                     "Clipboard and output",
@@ -515,7 +515,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("Paste text", "Ctrl+V reads text from the system clipboard. Pastes above 5,000 characters stay compact in recalled history and history suggestions after restart but are expanded when sent"),
                     _item("Paste an image", "Ctrl+V or Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model"),
                     _item("Image fallback", "Configure an image model when the main model cannot process images, or when every image should be described first"),
-                    _item("Compact or full output", "Ctrl+O redraws the session with shortened or expanded tool-result blocks, including while the agent is running, without resetting live output"),
+                    _item("Compact or full output", "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output"),
                 ),
             ),
         ),
@@ -528,7 +528,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Modes",
                     _item("Agent", "The default mode for inspecting the project, changing files, running commands, and checking the result"),
                     _item("Planning", "A read-only mode for investigation and planning before any project changes are made"),
-                    _item("Swarm", "Main coordinates through subagent, plan, poll, tasks and finish, and can use read, grep and shell to inspect the project and run checks. File edits are delegated, and shell must not modify files. Scout, implement and explicitly scheduled verify default to helper, merge to main. The coordinator accepts PASS without repeating review"),
+                    _item("Swarm", "Main has the same tool access as Agent and can inspect, edit, implement and check results directly alongside phased delegation. Scout, implement and explicitly scheduled verify default to helper, merge to main. The coordinator handles review findings"),
                     _item("Switch modes", "Tab cycles through modes and applies the selected mode to the next submitted message"),
                 ),
                 _page(
@@ -547,7 +547,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("read and grep", "Read supported files and directories or search project text and paths without scanning dependencies and caches"),
                     _item("patch_file and create_file", "Apply exact edits to an existing file or create and fully overwrite a file"),
                     _item("shell", "Run commands in the working directory, with background execution for long builds and test suites"),
-                    _item("tasks", "Inspect background jobs and current-session subagent runs, phases, dependencies, models, timing, cancellation, usage, tool calls, output and results. Use include_finished for retained history or id for a specific job or run"),
+                    _item("tasks", "Inspect background jobs and current-session subagent runs. Use include_finished for history or id for details. Use action: cancel with id to stop a job or run, optionally selecting a public 1-based worker_index"),
                     _item("expand_tool_result", "Retrieve the complete text of a result that was shortened to protect the active context"),
                 ),
                 _page(

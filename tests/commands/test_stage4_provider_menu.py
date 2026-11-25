@@ -21,15 +21,17 @@ def test_provider_rows_include_provider_name_and_usage_balance(bound_ui_settings
         base_url="https://provider.invalid/v1",
     )
     usage = SimpleNamespace(values={"balance": 12.5})
-    services = SimpleNamespace(providers=SimpleNamespace(usage=lambda **kwargs: usage))
+    services = SimpleNamespace(providers=SimpleNamespace(usage=lambda **kwargs: usage, credentials=lambda **kwargs: [{"key": "first"}, {"key": "second"}]))
 
-    rows = api._provider_rows(providers=[provider], active_api="provider", services=services)
+    rows = api._provider_rows(providers=[provider], services=services)
 
     assert rows[0]["label"] == "Provider"
     assert rows[0]["balance"] == "12.5$"
+    assert rows[0]["keys"] == "2"
+    assert rows[0]["models"] == "1"
 
 
-def test_provider_menu_includes_oauth_accounts_in_provider_rows(monkeypatch, bound_ui_settings):
+def test_provider_menu_includes_oauth_accounts_in_provider_rows(bound_ui_settings):
     """Show OAuth accounts alongside the persistent sign-in action"""
     oauth_provider = SimpleNamespace(
         descriptor=SimpleNamespace(
@@ -52,7 +54,7 @@ def test_provider_menu_includes_oauth_accounts_in_provider_rows(monkeypatch, bou
         base_url="https://standard.invalid",
     )
     services = SimpleNamespace(
-        providers=SimpleNamespace(usage=lambda **kwargs: SimpleNamespace(values={}))
+        providers=SimpleNamespace(usage=lambda **kwargs: SimpleNamespace(values={}), credentials=lambda **kwargs: [])
     )
     ui = UiDependencies(
         settings=bound_ui_settings, localization=Localization(settings=bound_ui_settings), display=SimpleNamespace()
@@ -60,13 +62,15 @@ def test_provider_menu_includes_oauth_accounts_in_provider_rows(monkeypatch, bou
     shell = SimpleNamespace()
     rendered = []
 
-    async def render_menu(**kwargs):
-        rendered.append(kwargs["render_fn"](kwargs["initial_selected"]))
+    async def render_menu(*, overlay):
+        """Render provider rows through the shared settings overlay"""
+        overlay.shell = shell
+        rendered.append(overlay.render(width=100))
         return None
 
-    monkeypatch.setattr(api, "_run_panel", render_menu)
-    monkeypatch.setattr(api, "render_width", lambda **kwargs: 80)
-    monkeypatch.setattr(api, "overlay_rows", lambda **kwargs: 20)
+    shell.overlay_budget = lambda: 20
+    shell.overlay_buffer = SimpleNamespace(text="", cursor_position=0)
+    shell.run_overlay = render_menu
 
     asyncio.run(
         api._provider_menu(

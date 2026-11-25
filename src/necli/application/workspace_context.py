@@ -35,7 +35,7 @@ def resolve_path(path: str, *, extensions: tuple[str, ...] | None = None) -> Pat
         expanded_path = os.path.join(get_working_dir(), expanded_path)
 
     candidate = Path(os.path.normpath(expanded_path))
-    if candidate.exists() or candidate.suffix:
+    if candidate.exists() or candidate.suffix or candidate.name.startswith("."):
         return candidate
 
     allowed_extensions = None

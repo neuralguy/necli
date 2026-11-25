@@ -343,10 +343,15 @@ def _compact_preview_content(
 
             name = phase.get("name", f"Phase {index}").strip()
             separator = ui_for_render().get(path="symbols.separator")
+            counts = []
+
+            for count, symbol in ((scout, "⌕"), (implement, "⚒"), (verify, "✓")):
+                if count > 0:
+                    counts.append(f"{count}{symbol}")
+
             rows.append(
                 Text(
-                    f"  {branch} {name}{separator}{scout}⌕"
-                    f"{separator}{implement}⚒{separator}{verify}✓",
+                    separator.join([f"  {branch} {name}", *counts]),
                     style=t(role="dim_text"),
                 )
             )

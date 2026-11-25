@@ -252,7 +252,12 @@ class BlockStreamer:
         settings = current_ui_settings()
         revision = getattr(settings, "appearance_revision", None)
         theme_revision = revision() if callable(revision) else None
-        active = self._tail_active(text=self._active_text)
+
+        if self.projection is not None and self.projection.expanded_preview:
+            active = self._active_text
+        else:
+            active = self._tail_active(text=self._active_text)
+
         key = (active, self._printed_blocks, self._emitted_any, self.console.width, id(settings), theme_revision)
         if theme_revision is not None and self._live_cache is not None and self._live_cache[0] == key:
             return self._live_cache[1]

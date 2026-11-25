@@ -118,14 +118,14 @@ def parse_at_references(text, working_dir):
     seen_paths = set()
     base = Path(working_dir).resolve()
 
-    # Match an at-reference after start or whitespace with the all-project keyword or a restricted path token
+    # Match whitespace-delimited at-references with a quoted path or an unquoted non-whitespace path
     matches = re.finditer(
-        pattern=r"(?:^|(?<=\s))@(all|(?:[a-zA-Z0-9_.][a-zA-Z0-9_./-]*[a-zA-Z0-9_./])|(?:[a-zA-Z0-9_.]))",
+        pattern=r"""(?:^|(?<=\s))@(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"'<>]+))""",
         string=text,
     )
 
     for m in matches:
-        path_str = m.group(1)
+        path_str = next(group for group in m.groups() if group is not None)
 
         if path_str in ("tool", "plan", "param"):
             continue
@@ -141,10 +141,8 @@ def parse_at_references(text, working_dir):
             refs.append(ref)
             continue
 
-        resolved = Path(working_dir) / path_str
-        resolved = resolved.resolve()
-
-        raw = "@" + path_str
+        resolved = (base / Path(path_str).expanduser()).resolve()
+        raw = m.group()
 
         if not (resolved == base or resolved.is_relative_to(base)):
             ref = FileReference(raw=raw, path_str=path_str, resolved_path=resolved, is_dir=False)
