@@ -65,7 +65,7 @@ class TelegramEventHandler:
         if isinstance(event, StreamChunkReceived):
             self.bridge.start_typing()
 
-            if event.kind == "text":
+            if event.kind in ("text", "finish"):
                 self.bridge.stream_text(text=event.text)
 
             return

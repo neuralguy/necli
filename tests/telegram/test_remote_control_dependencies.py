@@ -32,6 +32,7 @@ class FakeBridge:
     async def send_photo(self, *, image, caption=None):
         """Record photo content"""
         self.photos.append((image, caption))
+        return len(self.photos)
 
     async def download_photo(self, *, message):
         """Return marked photo bytes"""
@@ -128,6 +129,29 @@ def test_remote_handlers_use_instance_desktop_and_pending_state(monkeypatch):
         assert desktop_two.clicks == []
 
     asyncio.run(run())
+
+
+async def test_failed_screenshot_delivery_reports_error_and_clears_pending_click():
+    """Report photo delivery failures and do not await an unseen marked image"""
+    bridge, _desktop, remote = make_remote()
+    errors = []
+
+    async def fail_photo(*, image, caption=None):
+        """Simulate an unsuccessful Telegram upload"""
+        return None
+
+    async def record_error(*, text, reply_markup=None):
+        """Record the error sent to the user"""
+        errors.append(text)
+
+    bridge.send_photo = fail_photo
+    bridge.send_immediate = record_error
+    remote.register()
+    await bridge.commands["/screen"]("", None)
+    await bridge.commands["/lclick"]("", None)
+    assert len(errors) == 2
+    assert all("screen photo could not be sent" in error for error in errors)
+    assert await remote.on_photo(None) is False
 
 
 def test_desktop_adapter_construction_does_not_acquire_display():

@@ -6,7 +6,6 @@ from functools import partial
 from typing import Callable
 
 from prompt_toolkit.patch_stdout import patch_stdout
-from rich.markup import escape
 from rich.text import Text
 
 from necli.interfaces.cli.commands.agent_presentation import restore_session_plan
@@ -83,18 +82,22 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                 console.print("[yellow]Telegram integration is not composed for this terminal run[/yellow]")
             else:
                 try:
-                    started, telegram_info = await bridge.set_enabled(enabled=True)
+                    started, info = await bridge.set_enabled(enabled=True)
+
+                    if started:
+                        telegram_info = info
+                    else:
+                        state.frontend_services.diagnostics.record(
+                            level="warning", event_name="terminal.telegram_start_failed",
+                            message="Telegram startup failed",
+                            values={"error": info},
+                        )
                 except Exception as error:
                     state.frontend_services.diagnostics.record(
                         level="error", event_name="terminal.telegram_start_failed",
                         message="Telegram startup failed",
                         values={"error": str(error), "error_type": type(error).__name__, "traceback": "".join(format_exception(error))},
                     )
-                    started = False
-                    telegram_info = str(error)
-
-                if not started:
-                    console.print(f"[{t(role='warning', settings=state.frontend_services.settings)}]Telegram: {escape(telegram_info)}[/{t(role='warning', settings=state.frontend_services.settings)}]")
 
         with console.capture() as captured:
             _print_welcome(model=state.cur_model, session=state.session, workdir=workdir, n_lsp=lsp_count, n_mcp=mcp_count, tg_info=telegram_info, sessions=state.frontend_services.sessions, localization=localization, diagnostics=state.agent_run.runtime.diagnostics, colors=partial(t, settings=state.frontend_services.settings), active_api=state.frontend_services.settings.get(key="active_api", default=""))
@@ -137,8 +140,18 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
         )
         state.prompt_input.session = state.session
         callbacks.activity(state=state, status="idle")
-        queue = AgentQueue(run_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge), run_telegram_turn=lambda texts, images=None: callbacks.turn(state=state, texts=texts, tg_bridge=bridge, input_prefix="📱 ", images=images), run_slash=lambda text: callbacks.slash(state=state, text=text), on_change=lambda: callbacks.refresh_status(state=state), localization=localization, diagnostics=state.agent_run.runtime.diagnostics, is_waiting=lambda: state.agent_run.context.waiting_for_background and not state.background_resume_blocked, on_error=lambda exc: shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=t(role="error", settings=state.frontend_services.settings))))
+        telegram_start = None
+
+        if bridge is not None:
+            telegram_start = bridge.clear_queued_message
+
+        queue = AgentQueue(on_telegram_start=telegram_start, run_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge), run_telegram_turn=lambda texts, images=None: callbacks.turn(state=state, texts=texts, tg_bridge=bridge, input_prefix="📱 ", images=images), run_slash=lambda text: callbacks.slash(state=state, text=text), on_change=lambda: callbacks.refresh_status(state=state), localization=localization, diagnostics=state.agent_run.runtime.diagnostics, is_waiting=lambda: state.agent_run.context.waiting_for_background and not state.background_resume_blocked, on_error=lambda exc: shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=t(role="error", settings=state.frontend_services.settings))))
         state.agent_queue = queue
+
+        if bridge is not None:
+            bridge.is_message_pending = queue.is_telegram_pending
+            bridge.cancel_pending_message = queue.cancel_telegram
+
         shell.on_edit_queued = queue.pop_next_message_for_edit
         _save_termios(diagnostics=state.agent_run.runtime.diagnostics)
         unsubscribers = []
@@ -179,7 +192,12 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                     if bridge is not None:
                         callbacks.mirror_user(text=text, tg_bridge=bridge, state=state)
 
-                adapter = InteractiveAdapter(shell=shell, queue=queue, background_command=background_command, run_immediate=lambda *, text: callbacks.immediate_slash(state=state, text=text, slash_lock=slash_lock), interrupt=state.interrupt_controller.escalate, mirror_user=mirror_submission, mark_working=lambda: callbacks.activity(state=state, status="working"), on_task_done=lambda task: callbacks.task_done(task, state=state), refresh_appearance=callbacks.refresh_appearance)
+                telegram_queued = None
+
+                if bridge is not None:
+                    telegram_queued = bridge.show_queued_message
+
+                adapter = InteractiveAdapter(shell=shell, queue=queue, background_command=background_command, run_immediate=lambda *, text: callbacks.immediate_slash(state=state, text=text, slash_lock=slash_lock), interrupt=state.interrupt_controller.escalate, mirror_user=mirror_submission, mark_working=lambda: callbacks.activity(state=state, status="working"), on_task_done=lambda task: callbacks.task_done(task, state=state), refresh_appearance=callbacks.refresh_appearance, on_telegram_queued=telegram_queued)
                 await adapter.run()
             finally:
                 for unsubscribe in unsubscribers:

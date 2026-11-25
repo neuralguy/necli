@@ -1,7 +1,10 @@
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from aiogram.exceptions import TelegramRetryAfter
+from aiogram.methods import SendMessage
 
 from necli.application.agent.stream import LiveStream
 from necli.core.models.agent_events import ModelResponseReceived, StreamChunkReceived
@@ -87,6 +90,64 @@ async def test_sender_stream_snapshots_and_long_final(monkeypatch, cancelled):
     assert len(bot.sends) > 1
     assert all(len(chunk) <= 4096 for chunk in bot.messages.values())
     assert not any(event['event_name'] == 'telegram.send_queue.drain_failed' for event in bridge.diagnostics.events)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_sender_retries_rate_limited_answer_before_following_messages(monkeypatch, streamed):
+    """Retain rejected answer chunks and preserve delivery order after rate limiting"""
+    bridge, _ = await start_with_handler(monkeypatch=monkeypatch)
+    bot = FakeBot()
+    bridge._bot = bot
+    bridge.begin_turn()
+    handler = handler_for(bridge=bridge, settings=bridge.services.settings)
+
+    if streamed:
+        handler.emit(event=StreamChunkReceived(text="preview"))
+        await wait_for(bot=bot, predicate=lambda: len(bot.sends) == 1)
+        bot.edit_message_text = AsyncMock(side_effect=RuntimeError("message cannot be edited"))
+
+    original_send = bot.send_message
+    attempts = []
+    delays = []
+    original_sleep = asyncio.sleep
+
+    async def send_message(*, text, **kwargs):
+        """Reject the same chunk repeatedly before accepting it"""
+        attempts.append(text)
+
+        if len(attempts) <= 2:
+            raise TelegramRetryAfter(
+                method=SendMessage(chat_id=1, text=text),
+                message="Too Many Requests",
+                retry_after=3,
+            )
+
+        return await original_send(text=text, **kwargs)
+
+    async def sleep(*, delay):
+        """Record requested backoff without delaying the test"""
+        delays.append(delay)
+        await original_sleep(delay=0)
+
+    bot.send_message = send_message
+    monkeypatch.setattr("necli.interfaces.telegram.bridge.asyncio.sleep", sleep)
+    text = "complete answer\n" * 600
+    formatted = format_assistant(text=text, cancelled=False, settings=bridge.services.settings)
+    expected = split_html_for_telegram(text=formatted)
+    handler.emit(event=ModelResponseReceived(text=text))
+    bridge.send(text="following message")
+    await wait_for(bot=bot, predicate=lambda: bot.sends and bot.sends[-1] == "following message")
+    await bridge.stop()
+    delivered = bot.sends
+
+    if streamed:
+        delivered = delivered[1:]
+
+    assert delivered == [*expected, "following message"]
+    assert attempts == [expected[0], expected[0], *expected, "following message"]
+    assert delays.count(3) == 2
+    assert not any(event["event_name"] == "telegram.send.direct_failed" for event in bridge.diagnostics.events)
 
 
 @pytest.mark.asyncio

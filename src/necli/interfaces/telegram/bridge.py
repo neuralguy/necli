@@ -11,13 +11,20 @@ try:
     from aiogram import Bot, Dispatcher, F
     from aiogram.client.default import DefaultBotProperties
     from aiogram.enums import ParseMode
-    from aiogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
+    from aiogram.exceptions import TelegramRetryAfter
+    from aiogram.types import (
+        BotCommand,
+        BufferedInputFile,
+        InlineKeyboardButton,
+        InlineKeyboardMarkup,
+        ReplyParameters,
+    )
 except ModuleNotFoundError as exc:
     if exc.name != "aiogram" and not (exc.name or "").startswith("aiogram."):
         raise
     Bot = Dispatcher = F = None
     DefaultBotProperties = ParseMode = None
-    BotCommand = InlineKeyboardButton = InlineKeyboardMarkup = None
+    BotCommand = BufferedInputFile = InlineKeyboardButton = InlineKeyboardMarkup = None
 try:
     from chatgpt_md_converter.html_splitter import split_html_for_telegram
 except ModuleNotFoundError as exc:
@@ -32,43 +39,9 @@ from necli.interfaces.shared.formatting import format_tokens
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
+from necli.interfaces.telegram.event_mirror import tool_label_with_emoji
 
 _SEND_INTERVAL = 0.2
-
-
-# Maps tool names to color emoji preferred in Telegram status history entries
-_TG_EMOJI_OVERRIDES = {
-    "poll": "📊",
-    "shell": "💻",
-    "read": "📖",
-    "grep": "🔍",
-    "patch_file": "✏️",
-    "create_file": "📄",
-    "web_search": "🌐",
-    "web_fetch": "🌐",
-    "subagent": "🤖",
-    "plan": "🗺️",
-    "skill": "✨",
-    "docx": "📝",
-    "pptx": "📽️",
-    "expand_tool_result": "🔎",
-}
-
-
-def _tool_label_with_emoji(tool_name: str) -> str:
-    """Return the tool label and emoji preferred in Telegram status history"""
-    if tool_name.startswith("mcp__"):
-        rest = tool_name[5:]
-
-        if "__" in rest:
-            server, rest_tool_name = rest.split("__", 1)
-            return f"🔌 {server}.{rest_tool_name}"
-
-    emoji = _TG_EMOJI_OVERRIDES.get(tool_name, "●")
-    label = {"patch_file": "Patch", "create_file": "Create"}.get(
-        tool_name, tool_name.replace("_", " ").title()
-    )
-    return f"{emoji} {label}".strip()
 
 
 def _line_stats(result: ToolResult) -> str:
@@ -80,17 +53,17 @@ def _line_stats(result: ToolResult) -> str:
     if changed_lines is None and result.patch_changes:
         changed_lines = len(result.patch_changes)
 
-    if changed_lines is not None:
+    if changed_lines:
         parts.append(f"~{changed_lines}")
 
     added_lines = data.get("added_lines")
 
-    if added_lines is not None:
+    if added_lines:
         parts.append(f"+{added_lines}")
 
     removed_lines = data.get("removed_lines")
 
-    if removed_lines is not None:
+    if removed_lines:
         parts.append(f"-{removed_lines}")
 
     if parts:
@@ -160,6 +133,10 @@ class TelegramBridge:
         self.agent_busy: bool = False
         self._pending_approvals: dict = {}
         self._approval_seq: int = 0
+        self.is_message_pending = None
+        self.cancel_pending_message = None
+        self._queue_notices: dict[int, int] = {}
+        self._queue_controls_lock = asyncio.Lock()
 
     @property
     def is_running(self) -> bool:
@@ -440,6 +417,7 @@ class TelegramBridge:
                         user_id=user_id,
                         username=username,
                         images=images,
+                        message_id=message.message_id,
                     )
                 )
                 self.diagnostics.record(
@@ -453,6 +431,10 @@ class TelegramBridge:
             async def _on_cb(cb):  # type: ignore[no-redef]
                 """Handle one accepted Telegram callback"""
                 data = cb.data or ""
+
+                if data.startswith("queue:cancel:"):
+                    await self.cancel_queued_message(callback_query=cb)
+                    return
 
                 if data.startswith(("approve:", "deny:")):
                     await self._resolve_approval(data=data, cb=cb)
@@ -539,34 +521,7 @@ class TelegramBridge:
                     text = item
                     reply_markup = None
 
-                chunks = split_html_for_telegram(text=text)
-
-                for index, chunk in enumerate(chunks):
-                    bot = self._bot
-
-                    if not self._running or bot is None:
-                        return
-
-                    if index == len(chunks) - 1:
-                        markup = reply_markup
-                    else:
-                        markup = None
-
-                    try:
-                        await bot.send_message(
-                            chat_id=cast(int, self._chat_id),
-                            text=chunk,
-                            disable_web_page_preview=True,
-                            reply_markup=markup,
-                        )
-                    except Exception as error:
-                        self.diagnostics.record(
-                            level="warning",
-                            event_name="telegram.send.failed",
-                            message=f"Telegram send failed: {error}",
-                            values={"exception": error},
-                        )
-                    await asyncio.sleep(delay=_SEND_INTERVAL)
+                await self._bot_send(text=text, reply_markup=reply_markup)
         except asyncio.CancelledError:
             raise
 
@@ -578,14 +533,27 @@ class TelegramBridge:
     def begin_turn(self) -> None:
         """Mark the start of a turn that may buffer outbound messages"""
         self._turn_active = True
+        self.agent_busy = True
 
     async def begin_task_status(self, text: str) -> None:
         """Send and periodically refresh the active task status message"""
+        if self._task_status_task is not None:
+            self._task_status_task.cancel()
+
+            try:
+                await self._task_status_task
+            except asyncio.CancelledError:
+                pass
+
+            self._task_status_task = None
+
         self._task_status_text = text
         self._task_status_data = self._empty_task_status_data()
         self._task_status_message_id = await self.send_immediate(text=text)
 
         if self._task_status_message_id is not None:
+            await self.pin_message_by_id(message_id=self._task_status_message_id)
+
             self._task_status_task = asyncio.create_task(
                 coro=self._run_task_status_updates(),
                 name="tg-task-status",
@@ -623,7 +591,7 @@ class TelegramBridge:
         result: ToolResult,
     ) -> None:
         """Append a finished tool call to the task status history"""
-        label = _tool_label_with_emoji(tool_name=result.name)
+        label = tool_label_with_emoji(tool_name=result.name, call=call)
         details = ""
 
         if call is not None:
@@ -650,13 +618,18 @@ class TelegramBridge:
     def _task_status_summary(self) -> str:
         """Build the active task status message text with the injected language"""
         data = self._task_status_data
+        tokens = " · ".join(
+            f"{icon}{format_tokens(tokens=count).replace('.0K', 'K').replace('.00M', 'M')}"
+            for icon, count in (
+                ("♻️", data["cache_tokens"]),
+                ("⬆️", data["input_tokens"] - data["cache_tokens"]),
+                ("⬇️", data["output_tokens"]),
+            )
+        )
         summary = (
             f"{self._task_status_text}\n\n"
             f"<b>Requests:</b> {data['requests']}\n"
-            f"<b>Tokens:</b> "
-            f"in {format_tokens(tokens=data['input_tokens'] - data['cache_tokens'])} · "
-            f"♻{format_tokens(tokens=data['cache_tokens'])} · "
-            f"out {format_tokens(tokens=data['output_tokens'])}"
+            f"<b>Tokens:</b> {tokens}"
         )
         history = data["history"]
 
@@ -692,6 +665,12 @@ class TelegramBridge:
 
     async def end_turn(self, waiting: bool = False) -> None:
         """Mark turn completion and defer buffered delivery while background work runs"""
+        self._turn_active = False
+        self.agent_busy = waiting
+
+        if waiting:
+            return
+
         if self._task_status_task is not None:
             self._task_status_task.cancel()
 
@@ -701,11 +680,17 @@ class TelegramBridge:
                 pass
 
         self._task_status_task = None
+
+        if self._task_status_message_id is not None:
+            await self.edit_message_text_by_id(
+                message_id=self._task_status_message_id,
+                text=self._task_status_summary(),
+            )
+
         self._task_status_message_id = None
         self._task_status_data = self._empty_task_status_data()
-        self._turn_active = False
 
-        if waiting or self.services.background.running():
+        if self.services.background.running():
             return
 
         await self._flush_silent_buffer()
@@ -842,6 +827,7 @@ class TelegramBridge:
             self._turn_active = False
             self._stopping = False
             self.incoming_queue = None
+            self._queue_notices.clear()
             self._command_handlers = {}
             self._callback_handler = None
             self._button_aliases = {}
@@ -958,7 +944,7 @@ class TelegramBridge:
         try:
             message = await bot.send_photo(
                 chat_id=self._chat_id,
-                photo=io.BytesIO(initial_bytes=image),
+                photo=BufferedInputFile(file=image, filename="screen.png"),
                 caption=caption or None,
             )
             return message.message_id
@@ -1111,7 +1097,7 @@ class TelegramBridge:
             inline_keyboard=[
                 [
                     InlineKeyboardButton(text="✅ Allow", callback_data=f"approve:{approval_id}"),
-                    InlineKeyboardButton(text="✗ Deny", callback_data=f"deny:{approval_id}"),
+                    InlineKeyboardButton(text="❌ Deny", callback_data=f"deny:{approval_id}"),
                 ]
             ]
         )
@@ -1215,12 +1201,24 @@ class TelegramBridge:
             else:
                 markup = None
             try:
-                message = await bot.send_message(
-                    chat_id=self._chat_id,
-                    text=chunk,
-                    disable_web_page_preview=True,
-                    reply_markup=markup,
-                )
+                while True:
+                    try:
+                        message = await bot.send_message(
+                            chat_id=self._chat_id,
+                            text=chunk,
+                            disable_web_page_preview=True,
+                            reply_markup=markup,
+                        )
+                        break
+                    except TelegramRetryAfter as error:
+                        self.diagnostics.record(
+                            level="info",
+                            event_name="telegram.send.rate_limited",
+                            message="Telegram delivery postponed until the rate limit expires",
+                            values={"retry_after": error.retry_after},
+                        )
+                        await asyncio.sleep(delay=error.retry_after)
+
                 last_id = message.message_id
             except Exception as error:
                 self.diagnostics.record(
@@ -1238,6 +1236,66 @@ class TelegramBridge:
     async def send_immediate(self, text: str, reply_markup=None) -> int | None:
         """Send a message outside the batching queue"""
         return await self._bot_send(text=text, reply_markup=reply_markup)
+
+    async def show_queued_message(self, *, message_id: int) -> None:
+        """Reply to a waiting input with an inline cancellation control"""
+
+        async with self._queue_controls_lock:
+            if self.is_message_pending is None or not self.is_message_pending(message_id=message_id):
+                return
+
+            notice = await self._bot.send_message(
+                chat_id=self._chat_id,
+                text=self.localization.t(key="tgm.message_queued"),
+                reply_parameters=ReplyParameters(message_id=message_id),
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text=self.localization.t(key="tgm.queue_cancel"), callback_data=f"queue:cancel:{message_id}")
+                ]]),
+            )
+            self._queue_notices[message_id] = notice.message_id
+
+    async def clear_queued_message(self, *, message_id: int) -> None:
+        """Remove the cancellation control when a queued input begins execution"""
+
+        async with self._queue_controls_lock:
+            notice_id = self._queue_notices.get(message_id)
+
+            if notice_id is None:
+                return
+
+            await self._bot.edit_message_reply_markup(chat_id=self._chat_id, message_id=notice_id, reply_markup=None)
+            del self._queue_notices[message_id]
+
+    async def cancel_queued_message(self, *, callback_query) -> None:
+        """Cancel the exact waiting input represented by a live queue notice"""
+
+        async with self._queue_controls_lock:
+            source_id = None
+
+            for message_id, notice_id in self._queue_notices.items():
+                if notice_id == callback_query.message.message_id and callback_query.data == f"queue:cancel:{message_id}":
+                    source_id = message_id
+                    break
+
+            cancelled = False
+
+            if source_id is not None and self.cancel_pending_message is not None:
+                cancelled = self.cancel_pending_message(message_id=source_id)
+
+            await callback_query.message.edit_reply_markup(reply_markup=None)
+
+            if source_id is not None:
+                del self._queue_notices[source_id]
+
+            if cancelled:
+                await self._bot.send_message(
+                    chat_id=self._chat_id,
+                    text=self.localization.t(key="tgm.message_cancelled"),
+                    reply_parameters=ReplyParameters(message_id=source_id),
+                )
+                await callback_query.answer()
+            else:
+                await callback_query.answer(text=self.localization.t(key="tgm.message_not_pending"))
 
     async def download_photo(self, message) -> bytes:
         """Download the largest photo of one message into memory"""
@@ -1442,8 +1500,6 @@ class TelegramBridge:
         if not self._running or self._loop is None or self.is_silent_turn:
             return
 
-        self.agent_busy = True
-
         if self._typing_task and not self._typing_task.done():
             return
 
@@ -1466,7 +1522,6 @@ class TelegramBridge:
 
     def stop_typing(self) -> None:
         """Stop the typing action task"""
-        self.agent_busy = False
         task = self._typing_task
 
         if task is None:

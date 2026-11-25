@@ -28,10 +28,10 @@ async def show_keys(cb, provider_id: str, *, services: FrontendServices, bridge:
     rows = []
 
     for i, item in enumerate(credentials):
-        marker = ""
+        marker = "🔑 "
 
         if item.get("main"):
-            marker = "★ "
+            marker = "⭐ "
         label = marker + clip(
             text=item.get("name") or _mask_key(key=item["key"]),
             limit=BUTTON_LABEL_LIMIT - 2,

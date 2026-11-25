@@ -85,7 +85,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/stats": "Открыть обзор расходов, контекста и использования токенов по агентам. Ходы и история оформлены как обзор, со сводкой и таблицей. Стрелки выбирают строку, p меняет период истории. Число после команды ограничивает историю последними N днями",
             "/insights": "Создать HTML-отчёт по сохранённым диалогам или открыть управление готовыми отчётами",
             "/copy": "Скопировать последние ответы ассистента в системный буфер обмена. Число после команды задаёт количество ответов",
-            "/tg": "Настроить Telegram-бота, проверить подключение и включить или отключить управление текущей сессией через Telegram",
+            "/tg": "Настроить Telegram-бота, проверить подключение и включить или отключить управление текущей сессией через Telegram. Ожидающее сообщение можно удалить из очереди кнопкой «Отменить» в ответе бота",
         }
     else:
         descriptions = {
@@ -121,7 +121,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/stats": "Open the responsive cost, context, and agent-usage overview. Turns and history share its summary and table layout. Use arrows to select rows and p to change the history period. Add a number to limit history to the latest N days",
             "/insights": "Generate an HTML report from saved conversations or manage existing reports",
             "/copy": "Copy recent assistant responses to the system clipboard. Add a number to choose how many",
-            "/tg": "Configure a Telegram bot, test the connection, and enable or disable remote session control",
+            "/tg": "Configure a Telegram bot, test the connection, and enable or disable remote session control. Waiting messages can be removed from the queue using Cancel in the bot's reply",
         }
 
     # Keep the reference usable when a new command is registered before the

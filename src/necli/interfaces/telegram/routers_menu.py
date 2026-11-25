@@ -29,10 +29,10 @@ def _routers_haystack(router: dict) -> str:
 
 def _router_label(router: dict) -> str:
     """Render a router label with its state and route count"""
-    mark = "○ "
+    mark = "🔴 "
 
     if router.get("enabled", True):
-        mark = "● "
+        mark = "🟢 "
 
     return mark + clip(text=f"{router['name']} ({len(router['routes'])})", limit=BUTTON_LABEL_LIMIT - 2)
 
@@ -128,7 +128,7 @@ async def show_router_detail(cb, router_id: str, *, services: FrontendServices, 
     if router.get("timeout_seconds") is not None:
         timeout_label = f"{router['timeout_seconds']:g} s"
 
-    rows = [[(localization.t(key=toggle_key), f"rttgl:{router_id}"), (localization.t(key="tgm.rename_btn"), f"rtren:{router_id}")], [(clip(text=routes_label, limit=BUTTON_LABEL_LIMIT), f"rtroutes:{router_id}")], [(f"{localization.t(key='routers.timeout')}: {timeout_label}", f"rtrtime:{router_id}")], [(localization.t(key=mode_key), f"rtrmode:{router_id}")], [(localization.t(key="tgm.delete_btn"), f"rtrdel:{router_id}")], back_row(target="menu:routers", localization=localization)]
+    rows = [[(localization.t(key=toggle_key), f"rttgl:{router_id}"), (localization.t(key="tgm.rename_btn"), f"rtren:{router_id}")], [(clip(text=f"🔀 {routes_label}", limit=BUTTON_LABEL_LIMIT), f"rtroutes:{router_id}")], [(f"⏱️ {localization.t(key='routers.timeout')}: {timeout_label}", f"rtrtime:{router_id}")], [(f"🧩 {localization.t(key=mode_key)}", f"rtrmode:{router_id}")], [(localization.t(key="tgm.delete_btn"), f"rtrdel:{router_id}")], back_row(target="menu:routers", localization=localization)]
 
     if router["mode"] == "automatic":
         lines.append(escape_html(value=localization.t(key="routers.strength_order")))
@@ -141,8 +141,8 @@ async def show_router_detail(cb, router_id: str, *, services: FrontendServices, 
 
         lines.append(f"{localization.t(key='routers.decision_model')}: {escape_html(value=decision_label)}")
         lines.append(escape_html(value=router["routing_hint"]))
-        rows.insert(-1, [(localization.t(key="routers.decision_model"), f"rtrdecision:{router_id}")])
-        rows.insert(-1, [(localization.t(key="routers.routing_hint"), f"rtrhint:{router_id}")])
+        rows.insert(-1, [(f"🧠 {localization.t(key='routers.decision_model')}", f"rtrdecision:{router_id}")])
+        rows.insert(-1, [(f"📝 {localization.t(key='routers.routing_hint')}", f"rtrhint:{router_id}")])
 
     await bridge.edit_inline_message(callback_query=cb, text="\n".join(lines), reply_markup=build_inline_keyboard(rows=rows))
 
@@ -167,13 +167,13 @@ async def show_routes(cb, router_id: str, *, services: FrontendServices, bridge:
         lines.append(f"  {index + 1}. {escape_html(value=title)}")
 
         if len(router["routes"]) > 1:
-            rows.append([(f"✕ {clip(text=title, limit=BUTTON_LABEL_LIMIT - 2)}", f"rtrm:{router_id}:{index}")])
+            rows.append([(f"🗑️ {clip(text=title, limit=BUTTON_LABEL_LIMIT - 3)}", f"rtrm:{router_id}:{index}")])
 
         if index > 0:
-            rows.append([(localization.t(key="routers.move_up"), f"rtrmove:{router_id}:{index}:-1")])
+            rows.append([(f"⬆️ {localization.t(key='routers.move_up')}", f"rtrmove:{router_id}:{index}:-1")])
 
         if index + 1 < len(router["routes"]):
-            rows.append([(localization.t(key="routers.move_down"), f"rtrmove:{router_id}:{index}:1")])
+            rows.append([(f"⬇️ {localization.t(key='routers.move_down')}", f"rtrmove:{router_id}:{index}:1")])
 
     rows.append([(localization.t(key="tgm.add_btn"), f"rtadd:{router_id}")])
     rows.append(back_row(target=f"rtrsel:{router_id}", localization=localization))

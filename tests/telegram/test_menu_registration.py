@@ -120,7 +120,7 @@ def test_registration_registers_callbacks_bound_to_frontend_dependencies():
     assert bridge.callback_handler is not None
     assert bridge.text_listener is not None
     assert bridge.aliases is not None
-    assert {command for command, _ in bridge.bot_commands} >= {"start", "plan"}
+    assert bridge.bot_commands == [("start", "tgm.cmd_start"), ("plan", "tgm.cmd_plan")]
     assert remote.registered == 1
 
     async def verify_bound_poll_dependencies():

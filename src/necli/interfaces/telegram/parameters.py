@@ -6,7 +6,7 @@ from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT
 from necli.interfaces.telegram.input import ask_value
-from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard
+from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard, build_settings_keyboard
 from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.view_helpers import clip, escape_html
 
@@ -64,10 +64,10 @@ async def show_effort(
     rows = []
 
     for value in _EFFORT_VALUES:
-        marker = ""
+        marker = "🧠 "
 
         if value == current:
-            marker = "● "
+            marker = "✅ "
         rows.append([(marker + clip(text=_fmt_effort(v=value, localization=localization), limit=BUTTON_LABEL_LIMIT - 2), f"pareff:{value or '-'}")])
 
     rows.append(back_row(target="menu:params", localization=localization))
@@ -192,10 +192,10 @@ async def show_role(
     rows = [[(f"{toggle_label} ({toggle_state})", "role:toggle")]]
 
     for index, prompt in enumerate(prompts):
-        marker = ""
+        marker = "🎭 "
 
         if prompt.name == active_name:
-            marker = "● "
+            marker = "✅ "
         rows.append([(marker + clip(text=prompt.name, limit=BUTTON_LABEL_LIMIT - 2), f"role:view:{index}")])
 
     rows.append([(localization.t(key="tgm.role_create_btn"), "role:create")])
@@ -321,5 +321,11 @@ async def show_settings(
     localization: Localization,
 ) -> None:
     """Display the root settings menu"""
-    rows = [[(localization.t(key="tgm.btn_models"), "menu:models"), (localization.t(key="tgm.btn_providers"), "menu:providers")], [(localization.t(key="tgm.btn_params"), "menu:params"), (localization.t(key="tgm.btn_role"), "menu:role")], [(localization.t(key="tgm.close"), "menu:close")]]
-    await bridge.edit_inline_message(callback_query=cb, text=f"⚙️ <b>{localization.t(key='tgm.settings_title')}</b>", reply_markup=build_inline_keyboard(rows=rows))
+    await bridge.edit_inline_message(
+        callback_query=cb,
+        text=f"⚙️ <b>{localization.t(key='tgm.settings_title')}</b>",
+        reply_markup=build_settings_keyboard(
+            silent_enabled=bool(services.settings.get(key="telegram_silent_mode", default=False)),
+            localization=localization,
+        ),
+    )

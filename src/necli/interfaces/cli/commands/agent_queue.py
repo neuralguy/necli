@@ -20,6 +20,7 @@ class QueueItem:
     kind: str
     text: str
     images: list[bytes] = field(default_factory=list)
+    telegram_message_id: int | None = None
 
 
 class AgentQueue:
@@ -36,6 +37,7 @@ class AgentQueue:
         localization: Localization,
         diagnostics: DiagnosticSink,
         is_waiting: Callable[[], bool],
+        on_telegram_start: Callable[..., Awaitable[None]] | None = None,
     ) -> None:
         """Initialize callbacks, queue state, and worker synchronization"""
         self._localization = localization
@@ -46,6 +48,7 @@ class AgentQueue:
         self._run_slash = run_slash
         self._on_change = on_change
         self._on_error = on_error
+        self._on_telegram_start = on_telegram_start
         self.pending: list[QueueItem] = []
         self._claimed: list[QueueItem] = []
         self.busy: bool = False
@@ -62,9 +65,24 @@ class AgentQueue:
         """Enqueue one internal slash command"""
         self._push(item=QueueItem(kind=KIND_SLASH, text=text))
 
-    def submit_telegram(self, text: str, images: list[bytes] | None = None) -> None:
-        """Enqueue one Telegram user message with its photo payloads"""
-        self._push(item=QueueItem(kind=KIND_TELEGRAM, text=text, images=images or []))
+    def submit_telegram(self, text: str, images: list[bytes] | None = None, message_id: int | None = None) -> None:
+        """Enqueue one Telegram user message with its photo payloads and source identity"""
+        self._push(item=QueueItem(kind=KIND_TELEGRAM, text=text, images=images or [], telegram_message_id=message_id))
+
+    def is_telegram_pending(self, *, message_id: int) -> bool:
+        """Report whether a Telegram message is still waiting for execution"""
+        return any(item.telegram_message_id == message_id for item in self.pending)
+
+    def cancel_telegram(self, *, message_id: int) -> bool:
+        """Remove one waiting Telegram message without changing the order of its neighbors"""
+
+        for index, item in enumerate(self.pending):
+            if item.telegram_message_id == message_id:
+                self.pending.pop(index)
+                self._notify()
+                return True
+
+        return False
 
     def _push(self, item: QueueItem) -> None:
         """Claim or queue one item and wake the worker"""
@@ -165,6 +183,9 @@ class AgentQueue:
                     texts = [item.text for item in batch]
 
                     if batch[0].kind == KIND_TELEGRAM:
+                        if self._on_telegram_start is not None and batch[0].telegram_message_id is not None:
+                            await self._on_telegram_start(message_id=batch[0].telegram_message_id)
+
                         images = [image for item in batch for image in item.images]
 
                         if images:

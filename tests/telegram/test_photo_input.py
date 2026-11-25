@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiogram import Bot
+from aiogram.methods import SendPhoto
 from aiogram.types import Message
 from PIL import Image
 
@@ -229,6 +230,27 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
     attachment = state.session.add_user_message.return_value.attachments[0]
     assert attachment["path"] == str(path)
     assert attachment["mime"] == "image/jpeg"
+
+
+async def test_remote_screen_photo_uses_telegram_upload_contract(*, monkeypatch):
+    """Send screenshot bytes through the real aiogram method validation"""
+    bridge = await start_bridge(monkeypatch=monkeypatch, payload=b"")
+    calls = []
+
+    async def send_photo(self, **kwargs):
+        """Validate and record the outgoing Telegram method"""
+        calls.append(SendPhoto(**kwargs))
+        return SimpleNamespace(message_id=42)
+
+    monkeypatch.setattr(Bot, "send_photo", send_photo)
+
+    try:
+        assert await bridge.send_photo(image=b"screen", caption="mark") == 42
+        assert calls[0].chat_id == 7
+        assert calls[0].caption == "mark"
+        assert b"".join([chunk async for chunk in calls[0].photo.read(bot=bridge._bot)]) == b"screen"
+    finally:
+        await bridge.stop()
 
 
 def test_photo_download_error_is_reported_without_submission(*, monkeypatch):

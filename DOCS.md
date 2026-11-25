@@ -941,7 +941,7 @@ Desktop completion notifications are implemented under `interfaces/cli/ui/notifi
 
 `interfaces/telegram/` is another frontend for the same application runtime. It does not create an independent model conversation engine. `TelegramBridge` handles bot transport; `event_mirror.py` and `presenter.py` turn events into messages; `projection.py` retains frontend display state; `callbacks.py`, `commands.py`, `keyboards.py` and the menu modules implement interactions.
 
-Manage a shared bot pool through `/tg`. Each entry contains a display name, bot token and authorized chat ID. The live menu shows every bot, its connection state, and the owning instance ID, PID and working directory. When Telegram is enabled at startup, the instance atomically claims the first free configured bot. If none is available, the terminal continues without Telegram. Use the menu to retry or switch to a free bot while no task, background job or interactive answer is pending
+Manage a shared bot pool through `/tg`. Each entry contains a display name, bot token and authorized chat ID. The live menu shows every bot, its connection state, and the owning instance ID, PID and working directory. When Telegram is enabled at startup, the instance atomically claims the first free configured bot. If none is available or the connection fails, the terminal continues without Telegram and without startup warnings in the static output or welcome metadata. Startup failures remain in diagnostics. Use the menu to retry or switch to a free bot while no task, background job or interactive answer is pending
 
 Instances must run on the same machine and share the same runtime home (`NECLI_HOME` or the default data directory). `infrastructure/persistence/telegram_pool.py` stores the catalog in `telegram/pool.sqlite3` and holds an operating-system file lock for each reserved bot. Occupied bots are not polled by other instances. Kernel locks are released on process exit, including crashes, while stable lock files remain on disk. This is local coordination, not a distributed pool across machines
 
@@ -949,7 +949,7 @@ Instances must run on the same machine and share the same runtime home (`NECLI_H
 
 Editing and deleting entries require an unowned bot. Chat discovery also takes an exclusive reservation and never runs alongside an active polling transport. Switching reserves and checks the target before stopping the old connection. Old queues, pending interactions and frontend tasks are finished before the new transport starts. Restrict access to every authorized chat because the bridge can trigger real tool execution and, when enabled, desktop control
 
-The bridge sends progress and final results through the event projection. Assistant text is previewed incrementally and replaced with the final or interrupted response. Silent turns buffer the final response without sending a preview. Terminal user submissions are mirrored immediately, including while silent mode is enabled or another turn is active. User turns started from either the terminal or Telegram create an immediate task status message with periodically refreshed request, token and tool counters. Silent mode buffers routine turn delivery while allowing user submissions, task status, urgent/interactive prompts and specific controls to bypass the buffer. Long messages and tool details may be represented through separate messages or interactive cards rather than raw terminal ANSI output
+The bridge sends progress and final results through the event projection. Assistant text and completion-tool answer previews are streamed incrementally and replaced with the final or interrupted response, including for turns started from the terminal queue. Silent turns buffer the final response without sending a preview. Terminal user submissions are mirrored immediately, including while silent mode is enabled or another turn is active. User turns started from either the terminal or Telegram create an immediate task status message with periodically refreshed request, token and tool counters. The bot pins this message when it is sent, regardless of silent mode, provided Telegram permits pinning. Its counters and tool history continue updating when the agent waits for background work and resumes, and the final status is refreshed when the turn completes. A new user turn starts a new status message. Silent mode buffers routine turn delivery while allowing user submissions, task status, requested status reports, urgent/interactive prompts and specific controls to bypass the buffer. Patch summaries omit zero changed, added and removed line counts in both tool messages and task status history. Long messages and tool details may be represented through separate messages or interactive cards rather than raw terminal ANSI output. Queued and direct message sends retain the current chunk when Telegram imposes a rate limit, wait for the requested retry interval and retry it before sending subsequent chunks or queued messages
 
 The SQLite catalog file is stored with owner-only permissions inside a private pool directory. Keep the runtime home private because bot tokens are stored there
 
@@ -957,15 +957,17 @@ The pool coordination adapter currently requires POSIX file locking and is suppo
 
 Photos sent to the authorized chat, with or without a caption, are passed to the model as image attachments and retained under the current session's `telegram_images` directory for history replay. A pending remote-desktop click interaction consumes its marked photo instead. Other attachment types are rejected even when captioned. Photo download failures receive a safe localized message and retain diagnostic details without submitting an incomplete task
 
+Waiting text and photo messages receive a bot reply with an inline Cancel button. Cancellation removes the selected message by its source ID, including from the middle of the queue, without reordering the remaining inputs. The bot removes the button and replies to the original input to confirm cancellation. The button also disappears when execution starts, and stale or repeated callbacks cannot cancel active work. Queue controls bypass silent-mode buffering
+
 ### 13.2 Telegram commands and menus
 
-`interfaces/telegram/commands.py:register_tg_menu` registers the remote command surface:
+The Telegram command menu lists only `/start` and `/plan`. `interfaces/telegram/commands.py:register_tg_menu` also accepts these typed commands:
 
 | Telegram command | Action |
 |---|---|
 | `/start` | Show active model and initial controls |
 | `/new` | Start a new conversation |
-| `/status` | Report current agent state |
+| `/status` | Report current agent state, including active tools and background waits regardless of silent mode |
 | `/plan` | Display active plan |
 | `/stop` | Ask the current work to stop, with escalation when available |
 | `/compress` | Queue history compression |
@@ -973,7 +975,7 @@ Photos sent to the authorized chat, with or without a caption, are passed to the
 | `/mode` | Select agent/planning/swarm mode |
 | `/silent` | Toggle buffered delivery |
 
-The reply keyboard and callback menus also expose model selection, providers, routers, subagents and permission/poll interactions. Removing routers, provider models or credentials requires confirmation and can be cancelled. Old model-picker buttons expire when a new picker opens. Back from a router model picker returns to its routes, and provider-model actions return to their list page. Invalid numeric inputs can be corrected without discarding valid model-form fields. These calls act through `FrontendServices` rather than reaching directly into provider internals. The terminal UI and Telegram UI may display the same work differently while keeping one underlying session state.
+Telegram reply and inline menu buttons use leading action-specific emoji in both languages, including dynamic model, provider, credential and prompt entries. The main reply keyboard places Stop next to New chat in its first row. Silent mode is toggled in Settings, where its current state is shown. The `/silent` command remains available. The reply keyboard and callback menus also expose model selection, providers, routers, subagents and permission/poll interactions. Removing routers, provider models or credentials requires confirmation and can be cancelled. Old model-picker buttons expire when a new picker opens. Back from a router model picker returns to its routes, and provider-model actions return to their list page. Invalid numeric inputs can be corrected without discarding valid model-form fields. These calls act through `FrontendServices` rather than reaching directly into provider internals. The terminal UI and Telegram UI may display the same work differently while keeping one underlying session state.
 
 ### 13.3 Interactive polls and background work
 

@@ -15,12 +15,10 @@ def _require_aiogram() -> None:
 from necli.interfaces.shared.localization import Localization
 
 _REPLY_BUTTONS = (
-    (("tgm.btn_silent", "/silent"),),
-    (("tgm.btn_new", "/new"),),
+    (("tgm.btn_new", "/new"), ("tgm.btn_stop", "/stop")),
     (("tgm.btn_settings", "/settings"), ("tgm.btn_status", "/status")),
     (("tgm.btn_mode", "/mode"), ("tgm.btn_compress", "/compress")),
     (("tgm.btn_control", "/control"),),
-    (("tgm.btn_stop", "/stop"),),
 )
 
 _CONTROL_BUTTONS = (
@@ -38,6 +36,29 @@ def build_inline_keyboard(rows: list):
         inline_keyboard=[
             [InlineKeyboardButton(text=text, callback_data=data) for text, data in row]
             for row in rows
+        ]
+    )
+
+
+def build_settings_keyboard(*, silent_enabled: bool, localization: Localization) -> InlineKeyboardMarkup:
+    """Build settings controls with the current silent delivery state"""
+    status_key = "tgm.disabled"
+
+    if silent_enabled:
+        status_key = "tgm.enabled"
+
+    return build_inline_keyboard(
+        rows=[
+            [
+                (localization.t(key="tgm.btn_models"), "menu:models"),
+                (localization.t(key="tgm.btn_providers"), "menu:providers"),
+            ],
+            [
+                (localization.t(key="tgm.btn_params"), "menu:params"),
+                (localization.t(key="tgm.btn_role"), "menu:role"),
+            ],
+            [(f"{localization.t(key='tgm.btn_silent')}: {localization.t(key=status_key)}", "settings:silent")],
+            [(localization.t(key="tgm.close"), "menu:close")],
         ]
     )
 

@@ -8,7 +8,7 @@ from necli.application.frontend.runtime import FrontendRuntimeService
 from necli.core.models.providers import ProviderCommand
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import IncomingMessage, TelegramBridge
-from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard
+from necli.interfaces.telegram.keyboards import build_inline_keyboard
 from necli.interfaces.telegram.projection import TelegramProjection
 from necli.interfaces.telegram.view_helpers import clip, escape_html
 
@@ -120,10 +120,10 @@ def mode_view(*, runtime: FrontendRuntimeService, localization: Localization) ->
         if mode_id == runtime.mode:
             mark = "● "
 
-        lines.append(f"{mark}{emoji} <b>{mode_id}</b> — {escape_html(value=localization.t(key=desc_key))}")
-        rows.append([(f"{mark}{emoji} {mode_id}", f"modeset:{mode_id}")])
+        lines.append(f"{emoji} <b>{mode_id}</b> — {escape_html(value=localization.t(key=desc_key))}")
+        rows.append([(f"{emoji} {mark}{mode_id}", f"modeset:{mode_id}")])
 
-    rows.append(back_row(target="menu:settings", localization=localization))
+    rows.append([(localization.t(key="tgm.close"), "menu:close")])
     return "\n".join(lines), rows
 
 

@@ -234,9 +234,9 @@ def _run(*, state, callbacks, make_shell, console=None):
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
-@pytest.mark.parametrize("outcome", ["no_free", "success", "success_no_free", "failure", "exception", "exception_no_free"])
-def test_telegram_startup_preserves_info_and_reports_failures(monkeypatch, language, outcome):
-    """Preserve startup information in welcome data and report failures"""
+@pytest.mark.parametrize("outcome", ["no_free", "success", "success_no_free", "failure", "exception", "exception_no_free", "timeout"])
+def test_telegram_startup_shows_only_success_and_keeps_failure_diagnostics(monkeypatch, language, outcome):
+    """Keep unsuccessful startup details out of terminal output and welcome data"""
     state, _run_state, _providers, _saved = _prepare(monkeypatch)
     settings = SimpleNamespace(get=lambda *, key, default=None: {
         "language": language, "telegram_enabled": True,
@@ -245,14 +245,17 @@ def test_telegram_startup_preserves_info_and_reports_failures(monkeypatch, langu
     no_free = Localization(settings=settings).t(key="tg.pool_no_free")
     info = {"no_free": no_free, "success": "@test_bot", "success_no_free": no_free,
             "failure": "Connection [failed]", "exception": "Startup [error]",
-            "exception_no_free": no_free}[outcome]
+            "exception_no_free": no_free,
+            "timeout": "HTTP Client says - Request timeout error"}[outcome]
     recorded = []
     state.frontend_services.diagnostics = SimpleNamespace(record=lambda **kwargs: recorded.append(kwargs))
 
     async def set_enabled(*, enabled):
         assert enabled
-        if outcome.startswith("exception"):
+
+        if outcome.startswith("exception") or outcome == "timeout":
             raise RuntimeError(info)
+
         return outcome.startswith("success"), info
 
     state.telegram_bridge.set_enabled = set_enabled
@@ -277,13 +280,17 @@ def test_telegram_startup_preserves_info_and_reports_failures(monkeypatch, langu
     with pytest.raises(StartupComplete):
         asyncio.run(_run(state=state, callbacks=_callbacks([]), make_shell=stop_after_startup, console=console))
 
-    assert welcome_info == [info]
-    assert state.welcome_meta["tg_info"] == info
-    assert captures == [f"welcome: {info}\n"]
-    warning = f"Telegram: {info}"
-    assert (warning in output.getvalue()) == (not outcome.startswith("success"))
+    expected_info = ""
 
-    if outcome.startswith("exception"):
+    if outcome.startswith("success"):
+        expected_info = info
+
+    assert welcome_info == [expected_info]
+    assert state.welcome_meta["tg_info"] == expected_info
+    assert captures == [f"welcome: {expected_info}\n"]
+    assert output.getvalue() == f"welcome: {expected_info}\n"
+
+    if outcome.startswith("exception") or outcome == "timeout":
         assert len(recorded) == 1
         assert recorded[0]["level"] == "error"
         assert recorded[0]["event_name"] == "terminal.telegram_start_failed"
@@ -291,8 +298,15 @@ def test_telegram_startup_preserves_info_and_reports_failures(monkeypatch, langu
         assert recorded[0]["values"]["error"] == info
         assert recorded[0]["values"]["error_type"] == "RuntimeError"
         assert f"RuntimeError: {info}" in recorded[0]["values"]["traceback"]
-    else:
+    elif outcome.startswith("success"):
         assert recorded == []
+    else:
+        assert recorded == [{
+            "level": "warning",
+            "event_name": "terminal.telegram_start_failed",
+            "message": "Telegram startup failed",
+            "values": {"error": info},
+        }]
 
 
 def test_run_terminal_routes_submission_and_releases_resources(monkeypatch):

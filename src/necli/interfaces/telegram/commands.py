@@ -7,7 +7,7 @@ from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.callbacks import route_callback
 from necli.interfaces.telegram.event_mirror import format_plan
 from necli.interfaces.telegram.input import text_listener
-from necli.interfaces.telegram.keyboards import build_inline_keyboard, build_reply_keyboard, reply_aliases
+from necli.interfaces.telegram.keyboards import build_inline_keyboard, build_reply_keyboard, build_settings_keyboard, reply_aliases
 from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.poll import TelegramPollInteraction
 from necli.interfaces.telegram.remote_control import TelegramRemoteControl
@@ -52,7 +52,7 @@ async def cmd_start(arg, message, *, bridge: TelegramBridge, services: FrontendS
 
 async def cmd_status(arg, message, *, bridge: TelegramBridge, services: FrontendServices, state: TelegramMenuState, localization: Localization) -> None:
     """Handle the Telegram status command"""
-    bridge.send(text=format_status(services=services, bridge=bridge, projection=state.projection, localization=localization))
+    bridge.send(text=format_status(services=services, bridge=bridge, projection=state.projection, localization=localization), bypass_silent=True)
 
 
 async def cmd_plan(arg, message, *, bridge: TelegramBridge, services: FrontendServices, localization: Localization) -> None:
@@ -80,18 +80,9 @@ async def cmd_settings(arg, message, *, bridge: TelegramBridge, localization: Lo
     """Handle the Telegram settings command"""
     await bridge.send_immediate(
         text=f"⚙️ <b>{localization.t(key='tgm.settings_title')}</b>",
-        reply_markup=build_inline_keyboard(
-            rows=[
-                [
-                    (localization.t(key="tgm.btn_models"), "menu:models"),
-                    (localization.t(key="tgm.btn_providers"), "menu:providers"),
-                ],
-                [
-                    (localization.t(key="tgm.btn_params"), "menu:params"),
-                    (localization.t(key="tgm.btn_role"), "menu:role"),
-                ],
-                [(localization.t(key="tgm.close"), "menu:close")],
-            ]
+        reply_markup=build_settings_keyboard(
+            silent_enabled=bool(bridge.services.settings.get(key="telegram_silent_mode", default=False)),
+            localization=localization,
         ),
     )
 
@@ -179,13 +170,5 @@ def register_tg_menu(
         commands=[
             ("start", localization.t(key="tgm.cmd_start")),
             ("plan", localization.t(key="tgm.cmd_plan")),
-            ("new", localization.t(key="tgm.btn_new")),
-            ("settings", localization.t(key="tgm.btn_settings")),
-            ("status", localization.t(key="tgm.btn_status")),
-            ("mode", localization.t(key="tgm.btn_mode")),
-            ("silent", localization.t(key="tgm.btn_silent")),
-            ("compress", localization.t(key="tgm.btn_compress")),
-            ("control", localization.t(key="tgm.btn_control")),
-            ("stop", localization.t(key="tgm.btn_stop")),
         ]
     )

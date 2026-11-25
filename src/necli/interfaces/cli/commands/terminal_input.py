@@ -15,7 +15,7 @@ from necli.interfaces.cli.ui.submissions import (
 class InteractiveAdapter:
     """Drive terminal submissions without owning domain workflows"""
 
-    def __init__(self, *, shell, queue, background_command, run_immediate, interrupt, mirror_user, mark_working, on_task_done, refresh_appearance):
+    def __init__(self, *, shell, queue, background_command, run_immediate, interrupt, mirror_user, mark_working, on_task_done, refresh_appearance, on_telegram_queued=None):
         """Store queue, shell, and terminal action dependencies"""
         self.shell = shell
         self.queue = queue
@@ -27,6 +27,7 @@ class InteractiveAdapter:
         self.on_task_done = on_task_done
         self.refresh_appearance = refresh_appearance
         self.immediate_tasks = set()
+        self.on_telegram_queued = on_telegram_queued
 
     async def run(self):
         """Route input, interrupts, and slash commands until end of input"""
@@ -49,9 +50,16 @@ class InteractiveAdapter:
             if kind in (SUBMIT_USER, SUBMIT_TG, SUBMIT_SLASH):
                 self.refresh_appearance()
 
+            if kind == SUBMIT_TG and isinstance(text, IncomingMessage) and not text.images and text.text.startswith("/"):
+                text = text.text
+
             if kind == SUBMIT_TG and isinstance(text, IncomingMessage):
                 self.mark_working()
-                self.queue.submit_telegram(text=text.text, images=text.images)
+                self.queue.submit_telegram(text=text.text, images=text.images, message_id=text.message_id)
+
+                if self.on_telegram_queued is not None and text.message_id is not None:
+                    await self.on_telegram_queued(message_id=text.message_id)
+
                 continue
 
             if kind == SUBMIT_TG and text.startswith("/"):

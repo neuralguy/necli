@@ -155,6 +155,11 @@ async def route_callback(
         await show_settings(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
+    if data == "settings:silent":
+        await bridge.set_silent_mode(enabled=not services.settings.get(key="telegram_silent_mode", default=False))
+        await show_settings(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+        return
+
     if data == "menu:models":
         state.route_pick_for = None
         await show_models(cb=cb, page=0, services=services, bridge=bridge, state=state, localization=localization)

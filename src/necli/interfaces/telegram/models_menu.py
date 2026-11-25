@@ -95,10 +95,10 @@ def models_keyboard(page: int, total_pages: int, *, services: FrontendServices, 
         for chunk_index in range(row_start, min(row_start + 2, len(chunk))):
             provider_id, model = chunk[chunk_index]
             index = page * MODEL_PAGE_SIZE + chunk_index
-            mark = ""
+            mark = "🤖 "
 
             if _is_active_model(provider_id=provider_id, model_id=model.model_id, services=services):
-                mark = "● "
+                mark = "✅ "
             row.append(
                 (
                     mark

@@ -64,7 +64,7 @@ async def show_provider_models(cb, provider_id: str, page: int = 0, *, services:
         [
             (
                 clip(
-                    text=f"{m.display_name} (${m.input_price:g}/${m.output_price:g})",
+                    text=f"🤖 {m.display_name} (${m.input_price:g}/${m.output_price:g})",
                     limit=BUTTON_LABEL_LIMIT + 6,
                 ),
                 f"prmsa:{provider_id}:{page * PAGINATED_PAGE_SIZE + i}",

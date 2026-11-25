@@ -35,8 +35,11 @@ _TG_EMOJI_OVERRIDES = {
 
 
 
-def tool_label_with_emoji(tool_name: str) -> str:
+def tool_label_with_emoji(tool_name: str, *, call: ToolCall | None) -> str:
     """Return the tool label and emoji configured for Telegram display"""
+    if tool_name == "shell" and call is not None and call.args.get("background") is True:
+        return "⏳ Shell"
+
     if tool_name.startswith("mcp__"):
         rest = tool_name[5:]
 
@@ -60,17 +63,17 @@ def line_stats(result: ToolResult) -> str:
     if changed_lines is None and result.patch_changes:
         changed_lines = len(result.patch_changes)
 
-    if changed_lines is not None:
+    if changed_lines:
         parts.append(f"~{changed_lines}")
 
     added_lines = data.get("added_lines")
 
-    if added_lines is not None:
+    if added_lines:
         parts.append(f"+{added_lines}")
 
     removed_lines = data.get("removed_lines")
 
-    if removed_lines is not None:
+    if removed_lines:
         parts.append(f"-{removed_lines}")
 
     if parts:
@@ -144,7 +147,7 @@ def format_tool_result(
     else:
         icon = "✗"
 
-    label = tool_label_with_emoji(tool_name=result.name)
+    label = tool_label_with_emoji(tool_name=result.name, call=call)
     elapsed = ""
 
     if result.elapsed:

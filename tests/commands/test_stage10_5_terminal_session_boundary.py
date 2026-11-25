@@ -148,7 +148,10 @@ def test_telegram_pump_delivers_messages_and_slash_to_current_queue(monkeypatch)
                 await task
 
     asyncio.run(run())
-    assert state.shell.messages == [("telegram", "hello"), ("telegram", "/help")]
+    assert state.shell.messages == [
+        ("telegram", IncomingMessage(text="hello", chat_id=1, user_id=2, username="user")),
+        ("telegram", IncomingMessage(text="/help", chat_id=1, user_id=2, username="user")),
+    ]
     assert slash_calls == [{"text": "\x00tg-action:new_chat"}]
 
 

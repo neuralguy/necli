@@ -82,9 +82,11 @@ class TelegramPollInteraction:
 
             if multiple:
                 if index in checked:
-                    label = f"☑ {label}"
+                    label = f"✅ {label}"
                 else:
-                    label = f"☐ {label}"
+                    label = f"⬜ {label}"
+            else:
+                label = f"💬 {label}"
 
             rows.append([(label, f"poll:{poll_id}:opt:{index}")])
 

@@ -3,7 +3,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.cli.commands.activity_display import _mirror_user_to_tg
+from necli.interfaces.telegram.event_mirror import format_tool_result
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.commands import cmd_silent
 
@@ -82,6 +84,31 @@ def bridge(*, settings=None, background=None, diagnostics=None, localization=Non
     )
 
 
+@pytest.mark.parametrize("background, icon", [(True, "⏳"), (False, "💻")])
+def test_shell_result_labels_match_in_status_and_message(*, background, icon):
+    """Distinguish background and foreground shell results in both Telegram views"""
+    instance = bridge()
+    call = ToolCall(command="run", tool_name="shell", args={"command": "run", "background": background})
+    result = ToolResult(name="shell", status="ok", output="output")
+
+    instance.record_tool_result(call=call, result=result)
+    message = format_tool_result(call=call, result=result, settings=FakeSettings(), localization=FakeLocalization())
+
+    assert instance._task_status_data["history"] == [f"{icon} Shell: command=run"]
+    assert message == f"✓ <b>{icon} Shell</b>\n<pre>$ run</pre>\n<pre>output</pre>"
+
+
+def test_task_status_formats_token_counts():
+    """Show cached, uncached input and output counts in the task preview"""
+    instance = bridge()
+    instance._task_status_text = "working"
+    instance.update_task_status(request=True, input_tokens=304400, cache_tokens=300000, output_tokens=6000)
+
+    assert instance._task_status_summary() == (
+        "working\n\n<b>Requests:</b> 1\n<b>Tokens:</b> ♻️300K · ⬆️4.4K · ⬇️6K"
+    )
+
+
 def test_bridge_construction_is_inert():
     """Check inert construction with isolated per-instance state"""
     diagnostics = FakeDiagnostics()
@@ -153,6 +180,42 @@ def test_terminal_submission_bypasses_silent_buffer_during_active_turn(*, runnin
     assert instance._send_queue.empty()
 
 
+@pytest.mark.parametrize("silent", [False, True])
+@pytest.mark.parametrize("message_id", [None, 42])
+async def test_task_status_pins_immediately_in_both_modes(*, silent, message_id):
+    """Pin a successfully sent status regardless of silent mode"""
+    instance = bridge(settings=FakeSettings(values={"telegram_silent_mode": silent}))
+    instance.send_immediate = AsyncMock(return_value=message_id)
+    instance.pin_message_by_id = AsyncMock(return_value=True)
+    instance.begin_turn()
+
+    await instance.begin_task_status(text="working")
+
+    if message_id is not None:
+        instance.pin_message_by_id.assert_awaited_once_with(message_id=message_id)
+    else:
+        instance.pin_message_by_id.assert_not_awaited()
+
+    if instance._task_status_task is not None:
+        instance._task_status_task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await instance._task_status_task
+
+
+@pytest.mark.parametrize("message_id", [None, 42])
+async def test_enabling_silent_mode_does_not_repin_current_status(*, message_id):
+    """Keep the existing status pin unchanged when silent mode is enabled"""
+    instance = bridge(settings=FakeSettings())
+    instance.pin_message_by_id = AsyncMock(return_value=True)
+    instance.begin_turn()
+    instance._task_status_message_id = message_id
+
+    await instance.set_silent_mode(enabled=True)
+
+    instance.pin_message_by_id.assert_not_awaited()
+
+
 def test_set_silent_mode_persists_through_injected_settings():
     """Check persistence without ambient configuration"""
     settings = FakeSettings()
@@ -207,6 +270,53 @@ async def test_silent_command_toggles_persisted_setting_and_flushes_buffer(
     assert instance._send_queue.get_nowait() == ("pending", None)
     assert instance._send_queue.empty()
     assert send_immediate.await_count == 2
+
+
+async def test_task_status_survives_background_wait_and_flushes_final_update():
+    """Keep one status and its counters across a waiting turn and its continuation"""
+    instance = bridge()
+    instance.send_immediate = AsyncMock(return_value=42)
+    instance.pin_message_by_id = AsyncMock(return_value=True)
+    instance.edit_message_text_by_id = AsyncMock(return_value=True)
+    instance.begin_turn()
+    await instance.begin_task_status(text="working")
+    task = instance._task_status_task
+    instance.update_task_status(request=True, input_tokens=100)
+    await instance.end_turn(waiting=True)
+    assert instance._task_status_task is task
+    assert not task.done()
+    assert instance._task_status_message_id == 42
+    instance.begin_turn()
+    instance.update_task_status(request=True, output_tokens=20)
+    await instance.end_turn()
+    instance.edit_message_text_by_id.assert_awaited_once_with(
+        message_id=42,
+        text="working\n\n<b>Requests:</b> 2\n<b>Tokens:</b> ♻️0 · ⬆️100 · ⬇️20",
+    )
+    assert task.cancelled()
+    assert instance._task_status_message_id is None
+
+
+async def test_new_task_replaces_waiting_status_without_leaking_updates():
+    """Stop the previous updater when a new user task starts during a wait"""
+    instance = bridge()
+    instance.send_immediate = AsyncMock(side_effect=[42, 43])
+    instance.pin_message_by_id = AsyncMock(return_value=True)
+    instance.edit_message_text_by_id = AsyncMock(return_value=True)
+    instance.begin_turn()
+    await instance.begin_task_status(text="first")
+    first_task = instance._task_status_task
+    await instance.end_turn(waiting=True)
+    instance.begin_turn()
+    await instance.begin_task_status(text="second")
+    assert first_task.cancelled()
+    assert instance._task_status_message_id == 43
+    assert instance._task_status_task is not first_task
+    await instance.end_turn()
+    instance.edit_message_text_by_id.assert_awaited_once_with(
+        message_id=43,
+        text="second\n\n<b>Requests:</b> 0\n<b>Tokens:</b> ♻️0 · ⬆️0 · ⬇️0",
+    )
 
 
 def test_end_turn_flushes_only_when_background_idle():

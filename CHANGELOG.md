@@ -4,6 +4,36 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.28.0] — 2026-11-06
+
+Version 3.28 overhauls the Telegram transport around pinned live previews, silent-mode settings, and reliable delivery
+
+### Added
+
+- **Silent-mode settings with status pinning**, and pinned previews in every mode
+- **Background command markers** in the chat
+- **Cancellation of queued messages**
+- Emoji prefixes on button labels
+
+### Changed
+
+- **The Telegram menu was reduced to two commands** and token display in previews changed
+
+### Fixed
+
+- Fixed status replies in silent mode
+- Fixed screenshot delivery for remote control
+- Fixed preview refresh after background work
+- Fixed the streaming answer preview
+- Fixed message loss when the send limit is hit
+- Fixed the agent-busy indicator
+
+### Removed
+
+- Removed zero patch counters from previews
+- Removed the dot and back button from the mode message
+- Removed Telegram errors from startup statics
+
 ## [3.27.0] — 2026-11-05
 
 Version 3.27 makes turn completion explicit in headless runs

@@ -37,3 +37,4 @@ class IncomingMessage:
     user_id: int
     username: str
     images: list[bytes] = field(default_factory=list)
+    message_id: int | None = None

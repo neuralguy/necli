@@ -97,7 +97,7 @@ async def show_providers(
         rows.append(
             [
                 (
-                    clip(text=provider.descriptor.name, limit=BUTTON_LABEL_LIMIT) + marker,
+                    "🛰️ " + clip(text=provider.descriptor.name, limit=BUTTON_LABEL_LIMIT - 3) + marker,
                     f"prdsel:{provider.descriptor.id}",
                 )
             ]

@@ -66,10 +66,8 @@ async def _tg_pump(state: InteractiveState, tg_bridge) -> None:
         if shell is None:
             continue
 
-        if msg.images:
-            shell.submissions.put_nowait(item=(SUBMIT_TG, msg))
-        else:
-            shell.submissions.put_nowait(item=(SUBMIT_TG, text))
+        msg.text = text
+        shell.submissions.put_nowait(item=(SUBMIT_TG, msg))
 
 
 async def _bg_pump(state: InteractiveState) -> None:

@@ -112,7 +112,12 @@ def test_mode_controls_and_selection_update_runtime():
     bridge = FakeBridge()
     localization = FakeLocalization()
     _, rows = mode_view(runtime=runtime, localization=localization)
-    assert rows[-1][0][1] == "menu:settings"
+    assert [[data for _, data in row] for row in rows] == [
+        ["modeset:agent"],
+        ["modeset:planning"],
+        ["modeset:swarm"],
+        ["menu:close"],
+    ]
     asyncio.run(
         apply_mode(
             cb=object(),

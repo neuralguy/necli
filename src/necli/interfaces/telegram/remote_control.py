@@ -168,13 +168,18 @@ class TelegramRemoteControl:
     async def _send_screen(self) -> None:
         """Capture the screen and send it as a photo"""
         screenshot = await asyncio.to_thread(self.desktop.capture)
-        await self.bridge.send_photo(image=screenshot.png)
+
+        if await self.bridge.send_photo(image=screenshot.png) is None:
+            raise DesktopOperationError("screen photo could not be sent")
 
     async def _begin_click(self, *, button: int) -> None:
         """Send a screenshot for marking and arm the pending click"""
         screenshot = await asyncio.to_thread(self.desktop.capture)
         self._pending = PendingMark(button=button, screenshot=screenshot, armed_at=time.monotonic())
-        await self.bridge.send_photo(image=screenshot.png, caption=self.localization.t(key="tgm.rc_mark_point"))
+
+        if await self.bridge.send_photo(image=screenshot.png, caption=self.localization.t(key="tgm.rc_mark_point")) is None:
+            self._clear_pending()
+            raise DesktopOperationError("screen photo could not be sent")
 
     def _click_command(self, *, button: int):
         """Build one Telegram click command handler for a mouse button"""
@@ -277,5 +282,10 @@ class TelegramRemoteControl:
                 return True
 
             await asyncio.sleep(delay=3)
-            await self._send_screen()
+
+            try:
+                await self._send_screen()
+            except DesktopOperationError as error:
+                await self._send_error(error=error)
+
             return True
