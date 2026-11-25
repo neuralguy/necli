@@ -100,41 +100,66 @@ def _account_id(*tokens: str) -> str:
     return ""
 
 
-def load_chatgpt_auth() -> dict[str, Any] | None:
+def _load_chatgpt_accounts() -> dict[str, dict[str, Any]]:
+    """Read account records and recognize the existing single-account format"""
+    path = paths.CHATGPT_AUTH_FILE
+
+    if not path.exists():
+        return {}
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ChatGPTAuthError(f"Cannot read ChatGPT credentials: {exc}") from exc
+
+    if isinstance(data, dict) and "accounts" not in data:
+        data = {"chatgpt": data}
+    elif isinstance(data, dict):
+        data = data["accounts"]
+
+    if not isinstance(data, dict) or any(not isinstance(account, dict) for account in data.values()):
+        raise ChatGPTAuthError("ChatGPT credentials file is invalid")
+
+    return data
+
+
+def load_chatgpt_auth(*, provider_id: str = "chatgpt") -> dict[str, Any] | None:
+    """Read credentials belonging to one configured subscription"""
     with _AUTH_LOCK:
-        path = paths.CHATGPT_AUTH_FILE
-        if not path.exists():
-            return None
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise ChatGPTAuthError(f"Cannot read ChatGPT credentials: {exc}") from exc
-        if not isinstance(data, dict):
-            raise ChatGPTAuthError("ChatGPT credentials file is invalid")
-        return data
+        return _load_chatgpt_accounts().get(provider_id)
 
 
-def save_chatgpt_auth(data: dict[str, Any]) -> None:
+def save_chatgpt_auth(data: dict[str, Any], *, provider_id: str = "chatgpt") -> None:
+    """Atomically preserve all accounts while replacing one credential record"""
     with _AUTH_LOCK:
-        atomic_write_json(paths.CHATGPT_AUTH_FILE, data)
-        try:
-            os.chmod(paths.CHATGPT_AUTH_FILE, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
+        accounts = _load_chatgpt_accounts()
+        accounts[provider_id] = data
+        atomic_write_json(path=paths.CHATGPT_AUTH_FILE, data={"accounts": accounts})
+        os.chmod(path=paths.CHATGPT_AUTH_FILE, mode=stat.S_IRUSR | stat.S_IWUSR)
 
 
-def clear_chatgpt_auth() -> bool:
+def clear_chatgpt_auth(*, provider_id: str = "chatgpt") -> bool:
+    """Remove only the selected account without affecting other subscriptions"""
     with _AUTH_LOCK:
-        path = paths.CHATGPT_AUTH_FILE
-        if not path.exists():
+        accounts = _load_chatgpt_accounts()
+
+        if provider_id not in accounts:
             return False
-        path.unlink()
+
+        del accounts[provider_id]
+
+        if accounts:
+            atomic_write_json(path=paths.CHATGPT_AUTH_FILE, data={"accounts": accounts})
+        else:
+            paths.CHATGPT_AUTH_FILE.unlink()
+
         return True
 
 
-def chatgpt_auth_status() -> dict[str, Any]:
+def chatgpt_auth_status(*, provider_id: str = "chatgpt") -> dict[str, Any]:
+    """Describe authentication for the selected subscription"""
     try:
-        auth = load_chatgpt_auth()
+        auth = load_chatgpt_auth(provider_id=provider_id)
     except ChatGPTAuthError as exc:
         return {"authenticated": False, "error": str(exc)}
     if not auth:
@@ -290,7 +315,8 @@ def _stored_tokens(
     }
 
 
-async def login_chatgpt(*, open_browser: bool = True, timeout: float = 300.0) -> str:
+async def login_chatgpt(*, provider_id: str = "chatgpt", open_browser: bool = True, timeout: float = 300.0) -> str:
+    """Sign in through the browser and persist the selected account"""
     global _active_callback
 
     _stop_active_callback()
@@ -339,12 +365,13 @@ async def login_chatgpt(*, open_browser: bool = True, timeout: float = 300.0) ->
     auth = _stored_tokens(payload)
     if not auth["refresh_token"]:
         raise ChatGPTAuthError("ChatGPT authentication did not return a refresh token")
-    save_chatgpt_auth(auth)
+    save_chatgpt_auth(data=auth, provider_id=provider_id)
     return auth_url
 
 
-async def get_chatgpt_access(*, force_refresh: bool = False) -> tuple[str, str]:
-    auth = load_chatgpt_auth()
+async def get_chatgpt_access(*, provider_id: str = "chatgpt", force_refresh: bool = False) -> tuple[str, str]:
+    """Return and refresh access credentials for the selected account"""
+    auth = load_chatgpt_auth(provider_id=provider_id)
     if not auth or not auth.get("access_token"):
         raise ChatGPTAuthError(
             "ChatGPT is not connected. Open /api and sign in with ChatGPT."
@@ -352,7 +379,7 @@ async def get_chatgpt_access(*, force_refresh: bool = False) -> tuple[str, str]:
     if force_refresh or float(auth.get("expires_at") or 0) <= time.time() + 300:
         previous_access_token = str(auth.get("access_token") or "")
         async with _REFRESH_LOCK:
-            current = load_chatgpt_auth()
+            current = load_chatgpt_auth(provider_id=provider_id)
             if not current:
                 raise ChatGPTAuthError(
                     "ChatGPT is not connected. Open /api and sign in again."
@@ -377,7 +404,7 @@ async def get_chatgpt_access(*, force_refresh: bool = False) -> tuple[str, str]:
                     }
                 )
                 auth = _stored_tokens(payload, current)
-                save_chatgpt_auth(auth)
+                save_chatgpt_auth(data=auth, provider_id=provider_id)
             else:
                 auth = current
     account_id = str(auth.get("account_id") or _account_id(str(auth["access_token"])))

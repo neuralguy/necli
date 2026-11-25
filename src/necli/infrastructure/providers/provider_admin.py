@@ -48,7 +48,7 @@ class ProviderAdminAdapter:
         details = {}
 
         if plugin.authenticated is not None:
-            details = plugin.authenticated()
+            details = plugin.authenticated(provider_id=provider_id)
             authenticated = bool(details.get("authenticated"))
         else:
             authenticated = bool(self._configuration.get_api_credentials(provider_id=provider_id))
@@ -166,7 +166,7 @@ class ProviderAdminAdapter:
         plugin = self._plugins.get(definition=definition)
 
         if plugin.usage is not None:
-            values = plugin.usage()
+            values = plugin.usage(provider_id=provider_id)
         else:
             values = {"balance": self._configuration.get_provider_balance(provider_id=provider_id)}
 
@@ -204,7 +204,7 @@ class ProviderAdminAdapter:
         if plugin.authenticate is None:
             raise ValueError(f"Provider {provider_id!r} has no authentication flow")
 
-        await plugin.authenticate(**options)
+        await plugin.authenticate(provider_id=provider_id, **options)
         return self.get_auth_flow(provider_id=provider_id)
 
     def disconnect(self, provider_id: str) -> AuthFlow:
@@ -217,7 +217,7 @@ class ProviderAdminAdapter:
         plugin = self._plugins.get(definition=definition)
 
         if plugin.disconnect is not None:
-            plugin.disconnect()
+            plugin.disconnect(provider_id=provider_id)
         else:
             self.set_credentials(provider_id=provider_id, credentials=[])
 
@@ -257,7 +257,7 @@ class ProviderAdminAdapter:
             """Convert the plugin notification into a neutral usage snapshot"""
             listener(UsageSnapshot(provider_id=provider_id, values=values))
 
-        return plugin.subscribe_usage(listener=notify)
+        return plugin.subscribe_usage(provider_id=provider_id, listener=notify)
 
     def schedule_usage_refresh(self, provider_id: str, force: bool = False) -> None:
         """Schedule a refresh through the registered plugin"""

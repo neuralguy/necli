@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.interfaces.cli.commands.menus._style import card_menu, facts_line
+from necli.interfaces.cli.commands.menus._style import CardMenu, facts_line
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 
 if TYPE_CHECKING:
@@ -45,71 +45,56 @@ def _tool_item(tool: dict[str, object], *, ui: UiDependencies) -> dict:
     }
 
 
-async def tools_interactive(*, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
-    """Open the tool list and apply enable or disable actions"""
-    cursor = 0
+class ToolsMenu(CardMenu):
+    """Keep the tool catalog open while updating the selected tool"""
 
-    while True:
-        tools = services.tools.list_tools()
-        choice = await card_menu(
-            current=cursor,
-            items=[_tool_item(tool=tool, ui=ui) for tool in tools],
+    def __init__(self, *, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
+        """Initialize the catalog from the current tool states"""
+        self.services = services
+        self.tools = services.tools.list_tools()
+        self.revision = 0
+        super().__init__(
+            items=[_tool_item(tool=tool, ui=ui) for tool in self.tools],
             shell=shell,
             ui=ui,
             title=ui.localization.t(key="tools.title"),
             catalog=True,
-            facts=[
-                facts_line(
-                    ui.localization.t(key="tools.hint"),
-                    ui.localization.t(
-                        key="tools.count",
-                        enabled=sum(bool(t["enabled"]) for t in tools),
-                        total=len(tools),
-                    ),
-                    ui=ui,
-                )
-            ],
         )
+        self._update_facts()
 
-        if choice is None:
-            return
+    def _update_facts(self) -> None:
+        """Refresh the tool count displayed by the catalog"""
+        self.facts = [facts_line(
+            self.ui.localization.t(key="tools.hint"),
+            self.ui.localization.t(key="tools.count", enabled=sum(bool(tool["enabled"]) for tool in self.tools), total=len(self.tools)),
+            ui=self.ui,
+        )]
 
-        cursor = choice
-        tool = tools[choice]
-        enabled = bool(tool["enabled"])
+    def version(self) -> tuple:
+        """Include tool state changes in the overlay render cache key"""
+        return (*super().version(), self.revision)
 
-        if enabled:
-            action_label = ui.localization.t(key="tools.disable")
-            action_hint = ui.localization.t(key="tools.disable_hint")
-            action_icon = ui.settings.get(key="menu_icons.disabled")
-            action_style = "warning"
-            status = ui.localization.t(key="tools.enabled")
-            status_style = "success"
-        else:
-            action_label = ui.localization.t(key="tools.enable")
-            action_hint = ui.localization.t(key="tools.enable_hint")
-            action_icon = ui.settings.get(key="menu_icons.enabled")
-            action_style = "success"
-            status = ui.localization.t(key="tools.disabled")
-            status_style = "muted"
+    def handle_key(self, key: str, event) -> bool:
+        """Toggle the selected tool without closing the overlay"""
+        if key == "enter":
+            if self.items and not self._is_skipped(idx=self.selected):
+                index = self._original_index()
+                tool = self.tools[index]
+                self.services.tools.set_enabled(name=str(tool["name"]), enabled=not bool(tool["enabled"]))
+                self.tools = self.services.tools.list_tools()
+                item = _tool_item(tool=self.tools[index], ui=self.ui)
+                self._all_items[index] = item
+                self._search_values[index] = self._haystack(item=item)
+                self.items[self.selected] = item
+                self._widths.clear()
+                self._update_facts()
+                self.revision += 1
 
-        action = await card_menu(
-            items=[
-                {
-                    "label": action_label,
-                    "hint": action_hint,
-                    "icon": action_icon,
-                    "icon_style": action_style,
-                    "action": True,
-                },
-            ],
-            title=str(tool["name"]),
-            status=status,
-            status_style=status_style,
-            shell=shell,
-            ui=ui,
-            facts=[_tool_description(tool=tool, ui=ui)],
-        )
+            return True
 
-        if action == 0:
-            services.tools.set_enabled(name=str(tool["name"]), enabled=not enabled)
+        return super().handle_key(key=key, event=event)
+
+
+async def tools_interactive(*, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
+    """Open the tool catalog until the user dismisses it"""
+    await shell.run_overlay(overlay=ToolsMenu(services=services, shell=shell, ui=ui))

@@ -885,14 +885,10 @@ async def select_api_model_menu(
 
         if catalog:
             provider_order = list(dict.fromkeys(api_models[index].provider_id for index in order))
-            pinned_providers = {
-                provider_id for provider_id, model_id in pinned_models
-            }
-            provider_order.sort(key=lambda provider_id: provider_id not in pinned_providers)
             order.sort(key=lambda i: (
                 i in action_indices,
-                provider_order.index(api_models[i].provider_id),
                 model_identity(index=i) not in pinned_models,
+                provider_order.index(api_models[i].provider_id),
             ))
 
         flat, flat_group, row_of_pos = [], [], []
@@ -973,7 +969,7 @@ async def select_api_model_menu(
         visible = max(1, body_rows - 3)
         entries = []
         selected_row = 0
-        previous_provider = None
+        previous_group = None
         actions_started = False
 
         for pos, orig in enumerate(order):
@@ -981,9 +977,15 @@ async def select_api_model_menu(
                 if not actions_started:
                     entries.append((-1, -1))
                     actions_started = True
-            elif api_models[orig].provider_id != previous_provider:
-                entries.append((orig, -1))
-                previous_provider = api_models[orig].provider_id
+            else:
+                group = (model_identity(index=orig) in pinned_models, api_models[orig].provider_id)
+
+                if group[0]:
+                    group = (True, "")
+
+                if group != previous_group:
+                    entries.append((orig, -1))
+                    previous_group = group
 
             if pos == sel:
                 selected_row = len(entries)
@@ -1034,7 +1036,12 @@ async def select_api_model_menu(
                 if orig < 0:
                     content.append("")
                 else:
-                    content.append(paint(text=f"  {groups[orig]}", role="accent", bold=True, settings=settings))
+                    group = groups[orig]
+
+                    if model_identity(index=orig) in pinned_models:
+                        group = "Pinned"
+
+                    content.append(paint(text=f"  {group}", role="accent", bold=True, settings=settings))
 
                 continue
 

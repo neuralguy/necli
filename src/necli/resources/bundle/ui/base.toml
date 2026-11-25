@@ -345,7 +345,7 @@ done = "✓" # Icon for successfully completed activity.
 # Prompt-toolkit styles reference semantic colors using braces
 [terminal_styles]
 frame = "{muted}" # Interface frame color.
-status = "bold {fg_primary}" # Bold primary color for status text.
+status = "{fg_primary}"
 mode = "bold {accent}" # Bold accent color for the mode name.
 arrow = "bold {success}" # Bold success color for arrows.
 hint = "{dim_text}" # Muted style for hint text.

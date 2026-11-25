@@ -135,18 +135,10 @@ async def _provider_menu(
     providers,
     active_api: str,
     *, services: FrontendServices, shell: "Shell", ui: UiDependencies,
-    oauth_connected: bool = False,
-    oauth_weekly_label: str = "",
     current: int | None = None,
 ) -> int | None:
     """Open the searchable provider selector"""
-    visible_indices = [
-        index
-        for index, provider in enumerate(providers)
-        if provider.descriptor.capabilities.auth_kind != "oauth"
-    ]
-    visible_providers = [providers[index] for index in visible_indices]
-    rows = _provider_rows(providers=visible_providers, active_api=active_api, services=services)
+    rows = _provider_rows(providers=providers, active_api=active_api, services=services)
     total_providers = len(rows)
     query = ""
 
@@ -222,14 +214,6 @@ async def _provider_menu(
             cell_width(s=_(key="api.add_provider")) + cell_width(s=_(key="api.add_hint")),
         ) + ui.settings.get(key="spacing.menu_row_indent") + 7
 
-        if oauth_connected:
-            usage_label = oauth_weekly_label
-
-            if callable(oauth_weekly_label):
-                usage_label = oauth_weekly_label()
-
-            action_width = max(action_width, cell_width(s=_(key="api.chatgpt_provider")) + cell_width(s=_(key="api.chatgpt_manage_hint")) + cell_width(s=usage_label) + 12)
-
         width = min(width, max(table_width, action_width))
         total = len(order) + 2
         budget = max(1, overlay_rows(reserve=5, shell=shell))
@@ -271,18 +255,6 @@ async def _provider_menu(
             if pos == 0:
                 oauth_label = _(key="api.chatgpt_connect")
                 oauth_hint = _(key="api.chatgpt_connect_hint")
-                current_weekly_label = oauth_weekly_label
-
-                if oauth_connected:
-                    oauth_label = _(key="api.chatgpt_provider")
-                    oauth_hint = _(key="api.chatgpt_manage_hint")
-
-                if callable(oauth_weekly_label):
-                    current_weekly_label = oauth_weekly_label()
-
-                if oauth_connected and current_weekly_label:
-                    oauth_hint = f"{oauth_hint}{current_ui_settings().get(key='symbols.separator')}{current_weekly_label}"
-
                 lines.append(
                     row_line(
                         cells=[
@@ -314,7 +286,7 @@ async def _provider_menu(
             r = rows[orig]
             is_active = (
                 orig < total_providers
-                and visible_providers[orig].descriptor.id == active_api
+                and providers[orig].descriptor.id == active_api
             )
             active_icon = "  "
             active_style = ""
@@ -388,7 +360,7 @@ async def _provider_menu(
     for pos, orig in enumerate(order):
         if (
             orig < total_providers
-            and visible_providers[orig].descriptor.id == active_api
+            and providers[orig].descriptor.id == active_api
         ):
             initial_pos = pos + 1
             break
@@ -397,20 +369,39 @@ async def _provider_menu(
         initial_pos = 0
     elif current == len(providers):
         initial_pos = total - 1
-    elif current in visible_indices:
-        initial_pos = visible_indices.index(current) + 1
+    elif current in range(len(providers)):
+        initial_pos = current + 1
 
-    result_pos = await _run_panel(
-        render_fn=render_fn,
-        hint_text=key_hints(
-            ("type", ui.localization.t(key="menu.action_search")), ("↑↓", ui.localization.t(key="menu.action_move")), ("enter", ui.localization.t(key="menu.action_open")), ("esc", ui.localization.t(key="menu.action_close"))
-        ),
-        total=total,
-        initial_selected=initial_pos,
-        catalog_title=_(key="api.title"),
-        on_key=on_key,
-        shell=shell, ui=ui,
-    )
+    def update_usage(usage) -> None:
+        """Refresh the matching account row when its subscription limits change"""
+        nonlocal version
+        index = next(index for index, provider in enumerate(providers) if provider.descriptor.id == usage.provider_id)
+        rows[index]["balance"] = format_provider_usage(usage=usage.values)
+        version += 1
+        refresh_active_panel(shell=shell)
+
+    unsubscribers = []
+
+    try:
+        for provider in providers:
+            if provider.descriptor.capabilities.usage_reporting and provider.authenticated:
+                unsubscribers.append(services.providers.subscribe_usage(provider_id=provider.descriptor.id, listener=update_usage))
+                services.providers.schedule_usage_refresh(provider_id=provider.descriptor.id)
+
+        result_pos = await _run_panel(
+            render_fn=render_fn,
+            hint_text=key_hints(
+                ("type", ui.localization.t(key="menu.action_search")), ("↑↓", ui.localization.t(key="menu.action_move")), ("enter", ui.localization.t(key="menu.action_open")), ("esc", ui.localization.t(key="menu.action_close"))
+            ),
+            total=total,
+            initial_selected=initial_pos,
+            catalog_title=_(key="api.title"),
+            on_key=on_key,
+            shell=shell, ui=ui,
+        )
+    finally:
+        for unsubscribe in unsubscribers:
+            unsubscribe()
 
     if result_pos is None:
         return None
@@ -421,7 +412,7 @@ async def _provider_menu(
     if result_pos >= len(order) + 1:
         return len(providers)
 
-    return visible_indices[order[result_pos - 1]]
+    return order[result_pos - 1]
 
 
 async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiDependencies):
@@ -433,45 +424,12 @@ async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiD
         active_api = services.settings.get(key="active_api", default="")
         provider_service = services.providers
         providers = provider_service.list_providers()
-        oauth_provider = next(
-            (
-                provider
-                for provider in providers
-                if provider.descriptor.capabilities.auth_kind == "oauth"
-            ),
-            None,
+        choice = await _provider_menu(
+            providers=providers,
+            active_api=active_api,
+            current=cursor,
+            services=services, shell=shell, ui=ui,
         )
-        oauth_connected = oauth_provider is not None and oauth_provider.authenticated
-        weekly_state = {"label": ""}
-        unsubscribe_usage = None
-
-        if oauth_connected:
-            usage = provider_service.usage(provider_id=oauth_provider.descriptor.id)
-            weekly_state["label"] = format_provider_usage(usage=usage.values)
-
-            def _update_usage(usage) -> None:
-                """Update the provider selector after usage refresh"""
-                weekly_state["label"] = format_provider_usage(usage=usage.values)
-                refresh_active_panel(shell=shell)
-
-            unsubscribe_usage = provider_service.subscribe_usage(
-                provider_id=oauth_provider.descriptor.id,
-                listener=_update_usage,
-            )
-            provider_service.schedule_usage_refresh(provider_id=oauth_provider.descriptor.id)
-
-        try:
-            choice = await _provider_menu(
-                providers=providers,
-                active_api=active_api,
-                current=cursor,
-                oauth_connected=oauth_connected,
-                oauth_weekly_label=partial(weekly_state.__getitem__, "label"),
-                services=services, shell=shell, ui=ui,
-            )
-        finally:
-            if unsubscribe_usage is not None:
-                unsubscribe_usage()
 
         if choice is None:
             return r
@@ -479,20 +437,7 @@ async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiD
         cursor = choice
 
         if choice == -1:
-            if not oauth_connected:
-                await _connect_oauth_provider(provider_service=provider_service, shell=shell, ui=ui)
-                continue
-
-            await provider_service.refresh_usage(
-                provider_id=oauth_provider.descriptor.id,
-                force=True,
-            )
-            provider = provider_service.get_provider(provider_id=oauth_provider.descriptor.id)
-            result = await _api_provider_detail(provider=provider, active_api=active_api, services=services, shell=shell, ui=ui)
-
-            if result is not None:
-                return result
-
+            await _connect_oauth_provider(provider_service=provider_service, shell=shell, ui=ui)
             continue
 
         if choice == len(providers):
@@ -1491,20 +1436,25 @@ async def _connect_oauth_provider(provider_service, *, shell: "Shell", ui: UiDep
         for template in provider_service.templates()
         if template.capabilities.auth_kind == "oauth"
     )
-    provider = provider_service.get_provider(provider_id=template.id)
+    provider_id = template.id
+    suffix = 2
 
-    if provider is None:
-        provider_service.execute(
-            command=ProviderCommand(
-                provider_id=template.id,
-                action="template_create",
-                values={"template_id": template.id},
-            )
+    while provider_service.get_provider(provider_id=provider_id) is not None:
+        provider_id = f"{template.id}-{suffix}"
+        suffix += 1
+
+    provider_service.execute(
+        command=ProviderCommand(
+            provider_id=provider_id,
+            action="template_create",
+            values={"template_id": template.id, "name": provider_id},
         )
+    )
 
     try:
-        await provider_service.authenticate(provider_id=template.id)
+        auth = await provider_service.authenticate(provider_id=provider_id)
     except RuntimeError as exc:
+        provider_service.remove_provider(provider_id=provider_id)
         await card_menu(
             items=[],
             title=_(key="api.chatgpt_login_failed"),
@@ -1514,10 +1464,15 @@ async def _connect_oauth_provider(provider_service, *, shell: "Shell", ui: UiDep
         )
         return
 
+    account_label = auth.details.get("email") or provider_id
+    provider_service.update_provider(
+        command=ProviderCommand(provider_id=provider_id, values={"name": f"{template.name} · {account_label}"})
+    )
+
     try:
         await with_spinner(
             label=_(key="api.fetching", provider=template.name),
-            fn=partial(provider_service.sync_models, provider_id=template.id, replace=True),
+            fn=partial(provider_service.sync_models, provider_id=provider_id, replace=True),
             shell=shell,
             ui=ui,
         )

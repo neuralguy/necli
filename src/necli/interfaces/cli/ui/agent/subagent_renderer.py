@@ -299,6 +299,25 @@ class SubagentRenderer:
 
         return ui_for_render().get(path="symbols.pending"), ui_for_render().get(path="styles.secondary")
 
+    def state_label(self) -> str:
+        """Describe whether the worker is running, waiting, queued or finished"""
+        if self.buffer.status == "waiting":
+            return tr(key="subagent.waiting")
+
+        if self.buffer.status == "queued":
+            return tr(key="subagent.queued")
+
+        if self.buffer.status == "done":
+            return tr(key="subagent.done_label")
+
+        if self.buffer.status == "error":
+            return tr(key="common.error")
+
+        if self.buffer.status == "stopping":
+            return tr(key="subagent.stopping")
+
+        return tr(key="subagent.running")
+
     def token_metrics(self):
         """Format cache, input, and output token counts"""
         buffer = self.buffer
@@ -450,7 +469,7 @@ class SubagentRenderer:
         if buffer.model_label:
             left.append(text=f"  {buffer.model_label}", style=ui_for_render().get(path="styles.secondary"))
 
-        right = f"{format_tokens(tokens=buffer.total_tokens)} tok"
+        right = f"{self.state_label()}{ui_for_render().get(path='symbols.separator')}{format_tokens(tokens=buffer.total_tokens)} tok"
 
         if buffer.tool_events:
             right += f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.tools_n', n=len(buffer.tool_events))}"

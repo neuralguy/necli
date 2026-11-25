@@ -12,7 +12,7 @@ from necli.application.sessions.transcript import (
 from necli.core.models.session import Message
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.tokens import TokenCounter
-from necli.interfaces.cli.ui.configuration.i18n import format_duration
+from necli.interfaces.cli.ui.configuration.i18n import format_duration, t as tr
 from necli.interfaces.cli.ui.formatting import format_cost, format_tokens
 from necli.interfaces.shared.time import format_local
 
@@ -88,6 +88,43 @@ def _tool_block(
     )
 
 
+def _worked_block(content: str) -> str:
+    """Build a completed working-round summary from its saved metadata"""
+    summary = json.loads(content)
+    outcome = summary.get("outcome", "worked")
+    label = tr(key=f"status.{outcome}")
+    model = summary.get("model", "")
+    model_label = ""
+
+    if model:
+        model_label = f" ({model})"
+
+    elapsed = format_duration(seconds=summary.get("elapsed", 0))
+    lines = [f"**{label}{model_label} {elapsed}**"]
+
+    for prefix, title in (("", "Main"), ("subagent_", "Subagents")):
+        requests = summary.get(f"{prefix}ai_requests", 0)
+        calls = summary.get(f"{prefix}calls", 0)
+        cache = summary.get(f"{prefix}cache_read_tokens", 0)
+        input_tokens = summary.get(f"{prefix}input_tokens", 0)
+        output_tokens = summary.get(f"{prefix}output_tokens", 0)
+
+        if prefix and not any((requests, calls, cache, input_tokens, output_tokens)):
+            continue
+
+        estimated = ""
+
+        if not prefix and summary.get("output_estimated"):
+            estimated = "~"
+
+        lines.append(
+            f"{title}: {requests} requests · {calls} calls · ♻{format_tokens(n=cache)} "
+            f"↑{format_tokens(n=input_tokens - cache)} ↓{estimated}{format_tokens(n=output_tokens)}"
+        )
+
+    return "  \n".join(lines)
+
+
 def build_export_markdown(session: Session) -> str:
     """Build the complete Markdown transcript of one session"""
     sub_input = int(getattr(session, "subagent_input_tokens", 0) or 0)
@@ -128,6 +165,10 @@ def build_export_markdown(session: Session) -> str:
         if message.role == "assistant":
             meta = _assistant_meta(message=message)
             blocks.append((message.timestamp, message_index, f"## Assistant{meta}\n\n{message.content}"))
+            continue
+
+        if message.role == "worked":
+            blocks.append((message.timestamp, message_index, _worked_block(content=message.content)))
             continue
 
         if message.role == "tool_call":

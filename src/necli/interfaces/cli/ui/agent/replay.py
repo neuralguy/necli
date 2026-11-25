@@ -654,7 +654,7 @@ def _print_user_line(text: str, status: str = "", time_str: str = "") -> None:
     if status:
         styles = {
             "class:separator": theme(role="muted"),
-            "class:status-text": f"{ui_for_render().get(path='styles.strong')} {theme(role='fg_primary')}",
+            "class:status-text": theme(role="fg_primary"),
             "class:bar-filled": theme(role="accent"),
             "class:bar-empty": theme(role="muted"),
         }

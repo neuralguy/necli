@@ -244,10 +244,22 @@ def build_status_line(state, extra: str = "") -> str:
             usage = service.usage(provider_id=api_id).values
             provider_balance = f"{settings.get(key='symbols.separator')}{format_provider_usage(usage=usage)}"
         elif provider is not None and provider.descriptor.capabilities.composite:
-            balance = service.execute(
-                command=ProviderCommand(provider_id=api_id, action="router_balance")
-            )
-            provider_balance = f"{settings.get(key='symbols.separator')}{balance:g}$"
+            router = next(router for router in service.routers() if router["id"] == api_model)
+            subscription_usage = []
+
+            for provider_id in dict.fromkeys(route["provider_id"] for route in router["routes"]):
+                route_provider = service.get_provider(provider_id=provider_id)
+
+                if route_provider is not None and route_provider.descriptor.capabilities.usage_reporting and route_provider.authenticated:
+                    subscription_usage.append(format_provider_usage(usage=service.usage(provider_id=provider_id).values))
+
+            if subscription_usage:
+                provider_balance = f"{settings.get(key='symbols.separator')}{settings.get(key='symbols.separator').join(subscription_usage)}"
+            else:
+                balance = service.execute(
+                    command=ProviderCommand(provider_id=api_id, action="router_balance")
+                )
+                provider_balance = f"{settings.get(key='symbols.separator')}{balance:g}$"
         elif provider is not None:
             balance = service.usage(provider_id=api_id).values["balance"]
             provider_balance = f"{settings.get(key='symbols.separator')}{balance:g}$"

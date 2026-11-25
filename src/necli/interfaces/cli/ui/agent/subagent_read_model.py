@@ -46,13 +46,14 @@ def _bounded_response(text: str) -> str:
 class SubagentBuffer:
     """Store pure live execution data for one subagent"""
 
-    def __init__(self, index: int, prompt: str, model_label: str = "", preset: str = "", depends_on: list | None = None, phase: str = "", label: str = "", role: str = "", control: SubagentControlProtocol | None = None):
+    def __init__(self, index: int, prompt: str, model_label: str = "", preset: str = "", depends_on: list | None = None, phase: str = "", label: str = "", role: str = "", control: SubagentControlProtocol | None = None, parent_index: int | None = None):
         """Initialize one subagent execution buffer"""
         self.index = index
         self.prompt = prompt
         self.model_label = model_label
         self.preset = preset
         self.role = role
+        self.parent_index = parent_index
         self.depends_on = list(depends_on or [])
         self.phase = phase
         self.label = label
@@ -85,6 +86,7 @@ class SubagentBuffer:
             "phase": self.phase,
             "label": self.label,
             "role": self.role,
+            "parent_index": self.parent_index,
             "streaming_text": self.streaming_text,
             "response_history": self.response_history,
             "tool_events": [{**event.__dict__, "output": event.full_output or event.output} for event in self.tool_events[-MAX_TOOL_EVENTS:]],
@@ -103,6 +105,7 @@ class SubagentBuffer:
     def from_dict(cls, data: dict) -> "SubagentBuffer":
         """Restore one archived subagent execution state"""
         buffer = cls(index=int(data["index"]), prompt=str(data["prompt"]), model_label=str(data.get("model_label", "")), preset=str(data.get("preset", "")), depends_on=list(data.get("depends_on", [])), phase=str(data.get("phase", "")), label=str(data.get("label", "")), role=str(data.get("role", "")))
+        buffer.parent_index = data.get("parent_index")
         buffer.streaming_text = str(data.get("streaming_text", ""))
         buffer.response_history = {int(key): _bounded_response(str(value)) for key, value in list(data.get("response_history", {}).items())[-MAX_RESPONSE_HISTORY:]}
         buffer.tool_events = [ToolEvent(**{**event, "full_output": str(event.get("full_output", ""))[:MAX_TOOL_OUTPUT_CHARS], "output": str(event.get("output", ""))[:2000]}) for event in data.get("tool_events", [])[-MAX_TOOL_EVENTS:]]

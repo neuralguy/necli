@@ -109,6 +109,7 @@ class CliAgentProjection:
             buffer = SubagentBuffer(
                 index=event.index, prompt=event.prompt, model_label=event.model_label,
                 role=event.role, label=event.label, phase=event.phase, control=event.control,
+                parent_index=event.parent_index,
             )
             tracker.add_worker(buffer=buffer)
             return

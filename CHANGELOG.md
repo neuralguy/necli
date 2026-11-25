@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.17.0] — 2026-10-28
+
+Version 3.17 adds pinned models, router subscription usage, and multiple ChatGPT accounts
+
+### Added
+
+- **A separate pinned-model group**
+- **Subscription usage and remaining percentages for routers**, in the router menu and the status line
+- **Multiple ChatGPT OAuth accounts**
+
+### Changed
+
+- **The router menu was unified** and tool toggling simplified
+- `/export` includes a work summary
+- Shell output rows are aligned and the status line is no longer bold
+
+### Fixed
+
+- Fixed subagent verification and the ordering of their states in the interface
+- Fixed flicker when toggling tools
+
 ## [3.16.0] — 2026-10-27
 
 Version 3.16 introduces automatic verification and complexity-based model routing

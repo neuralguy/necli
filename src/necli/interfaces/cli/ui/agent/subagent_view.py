@@ -388,21 +388,49 @@ class SubagentTracker:
                     ),
                 )
 
+    def ordered_buffers(self) -> list[SubagentBuffer]:
+        """Group automatic stages around their implementation without changing event indices"""
+        ordered = []
+
+        for buffer in self._buffers:
+            if buffer.parent_index is not None:
+                continue
+
+            children = [worker for worker in self._buffers if worker.parent_index == buffer.index]
+            ordered.extend(worker for worker in children if worker.role == "scout")
+            ordered.append(buffer)
+            ordered.extend(worker for worker in children if worker.role != "scout")
+
+        return ordered
+
     def add_worker(self, *, buffer: SubagentBuffer) -> None:
         """Show an automatically scheduled worker in the existing run."""
         self._buffers.append(buffer)
+
         if self._shell is not None:
             buffer.bind_change(self._throttled_invalidate)
+
             if not self._phased:
                 key = f"subagent-{self._seq}-{buffer.index}"
                 self._row_keys.append(key)
+                before_key = None
+                ordered = self.ordered_buffers()
+
+                for following in ordered[ordered.index(buffer) + 1:]:
+                    candidate = f"subagent-{self._seq}-{following.index}"
+
+                    if candidate in self._row_keys:
+                        before_key = candidate
+                        break
+
                 self._shell.attach_rows(
-                    key, RowGroup(
+                    key=key, group=RowGroup(
                         label_fn=lambda b=buffer: self.agent_row_label(buffer=b),
                         open_fn=lambda b=buffer: self.open_agent(buffer=b),
                         kind="agent", cancel_fn=lambda b=buffer: b.request_cancel(),
-                    ),
+                    ), before_key=before_key,
                 )
+
             self._shell.invalidate()
 
     def stop(self) -> None:
@@ -496,6 +524,7 @@ class SubagentTracker:
         glyph, _style = SubagentRenderer(buffer=buffer).status_glyph()
         name = buffer.label or tr(key="subagent.short_n", n=buffer.index + 1)
         metrics = (
+            f"{SubagentRenderer(buffer=buffer).state_label()}{ui_for_render().get(path='symbols.separator')}"
             f"{SubagentRenderer(buffer=buffer).token_metrics()}"
             f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.calls_n', n=len(buffer.tool_events))}"
             f"{ui_for_render().get(path='symbols.separator')}{self._fmt_clock(secs=buffer.elapsed)}"
@@ -540,7 +569,7 @@ class SubagentTracker:
             style=ui_for_render().get(path="styles.secondary"),
         )
         rows = [header]
-        shown = self._buffers[:4]
+        shown = self.ordered_buffers()[:4]
 
         for buffer in shown:
             row = Text(
@@ -626,9 +655,9 @@ class SubagentTracker:
     def phase_buffers(self, phase: str) -> list[SubagentBuffer]:
         """Return the buffers belonging to one display phase"""
         if self._seen_phases():
-            return [b for b in self._buffers if b.phase == phase]
+            return [b for b in self.ordered_buffers() if b.phase == phase]
 
-        return list(self._buffers)
+        return self.ordered_buffers()
 
     def active_phase(self) -> str:
         """Return the first unfinished phase or the final completed phase"""

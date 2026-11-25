@@ -7,7 +7,7 @@ from necli.core.models.providers import ModelConfigurationView, ProviderCommand
 from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.menu import select_api_model_menu
+from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -55,17 +55,15 @@ async def _pick_routes(*, services: FrontendServices, ui: UiDependencies, shell:
     result = await card_menu(
         items=[
             {
-                "label": model.display_name,
-                "hint": f"{provider_name}{ui.settings.get(key='symbols.separator')}{model.model_id}",
-                "cols": [f"${model.input_price:.2f}", f"${model.output_price:.2f}"],
+                "label": f"{model.display_name} · {provider_name} · {model.model_id}",
             }
             for _route, model, provider_name in available
         ],
         title=translate(key="routers.pick_models"),
         facts=[translate(key="routers.pick_hint")],
         multi=True,
-        expand=True,
         split_focus=True,
+        framed=True,
         shell=shell,
         ui=ui,
         checked={
@@ -123,7 +121,13 @@ def _route_title(*, route: dict, services: FrontendServices, ui: UiDependencies)
     else:
         name = model.display_name
 
-    return name, facts_line(provider.descriptor.name, route["model_id"], ui=ui)
+    hint = facts_line(provider.descriptor.name, route["model_id"], ui=ui)
+
+    if provider.descriptor.capabilities.usage_reporting and provider.authenticated:
+        usage = services.providers.usage(provider_id=route["provider_id"]).values
+        hint = facts_line(hint, format_provider_usage(usage=usage), ui=ui)
+
+    return name, hint
 
 
 async def _create_router(*, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
@@ -168,7 +172,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
 
         for index, route in enumerate(router["routes"]):
             label, hint = _route_title(services=services, route=route, ui=ui)
-            items.append({"label": f"{index + 1}. {label}", "hint": hint})
+            items.append({"label": f"{index + 1}. {label}", "badge": hint})
 
         mode_key = f"routers.{router['mode']}"
 
@@ -186,15 +190,14 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
                     "label": translate(key="routers.change_models"),
                     "hint": translate(key="routers.change_models_hint"),
                 },
-                {"label": translate(key="routers.timeout"), "hint": timeout_label, "action": True},
-                {"label": translate(key="routers.mode"), "hint": translate(key=mode_key), "action": True},
+                {"label": translate(key="routers.timeout"), "badge": timeout_label, "action": True},
+                {"label": translate(key="routers.mode"), "badge": translate(key=mode_key), "action": True},
                 {
                     "icon": ui.settings.get(key="menu_icons.delete"),
                     "icon_style": "error",
                     "role": "error",
                     "action": True,
                     "label": translate(key="routers.delete"),
-                    "hint": translate(key="routers.delete_hint"),
                 },
             ]
         )
@@ -206,8 +209,8 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
                 decision_label = _route_title(route=router["decision_route"], services=services, ui=ui)[0]
 
             items.extend([
-                {"label": translate(key="routers.decision_model"), "hint": decision_label, "action": True},
-                {"label": translate(key="routers.routing_hint"), "hint": router["routing_hint"], "action": True},
+                {"label": translate(key="routers.decision_model"), "badge": decision_label, "action": True},
+                {"label": translate(key="routers.routing_hint"), "badge": router["routing_hint"], "action": True},
             ])
 
         choice = await card_menu(
@@ -219,6 +222,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
                 f"{service.execute(ProviderCommand(provider_id=router_id, action='router_balance')):g}$"
             ),
             facts=[translate(key=mode_key), translate(key="routers.strength_order")],
+            framed=True,
             shell=shell,
             ui=ui,
         )
@@ -314,7 +318,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
             modes = ("sequential", "parallel", "automatic")
             selected = await card_menu(
                 items=[{"label": translate(key=f"routers.{mode}")} for mode in modes],
-                current=modes.index(router["mode"]), title=translate(key="routers.mode"), shell=shell, ui=ui,
+                current=modes.index(router["mode"]), title=translate(key="routers.mode"), framed=True, shell=shell, ui=ui,
             )
 
             if selected is not None:
@@ -327,7 +331,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
             available = _available_routes(services=services)
             selected = await card_menu(
                 items=[{"label": translate(key="routers.use_helper")}, {"label": translate(key="routers.choose_decision_model")}],
-                title=translate(key="routers.decision_model"), shell=shell, ui=ui,
+                title=translate(key="routers.decision_model"), framed=True, shell=shell, ui=ui,
             )
 
             if selected is None:
@@ -336,10 +340,9 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
             decision_route = None
 
             if selected == 1:
-                model_index = await select_api_model_menu(
-                    api_models=[model for _, model, _ in available],
-                    group_labels=[provider for _, _, provider in available],
-                    current_id="", title=translate(key="routers.decision_model"), shell=shell, ui=ui,
+                model_index = await card_menu(
+                    items=[{"label": f"{model.display_name} · {provider} · {model.model_id}"} for _, model, provider in available],
+                    title=translate(key="routers.decision_model"), framed=True, shell=shell, ui=ui,
                 )
 
                 if model_index is None:
@@ -381,6 +384,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
                     ui=ui,
                 )
             ],
+            framed=True,
             shell=shell,
             ui=ui,
         )
@@ -419,12 +423,7 @@ async def routers_interactive(*, services: FrontendServices, ui: UiDependencies,
         items = [
             {
                 "label": router["name"],
-                "hint": " → ".join(
-                    _route_title(services=services, route=route, ui=ui)[0] for route in router["routes"]
-                ),
-                "cols": [
-                    f"{service.execute(ProviderCommand(provider_id=router['id'], action='router_balance')):g}$"
-                ],
+                "badge": f"{service.execute(ProviderCommand(provider_id=router['id'], action='router_balance')):g}$",
             }
             for router in routers
         ]
@@ -438,7 +437,7 @@ async def routers_interactive(*, services: FrontendServices, ui: UiDependencies,
                 "hint": translate(key="routers.create_hint"),
             }
         )
-        choice = await card_menu(current=cursor, items=items, title=translate(key="routers.title"), shell=shell, ui=ui)
+        choice = await card_menu(current=cursor, items=items, title=translate(key="routers.title"), framed=True, shell=shell, ui=ui)
 
         if choice is None:
             return

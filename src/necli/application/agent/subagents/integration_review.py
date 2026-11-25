@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from necli.application.agent.subagents.contracts import validate_final_answer
 
 _HEADING = re.compile(r"^\s*(?:#{1,6}\s+)?\*\*?(CHECKED|GOAL|OUTSTANDING):?\*\*?\s*$|^\s*(?:#{1,6}\s+)?(CHECKED|GOAL|OUTSTANDING):?\s*$")
-_GOAL = re.compile(r"^\s*(?:[-*]\s*)?\[(\d+\.\d+)\]\s+(.+?)\s+-\s+(✅|❌)\s*$")
+_GOAL = re.compile(r"^\s*(?:[-*]\s*)?\[(\d+\.\d+)\]\s+(.+?)\s+-\s+(PASS|FAIL|✅|❌)\s*$")
 
 
 def assess_integration_review(*, response: str, criteria: Sequence[tuple[str, str]],
@@ -18,7 +18,7 @@ def assess_integration_review(*, response: str, criteria: Sequence[tuple[str, st
     insufficient reports, not prove semantic correctness of the code.
     """
     expected = {key: text for key, text in criteria}
-    issues = list(validate_final_answer(response, role="verify", goal_ids=tuple(expected)))
+    issues = list(validate_final_answer(answer=response, role="verify", goal_ids=tuple(expected)))
     sections: dict[str, list[str]] = {}
     current: str | None = None
     for line in response.splitlines():
@@ -42,7 +42,7 @@ def assess_integration_review(*, response: str, criteria: Sequence[tuple[str, st
         key, criterion, verdict = match.groups()
         if key in expected and criterion.strip() != expected[key].strip():
             issues.append(f"criterion [{key}] was changed in the report")
-        if verdict == "❌":
+        if verdict in {"FAIL", "❌"}:
             issues.append(f"criterion [{key}] not accepted")
     outstanding = [line for line in sections.get("OUTSTANDING", []) if line]
     if outstanding != ["none"]:

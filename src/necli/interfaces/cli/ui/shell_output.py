@@ -474,16 +474,24 @@ class ShellOutputMixin:
 
         self.invalidate()
 
-    def attach_rows(self, key: str, group: RowGroup) -> None:
+    def attach_rows(self, key: str, group: RowGroup, *, before_key: str | None = None) -> None:
         """Attach one compact row group"""
         group.shell = self
         mentor_focused = self._mentor_row is not None and self._row_focus == len(self._all_rows())
 
         if key not in self._rows:
-            self._rows_order.append(key)
+            if before_key is not None and before_key in self._rows_order:
+                position = self._rows_order.index(before_key)
+                self._rows_order.insert(position, key)
 
-            if mentor_focused:
-                self._row_focus += 1
+                if self._row_focus >= position:
+                    self._row_focus += 1
+
+            else:
+                self._rows_order.append(key)
+
+                if mentor_focused:
+                    self._row_focus += 1
 
         self._rows[key] = group
         self.invalidate()

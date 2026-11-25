@@ -16,11 +16,11 @@ from necli.infrastructure.configuration.logger import logger
 CHATGPT_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 _CACHE_TTL = 30.0
 
-_snapshot: dict[str, Any] | None = None
-_fetched_at = 0.0
+_snapshots: dict[str, dict[str, Any]] = {}
+_fetched_at: dict[str, float] = {}
 _refresh_lock = asyncio.Lock()
 _background_tasks: set[asyncio.Task] = set()
-_listeners: set[Callable[[dict[str, Any]], None]] = set()
+_listeners: dict[str, set[Callable[[dict[str, Any]], None]]] = {}
 
 
 def parse_chatgpt_weekly_usage(data: Any) -> dict[str, Any] | None:
@@ -152,31 +152,40 @@ def format_chatgpt_usage(*, usage: dict[str, Any] | None) -> str:
     return "|".join(values)
 
 
-def get_cached_chatgpt_usage() -> dict[str, Any] | None:
-    return dict(_snapshot) if _snapshot is not None else None
+def get_cached_chatgpt_usage(*, provider_id: str = "chatgpt") -> dict[str, Any] | None:
+    """Read the cached subscription limits for one account"""
+    snapshot = _snapshots.get(provider_id)
+
+    if snapshot is not None:
+        return dict(snapshot)
+
+    return None
 
 
-def clear_chatgpt_usage_cache() -> None:
-    global _fetched_at, _snapshot
-
-    _snapshot = None
-    _fetched_at = 0.0
+def clear_chatgpt_usage_cache(*, provider_id: str = "chatgpt") -> None:
+    """Discard cached limits for only the selected account"""
+    _snapshots.pop(provider_id, None)
+    _fetched_at.pop(provider_id, None)
 
 
 def subscribe_chatgpt_usage(
     listener: Callable[[dict[str, Any]], None],
+    *, provider_id: str = "chatgpt",
 ) -> Callable[[], None]:
-    """Notify UI consumers after a fresh subscription-limit snapshot."""
-    _listeners.add(listener)
+    """Notify UI consumers only about their selected account"""
+    listeners = _listeners.setdefault(provider_id, set())
+    listeners.add(listener)
 
     def unsubscribe() -> None:
-        _listeners.discard(listener)
+        """Detach this account's usage listener"""
+        listeners.discard(listener)
 
     return unsubscribe
 
 
-def _notify_listeners(snapshot: dict[str, Any]) -> None:
-    for listener in tuple(_listeners):
+def _notify_listeners(*, snapshot: dict[str, Any], provider_id: str) -> None:
+    """Publish limits to listeners belonging to the refreshed account"""
+    for listener in tuple(_listeners.get(provider_id, ())):
         try:
             listener(dict(snapshot))
         except Exception as exc:
@@ -184,19 +193,26 @@ def _notify_listeners(snapshot: dict[str, Any]) -> None:
 
 
 async def refresh_chatgpt_usage(
-    *, force: bool = False, proxy: str = ""
+    *, provider_id: str = "chatgpt", force: bool = False, proxy: str = ""
 ) -> dict[str, Any] | None:
-    """Refresh usage best-effort; failures never break provider requests or menus."""
-    global _fetched_at, _snapshot
-
+    """Refresh the selected account limits without blocking provider requests"""
     now = time.monotonic()
-    if _snapshot is not None and not force and now - _fetched_at < _CACHE_TTL:
-        return dict(_snapshot)
+    snapshot = get_cached_chatgpt_usage(provider_id=provider_id)
+
+    if snapshot is not None and not force and now - _fetched_at[provider_id] < _CACHE_TTL:
+        return snapshot
 
     async with _refresh_lock:
         now = time.monotonic()
-        if _snapshot is not None and now - _fetched_at < (2.0 if force else _CACHE_TTL):
-            return dict(_snapshot)
+        snapshot = get_cached_chatgpt_usage(provider_id=provider_id)
+        cache_ttl = _CACHE_TTL
+
+        if force:
+            cache_ttl = 2.0
+
+        if snapshot is not None and now - _fetched_at[provider_id] < cache_ttl:
+            return snapshot
+
         try:
             kwargs: dict[str, Any] = {
                 "timeout": httpx.Timeout(10.0, connect=5.0),
@@ -208,7 +224,7 @@ async def refresh_chatgpt_usage(
                 response: httpx.Response | None = None
                 for refresh_token in (False, True):
                     token, account_id = await get_chatgpt_access(
-                        force_refresh=refresh_token
+                        provider_id=provider_id, force_refresh=refresh_token
                     )
                     headers = {
                         "Authorization": f"Bearer {token}",
@@ -225,17 +241,17 @@ async def refresh_chatgpt_usage(
                 response.raise_for_status()
                 parsed = parse_chatgpt_weekly_usage(response.json())
                 if parsed is not None:
-                    _snapshot = parsed
-                    _fetched_at = time.monotonic()
-                    _notify_listeners(parsed)
+                    _snapshots[provider_id] = parsed
+                    _fetched_at[provider_id] = time.monotonic()
+                    _notify_listeners(snapshot=parsed, provider_id=provider_id)
         except Exception as exc:
             logger.debug("ChatGPT usage refresh failed: {}", exc)
-        return dict(_snapshot) if _snapshot is not None else None
+        return get_cached_chatgpt_usage(provider_id=provider_id)
 
 
-def schedule_chatgpt_usage_refresh(*, proxy: str = "") -> None:
-    """Refresh after a response without adding latency to streamed output."""
-    task = asyncio.create_task(refresh_chatgpt_usage(force=True, proxy=proxy))
+def schedule_chatgpt_usage_refresh(*, provider_id: str = "chatgpt", proxy: str = "") -> None:
+    """Refresh this account after a response without delaying streamed output"""
+    task = asyncio.create_task(coro=refresh_chatgpt_usage(provider_id=provider_id, force=True, proxy=proxy))
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
 
@@ -251,15 +267,18 @@ async def refresh_connected_chatgpt_usage(
     *, registry: ChatGPTDefinitionSource, force: bool = False
 ) -> dict[str, Any] | None:
     """Refresh usage using the caller's provider registry and configured proxy."""
-    if not chatgpt_auth_status().get("authenticated"):
-        return None
-    definition = next(
-        (item for item in registry.get_definitions().values() if item.type == "chatgpt"),
-        None,
-    )
-    if definition is None:
-        return None
-    return await refresh_chatgpt_usage(force=force, proxy=definition.proxy)
+    result = None
+
+    for definition in registry.get_definitions().values():
+        if definition.type != "chatgpt":
+            continue
+
+        if not chatgpt_auth_status(provider_id=definition.id).get("authenticated"):
+            continue
+
+        result = await refresh_chatgpt_usage(provider_id=definition.id, force=force, proxy=definition.proxy)
+
+    return result
 
 
 def schedule_connected_chatgpt_usage_refresh(

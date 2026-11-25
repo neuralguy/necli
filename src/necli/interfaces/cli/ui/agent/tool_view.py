@@ -487,14 +487,16 @@ def _compact_preview_content(
                 )
             )
 
+        summary_prefix = f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} "
+
         for i, ln in enumerate(head, start=offset + 1):
             if i == offset + 1 and offset == 0:
                 num = Text(
-                    text=f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} {i} ",
+                    text=f"{summary_prefix}{str(i).rjust(num_w)} ",
                     style=t(role="fg_primary"),
                 )
             else:
-                num = Text(f"      {str(i).rjust(num_w)} ", style=t(role="fg_primary"))
+                num = Text(f"{' ' * visible_width(s=summary_prefix)}{str(i).rjust(num_w)} ", style=t(role="fg_primary"))
 
             out.append(num + Text(ln))
 

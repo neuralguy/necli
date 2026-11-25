@@ -220,7 +220,8 @@ class ChatGPTProvider(BaseProvider):
         return payload
 
     async def _headers(self, *, force_refresh: bool = False) -> dict[str, str]:
-        token, account_id = await get_chatgpt_access(force_refresh=force_refresh)
+        """Build request headers from this provider's subscription credentials"""
+        token, account_id = await get_chatgpt_access(provider_id=self._provider_id, force_refresh=force_refresh)
         headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -493,7 +494,7 @@ class ChatGPTProvider(BaseProvider):
             elif event_type == "response.completed":
                 completed = event.get("response") or {}
                 log_api_raw(completed)
-                schedule_chatgpt_usage_refresh(proxy=self._proxy)
+                schedule_chatgpt_usage_refresh(provider_id=self._provider_id, proxy=self._proxy)
                 yield AIMessageChunk(
                     content="",
                     usage_metadata=self._usage(completed.get("usage")),
@@ -509,7 +510,7 @@ class ChatGPTProvider(BaseProvider):
                 log_api_raw(incomplete)
                 details = incomplete.get("incomplete_details") or {}
                 reason = details.get("reason") or "max_output_tokens"
-                schedule_chatgpt_usage_refresh(proxy=self._proxy)
+                schedule_chatgpt_usage_refresh(provider_id=self._provider_id, proxy=self._proxy)
                 yield AIMessageChunk(
                     content="",
                     usage_metadata=self._usage(incomplete.get("usage")),

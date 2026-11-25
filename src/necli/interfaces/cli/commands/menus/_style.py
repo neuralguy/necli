@@ -488,6 +488,12 @@ class CardMenu(overlays.SelectOverlay):
             label = " ".join(str(item.get(key, "")) for key in ("icon", "label") if item.get(key))
             right = str(item.get("badge", ""))
 
+            if self.multi:
+                if self._visible_indices[index] in self.checked:
+                    right = self.ui.settings.get(key="menu_icons.enabled")
+                else:
+                    right = self.ui.settings.get(key="menu_icons.disabled")
+
             if item.get("active"):
                 right = f"{right} {self.ui.settings.get(key='menu_icons.back')}".strip()
 

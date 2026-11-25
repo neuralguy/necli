@@ -195,6 +195,7 @@ class SubagentWorkerRegistered(AgentEvent):
     model_label: str
     prompt: str
     control: SubagentControlPort
+    parent_index: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

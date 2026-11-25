@@ -12,26 +12,26 @@ from necli.infrastructure.providers.chatgpt.usage import clear_chatgpt_usage_cac
 from necli.core.models.providers import ProviderCapabilities, ProviderTemplate
 
 
-def authentication_status() -> dict[str, Any]:
-    """Return shared OAuth authentication through the provider hook interface"""
-    return chatgpt_auth_status()
+def authentication_status(*, provider_id: str) -> dict[str, Any]:
+    """Return OAuth authentication for the selected provider"""
+    return chatgpt_auth_status(provider_id=provider_id)
 
 
-def cached_usage() -> dict[str, Any]:
-    """Return shared subscription usage through the provider hook interface"""
-    return get_cached_chatgpt_usage() or {}
+def cached_usage(*, provider_id: str) -> dict[str, Any]:
+    """Return subscription usage for the selected provider"""
+    return get_cached_chatgpt_usage(provider_id=provider_id) or {}
 
 
-def disconnect() -> None:
-    """Clear OAuth credentials and cached usage together"""
-    clear_chatgpt_auth()
-    clear_chatgpt_usage_cache()
+def disconnect(*, provider_id: str) -> None:
+    """Clear only the selected provider credentials and cached usage"""
+    clear_chatgpt_auth(provider_id=provider_id)
+    clear_chatgpt_usage_cache(provider_id=provider_id)
 
 
 async def refresh_usage(*, provider_id: str, configuration: ApiConfiguration, force: bool = False) -> dict[str, Any] | None:
     """Refresh subscription usage using this configured provider proxy"""
     provider = next(item for item in configuration.list_api_configs() if item["id"] == provider_id)
-    return await refresh_chatgpt_usage(force=force, proxy=provider.get("proxy", ""))
+    return await refresh_chatgpt_usage(provider_id=provider_id, force=force, proxy=provider.get("proxy", ""))
 
 
 def schedule_usage_refresh(*, configuration: ApiConfiguration, provider_id: str, force: bool = False) -> None:

@@ -573,7 +573,12 @@ class _ApiSubagentRunner:
             )
 
         if self.emit_terminal_event:
-            self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind="done", text=final, iteration=max(0, outcome.iterations - 1), elapsed=time.monotonic() - self.activity_start_time, model_label=self.model_id))
+            kind = "done"
+
+            if error:
+                kind = "error"
+
+            self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind=kind, text=error or final, iteration=max(0, outcome.iterations - 1), elapsed=time.monotonic() - self.activity_start_time, model_label=self.model_id))
         return final, outcome.iterations, error
 
 
@@ -745,7 +750,7 @@ async def run_api_subagents(
         event_sink.emit(event=SubagentWorkerRegistered(
             run_id=run_id, index=worker.index, label=f"{role}: {tasks[parent.index].label or parent.index + 1}",
             role=role, phase=tasks[parent.index].phase or "", model_label=model_id,
-            prompt=prompt, control=parent.control,
+            prompt=prompt, control=parent.control, parent_index=parent.index,
         ))
         return worker
 
@@ -756,6 +761,7 @@ async def run_api_subagents(
         if task.role != "implement":
             return await runner.run()
 
+        event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="waiting", text="Waiting for scout"))
         scout = auxiliary_worker(parent=runner, role="scout", prompt=task.prompt)
         event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=scout.index, kind="started", model_label=scout.model_id))
         context, _, scout_error = await scout.run()
@@ -763,9 +769,11 @@ async def run_api_subagents(
         if scout_error:
             return "", 0, f"scout failed: {scout_error}"
 
+        automatic_workers[runner.index].remove(scout)
         await store.append(result=SubagentResult(task_index=scout.index, response=context, model_label=scout.model_id, label="Automatic scout"), total=len(tasks))
         runner.prompt += f"\n\nSCOUT SOURCE CONTEXT\n{context}\nImplement from the supplied source without repeating the investigation"
         runner.emit_terminal_event = False
+        event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="resumed", model_label=runner.model_id))
         text, iterations, error = await runner.run()
 
         if not task.check or error:
