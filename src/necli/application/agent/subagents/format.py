@@ -134,6 +134,10 @@ def format_subagent_block(result: SubagentResult, total: int) -> str:
         lines.append(f"error: {result.error}")
 
     lines.append(result.response.strip())
+
+    for number, report in enumerate(result.verification_reports, start=1):
+        lines.append(f"\nVERIFICATION ROUND {number}\n{report}")
+
     if result.changed_ranges:
         lines.append(changed_block(result.changed_ranges))
 
@@ -172,7 +176,7 @@ def format_subagent_results(
         predecessors = {dependency - 1 for task in tasks for dependency in task.depends_on}
         terminal = {index for index in range(len(tasks)) if index not in predecessors}
         for result in results:
-            if result.task_index in terminal or tasks[result.task_index].role == "scout" or (tasks[result.task_index].role == "verify" and result.status != "ok"):
+            if result.verification_reports or result.task_index in terminal or tasks[result.task_index].role == "scout" or (tasks[result.task_index].role == "verify" and result.status != "ok"):
                 parts.append(format_subagent_block(result=result, total=len(results)))
     else:
         for result in results:

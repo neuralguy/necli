@@ -60,6 +60,7 @@ class AgentPreset:
     effort: str = "default"
     tools: tuple[str, ...] | None = None
     system: bool = False
+    check_rounds: int = 2
 
 @dataclass(frozen=True, slots=True)
 class WorkspaceHandoff:

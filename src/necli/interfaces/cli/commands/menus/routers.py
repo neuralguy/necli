@@ -7,6 +7,7 @@ from necli.core.models.providers import ModelConfigurationView, ProviderCommand
 from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.menu import select_api_model_menu
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -169,10 +170,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
             label, hint = _route_title(services=services, route=route, ui=ui)
             items.append({"label": f"{index + 1}. {label}", "hint": hint})
 
-        mode_key = "routers.sequential"
-
-        if router["parallel"]:
-            mode_key = "routers.parallel"
+        mode_key = f"routers.{router['mode']}"
 
         timeout_label = translate(key="routers.timeout_off")
 
@@ -201,6 +199,17 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
             ]
         )
 
+        if router["mode"] == "automatic":
+            decision_label = translate(key="routers.use_helper")
+
+            if router["decision_route"] is not None:
+                decision_label = _route_title(route=router["decision_route"], services=services, ui=ui)[0]
+
+            items.extend([
+                {"label": translate(key="routers.decision_model"), "hint": decision_label, "action": True},
+                {"label": translate(key="routers.routing_hint"), "hint": router["routing_hint"], "action": True},
+            ])
+
         choice = await card_menu(
             current=cursor,
             items=items,
@@ -209,7 +218,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
                 f"{translate(key='routers.balance')}: "
                 f"{service.execute(ProviderCommand(provider_id=router_id, action='router_balance')):g}$"
             ),
-            facts=[translate(key=mode_key)],
+            facts=[translate(key=mode_key), translate(key="routers.strength_order")],
             shell=shell,
             ui=ui,
         )
@@ -288,7 +297,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
                     services.providers.execute(
                         ProviderCommand(
                             provider_id=router_id,
-                            values={"timeout_seconds": timeout_seconds, "parallel": router["parallel"]},
+                            values={"timeout_seconds": timeout_seconds},
                             action="router_settings",
                         )
                     )
@@ -302,14 +311,56 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
             continue
 
         if choice == route_count + 2:
-            services.providers.execute(
-                ProviderCommand(
-                    provider_id=router_id,
-                    values={"timeout_seconds": router["timeout_seconds"], "parallel": not router["parallel"]},
-                    action="router_settings",
-                )
+            modes = ("sequential", "parallel", "automatic")
+            selected = await card_menu(
+                items=[{"label": translate(key=f"routers.{mode}")} for mode in modes],
+                current=modes.index(router["mode"]), title=translate(key="routers.mode"), shell=shell, ui=ui,
             )
+
+            if selected is not None:
+                services.providers.execute(command=ProviderCommand(provider_id=router_id, values={"mode": modes[selected]}, action="router_settings"))
+                _reload_routes(services=services)
+
+            continue
+
+        if choice == route_count + 4:
+            available = _available_routes(services=services)
+            selected = await card_menu(
+                items=[{"label": translate(key="routers.use_helper")}, {"label": translate(key="routers.choose_decision_model")}],
+                title=translate(key="routers.decision_model"), shell=shell, ui=ui,
+            )
+
+            if selected is None:
+                continue
+
+            decision_route = None
+
+            if selected == 1:
+                model_index = await select_api_model_menu(
+                    api_models=[model for _, model, _ in available],
+                    group_labels=[provider for _, _, provider in available],
+                    current_id="", title=translate(key="routers.decision_model"), shell=shell, ui=ui,
+                )
+
+                if model_index is None:
+                    continue
+
+                decision_route = available[model_index][0]
+
+            services.providers.execute(command=ProviderCommand(provider_id=router_id, values={"decision_route": decision_route}, action="router_settings"))
             _reload_routes(services=services)
+            continue
+
+        if choice == route_count + 5:
+            hint = await overlays.ask_text(label=translate(key="routers.routing_hint_prompt"), shell=shell, ui=ui)
+
+            if hint is not None:
+                if hint.strip() == "-":
+                    hint = ""
+
+                services.providers.execute(command=ProviderCommand(provider_id=router_id, values={"routing_hint": hint}, action="router_settings"))
+                _reload_routes(services=services)
+
             continue
 
         action = await card_menu(

@@ -44,3 +44,4 @@ class ModelRequest:
     stream: bool = True
     bill_usage: bool = True
     event_sink: EventSink | None = None
+    routing_state: dict[str, list[dict]] | None = None

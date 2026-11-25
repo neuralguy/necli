@@ -13,7 +13,7 @@ from necli.core.models.session import Message
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.tokens import TokenCounter
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
-from necli.interfaces.cli.ui.formatting import format_tokens
+from necli.interfaces.cli.ui.formatting import format_cost, format_tokens
 from necli.interfaces.shared.time import format_local
 
 
@@ -109,7 +109,8 @@ def build_export_markdown(session: Session) -> str:
             f"**Created:** {format_local(ts=session.created_at)}",
             f"**Updated:** {format_local(ts=session.updated_at)}",
             "",
-            f"**Tokens:** {tokens_line}",
+            f"**Tokens:** {tokens_line}  ",
+            f"**Total cost:** ≈{format_cost(cost=session.total_cost)}",
         )
     )
     blocks: list[tuple[float, int, str]] = []

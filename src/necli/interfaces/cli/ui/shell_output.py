@@ -174,7 +174,7 @@ class ShellOutputMixin:
                 continue
 
             if dynamic_key == "working" and chunks:
-                chunks.append("\n\n")
+                chunks.append("\n")
             elif dynamic_key == "plan" and "working" in self._dynamic and chunks:
                 chunks.append("\n")
 

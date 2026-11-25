@@ -51,8 +51,13 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
                 if settings["tools"] is not None:
                     tools = tuple(settings["tools"])
 
+                check_rounds = settings.get("check_rounds", 2)
+
+                if type(check_rounds) is not int or check_rounds < 1:
+                    raise ValueError("check_rounds must be a positive integer")
+
                 return AgentPreset(name=name, description=description, base=base, body=body.strip(), path=preset_dir,
-                                   model=settings["model"], effort=settings["effort"], tools=tools, system=True)
+                                   model=settings["model"], effort=settings["effort"], tools=tools, system=True, check_rounds=check_rounds)
         else:
             if not preset_file.is_file():
                 return None
@@ -133,17 +138,31 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
         return AgentPreset(name=preset_dir.name, description=normalized_description, path=preset_dir, model=normalized_model,
                            body=normalized_body, base=base, effort=effort, tools=tools)
 
-    def configure(self, *, name: str, model: str | None, effort: str, tools: tuple[str, ...] | None) -> AgentPreset:
+    def configure(self, *, name: str, model: str | None, effort: str, tools: tuple[str, ...] | None, check_rounds: int | None = None) -> AgentPreset:
         """Save execution settings separately from immutable system prompts"""
         preset = self.load(name=name)
 
         if preset is None:
             raise ValueError(f"Unknown role: {name}")
 
+        if check_rounds is not None:
+            if not preset.system or preset.name != "verify":
+                raise ValueError("check_rounds is only configurable for the verify system role")
+
+            if type(check_rounds) is not int or check_rounds < 1:
+                raise ValueError("check_rounds must be a positive integer")
+        else:
+            check_rounds = preset.check_rounds
+
         if preset.system:
             settings_file = preset.path / "settings.json"
             settings_file.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(path=settings_file, text=json.dumps(obj={"model": model, "effort": effort, "tools": tools}, ensure_ascii=False, indent=2) + "\n")
+            settings = {"model": model, "effort": effort, "tools": tools}
+
+            if preset.name == "verify":
+                settings["check_rounds"] = check_rounds
+
+            atomic_write_text(path=settings_file, text=json.dumps(obj=settings, ensure_ascii=False, indent=2) + "\n")
             return self.load(name=name)
 
         return self.create(name=preset.path.name, description=preset.description, body=preset.body, model=model,

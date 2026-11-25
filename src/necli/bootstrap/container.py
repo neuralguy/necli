@@ -42,7 +42,7 @@ from necli.infrastructure.tools.runtime.result_cache import ResultCache
 class ApplicationContainer:
     """Own shared runtime infrastructure and create fully composed agent runs"""
 
-    def __init__(self, *, runtime: AgentRuntime, session_service: SessionService, skill_repository: SkillRepository, prompt_builder: PromptBuilder, prompt_assembler_factory: Callable[..., PromptContextAssembler], run_tools: RunToolServicesFactory, conversation_factory: Callable[..., ModelConversation], hooks: HookPort, token_counter: TokenCounter, session_notes: SessionNotesRepository, file_state: FileStateReader, skill_configurator: Callable | None = None) -> None:
+    def __init__(self, *, runtime: AgentRuntime, session_service: SessionService, skill_repository: SkillRepository, prompt_builder: PromptBuilder, prompt_assembler_factory: Callable[..., PromptContextAssembler], run_tools: RunToolServicesFactory, conversation_factory: Callable[..., ModelConversation], hooks: HookPort, token_counter: TokenCounter, session_notes: SessionNotesRepository, file_state: FileStateReader) -> None:
         """Store required application collaborators"""
         self.runtime = runtime
         self.session_service = session_service
@@ -55,7 +55,6 @@ class ApplicationContainer:
         self.token_counter = token_counter
         self.session_notes = session_notes
         self.file_state = file_state
-        self.skill_configurator = skill_configurator
 
     def create_agent_run(self, *, provider_id: str, model_id: str, display_name: str, working_directory: str, mode: str = "agent", session: Session | None = None, api_session: ApiSession | None = None, event_sink: EventSink | None = None, permission_policy: PermissionPolicy | None = None, subagent_max_concurrency: int = 12, interaction_port: UserInteractionPort | None = None, delivery=None, continuation=None, working_round: Callable | None = None, background: bool = False) -> AgentRun:
         """Create a run with fresh per-run services"""
@@ -92,8 +91,6 @@ class ApplicationContainer:
             active_continuation = unrecorded_continuation
 
         skill_service = create_skill_service(repository=self.skill_repository, diagnostics=self.runtime.diagnostics)
-        if self.skill_configurator is not None:
-            self.skill_configurator(service=skill_service, mode=mode, model=selection)
 
         return AgentRun(runtime=self.runtime, model=selection, working_directory=directory, mode=AgentMode(value=mode), session=session, conversation=conversation, event_sink=sink, permission_policy=permission_policy, subagent_max_concurrency=subagent_max_concurrency, interaction_port=interaction_port, delivery=active_delivery, continuation=active_continuation, working_round=working_round, background=background, hooks=self.hooks, result_cache=result_cache, token_counter=self.token_counter, session_notes=self.session_notes, file_state=self.file_state, prompt_assembler=assembler, prompt_builder=self.prompt_builder, run_tools=self.run_tools, plan_service=create_plan_service(directory=plan_directory), session_service=self.session_service, skills=skill_service)
 

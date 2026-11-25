@@ -4,6 +4,33 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.16.0] — 2026-10-27
+
+Version 3.16 introduces automatic verification and complexity-based model routing
+
+### Added
+
+- **Automatic `verify` for implementation tasks**, with a reworked subagent schema and prompts
+- **Automatic complexity-based model selection in routers**, re-evaluated per user message
+- **Cost in `/export`**
+- **The current model in every working-block status**
+- `grep`, `read`, and `shell` for the swarm agent
+
+### Changed
+
+- The phase block display was improved and routers left the input header
+- `AGENTS.md` records the commit-after-fix rule and is no longer tracked
+
+### Fixed
+
+- Fixed text ordering before tool calls and the extra blank line before the working block
+- Fixed the router-selected model shown in the working block
+- Fixed waiting-panel reset on session change
+
+### Removed
+
+- Removed the `deep-research` skill
+
 ## [3.15.1] — 2026-10-26
 
 Version 3.15.1 stabilizes plugins, statistics, SVG reading, and Telegram delivery

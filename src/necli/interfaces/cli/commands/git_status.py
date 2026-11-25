@@ -254,7 +254,7 @@ def build_status_line(state, extra: str = "") -> str:
 
     provider_prefix = ""
 
-    if api_id:
+    if api_id and api_id != "routers":
         provider_prefix = f"{api_id}{settings.get(key='symbols.separator')}"
 
     provider_section = f"{provider_prefix}{state.cur_model}{provider_balance}"

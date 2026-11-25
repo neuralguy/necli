@@ -29,7 +29,6 @@ from necli.interfaces.cli.commands.git_status import build_status_line
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.core.ports.events import CompositeEventSink
-from necli.resources.prompts.notices import build_mode_switch_notice
 from necli.interfaces.cli.commands.agent_presentation import create_run_presenter
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.file_context import expand_at_references
@@ -164,10 +163,6 @@ async def _run_turn(
         if state.shell is not None:
             state.shell.print_static(renderable=f"[{state.shell.ui.settings.get(key='styles.secondary')}]{state.shell.ui.settings.get(key='symbols.context_files')} {state.shell.localization.t(key='send.context_files', files=files_str)}[/]")
         agent_message = file_context_block + "\n\n" + agent_message
-
-    if state.mode_state["changed"]:
-        agent_message = build_mode_switch_notice(mode=state.mode_state["mode"]) + "\n\n" + agent_message
-        state.mode_state["changed"] = False
 
     history_for_msg = None
 

@@ -144,23 +144,6 @@ def make_subagent_worker_resources(
     return child_catalog, model_access, make_worker_executor
 
 
-def configure_subagent_skill(*, context) -> None:
-    """Bind an up-to-date, mode-specific skill view to this agent run."""
-    if context.skills is None or context.mode not in {"agent", "swarm"}:
-        return
-
-    def render(skill):
-        """Read the delegation instructions for the current mode"""
-        variant = skill.path / f"{context.mode}.md"
-
-        if variant.is_file():
-            return variant.read_text(encoding="utf-8").strip()
-
-        return skill.body.strip()
-
-    context.skills.configure_subagents(mode=context.mode, renderer=render)
-
-
 def make_subagent_handler_factory(
     *, registry, settings, hooks, diagnostics, cancellation_factory, memory_repository,
     background_process_control, model_gateway, model_routes, providers,
@@ -172,7 +155,6 @@ def make_subagent_handler_factory(
     provisioner = create_workspace_provisioner()
 
     def factory(*, context, model, catalog, executor, background):
-        configure_subagent_skill(context=context)
         child_catalog, model_access, make_worker_executor = make_subagent_worker_resources(
             context=context, registry=registry, settings=settings, hooks=hooks,
             diagnostics=diagnostics, memory_repository=memory_repository,
@@ -194,7 +176,7 @@ def make_subagent_handler_factory(
             build_system_extension=build_subagent_system_extension,
             catalog=child_catalog, executor_factory=make_worker_executor,
             foreground_timeout_seconds=SUBAGENT_FOREGROUND_TIMEOUT_SECONDS,
-            diagnostics=diagnostics, mode=context.mode, skill_service=context.skills,
+            diagnostics=diagnostics, mode=context.mode,
         )
         return tool.execute
 

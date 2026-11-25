@@ -8,8 +8,8 @@ from necli.core.ports.user_prompts import UserPromptRepository
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.credentials import add_key_flow, key_action_flow, show_keys
-from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
+from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.models_menu import flow_model_filter, select_model, show_models
 from necli.interfaces.telegram.parameters import (
     create_role_flow,
@@ -49,14 +49,17 @@ from necli.interfaces.telegram.routers_menu import (
     create_router_flow,
     delete_router,
     flow_router_filter,
+    move_route,
     remove_route,
     rename_router_flow,
+    router_decision_flow,
+    router_guidance_flow,
     router_timeout_flow,
+    select_router_mode,
     show_router_detail,
     show_routers,
     show_routes,
     toggle_router,
-    toggle_router_parallel,
 )
 from necli.interfaces.telegram.status import apply_mode, hard_stop, show_mode
 from necli.interfaces.telegram.subagent_views import TelegramSubagentViews
@@ -228,7 +231,20 @@ async def route_callback(
         return
 
     if data.startswith("rtrmode:"):
-        await toggle_router_parallel(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization)
+        state.spawn(coro=select_router_mode(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization))
+        return
+
+    if data.startswith("rtrdecision:"):
+        state.spawn(coro=router_decision_flow(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization))
+        return
+
+    if data.startswith("rtrhint:"):
+        state.spawn(coro=router_guidance_flow(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization))
+        return
+
+    if data.startswith("rtrmove:"):
+        _, router_id, index, offset = data.split(":")
+        await move_route(cb=cb, router_id=router_id, index=int(index), offset=int(offset), services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("rtren:"):

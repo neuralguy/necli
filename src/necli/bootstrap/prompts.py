@@ -64,8 +64,12 @@ def build_subagent_system_extension(
     if preset_body:
         prompt += f"{subagents.PRESET}{preset_name} ━━━\n{preset_body}\n"
 
-    if role == "verify" and goal_items:
-        prompt += subagents.ACCEPTANCE
+    if goal_items:
+        prompt += "\nACCEPTANCE CRITERIA\n"
+
+        if role == "verify":
+            prompt += "Check each requirement and report exactly these IDs in GOAL:\n"
+
         prompt += "".join(f"[{key}] {criterion}\n" for key, criterion in goal_items)
 
     if brief:

@@ -121,16 +121,27 @@ async def show_router_detail(cb, router_id: str, *, services: FrontendServices, 
     if not enabled:
         toggle_key = "tgm.toggle_enable"
 
-    mode_key = "routers.sequential"
+    mode_key = f"routers.{router['mode']}"
 
-    if router.get("parallel", False):
-        mode_key = "routers.parallel"
     timeout_label = localization.t(key="routers.timeout_off")
 
     if router.get("timeout_seconds") is not None:
         timeout_label = f"{router['timeout_seconds']:g} s"
 
     rows = [[(localization.t(key=toggle_key), f"rttgl:{router_id}"), (localization.t(key="tgm.rename_btn"), f"rtren:{router_id}")], [(clip(text=routes_label, limit=BUTTON_LABEL_LIMIT), f"rtroutes:{router_id}")], [(f"{localization.t(key='routers.timeout')}: {timeout_label}", f"rtrtime:{router_id}")], [(localization.t(key=mode_key), f"rtrmode:{router_id}")], [(localization.t(key="tgm.delete_btn"), f"rtrdel:{router_id}")], back_row(target="menu:routers", localization=localization)]
+
+    if router["mode"] == "automatic":
+        lines.append(escape_html(value=localization.t(key="routers.strength_order")))
+        decision_label = localization.t(key="routers.use_helper")
+
+        if router["decision_route"] is not None:
+            decision_label = _route_title(route=router["decision_route"], services=services)
+
+        lines.append(f"{localization.t(key='routers.decision_model')}: {escape_html(value=decision_label)}")
+        lines.append(escape_html(value=router["routing_hint"]))
+        rows.insert(-1, [(localization.t(key="routers.decision_model"), f"rtrdecision:{router_id}")])
+        rows.insert(-1, [(localization.t(key="routers.routing_hint"), f"rtrhint:{router_id}")])
+
     await bridge.edit_inline_message(callback_query=cb, text="\n".join(lines), reply_markup=build_inline_keyboard(rows=rows))
 
 
@@ -155,6 +166,12 @@ async def show_routes(cb, router_id: str, *, services: FrontendServices, bridge:
 
         if len(router["routes"]) > 1:
             rows.append([(f"✕ {clip(text=title, limit=BUTTON_LABEL_LIMIT - 2)}", f"rtrm:{router_id}:{index}")])
+
+        if index > 0:
+            rows.append([(localization.t(key="routers.move_up"), f"rtrmove:{router_id}:{index}:-1")])
+
+        if index + 1 < len(router["routes"]):
+            rows.append([(localization.t(key="routers.move_down"), f"rtrmove:{router_id}:{index}:1")])
 
     rows.append([(localization.t(key="tgm.add_btn"), f"rtadd:{router_id}")])
     rows.append(back_row(target=f"rtrsel:{router_id}", localization=localization))
@@ -238,7 +255,7 @@ async def router_timeout_flow(cb, router_id: str, *, services: FrontendServices,
             if timeout_seconds == 0:
                 timeout_seconds = None
 
-            services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values={"timeout_seconds": timeout_seconds, "parallel": router.get("parallel", False)}))
+            services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values={"timeout_seconds": timeout_seconds}))
         except ValueError:
             hint = localization.t(key="routers.timeout_invalid")
             continue
@@ -249,15 +266,88 @@ async def router_timeout_flow(cb, router_id: str, *, services: FrontendServices,
     await show_router_detail(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def toggle_router_parallel(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
-    """Toggle simultaneous requests for a router"""
-    router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
+async def select_router_mode(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
+    """Select the router execution mode from an explicit menu"""
+    modes = ("sequential", "parallel", "automatic")
+    hint = "\n".join(f"{index + 1}. {localization.t(key=f'routers.{mode}')}" for index, mode in enumerate(modes))
 
-    if router is not None:
-        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values={"timeout_seconds": router.get("timeout_seconds"), "parallel": not router.get("parallel", False)}))
+    while True:
+        raw = await ask_value(hint_html=hint, bridge=bridge, state=state, localization=localization)
+
+        if raw is None:
+            break
+
+        if raw.strip() not in {"1", "2", "3"}:
+            hint = f"{localization.t(key='routers.invalid_choice')}\n{hint}"
+            continue
+
+        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values={"mode": modes[int(raw.strip()) - 1]}))
+        _refresh_router_runtime(services=services)
+        break
+
+    await show_router_detail(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
+
+
+async def router_guidance_flow(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
+    """Edit optional task-specific model selection guidance"""
+    raw = await ask_value(hint_html=localization.t(key="routers.routing_hint_prompt"), bridge=bridge, state=state, localization=localization)
+
+    if raw is not None:
+        hint = raw.strip()
+
+        if hint == "-":
+            hint = ""
+
+        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values={"routing_hint": hint}))
         _refresh_router_runtime(services=services)
 
     await show_router_detail(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
+
+
+async def router_decision_flow(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
+    """Select a non-composite decision model or the dynamic helper default"""
+    available = []
+
+    for provider in services.providers.list_providers():
+        if not provider.enabled or provider.descriptor.capabilities.composite:
+            continue
+
+        for model in provider.models:
+            available.append({"provider_id": provider.descriptor.id, "model_id": model.model_id})
+
+    labels = [localization.t(key="routers.decision_pick_prompt"), f"0. {localization.t(key='routers.use_helper')}"]
+    labels.extend(f"{index + 1}. {escape_html(value=_route_title(route=route, services=services))}" for index, route in enumerate(available))
+    hint = "\n".join(labels)
+
+    while True:
+        raw = await ask_value(hint_html=hint, bridge=bridge, state=state, localization=localization)
+
+        if raw is None:
+            break
+
+        text = raw.strip()
+
+        if not text.isdecimal() or not 0 <= int(text) <= len(available):
+            hint = f"{localization.t(key='routers.invalid_choice')}\n{hint}"
+            continue
+
+        route = None
+
+        if int(text):
+            route = available[int(text) - 1]
+
+        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values={"decision_route": route}))
+        _refresh_router_runtime(services=services)
+        break
+
+    await show_router_detail(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
+
+
+async def move_route(cb, router_id: str, index: int, offset: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
+    """Reorder router candidates by their relative strength"""
+    services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_move", values={"index": index, "offset": offset}))
+    _refresh_router_runtime(services=services)
+    await show_routes(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
 async def remove_route(cb, router_id: str, index: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:

@@ -52,7 +52,7 @@ class SubagentActivity:
                 run["results"] = [asdict(obj=result) for result in event.results]
 
                 for worker in run["workers"]:
-                    if worker["status"] in {"pending", "queued", "running"}:
+                    if worker["status"] in {"pending", "queued", "running", "waiting"}:
                         worker["status"] = "cancelled"
                         worker["finished_at"] = run["finished_at"]
 
@@ -81,6 +81,10 @@ class SubagentActivity:
             elif event.kind == "started":
                 worker["status"] = "running"
                 worker["started_at"] = time.time()
+            elif event.kind == "waiting":
+                worker["status"] = "waiting"
+            elif event.kind == "resumed":
+                worker["status"] = "running"
             elif event.kind == "chunk":
                 worker["output"] += event.text
             elif event.kind == "usage":
@@ -117,7 +121,7 @@ class SubagentActivity:
                     states = {worker["status"] for worker in workers}
                     status = "finished"
 
-                    if states & {"running", "queued"}:
+                    if states & {"running", "queued", "waiting"}:
                         status = "running"
                     elif "pending" in states:
                         status = "pending"

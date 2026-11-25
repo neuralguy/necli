@@ -51,6 +51,7 @@ class StreamProjection:
                     self.block_streamer.finalize()
                 self._stop_live()
                 self._flush_reasoning()
+                self._store_text()
                 shell = get_shell()
                 if shell is not None:
                     shell.invalidate()

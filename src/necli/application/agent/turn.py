@@ -81,6 +81,7 @@ class AgentTurn:
         self._is_interrupted = is_interrupted
         self.state = TurnState.CREATED
         self.history: list[TurnState] = [self.state]
+        self.routing_state: dict[str, list[dict]] = {}
 
     def transition_to(self, next_state: TurnState) -> None:
         """Move the turn to a permitted lifecycle state"""

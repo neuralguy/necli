@@ -11,6 +11,7 @@ from necli.application.agent.requests import AgentRunRequest
 from necli.application.agent.interactive_lifecycle import LiveDelivery
 from necli.application.agent.interactive_services import recorded_continuation
 from necli.application.agent.main_lifecycle import start_working_round
+from necli.application.agent.working import finish_working_round
 from necli.application.history_mapper import restore_api_session_history
 from necli.interfaces.cli.commands.helpers import (
     _build_welcome_panel,
@@ -295,12 +296,14 @@ def _handle_poke(state: InteractiveState, question: str) -> None:
 async def _detach_previous_session_background(state: InteractiveState) -> None:
     """Prevent old-session subagent and shell completions reaching another chat."""
     agent_run = state.agent_run
+
     if agent_run is None:
         return
+
     state.background_resume_blocked = True
     await stop_background_subagent_tasks(ctx=agent_run.context)
     agent_run.runtime.background.discard_delivery()
-    agent_run.context.waiting_for_background = False
+    finish_working_round(ctx=agent_run.context, force=True, outcome="stopped")
 
 
 async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> None:
@@ -444,13 +447,13 @@ async def _handle_compress(state: InteractiveState, *, preserve_pending: bool = 
 async def _handle_new_chat(state: InteractiveState) -> None:
     """Replace the current conversation with a new empty session"""
     _diagnose(state=state, level="info", event_name="terminal.new_chat_start", message="New chat started")
-    state.projection.render_store.clear()
     agent_run = state.agent_run
 
     if agent_run is not None:
         await _detach_previous_session_background(state=state)
 
     state.save_session()
+    state.projection.render_store.clear()
 
     if agent_run is None:
         raise RuntimeError("Cannot reset chat without an owned agent run")

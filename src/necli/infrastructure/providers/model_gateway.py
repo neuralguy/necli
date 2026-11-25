@@ -10,9 +10,11 @@ from typing import Any
 
 from necli.infrastructure.providers._retry import stream_with_throttle_retry, with_throttle_retry
 from necli.infrastructure.providers.base import BaseProvider, _RetryableStreamError
+from necli.infrastructure.providers.router_provider import RouterProvider
 from necli.infrastructure.providers.tool_schemas import _to_strict_tool
 from necli.core.model_mapper import content_to_text, map_model_message, map_token_usage
 from necli.core.models.agent import ModelSelection
+from necli.core.models.agent_events import RoundProgressEvent
 from necli.core.models.messages import ModelMessage
 from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from necli.core.models.providers import ModelCapabilities
@@ -210,6 +212,10 @@ class ProviderModelConversation:
         options = _provider_defaults(settings=self.settings) | dict(request.generation_options)
         parameters = {name: getattr(request.parameters, name) for name in ("temperature", "max_tokens", "top_p") if getattr(request.parameters, name) is not None}
         options.update(parameters)
+
+        if isinstance(self._provider, RouterProvider):
+            options["routing_state"] = request.routing_state
+
         tools = [_to_strict_tool(tool=tool) for tool in request.metadata.get("provider_tools", ())]
 
         if tools:
@@ -218,18 +224,33 @@ class ProviderModelConversation:
         if request.system_prompt and not request.native_messages:
             messages.insert(0, SystemMessage(content=request.system_prompt))
 
+        displayed_model = ""
+
+        def publish_model() -> None:
+            """Publish a changed request model before its visible output"""
+            nonlocal displayed_model
+            model = self._provider.selected_model
+
+            if sink is not None and model != displayed_model:
+                displayed_model = model
+                sink.emit(event=RoundProgressEvent(kind="model", model=model))
+
         async def on_text(value: str) -> None:
             """Publish a cumulative text update and await its consumption"""
+            publish_model()
             consumed = asyncio.get_running_loop().create_future()
             queue.put_nowait((TextDelta(text=value), consumed))
             await consumed
 
         def on_reasoning(value: str) -> None:
             """Publish a cumulative reasoning update"""
+            publish_model()
             queue.put_nowait(ReasoningDelta(text=value))
 
         def on_tools(value: list) -> None:
             """Publish provider tool-call fragments"""
+            publish_model()
+
             for tool in value:
                 queue.put_nowait(ToolCallDelta(index=tool.get("index", 0), id=tool.get("id") or "", name=tool.get("name") or "", args_chunk=tool.get("args") or "", reset=tool.get("reset", False), confirmed=tool.get("confirmed", False)))
 
@@ -262,6 +283,7 @@ class ProviderModelConversation:
                     if text:
                         await on_text(value=text)
 
+                publish_model()
                 usage_info = _response_usage(response=result)
 
                 if usage_info.get("cache_read") or usage_info.get("cache_creation"):

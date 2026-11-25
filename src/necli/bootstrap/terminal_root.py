@@ -7,7 +7,6 @@ import mimetypes
 import os
 from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pymupdf
@@ -51,7 +50,7 @@ from necli.bootstrap.prompts import create_prompt_context_assembler
 from necli.bootstrap.providers import create_provider_services
 from necli.bootstrap.run_tools import RegistryRunToolServicesFactory, _handler_directory
 from necli.bootstrap.session import create_session_service
-from necli.bootstrap.subagents import make_subagent_handler_factory, configure_subagent_skill
+from necli.bootstrap.subagents import make_subagent_handler_factory
 from necli.bootstrap.terminal_actions import bind_terminal_actions
 from necli.bootstrap.terminal_launcher import bind_interactive_invocation
 from necli.bootstrap.terminal_shell import bind_terminal_shell
@@ -147,7 +146,7 @@ def _build_invocation(*, headless: bool):
     prompt_builder = PromptBuilder(templates=PromptTemplates(
         role=base.ROLE, role_enforcement=base.ROLE_ENFORCEMENT,
         base=base.BASE, mode_planning=base.MODE_PLANNING,
-        mode_swarm=base.MODE_SWARM, subagents_guide=base.SUBAGENTS_GUIDE,
+        subagents_agent=base.SUBAGENTS_AGENT, subagents_swarm=base.SUBAGENTS_SWARM,
     ))
     assembler_factory = partial(
         create_prompt_context_assembler, settings=settings, user_prompts=user_prompts,
@@ -204,17 +203,12 @@ def _build_invocation(*, headless: bool):
         background_process_control=background,
         subagent_handler_factory=subagent_handlers,
     )
-    def configure_skills(*, service, mode, model):
-        configure_subagent_skill(
-            context=SimpleNamespace(skills=service, mode=mode),
-        )
-
     container = ApplicationContainer(
         runtime=runtime, session_service=sessions, skill_repository=skills,
         prompt_builder=prompt_builder, prompt_assembler_factory=assembler_factory,
         run_tools=tools, conversation_factory=make_conversation, hooks=hooks,
         token_counter=token_counter, session_notes=FileSessionNotesRepository(),
-        file_state=WorkspaceFileStateReader(), skill_configurator=configure_skills,
+        file_state=WorkspaceFileStateReader(),
     )
     if headless:
         lifecycle.initialize_data()

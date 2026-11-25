@@ -178,8 +178,10 @@ class TelegramProjection:
                 buffer.total_tokens += input_tokens + output_tokens
             elif event.kind == "queued":
                 buffer.status = "queued"
-            elif event.kind == "started":
+            elif event.kind in {"started", "resumed"}:
                 buffer.status = "starting"
+            elif event.kind == "waiting":
+                buffer.status = "waiting"
             elif event.kind == "iteration":
                 if buffer.streaming_text.strip():
                     buffer.response_history[buffer.iteration] = buffer.streaming_text

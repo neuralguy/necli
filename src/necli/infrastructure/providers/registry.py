@@ -236,6 +236,27 @@ class ProviderRegistry:
         with self._lock:
             return dict(self._definitions)
 
+    def resolve_router_decision(self, *, route: dict | None) -> tuple[BaseProvider, int]:
+        """Resolve an explicit decision model or the current helper without recursion"""
+        if route is None:
+            route = {
+                "provider_id": self._settings.get(key="helper_provider", default=""),
+                "model_id": self._settings.get(key="helper_model", default=""),
+            }
+
+        definition = self.get_definition(provider_id=route["provider_id"])
+
+        if definition is None or not definition.enabled:
+            raise ValueError("Router decision provider is unavailable")
+
+        model = definition.get_model_info(model_id=route["model_id"])
+
+        if model is None:
+            raise ValueError("Router decision model is unavailable")
+
+        provider = self.resolve_child_provider(provider_id=definition.id, model_id=model.id, max_tokens=128)
+        return provider, model.context_window
+
     def resolve_child_provider(self, *, provider_id: str, model_id: str, **kwargs: Any) -> BaseProvider:
         """Resolve a non-composite child without recursive router construction"""
         definition = self.get_definition(provider_id=provider_id)
@@ -436,7 +457,7 @@ class ProviderRegistry:
         return plugin.factory(definition=defn, model_id=model_id, configuration=self._configuration, **kwargs)
 
 
-def build_builtin_plugins(*, configuration: ApiConfiguration, route_resolver: Callable[..., BaseProvider]) -> list[ProviderPlugin]:
+def build_builtin_plugins(*, configuration: ApiConfiguration, route_resolver: Callable[..., BaseProvider], decision_resolver: Callable[..., tuple[BaseProvider, int]]) -> list[ProviderPlugin]:
     """Build the builtin transport plugin descriptors with explicitly bound collaborators"""
     discovery = partial(discover_models, configuration=configuration)
 
@@ -445,7 +466,7 @@ def build_builtin_plugins(*, configuration: ApiConfiguration, route_resolver: Ca
         ProviderPlugin(
             provider_types=("router",),
             api_formats=(),
-            factory=partial(create_router_provider, route_resolver=route_resolver),
+            factory=partial(create_router_provider, route_resolver=route_resolver, decision_resolver=decision_resolver),
             auth_kind="none",
             configurable=False,
             composite=True,

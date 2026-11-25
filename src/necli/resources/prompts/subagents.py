@@ -34,7 +34,6 @@ Write only paths and inclusive one-based ranges in CODE using the exact path - N
 """
 
 PRESET = "\n━━━ AGENT PRESET: "
-ACCEPTANCE = "\n━━━ ACCEPTANCE CRITERIA ━━━\nCheck each requirement and report exactly these IDs in GOAL:\n"
 BRIEF = "\n━━━ PHASE BRIEF ━━━\nFollow ONLY the numbered task assigned in your task prompt, the other sections belong to peers.\n"
 DEPENDENCIES = "\n━━━ DEPENDENCY RESULTS ━━━\nThese tasks already finished. Use their entire final results as context:\n"
 COMPLETION = "Only explicitly declared dependencies grant access to preceding results.\nAnswer only in English.\n"

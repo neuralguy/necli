@@ -66,7 +66,7 @@ class InteractiveState:
     current_ctx: object = None
 
     mode_state: dict = field(
-        default_factory=lambda: {"mode": "agent", "changed": False}
+        default_factory=lambda: {"mode": "agent"}
     )
     welcome_meta: dict = field(default_factory=dict)
     compressed_at: float = 0.0

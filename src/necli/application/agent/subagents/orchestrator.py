@@ -20,7 +20,7 @@ from necli.core.models.agent import ModelSelection
 from necli.core.models.provider_messages import HumanMessage
 from necli.core.models.agent_events import SubagentProgressEvent, SubagentWorkerRegistered
 from necli.core.models.subagents import SubagentResult, SubagentTask
-from necli.core.models.workspace import MergeConflict, WorkspaceHandoff, WorkspaceLease, WorkspaceSetupError
+from necli.core.models.workspace import WorkspaceHandoff, WorkspaceLease, WorkspaceSetupError
 from necli.core.ports.cancellation import SubagentControlPort
 from necli.core.ports.events import EventSink
 from necli.core.ports.diagnostics import DiagnosticSink
@@ -82,6 +82,12 @@ class SubagentOrchestrator:
         self._integration_slot = 1000
         self._next_worker_index = 0
         self._retained_worktrees: dict[str, dict[str, str]] = {}
+
+    def _allocate_worker_index(self) -> int:
+        """Allocate a visible worker slot shared by automatic execution stages"""
+        index = self._next_worker_index
+        self._next_worker_index += 1
+        return index
 
     def _register_worker(self, *, worker: _ApiSubagentRunner, label: str, phase: str) -> None:
         """Give an automatic worker a unique visible slot before any model request."""
@@ -547,7 +553,8 @@ class SubagentOrchestrator:
                 model_access=self._model_access, routes=self._routes, providers=self._providers,
                 prompt_assembler_factory=self._prompt_assembler_factory, prompt_builder=self._prompt_builder,
                 build_system_extension=self._build_system_extension, catalog=self._catalog,
-                executor_factory=self._executor_factory,
+                executor_factory=self._executor_factory, auxiliary_leases=self._integration_leases,
+                allocate_worker_index=self._allocate_worker_index,
                 foreground_timeout_seconds=self._foreground_timeout_seconds, diagnostics=self._diagnostics,
                 merge_dependencies=(
                     lambda sources, completed: self._merge_dependencies(
@@ -555,6 +562,10 @@ class SubagentOrchestrator:
                     )
                 ) if self._isolate else None,
             )
+            if self._isolate and any(result.error for result in results):
+                self.merge_status = "merge: not published; task execution or verification failed"
+                return results
+
             if self._isolate:
                 eligible = [
                     leases[index] for index, result in enumerate(results)

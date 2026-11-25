@@ -60,6 +60,7 @@ def _finished_header(
     outcome: str = _FINISH_WORKED,
     *,
     stopping: bool = False,
+    model: str = "",
 ) -> Text:
     """Build the completed-turn header used by live rendering and replay"""
     if outcome == _FINISH_INTERRUPTED:
@@ -86,15 +87,23 @@ def _finished_header(
     header = Text()
     header.append(icon, style=f"{ui_for_render().get(path='styles.strong')} {color}")
     header.append(label, style=f"{ui_for_render().get(path='styles.strong')} {color}")
+
+    if model:
+        header.append(f" ({model})", style=ui_for_render().get(path="styles.secondary"))
+
     header.append(f" {format_duration(seconds=elapsed)}", style=ui_for_render().get(path="styles.secondary"))
     return header
 
 
-def _waiting_header(elapsed: float) -> Text:
+def _waiting_header(elapsed: float, *, model: str = "") -> Text:
     """Build the header for a turn awaiting background work"""
     header = Text()
     header.append(ui_for_render().get(path="symbols.waiting") + " ", style=f"{ui_for_render().get(path='styles.strong')} {t(role='dim_text')}")
     header.append(tr(key="status.waiting"), style=f"{ui_for_render().get(path='styles.strong')} {t(role='dim_text')}")
+
+    if model:
+        header.append(f" ({model})", style=ui_for_render().get(path="styles.secondary"))
+
     header.append(f" {format_duration(seconds=elapsed)}", style=ui_for_render().get(path="styles.secondary"))
     return header
 
@@ -375,14 +384,14 @@ class WorkingRound:
     def render(self, *, final: bool = False) -> Group:
         """Build the live or completed status rendering"""
         if final:
-            header = _finished_header(elapsed=self.elapsed, outcome=self.outcome)
+            header = _finished_header(elapsed=self.elapsed, outcome=self.outcome, model=self.model)
         else:
             live_outcome = self._interrupt_outcome()
 
             if live_outcome != _FINISH_WORKED:
-                header = _finished_header(elapsed=self.elapsed, outcome=live_outcome, stopping=live_outcome == _FINISH_STOPPED)
+                header = _finished_header(elapsed=self.elapsed, outcome=live_outcome, stopping=live_outcome == _FINISH_STOPPED, model=self.model)
             elif self.waiting:
-                header = _waiting_header(elapsed=self.elapsed)
+                header = _waiting_header(elapsed=self.elapsed, model=self.model)
             else:
                 header = Text()
 
@@ -390,6 +399,9 @@ class WorkingRound:
                     header.append(self.retry_status, style=f"{ui_for_render().get(path='styles.strong')} {t(role='warning')}")
                 else:
                     header.append_text(self._shimmer())
+
+                if self.model:
+                    header.append(f" ({self.model})", style=ui_for_render().get(path="styles.secondary"))
 
                 header.append(f" {format_duration(seconds=self.elapsed)}", style=ui_for_render().get(path="styles.secondary"))
 
@@ -471,6 +483,7 @@ class WorkingRound:
         output_tokens = self.output_tokens + self.estimated_output_tokens + self.token_estimate
         output_estimated = bool(self.estimated_output_tokens or self.token_estimate)
         summary = {
+            "model": self.model,
             "elapsed": self.elapsed,
             "ai_requests": self.ai_requests,
             "calls": self.call_count,
@@ -495,7 +508,7 @@ class WorkingRound:
                     {
                         key: summary[key]
                         for key in (
-                            "elapsed", "ai_requests", "calls", "cache_read_tokens",
+                            "model", "elapsed", "ai_requests", "calls", "cache_read_tokens",
                             "input_tokens", "output_tokens", "output_estimated", "outcome",
                             "subagent_input_tokens", "subagent_output_tokens", "subagent_cache_read_tokens",
                             "subagent_ai_requests", "subagent_calls",

@@ -16,7 +16,7 @@ from necli.application.agent.context import AgentContext
 from necli.application.sessions.session import Session
 from collections.abc import Awaitable, Callable
 from necli.application.agent.stream_execution import StreamExecutionState
-from necli.application.agent.turn import mark_model_request, mark_response_processing
+from necli.application.agent.turn import current_agent_turn, mark_model_request, mark_response_processing
 from necli.application.agent.working import finish_working_round
 
 
@@ -42,7 +42,13 @@ class StreamRequestAdapter(ModelRequestPort):
         if self.on_prepare_request is not None:
             self.canonical_request = replace(self.canonical_request, system_prompt=await self.on_prepare_request())
 
-        request = replace(self.canonical_request, tools=tuple(schemas))
+        turn = current_agent_turn()
+        routing_state = self.canonical_request.routing_state
+
+        if turn is not None:
+            routing_state = turn.routing_state
+
+        request = replace(self.canonical_request, tools=tuple(schemas), routing_state=routing_state)
         response, state = await self._process(request=request, iteration=iteration)
         self.execution_state = state
         return response
@@ -102,7 +108,7 @@ class StreamRequestAdapter(ModelRequestPort):
         try:
             api_sys = request.system_prompt
             self.ctx.diagnostics.record(level="INFO", event_name="api.request.start", message="Model request started", values={"model": self.model, "tools": len(request.tools)})
-            outcome = await request_stream(conversation=self.conversation, request=request, on_event=on_event)
+            outcome = await request_stream(conversation=self.conversation, request=replace(request, event_sink=self.ctx.event_handler), on_event=on_event)
 
             if outcome.response is None:
                 if outcome.stop is not None and outcome.stop.error is not None:

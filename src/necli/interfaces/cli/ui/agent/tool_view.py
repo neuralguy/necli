@@ -327,6 +327,34 @@ def _compact_preview_content(
     tool_name: str, args: dict, result: ToolResult | None
 ) -> list | None:
     """Build rich compact-preview rows for a completed tool call"""
+    if tool_name == "subagent" and args.get("phases"):
+        rows = []
+        phases = args["phases"]
+
+        for index, phase in enumerate(iterable=phases, start=1):
+            implement = sum(task.get("role", "implement") != "scout" for task in phase["tasks"])
+            verify = sum(
+                task.get("role", "implement") != "scout" and task.get("check", False)
+                for task in phase["tasks"]
+            )
+
+            if index == len(phases):
+                branch = "└"
+            else:
+                branch = "├"
+
+            name = phase.get("name", f"Phase {index}").strip()
+            separator = ui_for_render().get(path="symbols.separator")
+            rows.append(
+                Text(
+                    f"  {branch} {name}{separator}{len(phase['tasks'])}⌕"
+                    f"{separator}{implement}⚒{separator}{verify}✓",
+                    style=t(role="dim_text"),
+                )
+            )
+
+        return rows
+
     if tool_name == "patch_file" and result is not None:
         if "No changes in" in (result.output or ""):
             return None

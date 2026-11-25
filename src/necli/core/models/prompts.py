@@ -34,8 +34,8 @@ class PromptTemplates:
     role_enforcement: str
     base: str
     mode_planning: str
-    mode_swarm: str
-    subagents_guide: str
+    subagents_agent: str
+    subagents_swarm: str
 
 
 @dataclass(frozen=True, slots=True)

@@ -291,6 +291,9 @@ class SubagentRenderer:
         if self.buffer.status == "done":
             return ui_for_render().get(path="subagent.done_emoji"), f"{ui_for_render().get(path='styles.strong')} {t(role='success')}"
 
+        if self.buffer.status == "waiting":
+            return "◷", ui_for_render().get(path="styles.secondary")
+
         if self.buffer.status == "error":
             return ui_for_render().get(path="subagent.error_emoji"), f"{ui_for_render().get(path='styles.strong')} {t(role='error')}"
 
@@ -367,6 +370,9 @@ class SubagentRenderer:
                     ),
                     style=t(role="magenta"),
                 )
+
+        if buffer.status == "waiting":
+            return Text(text=tr(key="subagent.waiting"), style=ui_for_render().get(path="styles.secondary"))
 
         if buffer.status == "queued":
             return Text(text=tr(key="subagent.queued"), style=ui_for_render().get(path="styles.secondary"))

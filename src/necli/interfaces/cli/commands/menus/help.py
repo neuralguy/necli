@@ -57,12 +57,12 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/branch": "Создать отдельную копию текущего диалога. Подходит для эксперимента, который не должен менять дальнейшую историю исходной сессии",
             "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset",
             "/sessions": "Открыть полноэкранный каталог диалогов текущей папки с поиском и закреплением. Ctrl+A показывает или скрывает остальные проекты",
-            "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown: сообщения, ответы ассистента с моделью, временем и токенами, а также вызовы инструментов с их входными данными и выводом, включая результаты фоновых команд и субагентов: завершённые вызовы по времени окончания, работающие — в конце",
+            "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown с общим количеством токенов и оценочной стоимостью сессии, включая субагентов: сообщения, ответы ассистента с моделью, временем и токенами, а также вызовы инструментов с их входными данными и выводом, включая результаты фоновых команд и субагентов: завершённые вызовы по времени окончания, работающие — в конце",
             "/compress": "Сжать старую часть контекста для модели, когда диалог стал слишком длинным. Полная история на диске не удаляется",
             "/reflect": "Попросить модель найти полезные выводы из текущей сессии и предложить обновление AGENTS.md для следующих запусков",
             "/mentor": "Включить режим наставника, выбрать его модель и автоматически проверять каждое завершённое задание до принятия результата",
             "/api": "Открыть полноэкранный каталог провайдеров. Настроить адрес, формат запросов, ключи, модели, стриминг и кэширование промпта или подключить ChatGPT OAuth",
-            "/models": "Выбрать модель, закрепить её по Ctrl+P, обновить каталоги API или настроить роутеры с таймером и одновременными запросами",
+            "/models": "Выбрать модель, закрепить её по Ctrl+P, обновить каталоги API или настроить роутеры с таймером, одновременными запросами или автоматическим выбором модели",
             "/autoprune": "Настроить автоматическую экономию контекста: повторные чтения файлов, старые результаты инструментов и сжатие истории",
             "/proxy": "Открыть настройку общего прокси, сразу установить HTTP или SOCKS URL либо отключить прокси командой /proxy off",
             "/permissions": "Открыть полноэкранный список разрешений и настроить, какие действия инструментов разрешать, запрещать или подтверждать",
@@ -92,12 +92,12 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/branch": "Create an independent copy of the current conversation before exploring a different direction",
             "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset",
             "/sessions": "Search, pin, and reopen conversations in a full-screen catalog for the current folder. Ctrl+A shows or hides other projects",
-            "/export": "Copy the complete current conversation to the clipboard as Markdown: messages, assistant replies with model, duration, and tokens, plus tool calls with their inputs and outputs, including background command results and subagents: completed calls by completion time and running calls at the end",
+            "/export": "Copy the complete current conversation to the clipboard as Markdown with total tokens and estimated session cost, including subagents: messages, assistant replies with model, duration, and tokens, plus tool calls with their inputs and outputs, including background command results and subagents: completed calls by completion time and running calls at the end",
             "/compress": "Summarize old active context when a conversation becomes too long without deleting the complete stored history",
             "/reflect": "Analyze the current session and propose reusable project guidance for AGENTS.md",
             "/mentor": "Enable mentor mode, choose its model, and review every completed task automatically until accepted",
             "/api": "Open the full-screen provider catalog to configure endpoints, API formats, credentials, models, streaming, prompt caching, and ChatGPT OAuth",
-            "/models": "Select a model, pin or unpin it with Ctrl+P, refresh API catalogs, or configure router timers and simultaneous requests",
+            "/models": "Select a model, pin or unpin it with Ctrl+P, refresh API catalogs, or configure router timers, simultaneous requests or automatic model selection once per user turn",
             "/autoprune": "Control repeated-read deduplication, old tool-result folding, context compaction, and history compression",
             "/proxy": "Open proxy settings, set an HTTP or SOCKS URL directly, or disable the proxy with /proxy off",
             "/permissions": "Open the full-screen permission list to choose which tool actions run automatically, are denied, or require confirmation",
@@ -246,7 +246,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Swarm — разделить большую работу",
-                        "Scout, implement и verify по умолчанию используют helper, автоматический merge — основную модель. Без доступного helper используется основная модель. Профиль роли переопределяет маршрут. После PASS координатор не повторяет проверку",
+                        "Главный управляет задачами через subagent, plan, poll, tasks и finish, а также может использовать read, grep и shell для изучения проекта и проверок. Правки файлов делегируются, менять файлы через shell нельзя. Scout, implement и автоматический verify используют helper, merge — основную модель. После PASS координатор не повторяет проверку",
                     ),
                     _item(
                         "Переключение",
@@ -336,15 +336,16 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Последовательные этапы",
-                        "Фазы выполняются по порядку, задачи внутри фазы могут идти параллельно. depends_on указывает, какие задачи должны завершиться перед запуском следующей. include_dependency_context=true дополнительно передаёт полный результат этих задач",
+                        "Фазы выполняются по порядку, задачи внутри фазы могут идти параллельно. depends_on автоматически передаёт результаты указанных задач из предыдущих фаз",
                     ),
                     _item(
                         "Когда не использовать",
-                        "Маленькая правка в одном месте быстрее и надёжнее выполняется основным агентом без делегирования",
+                        "В Agent маленькие правки можно делать напрямую. В Swarm главный может использовать read, grep и shell для изучения проекта и проверок, но делегирует правки файлов",
                     ),
                 ),
                 _page(
                     "Пресеты и изоляция",
+                    _item("Автоматическая проверка", "Перед implement запускается scout с code=true. check по умолчанию false. Для нетривиальной работы check=true включает verify и исправления с сохранением обоих контекстов. /agents → verify задаёт максимум проверок, по умолчанию две. Успех завершает цикл раньше. Главный не запускает verify напрямую. Критерии приёмки получают оба агента, implement во время проверки показывает часы"),
                     _item(
                         "/agents",
                         "Разделяет защищённые системные и редактируемые пользовательские роли. Для каждой настраиваются инструменты, модель и effort. Пользовательские роли наследуют конвейер и формат ответа scout, implement или verify. Пара model=default и provider=default использует настройки роли, конкретные ID переопределяют модель. Поле effort задачи переопределяет effort роли, default не передаётся провайдеру. Настройки verify применяются и к интеграционной проверке",
@@ -486,7 +487,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "/models",
-                        "Выбирает активную модель среди включённых провайдеров. Внизу списка можно одновременно обновить каталоги всех API-провайдеров с добавлением новых моделей или заменой списка, а также настроить роутеры с таймером ответа и последовательными или одновременными запросами",
+                        "Выбирает активную модель среди включённых провайдеров. Внизу списка можно одновременно обновить каталоги всех API-провайдеров с добавлением новых моделей или заменой списка, а также настроить роутеры с таймером ответа и последовательными, одновременными запросами или автоматическим выбором модели через helper либо отдельную модель решений с подсказкой выбора",
                     ),
                     _item(
                         "/proxy",
@@ -574,7 +575,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Modes",
                     _item("Agent", "The default mode for inspecting the project, changing files, running commands, and checking the result"),
                     _item("Planning", "A read-only mode for investigation and planning before any project changes are made"),
-                    _item("Swarm", "Scout, implement and verify default to helper, automatic merge to main. An unavailable helper falls back to main. Role profiles override these defaults. The coordinator accepts PASS without repeating review"),
+                    _item("Swarm", "Main coordinates through subagent, plan, poll, tasks and finish, and can use read, grep and shell to inspect the project and run checks. File edits are delegated, and shell must not modify files. Scout, implement and automatic verify default to helper, merge to main. The coordinator accepts PASS without repeating review"),
                     _item("Switch modes", "Tab cycles through modes and applies the selected mode to the next submitted message"),
                 ),
                 _page(
@@ -614,7 +615,8 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Delegation",
                     _item("Use them for large scopes", "Delegate a broad investigation or independent areas of work, not a small edit in one place"),
                     _item("Parallel tasks", "Tasks in the same wave must own different files because they write directly to the shared working directory by default"),
-                    _item("Phases and dependencies", "Phases run in order, tasks inside a phase run in parallel, and depends_on waits for earlier tasks. Set include_dependency_context=true to pass their complete results forward"),
+                    _item("Phases and dependencies", "Phases run in order. depends_on transfers complete results from earlier phases. Every implement starts with an automatic code scout"),
+                    _item("Automatic verification", "Implement check defaults to false. Enable it for nontrivial changes needing independent checks. Verify reports feed back to the same implement conversation, then the same verifier rechecks. /agents verify configures the maximum number of checks, default two. Success ends early. Main cannot launch verify directly"),
                     _item("Presets", "/agents separates protected system roles from editable user roles. Configure tools, default model and effort for each role. Role models use the searchable /models catalog with pinning and a default routing option. User roles inherit a scout, implement or verify pipeline and answer contract. Use model=default and provider=default for role routing, or concrete IDs to override it. Task effort overrides role effort. Default effort is omitted from provider requests. Verify settings also apply to integration review"),
                 ),
                 _page(
@@ -622,6 +624,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("isolate=true", "Give every task a separate git worktree in the current project's Git directory and a branch when their changes could overlap"),
                     _item("Shared mode", "Without isolation, completed edits already exist in the current working directory and must not overlap"),
                     _item("Live panel", "Phase and label names identify each task and let you inspect waiting, active, and completed work. Invalid arguments appear on the second line of the tool block"),
+                    _item("Waiting for verification", "An implement waiting for its verifier shows a clock and remains cancellable. Acceptance criteria are delivered automatically to both workers"),
                     _item("Automatic waiting", "Launching background subagents or phases suspends the main agent in waiting status without a finish call. A new user message wakes the agent to respond without duplicating delegated work, then waiting for results continues"),
                 ),
             ),
@@ -671,7 +674,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Providers and models",
                     _item("/api", "Manage provider endpoints, API formats, credentials, models, streaming, prompt caching, and ChatGPT OAuth"),
                     _item("Multiple credentials", "Give each credential a name, proxy, balance, and RPM limit, then choose the primary credential"),
-                    _item("/models", "Select the active model, refresh API catalogs, and configure routers with response timers and sequential or simultaneous requests"),
+                    _item("/models", "Select the active model, refresh API catalogs, and configure routers with response timers, sequential or simultaneous requests, or automatic selection using a helper or separate decision model with optional routing guidance"),
                     _item("/proxy", "Set the global HTTP or SOCKS proxy used for API traffic"),
                 ),
                 _page(

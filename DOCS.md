@@ -133,12 +133,10 @@ These files are packaged content, not runtime state; user-owned versions of prom
 - **`resources/bundle/`** — `__init__.py`
 - **`resources/bundle/agents/scout/`**, **`implement/`**, **`verify/`**, **`merge/`** — fixed role prompts in `AGENT.md`
 - **`resources/bundle/locales/`** — `__init__.py`, `en.py`, `ru.py`
-- **`resources/bundle/skills/default/deep-research/`** — `SKILL.md`
 - **`resources/bundle/skills/default/docx-mastery/`** — `SKILL.md`
 - **`resources/bundle/skills/default/frontend-design/`** — `SKILL.md`
 - **`resources/bundle/skills/default/pptx-mastery/`** — `SKILL.md`
-- **`resources/bundle/skills/default/subagents/`** — `SKILL.md`, `agent.md`, `swarm.md`
-- **`resources/prompts/`** — `__init__.py`, `base.py`, `insights.py`, `memory.py`, `mentor.py`, `notices.py`, `session.py`, `skills.py`, `subagents.py`
+- **`resources/prompts/`** — `__init__.py`, `base.py`, `insights.py`, `memory.py`, `mentor.py`, `session.py`, `skills.py`, `subagents.py`
 
 ### 1.8 Test suite
 
@@ -383,8 +381,11 @@ A router is a virtual model backed by an ordered list of provider/model routes. 
 
 - **Sequential:** try routes in order, moving on when a route fails early or exceeds the configured first-response deadline
 - **Parallel:** start candidates together, keep the first viable result and cancel the others
+- **Automatic:** once at the start of each user turn, ask the configured helper or an explicitly selected non-composite decision model to choose a candidate by task complexity. Arrange candidates strongest to weakest using the ordering controls in terminal or Telegram menus. This order is the user-defined capability ranking, not an inferred price ranking. Optional per-router guidance describes model specializations
 
-Routers are managed under `/models` and persisted in `apis.json`. After streaming has begun, a different candidate must not be spliced into the already-visible response. The actual winning child provider is needed for usage and balance accounting.
+Automatic classification uses a bounded text-only conversation excerpt without tools and returns a candidate number. Decision errors, invalid choices, or unavailable helper settings produce a logged strongest-first fallback. An early executor failure tries the other candidates in strongest-first order without repeating classification. The winning route remains first for tool continuations and retries within that user turn. A new user turn gets a fresh decision The response timer also bounds classification when configured. Classification usage is billed separately to its decision provider and is not included in the executor response usage. The persisted `mode` replaces the old `parallel` flag, which remains readable for existing configurations. Editing routes, names, or response timing preserves decision-model and guidance settings
+
+Routers are managed under `/models` and persisted in `apis.json`. The terminal input header shows the selected router name directly, without a `routers` provider prefix. After streaming has begun, a different candidate must not be spliced into the already-visible response. The actual winning child provider is needed for usage and balance accounting
 
 ### 5.5 Helper, image, and task model choices
 
@@ -435,7 +436,7 @@ Cancellation can arrive from the terminal, a frontend command, a running tool or
 
 ### 6.5 Working view and background jobs
 
-The interactive UI presents one active `Working` region with time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. A native tool with a live stream preview keeps that single animated heading with its argument in parentheses during execution, without an additional delayed tool indicator. Arguments in completed tool headings and live previews use the theme's subdued `colors.dim_text` color instead of the tool color, while file paths retain their links. The `read` and `grep` tools show neither live argument previews nor delayed execution indicators. Their completed results retain normal output and grouping. Background shell processes and subagent runs appear as independently cancellable work. The phase navigation screen uses rounded frames around the phase and agent panels and the selected-agent details below them. Other subagent displays, archived task views, and background-command output views are borderless while retaining their headings, status indicators, and navigation. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
+The interactive UI presents one active `Working (model) 1s` region with the current request's model, time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. For routed requests, the heading shows the winning route's model rather than the router name once its response starts. The selected model remains visible between tool continuations without reverting to the router name, and remains visible in waiting, stopping, stopped, interrupted and completed states, including saved-turn replay Assistant text received before native tool calls is committed to scrollback and replay history before the tool output, and resetting tool argument previews does not clear that text. A native tool with a live stream preview keeps that single animated heading with its argument in parentheses during execution, without an additional delayed tool indicator. Arguments in completed tool headings and live previews use the theme's subdued `colors.dim_text` color instead of the tool color, while file paths retain their links. The `read` and `grep` tools show neither live argument previews nor delayed execution indicators. Their completed results retain normal output and grouping. Background shell processes and subagent runs appear as independently cancellable work. Static phased subagent tool blocks list every phase as a tree beneath the existing status and token heading. Each phase shows planned scout (⌕), implement (⚒), and verify (✓) counts, including the automatic scout before each implementation and verification requested through `check`. The phase navigation screen uses rounded frames around the phase and agent panels and the selected-agent details below them. Other subagent displays, archived task views, and background-command output views are borderless while retaining their headings, status indicators, and navigation. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
 
 The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields for background shell work by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Launching background subagents, including phased runs, automatically suspends the main agent in `waiting` status. If a pending execution batch contains a subagent call, its non-subagent calls are discarded without execution, including calls accompanying a failed launch. Interactive inline calls confirmed earlier in the stream execute immediately, even when delegation is available. Their results are preserved if a later call delegates work. Delegation itself waits for the complete response. No automatic model request is made while a delegated run is active. A new user message wakes the main agent to respond without duplicating delegated work, then it returns to waiting for results. Progress inspection and explicit turn completion remain available, while other tool execution stays blocked during delegation. Unrelated background completions cannot resume the main agent before all delegated runs finish. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
 
@@ -509,9 +510,9 @@ Shell commands are executed through the tool permission path, not through a term
 |---|---|---|
 | `agent` | Normal implementation | Full enabled tool catalog subject to permission decisions |
 | `planning` | Investigate and plan | Read/search, planning and consultation; file modification and shell are excluded by policy |
-| `swarm` | Coordinate work | Planning tools plus shell and subagent orchestration; direct file-writing tools remain restricted |
+| `swarm` | Coordinate delegated implementation with direct inspection and checks | `read`, `grep`, `shell`, `subagent`, `plan`, `poll`, `tasks`, `finish` |
 
-The definitive tool availability is each `ToolPolicy.allowed_modes` plus any mode-dependent argument schema; it is not a hardcoded list of names in the frontend. For example, `plan`, `poll`, `read`, `grep`, `web_search` and `web_fetch` support all modes, while `shell` supports agent and swarm, and direct patch/create/document editing is agent-only. Disabling a tool in `/tools` is separate from mode selection.
+Tool availability combines `ToolPolicy.allowed_modes`, mode-dependent schemas and the effective catalog. The swarm main agent can use orchestration tools plus `read`, `grep` and `shell` at both schema and execution boundaries. File edits and implementation remain delegated, and shell must not be used to modify files. Worker catalogs remain independent, so scouts can read and implementers can edit and execute checks. Disabling a tool in `/tools` is separate from mode selection
 
 ### 8.2 Plans
 
@@ -570,7 +571,7 @@ Use `code:true` to obtain all source code needed for an implementation task, inc
 
 ### 9.2 Roles and model routing
 
-A task selects `scout`, `implement`, `verify` or a user role inheriting one of those base contracts. The default is `implement`. `merge` is scheduled automatically
+A public task selects `scout`, `implement` or a user role based on those contracts. The default is `implement`. `verify` and `merge` are automatic only. Public requests for verify-based user roles are rejected too
 
 | Role | Goal | Default model route |
 |---|---|---|
@@ -581,7 +582,7 @@ A task selects `scout`, `implement`, `verify` or a user role inheriting one of t
 
 The shared role capability matrix supplies default tool sets, overridden by each role's configured tools for both schema exposure and execution. Scout has read, grep and web search. Implement has read, grep, shell, patch_file, create_file and expand_tool_result. Verify has read, grep, shell and expand_tool_result but no file-editing tools. Automatic merge has read, grep, patch and shell. Merge cannot be scheduled explicitly
 
-An explicit pair of concrete `model` and `provider` IDs overrides default routing. Always specify `"model":"default","provider":"default"` to use the configured role profile and default route. Missing fields are filled by the shared validator. The automatic integration verifier also uses the verify role profile. Task model shortcuts `"main"` and `"help"` are rejected. System roles are `scout`, `implement`, `verify` and automatic `merge`, with immutable prompts in `resources/bundle/agents/<role>/AGENT.md`. User roles inherit a `scout`, `implement` or `verify` pipeline and answer contract and are selected by name in the task's `role` field. `/agents` separates system and user roles and configures tools, default model and reasoning effort for each role. Role model selection opens the same searchable, pinnable catalog as `/models` without changing the main agent model. Select `default` to restore role routing. Optional task `effort` accepts `default`, `low`, `medium`, `high`, `xhigh` or `max` and overrides role effort. With no explicit task or role effort, `default` is not sent to the provider, including when the main agent has a global effort configured. Load the mode-specific subagents skill before delegation and reload it after switching modes. The skill does not include a configured model or provider catalog
+An explicit pair of concrete `model` and `provider` IDs overrides default routing. Always specify `"model":"default","provider":"default"` to use the configured role profile and default route. Missing fields are filled by the shared validator. The automatic integration verifier also uses the verify role profile. Task model shortcuts `"main"` and `"help"` are rejected. System roles are `scout`, `implement`, `verify` and automatic `merge`, with immutable prompts in `resources/bundle/agents/<role>/AGENT.md`. User roles inherit a `scout`, `implement` or `verify` pipeline and answer contract and are selected by name in the task's `role` field. `/agents` separates system and user roles and configures tools, default model and reasoning effort for each role. Role model selection opens the same searchable, pinnable catalog as `/models` without changing the main agent model. Select `default` to restore role routing. Optional task `effort` accepts `default`, `low`, `medium`, `high`, `xhigh` or `max` and overrides role effort. With no explicit task or role effort, `default` is not sent to the provider, including when the main agent has a global effort configured. Delegation instructions live in `SUBAGENTS_AGENT` and `SUBAGENTS_SWARM` in `resources/prompts/base.py`. The active guide is included in the initial system prompt and mode-switch notices carry the complete new instructions. No subagents skill activation is required
 
 ### 9.3 Input forms and dependencies
 
@@ -613,22 +614,22 @@ Swarm mode accepts only phased workflows:
     {
       "name": "Implementation",
       "tasks": [
-        {"prompt": "Refactor provider adapters", "role": "implement", "label": "Adapters", "model": "default", "provider": "default", "acceptance": ["Provider behavior is preserved"], "depends_on": [1]}
-      ]
-    },
-    {
-      "name": "Verification",
-      "tasks": [
-        {"prompt": "Run architecture and provider tests", "role": "verify", "label": "Verify", "model": "default", "provider": "default", "depends_on": [2]}
+        {"prompt": "Refactor provider adapters", "role": "implement", "check": true, "label": "Adapters", "model": "default", "provider": "default", "acceptance": ["Provider behavior is preserved"], "depends_on": [1]}
       ]
     }
   ]
 }
 ```
 
-`label`, `prompt`, `model` and `provider` are required in the public schema. The shared validator fills missing `model` and `provider` with `"default"`. Optional task fields are `role` and `acceptance`, plus `depends_on` in swarm mode. Always specify `model` and `provider` together, using either `"default"` for both or two concrete IDs. Dependencies use global **1-based task indexes** from earlier phases. Every swarm implement task requires a directly dependent verify task. Scout-only research requires neither a verify task nor a final integration verifier in either mode. Implement tasks require nonempty acceptance criteria. Phases with more than three tasks require a shared `brief` of at most 12,000 characters. For smaller phases, `brief: null` is treated as an omitted brief. Invalid tool arguments are shown in the terminal tool block, with the error on the second line
+`label`, `prompt`, `model` and `provider` are required in the public schema. The shared validator fills missing `model` and `provider` with `"default"`. Optional task fields include `role`, `acceptance`, `effort`, `code` and `check`, plus `depends_on` in swarm mode. Always specify `model` and `provider` together, using either `"default"` for both or two concrete IDs. Dependencies use global **1-based task indexes** from earlier phases. Every implement automatically starts with a `code:true` scout. Set `check:true` to enable independent verification and repair, otherwise `check` defaults to false. Do not enable it for trivial changes. Scout-only research requires neither a verify task nor a final integration verifier in either mode. Implement tasks require nonempty acceptance criteria. Phases with more than three tasks require a shared `brief` of at most 12,000 characters. For smaller phases, `brief: null` is treated as an omitted brief. Invalid tool arguments are shown in the terminal tool block, with the error on the second line
 
-The shared argument validator checks JSON Schema constraints before handlers run, including types, unknown fields, nonblank strings, duplicate dependencies and conditional requirements. The task parser resolves installed roles and checks cross-task semantics, including earlier-phase dependencies, verification coverage and the total task limit across phases. It does not repeat schema validation
+The shared argument validator checks JSON Schema constraints before handlers run, including types, unknown fields, nonblank strings, duplicate dependencies and conditional requirements. The task parser resolves installed roles and checks cross-task semantics, including earlier-phase dependencies, reserved automatic roles and the total task limit across phases It does not repeat schema validation
+
+### Automatic implementation checks
+
+The runtime passes acceptance criteria with identical IDs to implement and its automatic verifier without requiring duplication in the task prompt. With `check:true`, verify reviews the completed implementation. A negative verdict is appended to the same implement conversation for repairs, and the same verifier conversation receives the updated result. Both histories remain intact across rounds. `/agents` → system `verify` → maximum checks configures `check_rounds`, default two verifier runs. A successful verdict ends early. After the last negative verdict, the task fails and its remaining issues and round reports are returned to main. Checked failed tasks block isolated publication
+
+Implement shows a clock and stays active and cancellable while verify runs. Cancellation covers its automatic workers. Automatic scout and verifier workers have their own visible slots without changing public task indexes or `depends_on`. Isolated checks use fresh disposable review worktrees at each implementation checkpoint. The separate final integration review still checks the combined code before publication
 
 ### 9.4 Shared vs isolated workspaces
 
@@ -678,6 +679,8 @@ The active working view, provider/model status, `/stats`, session previews and r
 
 ### 10.5 Session notes and exports
 
+The `/export` header shows the session token totals and estimated total cost, including subagent usage
+
 `infrastructure/session/notes.py` manages session-local notes used to retain task context across turns. `/export` copies a Markdown snapshot of the conversation, completed background shell output, and subagent tool calls. Background shell completions are persisted independently of model notification delivery and remain available in restored terminal history and exports. Completed calls are interleaved by completion time, with each subagent block showing its model, token usage, arguments, output, and start/end times. Running calls are included immediately at the end of the snapshot in start-time order. Tool activity is persisted independently of the bounded UI history and does not enter the main model context. Previously copied snapshots do not update automatically. Older subagent archives without recorded tool timestamps cannot provide this timeline. `/reflect` asks a model to review the current session and propose project-instruction improvements; applying changes to an `AGENTS.md` should remain a deliberate reviewed edit
 
 ## 11. Persistent memory, skills, agent presets, and prompts
@@ -719,7 +722,7 @@ Inspect changed files, run focused tests, and report concrete defects
 
 `/agents` has separate system and user role menus. System roles always exist and cannot be edited or deleted. Their execution settings are saved in `.data/agents/<role>/settings.json` without modifying bundled instructions. User roles are stored in `.data/agents/<name>/AGENT.md` under the configured data root, with `name`, `description`, `base`, `effort`, optional `model` and optional comma-separated `tools` in frontmatter. An absent tool list uses base-role defaults, while an empty list disables all tools. Global tool availability still applies
 
-`/agents` creates, edits and deletes user roles and configures model, tools and effort for both role groups. User instructions supplement the immutable base prompt. The selected tools apply to both schema exposure and execution, while pipeline requirements, Git restrictions and final-answer contracts remain enforced. The chosen role is snapshotted before execution so later edits cannot change an active task's settings
+`/agents` creates, edits and deletes user roles and configures model, tools and effort for both role groups. The system verify menu also configures the positive maximum number of automatic checks. It defaults to two and is preserved when other settings change. User instructions supplement the immutable base prompt. The selected tools apply to both schema exposure and execution, while pipeline requirements, Git restrictions and final-answer contracts remain enforced. The chosen role is snapshotted before execution so later edits cannot change an active task's settings
 
 ### 11.4 Custom model-role prompts
 

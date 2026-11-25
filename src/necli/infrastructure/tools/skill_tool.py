@@ -26,7 +26,6 @@ class SkillTool:
                 data={"code": "skill.not_found", "name": name, "available": available},
             )
 
-        self.skill_service.mark_loaded(name=skill.name)
         return ToolResult(
             name=call.tool_name, status="ok", command=call.command,
             output=skill.body, exit_code=0, result_kind="instructions",

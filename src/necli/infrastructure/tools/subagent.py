@@ -15,7 +15,6 @@ from necli.application.agent.subagent_api import resolve_subagent_task_model
 from necli.application.agent.subagents.scheduler import SubagentScheduler
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.presets.service import AgentPresetService
-from necli.application.skills.service import SkillService
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
 from necli.application.providers.service import ProviderService
@@ -51,7 +50,7 @@ class SubagentTool:
         prompt_builder: PromptBuilder, build_system_extension: Callable[..., str],
         catalog: ToolCatalog, executor_factory: Callable[..., ToolExecutor],
         foreground_timeout_seconds: float, diagnostics: DiagnosticSink,
-        mode: str = "swarm", skill_service: SkillService | None = None,
+        mode: str = "swarm",
     ) -> None:
         """Store run-scoped orchestration, prompt, and task dependencies"""
         self.model = model
@@ -73,7 +72,6 @@ class SubagentTool:
         self.foreground_timeout_seconds = foreground_timeout_seconds
         self.diagnostics = diagnostics
         self.mode = mode
-        self.skill_service = skill_service
         self.max_concurrency = max_concurrency
         self.background_tasks = background_tasks
         self.background = background
@@ -81,12 +79,6 @@ class SubagentTool:
 
     async def execute(self, *, call: ToolCall) -> ToolResult:
         """Execute or schedule one subagent request"""
-        if self.skill_service is not None and not self.skill_service.subagents_ready(mode=self.mode):
-            return ToolResult(
-                name="subagent", status="error", exit_code=1, command=call.command,
-                output=f"Load the subagents skill for {self.mode} mode before delegation; "
-                       "reload it after switching agent/swarm modes.",
-            )
         if self.mode == "agent" and any(
             not job.done() and job.get_name().startswith("subagent-run-")
             for job in self.background_tasks
@@ -276,13 +268,14 @@ def _subagent_task_schema(*, phased: bool) -> dict:
     """Expose only the public task contract for the current invocation mode."""
     properties = {
         "label": {"type": "string", "minLength": 1, "pattern": r"\S"},
-        "role": {"type": "string", "minLength": 1, "description": "Built-in scout, implement, verify or a user role from /agents. Merge is scheduled automatically"},
-        "effort": {"type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"], "default": "default", "description": "Reasoning effort override. Default uses role settings and otherwise omits effort from provider requests"},
+        "role": {"type": "string", "minLength": 1, "description": "Built-in scout, implement or a user role based on them from /agents"},
+        "effort": {"type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"], "default": "default", "description": "Reasoning effort"},
         "prompt": {"type": "string", "minLength": 1, "pattern": r"\S"},
         "code": {"type": "boolean", "default": False, "description": "Scout only. True returns all source ranges and imports needed for implementation. False returns a detailed textual answer"},
+        "check": {"type": "boolean", "default": False, "description": "Implement only. Enable automatic independent verification and repair for nontrivial logic, bug fixes, integration work or other changes needing independent verification"},
         "acceptance": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": r"\S"}},
-        "model": {"type": "string", "minLength": 1, "pattern": r"\S", "default": "default", "description": "Always specify. Use default with provider default for role settings, or a concrete model ID with its provider"},
-        "provider": {"type": "string", "minLength": 1, "default": "default", "description": "Always specify. Use default with model default for role settings, or a concrete provider ID with its model"},
+        "model": {"type": "string", "minLength": 1, "pattern": r"\S", "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},
+        "provider": {"type": "string", "minLength": 1, "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},
     }
     if phased:
         properties["depends_on"] = {
@@ -350,10 +343,7 @@ TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="subagent",
         description=(
-            "Delegate work to subagents with separate context. "
-            "Agent mode: one bounded task. Swarm mode: phased tasks with explicit "
-            "depends_on, acceptance criteria, and an obligatory final verify layer. "
-            "Load the subagents skill for the current mode before delegating."
+            "Delegate work to subagents"
         ),
         input_schema=subagent_mode_schema(mode=AgentMode.SWARM.value),
         policy=ToolPolicy(

@@ -91,8 +91,16 @@ class FrontendRuntimeService:
 
     def set_mode(self, *, mode: str) -> None:
         """Update the active mode"""
+        previous_mode = self._agent_run.mode
         self._agent_run.mode = AgentMode(value=mode)
         self._agent_run.context.mode = mode
+
+        if previous_mode != self._agent_run.mode:
+            notice = self._agent_run.context.prompt_builder.mode_switch_notice(mode=self._agent_run.mode)
+            self._agent_run.context.api_session.add_user(content=notice, synthetic=True)
+
+            if self._agent_run.session is not None:
+                self._agent_run.session.add_system_message(content=notice)
 
         if self._on_mode_changed is not None:
             self._on_mode_changed(mode=mode)

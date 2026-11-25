@@ -23,9 +23,9 @@ class AgentPresetService:
         validate_preset(preset=AgentPreset(name=name, description=description, body=body, base=base, model=model))
         return self.repository.create(name=name, description=description, body=body, model=model, base=base, effort=effort, tools=tools)
 
-    def configure(self, *, name: str, model: str | None, effort: str, tools: tuple[str, ...] | None) -> AgentPreset:
+    def configure(self, *, name: str, model: str | None, effort: str, tools: tuple[str, ...] | None, check_rounds: int | None = None) -> AgentPreset:
         """Change execution settings while preserving role instructions"""
-        return self.repository.configure(name=name, model=model, effort=effort, tools=tools)
+        return self.repository.configure(name=name, model=model, effort=effort, tools=tools, check_rounds=check_rounds)
 
     def remove(self, *, name: str) -> bool:
         """Delete a preset by name"""

@@ -138,7 +138,6 @@ def bind_frontend_runtime(*, state: InteractiveState, bootstrap: TerminalBootstr
 
     def mode_changed(*, mode):
         state.mode_state["mode"] = mode
-        state.mode_state["changed"] = True
 
         if state.prompt_input is not None:
             state.prompt_input.mode = mode

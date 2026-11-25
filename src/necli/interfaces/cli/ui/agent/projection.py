@@ -50,9 +50,12 @@ class CliAgentProjection:
                     self.working.finish()
                     self.working = WorkingRound(projection=self, model=event.model, index=event.index)
                 else:
-                    self.working.begin_stream(model=event.model, index=event.index)
+                    self.working.begin_stream(index=event.index)
             elif self.working is not None:
-                if event.kind == "finish":
+                if event.kind == "model":
+                    self.working.model = event.model
+                    self.working.invalidate()
+                elif event.kind == "finish":
                     self.working.finish(outcome=event.outcome)
                 elif event.kind == "waiting":
                     self.working.mark_waiting()
@@ -115,8 +118,10 @@ class CliAgentProjection:
             buffer = buffers[event.index]
             if event.kind == "queued":
                 buffer.on_queued()
-            elif event.kind == "started":
+            elif event.kind in {"started", "resumed"}:
                 buffer.on_start()
+            elif event.kind == "waiting":
+                buffer.on_waiting()
             elif event.kind == "chunk":
                 buffer.on_chunk(text=event.text)
             elif event.kind == "iteration":

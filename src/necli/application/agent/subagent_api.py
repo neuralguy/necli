@@ -13,6 +13,7 @@ from necli.application.agent.subagents.scheduler import SubagentScheduler, subag
 from necli.application.agent.subagents.changes import TaskChanges
 from necli.application.agent.subagents.contracts import FinalAnswerGuard
 from necli.application.agent.subagents.format import expand_scout_ranges
+from necli.application.agent.subagents.integration_review import assess_integration_review
 from necli.application.agent.subagents.roles import role_has_tool, verification_check_tool
 from necli.application.agent.loop_kernel import LoopPolicy, LoopStop, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView
 from necli.application.context_pruner import prune_messages
@@ -22,11 +23,11 @@ from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import AgentMode, ModelSelection
-from necli.core.models.agent_events import SubagentProgressEvent
+from necli.core.models.agent_events import SubagentProgressEvent, SubagentWorkerRegistered
 from necli.core.models.provider_messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolCall, ToolResult
-from necli.core.models.workspace import MergeConflict, WorkspaceLease
+from necli.core.models.workspace import WorkspaceLease
 from necli.core.ports.cancellation import SubagentControlPort
 from necli.core.ports.events import EventSink
 from necli.core.ports.diagnostics import DiagnosticSink
@@ -620,9 +621,19 @@ async def run_api_subagents(
     catalog: ToolCatalog, executor_factory: Callable[..., ToolExecutor],
     foreground_timeout_seconds: float, diagnostics: DiagnosticSink,
     merge_dependencies: Callable[[list[WorkspaceLease], list[SubagentResult]], Awaitable[WorkspaceLease]] | None = None,
+    auxiliary_leases: list[WorkspaceLease] | None = None,
+    allocate_worker_index: Callable[[], int] | None = None,
 ) -> list[SubagentResult]:
     """Run dependency waves with required model, store, prompt, and execution services"""
     results: dict[int, SubagentResult] = {}
+    next_worker_index = len(tasks)
+    next_review_slot = 2000
+    automatic_presets = {role: preset_service.load(name=role) for role in ("scout", "verify")}
+    automatic_workers: dict[int, list[_ApiSubagentRunner]] = {}
+
+    if auxiliary_leases is None:
+        auxiliary_leases = []
+
     # Resolve legacy direct-call presets once, before the first awaited wave.
     # API tasks normally carry the immutable snapshot taken during validation.
     run_presets = []
@@ -698,9 +709,153 @@ async def run_api_subagents(
 
         return list(results.values())
 
+    def auxiliary_worker(*, parent: _ApiSubagentRunner, role: str, prompt: str) -> _ApiSubagentRunner:
+        """Create an automatic worker with independent conversation and role settings"""
+        nonlocal next_worker_index
+        preset = automatic_presets[role]
+        preset_model = None
+
+        if preset is not None:
+            preset_model = preset.model
+
+        provider_id, model_id = resolve_subagent_task_model(
+            requested_model=None, requested_provider=None, preset_model=preset_model,
+            role=role, model_route=None, default_provider_id=default_provider_id,
+            default_model_id=default_model_id, routes=routes, providers=providers,
+        )
+        index = next_worker_index
+
+        if allocate_worker_index is not None:
+            index = allocate_worker_index()
+
+        worker = _ApiSubagentRunner(
+            index=index, prompt=prompt, provider_id=provider_id, model_id=model_id,
+            proof=proof, event_sink=event_sink, run_id=run_id, control=parent.control,
+            lease=parent.lease, role=role, project_root=project_root, model_access=model_access,
+            prompt_assembler=prompt_assembler_factory(), prompt_builder=prompt_builder,
+            build_system_extension=build_system_extension, catalog=catalog,
+            executor=executor_factory(control=parent.control, role=role, preset=preset), store=store,
+            dep_context=parent.dep_context, brief=parent.brief, goal_items=parent.goal_items,
+            preset=preset, code=role == "scout", max_context_tokens=max_context_tokens,
+            max_wall_sec=max_wall_sec, wave_size=parent.wave_size,
+            foreground_timeout_seconds=foreground_timeout_seconds, diagnostics=diagnostics,
+        )
+        next_worker_index += 1
+        automatic_workers.setdefault(parent.index, []).append(worker)
+        event_sink.emit(event=SubagentWorkerRegistered(
+            run_id=run_id, index=worker.index, label=f"{role}: {tasks[parent.index].label or parent.index + 1}",
+            role=role, phase=tasks[parent.index].phase or "", model_label=model_id,
+            prompt=prompt, control=parent.control,
+        ))
+        return worker
+
+    async def execute_implementation(*, runner: _ApiSubagentRunner, task: SubagentTask, reports: list[str]) -> tuple[str, int, str | None]:
+        """Run reconnaissance and bounded repair rounds without resetting either conversation"""
+        nonlocal next_review_slot
+
+        if task.role != "implement":
+            return await runner.run()
+
+        scout = auxiliary_worker(parent=runner, role="scout", prompt=task.prompt)
+        event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=scout.index, kind="started", model_label=scout.model_id))
+        context, _, scout_error = await scout.run()
+
+        if scout_error:
+            return "", 0, f"scout failed: {scout_error}"
+
+        await store.append(result=SubagentResult(task_index=scout.index, response=context, model_label=scout.model_id, label="Automatic scout"), total=len(tasks))
+        runner.prompt += f"\n\nSCOUT SOURCE CONTEXT\n{context}\nImplement from the supplied source without repeating the investigation"
+        runner.emit_terminal_event = False
+        text, iterations, error = await runner.run()
+
+        if not task.check or error:
+            return text, iterations, error
+
+        verifier = auxiliary_worker(parent=runner, role="verify", prompt=task.prompt)
+        verifier.dep_context += f"\nAutomatic scout source context:\n{context}"
+        verifier.emit_terminal_event = False
+        rounds = 2
+
+        if verifier.preset is not None:
+            rounds = verifier.preset.check_rounds
+
+        for round_index in range(rounds):
+            event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="waiting", text="Waiting for verification"))
+
+            if runner.lease is not None:
+                provisioner.checkpoint(lease=runner.lease, prompt=task.prompt, failed=False)
+                review = provisioner.create_integration_review(source=runner.lease, slot=next_review_slot)
+                next_review_slot += 1
+                auxiliary_leases.append(review)
+                verifier.lease = review
+                verifier.working_dir = str(review.path)
+                verifier.changes = TaskChanges(root=review.path)
+
+            changed_ranges = runner.changes.report()
+
+            if runner.lease is not None:
+                changed_ranges.update(provisioner.changed_ranges(lease=runner.lease))
+
+            feedback = (
+                f"Verification round {round_index + 1}/{rounds}\n"
+                f"Current workspace: {verifier.working_dir}\n"
+                f"Implementation result:\n{text}\n"
+                f"Changed ranges: {changed_ranges}\n"
+                "Independently check every acceptance criterion against the current code. Do not modify code"
+            )
+            verifier.observed_checks = 0
+            event_kind = "started"
+
+            if round_index > 0:
+                event_kind = "resumed"
+
+            event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=verifier.index, kind=event_kind, model_label=verifier.model_id))
+
+            if round_index == 0:
+                verifier.prompt += f"\n\n{feedback}"
+                verdict, _, verify_error = await verifier.run()
+            else:
+                verifier.messages.append(HumanMessage(content=feedback))
+                verifier.messages[0] = SystemMessage(content=verifier._build_system_prompt())
+                verdict, _, verify_error = await verifier._run_kernel()
+
+            reports.append(verdict)
+            await store.append(result=SubagentResult(task_index=verifier.index, response="\n\n".join(reports), model_label=verifier.model_id, label="Automatic verification"), total=len(tasks))
+
+            if verify_error:
+                return text, iterations, f"verification failed: {verify_error}"
+
+            passed, reason = assess_integration_review(response=verdict, criteria=runner.goal_items, observed_checks=verifier.observed_checks)
+
+            if runner.lease is not None and provisioner.has_uncommitted_changes(lease=runner.lease):
+                return text, iterations, "verification failed: verifier modified implementation worktree"
+
+            if verifier.lease is not None and provisioner.has_uncommitted_changes(lease=verifier.lease):
+                passed = False
+                reason = "Verifier modified its read-only workspace"
+
+            if passed:
+                event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=verifier.index, kind="done", text=verdict))
+                return text, iterations, None
+
+            if round_index + 1 == rounds:
+                event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=verifier.index, kind="error", text=verdict))
+                return text, iterations, f"verification failed: {reason}"
+
+            event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=verifier.index, kind="waiting", text="Waiting for implementation fixes"))
+            event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="resumed"))
+            runner.messages.append(HumanMessage(content=f"Fix the verifier findings against the original acceptance criteria:\n{verdict}\nRuntime assessment: {reason}"))
+            text, iterations, error = await runner._run_kernel()
+
+            if error:
+                return text, iterations, error
+
+        raise RuntimeError("Verification requires a positive check_rounds setting")
+
     async def run_one(*, runner: _ApiSubagentRunner, task: SubagentTask) -> SubagentResult:
         """Run one worker with cancellation, concurrency, and workspace cleanup"""
         emit_error = False
+        reports: list[str] = []
 
         try:
             if runner.control.cancel_requested:
@@ -708,13 +863,13 @@ async def run_api_subagents(
 
             if semaphore is None:
                 event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="started", model_label=runner.model_id))
-                text, iterations, error = await runner.run()
+                text, iterations, error = await execute_implementation(runner=runner, task=task, reports=reports)
             else:
                 event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="queued", model_label=runner.model_id))
 
                 async with semaphore:
                     event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="started", model_label=runner.model_id))
-                    text, iterations, error = await runner.run()
+                    text, iterations, error = await execute_implementation(runner=runner, task=task, reports=reports)
         except asyncio.CancelledError:
             text, iterations, error = "", runner.iterations, "interrupted"
             emit_error = True
@@ -729,10 +884,23 @@ async def run_api_subagents(
             files_changed=sorted(runner.files_changed),
             elapsed=time.monotonic() - runner.activity_start_time,
             model_label=runner.model_id, phase=task.phase or "", label=task.label or "",
+            verification_reports=reports,
         )
+
+        if task.role == "implement" and not emit_error:
+            kind = "done"
+
+            if error:
+                kind = "error"
+
+            event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind=kind, text=error or text, elapsed=result.elapsed, model_label=runner.model_id))
 
         if emit_error:
             event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="error", text=error, elapsed=result.elapsed, model_label=runner.model_id))
+
+        if error:
+            for worker in automatic_workers.get(runner.index, []):
+                event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=worker.index, kind="error", text=error, model_label=worker.model_id))
 
         return await record(result=result)
 
@@ -769,7 +937,8 @@ async def run_api_subagents(
             dependency_context = ""
 
             dependency_context = scheduler.dependency_context(task=task, results=results, tasks=tasks)
-            goal_items: tuple[tuple[str, str], ...] = ()
+            goal_items = tuple((f"{index + 1}.{number}", criterion) for number, criterion in enumerate(task.acceptance, start=1))
+
             if task.role == "verify":
                 sources = [(dependency, tasks[dependency - 1]) for dependency in task.depends_on
                            if tasks[dependency - 1].role == "implement"]

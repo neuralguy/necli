@@ -7,6 +7,7 @@ from contextlib import aclosing, nullcontext
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from necli.application.agent.turn import current_agent_turn
 from necli.application.context_pruner import prune_messages
 from necli.application.conversation import ApiSession
 from necli.application.history_mapper import _pending_native_tool_calls, build_native_tool_messages, close_pending_native_tool_calls
@@ -205,7 +206,13 @@ class ModelInvocationService:
         async def execute() -> dict:
             """Consume transport events while forwarding cumulative callback updates"""
             nonlocal raw_text, reasoning
-            request = ModelRequest(messages=(), system_prompt="", native_messages=tuple(messages), metadata={"provider_tools": tools or []}, generation_options=generation_options or {}, stream=on_chunk is not None, bill_usage=True, event_sink=event_sink)
+            turn = current_agent_turn()
+            routing_state = None
+
+            if turn is not None:
+                routing_state = turn.routing_state
+
+            request = ModelRequest(messages=(), system_prompt="", native_messages=tuple(messages), metadata={"provider_tools": tools or []}, generation_options=generation_options or {}, stream=on_chunk is not None, bill_usage=True, event_sink=event_sink, routing_state=routing_state)
 
             async with aclosing(thing=conversation.events(request=request)) as events:
                 async for event in events:

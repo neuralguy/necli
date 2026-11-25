@@ -372,6 +372,11 @@ class BaseProvider:
         return params
 
     @property
+    def selected_model(self) -> str:
+        """Return the model serving the current request"""
+        return self.model
+
+    @property
     def model_capabilities(self) -> ModelCapabilities:
         """Return the effective capabilities for this model"""
         prompt_cache = PromptCacheCapability.NONE

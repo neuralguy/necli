@@ -154,7 +154,7 @@ def render_theme_preview(
         ),
         Group(*thoughts),
         Group(
-            Text(text="Working  3s", style=f"{styles['strong']} {colors['accent']}"),
+            Text(text="Working (model) 3s", style=f"{styles['strong']} {colors['accent']}"),
             *working_rows,
         ),
         Group(

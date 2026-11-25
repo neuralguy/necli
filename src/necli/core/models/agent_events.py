@@ -110,7 +110,7 @@ class ToolBatchFinished(AgentEvent):
 class RoundProgressEvent(AgentEvent):
     """Describe a factual change in agent round progress"""
 
-    kind: Literal["start", "continue", "finish", "waiting", "stream", "usage", "calls", "call_started", "call_finished", "retry", "retry_cleared", "subagent_usage", "invalidate"]
+    kind: Literal["start", "continue", "model", "finish", "waiting", "stream", "usage", "calls", "call_started", "call_finished", "retry", "retry_cleared", "subagent_usage", "invalidate"]
     model: str = ""
     index: int = 1
     text: str = ""
@@ -203,7 +203,7 @@ class SubagentProgressEvent(AgentEvent):
 
     run_id: str
     index: int
-    kind: Literal["queued", "started", "chunk", "iteration", "usage", "tool_started", "tool_finished", "done", "error"]
+    kind: Literal["queued", "started", "waiting", "resumed", "chunk", "iteration", "usage", "tool_started", "tool_finished", "done", "error"]
     text: str = ""
     iteration: int = 0
     usage: dict | None = None

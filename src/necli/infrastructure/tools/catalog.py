@@ -48,6 +48,9 @@ class RegistryToolCatalog:
             if not self.is_enabled(name=tool.descriptor.name) or mode not in tool.descriptor.policy.allowed_modes:
                 continue
 
+            if mode == AgentMode.SWARM and tool.descriptor.name not in {"read", "grep", "shell", "subagent", "plan", "poll", "tasks", "finish"}:
+                continue
+
             if tool.available is not None and not tool.available():
                 continue
 

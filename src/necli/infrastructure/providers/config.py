@@ -237,7 +237,15 @@ class ApiConfiguration:
                     if normalized is not None:
                         routes.append(normalized)
 
-            routers.append({"id": router_id, "name": str(item.get("name") or router_id).strip() or router_id, "routes": routes, "enabled": bool(item.get("enabled", True)), "timeout_seconds": item.get("timeout_seconds"), "parallel": bool(item.get("parallel", False))})
+            mode = item.get("mode")
+
+            if mode is None:
+                mode = "sequential"
+
+                if item.get("parallel", False):
+                    mode = "parallel"
+
+            routers.append({"id": router_id, "name": str(item.get("name") or router_id).strip() or router_id, "routes": routes, "enabled": bool(item.get("enabled", True)), "timeout_seconds": item.get("timeout_seconds"), "mode": mode, "decision_route": _normalize_router_route(route=item.get("decision_route")), "routing_hint": str(item.get("routing_hint", ""))})
 
         return routers
 
@@ -270,11 +278,14 @@ class ApiConfiguration:
                 routers = []
                 data["routers"] = routers
 
-            entry = {"id": router_id, "name": name.strip() or router_id, "routes": normalized, "enabled": True, "timeout_seconds": None, "parallel": False}
+            entry = {"id": router_id, "name": name.strip() or router_id, "routes": normalized, "enabled": True, "timeout_seconds": None, "mode": "sequential", "decision_route": None, "routing_hint": ""}
+            existing = self.get_router(router_id=router_id)
+
+            if existing is not None:
+                entry.update({key: existing[key] for key in ("enabled", "timeout_seconds", "mode", "decision_route", "routing_hint")})
 
             for index, router in enumerate(routers):
                 if isinstance(router, dict) and router.get("id") == router_id:
-                    entry.update({key: router.get(key, entry[key]) for key in ("enabled", "timeout_seconds", "parallel")})
                     routers[index] = entry
                     break
             else:
@@ -283,17 +294,39 @@ class ApiConfiguration:
             self._save_apis(data=data)
             return copy.deepcopy(entry)
 
-    def set_router_settings(self, *, router_id: str, timeout_seconds: float | None, parallel: bool) -> bool:
-        """Update request timing and concurrency settings"""
+    def set_router_settings(self, *, router_id: str, **values: Any) -> bool:
+        """Update supplied router execution settings without resetting other fields"""
+        if values.keys() - {"timeout_seconds", "mode", "decision_route", "routing_hint"}:
+            raise ValueError("Unknown router setting")
+
+        timeout_seconds = values.get("timeout_seconds")
+
         if timeout_seconds is not None and (not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
             raise ValueError("Timeout must be a positive finite number of seconds")
+
+        if "mode" in values and values["mode"] not in {"sequential", "parallel", "automatic"}:
+            raise ValueError("Unknown router mode")
+
+        if values.get("decision_route") is not None:
+            route = _normalize_router_route(route=values["decision_route"])
+
+            if route is None:
+                raise ValueError("Decision model must be a non-composite provider/model pair")
+
+            values["decision_route"] = route
+
+        if "routing_hint" in values:
+            values["routing_hint"] = values["routing_hint"].strip()
 
         with self._lock:
             data = self._load_apis()
 
             for router in data.get("routers", []):
                 if isinstance(router, dict) and router.get("id") == router_id:
-                    router.update(timeout_seconds=timeout_seconds, parallel=parallel)
+                    normalized = self.get_router(router_id=router_id)
+                    router.pop("parallel", None)
+                    router.update({key: normalized[key] for key in ("mode", "decision_route", "routing_hint")})
+                    router.update(values)
                     self._save_apis(data=data)
                     return True
 

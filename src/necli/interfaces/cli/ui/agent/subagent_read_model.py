@@ -185,6 +185,11 @@ class SubagentBuffer:
         self.status = "starting"
         self._changed()
 
+    def on_waiting(self) -> None:
+        """Keep the worker active while its paired worker runs"""
+        self.status = "waiting"
+        self._changed()
+
     def on_chunk(self, text: str) -> None:
         """Update the current streamed response text"""
         self._mark_activity()

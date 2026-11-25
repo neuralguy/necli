@@ -191,8 +191,14 @@ class LiveStream:
 
         if any(chunk.get("reset") for chunk in chunks):
             self._native_parser = NativeToolStreamParser(diagnostics=self.ctx.diagnostics)
+
+            for index in self._native_tool_chunks:
+                self.ctx.event_handler.emit(event=NativeToolProgress(index=index, name="", arguments="", finished=True))
+
             self._native_tool_chunks.clear()
-            self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="started", model=self.model, index=self.message_num))
+
+            if any(chunk.get("name") == "finish" for chunk in chunks):
+                self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="started", model=self.model, index=self.message_num))
 
         saw_real_tool = False
 

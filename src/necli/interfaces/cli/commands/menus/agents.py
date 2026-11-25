@@ -66,6 +66,9 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
             {"label": ui.localization.t(key="presets.tools")},
         ]
 
+        if preset.system and preset.name == "verify":
+            actions.append({"label": ui.localization.t(key="presets.check_rounds"), "badge": str(preset.check_rounds)})
+
         if not preset.system:
             actions.extend([
                 {"label": ui.localization.t(key="presets.edit"), "hint": editor_command()},
@@ -123,13 +126,25 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
 
             if selected is not None:
                 preset = service.configure(name=preset.name, model=preset.model, effort=preset.effort, tools=tuple(available[index] for index in sorted(checked)))
-        elif choice == 3:
+        elif choice == 3 and preset.system and preset.name == "verify":
+            def validate_rounds(value: str) -> str | None:
+                """Require a positive integer number of verifier runs"""
+                if not value.isascii() or not value.isdecimal() or int(value) < 1:
+                    return ui.localization.t(key="presets.check_rounds_invalid")
+
+                return None
+
+            raw = await overlays.ask_text(label=ui.localization.t(key="presets.check_rounds"), default=str(preset.check_rounds), validate=validate_rounds, shell=shell, ui=ui)
+
+            if raw is not None:
+                preset = service.configure(name=preset.name, model=preset.model, effort=preset.effort, tools=preset.tools, check_rounds=int(raw))
+        elif choice == 3 and not preset.system:
             await open_in_editor(path=str(preset.path / "AGENT.md"))
             preset = service.load(name=preset.name)
 
             if preset is None:
                 return
-        elif choice == 4:
+        elif choice == 4 and not preset.system:
             if await confirm_delete(question=ui.localization.t(key="presets.delete_confirm", name=preset.name), shell=shell, ui=ui):
                 service.remove(name=preset.name)
                 return

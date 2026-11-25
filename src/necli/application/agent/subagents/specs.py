@@ -21,10 +21,10 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
             preset_name = role
             role = preset.base
 
-    if role == "merge":
-        raise ValueError(f"{location}: merge is reserved for automatic orchestration")
+    if role in {"merge", "verify"}:
+        raise ValueError(f"{location}: {role} is reserved for automatic orchestration")
 
-    if role not in {"scout", "implement", "verify"}:
+    if role not in {"scout", "implement"}:
         raise ValueError(f"{location}: unknown role {role!r}")
 
     acceptance = [item.strip() for item in raw.get("acceptance", [])]
@@ -46,7 +46,7 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
         role=role, model=model, provider=provider, preset=preset_name, preset_snapshot=preset,
         depends_on=list(raw.get("depends_on", [])), acceptance=acceptance,
         phase=phase, phase_index=phase_index, brief=brief, effort=raw.get("effort", "default"),
-        code=raw.get("code", False),
+        code=raw.get("code", False), check=raw.get("check", False),
     )
 
 
@@ -80,11 +80,5 @@ def build_subagent_task_specs(args: dict[str, Any], *, mode: str = "swarm",
 
             if tasks[dependency - 1].phase_index >= task.phase_index:
                 raise ValueError(f"task {index}: dependency {dependency} must belong to an earlier phase")
-
-    for index, task in enumerate(iterable=tasks, start=1):
-        if task.role == "implement" and not any(
-            later.role == "verify" and index in later.depends_on for later in tasks
-        ):
-            raise ValueError(f"task {index}: implement requires a directly dependent verify task")
 
     return tasks, f"{args.get('name', 'subagents').strip()} · phases · {len(tasks)} task(s)"
