@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 from xml.parsers import expat
 
-XNode = dict  # {name: [child,...], ':@': {attrs}}  либо {'#text': str}
+XNode = dict
+EMU_PER_PX = 9525
 
 ILLEGAL_XML_CHARS = re.compile(
     r"[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]"
@@ -129,7 +130,7 @@ def unescape_xml_text(text: str) -> str:
             cp = int(raw[1:], 16) if raw[:1].lower() == "x" else int(raw, 10)
         except ValueError:
             return m.group(0)
-        if not (0 <= cp <= 0x10FFFF) or 0xD800 <= cp <= 0xDFFF:
+        if not (0 <= cp <= 0x10FFFF) or ILLEGAL_XML_CHARS.search(chr(cp)):
             return m.group(0)
         try:
             return chr(cp)

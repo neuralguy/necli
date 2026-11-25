@@ -1,5 +1,3 @@
-import asyncio
-from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -40,31 +38,38 @@ class Gateway:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["none", "generation", "persistence", "empty", "cancelled"])
+@pytest.mark.parametrize("failure", ["none", "persistence", "missing", "empty", "blank", "type"])
 async def test_compression_preserves_pending_batch_and_rolls_back_failures(tmp_path, monkeypatch, failure):
-    """Exercise registry execution, manual UI workflow, persistence and provider continuation"""
+    """Exercise agent-supplied context, schema validation, persistence and continuation"""
     storage = create_session_service(root=tmp_path / "sessions", pricing=ModelPricingCatalog(), token_counter=LocalTokenCounter())
     session = storage.create(working_dir=str(object=tmp_path))
     session.add_user_message(content="large task")
     session.add_assistant_message(content="first major stage completed", model="model")
+    runtime_event = format_runtime_event("background_result", "build completed")
+    session.add_runtime_event(content=runtime_event)
     gateway = Gateway()
     api = ApiSession(provider_id="test", model_id="model", gateway=gateway)
     api.add_user(content="large task")
-    calls = [{"id": "compress-1", "name": "compress_history", "args": {}}, {"id": "read-1", "name": "read", "args": {"path": "file"}}]
+    args = {"text": "summary of the first stage"}
+
+    if failure == "missing":
+        args = {}
+    elif failure == "empty":
+        args = {"text": ""}
+    elif failure == "blank":
+        args = {"text": " \n\t"}
+    elif failure == "type":
+        args = {"text": 42}
+
+    calls = [{"id": "compress-1", "name": "compress_history", "args": args}, {"id": "read-1", "name": "read", "args": {"path": "file"}}]
     api.add_assistant(content="next stage", tool_calls=calls)
     pending = api.messages[-1]
     conversation = SimpleNamespace(session=api, reset=api.messages.clear)
     run = SimpleNamespace(conversation=conversation, context=SimpleNamespace(plan=None, plan_service=None))
     frontend = FrontendSessionService(session_service=storage)
-    generate = AsyncMock(return_value=("summary of the first stage", "model"))
+    generate = AsyncMock(side_effect=AssertionError("Agent compression must not generate a summary"))
 
-    if failure == "generation":
-        generate.side_effect = RuntimeError("model unavailable")
-    elif failure == "empty":
-        generate.return_value = ("  ", "model")
-    elif failure == "cancelled":
-        generate.side_effect = asyncio.CancelledError()
-    elif failure == "persistence":
+    if failure == "persistence":
         save = storage.save
         attempts = 0
 
@@ -80,56 +85,43 @@ async def test_compression_preserves_pending_batch_and_rolls_back_failures(tmp_p
 
         monkeypatch.setattr(target=storage, name="save", value=fail_first_save)
 
-    busy = Mock(return_value=nullcontext())
+    busy = Mock(side_effect=AssertionError("Agent compression must not start summary generation"))
     monkeypatch.setattr(target=slash_handler, name="_busy", value=busy)
     monkeypatch.setattr(target=slash_handler, name="_print", value=Mock())
     monkeypatch.setattr(target=slash_handler, name="_tr", value=lambda state, key: key)
     monkeypatch.setattr(target=slash_handler, name="t", value=lambda *, role: "red")
     monkeypatch.setattr(target=slash_handler, name="print_compressed_marker", value=Mock(return_value=12.0))
-    async def run_compression(*, coroutine, shell):
-        """Run the requested maintenance coroutine without interactive cancellation"""
-        return await coroutine
+    state = SimpleNamespace(session=session, agent_run=run, pending_context="pending context", frontend_maintenance=SimpleNamespace(generate_compression=generate), frontend_sessions=frontend, frontend_services=SimpleNamespace(diagnostics=NullDiagnosticSink()), shell=None)
 
-    state = SimpleNamespace(session=session, agent_run=run, pending_context=None, frontend_maintenance=SimpleNamespace(generate_compression=generate), frontend_sessions=frontend, frontend_services=SimpleNamespace(diagnostics=NullDiagnosticSink()), shell=None, interrupt_controller=SimpleNamespace(run_compression=run_compression))
-
-    async def compress():
-        """Use the same callback installed by terminal composition"""
-        return await slash_handler._handle_compress(state=state, preserve_pending=True)
+    async def compress(*, text):
+        """Apply the agent-written summary without a generation request"""
+        return await slash_handler._apply_compression(state=state, compressed_text=text, model="model", preserve_pending=True)
 
     registry = ToolRegistry()
     registry.register(tool=TOOL)
     context = SimpleNamespace(mode="agent", history_compressor=compress, event_handler=Mock(), permission_policy=None, result_cache=ResultCache())
     factory = RegistryRunToolServicesFactory(registry=registry, settings=SimpleNamespace(get=lambda *, key, default=None: default), hooks=SimpleNamespace(run=lambda **kwargs: {}), diagnostics=NullDiagnosticSink(), cancellation_factory=Mock)
     services = factory(context=context, model=None, interaction=None, background=False)
-    call = ToolCall(command="compress_history", tool_name="compress_history", id="compress-1")
-
-    if failure == "cancelled":
-        with pytest.raises(expected_exception=asyncio.CancelledError):
-            await services.executor.execute(call=call, working_directory=tmp_path)
-
-        assert api.messages[-1] is pending
-        assert session.latest_compression is None
-        assert generate.await_count == 1
-        return
+    call = ToolCall(command="compress_history", tool_name="compress_history", args=args, id="compress-1")
 
     result = await services.executor.execute(call=call, working_directory=tmp_path)
     assert api.messages[-1] is pending
+    generate.assert_not_awaited()
+    busy.assert_not_called()
 
     if failure != "none":
         assert result.status == "error"
 
-        if failure == "persistence":
-            assert generate.await_count == 1
-        else:
-            assert generate.await_count == 3
-
+        assert state.pending_context == "pending context"
         assert session.latest_compression is None
         assert api.messages[0].content == "large task"
     else:
         assert result.status == "ok"
         assert session.latest_compression.summary == "summary of the first stage"
         assert api.messages[0].content == format_runtime_event("compressed_context", "summary of the first stage")
-        assert len(session.messages) == 2
+        assert len(session.messages) == 3
+        assert session.latest_compression.round_count == 1
+        assert storage.load(session_id=session.id).messages[-1].content == runtime_event
         assert storage.load(session_id=session.id).latest_compression.summary == "summary of the first stage"
 
     invoker = ModelInvocationService(session=api, diagnostics=NullDiagnosticSink(), cache=ResultCache(), read_images=lambda **kwargs: [], sanitize=lambda **kwargs: kwargs["text"], prune_options=lambda **kwargs: {})
@@ -141,10 +133,12 @@ async def test_compression_preserves_pending_batch_and_rolls_back_failures(tmp_p
 
     if failure == "none":
         session.add_assistant_message(content="second major stage completed", model="model")
-        api.add_assistant(content="compress again", tool_calls=[{"id": "compress-2", "name": "compress_history", "args": {}}])
-        second = await services.executor.execute(call=ToolCall(command="compress_history", tool_name="compress_history", id="compress-2"), working_directory=tmp_path)
+        second_args = {"text": "summary of both stages"}
+        api.add_assistant(content="compress again", tool_calls=[{"id": "compress-2", "name": "compress_history", "args": second_args}])
+        second = await services.executor.execute(call=ToolCall(command="compress_history", tool_name="compress_history", args=second_args, id="compress-2"), working_directory=tmp_path)
         assert second.status == "ok"
         assert len(session.compressions) == 2
+        assert storage.load(session_id=session.id).latest_compression.summary == "summary of both stages"
         assert api.messages[-1].tool_calls[0]["id"] == "compress-2"
 
     assert TOOL.descriptor.policy.stream_phase == "after_stream"

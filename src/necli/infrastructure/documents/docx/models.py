@@ -116,6 +116,7 @@ class SourceInfo:
     year: str
     publisher: str | None = None
     url: str | None = None
+    corporate_author: bool = False
 
 
 @dataclass

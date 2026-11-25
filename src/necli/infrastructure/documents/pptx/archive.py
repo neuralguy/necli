@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import zipfile
+import zlib
+from copy import copy
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import PurePosixPath
@@ -70,6 +72,7 @@ class PackageArchive:
         """Initialize the archive from an existing mapping of package parts"""
 
         self.entries = entries
+        self._entry_info: dict[str, zipfile.ZipInfo] = {}
 
     @classmethod
     def open(cls, data: bytes) -> PackageArchive:
@@ -85,23 +88,43 @@ class PackageArchive:
 
                 entries: dict[str, bytes] = {}
                 total_size = 0
+                metadata: dict[str, zipfile.ZipInfo] = {}
                 for info in parts:
+                    if info.filename in entries:
+                        raise ValueError(f"Duplicate PPTX part: {info.filename}")
                     if info.file_size > _MAX_PART_UNCOMPRESSED_BYTES:
                         raise ValueError(
                             f"PPTX part '{info.filename}' exceeds the {_MAX_PART_UNCOMPRESSED_BYTES // (1024 * 1024)}MB limit"
                         )
 
-                    total_size += info.file_size
-                    if total_size > _MAX_ARCHIVE_UNCOMPRESSED_BYTES:
-                        raise ValueError(
-                            f"PPTX exceeds the {_MAX_ARCHIVE_UNCOMPRESSED_BYTES // (1024 * 1024)}MB uncompressed limit"
-                        )
+                    remaining = _MAX_ARCHIVE_UNCOMPRESSED_BYTES - total_size
+                    if info.file_size > remaining:
+                        raise ValueError("PPTX exceeds the uncompressed archive limit")
 
-                    entries[info.filename] = package.read(name=info)
-        except zipfile.BadZipFile as exc:
+                    limit = min(_MAX_PART_UNCOMPRESSED_BYTES, remaining)
+                    chunks: list[bytes] = []
+                    size = 0
+                    with package.open(name=info) as stream:
+                        stream._left = limit + 1
+                        while True:
+                            chunk = stream.read(n=min(64 * 1024, limit + 1 - size))
+                            if not chunk:
+                                break
+                            size += len(chunk)
+                            if size > limit:
+                                raise ValueError(f"PPTX part '{info.filename}' exceeds uncompressed limits")
+                            chunks.append(chunk)
+                    if size != info.file_size:
+                        raise ValueError(f"PPTX part '{info.filename}' has an incorrect uncompressed size")
+                    total_size += size
+                    entries[info.filename] = b"".join(chunks)
+                    metadata[info.filename] = info
+        except (zipfile.BadZipFile, zlib.error, RuntimeError, EOFError, NotImplementedError) as exc:
             raise ValueError("Input is not a valid PPTX/ZIP package") from exc
 
-        return cls(entries=entries)
+        archive = cls(entries=entries)
+        archive._entry_info = metadata
+        return archive
 
     def read_bytes(self, path: str) -> bytes | None:
         """Return raw bytes for one package part when it exists"""
@@ -129,18 +152,24 @@ class PackageArchive:
         if xml is None:
             return {}
 
-        root = parse_xml(xml=xml)
+        try:
+            root = parse_xml(xml=xml)
+        except ET.ParseError as exc:
+            raise ValueError(f"Malformed relationships for {part_path}") from exc
         relationships: dict[str, Relationship] = {}
         for child in root:
             if local(tag=child.tag) != "Relationship":
                 continue
 
-            relation = Relationship(
-                id=child.attrib["Id"],
-                type=child.attrib["Type"],
-                target=child.attrib["Target"],
-                target_mode=child.get(key="TargetMode"),
-            )
+            try:
+                relation = Relationship(
+                    id=child.attrib["Id"],
+                    type=child.attrib["Type"],
+                    target=child.attrib["Target"],
+                    target_mode=child.get(key="TargetMode"),
+                )
+            except KeyError as exc:
+                raise ValueError(f"Malformed relationships for {part_path}: missing {exc.args[0]}") from exc
             relationships[relation.id] = relation
 
         return relationships
@@ -194,6 +223,9 @@ class PackageArchive:
                 if relation_id not in relationships:
                     raise ValueError("presentation slide relationship is missing")
 
+                if relationships[relation_id].target_mode == "External":
+                    raise ValueError("presentation slide relationship is external")
+
                 slide_paths.append(
                     resolve_target(
                         base_part="ppt/presentation.xml",
@@ -210,7 +242,7 @@ class PackageArchive:
         master_path = None
         theme_path = None
         for relation in self.read_rels(part_path=slide_path).values():
-            if relation.type.endswith("/slideLayout"):
+            if relation.target_mode != "External" and relation.type.endswith("/slideLayout"):
                 layout_path = resolve_target(
                     base_part=slide_path,
                     target=relation.target,
@@ -219,7 +251,7 @@ class PackageArchive:
 
         if layout_path:
             for relation in self.read_rels(part_path=layout_path).values():
-                if relation.type.endswith("/slideMaster"):
+                if relation.target_mode != "External" and relation.type.endswith("/slideMaster"):
                     master_path = resolve_target(
                         base_part=layout_path,
                         target=relation.target,
@@ -228,7 +260,7 @@ class PackageArchive:
 
         if master_path:
             for relation in self.read_rels(part_path=master_path).values():
-                if relation.type.endswith("/theme"):
+                if relation.target_mode != "External" and relation.type.endswith("/theme"):
                     theme_path = resolve_target(
                         base_part=master_path,
                         target=relation.target,
@@ -251,11 +283,14 @@ class PackageArchive:
                 if "." in path:
                     extension = path.rsplit(".", 1)[-1].lower()
 
-                info = zipfile.ZipInfo(filename=path)
-                if extension in {"xml", "rels"}:
-                    info.compress_type = zipfile.ZIP_DEFLATED
+                if path in self._entry_info:
+                    info = copy(self._entry_info[path])
                 else:
-                    info.compress_type = zipfile.ZIP_STORED
+                    info = zipfile.ZipInfo(filename=path)
+                    if extension in {"xml", "rels"}:
+                        info.compress_type = zipfile.ZIP_DEFLATED
+                    else:
+                        info.compress_type = zipfile.ZIP_STORED
 
                 output.writestr(zinfo_or_arcname=info, data=data)
 

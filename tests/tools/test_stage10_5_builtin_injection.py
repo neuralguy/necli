@@ -112,6 +112,48 @@ def test_subagent_foreground_preserves_phase_dependencies(tmp_path, monkeypatch)
     supervisor.close()
 
 
+@pytest.mark.asyncio
+async def test_subagent_cancellation_queues_worker_marker_without_wakeup(tmp_path, monkeypatch):
+    """Retain the cancelled worker identity without publishing a completion"""
+    supervisor = BackgroundSupervisor(event_sink=NullEventSink())
+    tool = subagent_tool(tmp_path=tmp_path, background=True, supervisor=supervisor)
+    tool.mode = "agent"
+    started = asyncio.Event()
+    constructor = Mock()
+
+    async def run(*, tasks):
+        """Wait for cancellation through the worker control exposed to the frontend"""
+        assert tasks[0].prompt == "inspect"
+        control = constructor.call_args.kwargs["controls"][0]
+        control.bind_task(task=asyncio.current_task())
+        started.set()
+        await asyncio.Event().wait()
+
+    constructor.return_value = Mock(run=run, run_dir=None, merge_status="")
+    monkeypatch.setattr(target=subagent_module, name="SubagentOrchestrator", value=constructor)
+    monkeypatch.setattr(target=subagent_module, name="resolve_subagent_task_model", value=Mock(return_value=("provider", "helper")))
+    supervisor.register_event_loop(loop=asyncio.get_running_loop())
+
+    try:
+        result = await tool.execute(call=ToolCall(command="delegate", tool_name="subagent", args={"prompt": "inspect", "role": "scout", "label": "find"}))
+        assert result.status == "ok"
+        await asyncio.wait_for(fut=started.wait(), timeout=5)
+        event = tool.event_sink.emit.call_args_list[0].kwargs["event"]
+        control = event.controls[0]
+        assert control.request_cancel()
+        assert not control.request_cancel()
+        await asyncio.gather(*tool.background_tasks, return_exceptions=True)
+        await asyncio.sleep(delay=0)
+        assert not supervisor.get_finish_event().is_set()
+        assert supervisor.drain() == []
+        assert supervisor.consume_interruptions() == (
+            f"[Subagent interrupted by user: {event.run_id}, worker 1]\nTask: find",
+        )
+        assert supervisor.consume_interruptions() == ()
+    finally:
+        supervisor.close()
+
+
 @pytest.mark.parametrize("failure", [False, True])
 @pytest.mark.asyncio
 async def test_subagent_background_publication(tmp_path, monkeypatch, failure):

@@ -16,6 +16,12 @@ class BackgroundManager(Protocol):
     def drain(self) -> Sequence[ToolResult | BackgroundTaskNotification]:
         """Return completed notifications and external results without changing identity"""
 
+    def record_interruption(self, *, message: str) -> None:
+        """Retain an interruption marker until the next user turn without waking the agent"""
+
+    def consume_interruptions(self) -> tuple[str, ...]:
+        """Return and clear interruption markers for the current conversation"""
+
     def discard_delivery(self) -> None:
         """Drop old-session notifications without killing observable shell processes"""
 

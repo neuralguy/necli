@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import base64
-import datetime
 import copy
+import datetime
 import io
-import posixpath
 import math
+import mimetypes
+import posixpath
 import re
 import zipfile
 
@@ -15,7 +16,15 @@ from .chart import (
     build_chart_part_xml,
     build_chart_workbook_xlsx,
 )
-from .generate import apply_image_wrap, generate_paragraph_xml, inline_runs_xml
+from .generate import (
+    allocate_revision_id,
+    apply_image_wrap,
+    generate_paragraph_xml,
+    inline_runs_xml,
+    merge_r_pr_model,
+    revision_id,
+    split_xml_children,
+)
 from .ink import (
     INK_MEDIA_PATH_RE,
     INK_MEDIA_PREFIX,
@@ -36,6 +45,7 @@ from .models import (
     normalize_note_ref,
 )
 from .notes import NOTE_CONTENT_TYPE, NOTE_PART_PATH, NOTE_REL_TYPE, build_notes_xml
+from .protection import DEFAULT_SPIN_COUNT, MAX_SPIN_COUNT, _validated_spin
 from .section import (
     apply_page_num_type,
     apply_section_settings,
@@ -46,7 +56,7 @@ from .sources import (
     build_sources_item_props_xml,
     build_sources_xml,
 )
-from .text_patch import patch_paragraph_texts
+from .text_patch import _decoded, _para_slices, _patch_one, patch_entry_paragraphs
 from .theme import (
     THEME_CONTENT_TYPE,
     THEME_PART_PATH,
@@ -56,7 +66,7 @@ from .theme import (
     build_theme_xml,
 )
 from .watermark import WATERMARK_NS, watermark_paragraph_xml
-from .xml_utils import escape_xml_attr, escape_xml_text
+from .xml_utils import EMU_PER_PX, escape_xml_attr, escape_xml_text, unescape_xml_text
 
 HYPERLINK_REL_TYPE = (
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
@@ -85,7 +95,7 @@ CHART_REL_TYPE = (
 )
 CHART_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml"
 XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-CORE_PROPS_PATH = "docProps/necli.core.xml"
+CORE_PROPS_PATH = "docProps/core.xml"
 IMAGE_EXT = {
     "image/png": "png",
     "image/jpeg": "jpg",
@@ -111,15 +121,14 @@ IMAGE_CONTENT_TYPE = {
     "emf": "image/emf",
     "wmf": "image/wmf",
 }
-EMU_PER_PX = 9525
 
 
 def _max_rel_id(rels_xml):
     if not rels_xml:
         return 1000
     mx = 0
-    for m in re.finditer(r'Id="rId(\d+)"', rels_xml):
-        mx = max(mx, int(m.group(1)))
+    for m in re.finditer(r'\bId\s*=\s*([\'"])rId(\d+)\1', rels_xml):
+        mx = max(mx, int(m.group(2)))
     return mx
 
 
@@ -149,11 +158,15 @@ def _patch_core_props(xml, saved_at=None):
         .isoformat()
         .replace("+00:00", "Z")
     )
-    out = re.sub(
-        r"(<dcterms:modified[^>]*>)[^<]*(</dcterms:modified>)",
-        lambda m: m.group(1) + escape_xml_text(iso) + m.group(2),
+    modified = f'<dcterms:modified xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="dcterms:W3CDTF">{escape_xml_text(iso)}</dcterms:modified>'
+    out, count = re.subn(
+        r"<dcterms:modified\b[^>]*(?:/>|>[\s\S]*?</dcterms:modified>)",
+        lambda m: modified,
         xml,
+        count=1,
     )
+    if not count:
+        out = out.replace("</cp:coreProperties>", modified + "</cp:coreProperties>", 1)
 
     def bump(m):
         try:
@@ -192,14 +205,25 @@ def _build_comments_xml(comments, original_xml=None):
         c_initials = c.initials if hasattr(c, "initials") else c.get("initials")
         c_date = c.date if hasattr(c, "date") else c.get("date")
         c_para = c.para_id if hasattr(c, "para_id") else c.get("paraId")
-        if orig and orig["text"] == c_text:
-            body.append(orig["xml"])
-            continue
         if orig:
-            patched = patch_paragraph_texts(orig["xml"], c_text)
-            if patched is not None:
-                body.append(patched)
-                continue
+            patched = patch_entry_paragraphs(orig["xml"], c_text)
+            if patched is None:
+                raise ValueError(f"cannot safely edit comment {c_id} without losing formatting")
+            for name, value in (("author", c_author), ("initials", c_initials), ("date", c_date)):
+                attr = f'w:{name}'
+                pattern = rf'\s+{attr}\s*=\s*([\'"]).*?\1'
+                patched = re.sub(pattern, '', patched, count=1)
+                if value is not None:
+                    patched = re.sub(r'(<w:comment\b)', lambda m, attr=attr, value=value: m.group(1) + f' {attr}="{escape_xml_attr(value)}"', patched, count=1)
+            if c_para:
+                paras = _para_slices(patched)
+                if paras and not any(re.search(rf'\bw14:paraId\s*=\s*([\'"]){re.escape(c_para)}\1', p["xml"]) for p in paras):
+                    para = paras[-1]
+                    updated = re.sub(r'\s+w14:paraId\s*=\s*([\'"]).*?\1', '', para["xml"], count=1)
+                    updated = re.sub(r'<w:p\b', f'<w:p w14:paraId="{escape_xml_attr(c_para)}"', updated, count=1)
+                    patched = patched[:para["start"]] + updated + patched[para["end"]:]
+            body.append(patched)
+            continue
         attrs = f'w:id="{escape_xml_attr(c_id)}" w:author="{escape_xml_attr(c_author)}"'
         if c_initials:
             attrs += f' w:initials="{escape_xml_attr(c_initials)}"'
@@ -217,11 +241,19 @@ def _build_comments_xml(comments, original_xml=None):
                 f'<w:p{pid}><w:r><w:t xml:space="preserve">{escape_xml_text(line)}</w:t></w:r></w:p>'
             )
         body.append(f"<w:comment {attrs}>{''.join(paras)}</w:comment>")
+    root = '<w:comments>'
+    if original_xml:
+        opening = re.search(r'<w:comments\b[^>]*>', original_xml)
+        if opening:
+            root = re.sub(r'/\s*>$', '>', opening.group(0))
+
+    for declaration in ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', 'xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"'):
+        if declaration.split('=')[0] + '=' not in root:
+            root = root[:-1] + ' ' + declaration + '>'
+
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
-        '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
-        ' xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">'
-        f"{''.join(body)}</w:comments>"
+        f"{root}{''.join(body)}</w:comments>"
     )
 
 
@@ -266,7 +298,277 @@ def _with_watermark_ns(open_tag):
     return out
 
 
-def _header_footer_part_xml(kind, hf, watermark=None, original_xml=None):
+def _patch_hf_run_formats(xml, runs, field_styles=None):
+    """Apply modeled run properties without rebuilding surrounding XML"""
+    run_index = 0
+    offset = 0
+
+    def consume(text):
+        """Map visible characters to the corresponding modeled runs"""
+        nonlocal run_index, offset
+        chunks = []
+        while text:
+            while run_index < len(runs) and offset >= len(runs[run_index].text):
+                run_index += 1
+                offset = 0
+
+            if run_index >= len(runs):
+                raise ValueError("header/footer run text does not match the patched paragraph")
+
+            model = runs[run_index]
+            count = min(len(text), len(model.text) - offset)
+            chunks.append((model, text[:count]))
+            text = text[count:]
+            offset += count
+
+        return chunks
+
+    def walk(fragment, inside_link=False):
+        """Keep container and non-text nodes intact while splitting styled runs"""
+        opening = re.match(r'<([\w:.-]+)\b[^>]*>', fragment)
+        if not opening or opening.group(0).endswith('/>'):
+            return fragment
+
+        name = opening.group(1)
+        close = f'</{name}>'
+        if not fragment.endswith(close):
+            return fragment
+
+        parts = split_xml_children(xml=fragment[opening.end():-len(close)])
+        if name == 'w:r':
+            if 'necli-opaque=' in fragment and len(parts) == 1:
+                chunks = consume(text=_decoded(fragment))
+                if chunks and chunks[0][0].note_ref:
+                    props = merge_r_pr_model(raw_r_pr='<w:rPr></w:rPr>', run=chunks[0][0], inside_link=inside_link)
+                    return opening.group(0) + props + parts[0][1] + close
+
+                return fragment
+
+            if 'necli-field=' in fragment:
+                chunks = consume(text=_decoded(fragment))
+                field = re.search(r'necli-field="(\d+)"', fragment)
+                if field and chunks and field_styles is not None:
+                    field_styles[int(field.group(1))] = chunks[0][0]
+
+                return fragment
+
+            raw_pr = next((part for child, part in parts if child == 'w:rPr'), '<w:rPr></w:rPr>')
+            groups = []
+            pending = ''
+            for child, part in parts:
+                if child == 'w:rPr':
+                    continue
+
+                text = _decoded(f'<w:r>{part}</w:r>')
+                if not text:
+                    if groups:
+                        groups[-1][1] += part
+                    else:
+                        pending += part
+                    continue
+
+                chunks = consume(text=text)
+                for model, chunk in chunks:
+                    content = part
+                    if child in ('w:t', 'w:delText') and chunk != text:
+                        content = f'<{child} xml:space="preserve">{escape_xml_text(chunk)}</{child}>'
+
+                    if groups and groups[-1][0] is model:
+                        groups[-1][1] += content
+                    else:
+                        groups.append([model, pending + content])
+                        pending = ''
+
+            if not groups:
+                return fragment
+
+            if len(groups) > 1 and '<w:rPrChange' in raw_pr:
+                raise ValueError("cannot split a run containing a tracked formatting change")
+
+            output = []
+            for model, content in groups:
+                props = merge_r_pr_model(raw_r_pr=raw_pr, run=model, inside_link=inside_link)
+                output.append(opening.group(0) + props + content + close)
+
+            return ''.join(output)
+
+        if name in ('w:pPr', 'w:rPr'):
+            return fragment
+
+        nested_link = inside_link or name == 'w:hyperlink'
+        return opening.group(0) + ''.join(walk(fragment=part, inside_link=nested_link) for _, part in parts) + close
+
+    result = walk(fragment=xml)
+    if ''.join(run.text for run in runs) != _decoded(result):
+        raise ValueError("header/footer run text does not match the patched paragraph")
+
+    return result
+
+
+def _style_hf_opaque(fragment, model):
+    """Merge run properties into modeled ruby, math, or note fragments"""
+    def style_run(match):
+        """Update one run without replacing its contents"""
+        xml = match.group(0)
+        opening = re.match(r'<[wm]:r\b[^>]*>', xml)
+        props = re.search(r'<w:rPr\b[^>]*(?:/>|>[\s\S]*?</w:rPr>)', xml)
+        raw = '<w:rPr></w:rPr>'
+        if props:
+            raw = props.group(0)
+
+        updated = merge_r_pr_model(raw_r_pr=raw, run=model, inside_link=False)
+        if props:
+            return xml[:props.start()] + updated + xml[props.end():]
+
+        return xml[:opening.end()] + updated + xml[opening.end():]
+
+    if model.math:
+        return re.sub(r'<m:r\b[^>]*>[\s\S]*?</m:r>', style_run, fragment)
+
+    if model.ruby:
+        return re.sub(r'<w:rubyBase\b[^>]*>[\s\S]*?</w:rubyBase>', lambda match: re.sub(r'<w:r\b[^>]*>[\s\S]*?</w:r>', style_run, match.group(0)), fragment)
+
+    return fragment
+
+
+def _patch_hf_paragraph(original, desired, page_number, rich_xml=None, rich_runs=None):
+    fields = []
+    pattern = re.compile(r'<w:r\b[^>]*>(?:(?!</w:r>)[\s\S])*?<w:fldChar\b[^>]*\bw:fldCharType=["\']begin["\'][^>]*/>(?:(?!</w:r>)[\s\S])*?</w:r>[\s\S]*?<w:r\b[^>]*>(?:(?!</w:r>)[\s\S])*?<w:fldChar\b[^>]*\bw:fldCharType=["\']end["\'][^>]*/>(?:(?!</w:r>)[\s\S])*?</w:r>')
+
+    def mask(match):
+        """Represent page fields as their modeled placeholder"""
+        xml = match.group(0)
+        instruction = " ".join(re.findall(r'<w:instrText\b[^>]*>([\s\S]*?)</w:instrText>', xml))
+        if len(re.findall(r'<w:fldChar\b[^>]*\bw:fldCharType=["\'](?:begin|end)["\']', xml)) != 2:
+            return xml
+
+        if re.search(r'\bNUMPAGES\b', instruction):
+            marker = TOTAL_PAGES_MARK
+        elif re.search(r'\bPAGE\b', instruction):
+            marker = "#"
+        else:
+            return xml
+
+        key = str(len(fields))
+        fields.append(xml)
+        return f'<w:r><w:t necli-field="{key}">{escape_xml_text(marker)}</w:t></w:r>'
+
+    masked = pattern.sub(mask, original)
+    original_fields = re.findall(r'<w:fldChar\b[^>]*\bw:fldCharType=["\'](?:begin|separate|end)["\'][^>]*/>', masked)
+    opaque = []
+    if rich_runs:
+        models = []
+        for run in rich_runs:
+            model = copy.copy(run)
+            fragment = None
+            if run.math:
+                fragment = run.math.get('omml')
+            elif run.ruby:
+                ruby = run.ruby.get('xml')
+                if ruby and ruby in masked:
+                    fragment = ruby
+            elif run.note_ref:
+                ref = normalize_note_ref(value=run.note_ref)
+                tag = 'footnoteReference'
+                if ref['kind'] == 'endnote':
+                    tag = 'endnoteReference'
+                match = re.search(r'<w:' + tag + r'\b[^>]*\bw:id=["\']' + re.escape(ref['id']) + r'["\'][^>]*/>', masked)
+                if match:
+                    fragment = match.group(0)
+
+            if run.math or run.ruby or run.note_ref:
+                if not fragment or fragment not in masked:
+                    raise ValueError("header/footer rich content does not match the original")
+
+                marker_code = 0xF0000 + len(opaque)
+                while chr(marker_code) in masked or chr(marker_code) in desired:
+                    marker_code += 1
+
+                marker = chr(marker_code)
+                if run.note_ref:
+                    opaque.append((marker, fragment))
+                else:
+                    opaque.append((marker, _style_hf_opaque(fragment=fragment, model=run)))
+
+                placeholder = f'<w:t necli-opaque="1">{marker}</w:t>'
+                if run.math:
+                    placeholder = f'<w:r>{placeholder}</w:r>'
+
+                masked = masked.replace(fragment, placeholder, 1)
+                model.text = marker
+
+            models.append(model)
+
+        rich_runs = models
+        desired = ''.join(run.text for run in models)
+
+    patched = _patch_one(masked, desired, False)
+    if patched is None:
+        raise ValueError("cannot safely edit header/footer paragraph")
+
+    field_styles = {}
+    if rich_runs:
+        patched = _patch_hf_run_formats(xml=patched, runs=rich_runs, field_styles=field_styles)
+
+    page_pending = page_number and not any(re.search(r'\bPAGE\b', field) for field in fields)
+    if page_number or TOTAL_PAGES_MARK in desired:
+        def add_fields(match):
+            nonlocal page_pending
+            if 'necli-field=' in match.group(1) or 'necli-opaque=' in match.group(1):
+                return match.group(0)
+            value = match.group(2)
+            if page_pending and '#' in value:
+                value = value.replace('#', '</w:t><w:fldChar w:fldCharType="begin"/><w:instrText xml:space="preserve"> PAGE </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:fldChar w:fldCharType="end"/><w:t xml:space="preserve">', 1)
+                page_pending = False
+            value = value.replace(TOTAL_PAGES_MARK, '</w:t><w:fldChar w:fldCharType="begin"/><w:instrText xml:space="preserve"> NUMPAGES </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:fldChar w:fldCharType="end"/><w:t xml:space="preserve">')
+            return match.group(1) + value + '</w:t>'
+        patched = re.sub(r'(<w:t(?:\s[^>]*)?>)([\s\S]*?)</w:t>', add_fields, patched)
+
+    for marker, fragment in opaque:
+        placeholder = f'<w:t necli-opaque="1">{marker}</w:t>'
+        if '<m:oMath' in fragment:
+            placeholder = f'<w:r>{placeholder}</w:r>'
+
+        if placeholder not in patched:
+            raise ValueError("cannot safely edit header/footer rich content")
+
+        patched = patched.replace(placeholder, fragment, 1)
+
+    for index, field_xml in enumerate(fields):
+        marker = re.search(rf'<w:r><w:t necli-field="{index}">[\s\S]*?</w:t></w:r>', patched)
+        if marker:
+            if index in field_styles and _decoded(field_xml):
+                model = copy.copy(field_styles[index])
+                model.text = _decoded(field_xml)
+                styled = _patch_hf_run_formats(xml=f'<w:p>{field_xml}</w:p>', runs=[model])
+                field_xml = styled[len('<w:p>'):-len('</w:p>')]
+
+            patched = patched[:marker.start()] + field_xml + patched[marker.end():]
+
+    retained_fields = re.findall(r'<w:fldChar\b[^>]*\bw:fldCharType=["\'](?:begin|separate|end)["\'][^>]*/>', patched)
+    position = 0
+    for field in retained_fields:
+        if position < len(original_fields) and field == original_fields[position]:
+            position += 1
+
+    if position != len(original_fields):
+        raise ValueError("cannot safely edit header/footer text across field boundaries")
+
+    if rich_xml:
+        align = re.search(r'<w:jc\b[^>]*/>', rich_xml)
+        if align:
+            if re.search(r'<w:jc\b[^>]*/>', patched):
+                patched = re.sub(r'<w:jc\b[^>]*/>', lambda m: align.group(0), patched, count=1)
+            elif re.search(r'<w:pPr\b[^>]*/>', patched):
+                patched = re.sub(r'<w:pPr\b[^>]*/>', lambda m: m.group(0)[:-2] + '>' + align.group(0) + '</w:pPr>', patched, count=1)
+            elif re.search(r'<w:pPr\b[^>]*>', patched):
+                patched = re.sub(r'(<w:pPr\b[^>]*>)', lambda m: m.group(1) + align.group(0), patched, count=1)
+            else:
+                patched = re.sub(r'(<w:p\b[^>]*>)', lambda m: m.group(1) + '<w:pPr>' + align.group(0) + '</w:pPr>', patched, count=1)
+    return patched
+
+
+def _header_footer_part_xml(kind, hf, watermark=None, original_xml=None, revision_context=None):
     root = "w:hdr" if kind == "header" else "w:ftr"
 
     def text_run(t):
@@ -325,19 +627,29 @@ def _header_footer_part_xml(kind, hf, watermark=None, original_xml=None):
                     ).runs[0]
                 )
                 r_text = run_model.text
+                if original_xml:
+                    runs_xml += text_run(r_text)
+                    if page_number and '#' in r_text:
+                        page_emitted = True
+                    continue
 
                 def styled(text, _run_model=run_model):
                     clone = copy.copy(_run_model)
                     clone.text = text
-                    # A field wrapper itself cannot carry nested field metadata/revisions.
                     clone.ref_field = None
                     clone.instr_field = None
                     clone.xe_term = None
                     clone.math = None
                     clone.ruby = None
-                    return inline_runs_xml([clone]) if text else ""
+                    if text:
+                        return inline_runs_xml([clone], revision_context)
+                    return ""
 
                 if TOTAL_PAGES_MARK in r_text or (not page_emitted and "#" in r_text):
+                    if any((run_model.ref_field, run_model.instr_field, run_model.xe_term, run_model.math, run_model.ruby)):
+                        payload = copy.copy(run_model)
+                        payload.text = ""
+                        runs_xml += inline_runs_xml([payload], revision_context)
                     for k, seg in enumerate(r_text.split(TOTAL_PAGES_MARK)):
                         if k > 0:
                             runs_xml += num_pages_field
@@ -350,7 +662,7 @@ def _header_footer_part_xml(kind, hf, watermark=None, original_xml=None):
                         else:
                             runs_xml += styled(seg)
                 else:
-                    runs_xml += inline_runs_xml([run_model])
+                    runs_xml += inline_runs_xml([run_model], revision_context)
             parts.append(f"<w:p>{jc}{runs_xml}</w:p>")
         content = "".join(parts)
         if not page_emitted:
@@ -379,6 +691,61 @@ def _header_footer_part_xml(kind, hf, watermark=None, original_xml=None):
         watermark_paragraph_xml(watermark) if kind == "header" and watermark else ""
     )
     body = watermark_xml + content
+    if original_xml:
+        if kind == "header" and watermark is not None:
+            original_xml = _patch_header_watermark(original_xml, watermark)
+        opening = re.search(rf'<{root}\b[^>]*>', original_xml)
+        closing = original_xml.rfind(f'</{root}>')
+        if not opening or closing < opening.end():
+            raise ValueError("malformed header/footer part")
+        children = split_xml_children(original_xml[opening.end():closing])
+        candidates = [i for i, (name, fragment) in enumerate(children) if name == 'w:p' and 'NecliWatermark' not in fragment and 'PowerPlusWaterMarkObject' not in fragment and (_decoded(fragment) or not re.search(r'<w:(?:drawing|pict|object)\b', fragment))]
+        generated = _para_slices(content)
+        desired = []
+        rich_models = []
+        if paras:
+            for para in paras:
+                if isinstance(para, dict):
+                    runs = para.get('runs', [])
+                else:
+                    runs = para.runs
+                models = []
+                for run in runs:
+                    if isinstance(run, Run):
+                        models.append(run)
+                    else:
+                        models.append(_coerce_generated_block({'type': 'paragraph', 'runs': [run]}).runs[0])
+                desired.append(''.join(run.text for run in models))
+                rich_models.append(models)
+            if page_number and not any('#' in t for t in desired):
+                desired.append('#')
+        else:
+            desired = [text]
+            if page_number and '#' not in text:
+                desired[0] += ' #' if text else '#'
+        for position, index in enumerate(candidates):
+            target = ''
+            rich = None
+            if position < len(desired):
+                target = desired[position]
+                if paras and position < len(generated):
+                    rich = generated[position]['xml']
+            models = None
+            if paras and position < len(rich_models):
+                models = rich_models[position]
+            children[index] = ('w:p', _patch_hf_paragraph(children[index][1], target, page_number, rich, models))
+        for position in range(len(candidates), len(desired)):
+            if paras and position < len(paras):
+                fragment = _header_footer_part_xml(kind=kind, hf={'paras': [paras[position]], 'pageNumber': False}, revision_context=revision_context)
+                children.append(('w:p', _para_slices(fragment)[0]['xml']))
+            else:
+                children.append(('w:p', generated[position]['xml']))
+        if page_number and not any(re.search(r'\bPAGE\b', fragment) for _, fragment in children):
+            paragraph = next((fragment for name, fragment in children if name == 'w:p' and _decoded(fragment)), None)
+            if paragraph is not None:
+                index = next(i for i, (name, fragment) in enumerate(children) if name == 'w:p' and fragment == paragraph)
+                children[index] = ('w:p', paragraph.replace('</w:p>', page_field + '</w:p>', 1))
+        return original_xml[:opening.end()] + ''.join(fragment for _, fragment in children) + original_xml[closing:]
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
         f'<{root} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
@@ -391,12 +758,23 @@ def _patch_header_watermark(original_xml: str, watermark) -> str:
     """Add/replace/remove our VML watermark without rebuilding the header."""
     if not original_xml:
         return original_xml
-    # Remove only paragraphs containing the engine's own watermark shape ID;
-    # preserve unrelated VML/images/tables/content controls in the header.
+    out = original_xml
+    for para in reversed(_para_slices(xml=out)):
+        fragment = para['xml']
+        shape = re.search(r'''<v:shape\b[^>]*\bid=["']NecliWatermark["'][^>]*>''', fragment)
+        text = re.search(r'''<v:textpath\b[^>]*\bstring=["']([^"']*)["']''', fragment)
+        if not shape or not text:
+            continue
+
+        shape_id = re.search(r'''\bo:spid=["']([^"']+)["']''', shape.group(0))
+        type_id = re.search(r'''\btype=["']#([^"']+)["']''', shape.group(0))
+        if shape_id and type_id and fragment == watermark_paragraph_xml(text=unescape_xml_text(text.group(1)), shape_id=shape_id.group(1), type_id=type_id.group(1)):
+            out = out[:para['start']] + out[para['end']:]
+
     out = re.sub(
-        r"<w:p\b[^>]*>(?:(?!</w:p>)[\s\S])*?PowerPlusWaterMarkObject1(?:(?!</w:p>)[\s\S])*?</w:p>",
+        r'''<v:shape\b[^>]*\bid=["']NecliWatermark["'][^>]*>[\s\S]*?</v:shape>''',
         "",
-        original_xml,
+        out,
     )
     if not watermark:
         return out
@@ -406,11 +784,22 @@ def _patch_header_watermark(original_xml: str, watermark) -> str:
     open_tag = _with_watermark_ns(m.group(0))
     out = out[: m.start()] + open_tag + out[m.end() :]
     insert_at = m.start() + len(open_tag)
-    return out[:insert_at] + watermark_paragraph_xml(str(watermark)) + out[insert_at:]
+    used_shapes = {int(value) for value in re.findall(r'_x0000_s(\d+)', out)}
+    used_types = {int(value) for value in re.findall(r'_x0000_t(\d+)', out)}
+    shape_id = 2049
+    type_id = 136
+    while shape_id in used_shapes:
+        shape_id += 1
+
+    while type_id in used_types:
+        type_id += 1
+
+    paragraph = watermark_paragraph_xml(text=str(watermark), shape_id=f'_x0000_s{shape_id}', type_id=f'_x0000_t{type_id}')
+    return out[:insert_at] + paragraph + out[insert_at:]
 
 
 def _apply_protection(xml, protection):
-    out = re.sub(r"<w:documentProtection[^>]*/>", "", xml)
+    out = re.sub(r"<w:documentProtection\b[^>]*(?:/>|>[\s\S]*?</w:documentProtection>)", "", xml)
     if protection:
         edit = str(protection.get("edit", "readOnly"))
         if edit not in {"readOnly", "comments", "trackedChanges", "forms"}:
@@ -420,14 +809,14 @@ def _apply_protection(xml, protection):
         crypt = ""
         if protection.get("hash"):
             try:
-                spin = int(protection.get("spinCount", 100000))
+                spin = _validated_spin(protection.get("spinCount", DEFAULT_SPIN_COUNT))
                 sid = int(protection.get("algorithmSid", 14))
             except (TypeError, ValueError) as exc:
                 raise ValueError(
                     "protection spinCount/algorithmSid must be integers"
                 ) from exc
-            if not 0 <= spin <= 10_000_000:
-                raise ValueError("protection spinCount must be between 0 and 10000000")
+            if not 0 <= spin <= MAX_SPIN_COUNT:
+                raise ValueError(f"protection spinCount must be between 0 and {MAX_SPIN_COUNT}")
             if sid < 0:
                 raise ValueError("protection algorithmSid must be non-negative")
             for field in ("hash", "salt"):
@@ -461,8 +850,9 @@ def _apply_protection(xml, protection):
 
 
 def _apply_title_pg(sect_pr_xml, on):
-    xml = re.sub(r"<w:titlePg[^>]*/>", "", sect_pr_xml)
+    xml = re.sub(r"<w:titlePg\b[^>]*(?:/>|>[\s\S]*?</w:titlePg>)", "", sect_pr_xml)
     if on:
+        xml = re.sub(r"<w:sectPr([^>]*)/>", r"<w:sectPr\1></w:sectPr>", xml, count=1)
         if "<w:docGrid" in xml:
             xml = xml.replace("<w:docGrid", "<w:titlePg/><w:docGrid", 1)
         else:
@@ -471,7 +861,7 @@ def _apply_title_pg(sect_pr_xml, on):
 
 
 def _apply_even_odd(xml, on):
-    out = re.sub(r"<w:evenAndOddHeaders[^>]*/>", "", xml)
+    out = re.sub(r"<w:evenAndOddHeaders\b[^>]*(?:/>|>[\s\S]*?</w:evenAndOddHeaders>)", "", xml)
     return (
         re.sub(r"(<w:settings[^>]*>)", r"\1<w:evenAndOddHeaders/>", out, count=1)
         if on
@@ -480,7 +870,7 @@ def _apply_even_odd(xml, on):
 
 
 def _apply_page_color(document_xml, color):
-    xml = re.sub(r"<w:background[^>]*/>", "", document_xml)
+    xml = re.sub(r"<w:background\b[^>]*(?:/>|>[\s\S]*?</w:background>)", "", document_xml)
     if color:
         value = str(color).strip()
         if value.lower() == "auto":
@@ -597,6 +987,7 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
             "themeColors",
             "partXml",
             "partBinary",
+            "partContentTypes",
             "savedAt",
         )
         return all(options.get(k) is None for k in keys)
@@ -624,6 +1015,7 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
         )
     new_rels = []
+    rels_xml = re.sub(r'<Relationships([^>]*)/\s*>', r'<Relationships\1></Relationships>', rels_xml, count=1)
     next_rel = _max_rel_id(rels_xml) + 1
 
     def alloc_hyperlink(href):
@@ -640,7 +1032,79 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
         return r_id
 
     nonlocal_holder = [next_rel - 1]
+    revision_ids = set()
+    revision_reserved = set()
+    revision_pattern = re.compile(r'<w:(?:ins|del|moveFrom|moveTo|pPrChange|rPrChange|tblPrChange|trPrChange|tcPrChange|sectPrChange)\b[^>]*\bw:id\s*=\s*([\'"])(\d+)\1')
+    for name in zf.namelist():
+        if name.startswith("word/") and name.endswith(".xml") and name != "word/document.xml":
+            revision_ids.update(int(match.group(2)) for match in revision_pattern.finditer(zf.read(name).decode("utf-8")))
+
+    for name, value in (options.get('partXml') or {}).items():
+        if name.startswith('word/') and name.endswith('.xml'):
+            revision_ids.update(int(match.group(2)) for match in revision_pattern.finditer(value))
+
+    for name, value in (options.get('partBinary') or {}).items():
+        if name.startswith('word/') and name.endswith('.xml') and name not in (options.get('partXml') or {}):
+            raw_xml = base64.b64decode(value).decode('utf-8')
+            revision_ids.update(int(match.group(2)) for match in revision_pattern.finditer(raw_xml))
+
+    for block in parsed.blocks:
+        if block.hidden and block.original_xml:
+            revision_ids.update(int(match.group(2)) for match in revision_pattern.finditer(block.original_xml))
+
+    for fb in final_blocks:
+        source = fb.get("xml", "")
+        if fb.get("kind") == "original" and fb.get("docxIndex") in visible_order:
+            element = elements[fb["docxIndex"]]
+            source = document_xml[element["start"]:element["end"]]
+
+        revision_ids.update(int(match.group(2)) for match in revision_pattern.finditer(source))
+        rev = fb.get("revision") or {}
+        if rev.get("id") is not None:
+            revision_reserved.add(revision_id(value=rev["id"]))
+
+        if fb.get("kind") == "generated":
+            block = fb["block"]
+            if not isinstance(block, GeneratedBlock):
+                block = _coerce_generated_block(block)
+
+            raw_fragments = [block.raw_p_pr or '', block.p_pr_change or '']
+            for run in block.runs:
+                raw_fragments.append(run.raw_r_pr or '')
+                if run.math:
+                    raw_fragments.append(run.math.get('omml', ''))
+                if run.ruby:
+                    raw_fragments.append(run.ruby.get('xml', ''))
+
+                for info in (run.ins, run.del_):
+                    if info and info.id is not None:
+                        revision_reserved.add(revision_id(value=info.id))
+
+            for fragment in raw_fragments:
+                revision_ids.update(int(match.group(2)) for match in revision_pattern.finditer(fragment))
+
+    for key in ("header", "footer", "headerFirst", "footerFirst", "headerEven", "footerEven"):
+        hf = options.get(key)
+        if not isinstance(hf, dict):
+            continue
+
+        for para in hf.get("paras") or []:
+            if isinstance(para, dict):
+                runs = para.get("runs") or []
+            else:
+                runs = para.runs
+
+            for run in runs:
+                if not isinstance(run, Run):
+                    run = _coerce_generated_block({"type": "paragraph", "runs": [run]}).runs[0]
+
+                for info in (run.ins, run.del_):
+                    if info and info.id is not None:
+                        revision_reserved.add(revision_id(value=info.id))
+
     gen_ctx = {
+        "revisionIds": revision_ids,
+        "revisionReserved": revision_reserved,
         "headingStyleIds": parsed.heading_style_ids,
         "listParagraphStyleId": parsed.list_paragraph_style_id,
         "allocateHyperlinkRel": alloc_hyperlink,
@@ -648,6 +1112,9 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
     new_media = []
     used_ext = set()
     image_seq = _next_image_seq(zf)
+    drawing_source = document_xml + ''.join(fb.get('xml', '') for fb in final_blocks if fb.get('kind') == 'xml')
+    drawing_ids = [int(m.group(1)) for m in re.finditer(r'<wp:docPr\b[^>]*\bid=["\'](\d+)["\']', drawing_source)]
+    next_drawing_id = [max(drawing_ids, default=0) + 1]
 
     def embed_image(image):
         nonlocal image_seq
@@ -691,7 +1158,8 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
         used_ext.add(ext)
         cx = max(1, round(width_px * EMU_PER_PX))
         cy = max(1, round(height_px * EMU_PER_PX))
-        doc_pr_id = 9000 + image_seq
+        doc_pr_id = next_drawing_id[0]
+        next_drawing_id[0] += 1
         p_pr = (
             f'<w:pPr><w:jc w:val="{align}"/></w:pPr>'
             if align and align != "left"
@@ -714,9 +1182,10 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
 
     new_chart_parts = []
     new_chart_wbs = []
-    chart_doc_pr = [8000]
 
     def embed_chart(chart):
+        if not isinstance(chart, dict) or "categories" not in chart or "series" not in chart:
+            raise ValueError("chart requires categories and series")
         n = 1
         while f"word/charts/chart{n}.xml" in zf.namelist() or any(
             p["path"] == f"word/charts/chart{n}.xml" for p in new_chart_parts
@@ -752,8 +1221,8 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 "base64": wb_b64,
             }
         )
-        doc_pr_id = chart_doc_pr[0]
-        chart_doc_pr[0] += 1
+        doc_pr_id = next_drawing_id[0]
+        next_drawing_id[0] += 1
         return (
             '<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
             '<wp:extent cx="5486400" cy="3200400"/>'
@@ -784,7 +1253,9 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
         )
         new_media.append({"path": media_path, "base64": ink["base64"]})
         used_ext.add("png")
-        return anchored_ink_run_xml(ink, r_id, 9000 + ink_seq[0])
+        doc_pr_id = next_drawing_id[0]
+        next_drawing_id[0] += 1
+        return anchored_ink_run_xml(ink, r_id, doc_pr_id)
 
     sect_block = next(
         (
@@ -796,11 +1267,11 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
     )
     trailing_sect = sect_block.original_xml if sect_block else ""
     rel_targets = {}
-    for tag in re.findall(r"<Relationship [^>]*/>", rels_xml):
-        rid = re.search(r'Id="([^"]+)"', tag)
-        target = re.search(r'Target="([^"]+)"', tag)
+    for tag in re.findall(r"<Relationship\b[^>]*/>", rels_xml):
+        rid = re.search(r'\bId\s*=\s*([\'"])(.*?)\1', tag)
+        target = re.search(r'\bTarget\s*=\s*([\'"])(.*?)\1', tag)
         if rid and target:
-            rel_targets[rid.group(1)] = target.group(1)
+            rel_targets[rid.group(2)] = target.group(2)
     hf_parts = []
     hf_ref_tags = []
     hf_overrides = []
@@ -811,13 +1282,16 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
         if hf is None and watermark is None and not watermark_only:
             return
         refs = re.findall(rf"<w:{kind}Reference[^>]*/>", trailing_sect)
-        existing = next((r for r in refs if f'w:type="{hf_type}"' in r), None)
+        existing = next((r for r in refs if re.search(rf'\bw:type\s*=\s*([\'"]){hf_type}\1', r)), None)
         if existing is None and hf_type == "default":
-            existing = next((r for r in refs if 'w:type="' not in r), None)
-        rid = re.search(r'r:id="([^"]+)"', existing).group(1) if existing else None
+            existing = next((r for r in refs if not re.search(r'\bw:type\s*=', r)), None)
+        rid_match = re.search(r'r:id\s*=\s*([\'"])(.*?)\1', existing or '')
+        rid = rid_match.group(2) if rid_match else None
         target = rel_targets.get(rid) if rid else None
         if hf is None and not watermark_only:
             return
+        if existing and not target:
+            raise ValueError(f"invalid {kind} reference: missing relationship")
         if target:
             path = posixpath.normpath(
                 target.lstrip("/")
@@ -828,21 +1302,25 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 original_xml = zf.read(path).decode("utf-8")
             except KeyError:
                 original_xml = None
+            if original_xml is None:
+                raise ValueError(f"missing referenced header/footer part: {path}")
             if watermark_only:
-                if kind != "header" or original_xml is None:
+                if kind != "header":
                     return
                 part_xml = _patch_header_watermark(original_xml, watermark)
             else:
                 if hf is None:
                     return
-                part_xml = _header_footer_part_xml(kind, hf, watermark, original_xml)
+                part_xml = _header_footer_part_xml(kind, hf, watermark, original_xml, gen_ctx)
+            if any(part["path"] == path for part in hf_parts):
+                raise ValueError(f"multiple header/footer edits target the same part: {path}")
             hf_parts.append({"path": path, "xml": part_xml})
         else:
             if hf is None and not (watermark_only and watermark and kind == "header"):
                 return
             if hf is None:
                 hf = {"text": ""}
-            part_xml = _header_footer_part_xml(kind, hf, watermark)
+            part_xml = _header_footer_part_xml(kind, hf, watermark, revision_context=gen_ctx)
             n = 1
             while f"word/{kind}{n}.xml" in zf.namelist() or any(
                 p["path"] == f"word/{kind}{n}.xml" for p in hf_parts
@@ -868,11 +1346,7 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 f'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml"/>'
             )
 
-    effective_watermark = (
-        options["watermark"]
-        if options.get("watermark") is not None
-        else parsed.watermark_text
-    )
+    effective_watermark = options.get("watermark")
     if options.get("header") is not None:
         plan_header_footer(
             "header", options["header"], effective_watermark, "default", False
@@ -912,9 +1386,11 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                     "external": False,
                 }
             )
+        xml = re.sub(r'<w:numbering([^>]*)/\s*>', r'<w:numbering\1></w:numbering>', xml, count=1)
         max_abs = -1
-        for m in re.finditer(r'<w:abstractNum [^>]*w:abstractNumId="(\d+)"', xml):
-            max_abs = max(max_abs, int(m.group(1)))
+        for m in re.finditer(r'<w:abstractNum\b[^>]*\bw:abstractNumId\s*=\s*([\'"])(\d+)\1', xml):
+            max_abs = max(max_abs, int(m.group(2)))
+        existing_ids = {int(m.group(2)) for m in re.finditer(r'<w:num\b[^>]*\bw:numId\s*=\s*([\'"])(\d+)\1', xml)}
         abs_xmls, num_xmls = [], []
         for d in (options.get("numbering") or {}).get("newDefs") or []:
             max_abs += 1
@@ -926,6 +1402,9 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 ) from exc
             if num_id < 0:
                 raise ValueError("numbering numId must be a non-negative integer")
+            if num_id in existing_ids:
+                raise ValueError(f"numbering numId already exists: {num_id}")
+            existing_ids.add(num_id)
             kind = str(d.get("kind", "ordered"))
             if kind not in {"bullet", "ordered", "decimal"}:
                 raise ValueError("numbering kind must be bullet or ordered")
@@ -933,6 +1412,9 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
             num_xmls.append(
                 f'<w:num w:numId="{num_id}"><w:abstractNumId w:val="{max_abs}"/></w:num>'
             )
+        if num_xmls:
+            xml = xml.replace("</w:numbering>", "".join(num_xmls) + "</w:numbering>", 1)
+            num_xmls.clear()
         for r in (options.get("numbering") or {}).get("restartNums") or []:
             try:
                 num_id = int(r["numId"])
@@ -962,12 +1444,28 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                     f'<w:lvlOverride w:ilvl="{ilvl_i}"><w:startOverride w:val="{start_i}"/></w:lvlOverride>'
                 )
             overrides = "".join(override_parts)
-            num_xmls.append(
-                f'<w:num w:numId="{num_id}"><w:abstractNumId w:val="{abstract_id}"/>{overrides}</w:num>'
-            )
+            existing_num = re.search(rf'<w:num\b(?=[^>]*\bw:numId\s*=\s*["\']{num_id}["\'])[^>]*(?:/\s*>|>[\s\S]*?</w:num>)', xml)
+            if existing_num:
+                existing_xml = existing_num.group(0)
+                existing_xml = re.sub(r'<w:num([^>]*)/\s*>$', r'<w:num\1></w:num>', existing_xml)
+                for ilvl, value in (r.get("startOverrides") or {}).items():
+                    pattern = rf'<w:lvlOverride\b(?=[^>]*\bw:ilvl\s*=\s*["\']{int(ilvl)}["\'])[^>]*(?:/\s*>|>[\s\S]*?</w:lvlOverride>)'
+                    match = re.search(pattern, existing_xml)
+                    start_tag = f'<w:startOverride w:val="{int(value)}"/>'
+                    if match:
+                        override = match.group(0)
+                        override = re.sub(r'<w:lvlOverride([^>]*)/\s*>$', r'<w:lvlOverride\1></w:lvlOverride>', override)
+                        override = re.sub(r'<w:startOverride\b[^>]*(?:/\s*>|>[\s\S]*?</w:startOverride>)', '', override)
+                        override = override.replace('>', '>' + start_tag, 1)
+                        existing_xml = existing_xml[:match.start()] + override + existing_xml[match.end():]
+                    else:
+                        existing_xml = existing_xml.replace('</w:num>', f'<w:lvlOverride w:ilvl="{int(ilvl)}">{start_tag}</w:lvlOverride></w:num>', 1)
+                xml = xml[:existing_num.start()] + existing_xml + xml[existing_num.end():]
+            else:
+                xml = xml.replace('</w:numbering>', f'<w:num w:numId="{num_id}"><w:abstractNumId w:val="{abstract_id}"/>{overrides}</w:num></w:numbering>', 1)
         if abs_xmls:
-            if re.search(r"<w:num[\s>]", xml):
-                xml = re.sub(r"<w:num[\s>]", "".join(abs_xmls) + r"\g<0>", xml, count=1)
+            if re.search(r"<w:num(?=[\s/>])", xml):
+                xml = re.sub(r"<w:num(?=[\s/>])", "".join(abs_xmls) + r"\g<0>", xml, count=1)
             else:
                 xml = xml.replace(
                     "</w:numbering>", "".join(abs_xmls) + "</w:numbering>", 1
@@ -985,6 +1483,7 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
                 '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"></w:styles>'
             )
+        xml = re.sub(r'<w:styles([^>]*)/\s*>', r'<w:styles\1></w:styles>', xml, count=1)
         for up in options["styleUpserts"]:
             style_xml = _build_style_xml(up)
             existing = re.compile(
@@ -1114,6 +1613,7 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 year=str(s.get("year", "")),
                 publisher=s.get("publisher"),
                 url=s.get("url"),
+                corporate_author=s.get("corporateAuthor", s.get("corporate_author", False)),
             )
             for s in options["sources"]
         ]
@@ -1121,7 +1621,7 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
         for name in zf.namelist():
             if re.fullmatch(r"customXml/item\d+\.xml", name):
                 xml = zf.read(name).decode("utf-8")
-                if "Sources" in xml:
+                if re.search(r'<b:Sources(?=[\s/>])', xml):
                     existing = name
                     break
         xml = build_sources_xml(
@@ -1190,7 +1690,10 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
     parts = []
     for i, fb in enumerate(final_blocks):
         if fb["kind"] == "original":
-            el = elements[fb["docxIndex"]]
+            index = fb.get("docxIndex")
+            if not isinstance(index, int) or isinstance(index, bool) or index not in visible_order:
+                raise ValueError(f"invalid original docxIndex: {index!r}")
+            el = elements[index]
             xml = document_xml[el["start"] : el["end"]]
         elif fb["kind"] == "generated":
             blk = fb["block"]
@@ -1222,8 +1725,9 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
             if rev_kind not in ("ins", "del", "moveFrom", "moveTo"):
                 raise ValueError("revision kind must be ins, del, moveFrom, or moveTo")
             if not re.match(rf"^<w:{rev_kind}[\s>]", xml):
+                rev_id = allocate_revision_id(value=rev.get("id"), state=gen_ctx)
                 attrs = (
-                    f' w:id="{escape_xml_attr(rev.get("id") or "0")}"'
+                    f' w:id="{escape_xml_attr(str(rev_id))}"'
                     f' w:author="{escape_xml_attr(rev.get("author") or "")}"'
                     + (
                         f' w:date="{escape_xml_attr(rev["date"])}"'
@@ -1231,14 +1735,29 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                         else ""
                     )
                 )
-                xml = f"<w:{rev_kind}{attrs}>{xml}</w:{rev_kind}>"
+                if re.match(r'<w:p\b[^>]*/\s*>$', xml):
+                    xml = re.sub(r'/\s*>$', f'><w:{rev_kind}{attrs}></w:{rev_kind}></w:p>', xml, count=1)
+                elif re.match(r'<w:p[\s>]', xml):
+                    match = re.search(r'<w:pPr\b[^>]*>[\s\S]*?</w:pPr>|<w:pPr\b[^>]*/>', xml)
+                    start = xml.find('>') + 1
+                    if match:
+                        start = match.end()
+                    end = xml.rfind('</w:p>')
+                    if rev_kind in ("del", "moveFrom"):
+                        body = re.sub(r'<(/?)w:t(?=[\s>])', r'<\1w:delText', xml[start:end])
+                    else:
+                        body = xml[start:end]
+                    xml = xml[:start] + f'<w:{rev_kind}{attrs}>' + body + f'</w:{rev_kind}>' + xml[end:]
+                else:
+                    raise ValueError('revision requires a paragraph or an existing revision wrapper')
         parts.append(xml)
 
+    hidden_inserted = 0
     for block in parsed.blocks:
         if block.hidden and block.docx_index is not None:
             el = elements[block.docx_index]
             xml = document_xml[el["start"] : el["end"]]
-            if "<w:sectPr" in xml:
+            if block is sect_block:
                 if options.get("section"):
                     xml = apply_section_settings(xml, options["section"])
                 if options.get("sectionStartType"):
@@ -1252,10 +1771,20 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 if options.get("titlePg") is not None:
                     xml = _apply_title_pg(xml, options["titlePg"])
                 if hf_ref_tags:
+                    xml = re.sub(r'<w:sectPr([^>]*)/\s*>', r'<w:sectPr\1></w:sectPr>', xml, count=1)
                     xml = re.sub(
                         r"(<w:sectPr[^>]*>)", r"\1" + "".join(hf_ref_tags), xml, count=1
                     )
-            parts.append(xml)
+            position = len(parts)
+            for index, fb in enumerate(final_blocks):
+                if fb.get("kind") == "original" and fb["docxIndex"] > block.docx_index:
+                    position = index + hidden_inserted
+                    break
+            parts.insert(position, xml)
+            hidden_inserted += 1
+
+    if sect_block is None and hf_ref_tags:
+        parts.append('<w:sectPr>' + ''.join(hf_ref_tags) + '</w:sectPr>')
 
     new_document_xml = (
         document_xml[:body_start] + "".join(parts) + document_xml[body_end:]
@@ -1263,10 +1792,11 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
     if "<m:" in new_document_xml and not re.search(
         r"<w:document[^>]*xmlns:m=", new_document_xml
     ):
-        new_document_xml = new_document_xml.replace(
-            "<w:document ",
-            '<w:document xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" ',
-            1,
+        new_document_xml = re.sub(
+            r'<w:document(?=[\s>])',
+            '<w:document xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"',
+            new_document_xml,
+            count=1,
         )
     if options.get("pageColor") is not None:
         new_document_xml = _apply_page_color(new_document_xml, options["pageColor"])
@@ -1298,8 +1828,10 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                     "external": False,
                 }
             )
+        xml = re.sub(r'<w:settings([^>]*)/\s*>', r'<w:settings\1></w:settings>', xml, count=1)
         touched = False
-        if options.get("pageColor") and "<w:displayBackgroundShape" not in xml:
+        if options.get("pageColor"):
+            xml = re.sub(r'<w:displayBackgroundShape\b[^>]*(?:/\s*>|>[\s\S]*?</w:displayBackgroundShape>)', '', xml)
             xml = re.sub(
                 r"(<w:settings[^>]*>)", r"\1<w:displayBackgroundShape/>", xml, count=1
             )
@@ -1350,9 +1882,12 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
         or any(p["isNew"] for p in notes_parts)
         or (sources_part or {}).get("isNew")
         or (theme_part or {}).get("isNew")
+        or bool(options.get("partXml"))
+        or bool(options.get("partBinary"))
     )
     if has_new_parts and content_types_path in zf.namelist():
         content_types_xml = zf.read(content_types_path).decode("utf-8")
+        content_types_xml = re.sub(r'<Types([^>]*)/\s*>', r'<Types\1></Types>', content_types_xml, count=1)
 
         def add_override(part_name, content_type):
             nonlocal content_types_xml
@@ -1363,6 +1898,22 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                     1,
                 )
 
+        defaults = {m.group(2).lower() for m in re.finditer(r'<Default\b[^>]*\bExtension\s*=\s*([\'"])(.*?)\1', content_types_xml)}
+        for name in set(options.get("partXml") or {}) | set(options.get("partBinary") or {}):
+            if name in zf.namelist():
+                continue
+            if not name or name.startswith("/") or posixpath.normpath(name) != name or name.startswith("../"):
+                raise ValueError(f"invalid package part name: {name!r}")
+            explicit = (options.get("partContentTypes") or {}).get(name)
+            ext = posixpath.splitext(name)[1].lstrip(".").lower()
+            if explicit or ext not in defaults:
+                content_type = explicit
+                if not content_type:
+                    if name in (options.get("partXml") or {}):
+                        content_type = "application/xml"
+                    else:
+                        content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+                add_override("/" + escape_xml_attr(name), escape_xml_attr(content_type))
         for ext in used_ext:
             if not re.search(rf'Extension="{ext}"', content_types_xml):
                 mime = IMAGE_CONTENT_TYPE.get(ext)
@@ -1409,6 +1960,8 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
             if part["isNew"]:
                 add_override("/" + part["path"], NOTE_CONTENT_TYPE[part["kind"]])
         if sources_part and sources_part["isNew"]:
+            if "xml" not in defaults:
+                add_override("/" + sources_part["path"], "application/xml")
             add_override(
                 "/" + sources_part["propsPath"],
                 "application/vnd.openxmlformats-officedocument.customXmlProperties+xml",
@@ -1421,6 +1974,15 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
         core_out = _patch_core_props(
             zf.read(CORE_PROPS_PATH).decode("utf-8"), options.get("savedAt")
         )
+    elif options.get("savedAt") is not None:
+        core_out = _patch_core_props('<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"></cp:coreProperties>', options["savedAt"])
+        if content_types_xml is None:
+            content_types_xml = zf.read(content_types_path).decode("utf-8")
+        content_types_xml = content_types_xml.replace('</Types>', '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>', 1)
+        root_rels_path = '_rels/.rels'
+        root_rels = zf.read(root_rels_path).decode('utf-8')
+        root_id = _max_rel_id(root_rels) + 1
+        root_rels = root_rels.replace('</Relationships>', f'<Relationship Id="rId{root_id}" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>', 1)
 
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as oz:
@@ -1454,6 +2016,8 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 oz.writestr(name, sources_part["xml"])
             elif theme_part and name == THEME_PART_PATH:
                 oz.writestr(name, theme_part["xml"])
+            elif name == '_rels/.rels' and CORE_PROPS_PATH not in zf.namelist() and core_out is not None:
+                oz.writestr(name, root_rels)
             elif name == CORE_PROPS_PATH and core_out is not None:
                 oz.writestr(name, core_out)
             elif options.get("partXml") and name in options["partXml"]:
@@ -1462,6 +2026,14 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 oz.writestr(name, base64.b64decode(options["partBinary"][name]))
             else:
                 oz.writestr(name, zf.read(name))
+        if core_out is not None and CORE_PROPS_PATH not in zf.namelist():
+            oz.writestr(CORE_PROPS_PATH, core_out)
+        for name, value in (options.get("partXml") or {}).items():
+            if name not in zf.namelist():
+                oz.writestr(name, value)
+        for name, value in (options.get("partBinary") or {}).items():
+            if name not in zf.namelist() and name not in (options.get("partXml") or {}):
+                oz.writestr(name, base64.b64decode(value))
         for media in new_media:
             oz.writestr(media["path"], base64.b64decode(media["base64"]))
         for part in hf_parts:

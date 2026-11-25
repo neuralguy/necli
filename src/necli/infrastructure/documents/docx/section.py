@@ -29,7 +29,7 @@ def _int_attr(tag, name, fallback):
 
 
 def _v_align(xml):
-    m = re.search(r'<w:vAlign\b[^>]*w:val="(center|both|bottom)"[^>]*/>', xml)
+    m = re.search(r'<w:vAlign\b[^>]*w:val="(center|both|bottom)"[^>]*>', xml)
     return m.group(1) if m else None
 
 
@@ -106,16 +106,22 @@ def read_section_settings(parsed) -> dict:
 
 def apply_page_num_type(sect_pr_xml, fmt=None, start=None):
     xml = sect_pr_xml
+    pattern = r"<w:pgNumType\b[^>]*(?:/>|>[\s\S]*?</w:pgNumType>)"
     if fmt is None and start is None:
-        return re.sub(r"<w:pgNumType[^>]*/>", "", xml)
-    existing = re.search(r"<w:pgNumType[^>]*/>", xml)
-    tag = existing.group(0) if existing else "<w:pgNumType/>"
+        return re.sub(pattern=pattern, repl="", string=xml)
+    existing = re.search(pattern=pattern, string=xml)
+    tag = "<w:pgNumType/>"
+    if existing:
+        tag = existing.group(0)
 
     def set_attr(src, name, value):
         src = re.sub(rf'\s{re.escape(name)}="[^"]*"', "", src)
         if value is None:
             return src
-        return src[:-2] + f' {name}="{escape_xml_attr(str(value))}"/>'
+        end = src.index(">")
+        if src[end - 1] == "/":
+            end -= 1
+        return src[:end] + f' {name}="{escape_xml_attr(text=str(value))}"' + src[end:]
 
     if fmt is not None:
         tag = set_attr(tag, "w:fmt", fmt)
@@ -141,6 +147,7 @@ def apply_section_settings(sect_pr_xml: str, s: dict) -> str:
         sect_pr_xml
         or '<w:sectPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"></w:sectPr>'
     )
+    xml = re.sub(r"(<w:sectPr\b[^>]*?)/>", r"\1></w:sectPr>", xml, count=1)
     cur = section_settings_from_xml(xml)
     cfg = {**cur, **{k: v for k, v in (s or {}).items() if v is not None}}
 
@@ -226,17 +233,10 @@ def apply_section_settings(sect_pr_xml: str, s: dict) -> str:
             tag = f'<w:cols{num_attr} w:space="{col_space}"/>'
             xml = xml[: cm.start()] + tag + xml[cm.end() :]
     else:
-        anchor = re.search(r"<w:pgBorders[\s\S]*?</w:pgBorders>", xml)
-
-        if anchor is None:
-            anchor = re.search(r"<w:pgMar[^>]*/>", xml)
-
+        anchor = re.search(r"<w:(?:formProt|vAlign|noEndnote|titlePg|textDirection|bidi|rtlGutter|docGrid)\b|</w:sectPr>", xml)
         cols = f'<w:cols{num_attr} w:space="{col_space}"/>'
-
         if anchor:
-            xml = xml[: anchor.end()] + cols + xml[anchor.end() :]
-        else:
-            xml = xml.replace("</w:sectPr>", cols + "</w:sectPr>", 1)
+            xml = xml[: anchor.start()] + cols + xml[anchor.start() :]
 
     def replace_optional(tag_name, replacement, anchors=()):
         nonlocal xml
@@ -293,10 +293,11 @@ def apply_section_settings(sect_pr_xml: str, s: dict) -> str:
 def apply_section_start_type(sect_pr_xml, type_):
     if type_ not in ("nextPage", "continuous", "evenPage", "oddPage", "nextColumn"):
         raise ValueError("invalid section start type")
-    xml = re.sub(r"<w:type[^>]*/>", "", sect_pr_xml)
+    xml = re.sub(r"<w:type\b[^>]*(?:/>|>[\s\S]*?</w:type>)", "", sect_pr_xml)
     if type_ == "nextPage":
         return xml
     tag = f'<w:type w:val="{type_}"/>'
-    if "<w:pgSz" in xml:
-        return xml.replace("<w:pgSz", tag + "<w:pgSz", 1)
-    return re.sub(r"(<w:sectPr[^>]*>)", r"\1" + tag, xml, count=1)
+    anchor = re.search(r"<w:(?:type|pgSz|pgMar|paperSrc|pgBorders|lnNumType|pgNumType|cols|formProt|vAlign|noEndnote|titlePg|textDirection|bidi|rtlGutter|docGrid)\b|</w:sectPr>", xml)
+    if anchor:
+        return xml[:anchor.start()] + tag + xml[anchor.start():]
+    return xml

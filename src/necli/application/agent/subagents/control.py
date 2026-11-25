@@ -7,10 +7,11 @@ from necli.core.ports.cancellation import CancellationSourceFactory
 class SubagentControl:
     """Own runtime cancellation state and task binding for a subagent"""
 
-    def __init__(self, *, cancellation_factory: CancellationSourceFactory) -> None:
+    def __init__(self, *, cancellation_factory: CancellationSourceFactory, on_cancel: Callable[[], None] | None = None) -> None:
         """Initialize the runtime control state"""
         self.cancel_scope = cancellation_factory()
         self.cancel_requested = False
+        self._on_cancel = on_cancel
         self.in_tool_thread = False
         self._cancel_callback: Callable[[bool], None] | None = None
 
@@ -46,6 +47,9 @@ class SubagentControl:
             return False
 
         self.cancel_requested = True
+
+        if self._on_cancel is not None:
+            self._on_cancel()
 
         self.cancel_scope.cancel()
 

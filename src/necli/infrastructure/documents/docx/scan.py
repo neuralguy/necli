@@ -14,7 +14,8 @@ def scan_body(document_xml: str) -> dict:
         raise ValueError("document.xml has no <w:body> element")
     scan_from = m.end()
     elements: list[dict] = []
-    depth = 0
+    stack: list[str] = []
+    closed = False
     cur_start = -1
     cur_name = ""
     for t in TAG_RE.finditer(document_xml, scan_from):
@@ -29,22 +30,29 @@ def scan_body(document_xml: str) -> dict:
         is_closing = tag.startswith("</")
         is_self = (not is_closing) and tag.endswith("/>")
         nm = NAME_RE.match(tag)
-        name = nm.group(1) if nm else ""
+        if not nm:
+            raise ValueError("invalid tag in document body")
+        name = nm.group(1)
         if is_closing:
-            if depth == 0:
+            if not stack:
                 if name == "w:body":
+                    closed = True
                     break
                 raise ValueError(f"unexpected closing tag </{name}> at body level")
-            depth -= 1
-            if depth == 0:
+            if stack[-1] != name:
+                raise ValueError(f"mismatched closing tag </{name}>, expected </{stack[-1]}>")
+            stack.pop()
+            if not stack:
                 elements.append({"name": cur_name, "start": cur_start, "end": t.end()})
         elif is_self:
-            if depth == 0:
+            if not stack:
                 elements.append({"name": name, "start": t.start(), "end": t.end()})
         else:
-            if depth == 0:
+            if not stack:
                 cur_start, cur_name = t.start(), name
-            depth += 1
+            stack.append(name)
+    if not closed:
+        raise ValueError("document body is not closed")
     if not elements:
         return {"elements": [], "innerStart": scan_from, "innerEnd": scan_from}
     return {

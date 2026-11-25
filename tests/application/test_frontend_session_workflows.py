@@ -7,6 +7,7 @@ import necli.infrastructure.persistence.sessions as persistence
 from necli.application.agent.context import AgentContext
 from necli.application.conversation import ApiSession
 from necli.application.frontend.session_service import FrontendSessionService
+from necli.application.sessions.compression import CompressionService
 from necli.application.permissions.policy import ConfiguredPermissionPolicy
 from necli.application.planning.service import PlanCommand
 from necli.application.prompts.runtime_events import format_runtime_event
@@ -136,6 +137,37 @@ async def test_compress_persists_full_boundary_without_archiving_loss(session_se
     assert restored.compressions[0].summary == "summary"
     assert [message.id for message in restored.messages] == original_ids
     assert [message.content for message in api_session.messages] == [format_runtime_event("compressed_context", "summary")]
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_compression_counts_user_rounds_without_runtime_events(session_service, partial):
+    """Keep compression counts consistent through runtime events and archive reloads"""
+    session = session_service.create()
+    session.add_user_message(content="first question")
+    session.add_runtime_event(content=format_runtime_event("background_result", "build completed"))
+    session.add_assistant_message(content="first answer", model="model")
+    boundary_id = session.messages[-1].id
+    compression = CompressionService(session=session)
+
+    if partial:
+        session.add_user_message(content="second question")
+        covered_rounds = compression.compress_reset_partial(compressed_text="first summary", tail_index=3)
+        assert covered_rounds == 1
+    else:
+        compression.compress_reset(compressed_text="first summary")
+
+    assert session.latest_compression.through_message_id == boundary_id
+    assert session.latest_compression.round_count == session.message_count
+    session_service.save(session=session)
+    restored = session_service.load(session_id=session.id)
+    assert restored.latest_compression.summary == "first summary"
+    assert [message.content for message in restored.messages] == [message.content for message in session.messages]
+    restored.add_runtime_event(content=format_runtime_event("background_result", "tests completed"))
+    CompressionService(session=restored).compress_reset(compressed_text="final summary")
+    session_service.save(session=restored)
+    reopened = session_service.load(session_id=session.id)
+    assert reopened.latest_compression.round_count == restored.message_count
+    assert reopened.latest_compression.summary == "final summary"
 
 
 @pytest.mark.asyncio

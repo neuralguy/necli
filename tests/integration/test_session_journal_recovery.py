@@ -1,9 +1,11 @@
 import json
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 
 import necli.infrastructure.persistence.sessions as persistence
+from necli.application.agent.interactive_services import InteractiveServices
 from necli.application.conversation import ApiSession
 from necli.application.history_mapper import restore_api_session_history
 from necli.application.sessions.compression import CompressionService
@@ -16,7 +18,7 @@ from necli.core.models.agent_events import (
     StreamLifecycleEvent,
     ToolCheckpoint,
 )
-from necli.core.models.provider_messages import ToolMessage
+from necli.core.models.provider_messages import AIMessage, ToolMessage
 from necli.core.models.session import ArchivedMessage
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.infrastructure.configuration.data_cleanup import _is_empty_session_dir
@@ -56,6 +58,41 @@ def test_messages_survive_without_full_save_and_journal_compacts(service):
     assert [message.content for message in service.load(session_id=session.id).messages] == ["question", "progress", "continue"]
 
 
+@pytest.mark.parametrize("compressed", [False, True])
+def test_save_preserves_messages_appended_after_snapshot(service, monkeypatch, compressed):
+    """Merge archived snapshot messages without discarding newly journaled messages"""
+    session = service.create()
+    original = session.add_user_message(content="question")
+
+    if compressed:
+        CompressionService(session=session).compress_reset(compressed_text="summary")
+
+    messages = session.messages
+    save = service.repository.save
+    appended = []
+
+    def save_and_append(*, snapshot):
+        """Append a live message after the repository has persisted its snapshot"""
+        persisted = save(snapshot=snapshot)
+        appended.append(session.add_assistant_message(content="tool completed"))
+        return persisted
+
+    monkeypatch.setattr(target=service.repository, name="save", value=save_and_append)
+    service.save(session=session)
+    assert session.messages is messages
+    assert [message.content for message in session.messages] == ["question", "tool completed"]
+    assert session.messages[1] is appended[0]
+
+    if compressed:
+        assert isinstance(session.messages[0], ArchivedMessage)
+    else:
+        assert session.messages[0] is original
+
+    loaded = service.load(session_id=session.id)
+    assert [message.content for message in loaded.messages] == ["question", "tool completed"]
+    assert [message.id for message in loaded.messages] == [original.id, appended[0].id]
+
+
 def test_individual_results_and_unknown_calls_restore_model_context(service):
     """Keep one finished tool while another call has no known outcome"""
     session = service.create()
@@ -77,6 +114,31 @@ def test_individual_results_and_unknown_calls_restore_model_context(service):
     assert [(message.tool_call_id, message.content) for message in results] == [("first", "$ pwd\n/project"), ("second", "$ shell [exit 1]\nInterrupted by process termination. Execution outcome is unknown. Do not retry automatically")]
     service.save(session=loaded)
     assert [message.to_dict() for message in service.load(session_id=session.id).messages] == [message.to_dict() for message in loaded.messages]
+
+
+def test_textless_tool_response_usage_survives_session_reload(service):
+    """Retain billed usage from tool-only responses before and after persistence"""
+    session = service.create()
+    session.add_user_message(content="work")
+    services = object.__new__(InteractiveServices)
+    services.adapter = SimpleNamespace(session=session, model="sample")
+    services.clean = lambda *, text: text
+
+    for text, input_tokens, output_tokens, cache_tokens in [
+        ("", 1000, 200, 800),
+        ("answer", 1500, 30, 1200),
+    ]:
+        services.append_assistant(response=AIMessage(
+            content=text,
+            usage_metadata={"input_tokens": input_tokens, "output_tokens": output_tokens, "cache_read_tokens": cache_tokens},
+        ))
+        services.save_assistant(text=text)
+
+    assert (session.input_tokens, session.output_tokens, session.cache_read_tokens) == (2500, 230, 2000)
+    service.save(session=session)
+    loaded = service.load(session_id=session.id)
+    assert (loaded.input_tokens, loaded.output_tokens, loaded.cache_read_tokens) == (2500, 230, 2000)
+    assert [message.content for message in loaded.messages] == ["work", "", "answer"]
 
 
 def test_stream_checkpoints_are_throttled_and_marked_interrupted(service):

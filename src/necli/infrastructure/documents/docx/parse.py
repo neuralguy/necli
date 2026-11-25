@@ -6,6 +6,7 @@ import io
 import posixpath
 import re
 import zipfile
+from xml.parsers.expat import ExpatError
 
 from . import chart as chart_mod
 from .ink import find_ink_runs, strip_ink_runs
@@ -23,6 +24,7 @@ from .theme import (
 )
 from .watermark import read_watermark_text
 from .xml_utils import (
+    EMU_PER_PX,
     attrs_of,
     bool_prop,
     children_of,
@@ -49,7 +51,6 @@ IMAGE_MIME = {
     "tif": "image/tiff",
     "tiff": "image/tiff",
 }
-EMU_PER_PX = 9525
 
 
 def _resolve_part_target(base_dir: str, target: str) -> str:
@@ -91,7 +92,7 @@ def _parse_rels(zf: zipfile.ZipFile, path: str) -> dict:
         return rels
     try:
         parsed = xml_parse(xml)
-    except Exception:
+    except ExpatError:
         return rels
     root = next((n for n in parsed if name_of(n) == "Relationships"), None)
     if not root:
@@ -158,16 +159,12 @@ def _extract_para_format(p_pr) -> ParaFormat | None:
                 fmt.line_rule = rule
         if a.get("w:before") is not None:
             try:
-                before = int(a["w:before"])
-                if before >= 0:
-                    fmt.space_before = before
+                fmt.space_before = int(a["w:before"])
             except ValueError:
                 pass
         if a.get("w:after") is not None:
             try:
-                after = int(a["w:after"])
-                if after >= 0:
-                    fmt.space_after = after
+                fmt.space_after = int(a["w:after"])
             except ValueError:
                 pass
     ind = find_child(p_pr, "w:ind")
@@ -305,7 +302,10 @@ def _build_run(r_node, link=None, theme=None) -> Run | None:
             except ValueError:
                 continue
             ch = decode_symbol_char(a.get("w:font", ""), code)
-            text_parts.append(ch if ch else chr((code & 0xFF) + 0xF000))
+            if ch:
+                text_parts.append(ch)
+            elif 0 <= code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF:
+                text_parts.append(chr(code))
     text = "".join(text_parts)
     if text == "":
         return None
@@ -393,6 +393,9 @@ def _same_style(a: Run, b: Run) -> bool:
         and (a.link or {}).get("tooltip") == (b.link or {}).get("tooltip")
         and (a.link or {}).get("rId") == (b.link or {}).get("rId")
         and (a.comment_ids or []) == (b.comment_ids or [])
+        and a.ins == b.ins
+        and a.del_ == b.del_
+        and a.r_pr_change == b.r_pr_change
     )
 
 
@@ -456,6 +459,11 @@ def _extract_runs(p_node, ctx, math_frags=None, ruby_frags=None) -> list[Run]:
         fld = find_child(node, "w:fldChar")
         if fld:
             t = attrs_of(fld).get("w:fldCharType")
+            colocated = _build_run(node, link, ctx.get("themeColors"))
+            if colocated and t != "end" and field_depth == 0:
+                push(colocated, rev)
+            elif colocated and t != "end" and field_depth == 1 and field_separated:
+                field_cached += colocated.text
             if t == "begin":
                 field_depth += 1
                 if field_depth == 1:
@@ -482,12 +490,14 @@ def _extract_runs(p_node, ctx, math_frags=None, ruby_frags=None) -> list[Run]:
                             rev,
                         )
                     field_instr, field_separated, field_cached = "", False, ""
+            if colocated and t == "end" and field_depth == 0:
+                push(colocated, rev)
             return
         if field_depth > 0:
             if find_child(node, "w:ruby"):
                 ruby_index += 1
             instr = find_child(node, "w:instrText")
-            if instr:
+            if instr and field_depth == 1:
                 field_instr += text_of(instr)
             elif field_separated and field_depth == 1:
                 cached = _build_run(node, link, ctx.get("themeColors"))
@@ -500,13 +510,9 @@ def _extract_runs(p_node, ctx, math_frags=None, ruby_frags=None) -> list[Run]:
             ruby_index += 1
             base = _ruby_part_text(ruby_node, "w:rubyBase")
             rt = _ruby_part_text(ruby_node, "w:rt")
-            if base:
-                push(
-                    Run(text=base, ruby={"rt": rt, "xml": xml_frag})
-                    if xml_frag
-                    else Run(text=base),
-                    rev,
-                )
+            if not xml_frag:
+                xml_frag = serialize_xnode(node=ruby_node)
+            push(run=Run(text=base, ruby={"rt": rt, "xml": xml_frag}), rev=rev)
             return
         note_ref = find_child(node, "w:footnoteReference") or find_child(
             node, "w:endnoteReference"
@@ -820,7 +826,7 @@ def _extract_cell(tc, ctx):
 def _extract_table(xml, ctx):
     try:
         parsed = xml_parse(xml)
-    except Exception:
+    except ExpatError:
         return None
     tbl = next((n for n in parsed if name_of(n) == "w:tbl"), None)
     if not tbl:
@@ -890,6 +896,13 @@ def _build_block(el, index, xml, ctx) -> Block:
         )
     if name == "w:tbl":
         summ = _table_summary(xml)
+        table = _extract_table(xml, ctx)
+        if table is not None:
+            rows = table.get("rows", [])
+            cols = 0
+            if rows:
+                cols = len(rows[0])
+            summ["label"] = f"Table {len(rows)}×{cols}"
         return Block(
             id=base["id"],
             type="table",
@@ -897,7 +910,7 @@ def _build_block(el, index, xml, ctx) -> Block:
             original_xml=xml,
             label=summ["label"],
             preview_text=summ["previewText"],
-            table=_extract_table(xml, ctx),
+            table=table,
         )
     if name == "w:sdt":
         content_open = re.search(r"<w:sdtContent(?:\s[^>]*)?>", xml)
@@ -905,20 +918,11 @@ def _build_block(el, index, xml, ctx) -> Block:
             close_idx = xml.find("</w:sdtContent>", content_open.end())
             if close_idx != -1:
                 inner = xml[content_open.end() : close_idx]
-                pm = re.search(r"<w:p[\s/>]", inner)
-                if pm:
-                    depth, p_end = 0, -1
-                    for m2 in re.finditer(r"</?w:p(?=[\s/>])", inner[pm.start() :]):
-                        if m2.group(0).startswith("</"):
-                            if depth == 1:
-                                p_end = pm.start() + m2.end() + 1
-                                break
-                            depth -= 1
-                        else:
-                            depth += 1
-                    if p_end == -1:
-                        p_end = len(inner)
-                    p_xml = inner[pm.start() : p_end]
+                from .text_patch import _para_slices
+
+                paras = _para_slices(inner)
+                if paras:
+                    p_xml = paras[0]["xml"]
                     shell = _sdt_meta(xml)
                     shell.update(
                         {
@@ -1106,7 +1110,7 @@ def _extract_chart_sync(xml, ctx):
         return None
     try:
         display = chart_mod.parse_chart_part_xml(part_xml, path)
-    except Exception:
+    except (ExpatError, ValueError):
         # A malformed/unsupported chart must not make the entire DOCX
         # unparseable; it remains a passthrough drawing instead.
         return None
@@ -1139,7 +1143,7 @@ def _cross_comment_markers(xml):
 def _build_text_paragraph(base, xml, ctx) -> Block:
     try:
         parsed = xml_parse(xml)
-    except Exception:
+    except ExpatError:
         return Block(
             id=base["id"],
             type="passthrough",
@@ -1169,7 +1173,10 @@ def _build_text_paragraph(base, xml, ctx) -> Block:
         if "<mc:Fallback" in xml
         else xml
     )
-    runs = _extract_runs(p_node, ctx, omml_fragments_of(math_xml))
+    ruby_frags = re.findall(r"<w:ruby(?=[\s>])[^>]*>[\s\S]*?</w:ruby>", math_xml)
+    runs = _extract_runs(
+        p_node=p_node, ctx=ctx, math_frags=omml_fragments_of(math_xml), ruby_frags=ruby_frags
+    )
     bookmarks, hidden_bookmarks = _bookmark_names(_strip_textboxes(xml))
     comment_starts, comment_ends = _cross_comment_markers(_strip_textboxes(xml))
     move_revision = None
@@ -1201,6 +1208,12 @@ def _build_text_paragraph(base, xml, ctx) -> Block:
                 ilvl_i = int(ilvl)
             except ValueError:
                 ilvl_i = 0
+            levels = ctx.get("numbering", {}).get(num_id, {}).get("levels", {})
+            level = levels.get(ilvl_i)
+            if level:
+                kind = "ordered"
+                if level.get("numFmt") == "bullet":
+                    kind = "bullet"
             return Block(
                 type="listItem",
                 list={"kind": kind, "numId": num_id, "ilvl": ilvl_i},
@@ -1243,7 +1256,7 @@ def _parse_styles(zf, theme):
         return styles, None
     try:
         parsed = xml_parse(xml)
-    except Exception:
+    except ExpatError:
         return styles, None
     root = next((n for n in parsed if name_of(n) == "w:styles"), None)
     if not root:
@@ -1358,7 +1371,7 @@ def _parse_numbering(zf):
         return formats, defs
     try:
         parsed = xml_parse(xml)
-    except Exception:
+    except ExpatError:
         return formats, defs
     root = next((n for n in parsed if name_of(n) == "w:numbering"), None)
     if not root:
@@ -1434,6 +1447,21 @@ def _parse_numbering(zf):
     return formats, defs
 
 
+def _note_visible_text(node):
+    parts = []
+    for child in children_of(node):
+        name = name_of(child)
+        if name == "w:t":
+            parts.append(text_of(child))
+        elif name == "w:tab":
+            parts.append("\t")
+        elif name in ("w:br", "w:cr"):
+            parts.append("\n")
+        elif name not in ("w:del", "w:instrText"):
+            parts.append(_note_visible_text(child))
+    return "".join(parts)
+
+
 def _parse_comments(zf) -> list[CommentInfo]:
     try:
         xml = zf.read("word/comments.xml").decode("utf-8")
@@ -1441,12 +1469,13 @@ def _parse_comments(zf) -> list[CommentInfo]:
         return []
     try:
         parsed = xml_parse(xml)
-    except Exception:
+    except ExpatError:
         return []
     root = next((n for n in parsed if name_of(n) == "w:comments"), None)
     if not root:
         return []
     out = []
+    by_para = {}
     for node in find_children(root, "w:comment"):
         a = attrs_of(node)
         if not a.get("w:id"):
@@ -1456,17 +1485,20 @@ def _parse_comments(zf) -> list[CommentInfo]:
         c = CommentInfo(
             id=a["w:id"],
             author=a.get("w:author", ""),
-            text="\n".join(text_of(p) for p in paras),
+            text="\n".join(_note_visible_text(p) for p in paras),
             initials=a.get("w:initials"),
             date=a.get("w:date"),
             para_id=para_id,
         )
         out.append(c)
+        for para in paras:
+            pid = attrs_of(para).get("w14:paraId")
+            if pid:
+                by_para[pid] = c
     try:
         ext = zf.read("word/commentsExtended.xml").decode("utf-8")
     except KeyError:
         return out
-    by_para = {c.para_id: c for c in out if c.para_id}
     for m in re.finditer(r"<w15:commentEx [^>]*/>", ext):
         tag = m.group(0)
         pid = re.search(r'w15:paraId="([^"]+)"', tag)
@@ -1475,6 +1507,7 @@ def _parse_comments(zf) -> list[CommentInfo]:
         c = by_para.get(pid.group(1)) if pid else None
         if not c:
             continue
+        c.para_id = pid.group(1)
         if done:
             c.done = True
         if parent:
@@ -1489,7 +1522,7 @@ def _parse_protection(zf):
         xml = zf.read("word/settings.xml").decode("utf-8")
     except KeyError:
         return None
-    tag = re.search(r"<w:documentProtection[^>]*/>", xml)
+    tag = re.search(r"<w:documentProtection\b[^>]*>", xml)
     if not tag:
         return None
     t = tag.group(0)
@@ -1518,18 +1551,14 @@ def _parse_protection(zf):
 
 def _read_hf_part(zf, document_xml, rels, kind, hf_type="default"):
     refs = re.findall(rf"<w:{kind}Reference[^>]*/>", document_xml)
-    typed = next((r for r in refs if f'w:type="{hf_type}"' in r), None)
-    ref = (
-        typed
-        if (hf_type != "default" or typed)
-        else (typed or next((r for r in refs if 'w:type="' not in r), None))
-        if hf_type == "default"
-        else typed
-    )
+    typed = next((r for r in refs if re.search(rf'\bw:type\s*=\s*([\'"]){hf_type}\1', r)), None)
+    ref = typed
+    if ref is None and hf_type == "default":
+        ref = next((r for r in refs if not re.search(r'\bw:type\s*=', r)), None)
     if not ref:
         return None
-    rid = re.search(r'r:id="([^"]+)"', ref)
-    target = rels.get(rid.group(1), {}).get("target") if rid else None
+    rid = re.search(r'r:id\s*=\s*([\'"])(.*?)\1', ref)
+    target = rels.get(rid.group(2), {}).get("target") if rid else None
     if not target:
         return None
     path = _resolve_part_target("word", target)
@@ -1541,7 +1570,10 @@ def _read_hf_part(zf, document_xml, rels, kind, hf_type="default"):
 
 
 def parse_docx(data: bytes) -> ParsedDoc:
-    zf = zipfile.ZipFile(io.BytesIO(data))
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("not a docx: invalid ZIP archive") from exc
     try:
         document_xml = zf.read("word/document.xml").decode("utf-8")
     except KeyError as exc:
@@ -1579,7 +1611,7 @@ def parse_docx(data: bytes) -> ParsedDoc:
     for name in zf.namelist():
         if re.fullmatch(r"customXml/item\d+\.xml", name):
             xml = zf.read(name).decode("utf-8")
-            if "Sources" in xml:
+            if re.search(r'<b:Sources(?=[\s/>])', xml):
                 src_path = name
                 break
     sources = parse_sources_xml(zf.read(src_path).decode()) if src_path else []
@@ -1594,6 +1626,7 @@ def parse_docx(data: bytes) -> ParsedDoc:
         "styles": styles,
         "rels": rels,
         "numFormats": num_formats,
+        "numbering": numbering,
         "chartParts": {},
         "noteNumbers": note_numbers,
         "themeColors": theme_colors,
@@ -1609,31 +1642,11 @@ def parse_docx(data: bytes) -> ParsedDoc:
                 close_idx = xml.find("</w:sdtContent>", content_open.end())
                 if close_idx != -1:
                     inner = xml[content_open.end() : close_idx]
-                    children = []
-                    depth, start, name = 0, -1, ""
-                    for m in re.finditer(
-                        r"<(/?)([A-Za-z0-9:._-]+)((?:\"[^\"]*\"|'[^']*'|[^\"'>])*)>",
-                        inner,
-                    ):
-                        if m.group(1) == "/":
-                            depth -= 1
-                            if depth == 0:
-                                children.append(
-                                    {"name": name, "start": start, "end": m.end()}
-                                )
-                        elif m.group(3).endswith("/"):
-                            if depth == 0:
-                                children.append(
-                                    {
-                                        "name": m.group(2),
-                                        "start": m.start(),
-                                        "end": m.end(),
-                                    }
-                                )
-                        else:
-                            if depth == 0:
-                                start, name = m.start(), m.group(2)
-                            depth += 1
+                    wrapped = '<w:body>' + inner + '</w:body>'
+                    children = scan_body(wrapped)['elements']
+                    for child in children:
+                        child['start'] -= len('<w:body>')
+                        child['end'] -= len('<w:body>')
                     parts = [c for c in children if c["name"] in ("w:p", "w:tbl")]
                     if len(parts) >= 2:
                         meta = _sdt_meta(xml)

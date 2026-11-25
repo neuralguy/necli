@@ -39,7 +39,7 @@ def test_interactive_agent_compresses_and_continues(tmp_path):
                 message = {"role": "assistant", "tool_calls": [{"index": 0, "id": "finish-1", "type": "function", "function": {"name": "finish", "arguments": json.dumps(obj={"text": "CONTINUED_AFTER_COMPRESSION"})}}]}
                 reason = "tool_calls"
             elif any(message.get("tool_call_id") == "plan-1" for message in payload["messages"]):
-                message = {"role": "assistant", "tool_calls": [{"index": 0, "id": "compress-1", "type": "function", "function": {"name": "compress_history", "arguments": "{}"}}]}
+                message = {"role": "assistant", "tool_calls": [{"index": 0, "id": "compress-1", "type": "function", "function": {"name": "compress_history", "arguments": json.dumps(obj={"text": "COMPRESSION_SUMMARY_MARKER"})}}]}
                 reason = "tool_calls"
             else:
                 args = {"action": "create", "goal": "Keep plan through compression", "steps": [
@@ -112,6 +112,8 @@ def test_interactive_agent_compresses_and_continues(tmp_path):
         )
         from necli.application.prompts.runtime_events import format_runtime_event
         assert any(message.get("content") == format_runtime_event("compressed_context", expected) for message in followup["messages"])
+        assert len(requests) == 3
+        assert all(any(tool["function"]["name"] == "compress_history" for tool in payload.get("tools", [])) for payload in requests)
         histories = list((home / "sessions").glob(pattern="*/history.json"))
         assert len(histories) == 1
         assert (histories[0].parent / ".plan.md").is_file()

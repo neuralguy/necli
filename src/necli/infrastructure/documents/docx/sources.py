@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 
 from .models import SourceInfo
 from .xml_utils import escape_xml_text, unescape_xml_text
@@ -26,7 +27,7 @@ def parse_sources_xml(xml: str) -> list[SourceInfo]:
 
         tag = fld("Tag")
         if not tag:
-            continue
+            raise ValueError("source is missing a tag")
         author = fld("Corporate") or ""
         if not author:
             last, first = fld("Last") or "", fld("First") or ""
@@ -42,6 +43,7 @@ def parse_sources_xml(xml: str) -> list[SourceInfo]:
                 or fld("JournalName")
                 or fld("InternetSiteTitle"),
                 url=fld("URL"),
+                corporate_author=fld("Corporate") is not None,
             )
         )
     return out
@@ -68,6 +70,8 @@ def _source_xml(s: SourceInfo) -> str:
         if s.author
         else ""
     )
+    if s.author and s.corporate_author:
+        author_xml = "<b:Author><b:Author>" + t("Corporate", s.author) + "</b:Author></b:Author>"
     pub = {"JournalArticle": "JournalName", "InternetSite": "InternetSiteTitle"}.get(
         s.type, "Publisher"
     )
@@ -93,16 +97,19 @@ def build_sources_xml(sources: list[SourceInfo], original_xml=None) -> str:
     if original_xml:
         m = re.search(r"<b:Sources(?:\s[^>]*)?>", original_xml)
         if m:
-            root_open = m.group(0)
+            root_open = re.sub(r"/\s*>$", ">", m.group(0))
         for mm in re.finditer(r"<b:Source>[\s\S]*?</b:Source>", original_xml):
             parsed = parse_sources_xml(mm.group(0))
             if parsed:
+                if parsed[0].tag in originals:
+                    raise ValueError(f"duplicate source tag: {parsed[0].tag}")
                 originals[parsed[0].tag] = (mm.group(0), parsed[0])
 
     def unchanged(a, b):
         return (
             a.type == b.type
             and a.author == b.author
+            and a.corporate_author == b.corporate_author
             and a.title == b.title
             and a.year == b.year
             and (a.publisher or "") == (b.publisher or "")
@@ -110,16 +117,27 @@ def build_sources_xml(sources: list[SourceInfo], original_xml=None) -> str:
         )
 
     body = []
+    seen = set()
     for s in sources:
+        if not s.tag or s.tag in seen:
+            raise ValueError(f"missing or duplicate source tag: {s.tag!r}")
+        seen.add(s.tag)
         orig = originals.get(s.tag)
-        body.append(orig[0] if orig and unchanged(orig[1], s) else _source_xml(s))
+        if orig and unchanged(orig[1], s):
+            body.append(orig[0])
+        elif orig and orig[1].author == s.author and s.corporate_author and "<b:Corporate>" in orig[0]:
+            generated = _source_xml(s)
+            corporate = re.search(r"<b:Author><b:Author>.*?</b:Author></b:Author>", orig[0], re.DOTALL)
+            body.append(re.sub(r"<b:Author><b:Author>.*?</b:Author></b:Author>", lambda m, corporate=corporate: corporate.group(0), generated, count=1, flags=re.DOTALL))
+        else:
+            body.append(_source_xml(s))
     return root_open + "".join(body) + "</b:Sources>"
 
 
 def build_sources_item_props_xml() -> str:
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
-        '<ds:datastoreItem ds:itemID="{4A8D2934-D5B1-4C15-A6F4-7A1B2C3D4E5F}"'
+        f'<ds:datastoreItem ds:itemID="{{{str(uuid.uuid4()).upper()}}}"'
         ' xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml">'
         f'<ds:schemaRefs><ds:schemaRef ds:uri="{SOURCES_NS}"/></ds:schemaRefs>'
         "</ds:datastoreItem>"

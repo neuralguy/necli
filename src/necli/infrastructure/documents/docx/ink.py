@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 
-from .xml_utils import escape_xml_attr, unescape_xml_text
+from .xml_utils import EMU_PER_PX, escape_xml_attr, unescape_xml_text
 
 INK_NAME_PREFIX = "necli-ink"
 INK_MEDIA_PREFIX = "necliink"
@@ -11,13 +11,12 @@ INK_REL_RE = re.compile(
     rf'<Relationship [^>]*Target="media/{INK_MEDIA_PREFIX}\d+\.png"[^>]*/>', re.DOTALL
 )
 INK_MEDIA_PATH_RE = re.compile(rf"^word/media/{INK_MEDIA_PREFIX}\d+\.png$")
-EMU_PER_PX = 9525
 A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 PIC_NS = "http://schemas.openxmlformats.org/drawingml/2006/picture"
 WP_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 ANCHOR_RUN_RE = re.compile(
-    r"<w:r><w:drawing><wp:anchor[\s\S]*?</wp:anchor></w:drawing></w:r>"
+    r"<w:r(?:\s[^>]*)?>(?:(?!</w:r>)[\s\S])*?<w:drawing(?:\s[^>]*)?>\s*<wp:anchor\b[\s\S]*?</wp:anchor>\s*</w:drawing>\s*</w:r>"
 )
 
 
@@ -69,7 +68,7 @@ def anchored_ink_run_xml(ink: dict, r_id: str, doc_pr_id: int) -> str:
 
 
 def _is_ink(run):
-    return f'name="{INK_NAME_PREFIX}' in run
+    return bool(re.search(rf"\bname\s*=\s*(['\"]){INK_NAME_PREFIX}(?:\s|\1)", run))
 
 
 def strip_ink_runs(xml: str) -> str:
@@ -88,10 +87,9 @@ def find_ink_runs(paragraph_xml: str) -> list[dict]:
 
         def emu(pat, _run=run):
             m = re.search(pat, _run)
-            try:
-                return int(m.group(1)) if m else 0
-            except (ValueError, AttributeError):
-                return 0
+            if m:
+                return int(m.group(1))
+            return 0
 
         descr = re.search(r'<wp:docPr [^>]*descr="([^"]*)"', run)
         out.append(

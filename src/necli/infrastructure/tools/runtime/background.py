@@ -114,6 +114,7 @@ class BackgroundSupervisor:
         self._lock = threading.RLock()
         self._jobs: dict[str, _Job] = {}
         self._external_results: list[ToolResult] = []
+        self._interruptions: list[str] = []
         self._external_running = 0
         self._counter = 0
         self._event_sink = event_sink
@@ -202,6 +203,18 @@ class BackgroundSupervisor:
 
         self.signal_finish()
 
+    def record_interruption(self, *, message: str) -> None:
+        """Queue an interruption without signalling background completion"""
+        with self._lock:
+            self._interruptions.append(message)
+
+    def consume_interruptions(self) -> tuple[str, ...]:
+        """Consume current-conversation interruption markers once"""
+        with self._lock:
+            messages = tuple(self._interruptions)
+            self._interruptions.clear()
+            return messages
+
     def discard_delivery(self) -> None:
         """Detach pending work when switching to a different conversation.
 
@@ -211,6 +224,8 @@ class BackgroundSupervisor:
         """
         with self._lock:
             self._external_results.clear()
+            self._interruptions.clear()
+
             for job in self._jobs.values():
                 job.deliver_result = False
                 job.delivered = True
@@ -492,6 +507,12 @@ class BackgroundSupervisor:
 
             if job is None or job.status != "running":
                 return False
+
+            if job.cancel_requested:
+                return False
+
+            if job.visible and job.deliver_result:
+                self._interruptions.append(f"[Background task interrupted by user: {job.id}]\nCommand: {job.command}")
 
             job.cancel_requested = True
             job.deliver_result = False

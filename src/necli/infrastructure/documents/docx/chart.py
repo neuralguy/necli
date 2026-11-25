@@ -6,6 +6,7 @@ import math
 import re
 import zipfile
 
+from .scan import NAME_RE, TAG_RE
 from .xml_utils import (
     attrs_of,
     children_of,
@@ -28,6 +29,7 @@ CHART_KINDS = {
     "c:doughnutChart": "pie",
     "c:areaChart": "area",
     "c:area3DChart": "area",
+    "c:scatterChart": "scatter",
 }
 CHART_WORKBOOK_REL_TYPE = (
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package"
@@ -99,36 +101,35 @@ def parse_chart_part_xml(xml: str, part_path: str):
     plot_area = find_child(chart, "c:plotArea") if chart else None
     if not chart or not plot_area:
         return None
-    plot = next(
-        (c for c in children_of(plot_area) if (name_of(c) or "").endswith("Chart")),
-        None,
-    )
-    if not plot:
+    plots = [c for c in children_of(plot_area) if (name_of(c) or "").endswith("Chart")]
+    if not plots:
         return None
-    kind = CHART_KINDS.get(name_of(plot) or "", "other")
+    kind = CHART_KINDS.get(name_of(plots[0]) or "", "other")
     categories, series = [], []
-    for ser in find_children(plot, "c:ser"):
-        val = find_child(ser, "c:val")
-        raw = _cache_points(val) if val else []
-        values = []
-        for v in raw:
-            if v is None or str(v).strip() == "":
-                values.append(None)
-                continue
-            try:
-                values.append(float(v))
-            except ValueError:
-                values.append(None)
-        if not values:
-            continue
-        cat = find_child(ser, "c:cat")
-        if cat and not categories:
-            categories = [v or "" for v in _cache_points(cat)]
-        name = _series_name(ser)
-        s = {"values": values}
-        if name is not None:
-            s["name"] = name
-        series.append(s)
+    for plot in plots:
+        plot_kind = CHART_KINDS.get(name_of(plot) or "", "other")
+        for ser in find_children(plot, "c:ser"):
+            val = find_child(ser, "c:val") or find_child(ser, "c:yVal")
+            raw = _cache_points(val) if val else []
+            values = []
+            for v in raw:
+                if v is None or str(v).strip() == "":
+                    values.append(None)
+                    continue
+                try:
+                    values.append(float(v))
+                except ValueError:
+                    values.append(None)
+            cat = find_child(ser, "c:cat") or find_child(ser, "c:xVal")
+            if cat and not categories:
+                categories = [v or "" for v in _cache_points(cat)]
+            name = _series_name(ser)
+            s = {"values": values}
+            if len(plots) > 1:
+                s["kind"] = plot_kind
+            if name is not None:
+                s["name"] = name
+            series.append(s)
     if not series:
         return None
     title = _chart_title(chart)
@@ -140,6 +141,8 @@ def parse_chart_part_xml(xml: str, part_path: str):
     }
     if title is not None:
         out["title"] = title
+    if kind in ("other", "scatter") or len(plots) > 1:
+        out["originalXml"] = xml
     return out
 
 
@@ -195,7 +198,7 @@ def _str_cache_xml(values, f):
         f'<c:strRef><c:f>{escape_xml_text(f)}</c:f><c:strCache><c:ptCount val="{len(values)}"/>'
         + "".join(
             f'<c:pt idx="{i}"><c:v>{escape_xml_text(str(v))}</c:v></c:pt>'
-            for i, v in enumerate(values)
+            for i, v in enumerate(values) if v is not None
         )
         + "</c:strCache></c:strRef>"
     )
@@ -210,7 +213,7 @@ def _num_text(v):
         return None
     if not math.isfinite(n):
         return None
-    return str(v)
+    return str(n)
 
 
 def _num_cache_xml(values, f):
@@ -228,6 +231,14 @@ def _num_cache_xml(values, f):
 
 
 def build_chart_part_xml(chart: dict, external_data_r_id=None) -> str:
+    original = chart.get("originalXml")
+    if original:
+        parsed = parse_chart_part_xml(original, chart.get("partPath", ""))
+        if parsed is None or any(chart.get(key) != parsed.get(key) for key in ("kind", "categories", "series", "title")):
+            raise ValueError("modified complex chart must be patched in place")
+        if external_data_r_id is not None:
+            raise ValueError("cannot replace workbook relationship on a complex chart")
+        return original
     kind = chart.get("kind", "line")
     if kind not in ("bar", "line", "pie", "area"):
         raise ValueError(f"unsupported chart kind: {kind}")
@@ -237,6 +248,10 @@ def build_chart_part_xml(chart: dict, external_data_r_id=None) -> str:
     series = list(chart.get("series") or [])
     if len(series) > MAX_XLSX_COLS - 1:
         raise ValueError("too many chart series for an XLSX worksheet")
+    if not categories:
+        raise ValueError("chart categories must not be empty")
+    if any(not isinstance(ser, dict) for ser in series):
+        raise ValueError("chart series must contain objects")
     rows = len(categories)
     sers = []
     for i, ser in enumerate(series):
@@ -311,6 +326,10 @@ def build_chart_workbook_xlsx(categories, series) -> str:
     categories = list(categories or [])
     series = list(series or [])
     rows = len(categories)
+    if not categories:
+        raise ValueError("chart categories must not be empty")
+    if any(not isinstance(ser, dict) for ser in series):
+        raise ValueError("chart series must contain objects")
     if rows > MAX_XLSX_ROWS - 1:
         raise ValueError("too many chart categories for an XLSX worksheet")
     if len(series) > MAX_XLSX_COLS - 1:
@@ -394,95 +413,114 @@ def build_chart_workbook_xlsx(categories, series) -> str:
 
 
 def patch_chart_part_xml(xml: str, patch: dict) -> str:
-    """Патч кэшей чарта (title/categories/series) с сохранением структуры."""
+    """Update chart caches without rewriting unrelated XML."""
+    nodes = []
+    stack = []
+    for match in TAG_RE.finditer(xml):
+        token = match.group()
+        named = NAME_RE.match(token)
+        if not named:
+            continue
+        name = named.group(1)
+        if token.startswith("</"):
+            if not stack or stack[-1]["name"] != name:
+                raise ValueError("malformed chart XML")
+            node = stack.pop()
+            node["close"] = match.start()
+            node["end"] = match.end()
+        else:
+            node = {"name": name, "start": match.start(), "open": match.end(), "end": match.end(), "close": match.end(), "parent": stack[-1] if stack else None, "self": token.rstrip().endswith("/>")}
+            nodes.append(node)
+            if not node["self"]:
+                stack.append(node)
+    if stack:
+        raise ValueError("malformed chart XML")
+
+    def descendants(node, name):
+        return [n for n in nodes if n["name"] == name and n["start"] > node["start"] and n["end"] <= node["end"]]
+
+    def text_edit(node, value):
+        text = escape_xml_text(str(value))
+        if node["self"]:
+            opening = xml[node["start"]:node["open"]]
+            edits.append((node["start"], node["end"], re.sub(r"/\s*>$", ">", opening) + text + f'</{node["name"]}>'))
+        else:
+            edits.append((node["open"], node["close"], text))
+
+    def cache_edit(container, values, numeric):
+        caches = [n for n in nodes if n["name"] in ("c:numCache", "c:strCache", "c:numLit", "c:strLit") and n["start"] > container["start"] and n["end"] <= container["end"]]
+        if not caches or caches[0]["self"]:
+            raise ValueError("chart cache is missing or empty")
+        cache = caches[0]
+        children = [n for n in nodes if n["parent"] is cache and n["name"] in ("c:pt", "c:ptCount")]
+        points = [f'<c:ptCount val="{len(values)}"/>']
+        for index, value in enumerate(values):
+            if numeric:
+                value = _num_text(value)
+            if value is not None:
+                points.append(f'<c:pt idx="{index}"><c:v>{escape_xml_text(str(value))}</c:v></c:pt>')
+        position = cache["open"]
+        if children:
+            position = children[0]["start"]
+        edits.append((position, position, "".join(points)))
+        for child in children:
+            edits.append((child["start"], child["end"], ""))
+
     edits = []
-
-    def tag_range(tag, frm=0, to=None):
-        to = len(xml) if to is None else to
-        open_prefix = "<" + tag
-        i = frm
-        while i < to:
-            o = xml.find(open_prefix, i)
-            if o == -1 or o >= to:
-                return None
-            after = xml[o + len(open_prefix) : o + len(open_prefix) + 1]
-            if after not in ("", ">", " ", "/"):
-                i = o + len(open_prefix)
-                continue
-            close = xml.find("</" + tag + ">", o)
-            if close == -1 or close >= to:
-                return None
-            return (o, close + len(tag) + 3)
-        return None
-
-    def tag_ranges(tag):
-        out, frm = [], 0
-        while True:
-            r = tag_range(tag, frm)
-            if not r:
-                return out
-            out.append(r)
-            frm = r[1]
-
-    def inner_text_ranges(tag, frm, to):
-        out = []
-        for m in re.finditer(rf"<{tag}(?:\s[^>]*)?>([\s\S]*?)</{tag}>", xml):
-            if m.start() < frm or m.start() >= to:
-                continue
-            open_end = m.start() + m.group(0).index(">") + 1
-            out.append((open_end, open_end + len(m.group(1))))
-        return out
-
     if patch.get("title") is not None:
-        t = tag_range("c:title")
-        if t:
-            texts = inner_text_ranges("a:t", t[0], t[1])
-            for i, rng in enumerate(texts):
-                edits.append((rng[0], rng[1], patch["title"] if i == 0 else ""))
-    for i, ser_rng in enumerate(tag_ranges("c:ser")):
-        sp = (
-            (patch.get("series") or [None] * (i + 1))[i]
-            if patch.get("series") and i < len(patch["series"])
-            else None
-        )
-        if sp and sp.get("name") is not None:
-            tx = tag_range("c:tx", ser_rng[0], ser_rng[1])
-            if tx:
-                texts = inner_text_ranges("c:v", tx[0], tx[1])
-                if texts:
-                    edits.append((texts[0][0], texts[0][1], sp["name"]))
-        if sp and sp.get("values"):
-            val = tag_range("c:val", ser_rng[0], ser_rng[1])
-            if val:
-                _push_point_edits(
-                    xml,
-                    val,
-                    [None if v is None else str(v) for v in sp["values"]],
-                    edits,
-                    inner_text_ranges,
-                    "c:v",
-                )
-        if patch.get("categories"):
-            cat = tag_range("c:cat", ser_rng[0], ser_rng[1])
-            if cat:
-                _push_point_edits(
-                    xml, cat, patch["categories"], edits, inner_text_ranges, "c:v"
-                )
-    if not edits:
-        return xml
+        charts = [n for n in nodes if n["name"] == "c:chart"]
+        titles = [n for n in nodes if n["name"] == "c:title" and n["parent"] in charts]
+        title_xml = ('<c:title xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                     '<c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>'
+                     + escape_xml_text(str(patch["title"]))
+                     + '</a:t></a:r></a:p></c:rich></c:tx><c:layout/></c:title>')
+        if not charts:
+            raise ValueError("chart has no chart element")
+        if not titles:
+            if charts[0]["self"]:
+                raise ValueError("chart element is empty")
+            edits.append((charts[0]["open"], charts[0]["open"], title_xml))
+        else:
+            texts = descendants(titles[0], "a:t")
+            if not texts:
+                title = titles[0]
+                inner = title_xml[title_xml.index('>') + 1:title_xml.rfind('</c:title>')]
+                if title["self"]:
+                    opening = re.sub(r'/\s*>$', '>', xml[title["start"]:title["open"]])
+                    if 'xmlns:a=' not in opening:
+                        opening = opening[:-1] + ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                    edits.append((title["start"], title["end"], opening + inner + '</c:title>'))
+                else:
+                    inner = inner.replace('<c:tx>', '<c:tx xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">', 1)
+                    inner = inner.replace('<c:layout/>', '')
+                    edits.append((title["open"], title["open"], inner))
+            for i, node in enumerate(texts):
+                value = ""
+                if i == 0:
+                    value = patch["title"]
+                text_edit(node, value)
+    series = [n for n in nodes if n["name"] == "c:ser" and not n["self"]]
+    series_patches = patch.get("series") or []
+    if len(series_patches) > len(series):
+        raise ValueError("too many series patches")
+    for i, ser in enumerate(series):
+        sp = {}
+        if i < len(series_patches):
+            sp = series_patches[i] or {}
+        if sp.get("name") is not None:
+            tx = descendants(ser, "c:tx")
+            texts = descendants(tx[0], "c:v") if tx else []
+            if not texts:
+                raise ValueError("series has no name cache")
+            text_edit(texts[0], sp["name"])
+        for field, tags, values, numeric in (("values", ("c:val", "c:yVal"), sp.get("values"), True), ("categories", ("c:cat", "c:xVal"), patch.get("categories"), False)):
+            if values is None:
+                continue
+            containers = [n for n in nodes if n["name"] in tags and n["parent"] is ser]
+            if not containers:
+                raise ValueError(f"series has no {field} cache")
+            cache_edit(containers[0], values, numeric)
     out = xml
-    for start, end, text in sorted(edits, key=lambda e: -e[0]):
-        out = out[:start] + escape_xml_text(text) + out[end:]
+    for start, end, text in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
+        out = out[:start] + text + out[end:]
     return out
-
-
-def _push_point_edits(xml, rng, texts, edits, inner_text_ranges, tag):
-    for m in re.finditer(r'<c:pt idx="(\d+)"[^>]*>([\s\S]*?)</c:pt>', xml):
-        if m.start() < rng[0] or m.start() >= rng[1]:
-            continue
-        idx = int(m.group(1))
-        if idx >= len(texts) or texts[idx] is None:
-            continue
-        inner = inner_text_ranges(tag, m.start(), m.end())
-        if inner:
-            edits.append((inner[0][0], inner[0][1], texts[idx]))

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from necli.application.workspace_context import get_working_dir, resolve_path
+from necli.core.models.effects import ArtifactRef, ResourceEffect
+from necli.core.models.mode import AgentMode
+from necli.core.models.permission import PermissionRequest, RiskAssessment
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import is_protected_path
 from necli.infrastructure.documents.pptx.api import (
@@ -18,12 +22,8 @@ from necli.infrastructure.documents.pptx.api import (
     render_png,
     render_svg,
 )
-from necli.core.models.effects import ArtifactRef, ResourceEffect
-from necli.core.models.mode import AgentMode
-from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolDescriptor, ToolPolicy
+from necli.infrastructure.documents.pptx.operations import PICTURE_ARGUMENTS
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
-from necli.core.models.tools import ToolCall, ToolResult
 
 
 def _pptx_operation_schema() -> dict[str, Any]:
@@ -120,8 +120,8 @@ def _pptx_operation_schema() -> dict[str, Any]:
             "image_path": {"type": "string"}, "data_base64": {"type": "string"}, "extension": {"type": "string"},
             "rows": {"type": "array", "items": {"type": "array", "items": {"oneOf": [{"type": "string"}, {"type": "number"}]}}},
             "col_widths": {"type": "array", "items": {"type": "integer"}}, "row_heights": {"type": "array", "items": {"type": "integer"}}, "row": {"type": "integer", "minimum": 0}, "column": {"type": "integer", "minimum": 0}, "search": {"type": "string"}, "replacement": {"type": "string"}, "case_sensitive": {"type": "boolean"}, "replace_all": {"type": "boolean"}, "paragraph_indices": {"type": "array", "items": {"type": "integer", "minimum": 0}},
-            "src_rect": {"type": "object", "properties": {"l": {"type": "number"}, "t": {"type": "number"}, "r": {"type": "number"}, "b": {"type": "number"}}},
-            "opacity": {"type": "number", "minimum": 0, "maximum": 1}, "color": {"type": "string"}, "hidden": {"type": "boolean"}, "clear_text": {"type": "boolean"},
+            **PICTURE_ARGUMENTS,
+            "color": {"type": "string"}, "hidden": {"type": "boolean"}, "clear_text": {"type": "boolean"},
             "from_index": {"type": "integer", "minimum": 0, "description": "Source slide index for move_slide."}, "to_index": {"type": "integer", "minimum": 0, "description": "Destination slide index for move_slide."}, "cx": {"type": "integer"}, "cy": {"type": "integer"},
         },
         "required": ["op"],
@@ -262,6 +262,8 @@ def _help_text() -> str:
         "delete_element, group, ungroup, set_picture_crop, set_picture_opacity, "
         "set_slide_background, set_slide_hidden, duplicate_slide, insert_blank_slide, "
         "delete_slide, move_slide, set_slide_size. Coordinates and sizes are EMU\n"
+        "Picture crop uses l, t, r, b fractions between 0 and 1. Left plus right and top plus "
+        "bottom must each be less than 1. Picture opacity is between 0 and 1\n"
         "Slide index rules: element edits, duplicate_slide, and delete_slide require an existing "
         "zero-based slide_index in 0..slide_count-1. insert_blank_slide uses a destination position "
         "in 0..slide_count inclusive. move_slide requires existing from_index and to_index values "
@@ -527,7 +529,7 @@ TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="pptx",
         description="Native PPTX tool. Use read/inspect for stable element ids",
-        input_schema={"type": "object", "properties": {"action": {"type": "string", "enum": ["create", "edit", "inspect", "render", "validate", "help"]}, "path": {"type": "string", "minLength": 1, "pattern": r"\S"}, "out": {"type": "string", "minLength": 1, "pattern": r"\S"}, "operations": {"type": "array", "items": _pptx_operation_schema(), "minItems": 1, "description": "Each operation requires op"}, "slide": {"type": "integer", "minimum": 0, "description": "Zero-based slide index"}, "format": {"type": "string", "enum": ["svg", "png", "json"], "description": "Render format"}, "width": {"type": "integer", "minimum": 1, "description": "EMU for create, pixels for render"}, "height": {"type": "integer", "minimum": 1, "description": "Create height in EMU"}, "atomic": {"type": "boolean", "description": "Atomic by default", "default": True}, "includeXml": {"type": "boolean", "description": "Expensive raw OOXML inspection", "default": False}, "fullModel": {"type": "boolean", "description": "Expensive complete model inspection", "default": False}, "overwrite": {"type": "boolean", "description": "Overwrite by default", "default": True}}, "required": ["action"], "anyOf": [{"properties": {"action": {"const": "help"}}, "required": ["action"], "additionalProperties": True}, {"properties": {"action": {"const": "create"}}, "required": ["action", "path"], "additionalProperties": True}, {"properties": {"action": {"const": "edit"}}, "required": ["action", "path", "operations"], "additionalProperties": True}, {"properties": {"action": {"const": "inspect"}}, "required": ["action", "path"], "additionalProperties": True}, {"properties": {"action": {"const": "validate"}}, "required": ["action", "path"], "additionalProperties": True}, {"properties": {"action": {"const": "render", "format": {"const": "json"}}}, "required": ["action", "path", "format"], "additionalProperties": True}, {"properties": {"action": {"const": "render", "format": {"enum": ["svg", "png"]}}}, "required": ["action", "path", "format", "out"], "additionalProperties": True}]},
+        input_schema={"type": "object", "properties": {"action": {"type": "string", "enum": ["create", "edit", "inspect", "render", "validate", "help"]}, "path": {"type": "string", "minLength": 1, "pattern": r"\S"}, "out": {"type": "string", "minLength": 1, "pattern": r"\S"}, "operations": {"type": "array", "items": _pptx_operation_schema(), "minItems": 1, "description": "Each operation requires op"}, "slide": {"type": "integer", "minimum": 0, "description": "Zero-based slide index"}, "format": {"type": "string", "enum": ["svg", "png", "json"], "description": "Render format"}, "width": {"type": "integer", "minimum": 1, "description": "EMU for create, pixels for render"}, "height": {"type": "integer", "minimum": 1, "description": "Create height in EMU"}, "atomic": {"type": "boolean", "description": "Atomic by default", "default": True}, "includeXml": {"type": "boolean", "description": "Expensive raw OOXML inspection", "default": False}, "fullModel": {"type": "boolean", "description": "Expensive complete model inspection", "default": False}, "overwrite": {"type": "boolean", "description": "Overwrite by default", "default": True}}, "required": ["action"], "anyOf": [{"properties": {"action": {"const": "help"}}, "required": ["action"], "additionalProperties": True}, {"properties": {"action": {"const": "create"}}, "required": ["action", "path"], "additionalProperties": True}, {"properties": {"action": {"const": "edit"}}, "required": ["action", "path", "operations"], "additionalProperties": True}, {"properties": {"action": {"const": "inspect"}}, "required": ["action", "path"], "additionalProperties": True}, {"properties": {"action": {"const": "validate"}}, "required": ["action", "path"], "additionalProperties": True}, {"properties": {"action": {"const": "render"}, "format": {"const": "json"}}, "required": ["action", "path", "format"], "additionalProperties": True}, {"properties": {"action": {"const": "render"}, "format": {"enum": ["svg", "png"]}}, "required": ["action", "path", "format", "out"], "additionalProperties": True}]},
 
         policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implement"}), streamed_write_capable=True),
         category="files",

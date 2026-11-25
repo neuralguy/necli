@@ -115,6 +115,16 @@ class MainLifecycle:
 
             message = await build_first_message(user_text=user_message, history=None, session_dir=session_dir, context=ctx, format_context=format_conversation_context)
 
+        if request.user_initiated and not request.background_resume:
+            interruptions = self.background.consume_interruptions()
+
+            if interruptions:
+                interruption_notice = "\n\n".join(interruptions)
+                message = f"{interruption_notice}\n\n{message}"
+
+                if self.session is not None:
+                    self.session.add_runtime_event(content=format_runtime_event("tasks_interrupted", interruption_notice), model=self.model)
+
         # Keep queued skills for the next real user turn, not continuation/resume turns.
         if not request.is_continuation and not request.background_resume and ctx.skills is not None:
             runtime_events.extend(ctx.skills.consume_messages())

@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 import zipfile
 
+from .xml_utils import escape_xml_attr
+
 XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
 DOC_NS = (
     'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
@@ -14,15 +16,6 @@ DOC_NS = (
 )
 BLANK_BULLET_NUM_ID = "1"
 BLANK_ORDERED_NUM_ID = "2"
-
-
-def _esc_attr(s):
-    return (
-        s.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
-    )
 
 
 def _toc_style(level):
@@ -45,7 +38,7 @@ def _heading_style(level, size):
 
 
 def _styles_xml(east_asia=None):
-    ea = f' w:eastAsia="{_esc_attr(str(east_asia))}"' if east_asia else ""
+    ea = f' w:eastAsia="{escape_xml_attr(str(east_asia))}"' if east_asia else ""
     return (
         XML_DECL
         + '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
@@ -116,8 +109,8 @@ def _custom_levels(levels):
             raise ValueError(
                 "custom numbering start/indent/hanging must be non-negative"
             )
-        num_fmt = _esc_attr(str(value(level, "num_fmt", "numFmt", "decimal")))
-        lvl_text = _esc_attr(str(value(level, "lvl_text", "lvlText", f"%{i + 1}.")))
+        num_fmt = escape_xml_attr(str(value(level, "num_fmt", "numFmt", "decimal")))
+        lvl_text = escape_xml_attr(str(value(level, "lvl_text", "lvlText", f"%{i + 1}.")))
         parts.append(
             f'<w:lvl w:ilvl="{i}"><w:start w:val="{start}"/>'
             f'<w:numFmt w:val="{num_fmt}"/><w:lvlText w:val="{lvl_text}"/>'
@@ -135,12 +128,13 @@ def abstract_num_xml(abstract_num_id: str, kind: str, levels=None) -> str:
         raise ValueError("abstractNumId must be a non-negative integer")
     kind = str(kind)
     if kind not in {"bullet", "ordered", "decimal"}:
-        raise ValueError("numbering kind must be bullet or ordered")
-    body = (
-        _custom_levels(levels)
-        if levels
-        else (_bullet_levels() if kind == "bullet" else _decimal_levels())
-    )
+        raise ValueError("numbering kind must be bullet, ordered or decimal")
+    if levels is not None:
+        body = _custom_levels(levels)
+    elif kind == "bullet":
+        body = _bullet_levels()
+    else:
+        body = _decimal_levels()
     return f'<w:abstractNum w:abstractNumId="{abstract_id}">{body}</w:abstractNum>'
 
 

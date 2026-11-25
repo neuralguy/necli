@@ -475,9 +475,7 @@ class Session:
         previous_boundary = -1
         legacy_rounds = int((self._compressed_stats or {}).get("messages") or 0)
         previous_round_count = legacy_rounds
-        total_round_count = legacy_rounds + sum(
-            1 for message in self.messages if message.role == "user"
-        )
+        total_round_count = self.message_count
 
         for compression in self.compressions:
             if compression.id in seen_ids:
@@ -490,7 +488,8 @@ class Session:
                 raise ValueError("compression boundaries must not move backwards")
 
             covered_rounds = legacy_rounds + sum(
-                1 for message in self.messages[: boundary + 1] if message.role == "user"
+                1 for message in self.messages[: boundary + 1]
+                if message.role == "user" and not _is_runtime_history_message(message)
             )
 
             if compression.round_count < covered_rounds:

@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.30.0] — 2026-11-07
+
+Version 3.30 lets the agent supply compression context and marks interrupted work in the next message
+
+### Added
+
+- **History compression accepts context supplied by the agent**
+- **Interrupted-task markers are attached to the next message**, so cancelled work is not silently lost
+
+### Fixed
+
+- Fixed a race when saving session history
+- Fixed token accounting in the status line
+- Fixed compression of history containing service events
+- Fixed DOCX and PPTX saving and processing
+
+### Removed
+
+- Removed Git from the welcome screen
+
 ## [3.29.1] — 2026-11-07
 
 Version 3.29.1 unifies runtime event delivery and reduces memory held by archived work

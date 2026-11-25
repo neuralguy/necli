@@ -137,7 +137,15 @@ class SubagentTool:
             task_models.append(task_model)
 
         run_id = gen_run_id()
-        controls = [SubagentControl(cancellation_factory=self.cancellation_factory) for _ in tasks]
+        controls = [
+            SubagentControl(
+                cancellation_factory=self.cancellation_factory,
+                on_cancel=lambda index=index, task=task: self.background_supervisor.record_interruption(
+                    message=f"[Subagent interrupted by user: {run_id}, worker {index}]\nTask: {task.label or task.prompt}",
+                ),
+            )
+            for index, task in enumerate(tasks, start=1)
+        ]
         raw_args = call.args
         self.event_sink.emit(event=SubagentRunStarted(run_id=run_id, tasks=tuple(tasks), model_labels=tuple(task_models), controls=tuple(controls), name=str(raw_args.get("name") or raw_args.get("goal") or ""), phased=isinstance(raw_args.get("phases"), list)))
         orchestrator = SubagentOrchestrator(

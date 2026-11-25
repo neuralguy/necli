@@ -96,7 +96,7 @@ class RegistryRunToolServicesFactory:
             else:
                 async def compress_history(*, call):
                     """Run conversation maintenance without ending the active turn"""
-                    summary = await compressor()
+                    summary = await compressor(text=call.args["text"])
 
                     if summary is None:
                         return ToolResult(name=call.tool_name, status="error", output="History was not compressed", exit_code=1, command=call.command)

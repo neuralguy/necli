@@ -91,6 +91,11 @@ def _run_text_to_mml(text, plain):
 
 
 def _run_to_mml(run):
+    properties = find_child(run, "w:rPr") or {}
+    spacing_node = find_child(properties, "w:spacing") or {}
+    spacing = attrs_of(spacing_node).get("w:val")
+    if spacing is not None and text_of(run) == "\u200b":
+        return f'<mspace width="{int(spacing) / 240:g}em"/>'
     sty = _prop_val(run, "m:rPr", "m:sty")
     plain = (
         sty == "p" or find_child(find_child(run, "m:rPr") or {}, "m:nor") is not None
@@ -126,9 +131,15 @@ def _mml_of(node):
             return f"<msqrt>{inner}</msqrt>"
         return f"<mroot>{inner}{_mml_slot(node, 'm:deg')}</mroot>"
     if n == "m:d":
-        beg = _prop_val(node, "m:dPr", "m:begChr") or "("
-        end = _prop_val(node, "m:dPr", "m:endChr") or ")"
-        sep = _prop_val(node, "m:dPr", "m:sepChr") or "|"
+        beg = _prop_val(node, "m:dPr", "m:begChr")
+        end = _prop_val(node, "m:dPr", "m:endChr")
+        sep = _prop_val(node, "m:dPr", "m:sepChr")
+        if beg is None:
+            beg = "("
+        if end is None:
+            end = ")"
+        if sep is None:
+            sep = "|"
         slots = [c for c in children_of(node) if name_of(c) == "m:e"]
         body = ((sep and _mo(sep)) or "").join(
             f"<mrow>{_mml_children(_content_children(s))}</mrow>" for s in slots
@@ -166,6 +177,14 @@ def _mml_of(node):
     if n == "m:acc":
         chr_ = _prop_val(node, "m:accPr", "m:chr") or "\u0302"
         return f'<mover accent="true">{_mml_slot(node, "m:e")}{_mo(chr_)}</mover>'
+    if n == "m:groupChr":
+        pos = _prop_val(node, "m:groupChrPr", "m:pos") or "bot"
+        chr_ = _prop_val(node, "m:groupChrPr", "m:chr") or "⏟"
+        tag = "munder"
+        if pos == "top":
+            tag = "mover"
+        glyph = _mo(chr_, ' stretchy="true"')
+        return f"<{tag}>{_mml_slot(node, 'm:e')}{glyph}</{tag}>"
     if n == "m:bar":
         pos = _prop_val(node, "m:barPr", "m:pos") or "bot"
         line, tag = ("\u00af", "mover") if pos == "top" else ("\u005f", "munder")
@@ -191,6 +210,10 @@ def _mml_of(node):
 
 def omml_to_mathml(omml_xml: str) -> str:
     frags = omml_fragments_of(omml_xml)
+    if frags:
+        remainder = _OMML_RE.sub("", omml_xml)
+        if re.search(r"<m:oMath(?=[\s/>])|</m:oMath\s*>", remainder):
+            raise ValueError("Malformed OMML fragment")
     sources = frags if frags else [omml_xml]
     parts = []
     for src in sources:
@@ -210,7 +233,7 @@ def omml_to_mathml(omml_xml: str) -> str:
             except Exception:
                 root = None
         if not root:
-            continue
+            raise ValueError("Malformed OMML fragment")
         body = _mml_children(children_of(root))
         if body:
             parts.append(
@@ -278,6 +301,7 @@ LATEX_SYMBOLS = {
     "rightarrow": "→",
     "leftarrow": "←",
     "leftrightarrow": "↔",
+    "rightleftharpoons": "⇌",
     "Rightarrow": "⇒",
     "Leftarrow": "⇐",
     "Leftrightarrow": "⇔",
@@ -322,7 +346,7 @@ LATEX_SYMBOLS = {
     "mapsto": "↦",
     "longmapsto": "⟼",
     "setminus": "∖",
-    "backslash": "∖",
+    "backslash": "\\",
     "triangle": "△",
     "triangledown": "▽",
     "triangleleft": "◁",
@@ -464,7 +488,20 @@ def _styled_math_text(style: str, value: str) -> str:
 
 def _apply_omml_style(omml: str, style: str) -> str:
     """Apply an Office Math run style while preserving the parsed structure."""
-    return omml.replace("<m:r>", f'<m:r><m:rPr><m:sty m:val="{style}"/></m:rPr>', 1)
+    def style_run(match):
+        """Merge the requested style into one math run property element"""
+        content = match.group(1)
+        style_element = f'<m:sty m:val="{style}"/>'
+        if content.startswith("<m:rPr>"):
+            end = content.index("</m:rPr>")
+            properties = content[len("<m:rPr>"):end]
+            properties = re.sub(r'<m:sty\b[^>]*/>', "", properties)
+            content = f"<m:rPr>{properties}{style_element}</m:rPr>{content[end + len('</m:rPr>'):]}"
+        else:
+            content = f"<m:rPr>{style_element}</m:rPr>{content}"
+        return f"<m:r>{content}</m:r>"
+
+    return re.sub(r"<m:r>(.*?)</m:r>", style_run, omml, flags=re.DOTALL)
 
 
 LATEX_FUNCTIONS = {
@@ -553,6 +590,16 @@ LEFT_RIGHT_CHARS = {
     "[": "[",
     "]": "]",
     "|": "|",
+    "vert": "|",
+    "lvert": "|",
+    "rvert": "|",
+    "||": "‖",
+    "<": "⟨",
+    ">": "⟩",
+    "lbrace": "{",
+    "rbrace": "}",
+    "lgroup": "⟮",
+    "rgroup": "⟯",
     ".": "",
     "{": "{",
     "}": "}",
@@ -631,6 +678,11 @@ def _read_brace_text(p):
     while p.pos < len(p.src):
         ch = p.src[p.pos]
         p.pos += 1
+        if ch == "\\" and p.pos < len(p.src):
+            out.append(ch)
+            out.append(p.src[p.pos])
+            p.pos += 1
+            continue
         if ch == "{":
             depth += 1
         elif ch == "}":
@@ -694,9 +746,14 @@ def _parse_atom(p):
     if text == "":
         raise LatexError(f'Cannot parse: "{ch}"')
     chars = list(text)
-    if _peek(p) in "^_" and len(chars) > 1:
-        p.pos -= len(chars[-1])
-        return _math_run("".join(chars[:-1]))
+    if _peek(p) and _peek(p) in "^_" and len(chars) > 1:
+        start = len(chars) - 1
+        if chars[-1].isdigit():
+            while start > 0 and (chars[start - 1].isdigit() or chars[start - 1] == "."):
+                start -= 1
+        if start:
+            p.pos -= len(chars) - start
+            return _math_run("".join(chars[:start]))
     return _math_run(text)
 
 
@@ -714,7 +771,9 @@ def _nary_omml(p, chr_, lim_loc):
         else:
             break
     _skip(p)
-    operand = _parse_group(p) if _peek(p) == "{" else ""
+    operand = ""
+    if _peek(p) and _peek(p) not in "}&_^" and not p.src.startswith("\\right", p.pos) and not p.src.startswith("\\end", p.pos) and not p.src.startswith("\\\\", p.pos):
+        operand = _parse_group(p)
     pr = (
         f'<m:naryPr><m:chr m:val="{escape_xml_attr(chr_)}"/><m:limLoc m:val="{lim_loc}"/>'
         + ('<m:subHide m:val="1"/>' if sub == "" else "")
@@ -903,16 +962,20 @@ def _parse_control(p):
         return _apply_omml_style(_parse_group(p), "i")
     if name == "mathnormal":
         return _parse_group(p)
-    if name in ("text", "mathrm", "operatorname"):
-        return _math_run(_read_brace_text(p), True)
+    if name == "mathrm":
+        return _apply_omml_style(_parse_group(p), "p")
+    if name in ("text", "operatorname"):
+        text = _read_brace_text(p)
+        text = re.sub(r"\\([{}%&$#_^])", r"\1", text)
+        return _math_run(text, True)
     if name == "lim":
         return _limits_omml("lim", p)
     if name in {"limsup", "liminf", "argmax", "argmin"}:
         return _limits_omml(name, p)
     if name == "left":
         beg = _read_delimiter(p)
-        body = _parse_sequence(p, lambda: p.src.startswith("\\right", p.pos))
-        if not p.src.startswith("\\right", p.pos):
+        body = _parse_sequence(p, lambda: bool(re.match(r"\\right(?![A-Za-z])", p.src[p.pos:])))
+        if not re.match(r"\\right(?![A-Za-z])", p.src[p.pos:]):
             raise LatexError("\\left is missing a matching \\right")
         p.pos += len("\\right")
         end = _read_delimiter(p)
@@ -928,25 +991,20 @@ def _parse_control(p):
         if env not in MATRIX_DELIMS:
             raise LatexError(f"Unsupported environment: \\begin{{{env}}}")
         return _matrix_omml(p, env)
-    if name in (
-        ",",
-        ";",
-        ":",
-        " ",
-        "!",
-        "quad",
-        "qquad",
-        "enspace",
-        "thinspace",
-        "medspace",
-        "thickspace",
-    ):
-        return _math_run(" ")
+    spacing = {
+        ",": 40, "thinspace": 40, ":": 53, "medspace": 53,
+        ";": 67, "thickspace": 67, "!": -40, " ": 80,
+        "enspace": 120, "quad": 240, "qquad": 480,
+    }
+    if name in spacing:
+        return f'<m:r><w:rPr><w:spacing w:val="{spacing[name]}"/></w:rPr><m:t>\u200b</m:t></m:r>'
     if name in {"displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle"}:
         return ""
     if name == "\\":
         raise LatexError("\\\\ is only allowed inside matrix environments")
-    if name in "{}%&$#_^":
+    if name == "|":
+        return _math_run("‖")
+    if name and name in "{}%&$#_^":
         return _math_run(name)
     raise LatexError(f"Unsupported command: \\{name}")
 

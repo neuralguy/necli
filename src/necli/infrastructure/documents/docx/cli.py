@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sys
-import traceback
 
 from .blank import build_blank_docx
 from .chart import patch_chart_part_xml
@@ -16,7 +15,7 @@ from .generate import (
 from .mathml import latex_to_omml, omml_to_mathml
 from .parse import parse_docx
 from .patch import save_docx
-from .protection import hash_protection_password
+from .protection import DEFAULT_SPIN_COUNT, hash_protection_password
 
 
 def _revision_to_json(v):
@@ -147,14 +146,18 @@ def _block_to_json(b):
 
 
 def handle(cmd: dict):
+    if not isinstance(cmd, dict):
+        raise ValueError("command must be a JSON object")
     c = cmd.get("cmd")
     if c == "new":
         data = build_blank_docx(cmd.get("eastAsiaFont"))
         if cmd.get("out"):
-            open(cmd["out"], "wb").write(data)
+            with open(cmd["out"], "wb") as stream:
+                stream.write(data)
         return {"ok": True, "bytes": len(data), "out": cmd.get("out")}
     if c == "parse":
-        parsed = parse_docx(open(cmd["path"], "rb").read())
+        with open(cmd["path"], "rb") as stream:
+            parsed = parse_docx(stream.read())
         return {
             "ok": True,
             "blocks": [_block_to_json(b) for b in parsed.blocks],
@@ -192,6 +195,7 @@ def handle(cmd: dict):
                     "tag": x.tag,
                     "type": x.type,
                     "author": x.author,
+                    "corporateAuthor": x.corporate_author,
                     "title": x.title,
                     "year": x.year,
                     **({"publisher": x.publisher} if x.publisher is not None else {}),
@@ -218,23 +222,26 @@ def handle(cmd: dict):
             "numbering": parsed.numbering,
         }
     if c == "blockXml":
-        parsed = parse_docx(open(cmd["path"], "rb").read())
-        b = next(x for x in parsed.blocks if x.docx_index == cmd["index"])
+        with open(cmd["path"], "rb") as stream:
+            parsed = parse_docx(stream.read())
+        b = next((x for x in parsed.blocks if x.docx_index == cmd["index"]), None)
+        if b is None:
+            raise ValueError(f"docxIndex not found: {cmd['index']}")
         return {"ok": True, "xml": b.original_xml}
     if c == "save":
-        parsed = parse_docx(open(cmd["path"], "rb").read())
-        blocks = []
-        for fb in cmd.get("blocks") or []:
-            blocks.append(fb)
+        with open(cmd["path"], "rb") as stream:
+            parsed = parse_docx(stream.read())
+        blocks = cmd.get("blocks") or []
         out = save_docx(parsed, blocks, cmd.get("options") or {})
         if cmd.get("out"):
-            open(cmd["out"], "wb").write(out)
+            with open(cmd["out"], "wb") as stream:
+                stream.write(out)
         return {"ok": True, "bytes": len(out), "out": cmd.get("out")}
     if c == "latex2omml":
         omml = latex_to_omml(cmd["latex"])
         return {"ok": True, "omml": omml, "mathml": omml_to_mathml(omml)}
     if c == "toc":
-        return {"ok": True, "xml": generate_toc_field_xml(cmd.get("entries", []))}
+        return {"ok": True, "xml": "".join(generate_toc_field_xml(cmd.get("entries", [])))}
     if c == "caption":
         return {
             "ok": True,
@@ -263,7 +270,7 @@ def handle(cmd: dict):
     if c == "hashPassword":
         return {
             "ok": True,
-            **hash_protection_password(cmd["password"], cmd.get("spinCount", 100000)),
+            **hash_protection_password(cmd["password"], cmd.get("spinCount", DEFAULT_SPIN_COUNT)),
         }
     if c in ("quit", "exit"):
         return None
@@ -292,14 +299,10 @@ def main():
             print(json.dumps(result, ensure_ascii=False), flush=True)
         except json.JSONDecodeError as e:
             print(json.dumps({"ok": False, "error": f"invalid JSON: {e}"}), flush=True)
-        except Exception:
-            print(
-                json.dumps(
-                    {"ok": False, "error": traceback.format_exc(limit=5)},
-                    ensure_ascii=False,
-                ),
-                flush=True,
-            )
+        except KeyError as e:
+            print(json.dumps({"ok": False, "error": f"missing field: {e.args[0]}"}), flush=True)
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":

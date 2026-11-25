@@ -14,16 +14,22 @@ WATERMARK_NS = (
 def read_watermark_text(header_xml: str):
     if "<v:textpath" not in header_xml:
         return None
-    m = re.search(r'<v:textpath[^>]*\bstring="([^"]*)"', header_xml)
+    shapes = re.findall(r'<v:shape\b[^>]*\bid=["\'](?:NecliWatermark|PowerPlusWaterMarkObject\d+)["\'][^>]*>[\s\S]*?</v:shape>', header_xml)
+    if not shapes:
+        return None
+
+    shape = next((value for value in shapes if re.search(r'\bid=["\']NecliWatermark["\']', value)), shapes[0])
+    m = re.search(r'<v:textpath[^>]*\bstring=["\']([^"\']*)["\']', shape)
     if not m:
         return None
     text = unescape_xml_text(m.group(1))
     return text or None
 
 
-def watermark_paragraph_xml(text: str) -> str:
+def watermark_paragraph_xml(text: str, shape_id="_x0000_s2049", type_id="_x0000_t136") -> str:
+    """Build a watermark paragraph with distinct VML identities"""
     shape = (
-        '<v:shape id="PowerPlusWaterMarkObject1" o:spid="_x0000_s2049" type="#_x0000_t136"'
+        f'<v:shape id="NecliWatermark" o:spid="{escape_xml_attr(shape_id)}" type="#{escape_xml_attr(type_id)}"'
         ' style="position:absolute;left:0;text-align:left;margin-left:0;margin-top:0;'
         "width:412.4pt;height:247.45pt;rotation:315;z-index:-251656192;"
         "mso-position-horizontal:center;mso-position-horizontal-relative:margin;"
@@ -34,7 +40,7 @@ def watermark_paragraph_xml(text: str) -> str:
         "</v:shape>"
     )
     shapetype = (
-        '<v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800"'
+        f'<v:shapetype id="{escape_xml_attr(type_id)}" coordsize="21600,21600" o:spt="136" adj="10800"'
         ' path="m@7,l@8,m@5,21600l@6,21600e">'
         "<v:formulas>"
         '<v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/>'

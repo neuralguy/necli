@@ -94,4 +94,7 @@ class CompressionService:
         session._cost_cache = None
         session.last_provider_input = 0
         session.updated_at = time.time()
-        return sum(1 for message in session.messages[start:tail_index] if message.role == "user")
+        return sum(
+            1 for message in session.messages[start:tail_index]
+            if message.role == "user" and not message.synthetic
+        )

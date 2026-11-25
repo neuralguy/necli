@@ -35,6 +35,7 @@ class ByteAnchor:
 
     original_xml: str
     gap_after: str = ""
+    namespaces: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -50,6 +51,7 @@ class TextRun:
     font_family: str | None = None
     color: str | None = None
     hyperlink: str | None = None
+    hyperlink_action: str | None = None
     baseline: float | None = None
     letter_spacing: float | None = None
     field: str | None = None
@@ -111,6 +113,7 @@ class Element:
     chart: dict[str, Any] | None = None
     kind: str | None = None
     dirty: bool = False
+    changes: dict[str, Any] = field(default_factory=dict)
 
     @property
     def is_dirty(self) -> bool:

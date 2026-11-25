@@ -68,11 +68,16 @@ def read_theme_fonts(xml: str):
     if major is None and minor is None:
         return None
     out = {"major": major or "", "minor": minor or ""}
-    sec = _section(xml, "a:minorFont")
-    if sec:
-        ea = re.search(r'<a:ea typeface="([^"]*)"', sec)
-        if ea and ea.group(1):
-            out["eastAsia"] = unescape_xml_text(ea.group(1))
+    for tag, key in (("a:majorFont", "major"), ("a:minorFont", "minor")):
+        sec = _section(xml, tag)
+        if not sec:
+            continue
+        for element, suffix in (("ea", "EastAsia"), ("cs", "ComplexScript")):
+            match = re.search(rf'<a:{element} typeface="([^"]*)"', sec)
+            if match:
+                out[key + suffix] = unescape_xml_text(match.group(1))
+        if key == "minor" and out.get("minorEastAsia"):
+            out["eastAsia"] = out["minorEastAsia"]
     return out
 
 
@@ -81,21 +86,15 @@ def apply_theme_fonts(xml: str, fonts: dict) -> str:
         raise ValueError("theme fonts must be an object")
     for tag, key in (("a:majorFont", "major"), ("a:minorFont", "minor")):
         sec = _section(xml, tag)
-        if not sec or key not in fonts:
+        if not sec:
             continue
-        nxt = re.sub(
-            r'(<a:latin typeface=")[^"]*(")',
-            lambda m, _key=key: (
-                m.group(1) + escape_xml_attr(fonts.get(_key, "")) + m.group(2)
-            ),
-            sec,
-        )
-        if fonts.get("eastAsia") is not None:
-            nxt = re.sub(
-                r'(<a:ea typeface=")[^"]*(")',
-                lambda m: m.group(1) + escape_xml_attr(fonts["eastAsia"]) + m.group(2),
-                nxt,
-            )
+        nxt = sec
+        for element, font_key in (("latin", key), ("ea", key + "EastAsia"), ("cs", key + "ComplexScript")):
+            value = fonts.get(font_key)
+            if element == "ea" and value is None:
+                value = fonts.get("eastAsia")
+            if value is not None:
+                nxt = re.sub(rf'(<a:{element} typeface=")[^"]*(")', lambda m, value=value: m.group(1) + escape_xml_attr(value) + m.group(2), nxt)
         xml = xml.replace(sec, nxt)
     return xml
 
@@ -154,13 +153,13 @@ def apply_theme_colors(xml: str, colors: dict) -> str:
     if not scheme:
         return xml
     original = scheme
-    for tag in COLOR_TAGS:
+    for tag in READ_TAGS:
         v = colors.get(tag)
         if v is None or v == "":
             continue
         v = _hex_color(v, field=tag)
         scheme = re.sub(
-            rf'(<a:{tag}>\s*<a:srgbClr val=")[0-9A-Fa-f]{{6}}(")',
+            rf'(<a:{tag}>\s*<a:(?:srgbClr\s+val|sysClr\b[^>]*?\s+lastClr)=")[0-9A-Fa-f]{{6}}(")',
             lambda m, value=v: m.group(1) + value + m.group(2),
             scheme,
         )
@@ -177,18 +176,20 @@ def apply_theme_colors(xml: str, colors: dict) -> str:
 def build_theme_xml(fonts: dict, colors: dict) -> str:
     fonts = fonts or {}
     colors = colors or {}
-    major = str(fonts.get("major") or "Times New Roman")
-    minor = str(fonts.get("minor") or "Times New Roman")
+    major = str(fonts.get("major", "Times New Roman"))
+    minor = str(fonts.get("minor", "Times New Roman"))
 
     def c(tag, fb):
         raw = colors.get(tag)
         value = _hex_color(raw, field=tag) if raw not in (None, "") else fb
         return f'<a:{tag}><a:srgbClr val="{value}"/></a:{tag}>'
 
-    def fnt(tag, tf):
+    def fnt(tag, tf, key):
+        ea = fonts.get(key + "EastAsia", fonts.get("eastAsia", ""))
+        cs = fonts.get(key + "ComplexScript", "")
         return (
             f'<{tag}><a:latin typeface="{escape_xml_attr(tf)}"/>'
-            f'<a:ea typeface="{escape_xml_attr(fonts.get("eastAsia") or "")}"/><a:cs typeface=""/></{tag}>'
+            f'<a:ea typeface="{escape_xml_attr(ea)}"/><a:cs typeface="{escape_xml_attr(cs)}"/></{tag}>'
         )
 
     return (
@@ -196,8 +197,8 @@ def build_theme_xml(fonts: dict, colors: dict) -> str:
         '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office">'
         "<a:themeElements>"
         f'<a:clrScheme name="{escape_xml_attr(colors.get("name") or "Office")}">'
-        '<a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>'
-        '<a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>'
+        + c("dk1", "000000")
+        + c("lt1", "FFFFFF")
         + c("dk2", "44546A")
         + c("lt2", "E7E6E6")
         + c("accent1", "4472C4")
@@ -206,10 +207,10 @@ def build_theme_xml(fonts: dict, colors: dict) -> str:
         + c("accent4", "FFC000")
         + c("accent5", "5B9BD5")
         + c("accent6", "70AD47")
-        + '<a:hlink><a:srgbClr val="0563C1"/></a:hlink>'
-        '<a:folHlink><a:srgbClr val="954F72"/></a:folHlink>'
-        "</a:clrScheme>"
-        f'<a:fontScheme name="Office">{fnt("a:majorFont", major)}{fnt("a:minorFont", minor)}</a:fontScheme>'
+        + c("hlink", "0563C1")
+        + c("folHlink", "954F72")
+        + "</a:clrScheme>"
+        + f'<a:fontScheme name="Office">{fnt("a:majorFont", major, "major")}{fnt("a:minorFont", minor, "minor")}</a:fontScheme>'
         '<a:fmtScheme name="Office">'
         '<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
         '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'

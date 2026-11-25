@@ -37,7 +37,7 @@ _current_context: ContextVar["AgentContext | None"] = ContextVar("agent_context"
 class AgentContext:
     """Store mutable state used throughout one agent session"""
 
-    history_compressor: Callable[[], Awaitable[str | None]] | None = None
+    history_compressor: Callable[..., Awaitable[str | None]] | None = None
     plan_service: PlanService | None = None
     working_dir: str = field(default_factory=os.getcwd)
     plan_dir: str = ""

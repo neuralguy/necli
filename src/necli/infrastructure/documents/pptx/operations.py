@@ -1,10 +1,34 @@
 from __future__ import annotations
 
 from base64 import b64decode
+from math import isfinite
 from typing import Any
 
 from necli.application.workspace_context import resolve_path
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.documents.pptx.engine import PptxDocument, PptxError
+from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
+
+PICTURE_ARGUMENTS = {
+    "src_rect": {
+        "type": "object",
+        "properties": {
+            edge: {"type": "number", "minimum": 0, "maximum": 1}
+            for edge in ("l", "t", "r", "b")
+        },
+        "additionalProperties": False,
+        "description": "Crop fractions from each edge. Left plus right and top plus bottom must each be less than 1",
+    },
+    "opacity": {"type": "number", "minimum": 0, "maximum": 1},
+}
+
+PICTURE_ARGUMENT_DESCRIPTOR = ToolDescriptor(
+    name="pptx operation",
+    description="Picture operation arguments",
+    input_schema={"type": "object", "properties": PICTURE_ARGUMENTS},
+    policy=ToolPolicy(allowed_modes=frozenset(), scheduling="serial", stream_phase="inline"),
+    category="files",
+)
 
 
 def apply_operation(document: PptxDocument, op: dict[str, Any]) -> dict[str, Any]:
@@ -41,7 +65,7 @@ def apply_operation(document: PptxDocument, op: dict[str, Any]) -> dict[str, Any
                 "extension", "png"
             )
         else:
-            data = b64decode(s=op["data_base64"])
+            data = b64decode(s=op["data_base64"], validate=True)
             extension = op.get("extension", "png")
 
         element = document.add_picture(
@@ -133,13 +157,13 @@ def apply_operation(document: PptxDocument, op: dict[str, Any]) -> dict[str, Any
         return {"op": name, "element_id": element.id}
 
     if name == "delete_element":
-        return {
-            "op": name,
-            "deleted": document.delete_element(
-                slide_index=op["slide_index"],
-                element_id=op["element_id"],
-            ),
-        }
+        deleted = document.delete_element(
+            slide_index=op["slide_index"],
+            element_id=op["element_id"],
+        )
+        if not deleted:
+            raise PptxError(f"element not found: {op['element_id']}")
+        return {"op": name, "deleted": True}
 
     if name == "group":
         element = document.group(
@@ -168,7 +192,12 @@ def apply_operation(document: PptxDocument, op: dict[str, Any]) -> dict[str, Any
         if element.type != "picture":
             raise PptxError("set_picture_crop applies only to pictures")
 
-        element.src_rect = op["src_rect"]
+        crop = op["src_rect"]
+        if not all(isfinite(value) for value in crop.values()):
+            raise PptxError("crop values must be finite numbers")
+        if crop.get("l", 0) + crop.get("r", 0) >= 1 or crop.get("t", 0) + crop.get("b", 0) >= 1:
+            raise PptxError("opposing crop values must sum to less than 1")
+        element.src_rect = dict(crop)
         element.dirty = True
         return {"op": name, "element_id": element.id}
 
@@ -180,7 +209,10 @@ def apply_operation(document: PptxDocument, op: dict[str, Any]) -> dict[str, Any
         if element.type != "picture":
             raise PptxError("set_picture_opacity applies only to pictures")
 
-        element.opacity = op["opacity"]
+        opacity = op["opacity"]
+        if not isfinite(opacity):
+            raise PptxError("opacity must be a finite number")
+        element.opacity = opacity
         element.dirty = True
         return {"op": name, "element_id": element.id}
 
@@ -205,7 +237,7 @@ def apply_operation(document: PptxDocument, op: dict[str, Any]) -> dict[str, Any
         )
         return {
             "op": name,
-            "slide_index": document.deck.slides.index(slide),
+            "slide_index": next(index for index, item in enumerate(document.deck.slides) if item is slide),
             "path": slide.path,
         }
 
@@ -213,7 +245,7 @@ def apply_operation(document: PptxDocument, op: dict[str, Any]) -> dict[str, Any
         slide = document.insert_blank_slide(insertion_index=op["slide_index"])
         return {
             "op": name,
-            "slide_index": document.deck.slides.index(slide),
+            "slide_index": next(index for index, item in enumerate(document.deck.slides) if item is slide),
             "path": slide.path,
         }
 
@@ -250,14 +282,20 @@ def apply_operations(
     results: list[dict[str, Any]] = []
     for index, operation in enumerate(operations):
         try:
-            result = apply_operation(document=document, op=operation)
+            normalized, error = validate_and_normalize(
+                tool_name="pptx operation", args=operation, descriptor=PICTURE_ARGUMENT_DESCRIPTOR
+            )
+            if error:
+                raise PptxError(error)
+
+            result = apply_operation(document=document, op=normalized)
         except Exception as exc:
             if before is not None:
                 document.archive = before.archive
                 document.deck = before.deck
 
             raise PptxError(
-                f"operation {index} ({operation['op']}) failed: {exc}"
+                f"operation {index} ({operation.get('op', '<unknown>')}) failed: {exc}"
             ) from exc
 
         result["index"] = index

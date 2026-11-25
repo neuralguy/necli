@@ -37,7 +37,6 @@ from necli.interfaces.shared.localization import Localization
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.formatting import format_tokens
 from necli.interfaces.cli.ui.keybindings import DEFAULT_KEYBINDS
-from necli.interfaces.cli.commands.git_status import _query_git
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -401,7 +400,7 @@ def _build_left_content(
     n_lsp: int = 0,
     n_mcp: int = 0,
     telegram_info: str = "",
-    *, localize: Callable[..., str], active_api: str, colors: Callable[..., str], git_summary: str,
+    *, localize: Callable[..., str], active_api: str, colors: Callable[..., str],
 ) -> Group:
     """Build model, workspace, integration, and session welcome metadata"""
     heading = Text(
@@ -420,23 +419,6 @@ def _build_left_content(
 
     if active_api:
         metadata.append(text=f" · {active_api}", style=current_ui_settings().get(key="styles.secondary"))
-
-    if git_summary:
-        metadata.append(text="\n")
-        metadata.append(text=git_summary, style=current_ui_settings().get(key="styles.secondary"))
-        changes_offset = len(git_summary)
-
-        for marker in (" +", " ~", " -"):
-            marker_offset = git_summary.find(marker)
-
-            if marker_offset >= 0:
-                changes_offset = min(changes_offset, marker_offset)
-
-        metadata.stylize(
-            style=colors(role="success"),
-            start=len(metadata) - len(git_summary) + changes_offset,
-            end=len(metadata),
-        )
 
     metadata.append(text="\n")
     metadata.append("cwd  ", style=current_ui_settings().get(key="styles.secondary"))
@@ -591,12 +573,6 @@ def _build_welcome_panel(
     elif absolute_workdir.startswith(f"{home}{os.sep}"):
         display_workdir = f"~{absolute_workdir[len(home) :]}"
 
-    git_summary = _query_git(
-        workdir=absolute_workdir,
-        on_error=lambda operation, error: _diagnose(
-            diagnostics=diagnostics, event_name=f"terminal.welcome_{operation}_failed", error=error,
-        ),
-    )
     left = _build_left_content(
         model=model,
         session=session,
@@ -607,7 +583,6 @@ def _build_welcome_panel(
         localize=localize,
         active_api=active_api,
         colors=colors,
-        git_summary=git_summary,
     )
     right = _build_right_content(sessions=sessions, localize=localize, colors=colors, diagnostics=diagnostics)
 

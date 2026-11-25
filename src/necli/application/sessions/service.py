@@ -96,15 +96,12 @@ class SessionService:
             persisted = self.repository.save(snapshot=snapshot_session(session=session))
 
             if isinstance(persisted, SessionSnapshot):
-                messages = []
-
-                for original, saved in zip(session.messages, persisted.messages, strict=True):
-                    if isinstance(saved, ArchivedMessage):
-                        messages.append(saved)
-                    else:
-                        messages.append(original)
-
-                session.messages = messages
+                archived = {
+                    message.id: message
+                    for message in persisted.messages
+                    if isinstance(message, ArchivedMessage)
+                }
+                session.messages[:] = [archived.get(message.id, message) for message in session.messages]
                 session.subagent_runs = persisted.metadata["subagent_runs"]
                 session.subagent_activity = persisted.metadata["subagent_activity"]
                 session.task_runs = persisted.metadata["task_runs"]

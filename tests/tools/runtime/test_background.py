@@ -223,6 +223,17 @@ async def test_cancellation_does_not_wake_agent(supervisor, tmp_path):
     assert not supervisor.has_pending_finished()
     assert not supervisor.running()
     assert supervisor.drain() == []
+    assert supervisor.consume_interruptions() == (
+        f"[Background task interrupted by user: {job_id}]\nCommand: sleep 30",
+    )
+    assert supervisor.consume_interruptions() == ()
+
+
+def test_switching_conversations_discards_interruption_markers(supervisor):
+    """Keep cancellation notices out of another conversation"""
+    supervisor.record_interruption(message="[Subagent interrupted by user: old-run, worker 1]")
+    supervisor.discard_delivery()
+    assert supervisor.consume_interruptions() == ()
 
 
 @pytest.mark.asyncio

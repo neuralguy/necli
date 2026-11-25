@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from necli.application.agent.interactive_services import InteractiveServices
 from necli.application.conversation import ApiSession
 from necli.application.frontend.runtime import FrontendRuntimeService
 from necli.application.frontend.session_service import FrontendSessionService
@@ -170,10 +171,9 @@ def test_assistant_usage_updates_provider_and_cache_tokens():
     assert session.cache_read_tokens == 5
 
 
-def test_interactive_save_assistant_maps_canonical_usage_to_session():
-    """Persist canonical assistant usage through the interactive save operation"""
-    from necli.application.agent.interactive_services import InteractiveServices
-
+@pytest.mark.parametrize("text", ["answer", "", "   "])
+def test_interactive_save_assistant_maps_canonical_usage_to_session(text):
+    """Persist canonical usage for textual and textless model responses"""
     session = Session(pricing=Pricing(), token_counter=Tokens())
     services = object.__new__(InteractiveServices)
     services.adapter = SimpleNamespace(session=session, model="model")
@@ -189,8 +189,10 @@ def test_interactive_save_assistant_maps_canonical_usage_to_session():
         )
     )
 
-    message = services.save_assistant(text="answer")
+    message = services.save_assistant(text=text)
 
+    assert message.content == text
+    assert session.input_tokens == 13
     assert message.usage == {"input": 13, "output": 7, "cache_read": 5}
     assert session.last_provider_input == 13
     assert session.output_tokens == 7

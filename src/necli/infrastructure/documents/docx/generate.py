@@ -106,24 +106,38 @@ FORMAT_MANAGED = {
 }
 
 
-_TAG_RE = re.compile(r'<(/?)([A-Za-z0-9:._-]+)((?:"[^"]*"|\'[^\']*\'|[^"\'>])*)>')
-
-
 def split_xml_children(xml: str) -> list[tuple[str, str]]:
-    out, depth, start, name = [], 0, -1, ""
-    for m in _TAG_RE.finditer(xml):
-        closing, self_closing = m.group(1) == "/", m.group(3).endswith("/")
-        if closing:
-            depth -= 1
-            if depth == 0:
-                out.append((name, xml[start : m.end()]))
-        elif self_closing:
-            if depth == 0:
-                out.append((m.group(2), m.group(0)))
+    """Split a fragment into top-level children without losing lexical content"""
+    token = re.compile(r'<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(/?)([A-Za-z0-9:._-]+)((?:"[^"]*"|\'[^\']*\'|[^"\'>])*)>')
+    out, stack, start, cursor = [], [], 0, 0
+    for match in token.finditer(xml):
+        gap = xml[cursor:match.start()]
+        if "<" in gap:
+            raise ValueError("malformed XML fragment")
+        if not stack and gap:
+            out.append(("", gap))
+        cursor = match.end()
+        if match.group(2) is None:
+            if not stack:
+                out.append(("", match.group(0)))
+            continue
+        name = match.group(2)
+        if match.group(1):
+            if not stack or stack.pop() != name:
+                raise ValueError("unbalanced XML fragment")
+            if not stack:
+                out.append((name, xml[start:match.end()]))
+        elif match.group(3).rstrip().endswith("/"):
+            if not stack:
+                out.append((name, match.group(0)))
         else:
-            if depth == 0:
-                start, name = m.start(), m.group(2)
-            depth += 1
+            if not stack:
+                start = match.start()
+            stack.append(name)
+    if stack or "<" in xml[cursor:]:
+        raise ValueError("unbalanced XML fragment")
+    if xml[cursor:]:
+        out.append(("", xml[cursor:]))
     return out
 
 
@@ -174,16 +188,16 @@ def _format_children(fmt: ParaFormat | None):
     if fmt.contextual_spacing:
         out.append(("w:contextualSpacing", "<w:contextualSpacing/>"))
     sp = []
-    if fmt.space_before is not None and fmt.space_before >= 0:
+    if fmt.space_before is not None:
         sp.append(f'w:before="{round(fmt.space_before)}"')
-    if fmt.space_after is not None and fmt.space_after >= 0:
+    if fmt.space_after is not None:
         sp.append(f'w:after="{round(fmt.space_after)}"')
-    if fmt.line_rule in ("exact", "atLeast") and fmt.line_raw_twips:
+    if fmt.line_raw_twips is not None:
+        if fmt.line_rule not in (None, "auto", "exact", "atLeast"):
+            raise ValueError("invalid paragraph line spacing rule")
         sp.append(f'w:line="{round(fmt.line_raw_twips)}"')
-        sp.append(f'w:lineRule="{fmt.line_rule}"')
-    elif fmt.line_rule == "auto" and fmt.line_raw_twips:
-        sp.append(f'w:line="{round(fmt.line_raw_twips)}"')
-        sp.append('w:lineRule="auto"')
+        if fmt.line_rule is not None:
+            sp.append(f'w:lineRule="{fmt.line_rule}"')
     elif fmt.line_spacing and fmt.line_spacing > 0:
         sp.append(f'w:line="{round(fmt.line_spacing * 240)}"')
         sp.append('w:lineRule="auto"')
@@ -238,7 +252,7 @@ def merge_p_pr_format(raw_p_pr: str, fmt: ParaFormat | None) -> str:
     """
     if fmt is None:
         return raw_p_pr
-    m = re.match(r"<w:pPr(?: [^>]*)?>", raw_p_pr)
+    m = re.match(r'<w:pPr(?=[\s>])(?:"[^"]*"|\'[^\']*\'|[^"\'>])*>' , raw_p_pr)
     fresh = _format_children(fmt)
     fresh.sort(
         key=lambda c: PPR_CHILD_ORDER.index(c[0]) if c[0] in PPR_CHILD_ORDER else 99
@@ -386,6 +400,13 @@ def merge_p_pr_format(raw_p_pr: str, fmt: ParaFormat | None) -> str:
         return True
 
     managed = set(FORMAT_MANAGED)
+    for tag, value in (("w:shd", fmt.shading_fill), ("w:pBdr", fmt.borders), ("w:jc", fmt.align)):
+        if value is None:
+            managed.discard(tag)
+    if all(value is None for value in (fmt.space_before, fmt.space_after, fmt.line_raw_twips, fmt.line_spacing)):
+        managed.discard("w:spacing")
+    if all(value is None for value in (fmt.indent_left, fmt.indent_right, fmt.indent_first_line)):
+        managed.discard("w:ind")
     if fmt.widow_control is not None:
         managed.add("w:widowControl")
     if fmt.tab_stops is not None:
@@ -403,6 +424,30 @@ def merge_p_pr_format(raw_p_pr: str, fmt: ParaFormat | None) -> str:
 
     kept = [(n, x) for n, x in raw_children if n not in changed]
     replacements = [(n, x) for n, x in fresh if n in changed]
+    for index, (tag, replacement) in enumerate(replacements):
+        raw = raw_of(tag)
+        if not raw or tag not in ("w:spacing", "w:ind"):
+            continue
+        optional = []
+        if tag == "w:spacing":
+            if fmt.space_before is None:
+                optional.append("w:before")
+            if fmt.space_after is None:
+                optional.append("w:after")
+            if fmt.line_raw_twips is None and fmt.line_spacing is None:
+                optional.extend(("w:line", "w:lineRule"))
+        else:
+            if fmt.indent_left is None:
+                optional.extend(("w:left", "w:start"))
+            if fmt.indent_right is None:
+                optional.extend(("w:right", "w:end"))
+            if fmt.indent_first_line is None:
+                optional.extend(("w:firstLine", "w:hanging"))
+        for name in optional:
+            match = re.search(rf'\s{re.escape(name)}\s*=\s*("[^"]*"|\'[^\']*\')', raw)
+            if match:
+                replacement = replacement.replace("/>", match.group(0) + "/>", 1)
+        replacements[index] = (tag, replacement)
     combined = kept + replacements
     if not combined:
         return ""
@@ -496,12 +541,9 @@ def merge_r_pr_model(raw_r_pr: str, run: Run, inside_link: bool) -> str:
             return raw == modeled or (raw == "Hyperlink" and not modeled)
         if key == "rFonts":
             a = raw_of("w:rFonts")
-            raw = (
-                _raw_attr(a, "w:eastAsia")
-                or _raw_attr(a, "w:ascii")
-                or _raw_attr(a, "w:hAnsi")
-            )
-            return raw == run.font
+            if run.font is None:
+                return a is None
+            return all(_raw_attr(a, slot) == run.font for slot in ("w:ascii", "w:eastAsia", "w:hAnsi", "w:cs"))
         if key == "bold":
             return _raw_bool(raw_of("w:b")) == bool(run.bold)
         if key == "italic":
@@ -513,7 +555,10 @@ def merge_r_pr_model(raw_r_pr: str, run: Run, inside_link: bool) -> str:
             return (None if raw == "auto" else raw) == run.color
         if key == "size":
             raw = _raw_attr(raw_of("w:sz"), "w:val")
-            rv = int(raw) if raw else None
+            try:
+                rv = int(raw) if raw else None
+            except ValueError:
+                return False
             return rv == run.size_half_points
         if key == "highlight":
             raw = _raw_attr(raw_of("w:highlight"), "w:val")
@@ -629,6 +674,7 @@ def _run_fragment_xml(run: Run, inside_link: bool) -> str:
     if run.ref_field is not None:
         name = run.ref_field.replace('"', "")
         clone = Run(
+            del_=run.del_,
             text=run.text,
             raw_r_pr=run.raw_r_pr,
             style_id=run.style_id,
@@ -654,6 +700,7 @@ def _run_fragment_xml(run: Run, inside_link: bool) -> str:
         )
     if run.instr_field is not None:
         clone = Run(
+            del_=run.del_,
             text=run.text,
             raw_r_pr=run.raw_r_pr,
             style_id=run.style_id,
@@ -736,17 +783,54 @@ def _rev_key(r: Run):
     return ""
 
 
-def _rev_attrs(info):
-    seq = getattr(_rev_attrs, "seq", 9001)
-    _rev_attrs.seq = seq + 1
-    return (
-        f' w:id="{escape_xml_attr(info.id or str(seq))}"'
-        f' w:author="{escape_xml_attr(info.author)}"'
-        + (f' w:date="{escape_xml_attr(info.date)}"' if info.date else "")
-    )
+def revision_id(value):
+    """Normalize a revision identifier to its numeric identity"""
+    text = str(value)
+    if not text.isascii() or not text.isdecimal():
+        raise ValueError("revision id must be a non-negative integer")
+
+    return int(text)
 
 
-def _runs_xml(runs: list[Run], allocate) -> str:
+def allocate_revision_id(value, state):
+    """Allocate an unused revision identifier while reserving explicit requests"""
+    ids = state.setdefault("revisionIds", set())
+    reserved = state.setdefault("revisionReserved", set())
+    if value is not None:
+        requested = revision_id(value=value)
+        if requested not in ids:
+            ids.add(requested)
+            return str(value)
+
+    seq = state.get("revisionSequence", 9001)
+    while seq in ids or seq in reserved:
+        seq += 1
+
+    ids.add(seq)
+    state["revisionSequence"] = seq + 1
+    return str(seq)
+
+
+def _rev_attrs(info, state):
+    """Build revision attributes using the shared allocation context"""
+    rev_id = allocate_revision_id(value=info.id, state=state)
+    attrs = f' w:id="{escape_xml_attr(rev_id)}" w:author="{escape_xml_attr(info.author)}"'
+    if info.date:
+        attrs += f' w:date="{escape_xml_attr(info.date)}"'
+
+    return attrs
+
+
+def _runs_xml(runs: list[Run], allocate, state=None) -> str:
+    if state is None:
+        state = {}
+
+    reserved = state.setdefault("revisionReserved", set())
+    for run in runs:
+        for info in (run.ins, run.del_):
+            if info and info.id is not None:
+                reserved.add(revision_id(value=info.id))
+
     first_of, last_of = {}, {}
     for i, run in enumerate(runs):
         for cid in run.comment_ids or []:
@@ -774,14 +858,16 @@ def _runs_xml(runs: list[Run], allocate) -> str:
         i = frm
         while i < to:
             run = runs[i]
-            if run.link:
+            if run.link is not None:
+                if not isinstance(run.link, dict) or not isinstance(run.link.get("href"), str) or not run.link["href"]:
+                    raise ValueError("hyperlink requires a non-empty href")
                 group, group_start, href = [], i, run.link["href"]
                 tooltip = run.link.get("tooltip")
                 r_id = run.link.get("rId")
                 while (
                     i < to
                     and runs[i].link
-                    and runs[i].link["href"] == href
+                    and runs[i].link.get("href") == href
                     and runs[i].link.get("tooltip") == tooltip
                 ):
                     r_id = r_id or runs[i].link.get("rId")
@@ -804,9 +890,7 @@ def _runs_xml(runs: list[Run], allocate) -> str:
                             f'<w:hyperlink r:id="{escape_xml_attr(final)}"{tip_attr}>{inner}</w:hyperlink>'
                         )
                     else:
-                        parts.append(
-                            "".join(_run_fragment_xml(r, False) for r in group)
-                        )
+                        raise ValueError("external hyperlink requires a relationship id or allocator")
                 for j in range(group_start, i):
                     parts.append(ends_at(j))
             else:
@@ -826,9 +910,9 @@ def _runs_xml(runs: list[Run], allocate) -> str:
         else:
             ins, dl = runs[g].ins, runs[g].del_
             if ins:
-                parts.append(f"<w:ins{_rev_attrs(ins)}>")
+                parts.append(f"<w:ins{_rev_attrs(ins, state)}>")
             if dl:
-                parts.append(f"<w:del{_rev_attrs(dl)}>")
+                parts.append(f"<w:del{_rev_attrs(dl, state)}>")
             emit_range(g, end)
             if dl:
                 parts.append("</w:del>")
@@ -838,7 +922,7 @@ def _runs_xml(runs: list[Run], allocate) -> str:
     return "".join(parts)
 
 
-def inline_runs_xml(runs: list[Run]) -> str:
+def inline_runs_xml(runs: list[Run], ctx: dict | None = None) -> str:
     # External hyperlinks require an OPC relationship id.  Silently degrading
     # them to plain text is data loss, so the context-free helper accepts only
     # links that already carry an rId (or internal #anchors).
@@ -851,13 +935,16 @@ def inline_runs_xml(runs: list[Run]) -> str:
     ]
     if missing:
         raise ValueError("external hyperlink requires link.rId in inline_runs_xml")
-    return _runs_xml(runs, None)
+    return _runs_xml(runs, None, ctx)
 
 
 def generate_paragraph_xml(block: GeneratedBlock, ctx: dict | None = None) -> str:
     if block.type not in {"paragraph", "heading", "listItem"}:
         raise ValueError(f"unsupported paragraph block type: {block.type}")
-    ctx = ctx or {}
+    if ctx is None:
+        ctx = {}
+    if block.type == "listItem" and block.list is not None and ("numId" not in block.list or block.list["numId"] is None):
+        raise ValueError("list item requires numId")
     cross_starts = "".join(
         f'<w:commentRangeStart w:id="{escape_xml_attr(i)}"/>'
         for i in block.comment_starts or []
@@ -871,7 +958,7 @@ def generate_paragraph_xml(block: GeneratedBlock, ctx: dict | None = None) -> st
         _bookmarks_xml(block.hidden_bookmarks)
         + _bookmarks_xml(block.bookmarks)
         + cross_starts
-        + _runs_xml(block.runs, ctx.get("allocateHyperlinkRel"))
+        + _runs_xml(block.runs, ctx.get("allocateHyperlinkRel"), ctx)
         + cross_ends
     )
     children = []
@@ -913,7 +1000,7 @@ def generate_paragraph_xml(block: GeneratedBlock, ctx: dict | None = None) -> st
         def replace_child(raw, tag, replacement):
             if not raw:
                 return raw
-            m = re.match(r"<w:pPr(?: [^>]*)?>", raw)
+            m = re.match(r'<w:pPr(?=[\s>])(?:"[^"]*"|\'[^\']*\'|[^"\'>])*>' , raw)
             if not m:
                 return raw
             open_tag = m.group(0)
@@ -1063,7 +1150,7 @@ def generate_table_model_xml(model: dict, original_table_xml=None) -> str:
         f'<w:tblPr><w:tblW w:w="{total_width}" w:type="dxa"/>{borders}'
         '<w:tblLayout w:type="fixed"/></w:tblPr>'
     )
-    return f"<w:tbl>{tbl_pr}{grid}{''.join(rows_xml)}</w:tbl>"
+    return f"<w:tbl>{tbl_pr}{grid}{''.join(rows_xml)}</w:tbl><w:p/>"
 
 
 _CELL_RUN_KEYS = {
@@ -1096,7 +1183,7 @@ def _coerce_cell_run(r, context: str) -> Run:
             f"supported: {sorted(_CELL_RUN_KEYS)}{context}"
         )
     omml = r["math"].get("omml") if isinstance(r.get("math"), dict) else None
-    if r.get("math") is not None and not omml:
+    if r.get("math") is not None and (not isinstance(omml, str) or not omml):
         raise ValueError(f"table cell run.math must be {{'omml': str}}{context}")
     return Run(
         text=str(r.get("text", "")),
@@ -1114,6 +1201,8 @@ def _coerce_cell_run(r, context: str) -> Run:
 
 def _cell_paragraph_xml(entry, cell: dict) -> str:
     align = cell.get("align")
+    if align not in (None, "left", "center", "right", "justify", "both"):
+        raise ValueError("table cell align must be left, center, right, or justify")
     jc_val = "both" if align == "justify" else align
     jc = f'<w:jc w:val="{escape_xml_attr(jc_val)}"/>' if jc_val else ""
     p_pr = f"<w:pPr>{jc}</w:pPr>" if jc else ""
@@ -1161,12 +1250,16 @@ def _table_cell_xml(cell: dict, width: int) -> str:
         tc_pr.append(
             f'<w:shd w:val="clear" w:color="auto" w:fill="{escape_xml_attr(cell["fill"])}"/>'
         )
+    if cell.get("vAlign") not in (None, "top", "center", "bottom"):
+        raise ValueError("table cell vAlign must be top, center, or bottom")
     if cell.get("vAlign") and cell["vAlign"] != "top":
         tc_pr.append(f'<w:vAlign w:val="{escape_xml_attr(cell["vAlign"])}"/>')
     if "paras" in cell:
         paras = cell["paras"]
     elif "text" in cell:
-        paras = [str(cell["text"])]
+        if not isinstance(cell["text"], str):
+            raise ValueError("table cell text must be a string")
+        paras = [cell["text"]]
     elif cell.get("vMerge") == "continue":
         paras = [""]
     else:
@@ -1193,6 +1286,16 @@ _WRAP_RE = re.compile(
 
 
 def apply_image_wrap(xml: str, wrap, pos_offset=None, margin_align=None) -> str:
+    drawings = list(re.finditer(r'<wp:(anchor|inline)(?=[\s>])[^>]*>[\s\S]*?</wp:\1>', xml))
+    if len(drawings) > 1:
+        pieces = []
+        cursor = 0
+        for drawing in drawings:
+            pieces.append(xml[cursor:drawing.start()])
+            pieces.append(apply_image_wrap(xml=drawing.group(0), wrap=wrap, pos_offset=pos_offset, margin_align=margin_align))
+            cursor = drawing.end()
+        pieces.append(xml[cursor:])
+        return "".join(pieces)
     has_anchor = bool(re.search(r"<wp:anchor[\s>]", xml))
     existing = _WRAP_RE.search(xml)
     existing_wrap = existing.group(0) if existing else None
@@ -1322,6 +1425,8 @@ def generate_caption_xml(label: str, number: int, text: str) -> str:
     except (TypeError, ValueError) as exc:
         raise ValueError("caption number must be an integer") from exc
     label = str(label)
+    if not re.fullmatch(r"[^\W\d][\w]*", label, flags=re.UNICODE):
+        raise ValueError("caption label must be a single SEQ identifier")
     text = str(text) if text is not None else ""
     r_pr = (
         '<w:rPr><w:color w:val="44546A"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr>'
@@ -1462,9 +1567,15 @@ def build_word_art_paragraph_xml(
     if width_emu <= 0 or height_emu <= 0 or id_ < 0:
         raise ValueError("WordArt width/height must be positive and id non-negative")
     text = str(text)
-    preset = next(
-        (p for p in WORDART_PRESETS if p["id"] == word_art_id), WORDART_PRESETS[0]
-    )
+    if word_art_id is None:
+        word_art_id = WORDART_PRESETS[0]["id"]
+    preset = next((p for p in WORDART_PRESETS if p["id"] == word_art_id), None)
+    if preset is None:
+        raise ValueError("unknown WordArt preset")
+    fill = f'<a:solidFill><a:srgbClr val="{preset["colorHex"]}"/></a:solidFill>'
+    if preset["noFill"]:
+        fill = '<a:noFill/>'
+    outline = f'<a:ln><a:solidFill><a:srgbClr val="{preset["borderHex"]}"/></a:solidFill></a:ln>'
     r_pr = (
         f'<w:rPr><w:b/><w:color w:val="{preset["colorHex"]}"/>'
         '<w:sz w:val="72"/><w:szCs w:val="72"/></w:rPr>'
@@ -1477,7 +1588,8 @@ def build_word_art_paragraph_xml(
         '<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
         '<wps:cNvSpPr txBox="1"/>'
         f'<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width_emu}" cy="{height_emu}"/></a:xfrm>'
-        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
+        f'{fill}{outline}</wps:spPr>'
         f"<wps:txbx>{txbx}</wps:txbx><wps:bodyPr/></wps:wsp>"
     )
     graphic = (

@@ -2,6 +2,7 @@ import subprocess
 from functools import partial
 from io import StringIO
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from rich.console import Console
@@ -86,17 +87,20 @@ def test_welcome_keeps_model_visible_on_narrow_terminals(bound_ui_settings, tmp_
     assert events == []
 
 
-def test_welcome_queries_real_git_and_handles_non_repository(bound_ui_settings, tmp_path):
-    """Show a real branch and omit Git information outside a repository"""
+def test_welcome_skips_git_in_repository_and_non_repository(bound_ui_settings, tmp_path, monkeypatch):
+    """Render welcome metadata without querying Git in any workspace"""
     repository = tmp_path / "repository"
     repository.mkdir()
     subprocess.run(args=["git", "init", "--initial-branch=welcome-test", str(repository)], check=True, capture_output=True)
+    run = Mock(side_effect=AssertionError("Welcome must not run subprocesses"))
+    monkeypatch.setattr(target=subprocess, name="run", value=run)
     console, panel, _, events = render_panel(settings=bound_ui_settings, workdir=repository, width=118)
-    assert "welcome-test" in text_output(console=console, panel=panel)
+    assert "welcome-test" not in text_output(console=console, panel=panel)
     assert events == []
     console, panel, _, events = render_panel(settings=bound_ui_settings, workdir=tmp_path, width=118)
     assert "welcome-test" not in text_output(console=console, panel=panel)
     assert events == []
+    run.assert_not_called()
 
 
 @pytest.mark.parametrize(("age", "expected"), [(0, "0m"), (60, "1m"), (3600, "1h"), (86400, "1d"), (-60, "0m")])

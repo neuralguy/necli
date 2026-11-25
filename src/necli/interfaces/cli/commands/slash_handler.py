@@ -388,8 +388,46 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
     _diagnose(state=state, level="info", event_name="terminal.switch_session_complete", message="Terminal session switched", session_id=session_id[:16])
 
 
-async def _handle_compress(state: InteractiveState, *, preserve_pending: bool = False) -> str | None:
-    """Record a full compression summary and return its text, or None when nothing was compressed"""
+async def _apply_compression(*, state: InteractiveState, compressed_text: str, model: str, preserve_pending: bool = False) -> str | None:
+    """Save a summary and refresh the active conversation and terminal projection"""
+    pending_messages = ()
+
+    if preserve_pending:
+        messages = state.agent_run.conversation.session.messages
+
+        if messages and getattr(messages[-1], "tool_calls", None):
+            pending_messages = (messages[-1],)
+
+    compression_options = {}
+
+    if pending_messages:
+        compression_options["pending_messages"] = pending_messages
+
+    try:
+        await state.frontend_sessions.compress(
+            agent_run=state.agent_run,
+            session=state.session,
+            compressed_text=compressed_text,
+            model=model,
+            **compression_options,
+        )
+    except Exception as exc:
+        _diagnose(state=state, level="warning", event_name="terminal.compress_persist_failed", message="Compression was not saved; history retained", error=exc)
+        _print(state, renderable=f"  [{t(role='error')}]{escape(str(exc))}[/{t(role='error')}]")
+        return None
+
+    compressed = state.session.latest_compression.summary
+    state.pending_context = None
+    state.msg_num = state.session.message_count
+    state._last_compress_round = state.session.compression_round_count
+    state._round_compress_rounds = state.session.compression_round_count
+    state.compressed_at = print_compressed_marker(summary=compressed)
+
+    return compressed
+
+
+async def _handle_compress(state: InteractiveState) -> str | None:
+    """Generate and apply a full compression summary for the manual command"""
     _diagnose(state=state, level="info", event_name="terminal.compress_start", message="Manual compression started", session_id=state.session.id[:16], messages=state.session.message_count)
 
     if state.session.latest_compression is not None and not state.session.active_messages:
@@ -431,39 +469,10 @@ async def _handle_compress(state: InteractiveState, *, preserve_pending: bool = 
             if attempt == 3:
                 return None
 
-    pending_messages = ()
+    compressed = await _apply_compression(state=state, compressed_text=compressed, model=compression_model)
 
-    if preserve_pending:
-        messages = state.agent_run.conversation.session.messages
-
-        if messages and getattr(messages[-1], "tool_calls", None):
-            pending_messages = (messages[-1],)
-
-    compression_options = {}
-
-    if pending_messages:
-        compression_options["pending_messages"] = pending_messages
-
-    try:
-        await state.frontend_sessions.compress(
-            agent_run=state.agent_run,
-            session=state.session,
-            compressed_text=compressed,
-            model=compression_model,
-            **compression_options,
-        )
-    except Exception as exc:
-        _diagnose(state=state, level="warning", event_name="terminal.compress_persist_failed", message="Compression was not saved; history retained", error=exc)
-        _print(state, renderable=f"  [{t(role='error')}]{escape(str(exc))}[/{t(role='error')}]")
-        return
-
-    compressed = state.session.latest_compression.summary
-    state.pending_context = None
-    state.msg_num = state.session.message_count
-    state._last_compress_round = state.session.compression_round_count
-    state._round_compress_rounds = state.session.compression_round_count
-    state.compressed_at = print_compressed_marker(summary=compressed)
-    _diagnose(state=state, level="info", event_name="terminal.compress_complete", message="Manual compression completed", session_id=state.session.id[:16])
+    if compressed is not None:
+        _diagnose(state=state, level="info", event_name="terminal.compress_complete", message="Manual compression completed", session_id=state.session.id[:16])
 
     return compressed
 
