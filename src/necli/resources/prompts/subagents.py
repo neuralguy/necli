@@ -5,6 +5,8 @@ SHARED_WORKSPACE = "Write only to your assigned independent files.\n"
 GIT_RESTRICTION = "Git is forbidden in every form, including git status, diff and log. "
 
 TOOLS = (
+    "Use native function calls for tools, never textual JSON envelopes or invented batching wrappers. "
+    "Multiple independent operations use separate native calls in the same response.\n"
     "Never use cd: the tool already starts in your working directory.\n"
     "Use grep for searches and read for file contents, NOT shell commands such as grep, cat, sed, head, tail or find. "
     "Stop as soon as the task's acceptance criteria are satisfied by returning an ordinary text response in the required final-answer format. "

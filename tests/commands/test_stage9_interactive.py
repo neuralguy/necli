@@ -42,6 +42,7 @@ def test_adapter_routes_terminal_telegram_and_commands():
             mirror_user=lambda *, text: calls.append(("mirror", text)),
             mark_working=lambda: None,
             on_task_done=lambda task: task.result(),
+            refresh_appearance=lambda: calls.append(("refresh", "")),
         )
 
         for submission in (
@@ -61,10 +62,15 @@ def test_adapter_routes_terminal_telegram_and_commands():
 
     asyncio.run(main=scenario())
     assert calls == [
+        ("refresh", ""),
         ("mirror", "hello"),
         ("user", "hello"),
+        ("refresh", ""),
         ("telegram", "remote"),
+        ("refresh", ""),
         ("slash", "/new"),
+        ("refresh", ""),
+        ("refresh", ""),
         ("slash", "resume"),
         ("interrupt", ""),
         ("immediate", "/help"),
@@ -96,6 +102,7 @@ def test_tools_command_executes_during_active_agent_turn():
             mirror_user=lambda *, text: None,
             mark_working=lambda: None,
             on_task_done=lambda task: task.result(),
+            refresh_appearance=lambda: None,
         )
         submissions.put_nowait((SUBMIT_SLASH, "/tools"))
         submissions.put_nowait((SUBMIT_EOF, None))

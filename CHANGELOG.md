@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.22.1] — 2026-11-01
+
+Version 3.22.1 bounds redraw work and removes forced exits during cancellation
+
+### Changed
+
+- **Redraw of an unfinished answer is bounded**, finished blocks are not re-rendered, the console is reused, and the theme is cached for the duration of a response
+- Streaming previews for file writes and other tools were accelerated
+
+### Fixed
+
+- Fixed the live-answer check during `Ctrl+O`
+- Fixed text tool calls in subagents
+- Fixed phase counter expectations in tests
+
+### Removed
+
+- Removed automatic exit on a long cancellation
+- Removed the emergency exit on the third `Ctrl+C`
+
 ## [3.22.0] — 2026-11-01
 
 Version 3.22 renders answers as a live stream with a bounded dynamic zone and stops rewriting model text

@@ -348,22 +348,25 @@ class WorkingRound:
         label = tr(key="status.working")
         result = Text()
         accent = t(role="accent")
-        cycle = len(label) + ui_for_render().get(path="animation.shimmer_padding")
+        animation = ui_for_render().get(path="animation")
+        strong = ui_for_render().get(path="styles.strong")
+        secondary = ui_for_render().get(path="styles.secondary")
+        cycle = len(label) + animation["shimmer_padding"]
         position = (
-            (time.monotonic() - self.started_at) / ui_for_render().get(path="animation.shimmer_step_seconds")
-        ) % cycle - ui_for_render().get(path="animation.shimmer_offset")
+            (time.monotonic() - self.started_at) / animation["shimmer_step_seconds"]
+        ) % cycle - animation["shimmer_offset"]
 
         for index, character in enumerate(label):
-            strength = max(0.0, 1.0 - abs(index - position) / ui_for_render().get(path="animation.shimmer_radius"))
-            shade = _darken(color=accent, factor=1.0 - ui_for_render().get(path="animation.shimmer_depth") * strength)
+            strength = max(0.0, 1.0 - abs(index - position) / animation["shimmer_radius"])
+            shade = _darken(color=accent, factor=1.0 - animation["shimmer_depth"] * strength)
 
             if shade is not None:
-                result.append(character, style=f"{ui_for_render().get(path='styles.strong')} {shade}")
+                result.append(character, style=f"{strong} {shade}")
             else:
-                style = f"{ui_for_render().get(path='styles.strong')} {accent}"
+                style = f"{strong} {accent}"
 
-                if strength > ui_for_render().get(path="animation.shimmer_dim_threshold"):
-                    style = f"{ui_for_render().get(path='styles.strong')} {ui_for_render().get(path='styles.secondary')} {accent}"
+                if strength > animation["shimmer_dim_threshold"]:
+                    style = f"{strong} {secondary} {accent}"
 
                 result.append(character, style=style)
 

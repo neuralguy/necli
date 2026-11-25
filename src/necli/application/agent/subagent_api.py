@@ -38,6 +38,23 @@ from necli.core.ports.workspace import WorkspaceProvisioner
 MODEL_CALL_TIMEOUT_SEC = 240.0
 
 
+class _TextToolCallError(ValueError):
+    """Report a tool-call envelope emitted through the assistant text channel"""
+
+
+def _reject_text_tool_calls(*, text: str) -> None:
+    """Stop textual batch envelopes before their arguments reach worker output"""
+    content = text.lstrip()
+
+    if content.startswith("```"):
+        content = content.partition("\n")[2].lstrip()
+
+    if content.startswith("{") and content[1:].lstrip().startswith('"tool_uses"'):
+        raise _TextToolCallError("Tool calls must use native function calls, not a textual tool_uses envelope")
+
+    return None
+
+
 def _is_git_shell_command(command: str) -> bool:
     """Reject direct and quoted Git invocations in worker shell commands.
 
@@ -340,7 +357,8 @@ class _ApiSubagentRunner:
     async def _call_model(self) -> tuple[str, list[dict]]:
         """Request one streamed response from the injected model access"""
         def on_chunk(text: str) -> None:
-            """Emit one streamed text chunk"""
+            """Reject textual tool calls before publishing streamed prose"""
+            _reject_text_tool_calls(text=text)
             self.event_sink.emit(event=SubagentProgressEvent(
                 run_id=self.run_id, index=self.index, kind="chunk", text=text,
                 iteration=self.iterations - 1, model_label=self.model_id,
@@ -352,11 +370,19 @@ class _ApiSubagentRunner:
             on_chunk=on_chunk, event_sink=self.event_sink,
             generation_options={"reasoning_effort": self.effort},
         )
+        _reject_text_tool_calls(text=response.content)
         self._track_usage(usage=response.usage_metadata)
         return response.content, response.tool_calls
 
     async def _call_model_with_timeout(self) -> tuple[str, list[dict]]:
-        """Bound one model request without replaying exhausted provider retries"""
+        """Bound model requests and correct textual tool calls without executing them"""
+        for _ in range(2):
+            try:
+                return await asyncio.wait_for(fut=self._call_model(), timeout=MODEL_CALL_TIMEOUT_SEC)
+            except _TextToolCallError:
+                self.messages.append(HumanMessage(content="Your previous response used a textual tool_uses envelope instead of native tool calls. Call the available functions through the native tool-call channel. Do not print tool JSON or invent a batching wrapper"))
+                self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind="chunk", text="", iteration=self.iterations - 1, model_label=self.model_id))
+
         return await asyncio.wait_for(fut=self._call_model(), timeout=MODEL_CALL_TIMEOUT_SEC)
 
     async def _execute_tool_calls(self, *, calls: list[ToolCall]) -> list[ToolResult]:

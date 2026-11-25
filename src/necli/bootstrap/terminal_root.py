@@ -312,6 +312,7 @@ def _build_invocation(*, headless: bool):
         replay=_ctrl_o_replay, mirror_user=_mirror_user_to_tg,
         task_done=_log_task_error, stop_recap=_stop_recap_tasks,
         stop_compression=_stop_round_compress_task,
+        refresh_appearance=settings.refresh_appearance,
         prepare=prepare_terminal,
     )
     shell_factory = bind_terminal_shell(

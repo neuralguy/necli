@@ -29,6 +29,7 @@ async def test_plugin_commands_dispatch_immediately_without_changing_pending_inp
         mirror_user=Mock(),
         mark_working=Mock(),
         on_task_done=lambda task: task.result(),
+        refresh_appearance=Mock(),
     )
     submissions.put_nowait(item=(SUBMIT_SLASH, command))
     submissions.put_nowait(item=(SUBMIT_EOF, None))

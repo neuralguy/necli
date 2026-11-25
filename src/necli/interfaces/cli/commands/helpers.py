@@ -28,7 +28,6 @@ from rich.text import Text
 
 from necli.application.agent.context import AgentContext, get_current_context
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.application.frontend.session_service import FrontendSessionService
 from necli.application.sessions.session import Session
@@ -114,10 +113,8 @@ class InterruptController:
         self.level = 0
         self.task: asyncio.Task[Any] | None = None
         self.ctx: AgentContext | None = None
-        self.hard_at: float | None = None
         self._saved_stderr = None
         self._invalidate_callback: Callable[[], None] | None = None
-        self._colors: Callable[..., str] | None = None
         self._diagnostics: DiagnosticSink | None = None
 
     def begin(
@@ -125,7 +122,6 @@ class InterruptController:
         task: asyncio.Task[Any],
         context: AgentContext | None = None,
         invalidate: Callable[[], None] | None = None,
-        colors: Callable[..., str] | None = None,
         diagnostics: DiagnosticSink | None = None,
     ) -> None:
         """Attach the controller to a newly started agent task"""
@@ -136,10 +132,8 @@ class InterruptController:
 
         self.ctx = context
         self._invalidate_callback = invalidate
-        self._colors = colors
         self._diagnostics = diagnostics
         self.level = 0
-        self.hard_at = None
 
     def end(self, task: asyncio.Task[Any]) -> None:
         """Detach a completed task and restore redirected stderr"""
@@ -148,7 +142,6 @@ class InterruptController:
             self.task = None
             self.ctx = None
             self._invalidate_callback = None
-            self._colors = None
 
         self.restore_stderr()
         if self.task is None:
@@ -203,10 +196,13 @@ class InterruptController:
             self._invalidate_callback()
 
     def escalate(self) -> int:
-        """Advance soft interruption, hard cancellation, or emergency process exit"""
+        """Request a soft stop or hard cancellation without interrupting cleanup"""
 
         if not self.active:
             return 0
+
+        if self.level == 2:
+            return 2
 
         context = self.ctx
 
@@ -223,17 +219,6 @@ class InterruptController:
             self._invalidate_ui()
             return 1
 
-        if self.level >= 3:
-            if self._diagnostics is not None:
-                _restore_termios(diagnostics=self._diagnostics)
-            _write_now(
-                text=(
-                    f"\r\033[K  \033[{ansi_24bit(color=(self._colors or theme_color)(role='error'))}m{current_ui_settings().get(key='symbols.stopped') * 3}\033[0m "
-                    f"{ansi_style(name='secondary')}Force exit\033[0m\n"
-                ), diagnostics=self._diagnostics,
-            )
-            os._exit(130)
-
         if context is not None:
             context.hard_interrupted = True
             context.interrupt_level = 2
@@ -243,24 +228,12 @@ class InterruptController:
                 cancel_scope.cancel()
 
         self._invalidate_ui()
-        self.hard_at = time.monotonic()
         self.silence_stderr()
 
         if self.task is not None and not self.task.done():
             self.task.cancel()
 
         return 2
-
-
-def _write_now(text: str, *, diagnostics: DiagnosticSink | None) -> None:
-    """Write emergency output directly to the real terminal stream"""
-
-    try:
-        sys.__stdout__.write(text)
-        sys.__stdout__.flush()
-    except OSError as exc:
-        if diagnostics is not None:
-            _diagnose(diagnostics=diagnostics, event_name="terminal.emergency_write_failed", error=exc)
 
 
 async def _run_with_interrupt(
@@ -272,36 +245,12 @@ async def _run_with_interrupt(
     """Run one agent task with Ctrl+C escalation and session persistence"""
     started = time.monotonic()
     task = asyncio.ensure_future(coroutine)
-    controller.begin(task=task, context=agent_context, invalidate=shell.invalidate if shell is not None else None, colors=colors, diagnostics=diagnostics)
+    invalidate = None
 
-    async def cancel_watchdog() -> None:
-        """Force process exit when hard cancellation cannot stop the active task"""
-        timeout = 3.0
+    if shell is not None:
+        invalidate = shell.invalidate
 
-        while True:
-            await asyncio.sleep(0.2)
-
-            if task.done():
-                return
-
-            hard_at = controller.hard_at
-
-            if (
-                controller.level >= 2
-                and hard_at is not None
-                and time.monotonic() - hard_at > timeout
-            ):
-                _restore_termios(diagnostics=diagnostics)
-                controller.restore_stderr()
-                _write_now(
-                    text=(
-                        f"\r\033[K  \033[{ansi_24bit(color=colors(role='error'))}m{current_ui_settings().get(key='symbols.stopped') * 2}\033[0m "
-                        f"{ansi_style(name='secondary')}Task did not cancel in time — force exit\033[0m\n"
-                    ), diagnostics=diagnostics,
-                )
-                os._exit(130)
-
-    watchdog = asyncio.create_task(cancel_watchdog())
+    controller.begin(task=task, context=agent_context, invalidate=invalidate, diagnostics=diagnostics)
     cancelled = False
 
     try:
@@ -314,13 +263,6 @@ async def _run_with_interrupt(
             if controller.level == 0:
                 raise
         finally:
-            watchdog.cancel()
-
-            try:
-                await watchdog
-            except asyncio.CancelledError:
-                pass
-
             controller.end(task=task)
 
         cancelled = controller.level > 0

@@ -217,7 +217,7 @@ async def test_interactive_menu_runs_installed_instruction(tmp_path, storage, mo
         return 0
 
     monkeypatch.setattr(target=menu, name='card_menu', value=choose)
-    context = SimpleNamespace(rest='', services=SimpleNamespace(plugins=storage), skills=FilesystemSkillRepository(), shell=SimpleNamespace(ui=SimpleNamespace(localization=SimpleNamespace(t=translate), settings=SimpleNamespace(get=lambda *, key: {'colors': {'bg_select': '#222222'}, 'styles.strong': 'bold', 'styles.secondary': 'dim'}[key])), run_overlay=run_overlay))
+    context = SimpleNamespace(rest='', services=SimpleNamespace(plugins=storage), skills=FilesystemSkillRepository(), shell=SimpleNamespace(ui=SimpleNamespace(localization=SimpleNamespace(t=translate), settings=SimpleNamespace(get=lambda *, key: {'colors.bg_select': '#222222', 'styles.strong': 'bold', 'styles.secondary': 'dim'}[key])), run_overlay=run_overlay))
     result = await plugins_interactive(context=context)
     assert result.plugin_prompt
     assert titles == ['demo', 'demo']
@@ -261,7 +261,7 @@ async def test_marketplace_detail_and_explicit_install(tmp_path, storage, monkey
 
     def setting(*, key):
         """Provide spinner animation and text style settings"""
-        return {'spinner.frames': ['a', 'b'], 'colors': {'info': '#ffffff', 'bg_select': '#222222'}, 'styles.strong': 'bold', 'styles.secondary': 'dim'}[key]
+        return {'spinner.frames': ['a', 'b'], 'colors.info': '#ffffff', 'colors.bg_select': '#222222', 'styles.strong': 'bold', 'styles.secondary': 'dim'}[key]
 
     def dynamic(*, key, renderable):
         """Render the actual dynamic progress callback at registration"""

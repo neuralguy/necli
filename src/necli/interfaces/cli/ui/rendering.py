@@ -11,8 +11,16 @@ class RichBridge:
     """Convert Rich renderables into ANSI text for prompt-toolkit windows"""
 
     def __init__(self, color_system: str = "truecolor") -> None:
-        """Store the Rich color system used for conversions"""
+        """Initialize the instance-owned console used for conversions"""
         self.color_system = color_system
+        self._console = Console(
+            file=io.StringIO(),
+            force_terminal=True,
+            color_system=color_system,
+            soft_wrap=False,
+            legacy_windows=False,
+            highlight=False,
+        )
 
     def to_ansi(self, renderable: Any, width: int) -> str:
         """Convert one renderable to ANSI text at a requested width"""
@@ -20,19 +28,12 @@ class RichBridge:
         if isinstance(renderable, str):
             return renderable
 
-        buf = io.StringIO()
-        con = Console(
-            file=buf,
-            width=max(8, width),
-            force_terminal=True,
-            color_system=self.color_system,
-            soft_wrap=False,
-            legacy_windows=False,
-            highlight=False,
-        )
+        self._console.width = max(8, width)
 
-        con.print(renderable, end="")
-        return buf.getvalue()
+        with self._console.capture() as capture:
+            self._console.print(renderable, end="")
+
+        return capture.get()
 
 
 def ansi_rows(s: str) -> int:

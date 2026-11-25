@@ -1,4 +1,5 @@
 import re
+import time
 
 from rich.console import Console, Group
 from rich.text import Text
@@ -11,6 +12,7 @@ from necli.interfaces.cli.ui.agent.projection_context import CliAgentProjection
 from necli.interfaces.cli.ui.agent.tool_view import print_block
 from necli.interfaces.cli.ui.formatting import escape_md_underscores, latex_to_unicode
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
+from necli.interfaces.cli.ui.rendering import RichBridge
 
 _BLOCK_ZONE = "block"
 
@@ -103,6 +105,7 @@ class BlockStreamer:
     ):
         """Initialize block-stream state and its rendering dependencies"""
         self.console = console
+        self._bridge = RichBridge()
         self.diagnostics = diagnostics
         self.projection = projection
         self._printed_blocks: int = 0
@@ -113,25 +116,20 @@ class BlockStreamer:
         self._emitted_any: bool = False
         self._source: str = ""
         self._parse_offset: int = 0
-        self._live_cache: tuple[tuple, object] | None = None
+        self._live_cache: tuple[tuple, str] | None = None
+        self._live_rendered_at = 0.0
 
     def _print_block(self, block_text: str, is_first: bool) -> None:
         """Render one completed block into scrollback"""
-        renderable = self._make_renderable(
-            block_text=block_text,
-            is_first=is_first,
-        )
-
-        with self.console.capture() as cap:
-            self.console.print(renderable)
-
-        body = "\n".join(ln.rstrip() for ln in cap.get().strip("\n").split("\n"))
-
-        if not body:
+        if not block_text.strip():
             return
 
-        block = Text.from_ansi(body)
-        print_block(renderable=block)
+        print_block(
+            renderable=self._make_renderable(
+                block_text=block_text,
+                is_first=is_first,
+            ),
+        )
         self._emitted_any = True
 
     def _make_renderable(self, block_text: str, is_first: bool = False):
@@ -206,22 +204,39 @@ class BlockStreamer:
         sh.set_dynamic(key=_BLOCK_ZONE, renderable=self._live_renderable)
         self._live = True
 
-    def _live_renderable(self):
-        """Reuse stable Markdown between animation frames and invalidate on theme changes."""
+    def _live_renderable(self) -> str:
+        """Throttle active Markdown rendering and refresh layout changes immediately"""
         settings = current_ui_settings()
         revision = getattr(settings, "appearance_revision", None)
-        theme_revision = revision() if callable(revision) else None
 
+        if callable(revision):
+            theme_revision = revision()
+        else:
+            theme_revision = None
+
+        now = time.monotonic()
         key = (self._active_text, self._printed_blocks, self._emitted_any, self.console.width, id(settings), theme_revision)
-        if theme_revision is not None and self._live_cache is not None and self._live_cache[0] == key:
-            return self._live_cache[1]
+
+        if theme_revision is not None and self._live_cache is not None:
+            cached_key, cached_ansi = self._live_cache
+
+            if cached_key == key:
+                return cached_ansi
+
+            if cached_key[1:] == key[1:] and now - self._live_rendered_at < 0.15:
+                return cached_ansi
+
         inner = self._make_renderable(
             block_text=self._active_text,
             is_first=self._printed_blocks == 0,
         )
 
-        result = inner if not self._emitted_any else Group(Text(""), inner)
+        if self._emitted_any:
+            inner = Group(Text(""), inner)
+
+        result = self._bridge.to_ansi(renderable=inner, width=self.console.width)
         self._live_cache = (key, result)
+        self._live_rendered_at = time.monotonic()
         return result
 
     def _stop_live(self) -> None:

@@ -175,6 +175,78 @@ def test_parallel_turns_have_independent_interrupt_controllers():
     assert diagnostics.events == []
 
 
+@pytest.mark.parametrize("cleanup_delay", [0, 3.4])
+async def test_hard_cancel_waits_for_cleanup_and_allows_next_turn(monkeypatch, cleanup_delay, bound_ui_settings):
+    """Preserve the process and session while interrupted work finishes cleanup"""
+    controller = helpers.InterruptController()
+    shell = Shell()
+    diagnostics = Diagnostics()
+    saved = []
+    exits = []
+    service = SimpleNamespace(save=lambda *, session: saved.append(session))
+    context = SimpleNamespace(interrupted=False, interrupt_level=0, tool_cancel_scope=None)
+    started = asyncio.Event()
+    cleaning = asyncio.Event()
+    cleaned = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    stderr = helpers.sys.stderr
+    monkeypatch.setattr(helpers.os, "_exit", lambda code: exits.append(code))
+
+    async def interrupted_turn():
+        """Keep cancellation cleanup pending until explicitly released"""
+        started.set()
+
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaning.set()
+            await release_cleanup.wait()
+            cleaned.set()
+
+    async def next_turn():
+        """Execute a subsequent request after the interrupted task ends"""
+        assert cleaned.is_set()
+
+    task = asyncio.create_task(coro=helpers._run_with_interrupt(
+        coroutine=interrupted_turn(), session="interrupted", agent_context=context,
+        session_service=service, shell=shell, controller=controller,
+        colors=lambda *, role: "red", diagnostics=diagnostics,
+    ))
+
+    try:
+        await asyncio.wait_for(fut=started.wait(), timeout=2)
+        assert controller.escalate() == 1
+        assert controller.escalate() == 2
+        await asyncio.wait_for(fut=cleaning.wait(), timeout=2)
+
+        for _ in range(4):
+            assert controller.escalate() == 2
+
+        assert controller.level == 2
+        assert context.interrupt_level == 2
+        await asyncio.sleep(delay=cleanup_delay)
+        assert exits == []
+        assert not task.done()
+        assert saved == []
+        release_cleanup.set()
+        _, cancelled = await asyncio.wait_for(fut=task, timeout=2)
+        assert cancelled is True
+        assert context.hard_interrupted is True
+        assert controller.active is False
+        assert helpers.sys.stderr is stderr
+        _, cancelled = await helpers._run_with_interrupt(
+            coroutine=next_turn(), session="next", agent_context=context,
+            session_service=service, shell=shell, controller=controller,
+            colors=lambda *, role: "red", diagnostics=diagnostics,
+        )
+        assert cancelled is False
+        assert saved == ["interrupted", "next"]
+        assert diagnostics.events == []
+    finally:
+        release_cleanup.set()
+        await task
+
+
 def test_termios_capture_errors_are_reported_to_explicit_run(monkeypatch):
     first, second = Diagnostics(), Diagnostics()
 

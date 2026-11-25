@@ -149,6 +149,7 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
             run_immediate=AsyncMock(), interrupt=MagicMock(),
             mirror_user=lambda *, text: _mirror_user_to_tg(text=text, tg_bridge=bridge, state=state),
             mark_working=MagicMock(), on_task_done=MagicMock(),
+            refresh_appearance=MagicMock(),
         )
         pump = None
 

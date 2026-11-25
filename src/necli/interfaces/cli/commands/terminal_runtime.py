@@ -44,6 +44,7 @@ class TerminalCallbacks:
     task_done: Callable
     stop_recap: Callable
     stop_compression: Callable
+    refresh_appearance: Callable
     prepare: Callable | None = None
     cleanup_images: Callable | None = None
 
@@ -178,7 +179,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                     if bridge is not None:
                         callbacks.mirror_user(text=text, tg_bridge=bridge, state=state)
 
-                adapter = InteractiveAdapter(shell=shell, queue=queue, background_command=background_command, run_immediate=lambda *, text: callbacks.immediate_slash(state=state, text=text, slash_lock=slash_lock), interrupt=state.interrupt_controller.escalate, mirror_user=mirror_submission, mark_working=lambda: callbacks.activity(state=state, status="working"), on_task_done=lambda task: callbacks.task_done(task, state=state))
+                adapter = InteractiveAdapter(shell=shell, queue=queue, background_command=background_command, run_immediate=lambda *, text: callbacks.immediate_slash(state=state, text=text, slash_lock=slash_lock), interrupt=state.interrupt_controller.escalate, mirror_user=mirror_submission, mark_working=lambda: callbacks.activity(state=state, status="working"), on_task_done=lambda task: callbacks.task_done(task, state=state), refresh_appearance=callbacks.refresh_appearance)
                 await adapter.run()
             finally:
                 for unsubscribe in unsubscribers:

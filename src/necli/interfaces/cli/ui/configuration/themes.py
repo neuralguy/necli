@@ -7,17 +7,17 @@ from necli.core.ports.settings import SettingsPort
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 
 
-def get_theme(*, settings: SettingsPort) -> dict[str, str]:
-    """Return the fully inherited semantic palette"""
-    return settings.get(key="colors")
-
-
 def t(*, role: str, settings: SettingsPort | None = None) -> str:
     """Read a semantic color from explicit or invocation-owned appearance"""
     if settings is None:
         settings = current_ui_settings()
 
-    return get_theme(settings=settings)[role]
+    color = settings.get(key=f"colors.{role}")
+
+    if color is None:
+        raise KeyError(role)
+
+    return color
 
 
 def ansi_24bit(*, color: str) -> str:

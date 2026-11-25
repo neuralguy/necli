@@ -179,8 +179,8 @@ def test_phased_subagent_static_block(bound_ui_settings, monkeypatch) -> None:
 
     assert "Subagent" in lines[0]
     assert len(lines) == 3
-    assert "Inspect" in lines[1] and [char for char in lines[1] if char.isdigit()] == ["2", "0", "0"]
-    assert "Build" in lines[2] and [char for char in lines[2] if char.isdigit()] == ["0", "1", "1"]
+    assert "Inspect" in lines[1] and [char for char in lines[1] if char.isdigit()] == ["2"]
+    assert "Build" in lines[2] and [char for char in lines[2] if char.isdigit()] == ["1", "1"]
     assert _compact_preview_content(tool_name="subagent", args={"phases": []}, result=result) is None
     assert _compact_preview_content(tool_name="subagent", args={"label": "Solo"}, result=result) is None
 

@@ -178,6 +178,7 @@ def _callbacks(events, *, turn_done=None):
         task_done=record("task_done"),
         stop_recap=lambda *, state: stop("recap", state=state),
         stop_compression=lambda *, state: stop("compression", state=state),
+        refresh_appearance=lambda: events.append("refresh_appearance"),
     )
 
 

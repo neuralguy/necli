@@ -28,36 +28,92 @@ from necli.application.workspace_context import get_working_dir
 from necli.interfaces.cli.ui.text_layout import clip_visible
 
 
-def _partial_json_arguments(body: str) -> list[tuple[str, str]]:
-    """Extract complete partial JSON argument values"""
-    values: list[tuple[str, str]] = []
+def _partial_json_argument(body: str, key: str) -> object:
+    """Decode only the requested argument and a bounded list preview"""
+    position = body.find(f'"{key}"')
 
-    # Match a JSON key followed by a complete quoted or bare scalar value
-    for match in re.finditer(r'"([^"\\]+)"\s*:\s*(?:"((?:\\.|[^"\\])*)"|([^,}\]\s"]+))', body):
-        key, quoted, bare = match.groups()
+    while position >= 0:
+        position += len(key) + 2
 
-        if quoted is not None:
-            value = quoted
-        else:
-            value = bare
+        while position < len(body) and body[position].isspace():
+            position += 1
 
-        values.append((key, value.replace(r"\n", "\n").replace(r"\t", "\t").replace(r"\"", '"')))
+        if position < len(body) and body[position] == ":":
+            position += 1
+            break
 
-    if values:
+        position = body.find(f'"{key}"', position)
+
+    if position < 0:
+        return None
+
+    while position < len(body) and body[position].isspace():
+        position += 1
+
+    array = position < len(body) and body[position] == "["
+
+    if array:
+        position += 1
+
+    decoder = json.JSONDecoder()
+    values = []
+
+    while len(values) < 3:
+        while position < len(body) and body[position].isspace():
+            position += 1
+
+        if position == len(body) or body[position] in "]}":
+            break
+
+        if body[position] in "{[":
+            break
+
+        try:
+            value, position = decoder.raw_decode(s=body, idx=position)
+        except json.JSONDecodeError:
+            if body[position] == '"':
+                partial = body[position + 1:]
+                trailing_backslashes = len(partial) - len(partial.rstrip("\\"))
+
+                if trailing_backslashes % 2:
+                    partial = partial[:-1]
+
+                try:
+                    value = json.loads(s=f'"{partial}"')
+                except json.JSONDecodeError:
+                    value = partial
+
+                values.append(value)
+
+            break
+
+        values.append(value)
+
+        if not array:
+            return value
+
+        while position < len(body) and body[position].isspace():
+            position += 1
+
+        if position == len(body) or body[position] != ",":
+            break
+
+        position += 1
+
+        if len(values) == 3:
+            while position < len(body) and body[position].isspace():
+                position += 1
+
+            if position < len(body) and body[position] != "]":
+                values.append(None)
+
+    if array:
         return values
 
-    # Match a JSON key followed by an unfinished quoted string at end of input
-    partial = re.search(r'"([^"\\]+)"\s*:\s*"((?:\\.|[^"\\])*)$', body)
+    if values:
+        return values[0]
 
-    if partial:
-        return [
-            (
-                partial.group(1),
-                partial.group(2).replace(r"\n", "\n").replace(r"\t", "\t"),
-            )
-        ]
-
-    return []
+    return None
 
 
 def _partial_tool_primary_argument(
@@ -73,20 +129,6 @@ def _partial_tool_primary_argument(
             key = "path"
         case _:
             key = tool_title_arg(tool_name=tool_name)
-
-    parsed: dict = {}
-    stripped = body.strip()
-
-    if stripped.startswith("{"):
-        try:
-            value = json.loads(stripped)
-
-            if isinstance(value, dict):
-                parsed = value
-        except json.JSONDecodeError:
-            parsed = dict(_partial_json_arguments(body=body))
-    elif tool_name == "shell" and stripped:
-        parsed["command"] = stripped
 
     if key:
         candidates = (key,)
@@ -105,10 +147,10 @@ def _partial_tool_primary_argument(
         )
 
     for candidate in candidates:
-        if not candidate:
-            continue
+        value = _partial_json_argument(body=body, key=candidate)
 
-        value = parsed.get(candidate)
+        if tool_name == "shell" and not body.lstrip().startswith("{"):
+            value = body.strip()
 
         if value in (None, "", [], {}):
             # Match one quoted tool attribute such as path="value"
@@ -121,23 +163,15 @@ def _partial_tool_primary_argument(
                 value = attr.group(1)
 
         if value in (None, "", [], {}):
-            # Match one quoted JSON argument, including an unfinished array value
-            partial = re.search(
-                rf'"{re.escape(candidate)}"\s*:\s*(?:\[\s*)?"((?:\\.|[^"\\])*)',
-                body,
-            )
-
-            if partial:
-                value = partial.group(1)
-
-        if value in (None, "", [], {}):
             continue
 
         if isinstance(value, list):
-            value = ", ".join(str(item) for item in value[:3])
+            preview = ", ".join(str(item) for item in value[:3])
 
-            if len(parsed.get(candidate, [])) > 3:
-                value += ", …"
+            if len(value) > 3:
+                preview += ", …"
+
+            value = preview
         elif isinstance(value, dict):
             continue
 

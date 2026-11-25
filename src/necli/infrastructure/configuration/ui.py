@@ -47,7 +47,10 @@ def _value(*, data: dict, key: str, default: object = None) -> Any:
 
         current = current[part]
 
-    return deepcopy(current)
+    if isinstance(current, (dict, list)):
+        return deepcopy(current)
+
+    return current
 
 
 class UiSettingsAdapter(SettingsPort):
@@ -59,6 +62,7 @@ class UiSettingsAdapter(SettingsPort):
         self._file = file
         self._documents: dict[Path, tuple[int, int, dict]] = {}
         self._resolved: dict | None = None
+        self._revision = 0
         self._resolved_stamps: dict[Path, tuple[int, int]] = {}
         self._defaults: dict | None = None
         self._defaults_stamp: tuple[int, int] | None = None
@@ -89,13 +93,12 @@ class UiSettingsAdapter(SettingsPort):
         return deepcopy(data)
 
     def _default_template(self) -> dict:
-        """Cache the immutable base document; callers only receive isolated values."""
-        file = self._builtin_directory() / "base.toml"
-        stamp = file.stat()
-        version = (stamp.st_mtime_ns, stamp.st_size)
-        if self._defaults is None or self._defaults_stamp != version:
+        """Cache the base document until appearance refresh detects a change"""
+        if self._defaults is None:
+            file = self._builtin_directory() / "base.toml"
             self._defaults = self._read(file=file)
-            self._defaults_stamp = version
+            self._defaults_stamp = self._documents[file][:2]
+
         return self._defaults
 
     def _parent(self, *, reference: str, owner: Path) -> Path:
@@ -278,32 +281,34 @@ class UiSettingsAdapter(SettingsPort):
         atomic_write_text(path=self._file, text=tomlkit.dumps(data=document))
         return document
 
+    def refresh_appearance(self) -> None:
+        """Check participating documents at the next user submission boundary"""
+        for file, stamp in self._resolved_stamps.items():
+            current = file.stat()
+
+            if (current.st_mtime_ns, current.st_size) != stamp:
+                self._resolved = None
+                self._defaults = None
+                break
+
     def _appearance(self) -> dict:
-        """Reuse validated appearance until a participating document changes"""
-        if self._resolved is not None:
-            unchanged = True
+        """Reuse validated appearance without filesystem checks during rendering"""
+        if self._resolved is None:
+            self._local()
+            self._documents.clear()
+            self._resolved = self._checked(local=self._read(file=self._file))
+            self._resolved_stamps = {
+                file: stamp[:2] for file, stamp in self._documents.items()
+            }
+            self._resolved_stamps[self._builtin_directory() / "base.toml"] = self._defaults_stamp
+            self._revision += 1
 
-            for file, stamp in self._resolved_stamps.items():
-                current = file.stat()
-
-                if (current.st_mtime_ns, current.st_size) != stamp:
-                    unchanged = False
-                    break
-
-            if unchanged:
-                return self._resolved
-
-        self._local()
-        self._documents.clear()
-        self._resolved = self._checked(local=self._read(file=self._file))
-        self._resolved_stamps = {
-            file: (stamp[0], stamp[1]) for file, stamp in self._documents.items()
-        }
         return self._resolved
 
     def appearance_revision(self) -> int:
-        """Identify the validated current theme for presentation-level caches."""
-        return id(self._appearance())
+        """Identify the validated current theme for presentation-level caches"""
+        self._appearance()
+        return self._revision
 
     def get(self, *, key: str, default: object = None) -> object:
         """Read resolved appearance, resource metadata or general runtime settings"""
@@ -330,11 +335,10 @@ class UiSettingsAdapter(SettingsPort):
         if key.split(".")[0] not in roots and key not in ("extend", "ui.resolved"):
             return self._general.get(key=key, default=default)
 
-        if key == "extend":
-            self._local()
-            return self._read(file=self._file).get("extend", default)
-
         resolved = self._appearance()
+
+        if key == "extend":
+            return self._documents[self._file][2].get("extend", default)
 
         if key == "ui.resolved":
             return deepcopy(resolved)
@@ -364,3 +368,4 @@ class UiSettingsAdapter(SettingsPort):
         current[parts[-1]] = value
         self._checked(local=document.unwrap())
         atomic_write_text(path=self._file, text=tomlkit.dumps(data=document))
+        self._resolved = None

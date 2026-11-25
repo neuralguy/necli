@@ -48,6 +48,8 @@ def test_relative_parent_arrays_and_external_edits(tmp_path: Path) -> None:
     assert adapter.get(key="spinner.frames") == ["x"]
     assert adapter.get(key="colors.success") == "#a4d884"
     parent.write_text(data='extend = "builtin:themes/necli.toml"\n[colors]\nsuccess = "#a6e22e"\n', encoding="utf-8")
+    assert adapter.get(key="colors.success") == "#a4d884"
+    adapter.refresh_appearance()
     assert adapter.get(key="colors.success") == "#a6e22e"
 
 

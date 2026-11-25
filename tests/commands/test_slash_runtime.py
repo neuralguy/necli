@@ -103,7 +103,7 @@ def test_slash_handler_failure_is_reported_to_terminal(monkeypatch):
         agent_run=SimpleNamespace(context=SimpleNamespace(skills=None)),
         frontend_services=SimpleNamespace(
             settings=SimpleNamespace(
-                get=lambda *, key: {"error": "red"} if key == "colors" else {}
+                get=lambda *, key: {"colors.error": "red"}[key]
             )
         ),
         projection=object(),

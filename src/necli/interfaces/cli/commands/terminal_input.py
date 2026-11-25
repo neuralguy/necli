@@ -15,7 +15,7 @@ from necli.interfaces.cli.ui.submissions import (
 class InteractiveAdapter:
     """Drive terminal submissions without owning domain workflows"""
 
-    def __init__(self, *, shell, queue, background_command, run_immediate, interrupt, mirror_user, mark_working, on_task_done):
+    def __init__(self, *, shell, queue, background_command, run_immediate, interrupt, mirror_user, mark_working, on_task_done, refresh_appearance):
         """Store queue, shell, and terminal action dependencies"""
         self.shell = shell
         self.queue = queue
@@ -25,6 +25,7 @@ class InteractiveAdapter:
         self.mirror_user = mirror_user
         self.mark_working = mark_working
         self.on_task_done = on_task_done
+        self.refresh_appearance = refresh_appearance
         self.immediate_tasks = set()
 
     async def run(self):
@@ -44,6 +45,9 @@ class InteractiveAdapter:
                     self.queue.submit_slash(text=self.background_command)
 
                 continue
+
+            if kind in (SUBMIT_USER, SUBMIT_TG, SUBMIT_SLASH):
+                self.refresh_appearance()
 
             if kind == SUBMIT_TG and isinstance(text, IncomingMessage):
                 self.mark_working()

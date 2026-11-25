@@ -59,6 +59,8 @@ def test_user_themes_are_discovered_selected_and_refreshed(settings, tmp_path: P
         data='extend = "builtin:themes/necli.toml"\n[colors]\naccent = "#b49aee"\n',
         encoding="utf-8",
     )
+    assert t(role="accent", settings=settings) == "#8bd5ff"
+    settings.refresh_appearance()
     assert t(role="accent", settings=settings) == "#b49aee"
     set_theme(name="necli", settings=settings)
     file.unlink()

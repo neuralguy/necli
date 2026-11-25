@@ -204,12 +204,14 @@ def test_stream_preserves_markdown_and_refreshes_changed_content(monkeypatch):
     )
     streamer._active_text = table
     output = StringIO()
-    Console(file=output, width=40, color_system=None).print(streamer._live_renderable())
+    Console(file=output, width=40, color_system=None).print(Text.from_ansi(text=streamer._live_renderable()))
     assert "ROW_000" in output.getvalue()
     assert "ROW_059" in output.getvalue()
     assert "| ROW_059 | VALUE_059 |" not in output.getvalue()
     streamer._active_text = "First"
+    streamer._live_rendered_at = 0.0
     first = streamer._live_renderable()
     assert streamer._live_renderable() is first
     streamer._active_text = "First second"
+    streamer._live_rendered_at = 0.0
     assert streamer._live_renderable() is not first

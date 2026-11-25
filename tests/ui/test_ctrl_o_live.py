@@ -130,8 +130,7 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
                         visible = frame.get()
 
                         if phase == "answer":
-                            assert ("answer-line-0 " in visible) == expanded
-                            assert "answer-line-79" in visible
+                            assert Text.from_ansi(text=visible).plain.split() == answer.split()
                         elif phase == "tool":
                             assert ('"background":true' in visible) == expanded
                 finally:
