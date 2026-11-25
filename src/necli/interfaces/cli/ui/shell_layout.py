@@ -386,7 +386,7 @@ class ShellLayoutMixin:
         return [
             ("class:frame", head),
             ("class:status", before),
-            ("class:bar-filled", filled),
+            *to_formatted_text(value=ANSI(value=filled), style="class:bar-filled"),
             ("class:bar-empty", empty),
             ("class:status", after),
             ("class:frame", " " + self.ui.settings.get(key="symbols.horizontal") * max(0, w - used)),

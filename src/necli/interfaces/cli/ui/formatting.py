@@ -1,5 +1,8 @@
 import re
+from bisect import bisect_right
 from collections.abc import Callable
+
+from rich.color import Color
 
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.constants import (
@@ -8,6 +11,7 @@ from necli.interfaces.cli.ui.constants import (
     BAR_FILLED_END,
     BAR_FILLED_START,
 )
+
 
 def _latex_fragment_to_unicode(
     latex: str, *, convert_fragment: Callable[[str], str] | None
@@ -189,9 +193,11 @@ def format_cost(cost: float) -> str:
 
 
 def progress_bar(current: int, total: int, width: int | None = None) -> str:
-    """Build a segmented terminal progress bar"""
+    """Build a threshold-based context bar colored by its filled fraction"""
+    settings = current_ui_settings()
+
     if width is None:
-        width = current_ui_settings().get(key="limits.progress_bar_width")
+        width = settings.get(key="limits.progress_bar_width")
 
     width = max(int(width), 0)
 
@@ -200,10 +206,38 @@ def progress_bar(current: int, total: int, width: int | None = None) -> str:
     else:
         ratio = max(0.0, min(current / total, 1.0))
 
-    filled = int(width * ratio)
+    reached_thresholds = bisect_right(
+        a=(0, 0.05, 0.10, 0.15, 0.30, 0.50, 0.65, 0.80, 0.90, 1.0),
+        x=ratio,
+    )
+    filled = width * reached_thresholds // 10
     empty = width - filled
-    filled_str = current_ui_settings().get(key="symbols.progress_filled") * filled
-    empty_str = current_ui_settings().get(key="symbols.progress_empty") * empty
+
+    if width > 0:
+        blend = 2 * filled / width
+    else:
+        blend = 0.0
+
+    if blend <= 1:
+        start_role = "success"
+        end_role = "warning"
+    else:
+        start_role = "warning"
+        end_role = "error"
+        blend -= 1
+
+    start = Color.parse(color=settings.get(key=f"colors.{start_role}")).get_truecolor()
+    end = Color.parse(color=settings.get(key=f"colors.{end_role}")).get_truecolor()
+    red, green, blue = (
+        round(start_channel + (end_channel - start_channel) * blend)
+        for start_channel, end_channel in zip(start, end, strict=True)
+    )
+    filled_str = settings.get(key="symbols.progress_filled") * filled
+
+    if filled:
+        filled_str = f"\x1b[38;2;{red};{green};{blue}m{filled_str}\x1b[0m"
+
+    empty_str = settings.get(key="symbols.progress_empty") * empty
     return (
         BAR_FILLED_START + filled_str + BAR_FILLED_END + BAR_EMPTY_START + empty_str + BAR_EMPTY_END
     )

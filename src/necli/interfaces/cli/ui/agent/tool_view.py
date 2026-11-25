@@ -117,6 +117,7 @@ from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP, highlight_lines
 from necli.interfaces.cli.ui.text_layout import visible_width
 from necli.interfaces.cli.ui.text_styles import styled_count_text
 from necli.interfaces.cli.ui.agent.renderer_primitives import (
+    HiddenLines,
     create_background_row as _create_background_row,
     limit_tool_output,
     wrap_styled_text as _wrap_styled_text,
@@ -435,15 +436,7 @@ def _compact_preview_content(
 
         if total > len(head):
             rest = total - len(head)
-            out.append(
-                styled_count_text(
-                    message=_i18n(key="compact.more_lines", n=rest),
-                    n=rest,
-                    prefix="        ",
-                    base_style=f"{ui_for_render().get(path='styles.emphasis')} {t(role='dim_text')}",
-                    number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
-                )
-            )
+            out.append(HiddenLines(count=rest))
 
         return out
 
@@ -480,15 +473,7 @@ def _compact_preview_content(
         out: list = []
 
         if offset > 0:
-            out.append(
-                styled_count_text(
-                    message=_i18n(key="compact.more_lines", n=offset),
-                    n=offset,
-                    prefix="        ",
-                    base_style=ui_for_render().get(path="styles.thought"),
-                    number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
-                )
-            )
+            out.append(HiddenLines(count=offset))
 
         summary_prefix = f"  {ui_for_render().get(path='symbols.summary_prefix').rstrip()} "
 
@@ -508,15 +493,7 @@ def _compact_preview_content(
 
         if offset == 0 and total > len(head):
             rest = total - len(head)
-            out.append(
-                styled_count_text(
-                    message=_i18n(key="compact.more_lines", n=rest),
-                    n=rest,
-                    prefix="        ",
-                    base_style=ui_for_render().get(path="styles.thought"),
-                    number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
-                )
-            )
+            out.append(HiddenLines(count=rest))
 
         return out
 
@@ -1102,15 +1079,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
     rest_rows = max(0, total_rows - shown_rows)
 
     if rest_rows:
-        out.append(
-            styled_count_text(
-                message=_i18n(key="compact.more_lines", n=rest_rows),
-                n=rest_rows,
-                prefix="        ",
-                base_style=f"{ui_for_render().get(path='styles.emphasis')} {t(role='dim_text')}",
-                number_style=f"{ui_for_render().get(path='styles.strong')} {t(role='info')}",
-            )
-        )
+        out.append(HiddenLines(count=rest_rows))
 
     return out
 
@@ -1256,7 +1225,6 @@ def _show_tool_compact(
         parts[1:] = limit_tool_output(
             rows=parts[1:],
             max_chars=int(ui_for_render().get(path="limits.compact_preview_chars")),
-            hint=_i18n(key="compact.output_shortened"),
             console=console,
         )
 

@@ -188,7 +188,7 @@ def _refresh_status(state: InteractiveState) -> None:
 
 
 def _ctrl_o_replay(state: InteractiveState) -> None:
-    """Replay the current round with the requested tool-preview expansion state"""
+    """Replay the recent token-budgeted history with the requested preview detail"""
 
     try:
         queue = getattr(state, "agent_queue", None)
@@ -209,6 +209,10 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
         if existing is not None and not existing.done():
             return
 
+        if busy:
+            store = state.projection.stream.snapshot_history()
+
+        store = store.tail(token_counter=state.session.token_counter)
         shell = getattr(state, "shell", None)
 
         if not busy and shell is not None and getattr(shell, "app", None) is not None:
@@ -223,9 +227,6 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
 
             state._history_replay_task = asyncio.create_task(draw_history(), name="ui-history-replay")
         else:
-            if busy:
-                store = state.projection.stream.snapshot_history()
-
             clear_terminal()
 
             with use_cli_projection(projection=state.projection):

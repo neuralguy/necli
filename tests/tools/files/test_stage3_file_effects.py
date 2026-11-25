@@ -37,7 +37,7 @@ def test_read_records_raw_resource_and_actual_range(tmp_path: Path, monkeypatch)
     monkeypatch.chdir(tmp_path)
     Path("a.txt").write_text("one\ntwo\nthree", encoding="utf-8")
     with use_working_dir(path=str(tmp_path)):
-        result = read(call=_call("read", {"path": "a.txt", "offset": 2, "limit": 1}))
+        result = read(call=_call("read", {"path": "a.txt", "offset": 1, "limit": 1}))
     assert result.data["path"] == "a.txt"
     assert result.effects[0].resource == "a.txt"
     assert (result.effects[0].start, result.effects[0].end) == (2, 2)

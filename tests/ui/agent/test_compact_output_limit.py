@@ -8,7 +8,8 @@ from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.cli.ui.agent import replay, tool_view
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
-from necli.interfaces.cli.ui.agent.renderer_primitives import limit_tool_output
+from necli.interfaces.cli.ui.agent.renderer_primitives import HiddenLines, limit_tool_output
+from necli.interfaces.cli.ui.configuration import i18n
 
 pytestmark = pytest.mark.usefixtures("bound_ui_settings")
 
@@ -21,15 +22,49 @@ def test_character_boundary_ignores_ansi_and_wrapped_newlines(length, width):
     rows = [Text.from_ansi(text=f"\x1b[31m{source}\x1b[0m")]
     output = StringIO()
     console = Console(file=output, width=width)
-    limited = limit_tool_output(rows=rows, max_chars=1000, hint="OUTPUT_SHORTENED", console=console)
-    console.print(Group(*limited))
-    actual = output.getvalue().replace("\n", "")
+    limited = limit_tool_output(rows=rows, max_chars=1000, console=console)
 
     if length > 1000:
-        assert actual == f"{source[:1000]}OUTPUT_SHORTENED"
+        assert isinstance(limited[-1], HiddenLines)
+        assert limited[-1].count == 1
+        console.print(Group(*limited[:-1]))
+        assert output.getvalue().replace("\n", "") == source[:1000]
     else:
         assert limited is rows
-        assert actual == source
+        console.print(Group(*limited))
+        assert output.getvalue().replace("\n", "") == source
+
+
+@pytest.mark.parametrize("max_chars, expected_hidden", [(10, 9), (15, 9), (30, 7)])
+@pytest.mark.parametrize("hint_first", [False, True])
+def test_character_limit_combines_wrapped_and_already_hidden_lines(max_chars, expected_hidden, hint_first):
+    """Include partial rows and previously omitted lines in one expansion count"""
+    hint = HiddenLines(count=7)
+    rows = [Text(text="abcdefghij" * 3)]
+
+    if hint_first:
+        rows.insert(0, hint)
+    else:
+        rows.append(hint)
+
+    output = StringIO()
+    console = Console(file=output, width=10)
+    limited = limit_tool_output(rows=rows, max_chars=max_chars, console=console)
+    hints = [row for row in limited if isinstance(row, HiddenLines)]
+    assert len(hints) == 1
+    assert hints[0].count == expected_hidden
+
+    if max_chars == 30:
+        assert limited is rows
+
+
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_hidden_line_hint_uses_localized_count(monkeypatch, language):
+    """Show the localized count for all compact truncation hints"""
+    monkeypatch.setattr(target=i18n, name="get_lang", value=lambda: language)
+    output = StringIO()
+    Console(file=output, width=100).print(HiddenLines(count=23))
+    assert output.getvalue().strip() == i18n.t(key="compact.more_lines", n=23)
 
 
 @pytest.mark.parametrize("tool_name", ["shell", "create_file", "patch_file"])
@@ -115,6 +150,26 @@ def test_shell_line_budget_remains_independent(monkeypatch):
     assert "record-4" in visible
     assert "record-5" not in visible
     assert "ctrl+o" in visible.lower()
+
+
+@pytest.mark.parametrize("budget, expected_hidden", [(1, 6), (1000, 1)])
+def test_shell_reports_one_count_for_both_limits(bound_ui_settings, monkeypatch, budget, expected_hidden):
+    """Combine omitted shell lines with character clipping in one expansion count"""
+    bound_ui_settings.set_value(key="limits.compact_preview_chars", value=budget)
+    rendered = []
+    monkeypatch.setattr(target=tool_view, name="print_block", value=lambda *, renderable: rendered.append(renderable))
+    content = "\n".join(f"record-{index}" for index in range(6))
+
+    with use_cli_projection(projection=CliAgentProjection()):
+        tool_view.show_tool_combined(
+            call=ToolCall(command="", tool_name="shell", args={"command": "produce-output"}),
+            result=ToolResult(name="shell", status="ok", output=content),
+        )
+
+    output = StringIO()
+    Console(file=output, width=100).print(rendered[0])
+    hints = [line.strip() for line in output.getvalue().splitlines() if "ctrl+o" in line.lower()]
+    assert hints == [i18n.t(key="compact.more_lines", n=expected_hidden)]
 
 
 def test_configured_character_budget_applies_to_shell(bound_ui_settings, monkeypatch):

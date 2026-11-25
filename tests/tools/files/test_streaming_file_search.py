@@ -70,7 +70,7 @@ def test_ranged_text_read_does_not_retain_the_entire_source(tmp_path):
 
     try:
         result = TOOL.handler(call=ToolCall(command="read", tool_name="read", args={
-            "path": str(path), "offset": 25000, "limit": 1,
+            "path": str(path), "offset": 24999, "limit": 1,
         }))
         _, peak = tracemalloc.get_traced_memory()
     finally:
@@ -81,7 +81,7 @@ def test_ranged_text_read_does_not_retain_the_entire_source(tmp_path):
 
 
 @pytest.mark.parametrize("text", ["", "a\n", "a\n\nb", "a\r\nb\rc", "a\u2028b\nc"])
-@pytest.mark.parametrize("offset,limit", [(1, 1000), (2, 1)])
+@pytest.mark.parametrize("offset,limit", [(0, 1000), (0, 1), (1, 1)])
 def test_text_read_preserves_newlines_and_line_numbering(tmp_path, text, offset, limit):
     """Preserve full content and splitlines numbering for ranged reads"""
     path = tmp_path / "source.txt"
@@ -92,7 +92,7 @@ def test_text_read_preserves_newlines_and_line_numbering(tmp_path, text, offset,
         "path": str(path), "offset": offset, "limit": limit,
     }))
 
-    if lines and offset > len(lines):
+    if lines and offset >= len(lines):
         assert result.status == "error"
         assert result.output.endswith(f"Line offset {offset} is out of bounds for {len(lines)} lines")
         return
@@ -100,12 +100,13 @@ def test_text_read_preserves_newlines_and_line_numbering(tmp_path, text, offset,
     if not lines:
         assert result.output == f"Read file {path}, 0 lines:"
     else:
-        end = min(offset + limit - 1, len(lines))
+        start = offset + 1
+        end = min(offset + limit, len(lines))
 
-        if offset == 1 and end == len(lines):
-            header = f"Read file {path}, lines {offset}-{end}:"
+        if offset == 0 and end == len(lines):
+            header = f"Read file {path}, lines {start}-{end}:"
         else:
-            header = f"Read file {path}, lines {offset}-{end} of {len(lines)}:"
+            header = f"Read file {path}, lines {start}-{end} of {len(lines)}:"
 
-        body = "\n".join(f"{index}: {lines[index - 1]}" for index in range(offset, end + 1))
+        body = "\n".join(f"{index}: {lines[index - 1]}" for index in range(start, end + 1))
         assert result.output == f"{header}\n{body}"

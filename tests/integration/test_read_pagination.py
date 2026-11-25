@@ -10,10 +10,11 @@ from necli.application.agent.subagent_api import _ApiSubagentRunner
 from necli.application.history_mapper import build_native_tool_messages
 from necli.core.models.tools import ToolCall
 from necli.infrastructure.tools.files.read import TOOL
+from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
 from necli.infrastructure.tools.runtime.result_cache import ResultCache
 
 
-@pytest.mark.parametrize("offset,limit", [(1, 1000), (2, 3), (7, 1000)])
+@pytest.mark.parametrize("offset,limit", [(0, 1000), (1, 3), (6, 1000)])
 def test_large_selected_range_reaches_main_and_subagent_messages(
     tmp_path: Path, offset: int, limit: int
 ) -> None:
@@ -28,21 +29,22 @@ def test_large_selected_range_reaches_main_and_subagent_messages(
         id="read-range",
     )
     result = TOOL.handler(call=call)
-    end = min(offset + limit - 1, len(lines))
+    start = offset + 1
+    end = min(offset + limit, len(lines))
 
-    if offset == 1 and end == len(lines):
-        header = f"Read file {path}, lines {offset}-{end}:"
+    if offset == 0 and end == len(lines):
+        header = f"Read file {path}, lines {start}-{end}:"
     else:
-        header = f"Read file {path}, lines {offset}-{end} of {len(lines)}:"
+        header = f"Read file {path}, lines {start}-{end} of {len(lines)}:"
 
     expected = f"{header}\n" + "\n".join(
-        f"{index}: {lines[index - 1]}" for index in range(offset, end + 1)
+        f"{index}: {lines[index - 1]}" for index in range(start, end + 1)
     )
 
     assert result.status == "ok"
     assert result.output == expected
-    assert result.data["line_count"] == end - offset + 1
-    assert (result.effects[0].start, result.effects[0].end) == (offset, end)
+    assert result.data["line_count"] == end - offset
+    assert (result.effects[0].start, result.effects[0].end) == (start, end)
     context = AgentContext(
         result_cache=ResultCache(),
         tool_catalog=SimpleNamespace(get=lambda **kwargs: None),
@@ -62,7 +64,7 @@ def test_large_selected_range_reaches_main_and_subagent_messages(
 
 
 @pytest.mark.parametrize("suffix", [".csv", ".tsv", ".xlsx"])
-@pytest.mark.parametrize("offset,limit", [(1, 1000), (151, 5), (300, 1000)])
+@pytest.mark.parametrize("offset,limit", [(0, 1000), (150, 5), (299, 1000)])
 def test_table_pagination_uses_all_rows(
     tmp_path: Path, suffix: str, offset: int, limit: int
 ) -> None:
@@ -97,23 +99,21 @@ def test_table_pagination_uses_all_rows(
             args={"path": str(path), "offset": offset, "limit": limit},
         )
     )
-    end = min(offset + limit - 1, len(extracted))
-
-    if offset == 1 and end == len(extracted):
-        expected_body = "\n".join(extracted)
-    else:
-        expected_body = "\n".join(
-            f"{index}: {extracted[index - 1]}" for index in range(offset, end + 1)
-        )
+    start = offset + 1
+    end = min(offset + limit, len(extracted))
+    expected_body = "\n".join(
+        f"{index}: {extracted[index - 1]}" for index in range(start, end + 1)
+    )
 
     assert result.status == "ok"
     assert result.output.split("\n", 1)[1] == expected_body
-    assert result.data["line_count"] == end - offset + 1
-    assert (result.effects[0].start, result.effects[0].end) == (offset, end)
+    assert result.data["line_count"] == end - offset
+    assert (result.effects[0].start, result.effects[0].end) == (start, end)
 
 
 @pytest.mark.parametrize("directory", [False, True])
-def test_read_reports_out_of_bounds_offset(tmp_path: Path, directory: bool) -> None:
+@pytest.mark.parametrize("offset", [1, 2])
+def test_read_reports_out_of_bounds_offset(tmp_path: Path, directory: bool, offset: int) -> None:
     """Reject offsets past the available file lines or directory entries"""
     path = tmp_path / "source"
 
@@ -125,28 +125,45 @@ def test_read_reports_out_of_bounds_offset(tmp_path: Path, directory: bool) -> N
 
     result = TOOL.handler(
         call=ToolCall(
-            command="read", tool_name="read", args={"path": str(path), "offset": 2, "limit": 1}
+            command="read", tool_name="read", args={"path": str(path), "offset": offset, "limit": 1}
         )
     )
     assert result.status == "error"
     assert result.exit_code == 1
-    assert result.output.endswith("Line offset 2 is out of bounds for 1 lines")
+    assert result.output.endswith(f"Line offset {offset} is out of bounds for 1 lines")
 
 
-def test_directory_pagination_returns_sorted_requested_entries(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "offset,limit,expected_output,expected_range,full_content",
+    [
+        (0, 1, "elements 1-1 of 3:\n1: a.txt", (1, 1), False),
+        (1, 1, "elements 2-2 of 3:\n2: b/", (2, 2), False),
+        (2, 1, "elements 3-3 of 3:\n3: c.txt", (3, 3), False),
+        (0, 1000, "3 elements:\na.txt\nb/\nc.txt", (1, 3), True),
+    ],
+)
+def test_directory_pagination_returns_sorted_requested_entries(
+    tmp_path: Path,
+    offset: int,
+    limit: int,
+    expected_output: str,
+    expected_range: tuple[int, int],
+    full_content: bool,
+) -> None:
     """Apply the same line interval to sorted directory entries"""
     (tmp_path / "c.txt").touch()
     (tmp_path / "a.txt").touch()
     (tmp_path / "b").mkdir()
     result = TOOL.handler(
         call=ToolCall(
-            command="read", tool_name="read", args={"path": str(tmp_path), "offset": 2, "limit": 1}
+            command="read", tool_name="read", args={"path": str(tmp_path), "offset": offset, "limit": limit}
         )
     )
     assert result.status == "ok"
-    assert result.output == f"Read directory {tmp_path}, elements 2-2 of 3:\n2: b/"
-    assert result.data["line_count"] == 1
-    assert (result.effects[0].start, result.effects[0].end) == (2, 2)
+    assert result.output == f"Read directory {tmp_path}, {expected_output}"
+    assert result.data["line_count"] == expected_range[1] - expected_range[0] + 1
+    assert (result.effects[0].start, result.effects[0].end) == expected_range
+    assert result.full_content is full_content
 
 
 @pytest.mark.parametrize("directory", [False, True])
@@ -161,7 +178,7 @@ def test_empty_sources_report_zero_lines(tmp_path: Path, directory: bool) -> Non
 
     result = TOOL.handler(
         call=ToolCall(
-            command="read", tool_name="read", args={"path": str(path), "offset": 1, "limit": 1000}
+            command="read", tool_name="read", args={"path": str(path), "offset": 0, "limit": 1000}
         )
     )
     assert result.status == "ok"
@@ -172,3 +189,32 @@ def test_empty_sources_report_zero_lines(tmp_path: Path, directory: bool) -> Non
         assert result.output == f"Read file {path}, 0 lines:"
     assert result.data["line_count"] == 0
     assert (result.effects[0].start, result.effects[0].end) == (0, 0)
+
+
+@pytest.mark.parametrize("offset_args", [{}, {"offset": None}, {"offset": 0}, {"offset": "0"}])
+def test_read_defaults_to_first_line_through_schema(tmp_path: Path, offset_args: dict) -> None:
+    """Normalize omitted and explicit zero offsets before reading the first source line"""
+    path = tmp_path / "source.txt"
+    path.write_text(data="first\nsecond\n", encoding="utf-8")
+    args, error = validate_and_normalize(
+        tool_name="read", args={"path": str(path), **offset_args}, descriptor=TOOL.descriptor
+    )
+    assert error is None
+    assert args == {"path": str(path), "offset": 0, "limit": 1000}
+    result = TOOL.handler(call=ToolCall(command="read", tool_name="read", args=args))
+    assert result.status == "ok"
+    assert result.output == f"Read file {path}, lines 1-2:\n1: first\n2: second"
+    assert result.full_content is True
+
+
+def test_read_schema_rejects_negative_offset(tmp_path: Path) -> None:
+    """Reject negative offsets at the shared schema validation boundary"""
+    args, error = validate_and_normalize(
+        tool_name="read",
+        args={"path": str(tmp_path), "offset": -1},
+        descriptor=TOOL.descriptor,
+    )
+    assert args["offset"] == -1
+    assert error is not None
+    assert "$.offset" in error
+    assert "minimum" in error

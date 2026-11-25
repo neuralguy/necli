@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout.processors import Processor, Transformation
 from prompt_toolkit.layout.utils import explode_text_fragments
@@ -128,7 +129,7 @@ def separator_fragments(status_text: str | None = None):
         tail = current_ui_settings().get(key="symbols.horizontal") * remaining
         parts.append(("class:separator", prefix))
         parts.append(("class:status-text", before))
-        parts.append(("class:bar-filled", filled))
+        parts.extend(to_formatted_text(value=ANSI(value=filled), style="class:bar-filled"))
         parts.append(("class:bar-empty", empty))
         parts.append(("class:status-text", after))
         parts.append(("class:separator", suffix + tail))

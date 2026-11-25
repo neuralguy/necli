@@ -158,27 +158,28 @@ def _slice_lines(
         for line in raw_line.splitlines(keepends=True):
             total += 1
 
-            if offset <= total < offset + limit:
+            if offset < total <= offset + limit:
                 selected.append(line)
 
     if total == 0:
         return "", 0, 0, 0, True
 
-    if offset > total:
+    if offset >= total:
         raise ValueError(f"Line offset {offset} is out of bounds for {total} lines")
 
-    end = min(offset + limit - 1, total)
-    full_content = offset == 1 and end == total
+    start = offset + 1
+    end = min(offset + limit, total)
+    full_content = offset == 0 and end == total
 
     if full_content and not number_full:
         body = "".join(selected)
     else:
         body = "\n".join(
             f"{line_number}: {line.splitlines()[0]}"
-            for line_number, line in enumerate(iterable=selected, start=offset)
+            for line_number, line in enumerate(iterable=selected, start=start)
         )
 
-    return body, offset, end, total, full_content
+    return body, start, end, total, full_content
 
 
 def _read_file_content(
@@ -272,7 +273,7 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
 
 
 def read(call: ToolCall) -> ToolResult:
-    """Read one validated file or directory with a one-based offset and line limit"""
+    """Read one validated file or directory with a zero-based offset and line limit"""
     path_str = call.args["path"]
     offset = call.args["offset"]
     limit = call.args["limit"]
@@ -395,7 +396,7 @@ TOOL = RegisteredTool(
             "properties": {
                 "path": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Absolute or working-directory-relative file or directory path"},
                 "limit": {"type": "integer", "minimum": 1, "description": "Maximum lines to read with a default of 1000", "default": 1000},
-                "offset": {"type": "integer", "minimum": 1, "description": "One-based starting line with a default of 1", "default": 1},
+                "offset": {"type": "integer", "minimum": 0, "description": "Number of lines to skip with a default of 0. Output line numbers start at 1", "default": 0},
             },
             "required": ["path"],
             "additionalProperties": False,

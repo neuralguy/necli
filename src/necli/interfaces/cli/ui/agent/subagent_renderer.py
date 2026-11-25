@@ -56,7 +56,7 @@ def tool_activity(*, call):
 
     if call.tool_name == "read":
         try:
-            start = int(args.get("offset") or 1)
+            start = int(args.get("offset") or 0) + 1
             limit = int(args.get("limit") or 1000)
         except (TypeError, ValueError):
             hint = str(args.get("path", hint))

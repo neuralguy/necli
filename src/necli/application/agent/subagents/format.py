@@ -38,7 +38,7 @@ async def expand_scout_ranges(*, text: str, executor: ToolExecutor, working_dire
         result = await executor.execute(
             call=ToolCall(
                 command=f"read {filename}", tool_name="read",
-                args={"path": filename, "offset": start, "limit": end - start + 1},
+                args={"path": filename, "offset": start - 1, "limit": end - start + 1},
             ),
             working_directory=working_directory,
         )

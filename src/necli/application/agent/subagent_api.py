@@ -241,6 +241,7 @@ class _ApiSubagentRunner:
         dep_context: str = "", brief: str = "", goal_items: tuple[tuple[str, str], ...] = (),
         preset=None, allowed_verify_cwds: tuple[str, ...] = (), max_context_tokens: int = 500_000,
         max_wall_sec: float = 3600.0, wave_size: int = 1, effort: str = "default", code: bool = False,
+        first_response: asyncio.Event | None = None,
     ) -> None:
         """Store required model, prompt, tool, and cancellation collaborators"""
         self.index = index
@@ -274,6 +275,7 @@ class _ApiSubagentRunner:
         self.preset = preset
         self.effort = effort
         self.code = code
+        self.first_response = first_response
 
         if self.effort == "default" and preset is not None:
             self.effort = preset.effort
@@ -391,6 +393,10 @@ class _ApiSubagentRunner:
             on_chunk=on_chunk, event_sink=self.event_sink,
             generation_options={"reasoning_effort": self.effort},
         )
+
+        if self.first_response is not None:
+            self.first_response.set()
+
         _reject_text_tool_calls(text=response.content)
         self._track_usage(usage=response.usage_metadata)
         return response.content, response.tool_calls
@@ -742,6 +748,10 @@ async def run_api_subagents(
         max_concurrency = 30
 
     semaphore = asyncio.Semaphore(value=min(max_concurrency, 30))
+    first_response = asyncio.Event()
+
+    if len(tasks) <= 1 or tasks[0].phase_index == 0:
+        first_response.set()
 
     async def record(*, result: SubagentResult) -> SubagentResult:
         """Capture workspace changes and persist final state before successors run."""
@@ -809,6 +819,9 @@ async def run_api_subagents(
                 raise asyncio.CancelledError
 
             event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="queued", model_label=runner.model_id))
+
+            if runner.index != 0:
+                await first_response.wait()
 
             async with semaphore:
                 event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="started", model_label=runner.model_id))
@@ -940,8 +953,13 @@ async def run_api_subagents(
                 max_context_tokens=max_context_tokens,
                 max_wall_sec=max_wall_sec, wave_size=len(wave.task_indexes),
                 foreground_timeout_seconds=foreground_timeout_seconds, diagnostics=diagnostics,
+                first_response=first_response,
             )
             job = asyncio.create_task(run_one(runner=runner, task=task), name=f"subagent-{index + 1}")
+
+            if index == 0:
+                job.add_done_callback(lambda completed: first_response.set())
+
             controls[index].bind_task(task=job)
             jobs.append((index, job))
 

@@ -283,6 +283,10 @@ def _replay_item(
     if isinstance(p, ArchivedMapping):
         p = p.materialize()
 
+    if kind == "replay_tail_omitted":
+        _out().print(Text(tr(key="sh.replay_tail_omitted", count=p["count"]), style=theme(role="muted")))
+        return
+
     if kind == "history_omitted":
         _out().print(Text(tr(key="sh.history_omitted", count=p["count"]), style=theme(role="muted")))
         return

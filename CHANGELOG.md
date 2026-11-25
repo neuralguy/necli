@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.35.0] — 2026-11-16
+
+Version 3.35 reworks read pagination, bounds replay history, and rebuilds the context indicator
+
+### Added
+
+- **Swarm warms the prompt cache with its first agent**, so later workers reuse the prefix
+
+### Changed
+
+- **`read` offset is zero-based**
+- **`Ctrl+O` history is bounded to a 100k-token tail**
+- **The status line context indicator was rebuilt** with tuned fill thresholds and color bound to the filled squares
+- **Compression instructions moved into the tool description** without a role preamble
+- The reflection prompt is printed to the static area
+- The hidden-line counter is unified across compact output
+
 ## [3.34.1] — 2026-11-11
 
 Version 3.34.1 fixes tool-schema compatibility with Claude and request handling for Anthropic

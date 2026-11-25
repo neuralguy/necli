@@ -4,6 +4,7 @@ from contextlib import suppress
 
 from rich.console import Console
 from rich.markup import escape
+from rich.text import Text
 
 from necli.application.agent.lifecycle_operations import stop_background_subagent_tasks
 from necli.core.models.agent import UserRequest
@@ -617,6 +618,12 @@ async def _handle_reflect(state: InteractiveState) -> None:
     state.msg_num += 1
     reflect_event = format_runtime_event("reflect_task", REFLECT_PROMPT)
     state.session.add_runtime_event(content=reflect_event, model=state.cur_model)
+
+    if state.shell is not None:
+        state.shell.print_static(renderable=Text(REFLECT_PROMPT))
+    else:
+        Console().print(Text(REFLECT_PROMPT))
+
     presenter = create_run_presenter(state=state)
     agent_run = state.agent_run
     agent_context = agent_run.context

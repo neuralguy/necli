@@ -28,9 +28,10 @@ pytestmark = pytest.mark.usefixtures("bound_ui_settings")
 @pytest.mark.parametrize(
     argnames=("tool_name", "arguments", "expected"),
     argvalues=[
-        ("read", {"path": "module.py", "offset": 21, "limit": 5}, "module.py:21-25"),
-        ("read", {"path": "module.py", "offset": "21", "limit": "5"}, "module.py:21-25"),
-        ("read", {"path": "module.py", "offset": "1", "limit": "400"}, "module.py:1-400"),
+        ("read", {"path": "module.py", "offset": 21, "limit": 5}, "module.py:22-26"),
+        ("read", {"path": "module.py", "offset": "21", "limit": "5"}, "module.py:22-26"),
+        ("read", {"path": "module.py", "offset": "0", "limit": "400"}, "module.py:1-400"),
+        ("read", {"path": "module.py", "offset": 0, "limit": 5}, "module.py:1-5"),
         ("read", {"path": "module.py", "offset": "bad", "limit": "5"}, "module.py"),
         ("read", {"path": "module.py", "offset": "1", "limit": {"bad": 1}}, "module.py"),
         ("read", {"path": "module.py", "offset": None, "limit": None}, "module.py:1-1000"),
@@ -83,7 +84,7 @@ def test_read_result_range_reaches_live_and_archived_panels(tmp_path, content):
     """Carry actual read ranges through progress projection and archived task rendering"""
     path = tmp_path / "source.py"
     path.write_text(data=content, encoding="utf-8")
-    call = ToolCall(command="", tool_name="read", args={"path": str(path), "offset": 1, "limit": 1000})
+    call = ToolCall(command="", tool_name="read", args={"path": str(path), "offset": 0, "limit": 1000})
     buffer = SubagentBuffer(index=0, prompt="Task")
     projection = CliAgentProjection()
     projection.subagents["scan"] = (None, [buffer], set())
@@ -134,7 +135,7 @@ def test_read_result_range_reaches_live_and_archived_panels(tmp_path, content):
     assert any("src /Worker/" in line.plain for line in archived._lines)
 
 
-@pytest.mark.parametrize(argnames="offset", argvalues=["1", "bad"])
+@pytest.mark.parametrize(argnames="offset", argvalues=["0", "bad"])
 def test_read_string_arguments_survive_progress_until_schema_validation(tmp_path, offset):
     """Keep raw argument progress safe before centralized validation and file reading"""
     path = tmp_path / "source.py"
@@ -152,7 +153,7 @@ def test_read_string_arguments_survive_progress_until_schema_validation(tmp_path
         assert buffer.tool_events[0].command == str(path)
     else:
         assert error is None
-        assert normalized == {"path": str(path), "offset": 1, "limit": 400}
+        assert normalized == {"path": str(path), "offset": 0, "limit": 400}
         call.args = normalized
         result = read(call=call)
         assert result.status == "ok"
@@ -172,6 +173,6 @@ def test_failed_read_keeps_requested_range_and_error_reason(tmp_path):
     result = read(call=call)
     assert result.status == "error"
     projection.emit(event=SubagentProgressEvent(run_id="scan", index=0, kind="tool_finished", result=result))
-    assert buffer.tool_events[0].command == f"{path}:8-10"
+    assert buffer.tool_events[0].command == f"{path}:9-11"
     assert buffer.tool_events[0].output == f"File not found: {path}"
     assert buffer.tool_events[0].status == "error"

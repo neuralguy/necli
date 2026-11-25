@@ -1,43 +1,77 @@
+from dataclasses import dataclass
+
 from rich.color import Color
-from rich.console import Console, Group
+from rich.console import Console, ConsoleOptions, Group, RenderResult
 from rich.segment import ControlType, Segment, Segments
 from rich.text import Text
 from wcwidth import iter_graphemes
 
+from necli.interfaces.cli.ui.configuration.i18n import t as i18n
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.text_layout import visible_width
+from necli.interfaces.cli.ui.text_styles import styled_count_text
 
 
-def limit_tool_output(
-    *, rows: list, max_chars: int, hint: str, console: Console
-) -> list:
-    """Limit visible result characters while preserving rendered styles and controls"""
+@dataclass
+class HiddenLines:
+    """Render the number of lines omitted from a compact tool result"""
+
+    count: int
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        """Render the localized expansion hint with its hidden-line count"""
+        yield from console.render(
+            renderable=styled_count_text(
+                message=i18n(key="compact.more_lines", n=self.count),
+                n=self.count,
+                prefix="        ",
+                base_style=t(role="dim_text"),
+                number_style=t(role="info"),
+            ),
+            options=options,
+        )
+
+
+def limit_tool_output(*, rows: list, max_chars: int, console: Console) -> list:
+    """Limit visible characters and count omitted wrapped rows and source lines"""
+    content = []
+    hidden_lines = 0
+
+    for row in rows:
+        if isinstance(row, HiddenLines):
+            hidden_lines += row.count
+        else:
+            content.append(row)
+
+    lines = list(Segment.split_lines(segments=console.render(renderable=Group(*content))))
     segments = []
     remaining = max_chars
 
-    for segment in console.render(renderable=Group(*rows)):
-        if segment.control:
-            segments.append(segment)
-            continue
-
-        visible_chars = len(segment.text.replace("\n", ""))
+    for index, line in enumerate(iterable=lines):
+        visible_chars = sum(len(segment.text) for segment in line if not segment.control)
 
         if visible_chars > remaining:
-            for index, character in enumerate(iterable=segment.text):
-                if character == "\n":
-                    continue
+            if remaining:
+                for segment in line:
+                    if segment.control:
+                        segments.append(segment)
+                        continue
 
-                if remaining == 0:
-                    segments.append(Segment(text=segment.text[:index], style=segment.style))
+                    segments.append(Segment(text=segment.text[:remaining], style=segment.style))
+                    remaining -= min(remaining, len(segment.text))
 
-                    if not segment.text[:index].endswith("\n"):
-                        segments.append(Segment.line())
+                    if remaining == 0:
+                        break
 
-                    return [Segments(segments=segments), Text(text=hint, style=t(role="dim_text"))]
+                segments.append(Segment.line())
 
-                remaining -= 1
+            return [
+                Segments(segments=segments),
+                HiddenLines(count=hidden_lines + len(lines) - index),
+            ]
 
-        segments.append(segment)
+        segments.extend(line)
+        segments.append(Segment.line())
         remaining -= visible_chars
 
     return rows

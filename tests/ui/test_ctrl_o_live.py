@@ -16,6 +16,7 @@ from necli.core.models.agent_events import (
     StreamChunkReceived,
     StreamLifecycleEvent,
 )
+from necli.infrastructure.session.token_counter import LocalTokenCounter
 from necli.interfaces.cli.commands import activity_display
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
@@ -63,6 +64,7 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
     """Toggle through real key input without losing or duplicating live output"""
     shell = LiveShell()
     projection = CliAgentProjection()
+    projection.render_store.add_user(text="OLD_PREFIX " * 100_000)
     projection.render_store.add_user(text="question")
     projection.render_store.add(kind="raw_console", payload={"command": "/stats", "output": "Session statistics\n"})
     answer = "\n".join(f"answer-line-{index}" for index in range(80))
@@ -70,6 +72,7 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
     diagnostics = []
     state = SimpleNamespace(
         projection=projection,
+        session=SimpleNamespace(token_counter=LocalTokenCounter()),
         shell=shell,
         agent_queue=SimpleNamespace(busy=True),
         frontend_services=SimpleNamespace(
@@ -139,6 +142,8 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
                     await runner
 
             output = Text.from_ansi(text="".join(shell.output)).plain
+            assert not diagnostics or all(event["level"] != "error" for event in diagnostics)
+            assert "OLD_PREFIX" not in output
             assert output.count("question") == 3
             assert "/stats" not in output
             assert "Session statistics" not in output
