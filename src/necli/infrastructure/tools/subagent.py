@@ -34,7 +34,6 @@ from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolRe
 from necli.core.ports.events import EventSink
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 from necli.application.agent.subagents.specs import build_subagent_task_specs
-from necli.application.presets.roles import selectable_presets
 
 
 class SubagentTool:
@@ -96,7 +95,8 @@ class SubagentTool:
         try:
             tasks, summary = build_subagent_task_specs(
                 args=call.args, mode=self.mode,
-                presets=selectable_presets(self.preset_service.list()),
+                presets={preset.name: preset for preset in self.preset_service.list()
+                         if preset.path is not None and preset.path.parent == self.preset_service.repository.directory},
             )
             for index, task in enumerate(tasks, start=1):
                 if task.model and task.model != "main":
@@ -276,7 +276,7 @@ def _subagent_task_schema(*, phased: bool) -> dict:
     """Expose only the public task contract for the current invocation mode."""
     properties = {
         "label": {"type": "string", "minLength": 1, "pattern": r"\S"},
-        "role": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Built-in role or user-defined /agents role"},
+        "role": {"type": "string", "enum": ["scout", "implement", "verify"], "description": "Worker role. Merge is scheduled automatically"},
         "prompt": {"type": "string", "minLength": 1, "pattern": r"\S"},
         "acceptance": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": r"\S"}},
         "model": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Model ID or main; role defaults apply"},

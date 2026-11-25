@@ -25,7 +25,9 @@ async def execute_and_show_async(
             context.step_tracker.record(result=result, working_dir=context.working_dir, file_state=context.file_state)
             results.append(result)
 
-            if context._turn_stats is not None:
+            descriptor = context.tool_catalog.get(name=call.tool_name)
+
+            if context._turn_stats is not None and (descriptor is None or descriptor.category != "control"):
                 context._turn_stats.add_tool_call(duration=result.elapsed)
 
         return results

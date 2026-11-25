@@ -358,7 +358,7 @@ def _replay_item(
 
         _out().print()
         header = _finished_header(elapsed=elapsed, outcome=outcome)
-        details = Text("   ⎿  ", style=theme(role="dim_text"))
+        details = Text("  ⎿ ", style=theme(role="dim_text"))
         details.append(f"{ai_requests} ⟳", style=theme(role="fg_primary"))
         details.append(" · ", style="dim")
         details.append(f"{calls} ⚒︎", style=theme(role="fg_primary"))

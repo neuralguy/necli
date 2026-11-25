@@ -92,7 +92,7 @@ TOOL = RegisteredTool(
             allowed_modes=frozenset({AgentMode.AGENT}),
             scheduling="serial",
             stream_phase="inline",
-            allowed_roles=frozenset({"implementer"}),
+            allowed_roles=frozenset({"implement"}),
             streamed_write_capable=True,
         ),
         category="files",

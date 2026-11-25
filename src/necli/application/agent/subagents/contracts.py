@@ -11,25 +11,8 @@ ROLE_HEADINGS: dict[str, tuple[str, ...]] = {
     "verify": ("CHECKED", "GOAL", "OUTSTANDING"),
     "merge": (),
 }
-ROLE_ALIASES = {"implementer": "implement", "verifier": "verify"}
 _HEADING = re.compile(r"^\s*(?:#{1,6}\s+)?(?:\*\*([A-Z][A-Z0-9_ ]*):?\*\*|([A-Z][A-Z0-9_ ]*))\s*:?\s*$")
 _GOAL_ID = re.compile(r"^\s*(?:[-*]\s*)?\[(\d+\.\d+)\](?:\s|$)")
-
-
-def base_role(role: str) -> str:
-    """Resolve temporary legacy role identifiers during the API migration."""
-    return ROLE_ALIASES.get(role, role)
-
-
-def effective_headings(*, role: str, headings: Sequence[str] | None = None) -> tuple[str, ...]:
-    """Honor custom headings without weakening a verifier's mandatory contract."""
-    base = ROLE_HEADINGS.get(base_role(role), ())
-    if headings is None:
-        return base
-    if base_role(role) != "verify":
-        return tuple(headings)
-    # Preserve the author's order where possible, append missing mandatory sections.
-    return tuple(headings) + tuple(header for header in base if header not in headings)
 
 
 def _sections(answer: str, headings: Sequence[str]) -> dict[str, list[str]]:
@@ -50,20 +33,19 @@ def _sections(answer: str, headings: Sequence[str]) -> dict[str, list[str]]:
 def validate_final_answer(
     answer: str, *, role: str,
     goal_ids: Sequence[str] | None = None,
-    headings: Sequence[str] | None = None,
 ) -> tuple[str, ...]:
     """Validate structural headings and, when supplied, exact GOAL criterion coverage.
 
     Intentionally does not judge semantic correctness: a heading-only contract
     cannot prove that a verifier actually ran a command or found every defect.
     """
-    required = effective_headings(role=role, headings=headings)
+    required = ROLE_HEADINGS[role]
     if not required:
         return ()
 
     sections = _sections(answer, required)
     issues = [f"missing heading {header}" for header in required if header not in sections]
-    if goal_ids is not None and base_role(role) == "verify" and "GOAL" in sections:
+    if goal_ids is not None and role == "verify" and "GOAL" in sections:
         observed = [_GOAL_ID.match(line) for line in sections["GOAL"]]
         actual = [match.group(1) for match in observed if match]
         expected = list(goal_ids)
@@ -86,7 +68,6 @@ class FinalAnswerGuard:
     """Require a correctly formatted final answer, nudging at most three times."""
     role: str
     goal_ids: Sequence[str] | None = None
-    headings: Sequence[str] | None = None
     max_nudges: int = 3
     nudges: int = 0
     pending_message: str | None = None
@@ -98,16 +79,16 @@ class FinalAnswerGuard:
         if called_tools:
             self.nudges = 0
             return True
-        issues = validate_final_answer(text, role=self.role, goal_ids=self.goal_ids, headings=self.headings)
+        issues = validate_final_answer(answer=text, role=self.role, goal_ids=self.goal_ids)
         if not issues:
             return False
         if self.nudges >= self.max_nudges:
             self.failed_reason = "invalid_final_answer: " + "; ".join(issues)
             return False
         self.nudges += 1
-        required = effective_headings(role=self.role, headings=self.headings)
+        required = ROLE_HEADINGS[self.role]
         self.pending_message = (
-            "Continue the task with the appropriate tool call, or give your final answer "
+            "Continue the task with the appropriate tool call, or call finish with text containing your final answer "
             "in the required format. Required standalone headings: " + ", ".join(required)
             + ". Format errors: " + "; ".join(issues)
             + f". Correction {self.nudges}/{self.max_nudges}."

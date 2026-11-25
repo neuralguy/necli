@@ -99,7 +99,7 @@ TOOL = RegisteredTool(
             },
             "required": ["queries"],
         },
-        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implementer", "mentor"})),
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implement", "scout", "verify"})),
         category="network",
         result_kind="search_results",
     ),

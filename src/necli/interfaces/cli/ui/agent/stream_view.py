@@ -222,7 +222,7 @@ def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | 
     expanded = is_block_full(block_name="reasoning", compact=not is_expanded_preview())
     header = Text()
     header.append(f"{emoji} {label}", style=t(role="dim_alt"))
-    prefix = ui_for_render().get("symbols.summary_prefix", "⎿  ")
+    prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ")
 
     try:
         terminal_width = os.get_terminal_size().columns
@@ -249,7 +249,7 @@ def render_reasoning_panel(text: str, streaming: bool = False, elapsed: float | 
             terminal_width=terminal_width,
             available=available,
         )
-        summary = Text("   " + prefix, style=muted)
+        summary = Text("  " + prefix, style=muted)
         summary.append_text(formatted[: len(preview)])
 
         if expand_hint is not None:

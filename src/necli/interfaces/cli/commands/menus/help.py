@@ -52,7 +52,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
     """Return a practical description for one registered command"""
     if localization.get_lang() == "ru":
         descriptions = {
-            "/new": "Начать новый диалог с пустым контекстом. Текущая сессия сохранится и останется доступной через /sessions",
+            "/new": "Начать новый диалог с пустым контекстом и очистить экран и историю прокрутки терминала. Текущая сессия сохранится и останется доступной через /sessions",
             "/branch": "Создать отдельную копию текущего диалога. Подходит для эксперимента, который не должен менять дальнейшую историю исходной сессии",
             "/commit": "Передать текущие изменения фоновому агенту, который проверит diff и создаст один или несколько git-коммитов. После команды можно продолжать диалог",
             "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset",
@@ -68,7 +68,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/permissions": "Настроить, какие действия инструментов разрешать без вопроса, запрещать или каждый раз подтверждать",
             "/tools": "Посмотреть доступные агенту инструменты и включить или отключить каждый из них",
             "/skills": "Посмотреть и настроить дополнительные инструкции для специальных задач. Можно создавать свои навыки и отключать ненужные",
-            "/agents": "Создать или изменить профиль субагента с постоянными инструкциями и выбранной моделью",
+            "/agents": "Пользовательские профили в .data/agents: дополнительные инструкции и модель без отображения встроенных ролей",
             "/themes": "Выбрать цветовую тему терминала или вручную изменить отдельные цвета интерфейса",
             "/plan": "Свернуть или развернуть панель текущего плана. Сами шаги и их состояния команда не меняет",
             "/help": "Открыть эту справку. Сначала выберите раздел, затем переключайте его страницы стрелками ← и →",
@@ -81,7 +81,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
         }
     else:
         descriptions = {
-            "/new": "Start a clean conversation. The current session remains saved and can be reopened through /sessions",
+            "/new": "Start a clean conversation and clear the terminal screen and scrollback. The current session remains saved and can be reopened through /sessions",
             "/branch": "Create an independent copy of the current conversation before exploring a different direction",
             "/commit": "Send current changes to a background agent that reviews the diff and creates one or more Git commits",
             "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset",
@@ -97,7 +97,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/permissions": "Choose which tool actions run automatically, are denied, or require confirmation",
             "/tools": "Inspect registered tools and enable or disable each one",
             "/skills": "Manage reusable instruction packages for specialized tasks and create your own skills",
-            "/agents": "Create or edit a subagent preset with stable instructions and an optional model",
+            "/agents": "Manage user profiles in .data/agents with supplemental instructions and an optional model, excluding bundled roles",
             "/themes": "Choose a terminal color theme or customize individual interface colors",
             "/plan": "Expand or collapse the current task-plan panel without changing its steps",
             "/help": "Open this help. Choose a section first, then move through its pages with Left and Right",
@@ -276,10 +276,6 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "web_search находит свежие источники и показывает краткие результаты. web_fetch загружает полный текст выбранных страниц для проверки деталей",
                     ),
                     _item(
-                        "image_search",
-                        "Ищет изображения и сохраняет выбранные результаты в assets/images, чтобы их можно было использовать в проекте или документе",
-                    ),
-                    _item(
                         "docx и pptx",
                         "Создают и редактируют настоящие документы Word и презентации PowerPoint. PPTX также можно проверить и отрисовать для визуального контроля",
                     ),
@@ -337,7 +333,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Пресеты и изоляция",
                     _item(
                         "/agents",
-                        "Создаёт и редактирует готовые профили субагентов. В профиле хранятся инструкции и, при необходимости, выбранная модель",
+                        "Редактирует инструкции и модель для фиксированных ролей scout, implement, verify и merge. Права и формат ответа роли не меняются",
                     ),
                     _item(
                         "Общий рабочий каталог",
@@ -580,7 +576,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 ),
                 _page(
                     "Web, office, and access",
-                    _item("Web", "Search for current sources, fetch specific pages, or find and download images into assets/images"),
+                    _item("Web", "Search for current sources or fetch specific pages"),
                     _item("DOCX and PPTX", "Create and edit real Word documents and PowerPoint presentations, then inspect or render them for verification"),
                     _item("/tools", "Enable or disable registered tools. A disabled tool cannot be called by the model"),
                     _item("/permissions", "Choose which tools run automatically, are denied, or require confirmation for the session, process, or permanently"),
@@ -597,7 +593,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("Use them for large scopes", "Delegate a broad investigation or independent areas of work, not a small edit in one place"),
                     _item("Parallel tasks", "Tasks in the same wave must own different files because they write directly to the shared working directory by default"),
                     _item("Phases and dependencies", "Phases run in order, tasks inside a phase run in parallel, and depends_on waits for earlier tasks. Set include_dependency_context=true to pass their complete results forward"),
-                    _item("Presets", "/agents manages reusable roles, instructions, and optional model choices for specialized workers"),
+                    _item("Presets", "/agents manages instructions and model choices for fixed scout, implement, verify and merge roles without changing permissions or output contracts"),
                 ),
                 _page(
                     "Isolation and progress",

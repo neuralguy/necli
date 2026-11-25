@@ -422,7 +422,7 @@ TOOL = RegisteredTool(
             "required": ["path"],
             "additionalProperties": False,
         },
-        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implementer", "scout", "verifier", "mentor"})),
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implement", "scout", "verify", "merge"})),
         category="files",
         result_kind="file_content",
     ),

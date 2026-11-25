@@ -313,6 +313,11 @@ class ApplicationModelConversation:
         """Complete pending call-result pairs in this application session"""
         return close_pending_native_tool_calls(api_session=self._session, reason=reason)
 
+    def record_tool_results(self, *, results: tuple[dict, ...]) -> None:
+        """Close the terminal native tool batch with its actual results"""
+        pending = _pending_native_tool_calls(messages=self._session.messages)
+        self._session.messages.extend(build_native_tool_messages(pending_calls=pending, tool_results=list(results)))
+
     async def events(self, *, request: ModelRequest):
         """Stream callbacks and terminal metadata from the application invocation service"""
         queue = asyncio.Queue()

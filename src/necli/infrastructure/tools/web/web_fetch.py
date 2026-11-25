@@ -178,7 +178,7 @@ TOOL = RegisteredTool(
             },
             "required": ["urls"],
         },
-        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implementer", "mentor"})),
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implement", "verify"})),
         category="network",
         result_kind="page",
     ),

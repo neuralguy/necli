@@ -369,7 +369,7 @@ def _compact_preview_content(
 
         out.append(
             Text(
-                f"   {ui_for_render().get('symbols.summary_prefix', '⎿  ')}{_i18n(key='compact.lines_n', n=n)}",
+                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ')}{_i18n(key='compact.lines_n', n=n)}",
                 style=t(role="info"),
             )
         )
@@ -519,7 +519,7 @@ def _compact_preview_content(
         if len(queries) < 2:
             return None
 
-        indent = "   "
+        indent = "  "
 
         if not is_block_expanded(block_name=tool_name):
             return [
@@ -546,23 +546,6 @@ def _compact_preview_content(
 
     if tool_name == "lsp_references" and result is not None and result.status == "ok":
         return result_list_preview(result=result, expanded=is_block_expanded(block_name="lsp_references"), ui=_render_dependencies()[0])
-
-    if tool_name == "image_search" and result is not None and result.status == "ok":
-        if not is_block_expanded(block_name=tool_name):
-            return None
-
-        output = (result.output or "").strip()
-
-        if not output:
-            return None
-
-        lines = output.split("\n")
-        out: list = []
-
-        for ln in lines:
-            out.append(Text(f"   {ln}"))
-
-        return out
 
     if tool_name == "memory" and result is not None and result.status == "ok":
         if args.get("action") == "list":
@@ -611,7 +594,7 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
             else:
                 suffix = str(requested_lines)
 
-        line = Text(f"   {ui_for_render().get('symbols.summary_prefix', '⎿  ')}", style=t(role="info"))
+        line = Text(f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ')}", style=t(role="info"))
         line.append(
             _relative_display_path(path=path, workdir=get_working_dir()),
             style=_renderer_file_link_style(raw_path=path, base_color="info", resolve_path=resolve_path),
@@ -639,7 +622,7 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
         return None
 
     out: list = []
-    indent = "   "
+    indent = "  "
 
     for i, txt in enumerate(info_texts):
         if i == 0:
@@ -706,7 +689,7 @@ def _compact_memory_preview(result: ToolResult) -> list | None:
     if meta_parts:
         out.append(
             Text(
-                f"   {ui_for_render().get('symbols.summary_prefix', '⎿  ')}{', '.join(meta_parts)}",
+                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ')}{', '.join(meta_parts)}",
                 style=t(role="info"),
             )
         )
@@ -766,7 +749,7 @@ def _compact_memory_catalog_preview(result: ToolResult) -> list | None:
 
     for i, line in enumerate(head):
         if i == 0:
-            prefix = ui_for_render().get("symbols.summary_prefix", "⎿  ")
+            prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ")
             style = t(role="info")
         else:
             prefix = "   "
@@ -774,7 +757,7 @@ def _compact_memory_catalog_preview(result: ToolResult) -> list | None:
 
         out.append(
             Text(
-                f"   {prefix}{line}",
+                f"  {prefix}{line}",
                 style=style,
             )
         )
@@ -839,7 +822,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
 
         out.append(
             Text(
-                f"   {ui_for_render().get('symbols.summary_prefix', '⎿  ')}{summary}",
+                f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ')}{summary}",
                 style=t(role="warning"),
             )
         )
@@ -1390,10 +1373,10 @@ def _show_tool_compact(
 
         for i, line in enumerate(lines):
             if single:
-                indent = "   "
-                prefix = ui_for_render().get("symbols.summary_prefix", "⎿  ")
+                indent = "  "
+                prefix = ui_for_render().get("symbols.summary_prefix", "⎿ ")
             else:
-                indent = "   "
+                indent = "  "
 
                 if i == len(lines) - 1:
                     prefix = ui_for_render().get("symbols.tree_last", "└─ ")
@@ -1529,7 +1512,7 @@ def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
         return
 
     if is_block_expanded(block_name=synthetic_name):
-        indent = "   "
+        indent = "  "
 
         for i, (path, suffix) in enumerate(info_items):
             if i == 0:
@@ -1550,7 +1533,7 @@ def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
 
             parts.append(line)
     else:
-        indent = "   "
+        indent = "  "
 
         if names == {"read"}:
             count_key = "compact.files_n"

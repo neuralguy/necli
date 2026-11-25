@@ -13,8 +13,7 @@ from necli.application.agent.subagents.scheduler import SubagentScheduler, subag
 from necli.application.agent.subagents.changes import TaskChanges
 from necli.application.agent.subagents.contracts import FinalAnswerGuard
 from necli.application.agent.subagents.roles import role_has_tool, verification_check_tool
-from necli.application.presets.roles import output_headings
-from necli.application.agent.loop_kernel import LoopPolicy, LoopStop, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView
+from necli.application.agent.loop_kernel import LoopPolicy, LoopStop, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView, finish_text, has_work_calls
 from necli.application.context_pruner import prune_messages
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.presets.service import AgentPresetService
@@ -169,7 +168,7 @@ def resolve_subagent_task_model(
             routes=routes, providers=providers,
         )
 
-    if model_route == "main" or role not in ("scout", "verify", "verifier"):
+    if model_route == "main" or role not in ("scout", "verify"):
         return default_provider_id, default_model_id
 
     return resolve_subagent_model(
@@ -223,7 +222,6 @@ class _ApiSubagentRunner:
         self.brief = brief
         self.goal_items = goal_items
         self.preset = preset
-        self.output_headings = output_headings(preset.body) if preset is not None else None
         self.allowed_verify_cwds = frozenset(str(Path(folder).resolve()) for folder in allowed_verify_cwds)
         self.max_context_tokens = max_context_tokens
         self.max_wall_sec = max_wall_sec
@@ -269,7 +267,6 @@ class _ApiSubagentRunner:
             brief=self.brief, goal_items=self.goal_items,
             scratchpad_path=str(self.store.shared_path), scratchpad_content="", role=self.role,
             foreground_timeout_seconds=self.foreground_timeout_seconds,
-            output_headings=self.output_headings,
         )
         return self.prompt_builder.build(context=context) + extension
 
@@ -390,7 +387,9 @@ class _ApiSubagentRunner:
                 execution_dir = Path(requested_dir)
 
             self.changes.before_tool(call, writable=descriptor.policy.streamed_write_capable)
-            self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind="tool_started", call=call, iteration=self.iterations - 1, model_label=self.model_id))
+            if descriptor.category != "control":
+                self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind="tool_started", call=call, iteration=self.iterations - 1, model_label=self.model_id))
+
             start = time.monotonic()
 
             try:
@@ -401,7 +400,8 @@ class _ApiSubagentRunner:
             results.append(result)
             if self.role == "verify" and verification_check_tool(call.tool_name) and result.status == "ok":
                 self.observed_checks += 1
-            self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind="tool_finished", call=call, result=result, elapsed=time.monotonic() - start, iteration=self.iterations - 1, model_label=self.model_id))
+            if descriptor.category != "control":
+                self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind="tool_finished", call=call, result=result, elapsed=time.monotonic() - start, iteration=self.iterations - 1, model_label=self.model_id))
 
         return results
 
@@ -442,7 +442,7 @@ class _ApiSubagentRunner:
         self.messages.append(HumanMessage(content=self.prompt))
         return await self._run_kernel()
 
-    async def _run_kernel(self) -> tuple[str, int, str | None]:
+    async def _run_kernel(self, *, enforce_role_contract: bool = True) -> tuple[str, int, str | None]:
         """Adapt the auxiliary session to the common model and tool loop"""
         runner = self
 
@@ -481,8 +481,7 @@ class _ApiSubagentRunner:
 
             def append_assistant_only(self, *, response: AIMessage) -> None:
                 """Supply bounded correction feedback for malformed final responses."""
-                if guard.pending_message is not None:
-                    runner.messages.append(HumanMessage(content=guard.pending_message))
+                runner.messages.append(HumanMessage(content="Continue executing the task or end the turn by calling finish with the final text"))
 
             def append_tool_results(self, *, native_calls: list[dict], results: list[ToolResult], calls: list[ToolCall]) -> None:
                 """Append native results in call order"""
@@ -505,18 +504,36 @@ class _ApiSubagentRunner:
 
             def should_continue(self, *, response: AIMessage, calls: list[ToolCall]) -> bool:
                 """Continue after tools or recoverable final-answer violations."""
-                return guard.should_continue(text=response.content, called_tools=bool(calls))
+                if guard is not None and has_work_calls(calls=calls, catalog=runner.catalog):
+                    guard.should_continue(text=response.content, called_tools=True)
+
+                return True
 
             def after_tools(self, *, response: AIMessage, calls: list[ToolCall], results: list[ToolResult]):
-                """Continue after appending executed results"""
-                return None
+                """Validate explicit completion after appending executed results"""
+                text = finish_text(results=results)
 
-        guard = FinalAnswerGuard(
-            role=runner.role,
-            goal_ids=[criterion_id for criterion_id, _ in runner.goal_items]
-                     if runner.role == "verify" else None,
-            headings=runner.output_headings,
-        )
+                if text is None:
+                    return None
+
+                response.content = text
+
+                if guard is not None and guard.should_continue(text=text, called_tools=False):
+                    runner.messages.append(HumanMessage(content=guard.pending_message))
+                    return None
+
+                return LoopStop(reason="complete")
+
+        guard = None
+
+        if enforce_role_contract:
+            goal_ids = None
+
+            if runner.role == "verify":
+                goal_ids = [criterion_id for criterion_id, _ in runner.goal_items]
+
+            guard = FinalAnswerGuard(role=runner.role, goal_ids=goal_ids)
+
         adapter = Adapter()
 
         try:
@@ -537,7 +554,7 @@ class _ApiSubagentRunner:
 
         if outcome.stop_reason in {"wall", "context", "timeout"}:
             error = f"budget:{outcome.stop_reason}"
-        elif guard.failed_reason:
+        elif guard is not None and guard.failed_reason:
             error = guard.failed_reason
 
         if self.emit_terminal_event:

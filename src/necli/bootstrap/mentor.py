@@ -47,7 +47,7 @@ def make_mentor_session_factory(
                     f"Today's date: {datetime.now().strftime('%a %b %d %H:%M:%S %Y')}"
                 ),
                 event_sink=event_sink, run_id=run_id, control=control,
-                lease=None, role="mentor", project_root=working_dir,
+                lease=None, role="verify", project_root=working_dir,
                 model_access=model_access,
                 prompt_assembler=prompt_assembler_factory(model=ModelSelection(
                     provider_id=mentor.provider_id, model_id=mentor.model_id,
@@ -55,7 +55,7 @@ def make_mentor_session_factory(
                 prompt_builder=prompt_builder,
                 build_system_extension=build_subagent_system_extension,
                 catalog=catalog,
-                executor=executor_factory(control=control, role="mentor"),
+                executor=executor_factory(control=control, role="verify"),
                 store=store,
                 foreground_timeout_seconds=SUBAGENT_FOREGROUND_TIMEOUT_SECONDS,
                 diagnostics=diagnostics,

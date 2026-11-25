@@ -98,10 +98,10 @@ These directories contain concrete integrations, storage implementations, extern
 - **`infrastructure/session/`** — `__init__.py`, `notes.py`, `token_counter.py`, `tokens.py`; token counting and notes
 - **`infrastructure/skills/`** — `__init__.py`, `filesystem.py`; skill repository
 - **`infrastructure/subagents/`** — `__init__.py`, `progress.py`; subagent progress integration
-- **`infrastructure/tools/`** — `__init__.py`, `catalog.py`, `executor.py`, `lsp_client.py`, `mcp_client.py`, `memory_tool.py`, `plan.py`, `poll.py`, `shell.py`, `skill_tool.py`, `subagent.py`; built-in handlers, dynamic integrations and execution adapters
+- **`infrastructure/tools/`** — `__init__.py`, `catalog.py`, `executor.py`, `lsp_client.py`, `mcp_client.py`, `memory_tool.py`, `plan.py`, `poll.py`, `finish.py`, `shell.py`, `skill_tool.py`, `subagent.py`; built-in handlers, dynamic integrations and execution adapters
 - **`infrastructure/tools/files/`** — `__init__.py`, `create_file.py`, `docx_tool.py`, `grep.py`, `patch.py`, `permission.py`, `pptx_tool.py`, `read.py`; file and document tools
 - **`infrastructure/tools/runtime/`** — `__init__.py`, `arg_validation.py`, `background.py`, `cancellation.py`, `catalog.py`, `expand_result.py`, `result_cache.py`; tool registry, validation, cancellation and background services
-- **`infrastructure/tools/web/`** — `__init__.py`, `image_search.py`, `web_fetch.py`, `web_search.py`; web and image search
+- **`infrastructure/tools/web/`** — `__init__.py`, `web_fetch.py`, `web_search.py`; web search and page fetching
 - **`infrastructure/workspace/`** — `__init__.py`, `git.py`, `ranges.py`; Git worktree and isolated-workspace management
 
 ### 1.6 Interface packages
@@ -129,9 +129,7 @@ These files are packaged content, not runtime state; user-owned versions of prom
 
 - **`resources/`** — `__init__.py`
 - **`resources/bundle/`** — `__init__.py`
-- **`resources/bundle/agents/audit/`** — `AGENT.md`
-- **`resources/bundle/agents/implement/`** — `AGENT.md`
-- **`resources/bundle/agents/research/`** — `AGENT.md`
+- **`resources/bundle/agents/scout/`**, **`implement/`**, **`verify/`**, **`merge/`** — fixed role prompts in `AGENT.md`
 - **`resources/bundle/locales/`** — `__init__.py`, `en.py`, `ru.py`
 - **`resources/bundle/skills/default/deep-research/`** — `SKILL.md`
 - **`resources/bundle/skills/default/docx-mastery/`** — `SKILL.md`
@@ -408,7 +406,7 @@ The central execution abstraction is `application/agent/loop_kernel.py:ModelTool
 
 `RunProfile` bundles these collaborators; `RunBudget` supplies an optional iteration ceiling; `ToolCatalogView` provides the effective registered schemas. On each iteration the loop checks stop policy, requests a response, appends it, extracts native tool calls, executes them as required, appends results, and decides whether to continue. It does not contain Telegram or terminal widgets.
 
-`application/agent/engine.py:AgentEngine` prepares and finalizes a turn around that loop. `AgentRun` (`application/agent/runner.py`) owns the execution context, events and close operation. Main-agent policy and streaming support live in adjacent `application/agent` modules. An absent `max_iterations` represents an unbounded main run; actual completion still depends on the model and cancellation policies.
+`application/agent/engine.py:AgentEngine` prepares and finalizes a turn around that loop. `AgentRun` (`application/agent/runner.py`) owns the execution context, events and close operation. Main-agent policy and streaming support live in adjacent `application/agent` modules. An absent `max_iterations` represents an unbounded main run. Main agents can complete ordinary conversation with one text message before any tool call in the current turn. After a tool call, and for working subagents, completion requires a successful `finish` tool call with a required string `text`, which supplies the final user-visible answer. Completion text is rendered as an ordinary assistant answer before the work summary. The control call is not displayed as a tool or counted as a work-tool invocation. Plain assistant text after a tool call receives a reminder to continue the task or call `finish`. Stop hooks and subagent answer contracts still apply to explicit completion. Cancellation, failures and resource budgets remain independent stop conditions
 
 ### 6.2 Request and response normalization
 
@@ -432,7 +430,7 @@ Cancellation can arrive from the terminal, a frontend command, a running tool or
 
 The interactive UI presents one active `Working` region with time, request/tool activity and token usage. Background shell processes and subagent runs appear as independently cancellable work. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
 
-The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
+The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
 
 ## 7. Tool system
 
@@ -458,7 +456,6 @@ The `shell` tool accepts `background=true`. The agent receives an initial job re
 | `patch_file` | Apply precise file changes | `infrastructure/tools/files/patch.py` |
 | `web_search` | Search the web | `infrastructure/tools/web/web_search.py` |
 | `web_fetch` | Retrieve and extract web pages | `infrastructure/tools/web/web_fetch.py` |
-| `image_search` | Find and save a selected image result | `infrastructure/tools/web/image_search.py` |
 | `docx` | Create, inspect and edit Word documents | `infrastructure/tools/files/docx_tool.py` |
 | `pptx` | Create, inspect, edit, render and validate slides | `infrastructure/tools/files/pptx_tool.py` |
 | `lsp_references` | Query language-server references and related source information | `infrastructure/tools/lsp_client.py` |
@@ -552,7 +549,7 @@ Each task has its own model conversation, prompt, execution state, result and ca
 
 ### 9.2 Roles and model routing
 
-A task may select a built-in or custom role. The default is `implement`
+A task selects `scout`, `implement` or `verify`. The default is `implement`. `merge` is scheduled automatically
 
 | Role | Goal | Default model route |
 |---|---|---|
@@ -563,7 +560,7 @@ A task may select a built-in or custom role. The default is `implement`
 
 The shared role capability matrix controls exposed and executable tools. Scout has read, grep and web search. Implement has read, grep, shell, patch_file, create_file and expand_tool_result. Verify has read, grep, shell and expand_tool_result but no file-editing tools. Automatic merge has read, grep, patch and shell. Merge cannot be scheduled explicitly
 
-An explicit `model` ID or `"main"` and an optional preset model override default routing. Custom roles are selected through `role` and inherit their preset's `base: scout | implement | verify` contract. Presets live in `agents/<name>/AGENT.md` and are managed with `/agents`. Load the mode-specific subagents skill before delegation and reload it after switching modes
+An explicit `model` ID or `"main"` and an optional role profile model override default routing. Only `scout`, `implement`, `verify` and automatic `merge` exist. Their prompts live in `resources/bundle/agents/<role>/AGENT.md`. `/agents` manages additional instructions and model choices for fixed roles, without changing their permissions or answer contracts. Load the mode-specific subagents skill before delegation and reload it after switching modes
 
 ### 9.3 Input forms and dependencies
 
@@ -695,9 +692,9 @@ Inspect changed files, run focused tests, and report concrete defects
 
 ### 11.3 Subagent presets
 
-Bundled roles and user presets are listed together, with user presets taking precedence by name. User presets live in `agents/<name>/AGENT.md`, with `name`, `description`, optional `model`, and `base` in frontmatter. An omitted base defaults to `implement`. Select a custom preset by its name in the task's `role` field, not through a separate `preset` argument. Its base must be `scout`, `implement` or `verify` and determines permissions, model defaults and pipeline requirements
+`/agents` lists only user profiles stored in `.data/agents/<role>/AGENT.md` under the configured data root, with `name`, `description` and optional `model` in frontmatter. Bundled roles are not listed and remain available without a user profile. The list is empty until a user profile exists. Only profiles for `scout`, `implement`, `verify` and `merge` are listed. Old profiles with other names are ignored, not deleted
 
-Built-in names `scout`, `implement`, `verify` and `merge` are reserved. `/agents` asks for a base role when creating a profile, defaulting to implement. Existing profiles can be changed by editing their frontmatter. An optional `## Output format` section declares unique uppercase final-answer headings. A verify preset must retain `CHECKED`, `GOAL` and `OUTSTANDING`. The chosen preset is snapshotted before execution so later edits cannot change an active task's contract
+`/agents` creates or edits a profile for a fixed role. Profiles supplement the bundled role prompt and cannot override tool permissions, pipeline requirements or final-answer headings. The chosen profile is snapshotted before execution so later edits cannot change an active task's instructions
 
 ### 11.4 Custom model-role prompts
 
@@ -737,7 +734,7 @@ The authoritative command list is `interfaces/cli/commands/definitions/catalog.p
 
 | Command | Purpose |
 |---|---|
-| `/new` | Start a fresh chat/session |
+| `/new` | Start a fresh chat/session, clear the terminal and scrollback, and show the welcome panel at the top |
 | `/branch` | Fork current session history |
 | `/commit` | Generate and apply a Git commit with optional hint |
 | `/git` | Git status, change inspection and Git actions |

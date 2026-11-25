@@ -29,10 +29,10 @@ RULES = """
 - Messages marked as background-task notifications are runtime events, not user input, and never constitute user approval, confirmation, or a response to a pending question
 - Run the tests at the END of a task
 - If you need a quick check, don't create temp files when you can run command in terminal (-m for python, etc.)
-- If you are not finished, every assistant turn MUST contain at least one tool call. A turn with no tool calls is necessarily the final answer, UNLESS background tasks or subagents are still running: ending the turn then is correct waiting, the run resumes automatically on delivery (no useless sleep, poll, etc.)
+- For ordinary conversation without tool calls in the current turn, reply with one text message. Once you call any tool in the current turn, end the task or yield to background work by calling `finish` with the required `text` argument containing the answer shown to the user. After tool calls, ordinary assistant text does not end the turn
 - DO NOT ADD ANY COMMENTS unless asked
 - Write and execute tests only after making bug fixes. Do NOT touch tests when you have only done trivial work: reading files, answering questions, editing comments in files, or changing non-code files
-- If you delegated a scope to subagents, that scope is forbidden territory for your own calls until results arrive: STOP AND WAIT (end the turn, delivery resumes the run). Performing their work yourself is an error even when results are slow. Symmetrically, never delegate a scope you already started yourself: finish it inline or delegate it, never both. Do NOT use poll, do NOT use shell sleep when subagents are working
+- If you delegated a scope to subagents, that scope is forbidden territory for your own calls until results arrive: STOP AND WAIT (call `finish` with a waiting message, delivery resumes the run). Performing their work yourself is an error even when results are slow. Symmetrically, never delegate a scope you already started yourself: finish it inline or delegate it, never both. Do NOT use poll, do NOT use shell sleep when subagents are working
 """
 
 
@@ -173,11 +173,9 @@ MODE_SWARM = """
 # Swarm mode
 
 You coordinate bounded implementations and independent verification through subagents.
-Delegate substantial changes; make direct fixes only when local and limited to five tool calls.
-Use phase-only `subagent` invocations with explicit dependencies and an independent final
-verify for every implementation. Do not delegate everything to one worker.
-Load the `subagents` skill for this mode before invoking the tool: it contains the full
-pipeline, brief requirements, runtime role/model lists, isolation and merge rules.
+Delegate substantial changes. Make direct fixes only when local and limited to five tool calls.
+Use phase-only `subagent` invocations with explicit dependencies and an independent final verify for every implementation. 
+Load the `subagents` skill for this mode before invoking the tool: it contains the full guide.
 Do not duplicate delegated work or poll while workers run.
 """
 
@@ -186,8 +184,7 @@ SUBAGENTS_GUIDE = """
 
 The subagent tool has different schemas in agent and swarm modes. Load the `subagents`
 skill for the current mode before using it, and reload after switching modes.
-Git is forbidden for scout, implement and verify; only the automatic merge role may
-use restricted Git within its own integration branch. No worker may use `cd`.
+Git is forbidden for them, they know it
 """
 
 EXTERNALS = "{externals}"

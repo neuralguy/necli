@@ -50,7 +50,7 @@ Write a separate numbered task clause for **every** worker in the phase. State d
 
 Choose roles according to need, typically **scout → implement → verify** per logical task or group. A scout must return directly relevant file paths, line ranges and imports so the implementer can inspect indicated code and act without a second full investigation. An implementer receives complete final replies of explicit predecessors, and the runtime also reports changed files and line ranges from implementation tasks. The implementer makes a targeted fix, adds relevant regression tests, and runs targeted checks. A verifier receives the acceptance criteria, implementation result, and runtime change ranges. It checks actual behavior independently rather than recreating the entire investigation. Assign a verifier per implementer or per coherent group; **every implement must have a later `verify` directly depending on it**. Use `model:"main"` for difficult verification, such as cross-module behavior or concurrency.
 
-Scouts respond with `FINDINGS` and `IMPORTS`. Implementers respond with `IMPLEMENTATION`, `CHANGED`, `VERIFICATION`. Verifiers respond with `CHECKED`, `GOAL`, `OUTSTANDING`. `GOAL` contains the runtime-numbered criteria with ✅ or ❌; each failure needs evidence and an actionable discrepancy in `OUTSTANDING`. A final reply without the required headings triggers up to three nudges. Malformed output does not prove the task was completed. A failed implement can still produce partial file changes that its verifier must inspect; runtime reports worker failures to main.
+Scouts respond with `FINDINGS` and `IMPORTS`. Implementers respond with `IMPLEMENTATION`, `CHANGED`, `VERIFICATION`. Verifiers respond with `CHECKED`, `GOAL`, `OUTSTANDING`. `GOAL` contains the runtime-numbered criteria with PASS or FAIL; each failure needs evidence and an actionable discrepancy in `OUTSTANDING`. A final reply without the required headings triggers up to three nudges. Malformed output does not prove the task was completed. A failed implement can still produce partial file changes that its verifier must inspect; runtime reports worker failures to main.
 
 ## 7. Isolation, merge and integration verification
 
@@ -62,11 +62,7 @@ In nonisolated workflows, concurrent writes require particularly careful nonover
 
 ## 8. Models and role selection
 
-The default model for `scout` and `verify` is `helper`; for `implement` and automatic `merge`, it is `main`. `model:"main"` explicitly uses your current model, while another listed model ID overrides the default for that task. If helper is unavailable, runtime falls back to main. Do not manually request role `merge`. Custom `/agents` roles are listed below with descriptions and can be selected through `role`.
-Each inherits its `base: scout | implement | verify` permissions and pipeline behavior. A custom
-implement role still requires `acceptance` and a directly dependent verify (which may also
-be custom). A custom `## Output format` in `AGENT.md` overrides the default final headings.
-The full preset instructions are never sent to main.
+The default model for `scout` and `verify` is `helper`; for `implement` and automatic `merge`, it is `main`. `model:"main"` explicitly uses your current model, while another listed model ID overrides the default for that task. If helper is unavailable, runtime falls back to main. Do not manually request role `merge`. Only `scout`, `implement`, `verify` and automatic `merge` exist. `/agents` can add instructions and a model to a fixed role without changing its permissions or output contract
 
 ## 9. Tools and permitted actions
 

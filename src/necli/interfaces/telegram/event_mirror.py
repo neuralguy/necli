@@ -25,7 +25,6 @@ _TG_EMOJI_OVERRIDES = {
     "create_file": "📄",
     "web_search": "🌐",
     "web_fetch": "🌐",
-    "image_search": "🖼️",
     "subagent": "🤖",
     "plan": "🗺️",
     "skill": "✨",

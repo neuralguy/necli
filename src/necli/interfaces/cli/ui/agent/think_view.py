@@ -137,7 +137,7 @@ def render_thinking_summary(
         width=max(20, terminal_width - 6),
     )
     summary = Text(
-        "   " + ui_for_render().get("symbols.summary_prefix", "⎿  "),
+        "  " + ui_for_render().get("symbols.summary_prefix", "⎿ "),
         style=_theme(role="dim_text"),
     )
     summary.append_text(

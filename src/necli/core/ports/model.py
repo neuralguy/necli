@@ -40,6 +40,9 @@ class ModelConversation(Protocol):
     def close_pending_calls(self, reason: str) -> int:
         """Closes unmatched native tool calls"""
 
+    def record_tool_results(self, *, results: tuple[dict, ...]) -> None:
+        """Record a terminal tool batch without issuing another model request"""
+
     def events(self, *, request: ModelRequest) -> AsyncIterator[ModelEvent]:
         """Returns the asynchronous model event stream"""
 

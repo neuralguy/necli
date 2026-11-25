@@ -13,7 +13,7 @@ Fields: required `label` and `prompt`; optional `role`, `acceptance`, `model`. D
 ## Delegation rules
 
 - Assign one concrete objective with a bounded scope. For implementations, include measurable acceptance criteria.
-- `scout` locates the relevant files, ranges and imports; `implement` makes and tests the change; `verify` checks independently. Custom roles from `/agents` inherit their declared `base` tools, default model and pipeline role. An optional `## Output format` in `AGENT.md` overrides the standard headings.
+- `scout` locates the relevant files, ranges and imports; `implement` makes and tests the change; `verify` checks independently. Only `scout`, `implement`, `verify` and automatic `merge` exist. `/agents` can add instructions and a model to a fixed role without changing its permissions or output contract
 - Default models: `scout` and `verify` use helper, `implement` uses main. `model:"main"` forces the current main model; an explicit listed ID overrides the default.
 - Tool sets: scout `grep, read, web_search`; implement `grep, read, shell, patch_file, create_file, expand_tool_result`; verify `grep, read, shell, expand_tool_result`.
 - Scouts, implementers and verifiers cannot use Git. The automatically scheduled `merge` role is not available for manual invocation. No subagent uses `cd`.

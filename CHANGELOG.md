@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.2.0] — 2026-10-12
+
+Version 3.2 introduces explicit turn completion and cleans up tool block presentation
+
+### Added
+
+- **The `finish` tool** marks the end of a turn explicitly. It is hidden from the interface and is not required for single-message turns
+
+### Changed
+
+- **Tool blocks moved left**, and plan blocks left the static area
+- **Selected blocks in compact mode render in full**
+- Agent prompts were revised
+
+### Fixed
+
+- `/new` fully clears the terminal
+- Fixed compression
+- Fixed role storage
+
+### Removed
+
+- Removed the `search_image` tool
+
 ## [3.1.0] — 2026-10-11
 
 Version 3.1 redesigns subagent delegation around distinct agent and swarm contracts, explicit acceptance criteria, automatic isolated integration, and independent review of the combined result

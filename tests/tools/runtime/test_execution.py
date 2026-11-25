@@ -1,0 +1,282 @@
+from contextlib import nullcontext
+from dataclasses import replace
+from threading import get_ident
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from necli.application.workspace_context import use_working_dir
+from necli.core.models.agent_events import ActivityChanged, ToolFinished, ToolStarted
+from necli.core.models.mode import AgentMode
+from necli.core.models.permission import PermissionDecision, PermissionRequest, RiskAssessment
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
+from necli.infrastructure.tools.catalog import RegistryToolCatalog
+from necli.infrastructure.tools.executor import RegistryToolExecutor
+from necli.infrastructure.tools.files.create_file import TOOL
+from necli.infrastructure.tools.finish import TOOL as FINISH
+from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegistry
+
+
+@pytest.fixture
+def runtime(tmp_path):
+    """Build an isolated execution adapter with observable collaborators"""
+    registry = ToolRegistry()
+    handler = Mock(return_value=ToolResult(name="echo", status="ok", output="done"))
+    tool = RegisteredTool(
+        descriptor=ToolDescriptor(
+            name="echo",
+            description="Echo",
+            category="test",
+            input_schema={
+                "type": "object",
+                "properties": {"count": {"type": "integer", "default": 1}},
+                "additionalProperties": False,
+            },
+            policy=ToolPolicy(
+                allowed_modes=frozenset({AgentMode.AGENT}),
+                scheduling="serial",
+                stream_phase="inline",
+            ),
+        ),
+        handler=handler,
+        permission_assessor=Mock(
+            return_value=PermissionRequest(risk=RiskAssessment(level="read_only"), operation="echo")
+        ),
+    )
+    registry.register(tool=tool)
+    settings = Mock()
+    settings.get.return_value = []
+    catalog = RegistryToolCatalog(registry=registry, settings=settings)
+    permissions = SimpleNamespace(decide=AsyncMock(return_value=PermissionDecision(allowed=True)))
+    hooks = Mock()
+    hooks.run.return_value = {}
+    events = Mock()
+    diagnostics = Mock()
+    cancellation = Mock()
+    binding = Mock()
+    context = Mock(side_effect=lambda **kwargs: nullcontext())
+    executor = RegistryToolExecutor(
+        registry=registry,
+        catalog=catalog,
+        settings=settings,
+        permission_policy=permissions,
+        hooks=hooks,
+        event_sink=events,
+        diagnostics=diagnostics,
+        cancellation_factory=Mock(return_value=cancellation),
+        mode=AgentMode.AGENT,
+        handler_context=context,
+        bind_cancellation=binding,
+    )
+    return SimpleNamespace(
+        registry=registry,
+        tool=tool,
+        handler=handler,
+        settings=settings,
+        executor=executor,
+        permissions=permissions,
+        hooks=hooks,
+        events=events,
+        diagnostics=diagnostics,
+        cancellation=cancellation,
+        binding=binding,
+        context=context,
+        directory=tmp_path,
+        call=ToolCall(tool_name="echo", command="echo", args={"count": "2"}, id="call-1"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_sync_dispatch(runtime):
+    """Check synchronous dispatch uses a worker and emits complete lifecycle facts"""
+    threads = []
+
+    def handler(*, call):
+        """Record the worker thread and normalized handler input"""
+        threads.append(get_ident())
+        assert call.args == {"count": 2}
+        return ToolResult(name="echo", status="ok", output="done")
+
+    runtime.registry.register(tool=replace(runtime.tool, handler=handler))
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert threads != [get_ident()]
+    assert result.status == "ok"
+    assert result.source_call_id == "call-1"
+    assert result.elapsed >= 0
+    runtime.context.assert_called_once_with(
+        working_directory=runtime.directory, cancellation=runtime.cancellation
+    )
+    assert [entry.kwargs["event"] for entry in runtime.hooks.run.call_args_list] == [
+        "PreToolUse",
+        "PostToolUse",
+    ]
+    events = [entry.kwargs["event"] for entry in runtime.events.emit.call_args_list]
+    assert isinstance(events[0], ToolStarted)
+    finished = next(event for event in events if isinstance(event, ToolFinished))
+    assert finished.result is result
+    assert finished.elapsed_seconds == result.elapsed
+    assert events[-1] == ActivityChanged(activity="idle")
+    assert [entry.kwargs["cancellation"] for entry in runtime.binding.call_args_list] == [
+        runtime.cancellation,
+        None,
+    ]
+    runtime.diagnostics.transcript.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_finish_returns_text_without_tool_presentation(runtime):
+    """Execute completion without publishing tool activity or tool result events"""
+    runtime.registry.register(tool=FINISH)
+    call = ToolCall(tool_name="finish", command="finish", args={"text": "Hello"}, id="end")
+    result = await runtime.executor.execute(call=call, working_directory=runtime.directory)
+    assert result.output == "Hello"
+    assert result.status == "ok"
+    runtime.events.emit.assert_not_called()
+    runtime.diagnostics.transcript.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_async_dispatch(runtime):
+    """Check asynchronous handlers execute directly in the loop thread"""
+    threads = []
+
+    async def handler(*, call):
+        """Record the asynchronous execution thread"""
+        threads.append(get_ident())
+        return ToolResult(name=call.tool_name, status="ok", output="async")
+
+    runtime.registry.register(tool=replace(runtime.tool, handler=handler))
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.output == "async"
+    assert threads == [get_ident()]
+
+
+@pytest.mark.asyncio
+async def test_awaitable_dispatch(runtime):
+    """Check a synchronous factory can return an awaitable result"""
+
+    async def finish():
+        """Produce the awaited tool result"""
+        return ToolResult(name="echo", status="ok", output="awaited")
+
+    runtime.registry.register(tool=replace(runtime.tool, handler=lambda *, call: finish()))
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.output == "awaited"
+    assert runtime.context.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "rejection, expected",
+    [
+        ("unknown", "Unknown tool"),
+        ("disabled", "is disabled"),
+        ("mode", "not available"),
+        ("availability", "not available"),
+        ("arguments", "Invalid arguments"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_rejected_calls(runtime, rejection, expected):
+    """Check rejected calls stop before permissions, hooks and dispatch"""
+    if rejection == "unknown":
+        runtime.call.tool_name = "ghost"
+    elif rejection == "disabled":
+        runtime.settings.get.return_value = ["echo"]
+    elif rejection == "mode":
+        runtime.executor.mode = AgentMode.PLANNING
+    elif rejection == "availability":
+        runtime.registry.register(tool=replace(runtime.tool, available=lambda: False))
+    else:
+        runtime.call.args = {"count": "bad"}
+
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.status == "error"
+    assert result.exit_code == 1
+    assert expected in result.output
+    assert result.source_call_id == runtime.call.id
+    runtime.handler.assert_not_called()
+    runtime.permissions.decide.assert_not_called()
+    runtime.hooks.run.assert_not_called()
+    runtime.binding.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_permission_denial(runtime):
+    """Check a permission denial stops the execution lifecycle"""
+    runtime.permissions.decide.return_value = PermissionDecision(allowed=False, reason="denied")
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.output == "[permission denied] denied"
+    assert result.status == "error" and result.source_call_id == runtime.call.id
+    emitted = [entry.kwargs["event"] for entry in runtime.events.emit.call_args_list]
+    assert isinstance(emitted[0], ToolStarted)
+    assert isinstance(emitted[1], ToolFinished)
+    assert emitted[1].result is result
+    assert runtime.diagnostics.transcript.call_args.kwargs["values"]["permission_denied"]
+    runtime.handler.assert_not_called()
+    runtime.hooks.run.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_permission_exemption(runtime):
+    """Check tools without permission requirements execute without a decision"""
+    runtime.registry.register(tool=replace(runtime.tool, permission_required=False))
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.status == "ok"
+    runtime.permissions.decide.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_pre_hook_block(runtime):
+    """Check a blocking pre-hook returns its reason without dispatch"""
+    runtime.hooks.run.return_value = {"blocked": True, "block_reason": "blocked"}
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.output == "blocked"
+    assert result.exit_code == 2
+    runtime.handler.assert_not_called()
+    runtime.binding.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_post_hook_context(runtime):
+    """Check post-hook context is appended and handler timing is retained"""
+    runtime.hooks.run.side_effect = [{}, {"context_text": "extra"}]
+    runtime.handler.return_value = ToolResult(name="echo", status="ok", output="done", elapsed=0.5)
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.output == "done\n\n[hook] extra"
+    assert result.elapsed == 0.5
+
+
+@pytest.mark.asyncio
+async def test_handler_exception(runtime):
+    """Check handler exceptions become diagnosed results with lifecycle cleanup"""
+    runtime.handler.side_effect = RuntimeError("kaput")
+    result = await runtime.executor.execute(call=runtime.call, working_directory=runtime.directory)
+    assert result.status == "error"
+    assert result.output == "Internal tool error: RuntimeError: kaput"
+    assert result.source_call_id == runtime.call.id
+    assert any(
+        entry.kwargs["event_name"] == "tool.error"
+        for entry in runtime.diagnostics.record.call_args_list
+    )
+    runtime.binding.assert_called_with(cancellation=None)
+
+
+@pytest.mark.asyncio
+async def test_real_file_handler(runtime):
+    """Check the real file handler receives workspace binding and preserves file effects"""
+    runtime.registry.register(tool=TOOL)
+    runtime.context.side_effect = lambda *, working_directory, cancellation: use_working_dir(
+        path=str(working_directory)
+    )
+    call = ToolCall(
+        tool_name="create_file",
+        command="create_file",
+        args={"path": "made.txt", "content": "body"},
+        id="file-1",
+    )
+    result = await runtime.executor.execute(call=call, working_directory=runtime.directory)
+    assert result.status == "ok"
+    assert (runtime.directory / "made.txt").read_text(encoding="utf-8") == "body"
+    assert result.effects[0].kind == "create"
+    assert result.source_call_id == "file-1"

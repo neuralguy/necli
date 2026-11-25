@@ -10,8 +10,6 @@ from necli.core.models.workspace import AgentPreset
 from necli.core.ports.workspace import AgentPresetRepository
 
 PRESET_FILENAME = "AGENT.md"
-RESERVED_ROLE_NAMES = frozenset({"scout", "implement", "verify", "merge"})
-VALID_BASES = frozenset({"scout", "implement", "verify"})
 
 
 class FilesystemAgentPresetRepository(AgentPresetRepository):
@@ -21,10 +19,8 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
         """Store the preset directory"""
         if directory is None:
             self._directory = BASE_DIR / "agents"
-            self._bundled = Path(__file__).resolve().parents[2] / "resources" / "bundle" / "agents"
         else:
             self._directory = directory
-            self._bundled = None
 
     @property
     def directory(self) -> Path:
@@ -32,22 +28,25 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
         return self._directory
 
     def list(self) -> Sequence[AgentPreset]:
-        """List all readable preset directories ordered by name"""
+        """List readable user profiles ordered by name without bundled roles"""
         presets = []
-        for location in (self._directory, self._bundled):
-            if location is None or not location.is_dir():
-                continue
-            for preset_dir in sorted(location.iterdir()):
-                if preset_dir.is_dir():
-                    preset = self._load_info(preset_dir=preset_dir)
-                    if preset is not None and preset.name not in RESERVED_ROLE_NAMES:
-                        if not any(current.name == preset.name for current in presets):
-                            presets.append(preset)
+
+        if not self._directory.is_dir():
+            return presets
+
+        for preset_dir in sorted(self._directory.iterdir()):
+            if preset_dir.is_dir():
+                preset = self._load_info(preset_dir=preset_dir)
+
+                if preset is not None and preset.name in {"scout", "implement", "verify", "merge"}:
+                    if not any(current.name == preset.name for current in presets):
+                        presets.append(preset)
+
         return presets
 
     def load(self, name: str) -> AgentPreset | None:
         """Find a preset by its declared name or safe directory name"""
-        if not name:
+        if name.strip() not in {"scout", "implement", "verify", "merge"}:
             return None
 
         normalized_name = name.strip()
@@ -70,13 +69,11 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
 
         if preset_dir is None:
             raise ValueError(f"Invalid agent preset name: {name!r}")
-        if name in RESERVED_ROLE_NAMES:
-            raise ValueError(f"Reserved agent role name: {name}")
-        if self._bundled is not None and (self._bundled / name / PRESET_FILENAME).is_file():
-            raise ValueError(f"Bundled agent role already exists: {name}")
+        if name not in {"scout", "implement", "verify", "merge"}:
+            raise ValueError(f"Unknown agent role: {name}")
 
-        if base not in VALID_BASES:
-            raise ValueError(f"Invalid agent base role: {base!r}")
+        if base != name:
+            raise ValueError(f"Agent profile {name}: base must match its role")
         preset_dir.mkdir(parents=True, exist_ok=True)
         normalized_description = " ".join(description.splitlines()).strip()
         normalized_model = None
@@ -92,8 +89,6 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
             f"description: {normalized_description}",
         ]
 
-        if base != "implement":
-            frontmatter.append(f"base: {base}")
         if normalized_model:
             frontmatter.append(f"model: {normalized_model}")
 
@@ -154,5 +149,5 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
             path=preset_dir,
             model=model,
             body=normalized_body,
-            base=metadata.get("base", "implement").strip().lower(),
+            base=metadata.get("name", preset_dir.name),
         )

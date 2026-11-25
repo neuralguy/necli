@@ -86,7 +86,7 @@ def render_theme_preview(colors: dict, width: int = 76) -> str:
 
     parts.append(_hdr(tool="read", arg="main.py", colors=colors))
     read_sum = Text()
-    read_sum.append("   ⎿  ", style=info)
+    read_sum.append("  ⎿ ", style=info)
     read_sum.append("main.py lines 1-42", style=info)
     parts.append(read_sum)
     parts.append(Text(""))
@@ -104,7 +104,7 @@ def render_theme_preview(colors: dict, width: int = 76) -> str:
     parts.append(Text(""))
 
     parts.append(_hdr(tool="patch_file", arg="main.py", colors=colors, status=("✓", "0.3s")))
-    patch_sum = Text("   ⎿  ", style=warning)
+    patch_sum = Text("  ⎿ ", style=warning)
     patch_sum.append("1 changed", style=warning)
     parts.append(patch_sum)
 
@@ -145,7 +145,7 @@ def render_theme_preview(colors: dict, width: int = 76) -> str:
     parts.append(Text(""))
 
     parts.append(_hdr(tool="grep", arg="new_handler -> src/", colors=colors, status=("✓", "0.1s")))
-    grep_sum = Text("   ⎿  ", style=info)
+    grep_sum = Text("  ⎿ ", style=info)
     grep_sum.append("main.py:42: def new_handler(req):", style=info)
     parts.append(grep_sum)
     parts.append(Text(""))
@@ -159,7 +159,7 @@ def render_theme_preview(colors: dict, width: int = 76) -> str:
 
     working_hdr.append(" 3s", style="dim")
     parts.append(working_hdr)
-    working_sum = Text("   ⎿  ", style="dim")
+    working_sum = Text("  ⎿ ", style="dim")
     working_sum.append("2 calls · 8.4k tokens", style=fg_primary)
     parts.append(working_sum)
     parts.append(Text(""))

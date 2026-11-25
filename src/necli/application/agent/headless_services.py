@@ -9,7 +9,7 @@ from necli.application.prompts.context import TOKEN_LIMIT_CONTINUATION
 from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.turn import mark_model_request, mark_response_processing, mark_tool_execution
 from necli.core.models.agent import TurnResult, TurnState
-from necli.application.agent.loop_kernel import LoopStop, RunProfile
+from necli.application.agent.loop_kernel import LoopStop, RunProfile, finish_text, has_work_calls
 from necli.application.agent.model_request import CanonicalModelRequestAdapter
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput
@@ -63,6 +63,7 @@ class HeadlessTurnState:
         self.previous_executed = None
         self.results = []
         self.repeat_tool_notice = ""
+        self.used_tools = False
 
     def profile(self):
         """Build shared-loop ports bound to this turn's operations"""
@@ -95,7 +96,11 @@ class HeadlessTurnState:
         calls[:] = dedupe_tool_calls(calls=calls)
 
         if calls:
-            self.stop_hook_count = 0
+            self.used_tools = True
+
+            if has_work_calls(calls=calls, catalog=self.context.tool_catalog):
+                self.stop_hook_count = 0
+
             self.repeat_tool_notice = build_repeat_tool_notice(previous_executed=self.previous_executed, calls=calls)
             return True
 
@@ -104,12 +109,25 @@ class HeadlessTurnState:
             self.next_request(text=TOKEN_LIMIT_CONTINUATION)
             return True
 
+        if not self.used_tools:
+            return self.complete(text=text, explicit=False)
+
+        self.next_request(text="Continue executing the task or end the turn by calling finish with the final text")
+        return True
+
+    def complete(self, *, text, explicit=True):
+        """Apply stop hooks to a chat response or explicit completion"""
         final_text = clean_for_save(text=text).strip()
         blocked, continuation = fire_stop_hooks(final_text=final_text, ctx=self.context, hooks=self.hooks, stop_hook_count=self.stop_hook_count)
 
         if blocked and self.stop_hook_count < 3:
             self.stop_hook_count += 1
-            self.next_request(text=continuation)
+
+            if explicit:
+                self.model.canonical_request = replace(self.model.canonical_request, extras=continuation)
+            else:
+                self.next_request(text=continuation)
+
             self.context.event_handler.emit(event=RoundProgressEvent(kind="retry", detail="stop_hook"))
             return True
 
@@ -126,6 +144,14 @@ class HeadlessTurnState:
                 self.finished = result.output
                 return LoopStop(reason="fatal_tool")
 
+        text = finish_text(results=results)
+
+        if text is not None:
+            if not self.complete(text=text):
+                self.conversation.record_tool_results(results=self.model.canonical_request.tool_results)
+                response.content = self.finished
+                return LoopStop(reason="complete")
+
         return None
 
     async def execute(self, *, calls):
@@ -134,7 +160,12 @@ class HeadlessTurnState:
         self.results = await self.execute_batch(calls=calls, event_handler=self.context.event_handler, context=self.context)
         self.previous_executed = [(call, result.status == "ok") for call, result in zip(calls, self.results, strict=False)]
         image_paths = collect_image_paths(results=self.results)
-        background_notice, background_notifications = partition_background_results(results=self.background.drain(), context=self.context)
+        background_notice = ""
+        background_notifications = []
+
+        if finish_text(results=self.results) is None:
+            background_notice, background_notifications = partition_background_results(results=self.background.drain(), context=self.context)
+
         extras = _build_result_extras(working_dir=self.context.working_dir, step_tracker=self.context.step_tracker, ctx=self.context)
 
         if background_notice:

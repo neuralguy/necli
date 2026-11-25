@@ -337,12 +337,29 @@ class SubagentOrchestrator:
         control = self._aux_control_factory()
         index = self._next_worker_index
         self._next_worker_index += 1
+        preset = self._preset_service.load(name="merge")
+
+        if preset is not None and preset.path.parent != self._preset_service.repository.directory:
+            preset = None
+
+        preset_model = None
+
+        if preset is not None:
+            preset_model = preset.model
+
+        provider_id, model_id = resolve_subagent_task_model(
+            requested_model=None, requested_provider=None, preset_model=preset_model,
+            role="merge", model_route=None, default_provider_id=model.provider_id,
+            default_model_id=model.model_id, routes=self._routes, providers=self._providers,
+        )
         worker = _ApiSubagentRunner(
-            index=index, prompt="", provider_id=model.provider_id,
-            model_id=model.model_id, proof=proof, event_sink=self._event_sink,
-            run_id=self._run_id, control=control, lease=None, role="merge",
+            index=index, prompt="", provider_id=provider_id,
+            model_id=model_id, proof=proof, event_sink=self._event_sink,
+            run_id=self._run_id, control=control, lease=None, role="merge", preset=preset,
             project_root=self._working_dir, model_access=self._model_access,
-            prompt_assembler=self._prompt_assembler_factory(model=model),
+            prompt_assembler=self._prompt_assembler_factory(model=ModelSelection(
+                provider_id=provider_id, model_id=model_id,
+            )),
             prompt_builder=self._prompt_builder,
             build_system_extension=self._build_system_extension,
             catalog=self._catalog, executor=self._executor_factory(control=control, role="merge"),

@@ -263,7 +263,7 @@ TOOL = RegisteredTool(
         name="memory",
         description="Manage persistent memory. For write, name, body, and type are required. For read and delete, name is required",
         input_schema=_memory_schema(mode="agent"),
-        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"scout", "verifier"})),
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"scout", "verify"})),
         category="memory",
     ),
     handler=execute_unbound_memory,

@@ -5,13 +5,15 @@ ROLE_TOOLS: dict[str, frozenset[str]] = {
     "scout": frozenset({"grep", "read", "web_search"}),
     "implement": frozenset({"grep", "read", "shell", "patch_file", "create_file", "expand_tool_result"}),
     "verify": frozenset({"grep", "read", "shell", "expand_tool_result"}),
-    "mentor": frozenset({"grep", "read", "shell", "expand_tool_result"}),
     "merge": frozenset({"grep", "read", "patch_file", "shell"}),
 }
 
 
 def role_has_tool(*, role: str, name: str) -> bool:
     """Decide tool exposure and execution by one matching rule."""
+    if name == "finish":
+        return role in ROLE_TOOLS
+
     return name in ROLE_TOOLS.get(role, ())
 
 

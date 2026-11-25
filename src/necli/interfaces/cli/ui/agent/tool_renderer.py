@@ -58,7 +58,6 @@ def format_tool_tokens(call: ToolCall | None, result: ToolResult, *, token_count
         "lsp_references",
         "web_search",
         "web_fetch",
-        "image_search",
         "skill",
     }
     write_tools = {"create_file", "patch_file"}

@@ -179,6 +179,10 @@ class ProviderModelConversation:
         """Report that transport does not retain pending native calls"""
         return 0
 
+    def record_tool_results(self, *, results: tuple[dict, ...]) -> None:
+        """Accept terminal results without retaining stateless transport history"""
+        return None
+
     async def close(self) -> None:
         """Close the stateless conversation"""
         return None

@@ -51,7 +51,6 @@ from necli.bootstrap.providers import create_provider_services
 from necli.bootstrap.run_tools import RegistryRunToolServicesFactory, _handler_directory
 from necli.bootstrap.session import create_session_service
 from necli.bootstrap.subagents import make_subagent_handler_factory, configure_subagent_skill
-from necli.bootstrap.presets import create_preset_service
 from necli.bootstrap.terminal_actions import bind_terminal_actions
 from necli.bootstrap.terminal_launcher import bind_interactive_invocation
 from necli.bootstrap.terminal_shell import bind_terminal_shell
@@ -194,7 +193,7 @@ def _build_invocation(*, headless: bool):
     def configure_skills(*, service, mode, model):
         configure_subagent_skill(
             context=SimpleNamespace(skills=service, mode=mode), model=model,
-            providers=providers, model_routes=routes, preset_service=create_preset_service(),
+            providers=providers, model_routes=routes,
         )
 
     container = ApplicationContainer(
@@ -280,10 +279,10 @@ def _build_invocation(*, headless: bool):
             provider_id=settings.get(key="active_api", default=""),
             model_id=settings.get(key="active_api_model", default=""),
         )).recap(conversation_text),
-        compression_generator=lambda *, history_text, action: make_helpers(session=make_api_session(
+        compression_generator=lambda *, compress_prompt, action: make_helpers(session=make_api_session(
             provider_id=settings.get(key="active_api", default=""),
             model_id=settings.get(key="active_api_model", default=""),
-        )).compress_history(history_text, action),
+        )).compress_history(compress_prompt=compress_prompt, action=action),
         make_model_helpers=make_helpers,
         commit_agent_factory=make_commit_agent,
         memory_repository=memory, permissions=permissions,
@@ -314,7 +313,7 @@ def _build_invocation(*, headless: bool):
         prepare=prepare_terminal,
     )
     shell_factory = bind_terminal_shell(
-        settings=settings, display=DisplaySettingsAdapter(),
+        settings=settings, display=DisplaySettingsAdapter(settings=settings),
         slash_commands=tuple((cmd.name, cmd.desc_key) for cmd in COMMANDS),
         history_path=BASE_DIR / "history", log_debug=logger.debug,
         log_warning=logger.warning, atomic_write=atomic_write_text,

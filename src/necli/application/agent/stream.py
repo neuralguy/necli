@@ -238,6 +238,11 @@ class LiveStream:
             self._freeze_reasoning_before_native_tools()
 
         for index, current in self._native_tool_chunks.items():
+            descriptor = self.ctx.tool_catalog.get(name=str(current["name"]))
+
+            if descriptor is not None and descriptor.category == "control":
+                continue
+
             self.ctx.event_handler.emit(event=NativeToolProgress(index=index, name=str(current["name"]), arguments=current["args"]))
             self.ctx.event_handler.emit(event=RoundProgressEvent(kind="stream", index=index + 1, call=str(current["name"]), detail=current["args"]))
 

@@ -378,7 +378,7 @@ TOOL = RegisteredTool(
             stream_phase="inline",
             background_capable=True,
             read_only=False,
-            allowed_roles=frozenset({"implementer", "scout", "verifier", "mentor"}),
+            allowed_roles=frozenset({"implement", "verify", "merge"}),
         ),
         category="process",
         result_kind="process",

@@ -1,4 +1,4 @@
-"""Task-bounded subagent instructions, independent of the parent conversation."""
+from importlib.resources import files
 
 
 def build_subagent_system_extension(
@@ -12,12 +12,11 @@ def build_subagent_system_extension(
     scratchpad_path: str,
     scratchpad_content: str,
     foreground_timeout_seconds: float,
-    role: str | None = None,
+    role: str = "implement",
     brief: str = "",
     goal_items: tuple[tuple[str, str], ...] = (),
-    output_headings: tuple[str, ...] | None = None,
 ) -> str:
-    """Build the worker-specific prompt while the old orchestration API is migrated."""
+    """Combine a bundled role prompt with the worker's runtime context"""
     if branch:
         workspace = (
             f"Working directory: {working_dir} (isolated worktree: {branch}). "
@@ -44,62 +43,15 @@ def build_subagent_system_extension(
         "grep, cat, sed, head, tail or find. Modify files with native patch_file/create_file, "
         "never shell redirection. Do not write comments or refactor unrelated code.\n"
         "Read only useful ranges, reuse dependency findings, and batch independent tool calls. "
-        "Stop as soon as the task's acceptance criteria are satisfied. "
+        "Stop as soon as the task's acceptance criteria are satisfied by calling finish with text containing the required final answer. Ordinary text does not complete a worker task. "
         f"Shell has no background mode here and foreground commands time out at {foreground_timeout_seconds:g}s.\n"
     )
-    if role == "scout":
-        prompt += (
-            "\nROLE: SCOUT. Read-only reconnaissance. Find all and only directly related files "
-            "and concrete line ranges, plus their import relationships. Give the implementer "
-            "enough context to act without repeating your investigation.\n"
-            "Final answer with standalone headings (no alternate status headings):\n"
-            "FINDINGS\npath - lines N-M: one sentence describing relevance\n"
-            "IMPORTS\npath - imported module/file names\n"
-        )
-    elif role in ("implementer", "implement"):
-        prompt += (
-            "\nROLE: IMPLEMENT. Implement the assigned behavior and its regression tests. "
-            "Use scout findings, inspecting additional callers/contracts only when necessary. "
-            "Run targeted checks, correct failures, then stop.\n"
-            "Final answer with standalone headings:\n"
-            "IMPLEMENTATION\nUp to five sentences describing the result.\n"
-            "CHANGED\npath - one sentence explaining the actual change\n"
-            "VERIFICATION\ncommand/check - actual outcome\n"
-        )
-    elif role in ("verifier", "verify"):
-        prompt += (
-            "\nROLE: VERIFY. Independently inspect actual results and changed ranges, "
-            "run relevant checks, and compare only against supplied acceptance criteria. "
-            "Never modify project files. Do not repeat the bug investigation. "
-            "Mark an unverified criterion as failed, not passed. "
-            "A failed criterion needs specific output or path:line evidence. "
-            "Do not invent defects or extra criteria.\n"
-            "Final answer with standalone headings:\n"
-            "CHECKED\ncheck - result\n"
-            "GOAL\n[task.criterion] supplied criterion - ✅ or ❌\n"
-            "OUTSTANDING\ncriterion - now: ...; expected: ...; evidence: ...\n"
-            "Write none in OUTSTANDING if no issues remain.\n"
-        )
-    elif role == "merge":
-        prompt += (
-            "\nROLE: MERGE. Merge ALL listed predecessor branches into your assigned "
-            "integration worktree with git merge --no-ff --no-edit <branch>. "
-            "Resolve conflicts with read/patch_file, then git add -- <paths> and git commit --no-edit. "
-            "Use only ordinary commits, never --amend or --autostash. "
-            "Run each Git command separately without shell operators or expansion. "
-            "Never modify the user's working branch; never push/reset/checkout/branch/rebase. "
-            "Finish with a clean worktree and all listed commits reachable from HEAD. "
-            "No output format required.\n"
-        )
-    else:
-        prompt += "\nComplete only the assigned task and give a factual, concise final response.\n"
+
+    prompt += "\n" + files(package="necli.resources.bundle").joinpath("agents", role, "AGENT.md").read_text(encoding="utf-8")
 
     if preset_body:
         prompt += f"\n━━━ AGENT PRESET: {preset_name} ━━━\n{preset_body}\n"
-    if output_headings is not None:
-        prompt += ("\nCUSTOM ROLE OUTPUT CONTRACT: Use these standalone headings in order: "
-                   + ", ".join(output_headings) + ". "
-                   "For verify, CHECKED, GOAL and OUTSTANDING are always mandatory.\n")
+
     if role == "verify" and goal_items:
         prompt += ("\n━━━ ACCEPTANCE CRITERIA ━━━\n"
                    "Check each requirement and report exactly these IDs in GOAL:\n"

@@ -1,7 +1,7 @@
 from dataclasses import dataclass, replace
 from typing import Callable
 
-from necli.core.models.agent_events import AgentNotice, RoundProgressEvent, StreamChunkReceived, ToolCommandReceived
+from necli.core.models.agent_events import AgentNotice, ModelResponseReceived, RoundProgressEvent, StreamChunkReceived, StreamLifecycleEvent, ToolCommandReceived
 from necli.application.agent.messages import _build_result_extras, build_structured_tool_results, is_api_proxy_error, is_likely_truncated, MAX_PROXY_ERROR_RETRIES, MAX_TRUNCATION_RETRIES
 from necli.application.agent.stream_execution import StreamAwareExecutor
 from necli.application.agent.stream_request import StreamRequestAdapter
@@ -10,7 +10,7 @@ from necli.core.models.agent import TurnResult, TurnState
 from necli.application.agent.lifecycle_operations import handle_hard_interrupt
 from necli.application.agent import lifecycle_operations
 from necli.application.agent.working import finish_working_round
-from necli.application.agent.loop_kernel import LoopStop, RunProfile
+from necli.application.agent.loop_kernel import LoopStop, RunProfile, finish_text, has_work_calls
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput
 from necli.application.prompts.context import INCOMPLETE_RESPONSE_CONTINUATION, TOKEN_LIMIT_CONTINUATION
@@ -60,6 +60,7 @@ class InteractiveServices:
     previous_executed: list | None = None
     repeat_tool_notice: str = ""
     final_text: str = ""
+    used_tools: bool = False
     response: object | None = None
 
     def profile(self) -> RunProfile:
@@ -153,12 +154,15 @@ class InteractiveServices:
 
         if calls:
             self.auto_continue_count = 0
-            self.stop_hook_count = 0
+
+            if has_work_calls(calls=calls, catalog=ctx.tool_catalog):
+                self.stop_hook_count = 0
 
         self.repeat_tool_notice = build_repeat_tool_notice(previous_executed=self.previous_executed, calls=calls)
         self.previous_executed = []
 
         if calls or self.has_tool_results():
+            self.used_tools = True
             return True
 
         hit_limit = str(metadata.get("finish_reason") or "").lower() in {"length", "max_tokens", "max_output_tokens"}
@@ -185,18 +189,39 @@ class InteractiveServices:
             self.next_request(text="", tool_results=(), extras=notice, background_notifications=notifications)
             return True
 
+        if not self.used_tools:
+            return self.complete(text=text, explicit=False)
+
+        return self.retry(text="Continue executing the task or end the turn by calling finish with the final text", detail="finish_required", save_text=self.clean(text=text).strip(), system=True)
+
+    def complete(self, *, text, explicit=True):
+        """Apply stop hooks to a chat response or explicit completion"""
+        ctx = self.adapter.ctx
         self.final_text = self.clean(text=text).strip()
         blocked, continuation = self.stop_hooks(final_text=self.final_text, ctx=ctx, hooks=self.hooks, stop_hook_count=self.stop_hook_count)
 
         if blocked and self.stop_hook_count < self.stop_hook_limit:
             self.stop_hook_count += 1
-            return self.retry(text=continuation, detail="stop_hook", save_text=self.final_text, system=True)
+            self.adapter.ctx.event_handler.emit(event=RoundProgressEvent(kind="retry", detail="stop_hook"))
+
+            if explicit:
+                self.adapter.canonical_request = replace(self.adapter.canonical_request, extras=continuation)
+            else:
+                self.next_request(text=continuation)
+
+            return True
 
         if blocked:
             ctx.event_handler.emit(event=RoundProgressEvent(kind="finish", detail="stop_hook_limit"))
 
-        finish_working_round(ctx=ctx)
         self.save_assistant(text=self.final_text)
+
+        if explicit:
+            ctx.event_handler.emit(event=StreamLifecycleEvent(kind="started", model=self.adapter.model or "", index=self.iteration))
+            ctx.event_handler.emit(event=StreamLifecycleEvent(kind="finished", model=self.adapter.model or "", index=self.iteration, text=self.final_text))
+            ctx.event_handler.emit(event=ModelResponseReceived(text=self.final_text))
+
+        finish_working_round(ctx=ctx)
         return False
 
     async def execute(self, *, calls):
@@ -249,7 +274,11 @@ class InteractiveServices:
             ctx.diagnostics.record(level="ERROR", event_name="stream.tool_prefix.error", message=str(error), values={})
 
         extras = _build_result_extras(working_dir=ctx.working_dir, step_tracker=ctx.step_tracker, ctx=ctx)
-        notice, notifications = self.partition_background(results=self.background.drain(), context=ctx)
+        notice = ""
+        notifications = []
+
+        if finish_text(results=results) is None:
+            notice, notifications = self.partition_background(results=self.background.drain(), context=ctx)
 
         for addition in (notice, self.repeat_tool_notice):
             if addition:
@@ -269,6 +298,14 @@ class InteractiveServices:
             self.final_text = fatal.output
             finish_working_round(ctx=self.adapter.ctx)
             return LoopStop(reason="fatal_tool")
+
+        text = finish_text(results=results)
+
+        if text is not None:
+            if not self.complete(text=text):
+                self.adapter.conversation.record_tool_results(results=self.adapter.canonical_request.tool_results)
+                response.content = self.final_text
+                return LoopStop(reason="complete")
 
         return None
 

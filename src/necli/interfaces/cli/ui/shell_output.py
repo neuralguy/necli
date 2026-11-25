@@ -248,6 +248,11 @@ class ShellOutputMixin:
 
         self._static_flush_pending = False
 
+    def clear_terminal(self) -> None:
+        """Clear the screen and scrollback before subsequent static output"""
+        self.print_static_raw(text="\x1b[2J\x1b[H\x1b[3J")
+        self._static_tail_blank = True
+
     def print_static(self, renderable: Any) -> None:
         """Print a Rich renderable permanently into scrollback"""
         self._static_tail_blank = _renderable_ends_blank(renderable=renderable)

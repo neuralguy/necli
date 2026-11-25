@@ -169,7 +169,19 @@ class StreamRequestAdapter(ModelRequestPort):
         mark_response_processing()
         self.ctx.event_handler.emit(event=ModelResponseReceived(text=strip_reasoning_tags(text=response), usage=usage or None, reasoning=reasoning))
         self.ctx.event_handler.emit(event=RoundProgressEvent(kind="usage", index=iteration, usage=usage or None))
-        self.ctx.event_handler.emit(event=RoundProgressEvent(kind="calls", index=iteration, names=tuple(str(call.get("name") or "") for call in native_calls if isinstance(call, dict))))
+        visible_names = []
+
+        for call in native_calls:
+            if not isinstance(call, dict):
+                continue
+
+            name = str(call.get("name") or "")
+            descriptor = self.ctx.tool_catalog.get(name=name)
+
+            if descriptor is None or descriptor.category != "control":
+                visible_names.append(name)
+
+        self.ctx.event_handler.emit(event=RoundProgressEvent(kind="calls", index=iteration, names=tuple(visible_names)))
 
         if self.on_status_refresh is not None:
             self.on_status_refresh()

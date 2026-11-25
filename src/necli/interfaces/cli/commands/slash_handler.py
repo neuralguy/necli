@@ -598,7 +598,12 @@ async def _handle_new_chat(state: InteractiveState) -> None:
 
     state.prompt_input.clear_images()
     _title(state)
-    clear_terminal()
+
+    if shell is None:
+        clear_terminal()
+    else:
+        shell.clear_terminal()
+
     meta = state.welcome_meta or {}
     panel = _build_welcome_panel(
         model=state.cur_model,

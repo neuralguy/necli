@@ -466,7 +466,7 @@ def _tool_preview(path: str) -> list[str]:
     }.get(field, field)
     return [
         paint(text=f"{icon} {label}", role=role, bold=True) + f"  ← {changed}",
-        f"   {ui_for_render().get('symbols.summary_prefix', '⎿  ')}sample result for {name}",
+        f"  {ui_for_render().get('symbols.summary_prefix', '⎿ ')}sample result for {name}",
     ]
 
 
@@ -541,7 +541,7 @@ def _symbols_preview(path: str) -> list[str]:
     if key == "summary_prefix":
         return [
             paint(text="Read  src/necli/cli.py", role="info", bold=True),
-            f"   {ui_for_render().get(path, '⎿  ')}42 lines  ← result prefix",
+            f"  {ui_for_render().get(path, '⎿ ')}42 lines  ← result prefix",
         ]
 
     if key == "ellipsis":

@@ -137,7 +137,7 @@ def make_subagent_worker_resources(
     return child_catalog, model_access, make_worker_executor
 
 
-def configure_subagent_skill(*, context, model, providers, model_routes, preset_service) -> None:
+def configure_subagent_skill(*, context, model, providers, model_routes) -> None:
     """Bind an up-to-date, mode-specific skill view to this agent run."""
     if context.skills is None or context.mode not in {"agent", "swarm"}:
         return
@@ -153,15 +153,11 @@ def configure_subagent_skill(*, context, model, providers, model_routes, preset_
         helper_route = model_routes.effective_route(
             kind="helper", main_provider=model.provider_id, main_model=model.model_id,
         )
-        roles = [(preset.name, preset.description) for preset in preset_service.list()
-                 if preset.name not in {"scout", "implement", "verify", "merge"}
-                 and getattr(preset, "base", "implement") in {"scout", "implement", "verify"}]
         variant = skill.path / f"{context.mode}.md"
         template = variant.read_text(encoding="utf-8") if variant.is_file() else skill.body
         return format_subagent_instructions(
-            template=template, models=enabled_models, roles=roles,
+            template=template, models=enabled_models,
             helper_model=helper_route.model_id, main_model=model.model_id,
-            custom_roles_supported=True,
         )
     context.skills.configure_subagents(mode=context.mode, renderer=render)
 
@@ -179,7 +175,7 @@ def make_subagent_handler_factory(
     def factory(*, context, model, catalog, executor, background):
         configure_subagent_skill(
             context=context, model=model, providers=providers,
-            model_routes=model_routes, preset_service=preset_service,
+            model_routes=model_routes,
         )
         child_catalog, model_access, make_worker_executor = make_subagent_worker_resources(
             context=context, registry=registry, settings=settings, hooks=hooks,

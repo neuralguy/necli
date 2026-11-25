@@ -4,10 +4,31 @@ from typing import Protocol, Callable, Awaitable
 from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import Completed, Failed, ModelEvent
 from necli.core.ports.model import ModelConversation
+from necli.core.ports.tools import ToolCatalog
 
 from necli.core.models.provider_messages import AIMessage, BaseMessage
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolResult
 from necli.application.tools.tool_calls import native_tool_calls_to_calls
+
+
+def has_work_calls(*, calls: list[ToolCall], catalog: ToolCatalog) -> bool:
+    """Distinguish task work from turn-control operations using catalog policy"""
+    for call in calls:
+        descriptor = catalog.get(name=call.tool_name)
+
+        if descriptor is None or descriptor.category != "control":
+            return True
+
+    return False
+
+
+def finish_text(*, results: list[ToolResult]) -> str | None:
+    """Read explicit completion text only from a successful tool result"""
+    for result in results:
+        if result.name == "finish" and result.status == "ok":
+            return result.output
+
+    return None
 
 
 @dataclass(frozen=True)

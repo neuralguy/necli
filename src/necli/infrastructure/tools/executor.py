@@ -101,9 +101,12 @@ class RegistryToolExecutor:
         values = {"tool": call.tool_name, "category": descriptor.category, "call_id": call.id}
         started = monotonic()
         self.bind_cancellation(cancellation=cancellation)
-        self.event_sink.emit(event=ToolStarted(call=call))
-        self.event_sink.emit(event=RoundProgressEvent(kind="call_started", call=call.tool_name))
-        self.event_sink.emit(event=ActivityChanged(activity="tool"))
+
+        if descriptor.category != "control":
+            self.event_sink.emit(event=ToolStarted(call=call))
+            self.event_sink.emit(event=RoundProgressEvent(kind="call_started", call=call.tool_name))
+            self.event_sink.emit(event=ActivityChanged(activity="tool"))
+
         self.diagnostics.record(level="debug", event_name="tool.execution.started", message="Tool execution started", values=values)
 
         try:
@@ -130,12 +133,17 @@ class RegistryToolExecutor:
 
             self.diagnostics.record(level="debug", event_name="tool.execution.finished", message="Tool execution finished", values={**values, "status": result.status, "exit_code": result.exit_code, "elapsed_seconds": result.elapsed})
             self.diagnostics.transcript(role="tool", payload=result.output, values={**values, "args": dict(call.args)})
-            self.event_sink.emit(event=ToolFinished(call=call, result=result, elapsed_seconds=result.elapsed))
-            self.event_sink.emit(event=RoundProgressEvent(kind="call_finished", call=call.tool_name, outcome=result.status))
+
+            if descriptor.category != "control":
+                self.event_sink.emit(event=ToolFinished(call=call, result=result, elapsed_seconds=result.elapsed))
+                self.event_sink.emit(event=RoundProgressEvent(kind="call_finished", call=call.tool_name, outcome=result.status))
+
             return result
         except asyncio.CancelledError:
             cancellation.cancel()
             raise
         finally:
             self.bind_cancellation(cancellation=None)
-            self.event_sink.emit(event=ActivityChanged(activity="idle"))
+
+            if descriptor.category != "control":
+                self.event_sink.emit(event=ActivityChanged(activity="idle"))

@@ -123,21 +123,14 @@ async def _preset_detail_menu(
 
 async def _preset_create_interactive(*, service: AgentPresetService, shell: Shell, ui: UiDependencies) -> None:
     """Collect fields for a new preset and open it for editing"""
-    name = await overlays.ask_text(label="Name:", shell=shell, ui=ui)
+    name = await overlays.ask_text(label="Role (scout/implement/verify/merge):", shell=shell, ui=ui)
 
-    if not name:
+    if name not in {"scout", "implement", "verify", "merge"}:
         return
 
     desc = await overlays.ask_text(label="Description:", shell=shell, ui=ui)
 
     if desc is None:
-        return
-
-    base = await overlays.ask_text(label="Base role (scout/implement/verify, default implement):", shell=shell, ui=ui)
-    if base is None:
-        return
-    base = base.strip().lower() or "implement"
-    if base not in {"scout", "implement", "verify"}:
         return
 
     model = await overlays.ask_text(label="Model (optional):", shell=shell, ui=ui)
@@ -162,6 +155,6 @@ async def _preset_create_interactive(*, service: AgentPresetService, shell: Shel
         description=description,
         body=body,
         model=model_name,
-        **({"base": base} if base != "implement" else {}),
+        base=name,
     )
     await open_in_editor(path=str(preset.path / "AGENT.md"))

@@ -775,7 +775,7 @@ TOOL = RegisteredTool(
         },
         policy=ToolPolicy(
             allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline",
-            read_only=True, allowed_roles=frozenset({"implementer", "scout", "verifier"}),
+            read_only=True, allowed_roles=frozenset({"implement", "scout", "verify"}),
         ),
         category="filesystem", result_kind="search_results",
     ),

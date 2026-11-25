@@ -11,7 +11,6 @@
 - **Model routers.** Group models from different providers into one entry in `/models`. Use sequential fallback with an optional response timer in seconds, or send requests simultaneously and keep the first responding model while cancelling the others
 - **A companion that talks back.** necli doesn't stay silent: short first-person phrases in the empty input field, reactions to long idle periods, and `/poke` — a question outside the dialogue history. One toggle turns it off if you prefer quiet.
 - **Native `.docx` and `.pptx` engines.** Create, edit, and analyze real Word and PowerPoint documents: styles and tables, headers and footers, footnotes, formulas, slide rendering.
-- **Image search.** The `image_search` tool finds images on the web and downloads them into the project's `assets/images/`.
 - **Agent plumbing** — bounded delegation in agent mode and phased swarm workflows with explicit dependencies and acceptance criteria. Scout and verify use the helper route by default, while implement and automatic merge use the main model. Up to 100 tasks, optional Git-worktree isolation, independent integration review, long-term memory, custom skills, MCP and LSP
 - **Remote control from Telegram.** The `control` button in the Telegram chat turns the bridge into a remote desktop for an X11 machine: full screenshots, left/right clicks on a point you mark right on the screenshot photo, and typing text or key combinations like `ctrl+alt+t`. Everything runs over in-memory buffers, so no screenshots or photos are written to disk.
 - **Headless mode.** `run` reads a prompt from stdin and writes the answer to stdout — ready for pipes, cron, and CI.
@@ -103,6 +102,8 @@ When the turn finishes, the short mode prints a `✓ Worked 2m ⎿ 5⟳ · 12⚒
 ## Documentation
 
 Version 3.0 organizes `src/necli` into domain contracts (`core`), workflows (`application`), concrete adapters (`infrastructure`), frontends (`interfaces`), composition (`bootstrap`), and packaged content (`resources`)
+
+Main agents can answer ordinary conversation with one text message if no tools were called in the current turn. After a tool call, they must end the turn with `finish(text=...)`. Working subagents continue to require explicit completion. Its text appears as an ordinary assistant answer, without a tool block or a contribution to the work-tool counter. Plain text after a tool call triggers a continuation reminder. To wait for background work, the agent calls `finish` with a waiting message and resumes when results arrive
 
 Architecture, agent loop, tool-call format, providers and routers, subagents, memory, MCP/LSP, the Telegram bridge with buffered silent-mode delivery, and office document engines — see [DOCS.md](DOCS.md).
 

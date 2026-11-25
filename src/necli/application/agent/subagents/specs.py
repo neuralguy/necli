@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from necli.application.presets.roles import validate_preset
 from necli.core.models.subagents import SubagentTask
 from necli.core.models.workspace import AgentPreset
 
@@ -18,16 +17,11 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
     preset = None
     preset_name = None
 
-    if role not in {"scout", "implement", "verify"}:
-        if presets is not None:
-            preset = presets.get(role)
+    if presets is not None:
+        preset = presets.get(role)
 
-        if preset is None:
-            raise ValueError(f"{location}: unknown role {role!r}")
-
-        validate_preset(preset=preset)
-        role = preset.base
-        preset_name = preset.name
+        if preset is not None:
+            preset_name = role
 
     acceptance = [item.strip() for item in raw.get("acceptance", [])]
 

@@ -391,7 +391,7 @@ class WorkingRound:
         if self.estimated_output_tokens or self.token_estimate:
             output_prefix = "~"
 
-        details = Text("   ⎿  ", style=t(role="dim_text"))
+        details = Text("  ⎿ ", style=t(role="dim_text"))
         details.append(f"{self.ai_requests} ⟳", style=t(role="fg_primary"))
         details.append(" · ", style="dim")
         details.append(f"{self.call_count} ⚒︎", style=t(role="fg_primary"))

@@ -105,7 +105,7 @@ class _MentorRunner(_ApiSubagentRunner):
         # each review, otherwise its first creation time expires future runs.
         self.activity_start_time = time.monotonic()
         self._last_input_tokens = 0
-        return await self._run_kernel()
+        return await self._run_kernel(enforce_role_contract=False)
 
 
 class MentorSession:
@@ -170,7 +170,7 @@ class MentorSession:
             )
             self._runner.event_sink = self._event_sink
             self._runner.control = self._control
-            self._runner.executor = self._executor_factory(control=self._control, role="mentor")
+            self._runner.executor = self._executor_factory(control=self._control, role="verify")
 
         # Retain this review's control. A menu action may reset the mentor
         # session while the model is still unwinding after cancellation.

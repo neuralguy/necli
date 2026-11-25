@@ -29,7 +29,8 @@ def test_bundled_files_live_with_canonical_package():
     from necli.infrastructure.configuration.paths import resource_path
     bundle = SRC / "necli/resources/bundle"
     assert resource_path("_bundle") == bundle
-    assert resource_path("_bundle", "agents", "builder", "AGENT.md").is_file()
+    for role in ("scout", "implement", "verify", "merge"):
+        assert resource_path("_bundle", "agents", role, "AGENT.md").is_file()
     assert resource_path("_bundle", "skills", "default", "docx-mastery", "SKILL.md").is_file()
     assert resource_path("_bundle", "locales", "ru.py").is_file()
     report = SRC / "necli/interfaces/shared/insights"
