@@ -1,7 +1,8 @@
-from typing import Protocol
+from datetime import date
 from pathlib import Path
+from typing import Protocol
 
-from necli.core.models.session import SessionSnapshot
+from necli.core.models.session import SessionSearchResult, SessionSnapshot
 
 
 class SessionRepository(Protocol):
@@ -25,6 +26,13 @@ class SessionRepository(Protocol):
 
     def list_sessions(self, *, limit: int = 20, fast: bool = False) -> list[dict]:
         """Query persisted session summaries"""
+        ...
+
+    def search(
+        self, *, query: str, exclude_session_id: str, date_from: date | None,
+        date_to: date | None, limit: int, offset: int,
+    ) -> SessionSearchResult:
+        """Search archived message text within inclusive local calendar dates"""
         ...
 
     def get_statistics(self, *, days: int | None = None) -> dict:

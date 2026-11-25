@@ -466,7 +466,7 @@ class WorkingRound:
         if shell is not None and not getattr(self.projection.context, "silent_console", False):
             shell.clear_dynamic(key="working")
             shell.ensure_static_blank()
-            shell.print_static(renderable=Group(Text(""), self.render(final=True)))
+            shell.print_static(renderable=self.render(final=True))
 
         output_tokens = self.output_tokens + self.estimated_output_tokens + self.token_estimate
         output_estimated = bool(self.estimated_output_tokens or self.token_estimate)

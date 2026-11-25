@@ -1,14 +1,16 @@
 import json
 import shutil
+import sqlite3
 import time
 import uuid
-from datetime import datetime
+from contextlib import closing
+from datetime import date, datetime, time as day_time
 from pathlib import Path
 from typing import Any, Callable
 
 import necli.infrastructure.providers.model_catalog as app_models
 from necli.infrastructure.providers.pricing import ModelPricingCatalog
-from necli.core.models.session import SessionSnapshot
+from necli.core.models.session import SessionSearchMatch, SessionSearchResult, SessionSnapshot
 from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import safe_child_path
@@ -1101,6 +1103,56 @@ def _get_statistics(*, root: Path, usage_iterator: Callable, token_counter: Toke
     return stats
 
 
+def _index_history(*, connection: sqlite3.Connection, history_path: Path) -> None:
+    """Index only searchable message fields from one validated archive"""
+    data = json.loads(history_path.read_text(encoding="utf-8"))
+
+    if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
+        raise ValueError("history must contain a messages array")
+
+    messages = [Message.from_dict(d=message) for message in data["messages"]]
+    title = _first_user_message_title(msgs=data["messages"], fallback=data.get("title", ""))
+    rows = []
+
+    for message in messages:
+        if message.role not in {"user", "assistant"}:
+            continue
+
+        datetime.fromtimestamp(message.timestamp)
+        rows.append((
+            history_path.parent.name, title, data.get("working_dir", ""), str(history_path),
+            message.id, message.role, message.timestamp, message.content,
+            message.content.casefold(),
+        ))
+
+    connection.executemany(
+        "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows,
+    )
+
+
+def _search_excerpt(*, content: str, position: int) -> str:
+    """Map a case-folded match offset back to a bounded original-text excerpt"""
+    folded_length = 0
+    original_position = 0
+
+    for original_position, character in enumerate(content):
+        folded_length += len(character.casefold())
+
+        if folded_length > position:
+            break
+
+    start = max(0, original_position - 150)
+    snippet = content[start:start + 600]
+
+    if start:
+        snippet = f"…{snippet}"
+
+    if start + 600 < len(content):
+        snippet = f"{snippet}…"
+
+    return snippet
+
+
 class JsonSessionRepository:
     """Persist snapshots and query existing session JSON histories"""
 
@@ -1176,6 +1228,110 @@ class JsonSessionRepository:
     def list_sessions(self, *, limit: int = 20, fast: bool = False) -> list[dict]:
         """List persisted non-empty sessions"""
         return _list_sessions(root=self.root, limit=limit, fast=fast, token_counter=self.token_counter)
+
+    def search(
+        self, *, query: str, exclude_session_id: str, date_from: date | None,
+        date_to: date | None, limit: int, offset: int,
+    ) -> SessionSearchResult:
+        """Refresh changed archives in a persistent search index and query one page"""
+        try:
+            directories = sorted(self.root.iterdir())
+        except FileNotFoundError:
+            return SessionSearchResult(matches=(), has_more=False, warnings=())
+
+        normalized_query = query.casefold()
+        conditions = ["session_id != ?", "instr(folded_content, ?) > 0"]
+        parameters: list[Any] = [exclude_session_id, normalized_query]
+
+        if date_from is not None:
+            conditions.append("timestamp >= ?")
+            parameters.append(datetime.combine(date=date_from, time=day_time.min).timestamp())
+
+        if date_to is not None:
+            conditions.append("timestamp <= ?")
+            parameters.append(datetime.combine(date=date_to, time=day_time.max).timestamp())
+
+        warnings: list[str] = []
+
+        try:
+            with closing(thing=sqlite3.connect(database=self.root / "search.sqlite3", timeout=30)) as connection:
+                with connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    connection.execute(
+                        "CREATE TABLE IF NOT EXISTS archives "
+                        "(session_id TEXT PRIMARY KEY, mtime_ns INTEGER, size INTEGER, error TEXT)"
+                    )
+                    connection.execute(
+                        "CREATE TABLE IF NOT EXISTS messages "
+                        "(session_id TEXT, title TEXT, working_dir TEXT, history_path TEXT, "
+                        "message_id TEXT, role TEXT, timestamp REAL, content TEXT, folded_content TEXT)"
+                    )
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS messages_session ON messages(session_id)"
+                    )
+                    cached = {
+                        row[0]: row[1:] for row in connection.execute("SELECT * FROM archives")
+                    }
+                    present = set()
+
+                    for directory in directories:
+                        if directory.name == exclude_session_id or not directory.is_dir():
+                            continue
+
+                        session_id = directory.name
+                        present.add(session_id)
+                        history_path = directory / "history.json"
+
+                        try:
+                            stat = history_path.stat()
+                            signature = (stat.st_mtime_ns, stat.st_size)
+
+                            if session_id in cached and cached[session_id][:2] == signature:
+                                if cached[session_id][2]:
+                                    warnings.append(cached[session_id][2])
+
+                                continue
+
+                            connection.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+                            error_text = ""
+
+                            try:
+                                _index_history(connection=connection, history_path=history_path)
+                            except (OSError, ValueError, TypeError, AttributeError, OverflowError) as error:
+                                error_text = f"{history_path}: {type(error).__name__}: {error}"
+                                warnings.append(error_text)
+
+                            connection.execute(
+                                "INSERT OR REPLACE INTO archives VALUES (?, ?, ?, ?)",
+                                (session_id, *signature, error_text),
+                            )
+                        except OSError as error:
+                            warnings.append(f"{history_path}: {type(error).__name__}: {error}")
+                            connection.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+                            connection.execute("DELETE FROM archives WHERE session_id = ?", (session_id,))
+
+                    for session_id in cached.keys() - present - {exclude_session_id}:
+                        connection.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+                        connection.execute("DELETE FROM archives WHERE session_id = ?", (session_id,))
+
+                rows = connection.execute(
+                    "SELECT session_id, title, working_dir, history_path, message_id, role, "
+                    "timestamp, content, instr(folded_content, ?) - 1 FROM messages "
+                    f"WHERE {' AND '.join(conditions)} "
+                    f"ORDER BY timestamp DESC, session_id DESC, message_id DESC LIMIT ? OFFSET ?",
+                    [normalized_query, *parameters, limit + 1, offset],
+                ).fetchall()
+        except sqlite3.Error as error:
+            raise OSError(f"Session search index failed: {error}") from error
+
+        return SessionSearchResult(
+            matches=tuple(SessionSearchMatch(
+                session_id=row[0], title=row[1], working_dir=row[2], history_path=row[3],
+                message_id=row[4], role=row[5], timestamp=row[6],
+                snippet=_search_excerpt(content=row[7], position=row[8]),
+            ) for row in rows[:limit]),
+            has_more=len(rows) > limit, warnings=tuple(warnings),
+        )
 
     def get_statistics(self, *, days: int | None = None) -> dict:
         """Calculate persisted usage statistics"""

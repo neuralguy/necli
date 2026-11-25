@@ -136,6 +136,8 @@ async def _run_once(*, services: HeadlessRunDependencies, selection: ModelSelect
 @click.command("run", short_help="Headless one-shot and continuous integration mode")
 @click.argument("prompt", nargs=-1)
 @click.option("--model", "-m", default=None, help="Model id for this run")
+@click.option("--effort", type=click.Choice(["default", "low", "medium", "high", "xhigh", "max"], case_sensitive=False), default=None, help="Reasoning effort for this run; default uses the provider default")
+@click.option("--max_tokens", type=click.IntRange(min=0), default=None, help="Maximum output tokens for this run; 0 uses the provider default")
 @click.option("--mode", type=click.Choice(["agent", "swarm"], case_sensitive=False), default="agent", show_default=True, help="Agent or phased swarm execution")
 @click.option("--workdir", "-w", default=None, help="Working directory, defaults to cwd")
 @click.option("--api", "-A", default=None, help="API provider for this run")
@@ -147,7 +149,7 @@ async def _run_once(*, services: HeadlessRunDependencies, selection: ModelSelect
 @click.option("--timeout", type=float, default=None, help="Global timeout in seconds")
 @click.option("--allow-all", is_flag=True, help="Allow all tools without confirmation for this run")
 @click.pass_context
-def run_command(ctx: click.Context, prompt: tuple[str, ...], model: str | None, mode: str, workdir: str | None, api: str | None, base_url: str | None, api_key: str | None, json_output: bool, full_json: bool, quiet: bool, timeout: float | None, allow_all: bool) -> None:
+def run_command(ctx: click.Context, prompt: tuple[str, ...], model: str | None, effort: str | None, max_tokens: int | None, mode: str, workdir: str | None, api: str | None, base_url: str | None, api_key: str | None, json_output: bool, full_json: bool, quiet: bool, timeout: float | None, allow_all: bool) -> None:
     """Run one prompt with a typed context supplied by composition"""
     if json_output and full_json:
         raise click.UsageError("--json and --full-json are mutually exclusive")
@@ -216,6 +218,12 @@ def run_command(ctx: click.Context, prompt: tuple[str, ...], model: str | None, 
 
     if api_session is not None and (api_session.provider_id != selection.provider_id or api_session.model_id != selection.model_id):
         api_session = None
+
+    if effort is not None:
+        services.settings_overrides["reasoning_effort"] = "" if effort == "default" else effort
+
+    if max_tokens is not None:
+        services.settings_overrides["max_tokens"] = max_tokens
 
     handler = _HeadlessEventHandler(quiet=quiet)
 

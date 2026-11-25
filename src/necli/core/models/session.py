@@ -236,6 +236,29 @@ class CompressionBoundary:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionSearchMatch:
+    """Identify an archived message and its matching text excerpt"""
+
+    session_id: str
+    title: str
+    working_dir: str
+    history_path: str
+    message_id: str
+    role: str
+    timestamp: float
+    snippet: str
+
+
+@dataclass(frozen=True, slots=True)
+class SessionSearchResult:
+    """Return one search page with continuation and archive read failures"""
+
+    matches: tuple[SessionSearchMatch, ...]
+    has_more: bool
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class SessionSnapshot:
     """Capture archived messages and session metadata"""
 

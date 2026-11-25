@@ -4,6 +4,7 @@ import copy
 import json
 from typing import Any
 
+from jsonschema import FormatChecker
 from jsonschema.exceptions import SchemaError, best_match
 from jsonschema.validators import validator_for
 
@@ -233,7 +234,9 @@ def validate_and_normalize(
     except SchemaError as error:
         return normalized, f"Invalid argument schema for tool '{tool_name}': {error.message}"
 
-    error = best_match(errors=validator_class(schema=schema).iter_errors(instance=normalized))
+    error = best_match(errors=validator_class(
+        schema=schema, format_checker=FormatChecker(formats=["date"]),
+    ).iter_errors(instance=normalized))
 
     if error is not None:
         return normalized, (

@@ -429,6 +429,10 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "Копирует текущую историю в новую независимую сессию. Используйте перед экспериментом, если хотите сохранить исходное направление разговора",
                     ),
                     _item(
+                        "search_sessions",
+                        "Search past saved messages across all projects with optional inclusive date_from and date_to in YYYY-MM-DD format using local message dates. Results include excerpts and archive paths, exclude the active session, and do not modify history or memory",
+                    ),
+                    _item(
                         "Что сохраняется",
                         "В каталоге сессии хранятся сообщения, вызовы инструментов, количество токенов и стоимость. При открытии диалог снова показывается в терминале",
                     ),
@@ -645,6 +649,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Sessions",
                     _item("/new", "Start a clean conversation while preserving the current session on disk"),
                     _item("/sessions", "Search, pin, and reopen conversations in the current folder. Ctrl+A shows or hides other projects, keeping the current folder first and pinned sessions first within each group"),
+                    _item("search_sessions", "Search past saved messages across all projects with optional inclusive date_from and date_to in YYYY-MM-DD format using local message dates. Results include excerpts and archive paths, exclude the active session, and do not modify history or memory"),
                     _item("/branch", "Create an independent copy of the current conversation before exploring another direction"),
                     _item("/compress", "Replace old active model context with a summary while preserving the complete stored history"),
                 ),

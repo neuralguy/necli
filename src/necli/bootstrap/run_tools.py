@@ -21,6 +21,7 @@ from necli.infrastructure.tools.plan import PlanTool
 from necli.infrastructure.tools.poll import PollTool
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry
 from necli.infrastructure.tools.runtime.expand_result import ExpandResultTool
+from necli.infrastructure.tools.search_sessions import SearchSessionsTool
 from necli.infrastructure.tools.shell import ShellTool
 from necli.infrastructure.tools.skill_tool import SkillTool
 from necli.infrastructure.tools.tasks import TasksTool
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from necli.core.ports.background import BackgroundProcessControl
     from necli.core.ports.interaction import UserInteractionPort
     from necli.core.ports.memory import MemoryRepository
+    from necli.core.ports.session import SessionRepository
 
 
 @contextmanager
@@ -50,6 +52,7 @@ class RegistryRunToolServicesFactory:
         diagnostics: DiagnosticSink,
         cancellation_factory: CancellationSourceFactory,
         memory_repository: MemoryRepository | None = None,
+        session_repository: SessionRepository | None = None,
         background_process_control: BackgroundProcessControl | None = None,
         subagent_handler_factory: Callable[..., Callable] | None = None,
     ) -> None:
@@ -59,6 +62,7 @@ class RegistryRunToolServicesFactory:
         self.diagnostics = diagnostics
         self.cancellation_factory = cancellation_factory
         self.memory_repository = memory_repository
+        self.session_repository = session_repository
         self.background_process_control = background_process_control
         self.subagent_handler_factory = subagent_handler_factory
 
@@ -129,6 +133,15 @@ class RegistryRunToolServicesFactory:
 
             memory = MemoryTool(repository=self.memory_repository)
             bind("memory", lambda *, call: memory.execute(call=call, working_directory=Path(context.working_dir)))
+
+        if registry.get(name="search_sessions") is not None:
+            if self.session_repository is None:
+                raise RuntimeError("search_sessions tool requires an injected session repository")
+
+            search = SearchSessionsTool(repository=self.session_repository)
+            bind(name="search_sessions", handler=lambda *, call: search.execute(
+                call=call, exclude_session_id=context.session_id,
+            ))
 
         if registry.get(name="shell") is not None:
             if self.background_process_control is None:

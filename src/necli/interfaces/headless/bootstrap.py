@@ -1,7 +1,7 @@
 from necli.application.conversation import ApiSession
 from necli.application.frontend.dependencies import FrontendAgentRun, FrontendServices
 from necli.application.frontend.contracts import AgentRunFactory
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from necli.core.ports.settings import SettingsPort
 from necli.application.permissions.policy import ConfiguredPermissionPolicy
 from necli.application.providers.service import ProviderService
@@ -20,6 +20,7 @@ class HeadlessRunDependencies:
     providers: ProviderService
     settings: SettingsPort
     create_agent_run: AgentRunFactory
+    settings_overrides: dict[str, object] = field(default_factory=dict)
 
 
 class UnsupportedInteractionPort(UserInteractionPort):

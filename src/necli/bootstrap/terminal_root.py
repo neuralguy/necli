@@ -109,7 +109,8 @@ def build_headless_invocation() -> HeadlessInvocation:
 
 def _build_invocation(*, headless: bool):
     """Assemble a new run; select the frontend boundary only after construction."""
-    settings = UiSettingsAdapter(general=SettingsAdapter(), file=UI_FILE)
+    settings_overrides: dict[str, object] = {}
+    settings = UiSettingsAdapter(general=SettingsAdapter(overrides=settings_overrides), file=UI_FILE)
     registry = create_builtin_tool_registry()
     catalog = RegistryToolCatalog(registry=registry, settings=settings)
     lifecycle = ApplicationLifecycle(registry=registry)
@@ -187,6 +188,7 @@ def _build_invocation(*, headless: bool):
     tools = RegistryRunToolServicesFactory(
         registry=registry, settings=settings, hooks=hooks, diagnostics=diagnostics,
         cancellation_factory=cancel_factory, memory_repository=memory,
+        session_repository=sessions.repository,
         background_process_control=background,
         subagent_handler_factory=subagent_handlers,
     )
@@ -206,7 +208,7 @@ def _build_invocation(*, headless: bool):
         lifecycle.initialize_data()
         return HeadlessInvocation(
             services=HeadlessRunDependencies(
-                providers=providers, settings=settings,
+                providers=providers, settings=settings, settings_overrides=settings_overrides,
                 create_agent_run=container.create_agent_run,
             ),
             selection=ModelSelection(

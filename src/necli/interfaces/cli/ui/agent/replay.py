@@ -409,7 +409,6 @@ def _replay_item(
             output_prefix = "~"
 
         _out().print()
-        _out().print()
         header = _finished_header(elapsed=elapsed, outcome=outcome)
         subagent_input = int(p.get("subagent_input_tokens", 0))
         subagent_output = int(p.get("subagent_output_tokens", 0))

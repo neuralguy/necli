@@ -790,11 +790,14 @@ class GitOverlay(Overlay):
             if file is not None:
                 diff = self._request_more_diff(file=file, width=max(1, width - 2), rows=diff)
 
-            max_top = max(0, len(diff) - self._body_rows)
-            self.diff_top = max(0, min(self.diff_top, max_top))
+            top = 0
+            if file is not None and self._diff_key(path=file.path, width=max(1, width - 2)) in self._diff_cache:
+                max_top = max(0, len(diff) - self._body_rows)
+                self.diff_top = max(0, min(self.diff_top, max_top))
+                top = self.diff_top
             return [
                 clip(s=line, width=width - 2)
-                for line in diff[self.diff_top : self.diff_top + self._body_rows]
+                for line in diff[top : top + self._body_rows]
             ]
 
         file_width = width - 2
@@ -839,9 +842,12 @@ class GitOverlay(Overlay):
         if file is not None:
             diff = self._request_more_diff(file=file, width=right_width, rows=diff)
 
-        max_top = max(0, len(diff) - self._body_rows)
-        self.diff_top = max(0, min(self.diff_top, max_top))
-        diff_rows = diff[self.diff_top : self.diff_top + self._body_rows]
+        top = 0
+        if file is not None and self._diff_key(path=file.path, width=right_width) in self._diff_cache:
+            max_top = max(0, len(diff) - self._body_rows)
+            self.diff_top = max(0, min(self.diff_top, max_top))
+            top = self.diff_top
+        diff_rows = diff[top : top + self._body_rows]
         output = []
 
         for row_index in range(self._body_rows):

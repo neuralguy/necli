@@ -191,9 +191,6 @@ class ShellOutputMixin:
             if not self._static_tail_blank:
                 body = "\n" + body
 
-            if ordered[0] == "working":
-                body = "\n" + body
-
         self._dyn_cache = (key, body)
         return body
 

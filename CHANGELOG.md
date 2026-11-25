@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.15.0] — 2026-10-25
+
+Version 3.15 adds session search and headless generation options
+
+### Added
+
+- **A session-search tool with a supporting index**
+- **Headless `run` accepts `effort` and `max_tokens`**
+
+### Changed
+
+- Descriptions were added to `base.toml` and working-block spacing tightened
+- Test files were adjusted and dropped from version control
+
+### Fixed
+
+- Fixed the search tool interface
+- Fixed Git diff scroll position during loading
+
 ## [3.14.0] — 2026-10-25
 
 Version 3.14 rebuilds every menu on one compact layout

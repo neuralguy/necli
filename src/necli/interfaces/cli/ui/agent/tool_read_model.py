@@ -9,6 +9,8 @@ def tool_title_arg(tool_name: str) -> str | None:
             return "urls"
         case "web_search":
             return "queries"
+        case "search_sessions":
+            return "query"
         case "skill" | "memory":
             return "name"
         case "poll":
