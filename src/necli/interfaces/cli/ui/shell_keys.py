@@ -224,6 +224,7 @@ class ShellKeyBindings:
         def ctrl_d(event) -> None:
             """Clear main input or confirm exit when it is empty"""
             if overlay_takes(key="c-d", event=event):
+                shell.invalidate()
                 return
 
             if shell.overlay is None and shell.input_buffer.text:
@@ -344,7 +345,7 @@ class ShellKeyBindings:
 
             return handle
 
-        for key in ("left", "right", "home", "end", "c-left", "c-right", "c-a", "c-e", "c-w", "c-u", "c-k", "pageup", "pagedown", "backspace", "delete", "c-delete", "c-p", "c-n", "c-s", "space", "f5"):
+        for key in ("left", "right", "home", "end", "c-left", "c-right", "c-a", "c-e", "c-w", "c-u", "c-k", "pageup", "pagedown", "backspace", "delete", "c-delete", "c-p", "c-n", "c-s", "c-r", "space", "f5"):
             kb.add(key, eager=True)(navigation_handler(key=key))
 
         @kb.add("<any>")

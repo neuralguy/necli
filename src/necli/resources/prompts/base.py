@@ -25,6 +25,7 @@ Before responding or acting, apply the role instructions and keep them active th
 RULES = """
 # Rules that you MUST follow
 
+- NEVER submit an unfinished task. The user doesn't need your excuses or justifications. You must complete the task FULLY before delivering the result
 - Mid-task progress: after every turn write at max 1 sentence about what you are going to do right now
 - Don't reread the same files after every change
 - NEVER use shell to write files (cat/echo/tee/heredoc/printf/sed). Only create_file/patch_file.

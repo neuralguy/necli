@@ -98,7 +98,7 @@ async def handle_slash_result(act: SlashResult, state: InteractiveState) -> bool
         return True
 
     if act.do_new:
-        await _handle_new_chat(state=state)
+        await _handle_new_chat(state=state, delete_current=act.delete_current)
 
         return True
 
@@ -471,7 +471,7 @@ async def _handle_compress(state: InteractiveState, *, preserve_pending: bool = 
     return compressed
 
 
-async def _handle_new_chat(state: InteractiveState) -> None:
+async def _handle_new_chat(state: InteractiveState, *, delete_current: bool = False) -> None:
     """Replace the current conversation with a new empty session"""
     _diagnose(state=state, level="info", event_name="terminal.new_chat_start", message="New chat started")
     agent_run = state.agent_run
@@ -479,7 +479,15 @@ async def _handle_new_chat(state: InteractiveState) -> None:
     if agent_run is not None:
         await _detach_previous_session_background(state=state)
 
-    state.save_session()
+    if delete_current:
+        state.frontend_sessions.delete(session_id=state.session.id)
+        pinned = state.frontend_services.pinned
+
+        if pinned is not None and state.session.id in pinned.get_pinned():
+            pinned.toggle(sid=state.session.id)
+    else:
+        state.save_session()
+
     state.projection.render_store.clear()
 
     if agent_run is None:

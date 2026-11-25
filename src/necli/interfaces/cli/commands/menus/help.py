@@ -56,7 +56,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/new": "Начать новый диалог с пустым контекстом и очистить экран и историю прокрутки терминала. Текущая сессия сохранится и останется доступной через /sessions",
             "/branch": "Создать отдельную копию текущего диалога. Подходит для эксперимента, который не должен менять дальнейшую историю исходной сессии",
             "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset",
-            "/sessions": "Открыть полноэкранный каталог диалогов текущей папки с поиском и закреплением. Ctrl+A показывает или скрывает остальные проекты",
+            "/sessions": "Открыть каталог с поиском по названиям сессий. Ctrl+A переключает проекты, Ctrl+P закрепляет, Ctrl+R переименовывает, двойное Ctrl+D удаляет",
             "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown с общим количеством токенов и оценочной стоимостью сессии, включая субагентов: сообщения, ответы ассистента с моделью, временем и токенами, итоги работы с моделью и статистикой, а также вызовы инструментов с их входными данными и выводом, включая результаты фоновых команд и субагентов: завершённые вызовы по времени окончания, работающие — в конце",
             "/compress": "Сжать старую часть контекста для модели, когда диалог стал слишком длинным. Полная история на диске не удаляется",
             "/reflect": "Попросить модель найти полезные выводы из текущей сессии и предложить обновление AGENTS.md для следующих запусков",
@@ -91,7 +91,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/new": "Start a clean conversation and clear the terminal screen and scrollback. The current session remains saved and can be reopened through /sessions",
             "/branch": "Create an independent copy of the current conversation before exploring a different direction",
             "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset",
-            "/sessions": "Search, pin, and reopen conversations in a full-screen catalog for the current folder. Ctrl+A shows or hides other projects",
+            "/sessions": "Search session titles in a full-screen catalog. Ctrl+A toggles projects, Ctrl+P pins, Ctrl+R renames, and pressing Ctrl+D twice deletes",
             "/export": "Copy the complete current conversation to the clipboard as Markdown with total tokens and estimated session cost, including subagents: messages, assistant replies with model, duration, and tokens, working summaries with model and statistics, plus tool calls with their inputs and outputs, including background command results and subagents: completed calls by completion time and running calls at the end",
             "/compress": "Summarize old active context when a conversation becomes too long without deleting the complete stored history",
             "/reflect": "Analyze the current session and propose reusable project guidance for AGENTS.md",
@@ -423,7 +423,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "/sessions",
-                        "Ищет и открывает диалоги текущей папки. Ctrl+A показывает или скрывает остальные проекты, текущая папка остаётся первой. Закреплённые сессии идут первыми внутри каждой группы",
+                        "Ищет по названиям диалогов и группирует их по закреплению и дате. Ctrl+A переключает проекты, Ctrl+P закрепляет, Ctrl+R переименовывает, двойное Ctrl+D удаляет",
                     ),
                     _item(
                         "/branch",
@@ -651,7 +651,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Sessions",
                     _item("/new", "Start a clean conversation while preserving the current session on disk"),
-                    _item("/sessions", "Search, pin, and reopen conversations in the current folder. Ctrl+A shows or hides other projects, keeping the current folder first and pinned sessions first within each group"),
+                    _item("/sessions", "Search session titles and browse pinned and date sections. Ctrl+A toggles projects, Ctrl+P pins, Ctrl+R renames, and pressing Ctrl+D twice deletes"),
                     _item("search_sessions", "Search past saved messages across all projects with optional inclusive date_from and date_to in YYYY-MM-DD format using local message dates. Results include excerpts and archive paths, exclude the active session, and do not modify history or memory"),
                     _item("/branch", "Create an independent copy of the current conversation before exploring another direction"),
                     _item("/compress", "Replace old active model context with a summary while preserving the complete stored history"),

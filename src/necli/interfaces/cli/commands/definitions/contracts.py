@@ -18,6 +18,7 @@ class SlashResult:
 
     plugin_prompt: str | None = None
     do_new: bool = False
+    delete_current: bool = False
     do_branch: bool = False
     do_reflect: bool = False
     mentor: object | None = None

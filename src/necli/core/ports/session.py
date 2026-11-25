@@ -20,6 +20,10 @@ class SessionRepository(Protocol):
         """Rename a new session and return its authoritative identity"""
         ...
 
+    def delete(self, *, session_id: str) -> None:
+        """Delete a persisted session"""
+        ...
+
     def location(self, *, session_id: str, create: bool = False) -> Path:
         """Return a repository-owned session location"""
         ...

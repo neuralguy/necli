@@ -431,6 +431,7 @@ def row(
     label_width: int = 0,
     hint_width: int = 0,
     dim_label: bool = False,
+    selected_bg_color: str = "",
     indent: int | None = None,
     gap: int | None = None,
     settings: SettingsPort | None = None,
@@ -446,7 +447,10 @@ def row(
         gap = settings.get(key="spacing.menu_column_gap")
 
     if selected:
-        sel_bg = bg(hex_color=t(role="bg_select", settings=settings))
+        if not selected_bg_color:
+            selected_bg_color = t(role="bg_select", settings=settings)
+
+        sel_bg = bg(hex_color=selected_bg_color)
         lead = " " * indent + settings.get(key="symbols.prompt") + " "
         lead_role = "accent"
     else:
@@ -925,6 +929,7 @@ class PanelOverlay(Overlay):
         total: int,
         initial_selected: int = 0,
         on_key: Callable[[str, int], tuple[bool, int, int] | None] | None = None,
+        on_navigation: Callable[[], None] | None = None,
         text_input: bool = False,
         allow_back: bool = False,
         allow_forward: bool = False,
@@ -938,6 +943,7 @@ class PanelOverlay(Overlay):
         self.total = total
         self.selected = initial_selected
         self.on_key = on_key
+        self.on_navigation = on_navigation
         self.wants_text = text_input
         self.allow_back = allow_back
         self.allow_forward = allow_forward
@@ -988,6 +994,10 @@ class PanelOverlay(Overlay):
 
     def handle_key(self, key: str, event) -> bool:
         """Handle panel navigation and custom input"""
+        if key in ("up", "down", "home", "end", "pageup", "pagedown") and self.on_navigation is not None:
+            self.on_navigation()
+            self._revision += 1
+
         if key == "up":
             if self.total > 0:
                 self.selected = (self.selected - 1) % self.total

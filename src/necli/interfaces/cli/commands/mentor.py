@@ -12,7 +12,6 @@ from necli.application.frontend.dependencies import FrontendServices
 from necli.core.models.provider_messages import HumanMessage, SystemMessage
 from necli.core.models.providers import ModelConfigurationView
 from necli.interfaces.cli.ui.provider_usage import format_provider_usage
-from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.resources.prompts.mentor import (
     MENTOR_SYSTEM_PROMPT,
@@ -314,7 +313,7 @@ def _resolve_saved_model(*, services: FrontendServices) -> tuple[str, str, str] 
     return provider_id, model_id, f"{provider.descriptor.name} / {model.display_name}"
 
 
-async def mentor_menu(*, enabled: bool, rounds: int, shell, ui) -> int | None:
+async def mentor_menu(*, enabled: bool, model_label: str, rounds: int, shell, ui) -> int | None:
     """Open the mentor settings panel using the existing shell overlay lifecycle"""
     translate = ui.localization.t
 
@@ -329,6 +328,7 @@ async def mentor_menu(*, enabled: bool, rounds: int, shell, ui) -> int | None:
         shell=shell,
         items=[
             {"label": translate(key="mentor.auto_review"), "value": value},
+            {"label": translate(key="mentor.model_title"), "value": model_label},
             {"label": translate(key="mentor.rounds"), "value": str(rounds)},
             {"label": translate(key="mentor.instructions_edit"), "value": "›"},
             {"label": translate(key="mentor.clear"), "value": "", "role": "error", "divider_before": True},
@@ -340,58 +340,34 @@ async def mentor_menu(*, enabled: bool, rounds: int, shell, ui) -> int | None:
 async def configure_mentor(*, services: FrontendServices, shell, ui) -> Mentor | None:
     """Select the mentor model without changing persistent instructions"""
     saved = _resolve_saved_model(services=services)
-    translate = ui.localization.t
-    items: list[dict] = []
+    models, providers, labels = _available_models(services=services, ui=ui)
 
-    if saved is not None:
-        items.append(
-            {
-                "label": saved[2],
-                "hint": translate(key="mentor.previous_model_hint"),
-                "active": True,
-            }
-        )
-
-    items.append(
-        {
-            "label": translate(key="mentor.choose_model"),
-            "hint": translate(key="mentor.choose_model_hint"),
-            "action": True,
-        }
-    )
-    choice = await card_menu(items=items, title=translate(key="mentor.model_title"), shell=shell, ui=ui)
-
-    if choice is None:
+    if not models:
         return None
 
-    if saved is not None and choice == 0:
-        provider_id, model_id, model_label = saved
-    else:
-        models, providers, labels = _available_models(services=services, ui=ui)
+    current_id = ""
+    current_provider_id = ""
 
-        if not models:
-            return None
+    if saved is not None:
+        current_provider_id, current_id, _ = saved
 
-        if saved is not None:
-            current_id = saved[1]
-        else:
-            current_id = ""
+    model_choice = await select_api_model_menu(
+        api_models=models,
+        current_id=current_id,
+        current_provider_id=current_provider_id,
+        group_labels=labels,
+        title=ui.localization.t(key="mentor.model_title"),
+        catalog=True,
+        shell=shell,
+        ui=ui,
+    )
 
-        model_choice = await select_api_model_menu(
-            api_models=models,
-            current_id=current_id,
-            group_labels=labels,
-            title=translate(key="mentor.model_title"),
-            shell=shell,
-            ui=ui,
-        )
+    if model_choice is None:
+        return None
 
-        if model_choice is None:
-            return None
-
-        provider_id = providers[model_choice]
-        model_id = models[model_choice].model_id
-        model_label = f"{services.providers.get_provider(provider_id=provider_id).descriptor.name} / {models[model_choice].display_name}"
+    provider_id = providers[model_choice]
+    model_id = models[model_choice].model_id
+    model_label = f"{services.providers.get_provider(provider_id=provider_id).descriptor.name} / {models[model_choice].display_name}"
 
     services.settings.set_value(key="mentor_provider", value=provider_id)
     services.settings.set_value(key="mentor_model", value=model_id)

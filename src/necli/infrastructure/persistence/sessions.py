@@ -565,7 +565,9 @@ def _preview_title(content: str) -> str:
 
 
 def _first_user_message_title(msgs: list, fallback: str) -> str:
-    """Select the first non-empty user message as a title"""
+    """Use the saved title or derive one from the first user message"""
+    if fallback:
+        return fallback
 
     for msg in msgs:
         if msg.get("role") == "user":
@@ -692,6 +694,7 @@ def _read_summary(session_dir: Path, *, token_counter: TokenCounter, fast: bool 
             "updated": data.get("updated", format_local(ts=updated, short=True)),
             "messages": data.get("messages", 0),
             "tokens": tokens,
+            "cumulative_tokens": data.get("total_tokens", 0) + data.get("subagent_input_tokens", 0) + data.get("subagent_output_tokens", 0),
             "cost": cost,
             "models": data.get("models", []),
             "last_model": data.get("last_model", ""),
@@ -1199,6 +1202,16 @@ class JsonSessionRepository:
             shutil.move(src=str(old), dst=str(self.location(session_id=new_id)))
 
         return new_id
+
+    def delete(self, *, session_id: str) -> None:
+        """Remove a session directory without deleting database files"""
+        directory = self.location(session_id=session_id)
+
+        for path in directory.rglob("*"):
+            if path.is_file() and path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
+                raise ValueError(f"Session contains a database file: {path}")
+
+        shutil.rmtree(path=directory)
 
     def location(self, *, session_id: str, create: bool = False) -> Path:
         """Resolve a safe repository-owned session location"""

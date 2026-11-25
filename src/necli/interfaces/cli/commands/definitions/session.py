@@ -21,8 +21,8 @@ async def branch(context: CommandContext) -> SlashResult:
 
 
 async def reflect(context: CommandContext) -> SlashResult:
-    """Request a reflection turn"""
-    return SlashResult(do_reflect=True)
+    """Request a reflection turn only when session history exists"""
+    return SlashResult(do_reflect=context.session.message_count > 0)
 
 
 async def compress(context: CommandContext) -> SlashResult:
@@ -40,8 +40,12 @@ async def sessions(context: CommandContext) -> SlashResult:
     choice = await select_session_menu(
         sessions=saved, current_id=context.session.id, shell=context.shell,
         ui=context.shell.ui, pinned=context.services.pinned,
-        working_dir=context.session.working_dir,
+        working_dir=context.session.working_dir, service=context.services.sessions,
+        current_session=context.session,
     )
+
+    if choice == -1:
+        return SlashResult(do_new=True, delete_current=True)
 
     if choice is None or saved[choice]["id"] == context.session.id:
         return SlashResult()

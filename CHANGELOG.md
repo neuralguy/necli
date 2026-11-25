@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.19.0] — 2026-10-28
+
+Version 3.19 rebuilds the session catalog as a full-screen browser and reworks the mentor menu
+
+### Added
+
+- **A history check for `reflect`**
+
+### Changed
+
+- **The session catalog is full-screen** with column headers, the counter in the header, unlimited title width, and title-only search
+- **Session deletion uses a dimmed confirmation** that no longer reopens the list
+- **The mentor menu was reworked**
+
 ## [3.18.0] — 2026-10-28
 
 Version 3.18 raises delegation throughput and adds tools to `/poke`

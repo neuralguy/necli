@@ -17,7 +17,7 @@ from necli.interfaces.cli.commands.menus.stats import stats_interactive
 from necli.interfaces.cli.commands.menus.telegram import telegram_interactive
 from necli.interfaces.cli.commands.menus.tools import tools_interactive
 from necli.interfaces.cli.commands.menus._style import card_menu
-from necli.interfaces.cli.commands.mentor import configure_mentor, mentor_menu
+from necli.interfaces.cli.commands.mentor import Mentor, _resolve_saved_model, configure_mentor, mentor_menu
 from necli.application.frontend.dependencies import FrontendServices
 from necli.core.models.providers import ModelConfigurationView
 from necli.interfaces.cli.ui.agent.plan_view import toggle_plan
@@ -290,8 +290,15 @@ async def mentor(context: CommandContext) -> SlashResult:
 
     while True:
         current_rounds = int(context.services.settings.get(key="mentor_max_rounds", default=10))
+        saved = _resolve_saved_model(services=context.services)
+        model_label = "—"
+
+        if saved is not None:
+            model_label = saved[2]
+
         choice = await mentor_menu(
             enabled=enabled,
+            model_label=model_label,
             rounds=current_rounds,
             shell=context.shell,
             ui=context.shell.ui,
@@ -301,28 +308,35 @@ async def mentor(context: CommandContext) -> SlashResult:
             return result
 
         if choice == 0:
+            enabled = not enabled
+            context.services.settings.set_value(key="mentor_enabled", value=enabled)
+
             if enabled:
-                context.services.settings.set_value(key="mentor_enabled", value=False)
-                context.shell.set_mentor(text="")
-                result.mentor_action = "disable"
-                enabled = False
-            else:
-                result.mentor = await configure_mentor(services=context.services, shell=context.shell, ui=context.shell.ui)
-
-                if result.mentor is None:
-                    continue
-
-                context.services.settings.set_value(key="mentor_enabled", value=True)
                 result.mentor_action = None
-                enabled = True
+
+                if saved is not None:
+                    result.mentor = Mentor(provider_id=saved[0], model_id=saved[1], model_label=saved[2])
+            else:
+                context.shell.set_mentor(text="")
+                result.mentor = None
+                result.mentor_action = "disable"
 
             continue
 
-        if choice == 3:
+        if choice == 1:
+            selected = await configure_mentor(services=context.services, shell=context.shell, ui=context.shell.ui)
+
+            if selected is not None and enabled:
+                result.mentor = selected
+                result.mentor_action = None
+
+            continue
+
+        if choice == 4:
             result.mentor_action = "clear"
             return result
 
-        if choice == 2:
+        if choice == 3:
             instructions = await ask_text(label=tr(key="mentor.instructions"), shell=context.shell, ui=context.shell.ui)
 
             if instructions is None:

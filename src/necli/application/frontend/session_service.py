@@ -38,6 +38,10 @@ class FrontendSessionService:
         """Delegate session identity changes to the persistence service"""
         self.session_service.rename(session=session, user_text=user_text)
 
+    def delete(self, *, session_id: str) -> None:
+        """Delete a saved session through the persistence service"""
+        self.session_service.delete(session_id=session_id)
+
     def location(self, *, session: Session, create: bool = False):
         """Delegate repository location resolution to the persistence service"""
         return self.session_service.location(session=session, create=create)

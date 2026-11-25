@@ -4,6 +4,7 @@ import asyncio
 import shutil
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from necli.interfaces.cli.ui._keyreader import raw_mode
 from necli.interfaces.cli.ui.overlays import (
     RESET,
     PanelOverlay,
+    ask_text,
     catalog_frame,
     cell_width,
     clip,
@@ -174,12 +176,14 @@ def row_line(
     width: int,
     *,
     selected: bool = False,
+    selected_bg_color: str = "",
     ui: UiDependencies,
 ) -> str:
     """Render aligned columns through the shared row primitive"""
     return row(
         label=columns(cells=cells, plain=selected),
         selected=selected,
+        selected_bg_color=selected_bg_color,
         width=width,
         settings=ui.settings,
     )
@@ -356,16 +360,27 @@ async def _run_panel(
     shell: Shell,
     ui: UiDependencies,
     catalog_title: str = "",
+    catalog_heading: Callable[[int], str] | None = None,
+    full_width: bool = False,
+    on_navigation: Callable[[], None] | None = None,
 ) -> int | None:
     """Run a searchable panel through the supplied shell"""
     if catalog_title:
         def render_catalog(selected: int) -> str:
             """Frame the searchable panel at the available terminal height"""
             lines = render_fn(selected).split("\n")
-            width = min(render_width(shell=shell), max(cell_width(s=line) for line in lines) + 4)
-            return catalog_frame(title=catalog_title, lines=lines, width=width, height=overlay_rows(shell=shell), ui=ui)
+            heading = catalog_title
 
-        overlay = PanelOverlay(render_fn=render_catalog, hint_text=hint_text, total=total, initial_selected=initial_selected, on_key=on_key, ui=ui)
+            if catalog_heading is not None:
+                heading = catalog_heading(selected)
+
+            width = render_width(shell=shell)
+
+            if not full_width:
+                width = min(width, max(cell_width(s=heading) + 4, max(cell_width(s=line) for line in lines) + 4))
+            return catalog_frame(title=heading, lines=lines, width=width, height=overlay_rows(shell=shell), ui=ui)
+
+        overlay = PanelOverlay(render_fn=render_catalog, hint_text=hint_text, total=total, initial_selected=initial_selected, on_key=on_key, on_navigation=on_navigation, ui=ui)
         overlay.expand_height = True
         overlay.restore_input_to_bottom = True
         return await shell.run_overlay(overlay=overlay)
@@ -558,6 +573,8 @@ async def select_session_menu(
     ui: UiDependencies,
     pinned: PinnedSessions | None,
     working_dir: str,
+    service=None,
+    current_session=None,
 ) -> int | None:
     """Run the searchable session-selection menu"""
     if not sessions:
@@ -571,8 +588,9 @@ async def select_session_menu(
         bool(s.get("working_dir")) and Path(s["working_dir"]).resolve() == current_dir
         for s in sessions
     ]
+    deleted_ids = set()
 
-    static: list[tuple[str, str, str, str, str]] = []
+    static: list[tuple[str, str, str, str]] = []
 
     for s in sessions:
         folder = str(s.get("working_dir", "")).rstrip("/").rsplit("/", 1)[-1]
@@ -580,34 +598,74 @@ async def select_session_menu(
             (
                 str(s.get("title", "") or ui.localization.t(key="menu.untitled_session")),
                 _short_ago(ts=s.get("updated_at", 0)),
-                f"{s.get('messages', 0)} msg",
-                _tokens_short(n=int(s.get("tokens", 0) or 0)),
+                _tokens_short(n=int(s.get("cumulative_tokens", s.get("tokens", 0)) or 0)),
                 folder,
             )
         )
 
-    haystacks = [
-        " ".join(str(s.get(k, "")) for k in ("title", "id", "last_model")).casefold()
-        for s in sessions
-    ]
+    haystacks = [str(s.get("title", "")).casefold() for s in sessions]
+
+    def _group(index: int) -> int:
+        """Classify a session by pin state and local calendar date"""
+        if sessions[index].get("id") in pinned_ids:
+            return 0
+
+        timestamp = sessions[index].get("updated_at", 0)
+
+        if not timestamp:
+            return 4
+
+        day = datetime.fromtimestamp(timestamp).date()
+        today = datetime.now().date()
+
+        if day >= today:
+            return 1
+
+        if day == today - timedelta(days=1):
+            return 2
+
+        if day >= today - timedelta(days=today.weekday()):
+            return 3
+
+        return 4
 
     def _filtered_order() -> list[int]:
-        """Return matching sessions with the current folder first and pins within each scope"""
-        q = query.casefold()
+        """Return fuzzy matches ordered by session section and activity"""
+        tokens = query.casefold().replace("/", " ").replace("_", " ").replace("-", " ").replace(".", " ").split()
         visible = []
 
         for i in range(len(sessions)):
+            if sessions[i].get("id") in deleted_ids:
+                continue
+
             if not show_all and not local_sessions[i]:
                 continue
 
-            if q and q not in haystacks[i]:
-                continue
+            if tokens:
+                matches = True
+
+                for token in tokens:
+                    token_matches = False
+
+                    for word in haystacks[i].replace("/", " ").replace("_", " ").replace("-", " ").replace(".", " ").split():
+                        characters = iter(word)
+
+                        if all(character in characters for character in token):
+                            token_matches = True
+                            break
+
+                    if not token_matches:
+                        matches = False
+                        break
+
+                if not matches:
+                    continue
 
             visible.append(i)
 
         return sorted(
             visible,
-            key=lambda i: (not local_sessions[i], sessions[i].get("id") not in pinned_ids),
+            key=lambda i: (_group(index=i), -float(sessions[i].get("updated_at", 0) or 0)),
         )
 
     order = _filtered_order()
@@ -621,9 +679,11 @@ async def select_session_menu(
             break
 
     version = 0
+    action = None
+    pending_delete = None
     layout_cache: dict = {}
 
-    def _layout(width: int) -> tuple[int, int, int, int, int]:
+    def _layout(width: int) -> tuple[int, int, int, int]:
         """Return visible session column widths for the current terminal width"""
         key = (width, version)
         cached = layout_cache.get(key)
@@ -632,43 +692,70 @@ async def select_session_menu(
             return cached
 
         title_w = 8
-        when_w = msgs_w = tok_w = dir_w = 0
+        when_w = cell_width(s=ui.localization.t(key="menu.sessions_column_time"))
+        tok_w = cell_width(s=ui.localization.t(key="menu.sessions_column_tokens"))
+        dir_w = 0
+
+        if show_all:
+            dir_w = cell_width(s=ui.localization.t(key="menu.sessions_column_project"))
 
         for i in order:
-            title, when, msgs, tok, folder = static[i]
+            title, when, tok, folder = static[i]
             title_w = max(title_w, cell_width(s=title))
             when_w = max(when_w, cell_width(s=when))
-            msgs_w = max(msgs_w, cell_width(s=msgs))
             tok_w = max(tok_w, cell_width(s=tok))
-            dir_w = max(dir_w, cell_width(s=folder))
+
+            if show_all:
+                dir_w = max(dir_w, cell_width(s=folder))
 
         dir_w = min(dir_w, 16)
         # Remaining session-title width in terminal cells
         free = width - ui.settings.get(key="spacing.menu_row_indent") - 1 - 3
 
-        for drop in range(4):
-            widths = [when_w, msgs_w, tok_w, dir_w]
+        for drop in range(3):
+            widths = [when_w, tok_w, dir_w]
 
             for d in range(drop):
-                widths[3 - d] = 0
+                widths[d] = 0
 
             used = sum(w + 2 for w in widths if w)
 
-            if free - used >= 18 or drop == 3:
-                res = (max(8, min(title_w, free - used, 72)), *widths)
+            if free - used >= 18 or drop == 2:
+                res = (max(8, min(title_w, free - used)), *widths)
                 layout_cache[key] = res
                 return res
 
-        return (18, when_w, msgs_w, tok_w, dir_w)  # pragma: no cover
+        return (18, when_w, tok_w, dir_w)  # pragma: no cover
 
     def render_fn(sel: int) -> str:
         """Render the current session-selection frame"""
         pal = Palette(ui=ui)
         width = render_width(shell=shell) - 4
-        title_w, when_w, msgs_w, tok_w, dir_w = _layout(width)
-        width = min(width, ui.settings.get(key="spacing.menu_row_indent") + 8 + title_w + sum(value + 2 for value in (when_w, msgs_w, tok_w, dir_w) if value))
-        budget = max(1, overlay_rows(reserve=4, shell=shell))
-        start, end, above, below = scroll_window(total=total, selected=sel, budget=budget)
+        title_w, when_w, tok_w, dir_w = _layout(width)
+        budget = max(1, overlay_rows(reserve=6, shell=shell))
+        entries = []
+        selected_row = 0
+        previous_group = None
+        labels = ("menu.sessions_pinned", "menu.sessions_today", "menu.sessions_yesterday", "menu.sessions_week", "menu.sessions_earlier")
+
+        for pos, index in enumerate(order):
+            group = _group(index=index)
+
+            if group != previous_group:
+                entries.append((None, group))
+                previous_group = group
+
+            if pos == sel:
+                selected_row = len(entries)
+
+            entries.append((pos, index))
+
+        start = max(0, min(selected_row - budget // 2, len(entries) - budget))
+        end = min(len(entries), start + budget)
+
+        if start and start != selected_row and entries[start][0] is not None and budget > 1:
+            group = _group(index=entries[start][1])
+            entries[start] = (None, group)
 
         lines = [
             search_line(
@@ -684,19 +771,27 @@ async def select_session_menu(
             lines.append(f"  {pal.dim}{ui.localization.t(key='common.no_data')}{pal.reset}")
             return "\n".join(lines)
 
-        if above:
-            lines.append(more_note(n=above, up=True, localization=ui.localization))
+        headers = " " * (ui.settings.get(key="spacing.menu_indent") + 4 + title_w)
 
-        for pos in range(start, end):
-            orig = order[pos]
-            title, when, msgs, tok, folder = static[orig]
+        if when_w:
+            headers += "  " + cell(value=ui.localization.t(key="menu.sessions_column_time"), width=when_w, align="right")
+
+        if tok_w:
+            headers += "  " + cell(value=ui.localization.t(key="menu.sessions_column_tokens"), width=tok_w, align="right")
+
+        if dir_w:
+            headers += "  " + cell(value=ui.localization.t(key="menu.sessions_column_project"), width=dir_w)
+
+        lines.append(paint(text=headers, role="dim_text", settings=ui.settings))
+
+        for pos, orig in entries[start:end]:
+            if pos is None:
+                lines.append(paint(text=f"  {ui.localization.t(key=labels[orig])}", role="accent", bold=True, settings=ui.settings))
+                continue
+
+            title, when, tok, folder = static[orig]
             sid = sessions[orig].get("id", "")
             is_current = sid == current_id
-
-            if sid in pinned_ids:
-                pin_marker = ui.settings.get(key="menu_icons.pinned")
-            else:
-                pin_marker = " "
 
             if is_current:
                 active_marker = ui_for_render().get(path="symbols.active") + " "
@@ -705,8 +800,11 @@ async def select_session_menu(
                 active_marker = "  "
                 title_style = ""
 
+            if pos == sel and pending_delete == orig:
+                prefix = ui.localization.t(key="menu.sessions_delete_confirm") + " "
+                title = prefix + title
+
             cells = [
-                (pin_marker, pal.warning),
                 (active_marker, pal.success),
                 (cell(value=title, width=title_w), title_style),
             ]
@@ -714,26 +812,26 @@ async def select_session_menu(
             if when_w:
                 cells.append(("  " + cell(value=when, width=when_w, align="right"), pal.dim))
 
-            if msgs_w:
-                cells.append(("  " + cell(value=msgs, width=msgs_w, align="right"), pal.dim))
-
             if tok_w:
                 cells.append(("  " + cell(value=tok, width=tok_w, align="right"), pal.dim))
 
             if dir_w:
                 cells.append(("  " + cell(value=folder, width=dir_w), pal.muted))
 
-            lines.append(row_line(cells=cells, width=width, selected=pos == sel, ui=ui))
-
-        if below:
-            lines.append(more_note(n=below, up=False, localization=ui.localization))
+            if pos == sel and pending_delete == orig:
+                lines.append(row_line(cells=cells, width=width, selected=True, selected_bg_color="#5c2020", ui=ui))
+            else:
+                lines.append(row_line(cells=cells, width=width, selected=pos == sel, ui=ui))
 
         return "\n".join(lines)
 
     def on_key(key: str, sel: int):
-        """Handle search, scope, and pin keys for the session selector"""
-        nonlocal order, query, total, version, pinned_ids, show_all
+        """Handle search, scope, pinning, and session actions"""
+        nonlocal order, query, total, version, pinned_ids, show_all, action, pending_delete
         key = _normalize_panel_key(key=key)
+
+        if key not in ("c-d", "ctrl-d"):
+            pending_delete = None
 
         def _refilter(keep: int):
             """Rebuild filtered session order while preserving cursor intent"""
@@ -760,6 +858,27 @@ async def select_session_menu(
             show_all = not show_all
             return _refilter(0)
 
+        if key in ("c-d", "ctrl-d", "c-r", "ctrl-r") and service is not None and 0 <= sel < len(order):
+            if key in ("c-d", "ctrl-d") and pending_delete != order[sel]:
+                pending_delete = order[sel]
+                return (True, sel, total)
+
+            pending_delete = None
+            sid = sessions[order[sel]]["id"]
+
+            if key in ("c-d", "ctrl-d") and sid != current_id:
+                service.delete(session_id=sid)
+                deleted_ids.add(sid)
+
+                if pinned is not None and sid in pinned_ids:
+                    pinned.toggle(sid=sid)
+                    pinned_ids = pinned.get_pinned()
+
+                return _refilter(sel)
+
+            action = (key, order[sel], sel)
+            return (False, sel, total)
+
         if key == "ctrl-p" and pinned is not None and 0 <= sel < len(order):
             sid = sessions[order[sel]].get("id", "")
 
@@ -776,29 +895,76 @@ async def select_session_menu(
 
         return None
 
-    result_pos = await _run_panel(
-        render_fn=render_fn,
-        shell=shell,
-        ui=ui,
-        catalog_title=ui.localization.t(key="menu.sessions_title"),
-        hint_text=key_hints(
-            ("type", ui.localization.t(key="menu.action_search")),
-            ("↑↓", ui.localization.t(key="menu.action_move")),
-            ("pgup/pgdn", ui.localization.t(key="menu.action_page")),
-            ("enter", ui.localization.t(key="menu.action_open")),
-            ("^p", ui.localization.t(key="menu.action_pin")),
-            ("^a", ui.localization.t(key="menu.action_other_projects")),
-            ("esc", ui.localization.t(key="menu.action_close")),
-        ),
-        total=total,
-        initial_selected=initial_selected,
-        on_key=on_key,
-    )
+    def cancel_delete() -> None:
+        """Cancel pending deletion when navigating the catalog"""
+        nonlocal pending_delete
+        pending_delete = None
 
-    if result_pos is None or not order:
-        return None
+    def heading(selected: int) -> str:
+        """Format the session catalog title and selected position"""
+        return f"{ui.localization.t(key='menu.sessions_title')} · {min(selected + 1, total)}/{total}"
 
-    return order[min(result_pos, len(order) - 1)]
+    while True:
+        result_pos = await _run_panel(
+            render_fn=render_fn,
+            shell=shell,
+            ui=ui,
+            catalog_title=ui.localization.t(key="menu.sessions_title"),
+            catalog_heading=heading,
+            full_width=True,
+            on_navigation=cancel_delete,
+            hint_text=key_hints(
+                ("type", ui.localization.t(key="menu.action_search")),
+                ("↑↓", ui.localization.t(key="menu.action_move")),
+                ("pgup/pgdn", ui.localization.t(key="menu.action_page")),
+                ("enter", ui.localization.t(key="menu.action_open")),
+                ("^p", ui.localization.t(key="menu.action_pin")),
+                ("^a", ui.localization.t(key="menu.action_other_projects")),
+                ("^d", ui.localization.t(key="menu.sessions_delete")),
+                ("^r", ui.localization.t(key="menu.sessions_rename")),
+                ("esc", ui.localization.t(key="menu.action_close")),
+            ),
+            total=total,
+            initial_selected=initial_selected,
+            on_key=on_key,
+        )
+
+        if action is None:
+            if result_pos is None or not order:
+                return None
+
+            return order[min(result_pos, len(order) - 1)]
+
+        key, index, initial_selected = action
+        action = None
+        item = sessions[index]
+        sid = item["id"]
+
+        if key in ("c-d", "ctrl-d"):
+            return -1
+        else:
+            title = await ask_text(label=ui.localization.t(key="menu.sessions_rename_prompt"), default=item.get("title", ""), shell=shell, ui=ui)
+
+            if title is not None:
+                if sid == current_id:
+                    session = current_session
+                else:
+                    session = await asyncio.to_thread(service.load, session_id=sid)
+
+                if session is None:
+                    raise ValueError(f"Session not found: {sid}")
+
+                session.title = title
+                await asyncio.to_thread(service.save, session=session)
+                item["title"] = title
+                _, when, tokens, folder = static[index]
+                static[index] = (title, when, tokens, folder)
+                haystacks[index] = title.casefold()
+
+        order = _filtered_order()
+        total = len(order)
+        version += 1
+        initial_selected = min(initial_selected, max(0, total - 1))
 
 
 async def select_api_model_menu(

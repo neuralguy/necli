@@ -58,6 +58,10 @@ class SessionService:
         """Rename a new session through repository-owned identity"""
         session.id = self.repository.rename(session_id=session.id, user_text=user_text)
 
+    def delete(self, *, session_id: str) -> None:
+        """Delete a saved session"""
+        self.repository.delete(session_id=session_id)
+
     def location(self, *, session: Session, create: bool = False):
         """Return the repository-owned location"""
         return self.repository.location(session_id=session.id, create=create)
