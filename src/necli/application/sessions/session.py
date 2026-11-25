@@ -45,7 +45,7 @@ def _usage_rows(messages: list[Message]) -> list[tuple]:
             (
                 message.id,
                 message.timestamp,
-                message.role,
+                "runtime_event" if message.role == "user" and _is_runtime_history_message(message) else message.role,
                 message.tokens,
                 message.model,
                 usage,
@@ -85,7 +85,7 @@ def iter_assistant_usage(*, rows, token_counter: TokenCounter, compressions=(), 
 
         round_numbers.append(round_number)
 
-        if role in ("user", "system", "tool_result", "assistant"):
+        if role in ("user", "system", "tool_result", "assistant", "runtime_event"):
             context_tokens = tokens
         else:
             context_tokens = 0
@@ -149,6 +149,11 @@ def iter_assistant_usage(*, rows, token_counter: TokenCounter, compressions=(), 
         yield model, all_input, output_tokens, usage
 
 
+def _is_runtime_history_message(message: Message) -> bool:
+    """Exclude synthetic NeCLI user events from user-round accounting."""
+    return bool(getattr(message, "synthetic", False))
+
+
 class Session:
     """Store one conversation and provide message, compression, and accounting operations"""
 
@@ -183,6 +188,8 @@ class Session:
         self.subagent_input_tokens: int = 0
         self.subagent_output_tokens: int = 0
         self.subagent_cache_read_tokens: int = 0
+        self.task_runs: list[dict] = []
+        self.archive_payload: Callable[..., object] | None = None
         self.subagent_runs: list[dict] = []
         self.subagent_activity: list[dict] = []
         self.subagent_usage: dict[str, dict[str, int]] = {}
@@ -192,7 +199,7 @@ class Session:
 
     def copy_history_from(self, source: "Session") -> None:
         """Copy archived dialogue, compression state, and accounting from another session"""
-        self.messages = [Message.from_dict(d=message.to_dict()) for message in source.messages]
+        self.messages = deepcopy(x=source.messages)
         self.compressions = [
             CompressionRecord.from_dict(data=compression.to_dict())
             for compression in source.compressions
@@ -209,8 +216,9 @@ class Session:
         self.subagent_cache_read_tokens = int(
             getattr(source, "subagent_cache_read_tokens", 0) or 0
         )
-        self.subagent_runs = [dict(run) for run in source.subagent_runs]
+        self.subagent_runs = deepcopy(x=source.subagent_runs)
         self.subagent_activity = deepcopy(x=source.subagent_activity)
+        self.task_runs = deepcopy(x=source.task_runs)
         self.subagent_usage = {
             model: dict(tokens) for model, tokens in source.subagent_usage.items()
         }
@@ -351,6 +359,27 @@ class Session:
         if self.on_message is not None:
             self.on_message(session=self, message=msg)
 
+        return msg
+
+    def add_runtime_event(self, *, content: str, model: str = "") -> Message:
+        """Persist a synthetic user-role runtime event without treating it as a user prompt."""
+        from necli.application.prompts.runtime_events import is_runtime_event
+        if not is_runtime_event(content):
+            raise ValueError("Runtime events must use the NeCLI event envelope")
+        msg = Message(
+            role="user",
+            synthetic=True,
+            content=content,
+            model=model,
+            id=self._next_message_id(),
+            parent_id=self._last_message_id(),
+            tokens=self.token_counter.count(text=content, model=model),
+        )
+        self.messages.append(msg)
+        self._cost_cache = None
+        self.updated_at = time.time()
+        if self.on_message is not None:
+            self.on_message(session=self, message=msg)
         return msg
 
     def add_tool_result(
@@ -535,6 +564,7 @@ class Session:
             index
             for index, message in enumerate(self.messages)
             if index >= start and message.role == "user"
+            and not _is_runtime_history_message(message)
         ]
 
     def tail_split_index(self, keep_recent_rounds: int) -> int:
@@ -700,7 +730,7 @@ class Session:
         """Return cost across legacy aggregates and full history"""
 
         if self._compressed_stats:
-            base = self._compressed_stats["total_cost"]
+            base = self._compressed_stats.get("total_cost", 0.0)
         else:
             base = 0.0
 
@@ -734,7 +764,7 @@ class Session:
         else:
             base = 0
 
-        return base + sum(1 for m in self.messages if m.role == "user")
+        return base + sum(1 for m in self.messages if m.role == "user" and not _is_runtime_history_message(m))
 
     def summary(self) -> dict:
         """Build serializable session metadata and accounting totals"""

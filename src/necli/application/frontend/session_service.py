@@ -7,7 +7,7 @@ from necli.application.history_mapper import restore_api_session_history
 from necli.application.sessions.compression import CompressionService
 from necli.application.sessions.service import SessionService
 from necli.application.sessions.session import Session
-from necli.core.models.agent_events import PlanUpdated
+from necli.core.models.agent_events import HistoryArchived, PlanUpdated
 from necli.core.models.provider_messages import BaseMessage
 
 if TYPE_CHECKING:
@@ -30,6 +30,10 @@ class FrontendSessionService:
     def load(self, *, session_id: str) -> Session | None:
         """Delegate aggregate loading to the persistence service"""
         return self.session_service.load(session_id=session_id)
+
+    def history_size(self, *, session_id: str) -> int:
+        """Estimate persisted history bytes before loading a conversation"""
+        return self.session_service.history_size(session_id=session_id)
 
     def save(self, *, session: Session) -> None:
         """Delegate aggregate persistence to the persistence service"""
@@ -103,6 +107,7 @@ class FrontendSessionService:
         compression = self.compression_service(session=session)
         previous = {name: getattr(session, name) for name in ("compression_error", "_cost_cache", "last_provider_input", "updated_at")}
         previous_compressions = list(session.compressions)
+        previous_messages = session.messages
         conversation = agent_run.conversation
 
         try:
@@ -121,6 +126,7 @@ class FrontendSessionService:
             conversation.session.messages.extend(pending_messages)
         except Exception:
             session.compressions = previous_compressions
+            session.messages = previous_messages
 
             for name, value in previous.items():
                 setattr(session, name, value)
@@ -132,6 +138,11 @@ class FrontendSessionService:
             conversation.session.messages.extend(pending_messages)
 
             raise
+
+        event_handler = getattr(agent_run.context, "event_handler", None)
+
+        if event_handler is not None:
+            event_handler.emit(event=HistoryArchived(session=session))
 
         if plan is not None and not plan.is_complete:
             agent_run.context.event_handler.emit(event=PlanUpdated(plan=plan))

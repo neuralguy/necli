@@ -2,7 +2,7 @@ import ctypes
 import os
 import sys
 
-from necli.bootstrap.terminal_root import build_headless_invocation, build_serve_invocation, build_terminal_invocation
+from necli.bootstrap.headless_root import build_headless_invocation, build_serve_invocation
 from necli.cli import cli
 
 
@@ -40,6 +40,8 @@ def main() -> None:
     elif arguments and arguments[0] == "serve":
         invocation = build_serve_invocation()
     elif arguments and arguments[0] == "cli":
+        from necli.bootstrap.terminal_root import build_terminal_invocation
+
         invocation = build_terminal_invocation()
     else:
         # Preserve ordinary Click diagnostics for unknown commands and help.

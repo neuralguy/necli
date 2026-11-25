@@ -1,4 +1,5 @@
 from __future__ import annotations
+from necli.application.prompts.runtime_events import runtime_user_message
 
 from dataclasses import dataclass
 from collections.abc import Awaitable, Callable
@@ -103,7 +104,7 @@ class _MentorRunner(_ApiSubagentRunner):
             self.messages.append(SystemMessage(content=self._build_system_prompt()))
             self._session_started = True
 
-        self.messages.append(HumanMessage(content=prompt))
+        self.messages.append(runtime_user_message("mentor_review_request", prompt))
         # A persistent conversation still needs a new wall-clock budget for
         # each review, otherwise its first creation time expires future runs.
         self.activity_start_time = time.monotonic()

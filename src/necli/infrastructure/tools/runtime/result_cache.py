@@ -48,6 +48,12 @@ class ResultCache:
             self._entries.move_to_end(key=result_id)
             return value
 
+    def close(self) -> None:
+        """Remove owned temporary outputs without waiting for garbage collection"""
+        with self._lock:
+            self._entries.clear()
+            self._storage.cleanup()
+
     def size(self) -> int:
         """Return the number of cached outputs"""
         with self._lock:

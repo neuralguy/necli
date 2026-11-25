@@ -32,20 +32,22 @@ def builder():
     return PromptBuilder(templates=PromptTemplates(role=base.ROLE, role_enforcement=base.ROLE_ENFORCEMENT, base=base.BASE, mode_planning=base.MODE_PLANNING, subagents_agent=base.SUBAGENTS_AGENT, subagents_swarm=base.SUBAGENTS_SWARM))
 
 
-def test_mode_switch_records_full_instructions_in_shared_history():
-    """Apply the same retained transition for terminal and Telegram frontends"""
+def test_mode_switch_updates_runtime_without_duplicate_history_instructions():
+    """Mode instructions are rebuilt in the next system prompt, not copied to history."""
     session = ApiSession(provider_id="p", model_id="m", gateway=Mock())
     archive = Mock()
     context = SimpleNamespace(mode="agent", prompt_builder=builder(), api_session=session)
     run = SimpleNamespace(mode=AgentMode.AGENT, context=context, session=archive)
     runtime = FrontendRuntimeService(agent_run=run)
     runtime.set_mode(mode="swarm")
-    assert base.SUBAGENTS_SWARM in session.messages[-1].content
-    archive.add_system_message.assert_called_once_with(content=session.messages[-1].content)
+    assert context.mode == "swarm"
+    assert run.mode == AgentMode.SWARM
     runtime.set_mode(mode="agent")
-    assert base.SUBAGENTS_AGENT in session.messages[-1].content
+    assert context.mode == "agent"
+    assert run.mode == AgentMode.AGENT
     runtime.set_mode(mode="agent")
-    assert len(session.messages) == 2
+    assert session.messages == []
+    archive.add_system_message.assert_not_called()
 
 
 @pytest.mark.parametrize(argnames="name", argvalues=["create_file", "patch_file", "web_search"])

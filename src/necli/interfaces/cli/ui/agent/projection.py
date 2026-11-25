@@ -168,4 +168,5 @@ class CliAgentProjection:
                 elif buffer.status not in {"done", "error"}:
                     buffer.on_done(response=result.response)
             tracker.stop()
+            del self.subagents[event.run_id]
             return

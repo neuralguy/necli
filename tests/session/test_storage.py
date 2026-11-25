@@ -7,10 +7,14 @@ from pathlib import Path
 
 import pytest
 
+from necli.application.sessions.compression import CompressionService
 from necli.application.sessions.session import Session as SessionAggregate
+from necli.core.models.session import ArchivedMessage
+from necli.core.models.tools import ToolCall
 from necli.bootstrap.session import create_session_service
 from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.infrastructure.session.token_counter import LocalTokenCounter
+from necli.infrastructure.tools.files.read import read
 
 storage = None
 
@@ -53,6 +57,45 @@ def test_save_writes_history_and_summary(redirect_sessions_dir: Path) -> None:
 
     assert (storage.location(session=session) / "history.json").exists()
     assert (storage.location(session=session) / "summary.json").exists()
+
+
+def test_compressed_archive_search_and_read_preserve_full_payloads(redirect_sessions_dir: Path):
+    """Search rebuilds its derived index and file reads resolve canonical archive references"""
+    session = _make_session(session_id="archived_search")
+    session.messages[0].content = "unique archive needle"
+    original = [message.to_dict() for message in session.messages]
+    CompressionService(session=session).compress_reset(compressed_text="summary")
+    storage.save(session=session)
+    repository = storage.repository
+    first = repository.search(query="archive needle", exclude_session_id="other", date_from=None, date_to=None, limit=20, offset=0)
+    assert [match.message_id for match in first.matches] == [session.messages[0].id]
+    history_path = storage.location(session=session) / "history.json"
+    result = read(call=ToolCall(tool_name="read", command="read", args={"path": str(object=history_path), "offset": 1, "limit": 1000}))
+    assert result.status == "ok"
+    restored = json.loads(s=result.output.split("\n", 1)[1])
+    assert restored["messages"] == original
+    assert "archive_payload" not in restored["messages"][0]
+
+
+def test_partial_archive_edits_do_not_share_active_tail_or_cross_session_payloads(redirect_sessions_dir: Path):
+    """Keep accounting and mutable active messages independent across two archived sessions"""
+    first = _make_session(session_id="first_archive")
+    second = _make_session(session_id="second_archive")
+    second.messages[0].content = "second question"
+    first.add_user_message(content="active first")
+    second.add_user_message(content="active second")
+    CompressionService(session=first).compress_reset_partial(compressed_text="first summary", tail_index=2)
+    CompressionService(session=second).compress_reset_partial(compressed_text="second summary", tail_index=2)
+    storage.save(session=first)
+    storage.save(session=second)
+    assert isinstance(first.messages[0], ArchivedMessage)
+    assert isinstance(second.messages[0], ArchivedMessage)
+    assert first.messages[0].archive_reference.session_id != second.messages[0].archive_reference.session_id
+    first.active_messages[0].content = "updated first"
+    storage.save(session=first)
+    assert storage.load(session_id=first.id).active_messages[0].content == "updated first"
+    assert storage.load(session_id=second.id).active_messages[0].content == "active second"
+    assert storage.load(session_id=second.id).messages[0].content == "second question"
 
 
 def test_save_writes_session_notes(redirect_sessions_dir: Path) -> None:

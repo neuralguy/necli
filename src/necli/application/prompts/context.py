@@ -1,22 +1,24 @@
-INCOMPLETE_RESPONSE_CONTINUATION = "You have not finished. Continue"
-TOKEN_LIMIT_CONTINUATION = (
-    "Your previous reply was cut off by the token limit. Continue from where you stopped"
+from necli.application.prompts.runtime_events import format_runtime_event
+
+REASONING_LIMIT_CONTINUATION = format_runtime_event(
+    "reasoning_limit", "You've spent too long thinking. Stop analyzing and take the next concrete action."
 )
-STOP_HOOK_CONTINUATION = "The Stop hook blocked completion. Continue the current task"
-FINISH_REQUIRED_CONTINUATION = (
+OUTPUT_LIMIT_CONTINUATION = format_runtime_event(
+    "output_limit", "The previous response reached its output limit. Continue with the next concrete action without repeating earlier reasoning."
+)
+FINISH_REQUIRED_CONTINUATION = format_runtime_event(
+    "finish_required",
     "Continue executing the task or end the turn by calling finish. "
-    "If you already gave the answer in your previous response, call finish with no arguments ({}) and do not repeat the answer"
+    "If you already gave the answer in your previous response, call finish with no arguments ({}) and do not repeat the answer",
 )
-REPEAT_TOOL_NOTICE = (
-    "[repeat-tool notice]\n"
-    "You repeated an identical tool call that already succeeded in the previous round. "
-    "Its result is already above. Do not re-issue it"
-)
+STOP_HOOK_CONTINUATION = format_runtime_event("stop_hook", "The Stop hook blocked completion. Continue the current task")
 
 
 def format_conversation_context(history: list[dict]) -> str:
     """Format restored conversation entries for a model"""
-    parts = ["--- CONVERSATION CONTEXT ---"]
+    if isinstance(history, str):
+        return format_runtime_event("conversation_context", history)
+    parts = []
     for message in history:
         content = message["content"]
         if len(content) > 2000:
@@ -24,21 +26,7 @@ def format_conversation_context(history: list[dict]) -> str:
 
         parts.append(f"{message['role'].upper()}:\n{content}")
 
-    parts.append("--- END CONTEXT ---")
-    return "\n".join(parts)
-
-
-def append_interrupt_notice(content: str) -> str:
-    """Mark an interrupted assistant response"""
-    notice = "[Execution stopped by the user]"
-    normalized_content = content.strip()
-    if notice in normalized_content:
-        return normalized_content
-
-    if not normalized_content:
-        return notice
-
-    return f"{normalized_content}\n\n{notice}"
+    return format_runtime_event("conversation_context", "\n".join(parts))
 
 
 def build_stop_hook_continuation(block_reason: str, context_text: str) -> str:
@@ -46,10 +34,9 @@ def build_stop_hook_continuation(block_reason: str, context_text: str) -> str:
     prompt = "\n\n".join(part for part in (block_reason, context_text) if part.strip())
     if not prompt:
         return STOP_HOOK_CONTINUATION
-
-    return prompt
+    return format_runtime_event("stop_hook", prompt)
 
 
 def format_background_results(outputs: list[str]) -> str:
     """Format completed non-shell background results for the next model round"""
-    return "[BACKGROUND WORK FINISHED]\n" + "\n---\n".join(outputs)
+    return format_runtime_event("background_work_finished", "\n---\n".join(outputs))

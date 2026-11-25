@@ -10,6 +10,7 @@ from necli.application.agent.file_changes import diff_file_states, format_change
 from necli.core.ports.result_cache import ResultCachePort
 from necli.core.models.effects import ContextRetention
 from necli.core.models.tools import ToolCall, ToolExecutionRecord, ToolResult
+from necli.application.prompts.runtime_events import format_runtime_event
 
 if TYPE_CHECKING:
     from necli.application.agent.context import AgentContext
@@ -28,9 +29,10 @@ def _truncate(text: str, max_len: int = 50000, *, result_cache: ResultCachePort)
     tail = text[-half_length:]
     shown_length = len(head) + len(tail)
     return (
-        head
-        + f"\n\n... [{shown_length} of {len(text)} chars shown, {len(text) - shown_length} skipped — "
+        f'... [{shown_length} of {len(text)} chars shown, {len(text) - shown_length} skipped — '
         + f'expand via call expand_tool_result {{"id": "{result_id}"}}] ...\n\n'
+        + head
+        + "\n\n... [output omitted] ...\n\n"
         + tail
     )
 
@@ -40,21 +42,6 @@ async def gather_proof(working_dir: str) -> str:
 
     date_text = datetime.now().strftime("%a %b %d %Y").strip()
     return f"Working directory: {working_dir}\nToday's date: {date_text}"
-
-
-MAX_TRUNCATION_RETRIES = 3
-
-
-def is_likely_truncated(text: str) -> bool:
-    """Identify a likely token-limited response"""
-
-    if len(text) < 45000:
-        return False
-
-    if text.count("```") % 2 != 0:
-        return True
-
-    return text.endswith(",")
 
 
 async def _build_first_message_impl(
@@ -77,14 +64,6 @@ async def _build_first_message_impl(
 
     if history:
         parts.append("\n" + format_context(history=history))
-
-    skill_messages: list[str] = []
-
-    if context.skills is not None:
-        skill_messages = context.skills.consume_messages()
-
-    if skill_messages:
-        parts.append("\n" + "\n\n".join(skill_messages))
 
     parts.append("\n" + user_text)
     return "\n".join(parts).lstrip("\n")

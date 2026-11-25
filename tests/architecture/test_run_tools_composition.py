@@ -176,7 +176,8 @@ async def test_expand_result_uses_truncation_cache_without_cross_run_leaks(tmp_p
     expanded = await services[0].executor.execute(call=call, working_directory=tmp_path)
     missing = await services[1].executor.execute(call=call, working_directory=tmp_path)
 
-    assert shortened != text
+    assert shortened.startswith(f'... [40 of {len(text)} chars shown, {len(text) - 40} skipped — expand via call expand_tool_result {{"id": "{result_id}"}}] ...\n\n')
+    assert shortened.endswith(text[-20:])
     assert expanded.status == "ok"
     assert expanded.output == text
     assert expanded.full_content is True

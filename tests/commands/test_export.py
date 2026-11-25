@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from necli.application.sessions.compression import CompressionService
 from necli.application.sessions.event_recorder import TypedEventRecorder
 from necli.application.sessions.session import Session as SessionAggregate
 from necli.bootstrap.session import create_session_service
@@ -143,6 +144,16 @@ def test_export_skips_background_work_notifications(redirect_sessions_dir: Path)
     assert "[BACKGROUND WORK FINISHED]" not in markdown
     assert markdown.count("## User") == 1
 
+    # New-format internal events are model-visible but not real user turns.
+    from necli.application.prompts.runtime_events import format_runtime_event
+    event = format_runtime_event("background_work_finished", "task done")
+    session.add_runtime_event(content=event)
+    markdown = build_export_markdown(session=session)
+    assert event not in markdown
+    assert markdown.count("## User") == 1
+    replay = build_session_render_store(session=session)
+    assert all(event not in str(item.payload) for item in replay.items)
+
 
 @pytest.mark.parametrize("exit_code", [0, 3])
 def test_export_background_completion_persists_without_drain(tmp_path: Path, exit_code: int) -> None:
@@ -212,6 +223,17 @@ def test_export_fence_escapes_nested_fences(redirect_sessions_dir: Path) -> None
     markdown = build_export_markdown(session=session)
 
     assert "````" in markdown
+
+
+def test_export_compressed_dialogue_retains_full_markdown(redirect_sessions_dir: Path):
+    """Export identical historical text before and after durable payload eviction"""
+    session = _session_with_dialogue(session_id="export_archived")
+    expected = build_export_markdown(session=session)
+    service = create_session_service(root=redirect_sessions_dir, pricing=ModelPricingCatalog(), token_counter=TestTokenCounter())
+    CompressionService(session=session).compress_reset(compressed_text="summary")
+    service.save(session=session)
+    restored = service.load(session_id=session.id)
+    assert build_export_markdown(session=restored) == expected
 
 
 def test_export_from_persisted_session_round_trip(redirect_sessions_dir: Path) -> None:
@@ -404,9 +426,9 @@ async def test_export_command_copies_restored_total_cost(monkeypatch, tmp_path: 
 
         return None
 
-    def capture_clipboard(command, **kwargs):
+    def capture_clipboard(*, args, **kwargs):
         """Capture the UTF-8 data passed to the clipboard subprocess"""
-        copied.append((command, kwargs["input"].decode("utf-8")))
+        copied.append((args, kwargs["input"].decode("utf-8")))
         return SimpleNamespace(returncode=0)
 
     def discard_renderable(*, renderable) -> None:

@@ -23,7 +23,7 @@ from necli.core.models.provider_messages import (
 from necli.infrastructure.providers.model_catalog import get_pricing
 from necli.infrastructure.providers.stream_response import finalize_openai_chat_stream
 from necli.infrastructure.providers._retry import PermanentAPIError, StreamIncompleteError
-from necli.infrastructure.configuration.logger import log_api_raw, logger
+from necli.infrastructure.configuration.logger import api_raw_enabled, log_api_raw, logger
 from necli.core.models.providers import ModelCapabilities, PromptCacheCapability
 
 _SUPPORTED_PROXY_SCHEMES: tuple[str, ...] = ("http://", "https://", "socks5://", "socks5h://")
@@ -150,11 +150,23 @@ class BaseProvider:
         self._cache_read_factor: float = 0.1
 
     def _calc_timeout(self, params: dict[str, Any], base: int = 20) -> int:
-        messages = params.get("messages", [])
-        try:
-            total_chars = len(json.dumps(messages, default=str))
-        except (TypeError, ValueError):
-            total_chars = sum(len(str(m)) for m in messages)
+        """Estimate request size without serializing or copying the conversation"""
+        pending = list(params.get("messages", []))
+        total_chars = 0
+
+        while pending and base + total_chars // 1000 < 300:
+            value = pending.pop()
+
+            if isinstance(value, str):
+                total_chars += len(value)
+            elif isinstance(value, dict):
+                pending.extend(value.keys())
+                pending.extend(value.values())
+            elif isinstance(value, (list, tuple)):
+                pending.extend(value)
+            else:
+                total_chars += len(str(object=value))
+
         return min(max(base + total_chars // 1000, self.timeout), 300)
 
     @property
@@ -498,13 +510,15 @@ class BaseProvider:
     async def _astream_attempt(self, params: dict[str, Any]) -> AsyncIterator[AIMessageChunk]:
         await self._throttle_rpm()
         dynamic_timeout = self._calc_timeout(params)
-        full_reasoning = ""
         line_buffer = ""
         decoder = codecs.getincrementaldecoder("utf-8")()
         saw_terminal = False
         saw_model_event = False
         sse_event_type = ""
-        raw_events: list[dict[str, Any]] = []
+        raw_events: list[dict[str, Any]] | None = None
+
+        if api_raw_enabled():
+            raw_events = []
 
         client_kwargs = self._http_client_kwargs(dynamic_timeout)
 
@@ -576,7 +590,10 @@ class BaseProvider:
                                 f"{self._provider_name} returned no model response before [DONE]"
                             )
                         saw_terminal = True
-                        log_api_raw(finalize_openai_chat_stream(raw_events))
+
+                        if raw_events is not None:
+                            log_api_raw(response=finalize_openai_chat_stream(events=raw_events))
+
                         # Явно отмечаем корректное завершение даже у прокси,
                         # которые не прислали finish_reason в предыдущем чанке.
                         yield AIMessageChunk(
@@ -591,7 +608,8 @@ class BaseProvider:
                         continue
                     if not isinstance(chunk, dict):
                         continue
-                    raw_events.append(chunk)
+                    if raw_events is not None:
+                        raw_events.append(chunk)
 
                     if ("error" in chunk and isinstance(chunk["error"], dict | str)) or sse_event_type == "error":
                         # Some compatible gateways send `event: error` with a
@@ -647,9 +665,6 @@ class BaseProvider:
                     delta = choices[0].get("delta") or {}
                     content = delta.get("content") or ""
                     reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
-                    if reasoning:
-                        full_reasoning += reasoning
-
                     tool_call_chunks = self._parse_streaming_tool_calls(delta.get("tool_calls"))
 
                     usage = chunk.get("usage")
@@ -678,7 +693,9 @@ class BaseProvider:
             # a successful stop. Surface it as metadata instead of silently
             # treating EOF as completion.
             if not saw_terminal:
-                log_api_raw(finalize_openai_chat_stream(raw_events))
+                if raw_events is not None:
+                    log_api_raw(response=finalize_openai_chat_stream(events=raw_events))
+
                 # A successful HTTP status is not proof of a model response.
                 # Some gateways return HTTP 200 with an empty SSE body after
                 # an upstream failure. Do not turn that into a successful,
@@ -708,7 +725,8 @@ class BaseProvider:
             else:
                 # Some OpenAI-compatible servers omit [DONE] but do send a
                 # terminal finish_reason. Log the reconstructed final response.
-                log_api_raw(finalize_openai_chat_stream(raw_events))
+                if raw_events is not None:
+                    log_api_raw(response=finalize_openai_chat_stream(events=raw_events))
 
     @staticmethod
     def _convert_usage(usage: dict[str, Any] | None) -> dict[str, Any]:

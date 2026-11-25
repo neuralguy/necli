@@ -12,6 +12,7 @@ from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.subagents.scheduler import SubagentScheduler, subagent_budgets
 from necli.application.agent.subagents.changes import TaskChanges
 from necli.application.agent.subagents.contracts import FinalAnswerGuard
+from necli.application.prompts.runtime_events import runtime_user_message
 from necli.application.agent.subagents.format import expand_scout_ranges
 from necli.application.agent.subagents.roles import role_has_tool, verification_check_tool
 from necli.application.agent.loop_kernel import LoopPolicy, LoopStop, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView
@@ -352,8 +353,8 @@ class _ApiSubagentRunner:
 
     def _pruned_messages(self) -> list[BaseMessage]:
         """Return the conversation with obsolete blocks removed"""
-        messages, _stats = prune_messages(messages=self.messages, diagnostics=self.diagnostics)
-        return messages
+        self.messages, _stats = prune_messages(messages=self.messages, diagnostics=self.diagnostics)
+        return self.messages
 
     def _track_usage(self, usage) -> None:
         """Record model usage and emit response usage facts"""
@@ -395,7 +396,10 @@ class _ApiSubagentRunner:
             try:
                 return await self._call_model()
             except _TextToolCallError:
-                self.messages.append(HumanMessage(content="Your previous response printed tool-call markup or a JSON envelope as text instead of calling a tool. Call the available functions through the native tool-call channel. Do not print XML tags, tool JSON or invented batching wrappers. If the task is complete, return ordinary text with the required final-answer headings"))
+                self.messages.append(runtime_user_message("tool_call_format",
+                    "Your previous response printed tool-call markup or a JSON envelope as text instead of calling a tool. "
+                    "Call the available functions through the native tool-call channel. Do not print XML tags, tool JSON "
+                    "or invented batching wrappers. If the task is complete, return ordinary text with the required final-answer headings"))
                 self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind="chunk", text="", iteration=self.iterations - 1, model_label=self.model_id))
 
         return await self._call_model()
@@ -575,7 +579,7 @@ class _ApiSubagentRunner:
 
             def append_assistant_only(self, *, response: AIMessage) -> None:
                 """Supply a format reminder and record a nonterminal warning"""
-                runner.messages.append(HumanMessage(content=guard.pending_message))
+                runner.messages.append(runtime_user_message("final_answer_format", guard.pending_message))
                 runner.diagnostics.record(
                     level="WARNING", event_name="subagent.final_answer_format",
                     message=guard.pending_message,
@@ -612,7 +616,7 @@ class _ApiSubagentRunner:
                 """Remind scouts to report findings without limiting tool calls"""
                 if runner.role == "scout":
                     if runner._scout_tool_calls >= runner._scout_next_reminder_at:
-                        runner.messages.append(HumanMessage(content=(
+                        runner.messages.append(runtime_user_message("scout_tool_limit", (
                             f"You have requested {runner._scout_tool_calls} tools. Stop investigating now "
                             "and return your findings in the role-required format. Use the evidence "
                             "already collected; if anything remains uncertain, report that limitation "

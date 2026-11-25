@@ -2,7 +2,7 @@ from dataclasses import dataclass, replace
 from typing import Callable
 
 from necli.core.models.agent_events import AgentNotice, ModelResponseReceived, RoundProgressEvent, StreamChunkReceived, StreamLifecycleEvent, ToolCommandReceived
-from necli.application.agent.messages import _build_result_extras, build_structured_tool_results, is_likely_truncated, MAX_TRUNCATION_RETRIES
+from necli.application.agent.messages import _build_result_extras, build_structured_tool_results
 from necli.application.agent.stream_execution import StreamAwareExecutor
 from necli.application.agent.stream_request import StreamRequestAdapter
 from necli.application.agent.turn import mark_tool_execution
@@ -13,11 +13,12 @@ from necli.application.agent.working import finish_working_round, wait_for_backg
 from necli.application.agent.loop_kernel import LoopStop, RunProfile, finish_text, has_work_calls
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput
-from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, INCOMPLETE_RESPONSE_CONTINUATION, TOKEN_LIMIT_CONTINUATION
+from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, REASONING_LIMIT_CONTINUATION, OUTPUT_LIMIT_CONTINUATION
+from necli.application.prompts.runtime_events import format_runtime_event
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.hooks import HookPort
 from necli.core.models.agent import AgentMode
-from necli.application.tools.tool_calls import build_repeat_tool_notice, tool_call_identity
+from necli.application.tools.tool_calls import tool_call_identity
 
 
 def recorded_continuation(*, adapter, context, conversation, execute_batch, hooks: HookPort, background: BackgroundManager):
@@ -54,10 +55,7 @@ class InteractiveServices:
     background: BackgroundManager
     iteration: int = 0
     auto_continue_count: int = 0
-    truncated_retries: int = 0
     stop_hook_count: int = 0
-    previous_executed: list | None = None
-    repeat_tool_notice: str = ""
     final_text: str = ""
     used_tools: bool = False
     response: object | None = None
@@ -104,22 +102,22 @@ class InteractiveServices:
             "output": usage_metadata.get("output_tokens", 0),
             "cache_read": usage_metadata.get("cache_read_tokens", 0),
         }
+        if not text.strip():
+            return None
         return session.add_assistant_message(content=text, model=self.adapter.model or "", usage=usage, reasoning=self.response.response_metadata.get("reasoning_content", ""))
 
     def next_request(self, *, text, images=(), tool_results=(), extras=None, background_notifications=()):
         """Replace follow-up fields on the adapter's single canonical request source"""
         self.adapter.canonical_request = replace(self.adapter.canonical_request, messages=(ModelMessage(role="user", content=text),), images=tuple(ImageInput(path=str(image)) for image in images), tool_results=tuple(tool_results), extras=extras or {}, background_notifications=tuple(background_notifications), persist_text=None)
 
-    def retry(self, *, text, detail, save_text, system=False):
-        """Record a continuation and prepare its request without sending it"""
+    def retry(self, *, text, detail, save_text):
+        """Record a synthetic user-role continuation in both live and restorable history."""
         if detail:
             self.adapter.ctx.event_handler.emit(event=RoundProgressEvent(kind="retry", detail=detail))
 
         self.save_assistant(text=save_text)
-
-        if system and self.adapter.session is not None:
-            self.adapter.session.add_system_message(content=text, model=self.adapter.model or "")
-
+        if self.adapter.session is not None:
+            self.adapter.session.add_runtime_event(content=text, model=self.adapter.model or "")
         self.next_request(text=text)
         return True
 
@@ -134,9 +132,18 @@ class InteractiveServices:
                 ctx.event_handler.emit(event=ToolCommandReceived(call=call, outcome="skipped_interrupted"))
 
             ctx.event_handler.emit(event=AgentNotice(code="agent.interrupted", parameters={}))
-            ctx.conversation.close_pending_calls(reason="interrupted")
+            ctx.conversation.close_pending_calls(reason="interrupted by user")
             self.final_text = self.clean(text=text).strip()
-            self.save_assistant(text=self.final_text)
+            if self.final_text:
+                self.save_assistant(text=self.final_text)
+                if self.adapter.session is not None:
+                    self.adapter.session.add_runtime_event(
+                        content=format_runtime_event("response_interrupted", "Interrupted by user"),
+                        model=self.adapter.model or "",
+                    )
+                ctx.conversation.session.add_user(
+                    content=format_runtime_event("response_interrupted", "Interrupted by user"), synthetic=True,
+                )
             finish_working_round(ctx=ctx, force=True)
             return False
 
@@ -157,9 +164,6 @@ class InteractiveServices:
             if has_work_calls(calls=calls, catalog=ctx.tool_catalog):
                 self.stop_hook_count = 0
 
-        self.repeat_tool_notice = build_repeat_tool_notice(previous_executed=self.previous_executed, calls=calls)
-        self.previous_executed = []
-
         if calls or self.has_tool_results():
             self.used_tools = True
             return True
@@ -169,11 +173,8 @@ class InteractiveServices:
 
         if not metadata.get("stream_incomplete", False) and (hit_limit or reasoning_only) and self.auto_continue_count < 3:
             self.auto_continue_count += 1
-            return self.retry(text=INCOMPLETE_RESPONSE_CONTINUATION, detail="", save_text=self.clean(text=text).strip(), system=True)
-
-        if not metadata.get("stream_incomplete", False) and is_likely_truncated(text=text) and self.truncated_retries < MAX_TRUNCATION_RETRIES:
-            self.truncated_retries += 1
-            return self.retry(text=TOKEN_LIMIT_CONTINUATION, detail="response_truncated", save_text=text, system=True)
+            instruction = REASONING_LIMIT_CONTINUATION if reasoning_only else OUTPUT_LIMIT_CONTINUATION
+            return self.retry(text=instruction, detail="", save_text=self.clean(text=text).strip())
 
         background_results = []
 
@@ -191,7 +192,7 @@ class InteractiveServices:
         if not self.used_tools:
             return self.complete(text=text, explicit=False)
 
-        return self.retry(text=FINISH_REQUIRED_CONTINUATION, detail="finish_required", save_text=self.clean(text=text).strip(), system=True)
+        return self.retry(text=FINISH_REQUIRED_CONTINUATION, detail="finish_required", save_text=self.clean(text=text).strip())
 
     def complete(self, *, text, explicit=True, already_shown=False):
         """Apply stop hooks to a chat response or explicit completion"""
@@ -234,7 +235,6 @@ class InteractiveServices:
             results = await self.execute_batch(calls=calls, event_handler=ctx.event_handler, context=ctx)
             executed_pairs = list(zip(calls, results, strict=False))
 
-        self.previous_executed = [(call, result.status == "ok") for call, result in executed_pairs]
         return results
 
     def append_tool_results(self, *, native_calls, results, calls):
@@ -279,12 +279,8 @@ class InteractiveServices:
         if not ctx.has_running_subagents() and finish_text(results=results) is None and not any(result.data.get("wait_for_background") for result in results):
             notice, notifications = self.partition_background(results=self.background.drain(), context=ctx)
 
-        for addition in (notice, self.repeat_tool_notice):
-            if addition:
-                if extras:
-                    extras = f"{extras}\n\n{addition}"
-                else:
-                    extras = addition
+        if notice:
+            extras = f"{extras}\n\n{notice}" if extras else notice
 
         ctx.step_tracker.reset()
         self.next_request(text="", images=self.collect_images(results=results), tool_results=structured, extras=extras, background_notifications=notifications)
@@ -330,7 +326,7 @@ class InteractiveServices:
             text = handle_hard_interrupt(session=self.adapter.session, full_response=self.response.content, model=self.adapter.model, last_usage=self.response.usage_metadata, ctx=self.adapter.ctx)
         else:
             self.adapter.ctx.tool_cancel_scope = None
-            self.adapter.conversation.close_pending_calls(reason="hard interrupt")
+            self.adapter.conversation.close_pending_calls(reason="interrupted by user")
             finish_working_round(ctx=self.adapter.ctx, force=True)
             self.adapter.ctx.event_handler.emit(event=AgentNotice(code="agent.interrupted", parameters={}))
             text = "[Interrupted]"

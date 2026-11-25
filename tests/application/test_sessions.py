@@ -15,6 +15,7 @@ from necli.application.sessions.session import Session, iter_assistant_usage
 from necli.core.models.agent import ModelSelection
 from necli.core.models.mode import AgentMode
 from necli.core.models.provider_messages import AIMessage, ToolMessage
+from necli.core.models.session import Message, SessionSnapshot
 
 
 class Tokens:
@@ -52,6 +53,19 @@ class Repository:
     def load(self, *, session_id):
         """Look up a saved snapshot"""
         return self.snapshots.get(session_id)
+
+    def append_event(self, *, session_id, event):
+        """Apply incremental message events to the in-memory repository."""
+        if event.get("kind") != "message":
+            return
+        current = self.snapshots.get(session_id)
+        messages = list(current.messages) if current is not None else []
+        messages.append(Message.from_dict(d=event["message"]))
+        metadata = dict(current.metadata) if current is not None else {}
+        metadata.update(event["metadata"])
+        self.snapshots[session_id] = SessionSnapshot(
+            session_id=session_id, messages=tuple(messages), metadata=metadata,
+        )
 
     def rename(self, *, session_id, user_text):
         """Produce a distinct branch identity"""
@@ -163,6 +177,7 @@ def test_interactive_save_assistant_maps_canonical_usage_to_session():
     session = Session(pricing=Pricing(), token_counter=Tokens())
     services = object.__new__(InteractiveServices)
     services.adapter = SimpleNamespace(session=session, model="model")
+    services.clean = lambda *, text: text
     services.append_assistant(
         response=AIMessage(
             content="answer",
@@ -264,7 +279,8 @@ async def test_frontend_branch_switch_compress_and_new_chat():
     ]
     loaded = await frontend.switch_session(agent_run=run, session_id=branch.id)
     await frontend.compress(agent_run=run, session=loaded, compressed_text="summary")
-    assert [message.content for message in run.conversation.session.messages] == ["summary"]
+    from necli.application.prompts.runtime_events import format_runtime_event
+    assert [message.content for message in run.conversation.session.messages] == [format_runtime_event("compressed_context", "summary")]
     assert invalidations == [run.conversation.session]
     assert len(loaded.messages) == 2
     await frontend.new_chat(agent_run=run)
@@ -322,11 +338,11 @@ async def test_frontend_model_replacement_replays_history_and_notifies_callbacks
     run.context.prompt_builder = SimpleNamespace(mode_switch_notice=lambda *, mode: f"Mode: {mode.value}")
     runtime.invalidate_model()
     runtime.set_mode(mode="planning")
-    assert new.session.messages[-1].content == "Mode: planning"
-    assert session.messages[-1].content == "Mode: planning"
+    assert new.session.messages[-1].content == "question"
+    assert session.messages[-1].content == "question"
     assert old.closed
     assert run.conversation is new
-    assert [message.content for message in new.session.messages] == ["question", "Mode: planning"]
+    assert [message.content for message in new.session.messages] == ["question"]
     assert invalidations == [new.session]
     assert labels == ["model"]
     assert modes == ["planning"]

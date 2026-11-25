@@ -1,4 +1,5 @@
 import asyncio
+from html import escape
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -162,13 +163,14 @@ async def _run_turn(
 
     _refresh_status(state=state)
     agent_message = user
+    runtime_events = []
     background_notifications = []
 
     if not state.agent_run.context.has_running_subagents() and state.agent_run.runtime.background.has_pending_finished():
         background_notice, background_notifications = partition_background_results(results=state.agent_run.runtime.background.drain(), context=state.agent_run.context)
 
         if background_notice:
-            agent_message = f"{background_notice}\n\n{agent_message}"
+            runtime_events.append(background_notice)
 
         state.background_resume_blocked = False
 
@@ -189,7 +191,7 @@ async def _run_turn(
 
     if tg_bridge is not None and tg_bridge.is_running:
         tg_bridge.begin_turn()
-        await tg_bridge.begin_task_status(text="📨 <i>task received — working…</i>")
+        await tg_bridge.begin_task_status(text=f"📨 <i>task — {escape(s=' '.join(user[:200].split()), quote=False)}</i>")
 
         if state.telegram_events is None:
             raise RuntimeError("Telegram event presenter is not composed for this run")
@@ -209,6 +211,7 @@ async def _run_turn(
             request=UserRequest(text=agent_message, images=tuple(message_images or ())),
             is_continuation=is_cont,
             history=history_for_msg,
+            runtime_events=tuple(runtime_events),
             background_notifications=background_notifications,
             event_sink=event_sink,
         )
@@ -224,7 +227,11 @@ async def _run_turn(
             _set_activity_status(state=state, status="idle")
         else:
             state.background_resume_blocked = not agent_run.context.waiting_for_background
-            _set_activity_status(state=state, status="done")
+
+            if agent_run.context.waiting_for_background:
+                _set_activity_status(state=state, status="working")
+            else:
+                _set_activity_status(state=state, status="done")
 
         _notify_turn_done(elapsed=state.last_elapsed, state=state, cancelled=cancelled)
 
@@ -267,13 +274,14 @@ async def _continue_mentor_work(state: InteractiveState, evaluation: MentorEvalu
     if mentor is None:
         return False
 
-    notice = (
-        "[SYSTEM NOTIFICATION - MENTOR REVIEW]\n"
-        "This is an automated mentor report, not user input. Address every finding and continue "
-        "working on the user task. Do not stop until the mentor accepts the result\n\n"
-        f"USER TASK:\n{state.mentor_task}\n\n{evaluation.report}"
+    from necli.application.prompts.runtime_events import format_runtime_event
+    notice = format_runtime_event(
+        "mentor_review",
+        "Address every finding and continue working on the user task. "
+        "Do not stop until the mentor accepts the result\n\n"
+        f"User task:\n{state.mentor_task}\n\n{evaluation.report}",
     )
-    state.session.add_system_message(content=notice, model=mentor.model_id)
+    state.session.add_runtime_event(content=notice, model=mentor.model_id)
     state.msg_num += 1
     presenter = create_run_presenter(state=state)
     sinks = [presenter]
@@ -323,8 +331,6 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
     _set_activity_status(state=state, status="working")
     state.msg_num += 1
 
-    if notice:
-        state.session.add_system_message(content=notice, model=state.cur_model)
 
     try:
         set_session_terminal_title(session=state.session, localization=Localization(settings=state.frontend_services.settings), diagnostics=state.agent_run.runtime.diagnostics)
@@ -361,7 +367,8 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
     agent_run.mode = AgentMode(state.mode_state["mode"])
     coro = agent_run.execute(
         request=AgentRunRequest(
-            request=UserRequest(text=notice),
+            request=UserRequest(text=""),
+            runtime_events=(notice,) if notice else (),
             is_continuation=True,
             background_resume=True,
             background_notifications=background_notifications,
@@ -380,7 +387,11 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
             _set_activity_status(state=state, status="idle")
         else:
             state.background_resume_blocked = not agent_run.context.waiting_for_background
-            _set_activity_status(state=state, status="done")
+
+            if agent_run.context.waiting_for_background:
+                _set_activity_status(state=state, status="working")
+            else:
+                _set_activity_status(state=state, status="done")
 
         if not cancelled:
             await _evaluate_completed_mentor(state=state, continue_work=_continue_mentor_work)

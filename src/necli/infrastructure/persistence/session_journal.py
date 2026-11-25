@@ -106,6 +106,7 @@ def compact_events(*, directory: Path, messages: list[dict]) -> None:
 
     stream, pending = unresolved_events(events=read_events(directory=directory))
     results = {result.get("source_call_id", result.get("execution_record", {}).get("call", {}).get("id")) for message in messages for result in message.get("tool_results", [])}
+    results.update(call_id for message in messages for call_id in message.get("archived_result_ids", []))
     retained = [event for call_id, event in pending.items() if call_id not in results]
 
     if stream is not None and not any(message["id"] == stream["id"] for message in messages):
@@ -132,6 +133,8 @@ def recover_history(*, directory: Path, data: dict) -> dict:
 
     stream, pending = unresolved_events(events=read_events(directory=directory))
     results = {result.get("source_call_id", result.get("execution_record", {}).get("call", {}).get("id")) for message in messages for result in message.get("tool_results", [])}
+
+    results.update(call_id for message in messages for call_id in message.get("archived_result_ids", []))
 
     if stream is not None and stream["id"] not in ids and (stream["text"] or stream["reasoning"]):
         content = stream["text"]

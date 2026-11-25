@@ -6,6 +6,7 @@ from pathlib import Path
 
 from necli.infrastructure.subagents.progress import ProgressStoreFactory
 from necli.application.workspace_context import get_working_dir
+from necli.application.agent.messages import prepare_tool_result
 from necli.application.agent.subagents.scheduler import SubagentScheduler
 from necli.application.agent.subagents.roles import role_has_tool
 from necli.application.model_access import ApplicationModelAccess
@@ -16,6 +17,8 @@ from necli.core.ports.events import CompositeEventSink, NullEventSink
 from necli.infrastructure.presets.filesystem import FilesystemAgentPresetRepository
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
+from necli.infrastructure.tools.runtime.expand_result import ExpandResultTool
+from necli.infrastructure.tools.runtime.result_cache import ResultCache
 from necli.bootstrap.prompts import build_subagent_system_extension
 from necli.infrastructure.tools.shell import ShellTool, SUBAGENT_FOREGROUND_TIMEOUT_SECONDS
 from necli.infrastructure.tools.skill_tool import SkillTool
@@ -121,6 +124,21 @@ def make_subagent_worker_resources(
                 worker_registry.get(name="skill"),
                 handler=SkillTool(skill_service=context.skills).execute,
             ))
+        cache = ResultCache()
+
+        if worker_registry.get(name="expand_tool_result") is not None:
+            worker_registry.register(tool=replace(
+                worker_registry.get(name="expand_tool_result"),
+                handler=ExpandResultTool(cache=cache).execute,
+            ))
+
+        def prepare_worker_result(*, result):
+            """Prepare worker output using the worker-owned expansion cache"""
+            prepare_tool_result(result=result, result_cache=cache)
+
+            if result.status == "error":
+                result.model_output = f"[error exit={result.exit_code}]\n{result.model_output}"
+
         worker_catalog = _SubagentCatalog(registry=worker_registry, settings=settings)
         worker_executor = RegistryToolExecutor(
             registry=worker_registry, catalog=worker_catalog, settings=settings,
@@ -129,6 +147,7 @@ def make_subagent_worker_resources(
             cancellation_factory=lambda: control.cancel_scope,
             mode=AgentMode.PLANNING, handler_context=_handler_directory,
             bind_cancellation=lambda *, cancellation: None,
+            prepare_result=prepare_worker_result,
         )
         return _RoleExecutor(delegate=worker_executor, catalog=worker_catalog, role=role, preset=preset)
 

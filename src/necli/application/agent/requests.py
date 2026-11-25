@@ -17,4 +17,5 @@ class AgentRunRequest:
     background_resume: bool = False
     user_initiated: bool = True
     background_notifications: list[BackgroundTaskNotification] | None = None
+    runtime_events: tuple[str, ...] = ()
     event_sink: EventSink | None = None

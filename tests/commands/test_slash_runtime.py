@@ -2,11 +2,13 @@ import asyncio
 from io import StringIO
 from types import SimpleNamespace
 
+import pytest
 from rich.console import Console
 
 from necli.infrastructure.observability import loguru_sink
 from necli.interfaces.cli.commands import command_dispatch, slash
 from necli.interfaces.cli.commands.definitions.contracts import SlashResult
+from necli.interfaces.cli.ui.agent.render_store import RenderStore
 
 
 def test_production_diagnostics_accept_both_level_cases(monkeypatch):
@@ -51,20 +53,30 @@ def test_real_slash_dispatch_with_production_diagnostics(monkeypatch):
     assert "cli.slash.invoked" in emitted
 
 
-def test_slash_text_output_is_visible_without_history_replay(monkeypatch):
-    """Captured Rich output should also appear immediately in the terminal."""
+@pytest.mark.parametrize(argnames="output", argvalues=["Command output is visible", ""])
+@pytest.mark.parametrize(
+    argnames=("action", "expected_kinds"),
+    argvalues=[
+        (SlashResult(), ["user"]),
+        (SlashResult(do_new=True), []),
+        (SlashResult(do_compress=True), ["user", "compressed"]),
+    ],
+)
+def test_slash_output_is_shown_once_without_entering_replay(monkeypatch, output, action, expected_kinds):
+    """Show command results immediately and retain only session history transitions"""
     printed = []
-    saved = []
     console = Console(file=StringIO(), width=80, force_terminal=False)
     shell = SimpleNamespace(
         print_block_raw=lambda *, text: printed.append(text),
         print_block=lambda *, renderable: printed.append(str(renderable)),
     )
-    store = SimpleNamespace(add=lambda kind, payload: saved.append((kind, payload)))
+    store = RenderStore()
+    store.add_user(text="Existing question")
     state = SimpleNamespace(
         shell=shell,
         cur_model="test",
-        session=object(),
+        session=SimpleNamespace(latest_compression=SimpleNamespace(summary="Context summary")),
+        compressed_at=123.0,
         agent_run=SimpleNamespace(context=SimpleNamespace(skills=None)),
         frontend_services=object(),
         projection=SimpleNamespace(render_store=store),
@@ -75,10 +87,14 @@ def test_slash_text_output_is_visible_without_history_replay(monkeypatch):
     )
 
     async def execute(**kwargs):
-        console.print("Command output is visible")
-        return SlashResult()
+        """Return the selected action with optional terminal output"""
+        if output:
+            console.print(output)
+
+        return action
 
     async def apply(**kwargs):
+        """Leave history transitions to the dispatch boundary"""
         return False
 
     monkeypatch.setattr(command_dispatch, "_handle_slash", execute)
@@ -87,9 +103,15 @@ def test_slash_text_output_is_visible_without_history_replay(monkeypatch):
     monkeypatch.setattr(command_dispatch, "_queue_background_resume", lambda *, state: None)
     asyncio.run(command_dispatch._run_slash(state=state, text="/example", console=console))
 
-    assert any("Command output is visible" in text for text in printed)
-    assert saved[0][0] == "raw_console"
-    assert "Command output is visible" in saved[0][1]["output"]
+    if output:
+        assert printed == [f"{output}\n"]
+    else:
+        assert printed == []
+
+    assert [item.kind for item in store.items] == expected_kinds
+
+    if action.do_compress:
+        assert store.items[-1].payload == {"timestamp": 123.0, "summary": "Context summary"}
 
 
 def test_slash_handler_failure_is_reported_to_terminal(monkeypatch):

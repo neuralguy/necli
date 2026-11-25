@@ -483,9 +483,7 @@ async def test_plugin_prompt_reaches_queued_turn(monkeypatch):
         """Accept presentation callbacks for the isolated dispatch path"""
         return None
 
-    def add(kind, payload):
-        """Accept persisted presentation output"""
-        assert kind == 'raw_console'
+    add = Mock()
 
     monkeypatch.setattr(target=command_dispatch, name='_handle_slash', value=dispatch)
     monkeypatch.setattr(target=command_dispatch, name='handle_slash_result', value=apply)
@@ -494,3 +492,4 @@ async def test_plugin_prompt_reaches_queued_turn(monkeypatch):
     state = SimpleNamespace(shell=object(), cur_model='test', session=object(), agent_run=SimpleNamespace(context=SimpleNamespace(skills=object())), agent_queue=SimpleNamespace(submit_user=submit_user), frontend_services=object(), insights_tasks=None, insights_generate=None, settings_action=None, telegram_bridge=None, projection=SimpleNamespace(render_store=SimpleNamespace(add=add)))
     await command_dispatch._run_slash(state=state, text='/demo:review', console=Console(file=StringIO()))
     assert calls == ['Run package instruction']
+    add.assert_not_called()

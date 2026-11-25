@@ -64,6 +64,7 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
     shell = LiveShell()
     projection = CliAgentProjection()
     projection.render_store.add_user(text="question")
+    projection.render_store.add(kind="raw_console", payload={"command": "/stats", "output": "Session statistics\n"})
     answer = "\n".join(f"answer-line-{index}" for index in range(80))
     arguments = '{"command":"live command","background":true}'
     diagnostics = []
@@ -139,6 +140,8 @@ async def test_ctrl_o_during_live_stream(phase, monkeypatch, bound_ui_settings):
 
             output = Text.from_ansi(text="".join(shell.output)).plain
             assert output.count("question") == 3
+            assert "/stats" not in output
+            assert "Session statistics" not in output
 
             if phase == "reasoning":
                 assert "live thought" not in output

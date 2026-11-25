@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import Literal
+from necli.application.prompts.runtime_events import format_runtime_event
 
 
 @dataclass
@@ -48,7 +49,7 @@ def format_changes_block(changes: list[ExternalChange]) -> str:
     icons = {"created": "✚", "modified": "✎", "deleted": "✗"}
     order = {"deleted": 0, "modified": 1, "created": 2}
     sorted_changes = sorted(changes, key=lambda change: (order[change.op], change.path))
-    lines = ["--- EXTERNAL FILE CHANGES (made outside the agent) ---"]
+    lines = []
     omitted_count = 0
 
     for change in sorted_changes:
@@ -64,5 +65,4 @@ def format_changes_block(changes: list[ExternalChange]) -> str:
     if omitted_count:
         lines.append(f"... and {omitted_count} more")
 
-    lines.append("--- END EXTERNAL FILE CHANGES ---")
-    return "\n".join(lines)
+    return format_runtime_event("external_file_changes", "\n".join(lines))

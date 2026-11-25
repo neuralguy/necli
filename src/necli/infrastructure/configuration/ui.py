@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 import tomlkit
-from prompt_toolkit.styles import Style as TerminalStyle
 from pygments.style import Style as PygmentsStyle
 from pygments.token import string_to_tokentype
 from rich import box
@@ -257,6 +256,8 @@ class UiSettingsAdapter(SettingsPort):
                 value = value.replace(f"{{{role}}}", color)
 
             terminal_styles[name] = value
+
+        from prompt_toolkit.styles import Style as TerminalStyle
 
         TerminalStyle.from_dict(style_dict=terminal_styles)
         type("ValidatedSyntaxStyle", (PygmentsStyle,), {

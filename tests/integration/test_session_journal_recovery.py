@@ -3,10 +3,12 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+import necli.infrastructure.persistence.sessions as persistence
 from necli.application.conversation import ApiSession
 from necli.application.history_mapper import restore_api_session_history
 from necli.application.sessions.compression import CompressionService
 from necli.application.sessions.event_recorder import TypedEventRecorder
+from necli.application.sessions.transcript import serialize_tool_result
 from necli.bootstrap.session import create_session_service
 from necli.core.models.agent_events import (
     ModelResponseReceived,
@@ -15,6 +17,7 @@ from necli.core.models.agent_events import (
     ToolCheckpoint,
 )
 from necli.core.models.provider_messages import ToolMessage
+from necli.core.models.session import ArchivedMessage
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.infrastructure.configuration.data_cleanup import _is_empty_session_dir
 from necli.infrastructure.persistence.session_journal import read_events
@@ -182,6 +185,33 @@ def test_legacy_messages_without_ids_still_load(service):
     data["messages"][0].pop("id")
     history.write_text(data=json.dumps(obj=data), encoding="utf-8")
     assert service.load(session_id=session.id).messages[0].content == "legacy"
+
+
+def test_archive_commit_before_failed_journal_cleanup_recovers_without_reexecution(service, monkeypatch):
+    """Deduplicate archived tool results when the process stops before journal cleanup"""
+    session = service.create()
+    session.add_user_message(content="work")
+    recorder = TypedEventRecorder(session=session, append_event=service.append_event)
+    call = ToolCall(id="archived-call", tool_name="shell", command="pwd", args={"command": "pwd"})
+    recorder.emit(event=ToolCheckpoint(call=call))
+    result = ToolResult(name="shell", status="ok", output="/project", source_call_id=call.id)
+    recorder.emit(event=ToolCheckpoint(call=call, result=result))
+    session.add_tool_call_message(tool_calls=[{"id": call.id, "name": "shell", "args": call.args}])
+    session.add_tool_result(content="/project", tool_results=[serialize_tool_result(result=result)])
+    CompressionService(session=session).compress_reset(compressed_text="summary")
+
+    with monkeypatch.context() as context:
+        context.setattr(target=persistence, name="compact_events", value=Mock(side_effect=OSError("interrupted cleanup")))
+
+        with pytest.raises(expected_exception=OSError, match="interrupted cleanup"):
+            service.save(session=session)
+
+    loaded = service.load(session_id=session.id)
+    assert len(loaded.messages) == 3
+    assert all(isinstance(message, ArchivedMessage) for message in loaded.messages)
+    assert loaded.messages[-1].tool_results[0]["output"] == "/project"
+    assert loaded.latest_compression.summary == "summary"
+    assert list(read_events(directory=service.location(session=loaded))) == []
 
 
 def test_recording_failure_prevents_silent_progress(service):

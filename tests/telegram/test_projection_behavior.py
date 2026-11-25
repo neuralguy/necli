@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from necli.application.agent.subagents.control import SubagentControl
+from necli.bootstrap.session import create_session_service
 from necli.core.models.agent_events import (
     RoundProgressEvent,
     SubagentProgressEvent,
@@ -16,6 +17,7 @@ from necli.core.models.agent_events import (
 from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.interfaces.telegram.permissions import TelegramPermissionBroker
 from necli.interfaces.telegram.projection import TelegramProjection
 from necli.interfaces.telegram.status import format_status
@@ -140,6 +142,25 @@ def test_subagent_presentation_history_is_bounded_and_final_answer_is_complete()
     assert len(buffer.response_history) == 32
     assert buffer.response_history[140] == final
     assert buffer.streaming_text == final
+
+
+def test_completed_telegram_worker_reads_archived_details_without_live_payloads(tmp_path):
+    """Keep complete Telegram final answers and logs on disk after completion"""
+    service = create_session_service(root=tmp_path, pricing=ModelPricingCatalog(), token_counter=SimpleNamespace(count=lambda *, text, model="": len(text)))
+    session = service.create()
+    session.add_user_message(content="work")
+    projection = TelegramProjection(archive_payload=session.archive_payload)
+    control = SimpleNamespace(request_cancel=lambda: True)
+    projection.emit(event=SubagentRunStarted(run_id="archived", tasks=(SubagentTask(prompt="inspect", role="scout"),), model_labels=("model",), controls=(control,)))
+    final = "complete final response\n" * 4000
+    projection.emit(event=SubagentRunFinished(run_id="archived", results=(SubagentResult(task_index=0, response=final, iterations=1),)))
+    buffer = projection.subagent_runs["archived"].buffers[0]
+    assert vars(buffer)["streaming_text"] == ""
+    assert vars(buffer)["response_history"] == {}
+    assert buffer.control is None
+    assert buffer.streaming_text == final
+    assert buffer.response_history == {1: final}
+    assert vars(buffer)["streaming_text"] == ""
 
 
 def test_round_progress_projection_supplies_status_working_state() -> None:

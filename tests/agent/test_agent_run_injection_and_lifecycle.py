@@ -25,6 +25,7 @@ from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolRe
 from necli.infrastructure.filesystem.watcher import WorkspaceFileStateReader
 from necli.infrastructure.persistence.plans import MarkdownPlanRepository
 from necli.infrastructure.tools.plan import PlanTool
+from tests.agent.explicit_services import MemoryCache
 
 
 class RecordingServices:
@@ -188,7 +189,7 @@ def build_run(*, tmp_path, services, conversation, factory=None):
         delivery=CallbackDelivery(),
         continuation=unrecorded_continuation,
         hooks=services,
-        result_cache=services,
+        result_cache=MemoryCache(),
         token_counter=services,
         session_notes=services,
         file_state=services,

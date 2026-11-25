@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
+from necli.core.models.archive import ArchivedMapping
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.application.sessions.transcript import serialize_tool_call as _serialize_tool_call, deserialize_tool_call, serialize_tool_result as _serialize_tool_result, deserialize_tool_result
 
@@ -17,7 +18,12 @@ class RenderItem:
 
     def to_dict(self) -> dict:
         """Serialize the render event into persisted data"""
-        return {"kind": self.kind, "payload": self.payload, "ts": self.ts}
+        payload = self.payload
+
+        if isinstance(payload, ArchivedMapping):
+            payload = payload.materialize()
+
+        return {"kind": self.kind, "payload": payload, "ts": self.ts}
 
     @classmethod
     def from_dict(cls, d: dict) -> RenderItem:
@@ -35,9 +41,14 @@ class RenderStore:
     def __init__(self):
         """Initialize an empty render-event list"""
         self.items: list[RenderItem] = []
+        self.archive_session = None
 
     def add(self, kind: str, payload: dict) -> RenderItem:
         """Append one typed render event"""
+        if self.archive_session is not None:
+            reference = self.archive_session.archive_payload(payload=payload)
+            payload = ArchivedMapping(metadata={}, reference=reference)
+
         item = RenderItem(kind=kind, payload=payload)
         self.items.append(item)
         return item
@@ -127,7 +138,11 @@ class RenderStore:
 
     def update_reasoning(self, item: RenderItem, text: str) -> None:
         """Replace raw reasoning content in an existing event"""
-        item.payload["text"] = text
+        if isinstance(item.payload, ArchivedMapping):
+            reference = self.archive_session.archive_payload(payload={"text": text})
+            item.payload = ArchivedMapping(metadata={}, reference=reference)
+        else:
+            item.payload["text"] = text
 
     def to_dict(self) -> dict:
         """Serialize the complete render store"""
@@ -147,9 +162,26 @@ class RenderStore:
 
         return store
 
+    def archive(self, *, session) -> None:
+        """Release derived render payloads after their archive writes succeed"""
+        pending = []
+
+        for item in self.items:
+            if isinstance(item.payload, ArchivedMapping):
+                continue
+
+            reference = session.archive_payload(payload=item.payload)
+            pending.append((item, ArchivedMapping(metadata={}, reference=reference)))
+
+        for item, payload in pending:
+            item.payload = payload
+
+        self.archive_session = session
+
     def clear(self) -> None:
         """Remove all stored render events"""
         self.items.clear()
+        self.archive_session = None
 
     def __len__(self) -> int:
         """Return the number of stored render events"""

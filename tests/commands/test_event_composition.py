@@ -2,6 +2,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from necli.core.models.agent import ModelSelection
 from necli.interfaces.cli.commands import activity_display, slash_handler, turn_execution
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
@@ -129,10 +131,12 @@ def test_reflect_executes_request_with_state_projection(monkeypatch):
     assert received[0].event_sink.projection is state.projection
 
 
-def test_background_resume_binds_projection_session(monkeypatch):
+@pytest.mark.parametrize(("waiting", "expected_status"), [(True, "working"), (False, "done")])
+def test_background_resume_binds_projection_session(monkeypatch, waiting, expected_status):
+    """Retain the session and activity status through a background continuation"""
     projection = CliAgentProjection()
     session = SimpleNamespace(add_system_message=lambda **kwargs: None)
-    context = SimpleNamespace(waiting_for_background=False, has_running_subagents=lambda: False)
+    context = SimpleNamespace(waiting_for_background=waiting, has_running_subagents=lambda: False)
 
     async def execute(*, request):
         return SimpleNamespace(text="ok")
@@ -167,7 +171,8 @@ def test_background_resume_binds_projection_session(monkeypatch):
     monkeypatch.setattr(
         turn_execution, "partition_background_results", lambda **kwargs: ("notice", [])
     )
-    monkeypatch.setattr(turn_execution, "_set_activity_status", lambda **kwargs: None)
+    activity = Mock()
+    monkeypatch.setattr(turn_execution, "_set_activity_status", activity)
     notifications = []
     monkeypatch.setattr(
         turn_execution, "_notify_turn_done", lambda **kwargs: notifications.append(kwargs)
@@ -185,3 +190,4 @@ def test_background_resume_binds_projection_session(monkeypatch):
     assert asyncio.run(turn_execution._resume_agent_for_background(state=state)) is True
     assert projection.session is session and projection.context is context
     assert notifications == []
+    activity.assert_called_with(state=state, status=expected_status)

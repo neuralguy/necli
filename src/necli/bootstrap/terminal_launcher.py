@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING, Callable
 
+from necli.interfaces.cli.commands.history_display import choose_history_start
 from necli.interfaces.cli.commands.interactive import InteractiveInvocation
 from necli.core.ports.update import UpdateService
 from necli.bootstrap.interactive_bootstrap import initialize_state, resolve_startup
@@ -51,6 +52,15 @@ def bind_interactive_invocation(
                 return
 
             chosen_model, chosen_workdir = selection
+            history_start = 0
+
+            try:
+                if resume:
+                    history_start = await choose_history_start(sessions=bootstrap.container.session_service, session_id=resume)
+            except BaseException:
+                await lifecycle.close()
+                raise
+
             # run_terminal owns shutdown once startup selection succeeds, including
             # the case where initialize_state rejects an invalid resume session.
             await run_terminal(
@@ -65,6 +75,7 @@ def bind_interactive_invocation(
                 initialize_state=partial(initialize_state, bootstrap=bootstrap),
                 make_shell=make_shell,
                 updates=updates,
+                history_start=history_start,
             )
 
     return InteractiveInvocation(launch=launch)

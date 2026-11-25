@@ -288,6 +288,7 @@ class TelegramBridge:
                 if self._lease is not None and me.id != self._lease.bot.bot_id:
                     raise RuntimeError("Bot identity does not match its reservation")
 
+                await self._bot.delete_webhook(drop_pending_updates=True)
                 self.diagnostics.record(
                     level="info",
                     event_name="telegram.bot.connected",

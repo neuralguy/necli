@@ -43,6 +43,10 @@ class SessionRecorder:
         """Record one continuation instruction"""
         self.records.append(("system", content, fields))
 
+    def add_runtime_event(self, *, content, **fields):
+        """Record a synthetic runtime event."""
+        self.records.append(("runtime_event", content, fields))
+
     def add_tool_call_message(self, *, content="", **fields):
         """Record one native tool-call batch"""
         self.records.append(("calls", content, fields))
@@ -115,7 +119,7 @@ def run_turn(
         monkeypatch.setattr(streaming, "execute_and_show_async", speculative_execute)
 
     context.tool_catalog = None
-    session_service = SimpleNamespace(location=lambda *, session, create=False: session.dir)
+    session_service = SimpleNamespace(location=lambda *, session, create=False: session.dir, save=lambda **kwargs: None, append_event=lambda **kwargs: None, track=lambda **kwargs: None)
     run = make_run(
         context=context,
         conversation=conversation,

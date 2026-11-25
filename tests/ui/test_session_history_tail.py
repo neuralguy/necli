@@ -42,7 +42,7 @@ def test_tail_keeps_preceding_tool_call_without_old_user_round(legacy):
         call.tool_calls = [{"id": "c", "name": "read", "args": {"path": "note.txt"}}]
         result.tool_results = [{"name": "read", "output": "note contents", "source_call_id": "c"}]
 
-    session = SimpleNamespace(messages=[Message(role="user", content="old" * 100), call, result])
+    session = SimpleNamespace(messages=[Message(role="user", content="old" * 100), call, result], latest_compression=None)
     start = history.session_history_tail_start(session=session, max_chars=1)
     store = history.build_session_render_store(session=session, start_index=start)
     assert start == 1
@@ -66,7 +66,7 @@ def test_tail_reconstruction_skips_invalid_old_payload():
     session = SimpleNamespace(messages=[
         Message(role="worked", content="invalid JSON"),
         Message(role="assistant", content="recent"),
-    ])
+    ], latest_compression=None)
     store = history.build_session_render_store(session=session, start_index=1)
     assert [(item.kind, item.payload) for item in store.items] == [
         ("history_omitted", {"count": 1}),

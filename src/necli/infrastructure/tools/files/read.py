@@ -1,40 +1,19 @@
 from __future__ import annotations
 
 import csv
+import json
 from collections.abc import Iterable
 from contextlib import ExitStack
 from io import StringIO
 from pathlib import Path
 from typing import Any, cast
 
-# These dependencies are optional. The tool remains importable without the
-# office extra, so plain text/CSV reads and tool registration still work.
-try:
-    import pdfplumber
-except ModuleNotFoundError as error:
-    if error.name != "pdfplumber":
-        raise
-    pdfplumber = None
-
-try:
-    import pymupdf
-except ModuleNotFoundError as error:
-    if error.name != "pymupdf":
-        raise
-    pymupdf = None
-
-try:
-    from openpyxl import load_workbook
-except ModuleNotFoundError as error:
-    if error.name != "openpyxl":
-        raise
-    load_workbook = None
-
 from necli.application.workspace_context import resolve_path
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.tools import ToolDescriptor, ToolPolicy
+from necli.infrastructure.persistence.session_payloads import SessionPayloads
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.tools.files.docx_tool import read_docx_compact
@@ -80,8 +59,7 @@ def _read_csv(path: Path) -> str:
 
 def _read_excel(path: Path) -> str:
     """Read every Excel worksheet and return its content as Markdown tables"""
-    if load_workbook is None:
-        raise RuntimeError("Excel reading requires the optional 'office' extra (openpyxl)")
+    from openpyxl import load_workbook
 
     workbook = load_workbook(filename=path, read_only=True, data_only=True)
     try:
@@ -103,8 +81,8 @@ def _read_excel(path: Path) -> str:
 
 def _read_pdf(path: Path) -> str:
     """Read PDF text with PyMuPDF and extracted tables with pdfplumber"""
-    if pymupdf is None or pdfplumber is None:
-        raise RuntimeError("PDF reading requires the optional 'office' extra (pymupdf, pdfplumber)")
+    import pdfplumber
+    import pymupdf
 
     parts: list[str] = []
     with pymupdf.open(path) as document, pdfplumber.open(path) as table_document:
@@ -217,6 +195,11 @@ def _read_file_content(
     try:
         with ExitStack() as stack:
             match suffix:
+                case ".json" if path.name == "history.json" and (path.parent / "payloads").is_dir():
+                    data = json.loads(s=path.read_text(encoding="utf-8"))
+                    payloads = SessionPayloads(root=path.parent.parent)
+                    data = payloads.materialize(session_id=path.parent.name, value=data)
+                    content = StringIO(initial_value=json.dumps(obj=data, ensure_ascii=False, indent=2))
                 case ".csv" | ".tsv":
                     content = StringIO(initial_value=_read_csv(path=path))
                 case ".xls" | ".xlsb":

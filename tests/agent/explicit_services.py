@@ -31,6 +31,10 @@ class MemoryCache:
         """Initialize isolated output storage"""
         self.outputs = {}
 
+    def close(self):
+        """Release cached outputs at the owner boundary"""
+        self.outputs.clear()
+
     def store(self, *, text):
         """Assign a stable identifier to an output"""
         result_id = str(len(self.outputs))

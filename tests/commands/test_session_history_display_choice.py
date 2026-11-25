@@ -15,7 +15,7 @@ from necli.interfaces.shared.localization import Localization
 
 @pytest.mark.parametrize(
     ("keys", "expected"),
-    [(["enter"], 1), (["down", "enter"], 0), (["down", "down", "enter"], None), (["escape"], 1), (["c-c"], 1)],
+    [(["enter"], "tail"), (["down", "enter"], 0), (["down", "down", "enter"], None), (["escape"], "tail"), (["c-c"], "tail")],
 )
 def test_history_choice_uses_actual_selection_overlay(tmp_path, keys, expected):
     """Exercise menu navigation and cancellation through the real overlay"""
@@ -36,8 +36,8 @@ def test_history_choice_uses_actual_selection_overlay(tmp_path, keys, expected):
         return await overlay.future
 
     shell = SimpleNamespace(ui=ui, run_overlay=run_overlay)
-    messages = [Message(role="user", content="x" * 1_000_000), Message(role="assistant", content="tail")]
-    assert asyncio.run(choose_history_start(session=SimpleNamespace(messages=messages), shell=shell)) == expected
+    sessions = SimpleNamespace(history_size=lambda *, session_id: 1_000_001)
+    assert asyncio.run(choose_history_start(sessions=sessions, session_id="saved", shell=shell)) == expected
     assert len(opened) == 1
 
 
@@ -48,10 +48,13 @@ def test_session_switch_replays_chosen_range(monkeypatch, bound_ui_settings, key
         settings=bound_ui_settings, localization=Localization(settings=bound_ui_settings), display=None,
     )
     selected = []
+    loaded = []
     output = []
 
     async def run_overlay(*, overlay):
         """Complete the actual selection overlay with navigation keys"""
+        assert state.session.id == "old"
+        assert not loaded
         selected.append(overlay)
         overlay.future = asyncio.get_running_loop().create_future()
 
@@ -68,12 +71,15 @@ def test_session_switch_replays_chosen_range(monkeypatch, bound_ui_settings, key
     ]
     session = SimpleNamespace(
         id="restored", messages=messages, compression_round_count=0, message_count=3,
+        latest_compression=None,
     )
 
     async def switch_session(*, agent_run, session_id):
         """Return persisted state through the frontend service contract"""
         assert agent_run is state.agent_run
         assert session_id == session.id
+        assert len(selected) == 1
+        loaded.append(session_id)
         return session
 
     async def detach(*, state):
@@ -82,7 +88,7 @@ def test_session_switch_replays_chosen_range(monkeypatch, bound_ui_settings, key
 
     state = SimpleNamespace(
         shell=shell, session=SimpleNamespace(id="old"), agent_run=object(),
-        frontend_sessions=SimpleNamespace(switch_session=switch_session),
+        frontend_sessions=SimpleNamespace(switch_session=switch_session, history_size=lambda *, session_id: 1_000_001),
         frontend_services=SimpleNamespace(diagnostics=SimpleNamespace(record=lambda **kwargs: None)),
         projection=CliAgentProjection(), save_session=lambda: None,
         mentor_pending_messages=[], mentor_session=None,
@@ -117,5 +123,5 @@ def test_session_switch_replays_chosen_range(monkeypatch, bound_ui_settings, key
 
 def test_small_history_does_not_open_menu():
     """Keep ordinary session loading free of additional interaction"""
-    session = SimpleNamespace(messages=[Message(role="user", content="small")])
-    assert asyncio.run(choose_history_start(session=session, shell=object())) == 0
+    sessions = SimpleNamespace(history_size=lambda *, session_id: 100)
+    assert asyncio.run(choose_history_start(sessions=sessions, session_id="small", shell=object())) == 0

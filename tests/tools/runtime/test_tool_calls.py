@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from necli.application.prompts.context import REPEAT_TOOL_NOTICE
-from necli.application.tools.tool_calls import build_repeat_tool_notice, native_tool_calls_to_calls
+from necli.application.tools.tool_calls import native_tool_calls_to_calls
 
 
 def test_shell_command_is_taken_from_arguments():
@@ -47,40 +46,3 @@ def test_empty_input_yields_no_calls():
     """Assert an empty provider batch converts to an empty call list"""
 
     assert native_tool_calls_to_calls([]) == []
-
-
-def test_repeated_successful_call_emits_notice():
-    """Assert an identical repeated successful call emits the repeat notice"""
-    previous = native_tool_calls_to_calls([{"name": "read", "args": {"path": "a"}, "id": "r1"}])
-    fresh = native_tool_calls_to_calls([{"name": "read", "args": {"path": "a"}, "id": "r2"}])
-
-    notice = build_repeat_tool_notice(previous_executed=[(previous[0], True)], calls=fresh)
-
-    assert notice == REPEAT_TOOL_NOTICE
-
-
-def test_failed_previous_call_emits_no_notice():
-    """Assert a repeated call whose previous run failed emits no notice"""
-    calls = native_tool_calls_to_calls([{"name": "read", "args": {"path": "a"}, "id": "r1"}])
-
-    notice = build_repeat_tool_notice(previous_executed=[(calls[0], False)], calls=calls)
-
-    assert notice == ""
-
-
-def test_changed_arguments_emit_no_notice():
-    """Assert a repeated tool with changed arguments emits no notice"""
-    previous = native_tool_calls_to_calls([{"name": "read", "args": {"path": "a"}, "id": "r1"}])
-    fresh = native_tool_calls_to_calls([{"name": "read", "args": {"path": "b"}, "id": "r1"}])
-
-    notice = build_repeat_tool_notice(previous_executed=[(previous[0], True)], calls=fresh)
-
-    assert notice == ""
-
-
-def test_empty_rounds_emit_no_notice():
-    """Assert empty rounds and empty history emit no notice"""
-    calls = native_tool_calls_to_calls([{"name": "read", "args": {"path": "a"}, "id": "r1"}])
-
-    assert build_repeat_tool_notice(previous_executed=None, calls=calls) == ""
-    assert build_repeat_tool_notice(previous_executed=[(calls[0], True)], calls=[]) == ""

@@ -56,7 +56,7 @@ def make_parts():
         closes.append("closed")
 
     return (
-        SimpleNamespace(settings=object()),
+        SimpleNamespace(settings=object(), container=SimpleNamespace(session_service=SimpleNamespace(history_size=lambda *, session_id: 0))),
         SimpleNamespace(close=close),
         SimpleNamespace(print=lambda _: None),
         object(),
@@ -102,6 +102,32 @@ def test_click_transfers_options_through_launcher_to_shell(monkeypatch):
     assert run_args["resume_command"].endswith(" cli --resume")
     assert calls[2] == ("shell", ("shell", "/resolved"))
     assert calls[3][1]["bootstrap"] is bootstrap
+    assert closes == ["closed"]
+
+
+def test_resume_chooses_history_before_terminal_initialization(monkeypatch):
+    """Offer replay scope before starting the terminal or loading persisted messages"""
+    bind, calls = get_launcher(monkeypatch=monkeypatch)
+    bootstrap, lifecycle, console, callbacks, make_shell, closes = make_parts()
+
+    async def choose_history_start(*, sessions, session_id):
+        """Record selection before any terminal initialization"""
+        assert sessions is bootstrap.container.session_service
+        assert session_id == "saved"
+        assert [name for name, _ in calls] == ["resolve"]
+        calls.append(("choice", session_id))
+        return None
+
+    monkeypatch.setitem(dic=bind.__globals__, name="choose_history_start", value=choose_history_start)
+    invocation = bind(
+        bootstrap=bootstrap, lifecycle=lifecycle, console=console, callbacks=callbacks,
+        make_shell=make_shell, background_command="bg", updates=object(),
+    )
+    asyncio.run(main=invocation.launch(
+        model=None, workdir=None, resume="saved", api_provider=None, resume_command="resume",
+    ))
+    assert [name for name, _ in calls] == ["resolve", "choice", "terminal", "shell", "initialize"]
+    assert calls[2][1]["history_start"] is None
     assert closes == ["closed"]
 
 

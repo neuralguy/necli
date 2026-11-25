@@ -31,6 +31,7 @@ def photo_bytes():
 async def start_bridge(*, monkeypatch, payload, download_error=False):
     """Start the real dispatcher with mocked external network operations"""
     monkeypatch.setattr(Bot, "get_me", AsyncMock(return_value=SimpleNamespace(id=123, username="test")))
+    monkeypatch.setattr(target=Bot, name="delete_webhook", value=AsyncMock())
 
     async def download(self, *, file, destination):
         """Write the requested photo or simulate a transport failure"""
@@ -67,7 +68,7 @@ def message(*, caption):
 
 @pytest.mark.parametrize("silent", [False, True])
 @pytest.mark.parametrize("source", ["photo", "telegram", "cli"])
-@pytest.mark.parametrize("caption", [None, "What is shown?"])
+@pytest.mark.parametrize("caption", [None, "What is shown?", "<task> &\n" + "я" * 210])
 def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
     *, monkeypatch, tmp_path, caption, source, silent
 ):
@@ -119,6 +120,8 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
         bridge.services.settings.get.return_value = silent
         bridge.services.background.running.return_value = False
         monkeypatch.setattr(target=bridge, name="_bot_send", value=AsyncMock(return_value=42))
+        monkeypatch.setattr(target=bridge, name="pin_message_by_id", value=AsyncMock())
+        monkeypatch.setattr(target=bridge, name="edit_message_text_by_id", value=AsyncMock(return_value=True))
         agent_started = asyncio.Event()
         finish_agent = asyncio.Event()
 
@@ -126,6 +129,8 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
             """Keep the turn active while inspecting real transport queues and status ownership"""
             assert request.request.text
             assert bridge._task_status_message_id == 42
+            expected = " ".join(request.request.text[:200].split()).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            assert bridge._task_status_text == f"📨 <i>task — {expected}</i>"
             assert bridge._task_status_task is not None
             assert not bridge._task_status_task.done()
             bridge.send(text="assistant reply")
@@ -176,7 +181,7 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
 
             if source == "cli":
                 mirrored, markup = bridge._send_queue.get_nowait()
-                assert mirrored.endswith(caption or "hello")
+                assert mirrored.endswith((caption or "hello").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
                 assert markup is None
 
             if silent:

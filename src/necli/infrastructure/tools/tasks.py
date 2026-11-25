@@ -58,7 +58,7 @@ class TasksTool:
 
         runs = []
 
-        for run in self.subagents.snapshots():
+        for run in self.subagents.snapshots(run_id=identifier, include_finished=include_finished):
             if identifier is not None and run["id"] != identifier:
                 continue
 

@@ -156,7 +156,7 @@ def build_export_markdown(session: Session) -> str:
     for message_index, message in enumerate(session.messages):
         if message.role == "user":
 
-            if message.content.startswith("[BACKGROUND WORK FINISHED]"):
+            if getattr(message, "synthetic", False) or message.content.startswith("[BACKGROUND WORK FINISHED]"):
                 continue
 
             blocks.append((message.timestamp, message_index, f"## User\n\n{message.content}"))

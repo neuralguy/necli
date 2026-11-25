@@ -5,7 +5,11 @@ from types import SimpleNamespace
 import pytest
 from rich.console import Console
 
+from necli.bootstrap.session import create_session_service
+from necli.core.models.archive import ArchivedMapping
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
+from necli.infrastructure.session.token_counter import LocalTokenCounter
 from necli.interfaces.cli.ui.agent.mentor_view import MentorOverlay
 from necli.interfaces.cli.ui.agent.subagent_overlays import TasksOverlay
 from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer, ToolEvent
@@ -107,6 +111,34 @@ def test_tasks_reuses_selected_archive_and_layout(bound_ui):
     overlay.render(90)
     assert len(calls) == 3
     assert overlay._buffer is not cached
+
+
+def test_archived_workers_load_only_selected_payload_and_release_on_close(bound_ui, tmp_path):
+    """Load one worker at a time and release its view immediately on navigation"""
+    service = create_session_service(root=tmp_path / "sessions", pricing=ModelPricingCatalog(), token_counter=LocalTokenCounter())
+    session = service.create()
+    session.add_user_message(content="work")
+    workers = [sample_buffer(n=3), sample_buffer(n=7)]
+    workers[1].index = 1
+    session.add_subagent_run(run={"name": "archived", "buffers": [worker.to_dict() for worker in workers]})
+    service.save(session=session)
+    assert all(isinstance(buffer, ArchivedMapping) for buffer in session.subagent_runs[0]["buffers"])
+    overlay = TasksOverlay(session=session, render_execution=rendered)
+    overlay.shell = SimpleNamespace(overlay_budget=lambda: 22, invalidate=lambda: None)
+    overlay.render(width=90)
+    assert overlay._buffer.index == 0
+    overlay.handle_key(key="down", event=None)
+    assert overlay._buffer is None
+    assert overlay._lines == []
+    overlay.render(width=90)
+    assert overlay._buffer.index == 1
+    assert len(overlay._buffer.tool_events) == 7
+    overlay.handle_key(key="up", event=None)
+    overlay.render(width=90)
+    assert len(overlay._buffer.tool_events) == 3
+    overlay.finish(result=None)
+    assert overlay._buffer is None
+    assert overlay._lines == []
 
 
 @pytest.mark.parametrize("background", [False, True])

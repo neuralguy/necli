@@ -1,4 +1,5 @@
 import asyncio
+from necli.application.prompts.runtime_events import format_runtime_event
 import time
 from dataclasses import dataclass, replace
 
@@ -155,8 +156,12 @@ class StreamRequestAdapter(ModelRequestPort):
             partial = stream.buffer.strip()
             self.ctx.event_handler.emit(event=ModelResponseReceived(text=partial, usage=usage or None, reasoning=reasoning, cancelled=True))
 
-            if self.session is not None:
-                self.session.add_assistant_message(content=f"{partial}\n\n[Interrupted]", model=self.model or "", usage=usage or None, reasoning=reasoning)
+            if partial and self.session is not None:
+                self.session.add_assistant_message(content=partial, model=self.model or "", usage=usage or None)
+                self.session.add_runtime_event(
+                    content=format_runtime_event("response_interrupted", "Interrupted by user"),
+                    model=self.model or "",
+                )
 
             finish_working_round(ctx=self.ctx)
             raise

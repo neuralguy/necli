@@ -2,13 +2,10 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 
+from necli.core.models.session import CompressionBoundary, Message
 from necli.infrastructure.persistence.atomic import atomic_write_text
-
-if TYPE_CHECKING:
-    from necli.core.models.session import Message
-
 
 _MAX_NOTE_CHARS = 12000
 
@@ -16,7 +13,8 @@ _MAX_NOTE_CHARS = 12000
 class NotesSession(Protocol):
     """Supply conversation data for continuity notes"""
 
-    messages: list[Message]
+    active_messages: list[Message]
+    latest_compression: CompressionBoundary | None
     title: str
 
 
@@ -134,7 +132,11 @@ class FileSessionNotesRepository:
 def save_session_notes(session: NotesSession, *, directory: Path) -> None:
     """Generate and atomically save continuity notes from a session"""
     path = notes_path(session_dir=directory)
-    messages = list(session.messages)
+    messages = session.active_messages
+
+    if session.latest_compression is not None:
+        messages = [Message(role="assistant", content=session.latest_compression.summary), *messages]
+
     user_messages = [message for message in messages if message.role == "user"]
     assistant_messages = [message for message in messages if message.role == "assistant"]
     tool_messages = [message for message in messages if message.role == "tool_result"]

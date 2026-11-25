@@ -264,7 +264,9 @@ def test_image_fallback_retries_with_prompt_extras_and_clears_partial_state():
     assert conversation.requests[1][0].content == "instructions"
     assert "caption" in str(conversation.requests[1][1].content)
     assert "a chart" in str(conversation.requests[1][1].content)
-    assert conversation.requests[1][-1].content == "temporary"
+    from necli.application.prompts.runtime_events import format_runtime_event
+    assert conversation.requests[1][-1].content == format_runtime_event("runtime_context", "temporary")
+    assert conversation.requests[1][-1].additional_kwargs["synthetic"] is True
     assert result["raw_text"] == "answer"
     assert result["reasoning_content"] == ""
     assert session.image_description_cache["chart.png"] == "a chart"
@@ -338,14 +340,16 @@ def test_image_fallback_failure_or_cancellation_persists_only_retry_partial(outc
         assert captured.value is outcome
 
     assert len(conversation.requests) == 2
-    assert len(session.messages) == 2
-
-    if emit_partial:
-        assert session.messages[-1].content == "partial"
-    elif isinstance(outcome, asyncio.CancelledError):
-        assert session.messages[-1].content == "[Interrupted]"
+    if isinstance(outcome, asyncio.CancelledError):
+        if emit_partial:
+            assert len(session.messages) == 3
+            assert session.messages[-2].content == "partial"
+            assert session.messages[-1].content.startswith("[NECLI EVENT: response_interrupted]")
+        else:
+            assert len(session.messages) == 1
     else:
-        assert session.messages[-1].content == "[Error: RuntimeError]"
+        assert len(session.messages) == 2
+        assert session.messages[-1].content == ("partial" if emit_partial else "[Error: RuntimeError]")
 
 
 @pytest.mark.parametrize("mode", ["all", "fallback"])

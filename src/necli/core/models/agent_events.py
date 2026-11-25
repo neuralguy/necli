@@ -52,6 +52,13 @@ class ModelResponseReceived(AgentEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class HistoryArchived(AgentEvent):
+    """Notify presentation owners after durable compression publication"""
+
+    session: object
+
+
+@dataclass(frozen=True, slots=True)
 class PlanUpdated(AgentEvent):
     """Describe a change to the active plan"""
 

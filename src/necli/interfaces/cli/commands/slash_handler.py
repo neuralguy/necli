@@ -27,6 +27,7 @@ from necli.interfaces.cli.commands.definitions.contracts import SlashResult
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.resources.prompts.session import REFLECT_PROMPT
+from necli.application.prompts.runtime_events import format_runtime_event
 from necli.application.sessions.compression import CompressionService
 from necli.interfaces.cli.ui.agent.mentor_view import MentorView
 from necli.interfaces.cli.ui.agent.plan_view import reset_plan_panel
@@ -322,6 +323,12 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
     if session_id is None:
         return
 
+    shell = state.shell
+    start_index = 0
+
+    if shell is not None:
+        start_index = await choose_history_start(sessions=state.frontend_sessions, session_id=session_id, shell=shell)
+
     _diagnose(state=state, level="info", event_name="terminal.switch_session_start", message="Switching terminal session", session_id=session_id[:16])
     state.save_session()
     agent_run = state.agent_run
@@ -357,8 +364,6 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
     if state.mentor_session is not None:
         state.mentor_session.reset()
 
-    shell = state.shell
-
     if shell is not None:
         shell.set_mentor(text="")
 
@@ -367,11 +372,6 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
         history_task.cancel()
         with suppress(asyncio.CancelledError):
             await history_task
-
-    start_index = 0
-
-    if shell is not None:
-        start_index = await choose_history_start(session=new_session, shell=shell)
 
     clear_terminal()
 
@@ -608,7 +608,8 @@ async def _handle_branch(state: InteractiveState) -> None:
 async def _handle_reflect(state: InteractiveState) -> None:
     """Run a reflection turn through the current agent execution path"""
     state.msg_num += 1
-    state.session.add_system_message(content="[/reflect]", model=state.cur_model)
+    reflect_event = format_runtime_event("reflect_task", REFLECT_PROMPT)
+    state.session.add_runtime_event(content=reflect_event, model=state.cur_model)
     presenter = create_run_presenter(state=state)
     agent_run = state.agent_run
     agent_context = agent_run.context
@@ -653,7 +654,7 @@ async def _handle_reflect(state: InteractiveState) -> None:
             agent_context = helper_run.context
             coroutine = helper_run.execute(
                 request=AgentRunRequest(
-                    request=UserRequest(text=REFLECT_PROMPT),
+                    request=UserRequest(text=reflect_event),
                     is_continuation=state.msg_num > 1,
                     event_sink=presenter,
                 )
@@ -661,7 +662,7 @@ async def _handle_reflect(state: InteractiveState) -> None:
         else:
             coroutine = agent_run.execute(
                 request=AgentRunRequest(
-                    request=UserRequest(text=REFLECT_PROMPT),
+                    request=UserRequest(text=reflect_event),
                     is_continuation=state.msg_num > 1,
                     event_sink=presenter,
                 )

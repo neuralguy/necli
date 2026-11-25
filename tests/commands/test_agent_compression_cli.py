@@ -110,7 +110,8 @@ def test_interactive_agent_compresses_and_continues(tmp_path):
             "COMPRESSION_SUMMARY_MARKER\n\n[Active plan]\nGoal: Keep plan through compression\n"
             "1. [done] Initial stage\n2. [in_progress] Compress context\n3. [pending] Continue task"
         )
-        assert any(message.get("content") == expected for message in followup["messages"])
+        from necli.application.prompts.runtime_events import format_runtime_event
+        assert any(message.get("content") == format_runtime_event("compressed_context", expected) for message in followup["messages"])
         histories = list((home / "sessions").glob(pattern="*/history.json"))
         assert len(histories) == 1
         assert (histories[0].parent / ".plan.md").is_file()

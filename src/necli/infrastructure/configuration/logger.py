@@ -385,8 +385,21 @@ def log_tool_call(
     ).info("")
 
 
+def api_raw_enabled() -> bool:
+    """Resolve raw response logging without retaining headless stream events by default"""
+    default = "1"
+
+    if len(sys.argv) > 1 and sys.argv[1] in {"run", "serve"}:
+        default = "0"
+
+    return os.environ.get("NECLI_LOG_API_RAW", default).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def log_api_raw(response: Any, request_id: int | None = None) -> None:
     """Write one final API response as pretty JSON to ``api_raw.log``."""
+    if not api_raw_enabled():
+        return
+
     logger.bind(
         log_category="api_raw",
         request_id=current_request_id() if request_id is None else int(request_id),

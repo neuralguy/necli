@@ -6,7 +6,6 @@ from necli.application.tools.execution import ToolExecutionService
 from necli.application.tools.model_schemas import get_tool_schemas
 from necli.application.tools.service import ToolService
 from necli.application.tools.tool_calls import (
-    build_repeat_tool_notice,
     native_tool_calls_to_calls,
     tool_call_identity,
 )
@@ -212,6 +211,4 @@ def test_native_call_conversion_and_repeat_detection():
     assert calls[0].command == "pwd"
     assert calls[1].command == "read"
     assert tool_call_identity(call=calls[1]) == ("read", '{"path": "a"}')
-    assert build_repeat_tool_notice(previous_executed=[(calls[0], True)], calls=calls)
-    assert not build_repeat_tool_notice(previous_executed=[(calls[0], False)], calls=calls)
 

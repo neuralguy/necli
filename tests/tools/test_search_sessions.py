@@ -13,6 +13,7 @@ from necli.core.ports.events import NullEventSink
 from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.infrastructure.session.token_counter import LocalTokenCounter
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry
+from necli.infrastructure.tools.runtime.result_cache import ResultCache
 from necli.infrastructure.tools.search_sessions import TOOL
 
 
@@ -46,6 +47,7 @@ def runtime(tmp_path):
     context = SimpleNamespace(
         mode="planning", session_id="current", working_dir=str(tmp_path),
         event_handler=NullEventSink(), permission_policy=None, tool_cancel_scope=None,
+        result_cache=ResultCache(),
     )
     return SimpleNamespace(
         sessions=sessions, registry=registry, settings=settings, factory=factory,

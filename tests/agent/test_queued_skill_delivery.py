@@ -44,14 +44,14 @@ def test_queued_skill_message_waits_for_a_normal_user_turn(tmp_path: Path) -> No
         prepared = await lifecycle.prepare(
             request=AgentRunRequest(request=UserRequest(text="hello"))
         )
-        message = prepared.profile.model.canonical_request.messages[0].content
-        assert expected in message
+        contents = [m.content for m in prepared.profile.model.canonical_request.messages]
+        assert contents == [expected, "hello"]
         assert context.skills.state.pending_messages == []
         prepared = await lifecycle.prepare(
             request=AgentRunRequest(request=UserRequest(text="follow-up"))
         )
-        message = prepared.profile.model.canonical_request.messages[0].content
-        assert expected not in message
+        contents = [m.content for m in prepared.profile.model.canonical_request.messages]
+        assert contents == ["follow-up"]
         assert context.skills.state.pending_messages == []
 
     asyncio.run(main=deliver_requests())

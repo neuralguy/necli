@@ -10,14 +10,15 @@ from contextlib import nullcontext
 from contextvars import ContextVar
 from collections.abc import Callable
 from traceback import format_exception
-from typing import Any
+from typing import Any, Literal
 
 from rich.console import Console, Group
 from rich.text import Text
 
 import necli.interfaces.cli.ui.agent.tool_view as tool_view
 from necli.core.models.planning import Plan, PlanStep, StepStatus
-from necli.core.models.session import Message
+from necli.core.models.archive import ArchivedMapping
+from necli.core.models.session import ArchivedMessage, Message
 from necli.interfaces.cli.ui.agent.plan_view import render_plan_panel
 from necli.application.sessions.transcript import message_tool_calls, pair_tool_results, parse_tool_results
 from necli.interfaces.cli.ui.agent.working_view import _finished_header
@@ -277,7 +278,10 @@ def _replay_item(
 ) -> None:
     """Replay one persisted render item"""
     kind = item.kind
-    p = item.payload or {}
+    p = item.payload
+
+    if isinstance(p, ArchivedMapping):
+        p = p.materialize()
 
     if kind == "history_omitted":
         _out().print(Text(tr(key="sh.history_omitted", count=p["count"]), style=theme(role="muted")))
@@ -463,27 +467,6 @@ def _replay_item(
         )
         return
 
-    if kind == "raw_console":
-        cmd_text = p.get("command", "")
-        output = p.get("output", "")
-
-        if cmd_text:
-            _out().print()
-            line = Text()
-            line.append("\u2500 ", style=theme(role="muted"))
-            line.append(cmd_text, style=f"{ui_for_render().get(path='styles.strong')} {theme(role='accent')}")
-            _out().print(line)
-
-        if output:
-            raw_output = output
-
-            if not output.endswith("\n"):
-                raw_output += "\n"
-
-            _raw(text=raw_output)
-
-        return
-
 
 def print_compressed_marker(summary: str = "", timestamp: float | None = None) -> float:
     """Render a timestamped context-compression marker and its full summary"""
@@ -516,6 +499,7 @@ def print_session_history(
 
     if store is not None:
         store.items = history_store.items
+        store.archive_session = history_store.archive_session
         history_store = store
 
     scope = use_cli_projection(projection=projection) if projection is not None else nullcontext()
@@ -526,7 +510,7 @@ def print_session_history(
 
 async def print_session_history_async(
     session: Session, store: RenderStore | None = None,
-    *, projection: CliAgentProjection | None = None, start_index: int | None = 0,
+    *, projection: CliAgentProjection | None = None, start_index: int | None | Literal["tail"] = 0,
 ) -> RenderStore:
     """Restore selected dialogue or clear replay state without printing history"""
     if start_index is None:
@@ -536,9 +520,14 @@ async def print_session_history_async(
 
         return RenderStore()
 
+    if start_index == "tail":
+        start_index = session_history_tail_start(session=session)
+
     history_store = build_session_render_store(session=session, start_index=start_index)
+
     if store is not None:
         store.items = history_store.items
+        store.archive_session = history_store.archive_session
         history_store = store
     scope = use_cli_projection(projection=projection) if projection is not None else nullcontext()
     with scope:
@@ -562,11 +551,14 @@ def _history_text_size(*, value: object) -> int:
 
 def _message_history_size(*, message: Message) -> int:
     """Estimate visible message text without counting duplicated payloads"""
+    if isinstance(message, ArchivedMessage):
+        message = Message.from_dict(d=message.to_dict())
+
     if message.role == "assistant":
         return len(message.content) + len(message.reasoning)
 
     if message.role == "user":
-        if message.content.startswith("[BACKGROUND WORK FINISHED]"):
+        if getattr(message, "synthetic", False) or message.content.startswith("[BACKGROUND WORK FINISHED]"):
             return 0
 
         return len(message.content)
@@ -623,8 +615,10 @@ def session_history_tail_start(*, session: Session, max_chars: int = 1_000_000) 
             needed.clear()
             legacy_result = False
         elif message.role == "tool_result":
-            if message.tool_results:
-                for result in message.tool_results:
+            results = message.tool_results
+
+            if results:
+                for result in results:
                     record = result.get("execution_record", {}).get("result", result)
                     call_id = record.get("source_call_id", "")
 
@@ -664,6 +658,10 @@ def session_history_tail_start(*, session: Session, max_chars: int = 1_000_000) 
 def build_session_render_store(session: Session, *, start_index: int = 0) -> RenderStore:
     """Reconstruct replay events from visible persisted session messages"""
     store = RenderStore()
+
+    if session.latest_compression is not None:
+        store.archive_session = session
+
     pending_calls: list[ToolCall] = []
 
     if start_index:
@@ -686,7 +684,7 @@ def build_session_render_store(session: Session, *, start_index: int = 0) -> Ren
             continue
 
         if message.role == "user":
-            if content.startswith("[BACKGROUND WORK FINISHED]"):
+            if getattr(message, "synthetic", False) or content.startswith("[BACKGROUND WORK FINISHED]"):
                 continue
 
             _flush_pending(pending_calls=pending_calls, store=store)

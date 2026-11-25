@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from necli.application.frontend.runtime import FrontendRuntimeService
-from necli.bootstrap import terminal_root
+from necli.bootstrap import headless_root, terminal_root
 from necli.core.models.background import BackgroundTaskNotification
 from necli.core.models.messages import ModelMessage
 from necli.core.models.permission import PermissionDecision
@@ -17,9 +17,9 @@ from tests.application.test_model_transport import FakeProvider
 
 def test_api_switch_and_refresh_preserve_history_and_background_output(monkeypatch, tmp_path):
     provider = FakeProvider()
-    transport_factory = terminal_root.ProviderModelGateway
+    transport_factory = headless_root.ProviderModelGateway
     monkeypatch.setattr(
-        terminal_root,
+        headless_root,
         "ProviderModelGateway",
         lambda **kwargs: transport_factory(
             provider_factory=lambda **options: provider,

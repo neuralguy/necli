@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.29.1] — 2026-11-07
+
+Version 3.29.1 unifies runtime event delivery and reduces memory held by archived work
+
+### Changed
+
+- **Runtime event delivery and continuation notices were unified** behind one path
+- **Archived history and finished subagents release their memory**, and headless modes use less memory
+- Large-session display selection is faster
+- The current task appears in the Telegram preview
+
+### Fixed
+
+- Fixed result identifier passing
+- Fixed the background waiting icon
+- Fixed handling of old messages when Telegram is enabled
+
+### Removed
+
+- Removed slash commands from `Ctrl+O` history
+
 ## [3.29.0] — 2026-11-06
 
 Version 3.29 adds session checkpointing and control over how much history a restored session prints

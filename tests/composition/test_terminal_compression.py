@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from necli.application.frontend.maintenance import FrontendMaintenanceService
-from necli.bootstrap import terminal_root
+from necli.bootstrap import headless_root, terminal_root
 from necli.core.models.agent import ModelSelection
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput, ModelRequest
@@ -19,9 +19,9 @@ async def test_terminal_compression_forwards_prompt_and_action(monkeypatch, acti
     compress_history = AsyncMock(return_value=("summary", "compression-model"))
     helpers = Mock(return_value=SimpleNamespace(compress_history=compress_history))
     api_session = object()
-    monkeypatch.setattr(target=terminal_root, name="create_model_helpers", value=helpers)
+    monkeypatch.setattr(target=headless_root, name="create_model_helpers", value=helpers)
     monkeypatch.setattr(
-        target=terminal_root,
+        target=headless_root,
         name="build_api_session",
         value=Mock(return_value=api_session),
     )
@@ -142,16 +142,17 @@ async def test_terminal_image_routing_and_fallback(*, monkeypatch, tmp_path, mod
 
     settings = Mock()
     settings.get.side_effect = lambda **kwargs: kwargs.get("default")
-    monkeypatch.setattr(target=terminal_root, name="UiSettingsAdapter", value=Mock(return_value=settings))
-    monkeypatch.setattr(target=terminal_root, name="ProviderModelGateway", value=Mock(return_value=transport))
-    monkeypatch.setattr(target=terminal_root, name="create_model_route_resolver", value=Mock(return_value=routes))
+    monkeypatch.setattr(target=headless_root, name="UiSettingsAdapter", value=Mock(return_value=settings))
+    monkeypatch.setattr(target=headless_root, name="ProviderModelGateway", value=Mock(return_value=transport))
+    monkeypatch.setattr(target=headless_root, name="create_model_route_resolver", value=Mock(return_value=routes))
     monkeypatch.setattr(target=terminal_root, name="bind_interactive_invocation", value=lambda **kwargs: kwargs["bootstrap"])
     monkeypatch.setattr(target=terminal_root, name="BASE_DIR", value=tmp_path)
-    monkeypatch.setattr(target=terminal_root, name="APIS_FILE", value=tmp_path / "apis.json")
-    monkeypatch.setattr(target=terminal_root, name="UI_FILE", value=tmp_path / "ui.json")
-    monkeypatch.setattr(target=terminal_root, name="SESSIONS_DIR", value=tmp_path / "sessions")
-    monkeypatch.setattr(target=terminal_root, name="USER_PROMPTS_DIR", value=tmp_path / "prompts")
-    monkeypatch.setattr(target=terminal_root, name="USER_PROMPT_FILE", value=tmp_path / "prompt.txt")
+    monkeypatch.setattr(target=headless_root, name="BASE_DIR", value=tmp_path)
+    monkeypatch.setattr(target=headless_root, name="APIS_FILE", value=tmp_path / "apis.json")
+    monkeypatch.setattr(target=headless_root, name="UI_FILE", value=tmp_path / "ui.json")
+    monkeypatch.setattr(target=headless_root, name="SESSIONS_DIR", value=tmp_path / "sessions")
+    monkeypatch.setattr(target=headless_root, name="USER_PROMPTS_DIR", value=tmp_path / "prompts")
+    monkeypatch.setattr(target=headless_root, name="USER_PROMPT_FILE", value=tmp_path / "prompt.txt")
     bootstrap = terminal_root.build_terminal_invocation()
     conversation = bootstrap.container.runtime.model_gateway.open(
         selection=ModelSelection(provider_id="main", model_id="text")

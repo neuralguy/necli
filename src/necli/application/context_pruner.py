@@ -62,7 +62,7 @@ def _old_uncompressed_tool_chars(
         if not isinstance(msg, ToolMessage):
             continue
         content = _get_text_content(msg)
-        if content is None or _EVICT_MARKER in content:
+        if content is None or _EVICT_MARKER in content or _LEGACY_EVICT_MARKER in content:
             continue
         tc_id = getattr(msg, "tool_call_id", "") or ""
         r = native_rounds.get(tc_id)
@@ -76,7 +76,8 @@ def native_rounds_current(messages: list) -> int:
     return sum(1 for m in messages if _is_real_user(m))
 
 
-_EVICT_MARKER = "[content evicted to save tokens"
+_EVICT_MARKER = "[Tool output"
+_LEGACY_EVICT_MARKER = "[content evicted to save tokens"
 
 
 def _get_text_content(msg: Any) -> str | None:
@@ -92,8 +93,22 @@ def _set_text_content(msg: Any, new_text: str) -> Any:
     cls = type(msg)
     kwargs: dict = {"content": new_text}
     add_kw = getattr(msg, "additional_kwargs", None)
+
     if add_kw:
-        kwargs["additional_kwargs"] = dict(add_kw)
+        metadata = dict(add_kw)
+        record = metadata.get("execution_record")
+
+        if record is not None:
+            result = dict(record["result"])
+            result["output"] = new_text
+
+            if result["model_output"] is not None:
+                result["model_output"] = new_text
+
+            metadata["execution_record"] = {**record, "result": result}
+
+        kwargs["additional_kwargs"] = metadata
+
     if isinstance(msg, ToolMessage):
         kwargs["tool_call_id"] = getattr(msg, "tool_call_id", "")
         kwargs["name"] = getattr(msg, "name", "tool")
@@ -438,7 +453,7 @@ def _prune_native(
         metadata = getattr(msg, "additional_kwargs", None) or {}
         serialized = metadata.get("execution_record")
 
-        if content is None or _EVICT_MARKER in content:
+        if content is None or _EVICT_MARKER in content or _LEGACY_EVICT_MARKER in content:
             result.append(msg)
             continue
 
@@ -463,7 +478,7 @@ def _prune_native(
             )
 
             if reason is not None:
-                new_content = f"{_EVICT_MARKER} — {reason}. Re-run the tool if you need this output.]"
+                new_content = "[Tool output omitted to save tokens. Re-run the tool if needed.]"
                 saved_chars = len(content) - len(new_content)
                 saved += saved_chars
                 pruned += 1
@@ -542,12 +557,12 @@ def _prune_native(
             result.append(msg)
             continue
 
-        if feature == "tool_folding":
-            new_content = f"{_EVICT_MARKER} — {reason}. (tool output folded, tool call kept)]"
+        if reason in {"file modified in later round", "superseded by a later read of the same file"}:
+            new_content = "[Tool output is outdated. Re-read the file if needed.]"
         elif reads:
-            new_content = f"{_EVICT_MARKER} — {reason}. Re-read with read if needed: {', '.join(paths)}]"
+            new_content = "[Tool output omitted to save tokens. Re-read the file if needed.]"
         else:
-            new_content = f"{_EVICT_MARKER} — {reason}. Re-run the tool if you need this output.]"
+            new_content = "[Tool output omitted to save tokens. Re-run the tool if needed.]"
 
         saved_chars = len(content) - len(new_content)
         saved += saved_chars

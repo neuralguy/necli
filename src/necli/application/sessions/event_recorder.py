@@ -8,10 +8,12 @@ from copy import deepcopy
 from necli.application.sessions.session import Session
 from necli.application.sessions.transcript import serialize_tool_result
 from necli.core.models.agent_events import (
+    HistoryArchived,
     ModelResponseReceived,
     StreamChunkReceived,
     StreamLifecycleEvent,
     SubagentProgressEvent,
+    SubagentRunFinished,
     ToolCheckpoint,
 )
 from necli.core.models.events import AgentEvent, BackgroundJobEvent
@@ -43,6 +45,11 @@ class TypedEventRecorder:
     def emit(self, *, event: AgentEvent) -> None:
         """Journal current activity before forwarding execution to the next boundary"""
         if self._session is None:
+            return
+
+        if isinstance(event, HistoryArchived):
+            self._text = ""
+            self._reasoning = ""
             return
 
         if self._append_event is not None:
@@ -122,6 +129,16 @@ class TypedEventRecorder:
 
             return
 
+        if isinstance(event, SubagentRunFinished):
+            for worker in self._session.subagent_activity:
+                if worker["run_id"] == event.run_id:
+                    worker["finished"] = True
+
+            if self._save_session is not None:
+                self._save_session(session=self._session)
+
+            return
+
         if not isinstance(event, SubagentProgressEvent):
             return
 
@@ -169,12 +186,9 @@ class TypedEventRecorder:
                 if call["id"] == event.call.id and call["finished_at"] is None
             )
             call["finished_at"] = time.time()
-            call["completion_order"] = sum(
-                activity["finished_at"] is not None
-                for recorded_worker in self._session.subagent_activity
-                for activity in recorded_worker["calls"]
-            )
-            call["result"] = event.result.to_dict()
+            call["completion_order"] = sum(recorded_worker.get("completed_calls", 0) for recorded_worker in self._session.subagent_activity)
+            worker["completed_calls"] = worker.get("completed_calls", 0) + 1
+            call["result"] = serialize_tool_result(result=event.result)
 
         if self._save_session is not None:
             self._save_session(session=self._session)

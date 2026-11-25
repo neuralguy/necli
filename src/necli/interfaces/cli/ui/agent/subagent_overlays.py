@@ -6,6 +6,7 @@ from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
 
+from necli.core.models.archive import ArchivedMapping
 from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings, ui_for_render
@@ -60,10 +61,24 @@ class TasksOverlay(Overlay):
             self._pending_key = None
             self._load_error = ""
             self._buffer_key = key
+            if isinstance(data, ArchivedMapping):
+                data = data.materialize()
+
             self._buffer = SubagentBuffer.from_dict(data=data)
             self._lines_key = None
             self._lines = []
         return self._buffer
+
+    def _release_selection(self) -> None:
+        """Release the previous worker and prepared rows immediately on navigation"""
+        if self._prepare_task is not None and not self._prepare_task.done():
+            self._prepare_task.cancel()
+
+        self._pending_key = None
+        self._buffer = None
+        self._buffer_key = None
+        self._lines_key = None
+        self._lines = []
 
     def version(self):
         """Return navigation state used for invalidation"""
@@ -111,7 +126,13 @@ class TasksOverlay(Overlay):
         """Cancel orphaned archive work when the panel closes."""
         if self._prepare_task is not None and not self._prepare_task.done():
             self._prepare_task.cancel()
-        super().finish(result)
+
+        self._buffer = None
+        self._buffer_key = None
+        self._lines = []
+        self._lines_key = None
+        self._pending_key = None
+        super().finish(result=result)
 
     def render(self, width):
         """Render the current archive page"""
@@ -184,17 +205,21 @@ class TasksOverlay(Overlay):
         if key in ("escape", "c-c", "q", "Q"):
             self.finish(result=None)
         elif key in ("left", "h") and self._runs:
+            self._release_selection()
             self._run_index = max(0, self._run_index - 1)
             self._agent_index = 0
             self._offset = 0
         elif key in ("right", "l") and self._runs:
+            self._release_selection()
             self._run_index = min(len(self._runs) - 1, self._run_index + 1)
             self._agent_index = 0
             self._offset = 0
         elif key in ("up", "k", "c-p") and self._runs:
+            self._release_selection()
             self._agent_index = max(0, self._agent_index - 1)
             self._offset = 0
         elif key in ("down", "j", "c-n") and self._runs:
+            self._release_selection()
             self._agent_index = min(max(0, len(self._source_buffers()) - 1), self._agent_index + 1)
             self._offset = 0
         elif key == "pageup":

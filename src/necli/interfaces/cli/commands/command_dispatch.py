@@ -48,8 +48,6 @@ async def _run_slash(*, state: InteractiveState, text: str, console) -> None:
             action = await _handle_slash(cmd=text, model=state.cur_model, session=state.session, skills=state.agent_run.context.skills, services=state.frontend_services, shell=state.shell, insights_tasks=state.insights_tasks, insights_generate=state.insights_generate, settings_action=state.settings_action, telegram_bridge=state.telegram_bridge, projection=state.projection)
             await handle_slash_result(act=action, state=state)
 
-        # Rich's capture consumes printed command output. The render store only
-        # replays it later; also print it now so the user sees the command result.
         output = capture.get() or ""
         if output and state.shell is not None:
             state.shell.print_block_raw(text=output)
@@ -66,8 +64,6 @@ async def _run_slash(*, state: InteractiveState, text: str, console) -> None:
                 else:
                     summary = compression.summary
                 store.add("compressed", {"timestamp": float(getattr(state, "compressed_at", 0.0) or 0.0), "summary": summary})
-            else:
-                store.add("raw_console", {"command": text, "output": output})
         except Exception as exc:
             _diagnose(state=state, level="debug", event_name="terminal.slash_render_failed", message="Rendering slash output failed", error=exc)
 

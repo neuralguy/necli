@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from necli.bootstrap.terminal_root import build_headless_invocation
+from necli.bootstrap.headless_root import build_headless_invocation
 from necli.core.models.agent_events import ModelResponseReceived, ToolFinished
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.headless.server import ServeOptions, _AgentHTTPServer

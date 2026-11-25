@@ -3,9 +3,9 @@ from dataclasses import replace
 
 from necli.application.agent.lifecycle_operations import emit_autoprune_statuses, clean_for_save, fire_stop_hooks, collect_image_paths, partition_background_results, dedupe_tool_calls
 from necli.core.models.agent_events import RoundProgressEvent
-from necli.application.agent.messages import gather_proof, is_likely_truncated, MAX_TRUNCATION_RETRIES, _build_result_extras, build_structured_tool_results
+from necli.application.agent.messages import gather_proof, _build_result_extras, build_structured_tool_results
 from necli.core.models.streaming import Completed
-from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, INCOMPLETE_RESPONSE_CONTINUATION, TOKEN_LIMIT_CONTINUATION
+from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, REASONING_LIMIT_CONTINUATION, OUTPUT_LIMIT_CONTINUATION, REASONING_LIMIT_CONTINUATION
 from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.turn import mark_model_request, mark_response_processing, mark_tool_execution
 from necli.application.agent.working import wait_for_background
@@ -17,7 +17,6 @@ from necli.core.models.request import ImageInput
 from necli.core.models.agent import AgentMode, TokenUsage
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.hooks import HookPort
-from necli.application.tools.tool_calls import build_repeat_tool_notice
 
 
 class CallbackDelivery:
@@ -59,11 +58,8 @@ class HeadlessTurnState:
         self.conversation = conversation
         self.iteration = 0
         self.stop_hook_count = 0
-        self.truncated_retries = 0
         self.auto_continue_count = 0
-        self.previous_executed = None
         self.results = []
-        self.repeat_tool_notice = ""
         self.finish_retries = 0
         self.finished = ""
 
@@ -95,19 +91,16 @@ class HeadlessTurnState:
             if has_work_calls(calls=calls, catalog=self.context.tool_catalog):
                 self.stop_hook_count = 0
 
-            self.repeat_tool_notice = build_repeat_tool_notice(previous_executed=self.previous_executed, calls=calls)
             return True
 
         hit_limit = str(response.response_metadata.get("finish_reason") or "").lower() in {"length", "max_tokens", "max_output_tokens"}
 
-        if not response.response_metadata.get("stream_incomplete", False) and hit_limit and self.auto_continue_count < 3:
+        reasoning_only = bool(
+            str(response.response_metadata.get("reasoning_content") or "").strip() and not text.strip()
+        )
+        if not response.response_metadata.get("stream_incomplete", False) and (hit_limit or reasoning_only) and self.auto_continue_count < 3:
             self.auto_continue_count += 1
-            self.next_request(text=INCOMPLETE_RESPONSE_CONTINUATION)
-            return True
-
-        if not response.response_metadata.get("stream_incomplete", False) and is_likely_truncated(text=text) and self.truncated_retries < MAX_TRUNCATION_RETRIES:
-            self.truncated_retries += 1
-            self.next_request(text=TOKEN_LIMIT_CONTINUATION)
+            self.next_request(text=OUTPUT_LIMIT_CONTINUATION if hit_limit else REASONING_LIMIT_CONTINUATION)
             return True
 
         if self.finish_retries >= 3:
@@ -164,7 +157,6 @@ class HeadlessTurnState:
         """Execute one selected tool batch and prepare follow-up request data"""
         mark_tool_execution()
         self.results = await self.execute_batch(calls=calls, event_handler=self.context.event_handler, context=self.context)
-        self.previous_executed = [(call, result.status == "ok") for call, result in zip(calls, self.results, strict=False)]
         image_paths = collect_image_paths(results=self.results)
         background_notice = ""
         background_notifications = []
@@ -179,12 +171,6 @@ class HeadlessTurnState:
                 extras = f"{extras}\n\n{background_notice}"
             else:
                 extras = background_notice
-
-        if self.repeat_tool_notice:
-            if extras:
-                extras = f"{extras}\n\n{self.repeat_tool_notice}"
-            else:
-                extras = self.repeat_tool_notice
 
         self.next_request(text="", images=image_paths, tool_results=build_structured_tool_results(results=self.results, calls=calls, round_index=self.iteration, context=self.context), extras=extras, background_notifications=background_notifications)
         self.context.step_tracker.reset()
@@ -211,7 +197,7 @@ class HeadlessTurnState:
 
     def cancel(self) -> TurnResult:
         """Close pending calls and propagate cancellation to the caller"""
-        self.conversation.close_pending_calls(reason="headless cancellation")
+        self.conversation.close_pending_calls(reason="interrupted by user")
         raise asyncio.CancelledError
 
     def finish(self, *, request, outcome):

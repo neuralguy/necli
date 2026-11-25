@@ -20,7 +20,7 @@ from necli.application.agent.stream_request import StreamRequestAdapter
 from necli.application.agent.telemetry import NullTelemetrySink, RunTelemetry
 from necli.application.agent.turn import AgentTurn, use_agent_turn
 from necli.application.model_invocation import ModelInvocationService
-from necli.application.prompts.context import INCOMPLETE_RESPONSE_CONTINUATION
+from necli.application.prompts.context import OUTPUT_LIMIT_CONTINUATION, REASONING_LIMIT_CONTINUATION
 from necli.application.tools import model_schemas as tool_schemas
 from necli.core.models.agent import TurnState, UserRequest
 from necli.core.models.tools import ToolCall, ToolResult
@@ -177,7 +177,7 @@ def test_incomplete_responses_stop_at_auto_continue_limit(interactive_engine, mo
     )
 
     assert len(fake.calls) == 4
-    assert [call["text"] for call in fake.calls[1:]] == [INCOMPLETE_RESPONSE_CONTINUATION] * 3
+    assert [call["text"] for call in fake.calls[1:]] == [OUTPUT_LIMIT_CONTINUATION] * 3
     assert final == "part 3"
 
 
@@ -203,7 +203,7 @@ def test_incomplete_response_recovers_on_continuation(interactive_engine, monkey
     )
 
     assert len(fake.calls) == 2
-    assert fake.calls[1]["text"] == INCOMPLETE_RESPONSE_CONTINUATION
+    assert fake.calls[1]["text"] == OUTPUT_LIMIT_CONTINUATION
     assert final == "complete answer"
 
 
@@ -352,8 +352,8 @@ def test_output_length_and_reasoning_only_responses_continue(interactive_engine,
     assert final == "completed answer"
     assert [call["text"] for call in fake.calls] == [
         "continue",
-        INCOMPLETE_RESPONSE_CONTINUATION,
-        INCOMPLETE_RESPONSE_CONTINUATION,
+        OUTPUT_LIMIT_CONTINUATION,
+        REASONING_LIMIT_CONTINUATION,
     ]
 
 

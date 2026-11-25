@@ -7,6 +7,7 @@ from rich import box
 from necli.core.models.streaming import ModelRetryScheduled
 from necli.core.models.agent_events import (
     ActivityChanged,
+    HistoryArchived,
     AgentEvent,
     AgentNotice,
     BackgroundJobEvent,
@@ -85,7 +86,14 @@ class RichAgentPresenter:
 
     def _emit_bound(self, event: AgentEvent) -> None:
         """Render one event while its CLI projection is bound"""
-        if isinstance(event, StreamChunkReceived):
+        if isinstance(event, HistoryArchived):
+            self.projection.render_store.archive(session=event.session)
+            self.projection.stream.text = ""
+            self.projection.stream.reasoning = ""
+            self.projection.stream.reasoning_item = None
+            self.projection.stream.stored_text_end = 0
+            self.projection.stream.block_streamer.reset()
+        elif isinstance(event, StreamChunkReceived):
             if self.mascot_hooks is not None:
                 self.mascot_hooks.notify_stream_chunk()
         elif isinstance(event, ModelRetryScheduled):

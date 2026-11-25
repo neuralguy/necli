@@ -9,6 +9,7 @@ from necli.application.conversation import ApiSession
 from necli.application.diagnostics import NullDiagnosticSink
 from necli.application.frontend.session_service import FrontendSessionService
 from necli.application.model_invocation import ModelInvocationService
+from necli.application.prompts.runtime_events import format_runtime_event
 from necli.bootstrap.run_tools import RegistryRunToolServicesFactory
 from necli.bootstrap.session import create_session_service
 from necli.core.models.mode import AgentMode
@@ -85,7 +86,11 @@ async def test_compression_preserves_pending_batch_and_rolls_back_failures(tmp_p
     monkeypatch.setattr(target=slash_handler, name="_tr", value=lambda state, key: key)
     monkeypatch.setattr(target=slash_handler, name="t", value=lambda *, role: "red")
     monkeypatch.setattr(target=slash_handler, name="print_compressed_marker", value=Mock(return_value=12.0))
-    state = SimpleNamespace(session=session, agent_run=run, pending_context=None, frontend_maintenance=SimpleNamespace(generate_compression=generate), frontend_sessions=frontend, frontend_services=SimpleNamespace(diagnostics=NullDiagnosticSink()))
+    async def run_compression(*, coroutine, shell):
+        """Run the requested maintenance coroutine without interactive cancellation"""
+        return await coroutine
+
+    state = SimpleNamespace(session=session, agent_run=run, pending_context=None, frontend_maintenance=SimpleNamespace(generate_compression=generate), frontend_sessions=frontend, frontend_services=SimpleNamespace(diagnostics=NullDiagnosticSink()), shell=None, interrupt_controller=SimpleNamespace(run_compression=run_compression))
 
     async def compress():
         """Use the same callback installed by terminal composition"""
@@ -123,7 +128,7 @@ async def test_compression_preserves_pending_batch_and_rolls_back_failures(tmp_p
     else:
         assert result.status == "ok"
         assert session.latest_compression.summary == "summary of the first stage"
-        assert api.messages[0].content == "summary of the first stage"
+        assert api.messages[0].content == format_runtime_event("compressed_context", "summary of the first stage")
         assert len(session.messages) == 2
         assert storage.load(session_id=session.id).latest_compression.summary == "summary of the first stage"
 

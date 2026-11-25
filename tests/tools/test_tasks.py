@@ -13,17 +13,20 @@ from necli.application.agent.messages import build_structured_tool_results
 from necli.application.agent.subagents.activity import SubagentActivity
 from necli.application.agent.subagents.control import SubagentControl
 from necli.bootstrap.run_tools import RegistryRunToolServicesFactory
+from necli.bootstrap.session import create_session_service
 from necli.core.models.agent_events import (
     SubagentProgressEvent,
     SubagentRunFinished,
     SubagentRunStarted,
     SubagentWorkerRegistered,
 )
+from necli.core.models.archive import ArchivedMapping
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionDecision
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.events import NullEventSink
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.infrastructure.tools.runtime.background import BackgroundSupervisor
 from necli.infrastructure.tools.runtime.cancellation import CancellationScope
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry
@@ -154,6 +157,35 @@ async def test_tasks_passes_complete_subagent_response_to_model(task_runtime, fi
 
     if finished:
         assert run["results"][0]["response"] == response
+
+
+async def test_finished_subagent_inspection_uses_disk_without_retaining_payloads(tmp_path):
+    """Preserve full completed inspection across reopening without resident calls or controls"""
+    counter = SimpleNamespace(count=lambda *, text, model="": len(text))
+    service = create_session_service(root=tmp_path, pricing=ModelPricingCatalog(), token_counter=counter)
+    session = service.create()
+    session.add_user_message(content="inspect")
+    activity = SubagentActivity()
+    activity.bind_session(session=session, save_session=service.save)
+    control = SimpleNamespace(cancel_requested=False, in_tool_thread=False)
+    output = "complete tool output\n" * 10000
+    activity.emit(event=SubagentRunStarted(run_id="archived", tasks=(SubagentTask(prompt="inspect", role="scout"),), model_labels=("one",), controls=(control,), name="goal", phased=False))
+    call = ToolCall(id="source", tool_name="read", command="read", args={"path": "file"})
+    activity.emit(event=SubagentProgressEvent(run_id="archived", index=0, kind="tool_started", call=call))
+    activity.emit(event=SubagentProgressEvent(run_id="archived", index=0, kind="tool_finished", call=call, result=ToolResult(name="read", status="ok", output=output)))
+    activity.emit(event=SubagentRunFinished(run_id="archived", results=(SubagentResult(task_index=0, response=output),)))
+    assert isinstance(activity._runs["archived"], ArchivedMapping)
+    assert "workers" not in activity._runs["archived"]
+    assert activity._controls == {}
+    assert activity.snapshots(include_finished=False) == []
+    reopened = service.load(session_id=session.id)
+    restored = SubagentActivity()
+    restored.bind_session(session=reopened, save_session=service.save)
+    snapshot = restored.snapshots(run_id="archived")[0]
+    assert snapshot["workers"][0]["calls"][0]["result"]["output"] == output
+    assert snapshot["results"][0]["response"] == output
+    assert restored.request_cancel(run_id="archived") is False
+    assert "workers" not in restored._runs["archived"]
 
 
 def test_tasks_available_to_main_modes_only():

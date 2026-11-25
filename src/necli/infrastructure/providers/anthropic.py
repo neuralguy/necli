@@ -27,7 +27,7 @@ from necli.core.models.provider_messages import (
 )
 from necli.core.models.provider_definitions import ApiProviderDefinition
 from necli.infrastructure.providers.stream_response import finalize_anthropic_stream
-from necli.infrastructure.configuration.logger import log_api_raw, logger
+from necli.infrastructure.configuration.logger import api_raw_enabled, log_api_raw, logger
 
 _AIOHTTP_AVAILABLE = aiohttp is not None
 
@@ -518,7 +518,11 @@ class AnthropicProvider(BaseProvider):
                 yield chunk
             return
 
-        raw_events: list[dict[str, Any]] = []
+        raw_events: list[dict[str, Any]] | None = None
+
+        if api_raw_enabled():
+            raw_events = []
+
         await self._throttle_rpm()
         client_kwargs = self._http_client_kwargs(dynamic_timeout)
         async with (
@@ -559,7 +563,9 @@ class AnthropicProvider(BaseProvider):
                         event = json.loads(data_str)
                     except json.JSONDecodeError:
                         continue
-                    raw_events.append(event)
+
+                    if raw_events is not None:
+                        raw_events.append(event)
 
                     etype = event.get("type")
                     if etype == "error":
@@ -665,7 +671,9 @@ class AnthropicProvider(BaseProvider):
                         continue
 
                     if etype == "message_stop":
-                        log_api_raw(finalize_anthropic_stream(raw_events))
+                        if raw_events is not None:
+                            log_api_raw(response=finalize_anthropic_stream(events=raw_events))
+
                         yield AIMessageChunk(
                             content="",
                             usage_metadata=self._convert_usage_anthropic(usage_acc),
@@ -676,7 +684,9 @@ class AnthropicProvider(BaseProvider):
                         )
                         return
 
-            log_api_raw(finalize_anthropic_stream(raw_events))
+            if raw_events is not None:
+                log_api_raw(response=finalize_anthropic_stream(events=raw_events))
+
             yield AIMessageChunk(
                 content="",
                 response_metadata={
@@ -698,7 +708,11 @@ class AnthropicProvider(BaseProvider):
 
         url = self._build_request_url()
         headers = self._get_headers()
-        raw_events: list[dict[str, Any]] = []
+        raw_events: list[dict[str, Any]] | None = None
+
+        if api_raw_enabled():
+            raw_events = []
+
         timeout = aiohttp.ClientTimeout(total=self._calc_timeout(params), connect=30)
         proxy = self._get_proxy() or None
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -728,7 +742,9 @@ class AnthropicProvider(BaseProvider):
                             event = json.loads(data_str)
                         except json.JSONDecodeError:
                             continue
-                        raw_events.append(event)
+                        if raw_events is not None:
+                            raw_events.append(event)
+
                         etype = event.get("type")
                         if etype == "error":
                             log_api_raw({"type": "error", "error": event.get("error")})
@@ -799,7 +815,9 @@ class AnthropicProvider(BaseProvider):
                             for k, v in usage.items():
                                 usage_acc[k] = v
                         elif etype == "message_stop":
-                            log_api_raw(finalize_anthropic_stream(raw_events))
+                            if raw_events is not None:
+                                log_api_raw(response=finalize_anthropic_stream(events=raw_events))
+
                             yield AIMessageChunk(
                                 content="",
                                 usage_metadata=self._convert_usage_anthropic(usage_acc),
@@ -810,7 +828,9 @@ class AnthropicProvider(BaseProvider):
                             )
                             return
 
-                log_api_raw(finalize_anthropic_stream(raw_events))
+                if raw_events is not None:
+                    log_api_raw(response=finalize_anthropic_stream(events=raw_events))
+
                 yield AIMessageChunk(
                     content="",
                     response_metadata={

@@ -3,7 +3,7 @@ import base64
 import pytest
 from PIL import Image
 
-from necli.bootstrap.terminal_root import _read_images
+from necli.infrastructure.filesystem.images import read_images
 from necli.core.models.tools import ToolCall
 from necli.infrastructure.tools.files.read import read
 
@@ -58,7 +58,7 @@ def test_read_images_preserves_png_bytes(tmp_path):
 
     assert result.status == "ok"
     assert result.image_path == path
-    images = _read_images(image_paths=[result.image_path])
+    images = read_images(image_paths=[result.image_path])
     header, encoded = images[0]["image_url"]["url"].split(sep=",", maxsplit=1)
     assert header == "data:image/png;base64"
     assert base64.b64decode(s=encoded) == path.read_bytes()
@@ -67,7 +67,7 @@ def test_read_images_preserves_png_bytes(tmp_path):
 def test_read_images_rejects_unsupported_format(tmp_path):
     """Retain the explicit error for unsupported attachments"""
     with pytest.raises(expected_exception=ValueError, match="Unsupported image"):
-        _read_images(image_paths=[tmp_path / "image.txt"])
+        read_images(image_paths=[tmp_path / "image.txt"])
 
 
 @pytest.mark.parametrize(

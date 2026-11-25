@@ -7,8 +7,7 @@ import pytest
 from necli.application.agent import headless_services
 from necli.application.agent.headless_services import HeadlessTurnState
 from necli.application.agent.interactive_services import InteractiveServices
-from necli.application.agent.messages import is_likely_truncated
-from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, INCOMPLETE_RESPONSE_CONTINUATION
+from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, OUTPUT_LIMIT_CONTINUATION
 from necli.core.models.messages import ModelMessage
 from necli.core.models.provider_messages import AIMessage
 from necli.core.models.request import ModelRequest
@@ -78,7 +77,7 @@ def test_headless_token_limit_continues_three_times(monkeypatch, finish_reason):
 
     for _ in range(3):
         assert policy.should_continue(response=response, calls=[]) is True
-        assert model.canonical_request.messages == (ModelMessage(role="user", content=INCOMPLETE_RESPONSE_CONTINUATION),)
+        assert model.canonical_request.messages == (ModelMessage(role="user", content=OUTPUT_LIMIT_CONTINUATION),)
 
     assert policy.should_continue(response=response, calls=[]) is True
     assert policy.auto_continue_count == 3
@@ -107,7 +106,6 @@ TRUNCATED_TEXT = "x" * 45_000 + ","
 
 
 def test_interactive_long_truncated_responses_have_retry_limit():
-    assert is_likely_truncated(text=TRUNCATED_TEXT)
     manager = SimpleNamespace(running=lambda: False, drain=lambda: [])
     ctx = SimpleNamespace(
         interrupted=False,
@@ -140,7 +138,7 @@ def test_interactive_long_truncated_responses_have_retry_limit():
     )
     response = AIMessage(content=TRUNCATED_TEXT)
     continues = [services.should_continue(response=response, calls=[]) for _ in range(4)]
-    assert continues == [True, True, True, False]
+    assert continues == [False, False, False, False]
     assert services.final_text == TRUNCATED_TEXT
 
 
@@ -163,8 +161,9 @@ def test_headless_long_truncated_responses_have_retry_limit(monkeypatch):
     )
     continues = [
         policy.should_continue(response=AIMessage(content=TRUNCATED_TEXT), calls=[])
-        for _ in range(4)
+        for _ in range(3)
     ]
-    assert continues == [True, True, True, True]
-    assert policy.truncated_retries == 3
+    assert continues == [True, True, True]
+    with pytest.raises(RuntimeError, match="three reminders"):
+        policy.should_continue(response=AIMessage(content=TRUNCATED_TEXT), calls=[])
     assert policy.model.canonical_request.messages == (ModelMessage(role="user", content=FINISH_REQUIRED_CONTINUATION),)

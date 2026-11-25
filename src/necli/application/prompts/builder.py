@@ -9,17 +9,6 @@ class PromptBuilder:
         """Store immutable templates supplied by composition"""
         self.templates = templates
 
-    def mode_switch_notice(self, *, mode: AgentMode) -> str:
-        """Return the complete instructions for a newly activated mode"""
-        instructions = self.templates.subagents_agent
-
-        if mode == AgentMode.SWARM:
-            instructions = self.templates.subagents_swarm
-        elif mode == AgentMode.PLANNING:
-            instructions = self.templates.mode_planning
-
-        return f"[SYSTEM: Switched to {mode.value.upper()} mode]\n\n{instructions}"
-
     def build(self, *, context: PromptContext) -> str:
         """Build the complete system prompt for one context"""
         if context.for_subagent:

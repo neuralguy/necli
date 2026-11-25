@@ -1,23 +1,27 @@
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
+import necli.infrastructure.persistence.sessions as persistence
 from necli.application.agent.context import AgentContext
 from necli.application.conversation import ApiSession
 from necli.application.frontend.session_service import FrontendSessionService
 from necli.application.permissions.policy import ConfiguredPermissionPolicy
 from necli.application.planning.service import PlanCommand
+from necli.application.prompts.runtime_events import format_runtime_event
 from necli.bootstrap.planning import create_plan_service
 from necli.bootstrap.session import create_session_service
-from necli.core.models.agent_events import PlanUpdated
+from necli.core.models.agent_events import HistoryArchived, PlanUpdated
 from necli.core.models.permission import PermissionDecision
+from necli.core.models.session import ArchivedMessage
 from necli.infrastructure.configuration.permissions import (
     get_decision,
     get_scope,
     reset_all,
     set_decision,
 )
+from necli.infrastructure.persistence.session_payloads import SessionPayloads
 from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.infrastructure.session.token_counter import LocalTokenCounter
 
@@ -131,7 +135,7 @@ async def test_compress_persists_full_boundary_without_archiving_loss(session_se
     assert [message.id for message in session.messages] == original_ids
     assert restored.compressions[0].summary == "summary"
     assert [message.id for message in restored.messages] == original_ids
-    assert [message.content for message in api_session.messages] == ["summary"]
+    assert [message.content for message in api_session.messages] == [format_runtime_event("compressed_context", "summary")]
 
 
 @pytest.mark.asyncio
@@ -153,7 +157,7 @@ async def test_compress_invalidator_observes_owned_session_and_preserves_other_r
     await service.compress(agent_run=run, session=session, compressed_text="summary")
     assert observed == [api_session]
     assert run.conversation.session is api_session
-    assert [message.content for message in api_session.messages] == ["summary"]
+    assert [message.content for message in api_session.messages] == [format_runtime_event("compressed_context", "summary")]
     assert other_run.conversation.session is other_session
     assert [message.content for message in other_session.messages] == ["independent question"]
 
@@ -202,9 +206,9 @@ async def test_compression_preserves_full_plan_and_continues_updates(session_ser
     )
     assert session.latest_compression.summary == expected
     assert session_service.load(session_id=session.id).latest_compression.summary == expected
-    assert api_session.messages[0].content == expected
+    assert api_session.messages[0].content == format_runtime_event("compressed_context", expected)
     assert (directory / ".plan.md").read_text(encoding="utf-8") == before
-    sink.emit.assert_called_once_with(event=PlanUpdated(plan=service.plan))
+    assert sink.emit.call_args_list == [call(event=HistoryArchived(session=session)), call(event=PlanUpdated(plan=service.plan))]
 
     if partial:
         assert api_session.messages[1].content == "continue"
@@ -212,6 +216,80 @@ async def test_compression_preserves_full_plan_and_continues_updates(session_ser
     result = service.apply(command=PlanCommand(action="update", data={"index": 2, "status": "done"}))
     assert result.changed
     assert create_plan_service(directory=directory).load().current_step_index == 2
+
+
+@pytest.mark.asyncio
+async def test_archived_compression_reopens_continues_and_branches_without_payload_reads(session_service, monkeypatch):
+    """Keep archives lazy through repeated compression and independent branch edits"""
+    session = session_service.create()
+    payload = "original payload\n" * 10000
+    session.add_user_message(content="first question")
+    session.add_assistant_message(content=payload, model="model", usage={"input": 40, "output": 20})
+    before = (session.message_count, session.input_tokens, session.output_tokens, session.total_cost)
+    api = ApiSession(provider_id="test", model_id="model", gateway=Gateway())
+    run = make_run(session=session, api_session=api)
+    frontend = FrontendSessionService(session_service=session_service)
+    await frontend.compress(agent_run=run, session=session, compressed_text="first summary")
+    assert all(isinstance(message, ArchivedMessage) for message in session.messages)
+    assert (session.message_count, session.input_tokens, session.output_tokens, session.total_cost) == before
+
+    with monkeypatch.context() as context:
+        context.setattr(target=SessionPayloads, name="read", value=Mock(side_effect=AssertionError("unexpected payload read")))
+        session_service.save(session=session)
+        reopened = session_service.load(session_id=session.id)
+        reopened.add_user_message(content="new question")
+        reopened.add_assistant_message(content="new answer", usage={"input": 60, "output": 30})
+        reopened.add_user_message(content="retained question")
+        await frontend.compress(agent_run=run, session=reopened, compressed_text="second summary", tail_index=4)
+
+    reopened = session_service.load(session_id=reopened.id)
+    assert reopened.messages[1].content == payload
+    assert reopened.active_messages[0].content == "retained question"
+    await frontend.compress(agent_run=run, session=reopened, compressed_text="third summary")
+    branch = await frontend.branch(agent_run=run, session=reopened)
+    assert [message.to_dict() for message in branch.messages] == [message.to_dict() for message in reopened.messages]
+    branch.messages[1].content = "branch replacement"
+    session_service.save(session=branch)
+    session_service.delete(session_id=reopened.id)
+    restored = session_service.load(session_id=branch.id)
+    assert restored.messages[0].content == "first question"
+    assert restored.messages[1].content == "branch replacement"
+    assert restored.latest_compression.summary == "third summary"
+    assert restored.message_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["payload", "manifest", "summary", "journal"])
+async def test_failed_archive_commit_keeps_original_history(session_service, monkeypatch, failure):
+    """Retain payloads and original compression state at each failed persistence boundary"""
+    session = session_service.create()
+    session.add_user_message(content="original question")
+    session.add_assistant_message(content="original answer")
+    original = [message.to_dict() for message in session.messages]
+    api = ApiSession(provider_id="test", model_id="model", gateway=Gateway())
+    run = make_run(session=session, api_session=api)
+    target = persistence
+    attribute = "_save_summary"
+
+    if failure == "payload":
+        target = SessionPayloads
+        attribute = "write"
+    elif failure == "manifest":
+        attribute = "atomic_write_json"
+    elif failure == "journal":
+        attribute = "compact_events"
+
+    with monkeypatch.context() as context:
+        context.setattr(target=target, name=attribute, value=Mock(side_effect=OSError("disk full")))
+
+        with pytest.raises(expected_exception=OSError, match="disk full"):
+            await FrontendSessionService(session_service=session_service).compress(agent_run=run, session=session, compressed_text="summary")
+
+        assert [message.to_dict() for message in session.messages] == original
+        assert session.compressions == []
+
+    restored = session_service.load(session_id=session.id)
+    assert [message.to_dict() for message in restored.messages] == original
 
 
 @pytest.mark.asyncio

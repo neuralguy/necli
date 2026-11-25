@@ -286,7 +286,7 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
 
         return results
 
-    session = SimpleNamespace(add_assistant_message=Mock(), add_system_message=Mock(), add_tool_call_message=Mock(), add_tool_result=Mock())
+    session = SimpleNamespace(add_assistant_message=Mock(), add_system_message=Mock(), add_runtime_event=Mock(), add_tool_call_message=Mock(), add_tool_result=Mock())
     adapter = SimpleNamespace(canonical_request=ModelRequest(messages=(), system_prompt=""), request=request, conversation=conversation, ctx=None, model="sample", session=session, execution_state=StreamExecutionState())
     context = SimpleNamespace(working_dir=".", step_tracker=SimpleNamespace(reset=Mock()), event_handler=Mock(), conversation=conversation, background_manager=SimpleNamespace(running=lambda: True), waiting_for_background=False, interrupted=False, api_session=None, tool_catalog=SimpleNamespace(get=lambda **kwargs: TOOL.descriptor), result_cache=MemoryCache())
     context.has_running_subagents = lambda: False
@@ -335,7 +335,8 @@ def test_turn_requires_finish_and_keeps_background_notifications(interactive, bl
     if chat:
         assert isinstance(conversation.session.messages[-1], AIMessage)
     else:
-        assert requests[2].messages[0].content == "Continue executing the task or end the turn by calling finish. If you already gave the answer in your previous response, call finish with no arguments ({}) and do not repeat the answer"
+        from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION
+        assert requests[2].messages[0].content == FINISH_REQUIRED_CONTINUATION
         assert isinstance(conversation.session.messages[-1], ToolMessage)
 
     if interactive:

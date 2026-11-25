@@ -1,6 +1,9 @@
 import time
 import uuid
+from copy import deepcopy
 from dataclasses import dataclass, field
+
+from necli.core.models.archive import ArchiveReference
 
 Usage = dict[str, int | float]
 
@@ -22,6 +25,7 @@ class Message:
         "parent_id",
         "reasoning",
         "role",
+        "synthetic",
         "timestamp",
         "tokens",
         "tool_results",
@@ -44,9 +48,11 @@ class Message:
         reasoning: str = "",
         tool_results: list[dict] | None = None,
         tool_calls: list[dict] | None = None,
+        synthetic: bool = False,
     ):
         """Initialize a message with supplied token accounting"""
         self.role = role
+        self.synthetic = bool(synthetic)
         self.content = content
         self.model = model
 
@@ -79,6 +85,9 @@ class Message:
             "timestamp": self.timestamp,
             "tokens": self.tokens,
         }
+
+        if self.synthetic:
+            d["synthetic"] = True
 
         if self.parent_id:
             d["parent_id"] = self.parent_id
@@ -174,7 +183,66 @@ class Message:
             reasoning=str(d.get("reasoning") or ""),
             tool_results=tool_results,
             tool_calls=tool_calls,
+            synthetic=d.get("synthetic") is True,
         )
+
+
+class ArchivedMessage(Message):
+    """Retain message accounting while fetching immutable payload fields on demand"""
+
+    __slots__ = ("archive_reference", "archived_result_ids")
+
+    def __init__(self, *, metadata: dict, reference: ArchiveReference):
+        """Restore metadata without reading archived message contents"""
+        metadata = dict(metadata)
+        self.archived_result_ids = metadata.pop("archived_result_ids", [])
+        super().__init__(content="", **metadata)
+        self.archive_reference = reference
+
+    def __getattribute__(self, name: str):
+        """Read archived contents without retaining a second resident copy"""
+        if name in {"content", "reasoning", "attachments", "tool_results", "tool_calls"}:
+            reference = object.__getattribute__(self, "archive_reference")
+
+            if reference is not None:
+                defaults = {"content": "", "reasoning": "", "attachments": [], "tool_results": [], "tool_calls": []}
+                return reference.load().get(name, defaults[name])
+
+        return super().__getattribute__(name)
+
+    def __setattr__(self, name: str, value) -> None:
+        """Materialize an explicitly edited archive message independently"""
+        if name in {"content", "reasoning", "attachments", "tool_results", "tool_calls"} and hasattr(self, "archive_reference"):
+            reference = object.__getattribute__(self, "archive_reference")
+
+            if reference is not None:
+                payload = reference.load()
+                object.__setattr__(self, "archive_reference", None)
+
+                for field_name in ("content", "reasoning", "attachments", "tool_results", "tool_calls"):
+                    object.__setattr__(self, field_name, payload.get(field_name, getattr(self, field_name)))
+
+        super().__setattr__(name, value)
+
+    def to_dict(self) -> dict:
+        """Read an explicit full message once while preserving current accounting"""
+        if self.archive_reference is None:
+            return super().to_dict()
+
+        payload = self.archive_reference.load()
+        payload.update({name: value for name, value in self.archive_metadata().items() if name != "archived_result_ids"})
+        return Message.from_dict(d=payload).to_dict()
+
+    def archive_metadata(self) -> dict:
+        """Return compact identity and accounting without loading payloads"""
+        return {**{name: getattr(self, name) for name in Message.__slots__ if name not in {"content", "reasoning", "attachments", "tool_results", "tool_calls"}}, "archived_result_ids": self.archived_result_ids}
+
+    def __deepcopy__(self, memo: dict) -> Message:
+        """Copy resident metadata and share only immutable archive addresses"""
+        if self.archive_reference is None:
+            return Message.from_dict(d=deepcopy(x=self.to_dict(), memo=memo))
+
+        return ArchivedMessage(metadata=deepcopy(x=self.archive_metadata(), memo=memo), reference=self.archive_reference)
 
 
 class CompressionBoundary:

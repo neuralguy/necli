@@ -62,6 +62,10 @@ def _count_tiktoken_with_ratio(text: str, encoding_name: str) -> int:
         sample = text[: _EXACT_TOKEN_CHARS]
         sample_tokens = len(encoding.encode_ordinary(text=sample))
         ratio = sample_tokens / len(sample)
+
+        if len(_encoding_char_cache) >= 512:
+            _encoding_char_cache.clear()
+
         _encoding_char_cache[ratio_key] = ratio
 
     total = max(1, int(ratio * len(text)))
@@ -91,6 +95,10 @@ def _count_tiktoken(text: str, encoding_name: str) -> int:
 
     encoding = _get_encoding(encoding_name=encoding_name)
     tokens = len(encoding.encode_ordinary(text=text))
+
+    if len(_exact_char_cache) >= 512:
+        _exact_char_cache.clear()
+
     _exact_char_cache[key] = tokens
     return tokens
 

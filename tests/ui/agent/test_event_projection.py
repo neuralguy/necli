@@ -10,24 +10,31 @@ import pytest
 from rich.console import Console
 
 from necli.application.agent.subagents.control import SubagentControl
+from necli.application.sessions.compression import CompressionService
 from necli.application.workspace_context import use_working_dir
+from necli.bootstrap.session import create_session_service
 from necli.core.models.agent_events import (
+    HistoryArchived,
     NativeToolProgress,
     StreamLifecycleEvent,
     SubagentProgressEvent,
+    SubagentRunFinished,
     SubagentRunStarted,
     ToolBatchFinished,
     ToolBatchStarted,
     ToolFinished,
     ToolStarted,
 )
+from necli.core.models.archive import ArchivedMapping
 from necli.core.models.background import BackgroundJobSnapshot
-from necli.core.models.subagents import SubagentTask
+from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.interfaces.cli.ui.agent import background_view, presenter as presenter_module, stream_projection, tool_view
 from necli.interfaces.cli.ui.agent.presenter import RichAgentPresenter
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
+from necli.interfaces.cli.ui.agent.replay import build_session_render_store, session_history_tail_start
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 
 pytestmark = pytest.mark.usefixtures("bound_ui_settings")
@@ -99,6 +106,72 @@ def test_subagent_usage_is_deduplicated_per_task_iteration(monkeypatch) -> None:
     assert [usage["model"] for usage in session.usages] == ["m1", "m2", "m1"]
     assert len(projection.working.usages) == 3
     assert [buffer.input_tokens for buffer in projection.subagents["r"][1]] == [8, 4]
+
+
+def test_durable_compression_releases_replay_and_stream_payloads(tmp_path):
+    """Retain replay content on disk while releasing presentation-owned copies"""
+    service = create_session_service(root=tmp_path, pricing=ModelPricingCatalog(), token_counter=SimpleNamespace(count=lambda *, text, model="": len(text)))
+    session = service.create()
+    session.add_user_message(content="question")
+    presenter = _presenter()
+    projection = presenter.projection
+    output = "full output\n" * 20000
+    projection.render_store.add_tool(call=ToolCall(id="call", tool_name="read", command="file"), result=ToolResult(name="read", status="ok", output=output))
+    original = projection.render_store.to_dict()
+    projection.stream.text = output
+    projection.stream.reasoning = output
+    presenter.emit(event=HistoryArchived(session=session))
+    assert isinstance(projection.render_store.items[0].payload, ArchivedMapping)
+    assert dict(projection.render_store.items[0].payload) == {}
+    assert projection.render_store.to_dict() == original
+    assert projection.stream.text == ""
+    assert projection.stream.reasoning == ""
+    assert projection.stream.block_streamer._source == ""
+
+
+def test_compressed_replay_preserves_full_and_tail_ranges_without_resident_results(tmp_path):
+    """Rebuild archived replay and retain tool data only through immutable references"""
+    service = create_session_service(root=tmp_path, pricing=ModelPricingCatalog(), token_counter=SimpleNamespace(count=lambda *, text, model="": len(text)))
+    session = service.create()
+    session.add_user_message(content="question")
+    session.add_tool_call_message(tool_calls=[{"id": "read", "name": "read", "args": {"path": "file"}}])
+    session.add_tool_result(content="result", tool_results=[{"name": "read", "status": "ok", "output": "full output", "source_call_id": "read"}])
+    original = build_session_render_store(session=session).to_dict()
+    CompressionService(session=session).compress_reset(compressed_text="summary")
+    service.save(session=session)
+    archived = build_session_render_store(session=session)
+    assert [(item["kind"], item["payload"]) for item in archived.to_dict()["items"]] == [(item["kind"], item["payload"]) for item in original["items"]]
+    assert all(isinstance(item.payload, ArchivedMapping) for item in archived.items)
+    assert all(dict(item.payload) == {} for item in archived.items)
+    start = session_history_tail_start(session=session, max_chars=1)
+    assert start == 1
+    tail = build_session_render_store(session=session, start_index=start)
+    assert tail.items[0].to_dict()["payload"] == {"count": 1}
+    assert tail.items[-1].to_dict()["payload"]["result"]["output"] == "full output"
+
+
+def test_finished_subagent_releases_projection_tracker(tmp_path, monkeypatch):
+    """Persist archived buffers and remove the completed projection owner"""
+    monkeypatch.setattr(target="necli.interfaces.cli.ui.agent.subagent_view.get_shell", name=lambda: None)
+    service = create_session_service(root=tmp_path, pricing=ModelPricingCatalog(), token_counter=SimpleNamespace(count=lambda *, text, model="": len(text)))
+    session = service.create()
+    session.add_user_message(content="question")
+    projection = CliAgentProjection()
+    projection.session = session
+    projection.save_session = service.save
+    control = SimpleNamespace(cancel_requested=False, in_tool_thread=False)
+    projection.emit(event=SubagentRunStarted(run_id="finished", tasks=(SubagentTask(prompt="work", role="scout"),), model_labels=("model",), controls=(control,)))
+    projection.emit(event=SubagentProgressEvent(run_id="finished", index=0, kind="tool_started", call=ToolCall(id="call", tool_name="read", command="file")))
+    projection.emit(event=SubagentProgressEvent(run_id="finished", index=0, kind="tool_finished", result=ToolResult(name="read", status="ok", output="complete output")))
+    retained_buffer = projection.subagents["finished"][1][0]
+    projection.emit(event=SubagentRunFinished(run_id="finished", results=(SubagentResult(task_index=0, response="done"),)))
+    assert vars(retained_buffer)["tool_events"] == []
+    assert vars(retained_buffer)["streaming_text"] == ""
+    assert retained_buffer.tool_events[0].full_output == "complete output"
+    assert retained_buffer.control is None
+    assert projection.subagents == {}
+    assert isinstance(session.subagent_runs[0]["buffers"][0], ArchivedMapping)
+    assert session.subagent_runs[0]["buffers"][0].materialize()["tool_events"][0]["full_output"] == "complete output"
 
 
 def test_scan_groups_require_two_calls_and_flush_at_batch_end(monkeypatch) -> None:

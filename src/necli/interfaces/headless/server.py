@@ -66,10 +66,10 @@ class _StreamingProjection(HeadlessProjection):
         super().emit(event=event)
 
         if isinstance(event, ModelResponseReceived):
-            self._send(event="response", data=self.responses[-1])
+            self._send(event="response", data=self.responses.pop())
 
         if isinstance(event, ToolFinished):
-            self._send(event="tool", data=self.tools[-1])
+            self._send(event="tool", data=self.tools.pop())
 
 
 class _AgentHTTPServer(ThreadingHTTPServer):
@@ -199,7 +199,7 @@ class _AgentRequestHandler(BaseHTTPRequestHandler):
     async def _execute(self, *, invocation: HeadlessInvocation, prompt: str, stream: bool) -> dict[str, Any]:
         """Execute one isolated turn and always close its application resources"""
         options = self.server.options
-        handler = HeadlessProjection()
+        handler = HeadlessProjection(collect_details=False)
 
         if stream:
             handler = _StreamingProjection(send=self._event)

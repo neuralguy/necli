@@ -200,7 +200,7 @@ def test_session_replay_binds_projection_even_when_called_outside_its_scope(monk
     monkeypatch.setattr(history, "replay", show)
     for projection in (first, second):
         result = history.print_session_history(
-            session=SimpleNamespace(),
+            session=SimpleNamespace(latest_compression=None),
             store=projection.render_store,
             projection=projection,
         )
@@ -246,7 +246,7 @@ def test_session_replay_hides_finish_blocks_and_keeps_answer(monkeypatch, bound_
 
     monkeypatch.setattr(history, "_raw", capture)
     store = history.print_session_history(
-        session=SimpleNamespace(messages=messages), projection=CliAgentProjection(),
+        session=SimpleNamespace(messages=messages, latest_compression=None), projection=CliAgentProjection(),
     )
     rendered = "".join(output)
     assert rendered.count("Final answer") == 1

@@ -95,7 +95,7 @@ async def start_with_handler(monkeypatch):
     import necli.interfaces.telegram.bridge as module
     bridge, _ = make_bridge()
     bridge._running = False
-    bot = SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(id=1, username='bot')), send_message=AsyncMock(return_value=SimpleNamespace(message_id=1)), download=AsyncMock(), session=SimpleNamespace(close=AsyncMock()))
+    bot = SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(id=1, username='bot')), delete_webhook=AsyncMock(), send_message=AsyncMock(return_value=SimpleNamespace(message_id=1)), download=AsyncMock(), session=SimpleNamespace(close=AsyncMock()))
     class Dispatcher:
         def __init__(self):
             self._handle_update_tasks = set()

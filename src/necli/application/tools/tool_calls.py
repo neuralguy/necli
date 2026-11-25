@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 
 from necli.core.models.tools import ToolCall
-from necli.application.prompts.context import REPEAT_TOOL_NOTICE
 
 
 def tool_call_identity(call: ToolCall) -> tuple[str, str]:
@@ -39,26 +38,3 @@ def native_tool_calls_to_calls(native_calls: list[dict]) -> list[ToolCall]:
         )
 
     return calls
-
-
-def build_repeat_tool_notice(
-    previous_executed: list[tuple[ToolCall, bool]] | None,
-    calls: list[ToolCall],
-) -> str:
-    """Warn when a successful call is repeated in the immediately following round"""
-    if not calls or not previous_executed:
-        return ""
-
-    repeated_successfully = any(
-        succeeded
-        and call.tool_name == previous_call.tool_name
-        and call.command == previous_call.command
-        and call.args == previous_call.args
-        for call in calls
-        for previous_call, succeeded in previous_executed
-    )
-
-    if repeated_successfully:
-        return REPEAT_TOOL_NOTICE
-
-    return ""

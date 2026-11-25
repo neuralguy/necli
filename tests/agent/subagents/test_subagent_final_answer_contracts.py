@@ -1,3 +1,4 @@
+from necli.application.prompts.runtime_events import format_runtime_event
 """Contract checking and bounded no-tool recovery regression tests."""
 import asyncio
 
@@ -156,8 +157,8 @@ def test_verifier_corrects_missing_acceptance_ids_before_completion(tmp_path, mo
 
     monkeypatch.setattr(target=worker, name="_call_model", value=model_call)
     assert asyncio.run(main=worker.run()) == (final, 2, None)
-    assert worker.messages[-2].content == (
+    assert worker.messages[-2].content == format_runtime_event("final_answer_format", (
         "Continue the task with the appropriate tool call, or return your final answer "
         "in the required format. Required standalone headings: CHECKED, GOAL, OUTSTANDING. "
         "Format warnings: GOAL criteria: missing [1.2]"
-    )
+    ))

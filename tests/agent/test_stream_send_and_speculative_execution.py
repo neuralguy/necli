@@ -183,7 +183,7 @@ def test_cancelled_stream_preserves_inline_think_blocks(
         conversation=stream_context.conversation,
         model="stub-model",
         ctx=stream_context,
-        session=SimpleNamespace(add_assistant_message=save_message),
+        session=SimpleNamespace(add_assistant_message=save_message, add_runtime_event=lambda **kwargs: saved.append({"runtime_event": kwargs["content"]})),
     )
 
     with pytest.raises(expected_exception=asyncio.CancelledError):
@@ -196,13 +196,14 @@ def test_cancelled_stream_preserves_inline_think_blocks(
     ]
     assert [event.text for event in responses] == [response_text]
     assert responses[0].cancelled is True
+    from necli.application.prompts.runtime_events import format_runtime_event
     assert saved == [
         {
-            "content": f"{response_text}\n\n[Interrupted]",
+            "content": response_text,
             "model": "stub-model",
             "usage": None,
-            "reasoning": "",
-        }
+        },
+        {"runtime_event": format_runtime_event("response_interrupted", "Interrupted by user")},
     ]
 
 

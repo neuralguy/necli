@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from necli.core.models.agent_events import (
@@ -10,6 +11,7 @@ from necli.core.models.agent_events import (
     SubagentRunStarted,
     SubagentWorkerRegistered,
 )
+from necli.core.models.archive import ArchiveReference
 from necli.core.models.usage import cache_read_part, usage_parts
 
 
@@ -61,6 +63,25 @@ class TelegramSubagentBuffer:
     phase: str = ""
     iteration: int = 0
     accounted_usage: set[int] = field(default_factory=set)
+    archive_reference: ArchiveReference | None = None
+
+    def __getattribute__(self, name: str):
+        """Read completed Telegram details without retaining full worker logs"""
+        if name in {"prompt", "streaming_text", "response_history", "tool_events", "error"}:
+            reference = object.__getattribute__(self, "archive_reference")
+
+            if reference is not None:
+                payload = reference.load()
+
+                if name == "tool_events":
+                    return [TelegramSubagentToolEvent(**event) for event in payload[name]]
+
+                if name == "response_history":
+                    return {int(key): value for key, value in payload[name].items()}
+
+                return payload[name]
+
+        return super().__getattribute__(name)
 
     def remember_response(self, *, iteration: int, text: str) -> None:
         """Retain recent responses without discarding the complete final answer"""
@@ -110,14 +131,16 @@ class TelegramSubagentRun:
     def cancel_all(self) -> None:
         """Request cancellation through each task's control port"""
         for buffer in self.buffers:
-            buffer.control.request_cancel()
+            if buffer.control is not None:
+                buffer.control.request_cancel()
 
 
 class TelegramProjection:
     """Apply events to Telegram-owned read models"""
 
-    def __init__(self) -> None:
+    def __init__(self, *, archive_payload: Callable | None = None) -> None:
         """Initialize empty round and subagent state"""
+        self.archive_payload = archive_payload
         self.working = None
         self.subagent_runs = {}
         self.active_subagent_run = None
@@ -244,3 +267,16 @@ class TelegramProjection:
 
             run.running = False
             run.ended_at = time.monotonic()
+
+            if self.archive_payload is not None:
+                for buffer in run.buffers:
+                    payload = {"prompt": buffer.prompt, "streaming_text": buffer.streaming_text, "response_history": buffer.response_history, "error": buffer.error, "tool_events": [vars(event) for event in buffer.tool_events]}
+                    reference = self.archive_payload(payload=payload)
+                    buffer.prompt = ""
+                    buffer.streaming_text = ""
+                    buffer.response_history = {}
+                    buffer.error = ""
+                    buffer.tool_events = []
+                    buffer.control = None
+                    buffer.archive_reference = reference
+                    buffer.revision += 1

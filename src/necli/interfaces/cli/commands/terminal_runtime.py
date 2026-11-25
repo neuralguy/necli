@@ -3,13 +3,12 @@ from traceback import format_exception
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
-from typing import Callable
+from typing import Callable, Literal
 
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.text import Text
 
 from necli.interfaces.cli.commands.agent_presentation import restore_session_plan
-from necli.interfaces.cli.commands.history_display import choose_history_start
 from necli.interfaces.cli.commands.agent_queue import AgentQueue
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.commands.helpers import _print_welcome, _save_termios
@@ -49,7 +48,7 @@ class TerminalCallbacks:
     cleanup_images: Callable | None = None
 
 
-async def run_terminal(*, model, workdir, resume, console, callbacks, background_command, resume_command, lifecycle, initialize_state: Callable, make_shell: Callable, updates: UpdateService):
+async def run_terminal(*, model, workdir, resume, console, callbacks, background_command, resume_command, lifecycle, initialize_state: Callable, make_shell: Callable, updates: UpdateService, history_start: int | None | Literal["tail"] = 0):
     """Run a composed terminal session and release its owned resources"""
     initialized = None
     state = None
@@ -165,9 +164,8 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
 
             try:
                 if resume and restored:
-                    start_index = await choose_history_start(session=state.session, shell=shell)
                     clear_terminal()
-                    await print_session_history_async(session=state.session, store=state.projection.render_store, projection=state.projection, start_index=start_index)
+                    await print_session_history_async(session=state.session, store=state.projection.render_store, projection=state.projection, start_index=history_start)
                     restore_session_plan(state=state)
 
                 callbacks.refresh_status(state=state)

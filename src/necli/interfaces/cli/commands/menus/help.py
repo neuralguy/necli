@@ -234,7 +234,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Переключить подробность вывода",
-                        "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output. Compact tool results also stop at 1,000 visible characters with a shortening hint, without changing saved results or model-visible data. Configure limits.compact_preview_chars in ui.toml. Expanded tool blocks bypass the limit. Oversized live output shows its newest rendered rows while keeping input and active completions visible. Completed blocks are printed in full to terminal history",
+                        "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output. Slash commands and their output are shown only when executed, not during replay. Compact tool results also stop at 1,000 visible characters with a shortening hint, without changing saved results or model-visible data. Configure limits.compact_preview_chars in ui.toml. Expanded tool blocks bypass the limit. Oversized live output shows its newest rendered rows while keeping input and active completions visible. Completed blocks are printed in full to terminal history",
                     ),
                 ),
             ),
@@ -490,7 +490,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "/tg",
-                        "Настраивает Telegram-бота и chat ID, проверяет соединение и включает мост. После подключения события текущей сессии зеркалируются в Telegram",
+                        "Настраивает Telegram-бота и chat ID, проверяет соединение и включает мост. При каждом подключении сообщения и нажатия кнопок за время отключения отбрасываются. После подключения события текущей сессии зеркалируются в Telegram",
                     ),
                     _item(
                         "Telegram как удалённый интерфейс",
@@ -537,7 +537,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("Paste text", "Ctrl+V reads text from the system clipboard. Pastes above 5,000 characters stay compact in recalled history and history suggestions after restart but are expanded when sent"),
                     _item("Paste an image", "Ctrl+V or Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model"),
                     _item("Image fallback", "Configure an image model to describe photos after the first failed main-model request, including photos restored from history. Successful requests keep the original photos in history. The all-images mode describes new photos before the main request"),
-                    _item("Compact or full output", "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output. Compact tool results also stop at 1,000 visible characters with a shortening hint, without changing saved results or model-visible data. Configure limits.compact_preview_chars in ui.toml. Expanded tool blocks bypass the limit. Oversized live output shows its newest rendered rows while keeping input and active completions visible. Completed blocks are printed in full to terminal history"),
+                    _item("Compact or full output", "Ctrl+O toggles compact or expanded history, live reasoning, the active answer block and streamed tool arguments without resetting live output. Slash commands and their output are shown only when executed, not during replay. Compact tool results also stop at 1,000 visible characters with a shortening hint, without changing saved results or model-visible data. Configure limits.compact_preview_chars in ui.toml. Expanded tool blocks bypass the limit. Oversized live output shows its newest rendered rows while keeping input and active completions visible. Completed blocks are printed in full to terminal history"),
                 ),
             ),
         ),
@@ -616,7 +616,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Sessions",
                     _item("/new", "Start a clean conversation while preserving the current session on disk"),
-                    _item("/sessions", "Search session titles and browse pinned and date sections. Ctrl+A toggles projects, Ctrl+P pins, Ctrl+R renames, and pressing Ctrl+D twice deletes"),
+                    _item("/sessions", "Search session titles and browse pinned and date sections. Ctrl+A toggles projects, Ctrl+P pins, Ctrl+R renames, and pressing Ctrl+D twice deletes. Large histories offer tail, full replay or no display before loading messages, without changing model context"),
                     _item("search_sessions", "Search past saved messages across all projects with optional inclusive date_from and date_to in YYYY-MM-DD format using local message dates. Results include excerpts and archive paths, exclude the active session, and do not modify history"),
                     _item("/branch", "Create an independent copy of the current conversation before exploring another direction"),
                     _item("/compress", "Replace old active model context with a summary while preserving the complete stored history"),
@@ -650,7 +650,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("/keybinds", "Customize input shortcuts here or through /ui. Use ctrl+j, alt+enter, function keys or navigation keys. Empty input restores the default, off disables an action, and reset restores all defaults. Conflicts are rejected, changes apply immediately and persist in config.json, and menu keys stay unchanged"),
                     _item("/statusline", "Use Enter to toggle provider, model, balance and limits, messages, main-agent and subagent tokens and costs, context, Git, and the queue summary. Choices are saved under statusline in ui.toml. The preview above the menu uses fictional data and updates immediately after each toggle. Every enabled section is visible even in an empty session. Narrow terminals wrap the preview instead of omitting sections. Real data remains in use outside the menu. Hiding the whole line preserves individual choices. Hidden elements stay hidden in narrow terminals. Notices and queue controls remain available"),
                     _item("/poke, /insights", "Ask the mascot questions and generate or manage reports"),
-                    _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking. Send photos with or without captions for image analysis"),
+                    _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking. Each connection discards messages and button interactions accumulated while offline. Send photos with or without captions for image analysis"),
                     _item("HTTP server", "The serve command starts a separate HTTP API on 127.0.0.1:8080. GET /health checks liveness. POST /run accepts a JSON prompt and optional stream flag for SSE. Each request starts an isolated conversation. Use --token or NECLI_SERVE_TOKEN for Bearer authentication, required outside loopback. Tools requiring confirmation are denied unless configured rules or --allow-all permit them"),
                     _item("Runtime data", "Configuration, sessions, skills, agent presets, and other persistent state live under .data"),
                 ),

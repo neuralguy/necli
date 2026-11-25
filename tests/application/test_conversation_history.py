@@ -130,8 +130,10 @@ def test_restore_keeps_system_order_tool_pairs_and_attachment_descriptions():
     loaded = restore_api_session_history(session=persisted, api_session=active)
 
     assert loaded == 9
-    assert isinstance(active.messages[0], SystemMessage)
-    assert active.messages[0].content == "older context"
+    from necli.application.prompts.runtime_events import format_runtime_event
+    assert isinstance(active.messages[0], HumanMessage)
+    assert active.messages[0].additional_kwargs["synthetic"] is True
+    assert active.messages[0].content == format_runtime_event("compressed_context", "older context")
     assert active.messages[1].content == "initial instructions"
     assert isinstance(active.messages[2], HumanMessage)
     assert "<image_descriptions>\na chart\n</image_descriptions>" in active.messages[2].content

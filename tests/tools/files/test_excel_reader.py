@@ -12,7 +12,7 @@ def test_read_rejects_unsupported_excel_formats_without_parsing(tmp_path: Path, 
     def unexpected_parser(*args, **kwargs):
         raise AssertionError("openpyxl must not be called for unsupported formats")
 
-    monkeypatch.setattr(reader, "load_workbook", unexpected_parser)
+    monkeypatch.setattr(reader, "_read_excel", unexpected_parser)
     with use_working_dir(path=str(tmp_path)):
         for suffix in (".xls", ".xlsb"):
             path = tmp_path / f"unsupported{suffix}"

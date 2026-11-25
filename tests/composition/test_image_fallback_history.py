@@ -17,7 +17,7 @@ from necli.application.prompts.helpers import (
     build_recap_prompt,
 )
 from necli.bootstrap.session import create_session_service
-from necli.bootstrap.terminal_root import _read_images
+from necli.infrastructure.filesystem.images import read_images
 from necli.core.models.agent import ModelSelection
 from necli.core.models.background import BackgroundTaskNotification
 from necli.core.models.provider_messages import AIMessage
@@ -89,7 +89,7 @@ def photo_runtime(*, monkeypatch, tmp_path, stream, configured=True):
     active = ApiSession(provider_id="main", model_id="main", gateway=gateway)
     routes = SimpleNamespace(effective_route=lambda **kwargs: ModelRoute(provider_id="helper", model_id="helper"))
     helper = ModelHelperService(
-        session=active, routes=routes, diagnostics=NullDiagnosticSink(), read_images=_read_images,
+        session=active, routes=routes, diagnostics=NullDiagnosticSink(), read_images=read_images,
         build_poke_prompt=build_poke_prompt, build_recap_prompt=build_recap_prompt,
         image_description_prompt=IMAGE_DESCRIPTION_PROMPT,
     )
@@ -100,7 +100,7 @@ def photo_runtime(*, monkeypatch, tmp_path, stream, configured=True):
 
     invoker = ModelInvocationService(
         session=active, diagnostics=NullDiagnosticSink(), cache=ResultCache(),
-        read_images=_read_images, sanitize=lambda *, text: text, prune_options=lambda **kwargs: {},
+        read_images=read_images, sanitize=lambda *, text: text, prune_options=lambda **kwargs: {},
         describe_images=describer,
     )
     storage = create_session_service(root=tmp_path / "sessions", pricing=ModelPricingCatalog(), token_counter=LocalTokenCounter())

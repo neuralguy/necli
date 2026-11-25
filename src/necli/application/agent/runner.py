@@ -129,6 +129,10 @@ class AgentRun:
             background_manager=runtime.background,
             skills=skills,
         )
+
+        if session is not None and session_service is not None:
+            self.context.subagent_activity.bind_session(session=session, save_session=session_service.save)
+
         self._turn_lock = asyncio.Lock()
         self._closed = False
 
@@ -232,6 +236,7 @@ class AgentRun:
         self.session = session
         self.session_service.track(session=session)
         self._recorder.replace_session(session=session)
+        self.context.subagent_activity.bind_session(session=session, save_session=self.session_service.save)
         self.context.plan_dir = str(self.session_service.location(session=session, create=True))
         self.context.step_tracker.clear()
 
@@ -255,4 +260,7 @@ class AgentRun:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-        await self.conversation.close()
+        try:
+            await self.conversation.close()
+        finally:
+            self.context.result_cache.close()

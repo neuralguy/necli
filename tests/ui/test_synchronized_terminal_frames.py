@@ -158,6 +158,7 @@ async def test_ctrl_o_clears_old_screen_before_replaying_history(running_shell, 
     shell, stream, frame = running_shell
     projection = CliAgentProjection()
     projection.render_store.add_user(text="RESTORED_HISTORY")
+    projection.render_store.add(kind="raw_console", payload={"command": "/stats", "output": "Session statistics\n"})
     state = SimpleNamespace(
         projection=projection, shell=shell, agent_queue=SimpleNamespace(busy=busy),
         frontend_services=SimpleNamespace(diagnostics=SimpleNamespace(record=Mock())),
@@ -183,6 +184,8 @@ async def test_ctrl_o_clears_old_screen_before_replaying_history(running_shell, 
         assert transfer.index("\x1b[3J") < transfer.index("RESTORED_HISTORY")
         assert transfer.count("RESTORED_HISTORY") == 1
         assert "OLD_TERMINAL_ROW" not in transfer
+        assert "/stats" not in transfer
+        assert "Session statistics" not in transfer
         assert not shell._static_queue
     finally:
         reset_shell(token=token)

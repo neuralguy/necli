@@ -21,6 +21,7 @@ from necli.core.ports.model import ModelConversation
 from necli.core.ports.hooks import HookPort
 from necli.core.ports.background import BackgroundManager
 from necli.application.prompts.context import format_conversation_context
+from necli.application.prompts.runtime_events import format_runtime_event
 
 
 def start_working_round(*, ctx, model, background_resume):
@@ -75,6 +76,7 @@ class MainLifecycle:
 
         ctx.reset_interrupt()
         user_message = request.request.text
+        runtime_events = list(request.runtime_events)
 
         if not request.background_resume:
             extra_context = self.prompt_hooks(user_message=user_message, ctx=ctx, hooks=self.hooks)
@@ -83,15 +85,15 @@ class MainLifecycle:
                 return TurnResult(text="", state=TurnState.COMPLETED)
 
             if extra_context:
-                user_message = f"{user_message}\n\n{extra_context}"
+                runtime_events.append(format_runtime_event("user_prompt_hook", extra_context))
 
         if ctx.has_running_subagents():
-            user_message = (
-                f"{user_message}\n\n"
-                "[Runtime context: Delegated subagents are still working. Respond to the user's "
-                "new message without duplicating their work. Prefer one direct answer. "
-                "The tasks tool can inspect progress. After answering, wait for their results]"
-            )
+            runtime_events.append(format_runtime_event(
+                "subagents_working",
+                "Delegated subagents are still working. Respond to the user's new message "
+                "without duplicating their work. Prefer one direct answer. The tasks tool "
+                "can inspect progress. After answering, wait for their results",
+            ))
 
         if ctx.plan_service is not None and ctx.plan is None:
             loaded_plan = ctx.plan_service.load()
@@ -100,28 +102,34 @@ class MainLifecycle:
                 ctx.plan = loaded_plan
                 ctx.event_handler.emit(event=PlanUpdated(plan=ctx.plan))
 
+        if request.history:
+            runtime_events.append(format_conversation_context(history=request.history))
+
         if request.is_continuation:
-            parts = []
-
-            if request.history:
-                parts.append(format_conversation_context(history=request.history))
-
-            parts.append(user_message)
-            message = "\n".join(parts)
+            message = user_message
         else:
             session_dir = None
 
             if self.session is not None:
                 session_dir = str(self.session_service.location(session=self.session))
 
-            message = await build_first_message(user_text=user_message, history=request.history, session_dir=session_dir, context=ctx, format_context=format_conversation_context)
+            message = await build_first_message(user_text=user_message, history=None, session_dir=session_dir, context=ctx, format_context=format_conversation_context)
+
+        # Keep queued skills for the next real user turn, not continuation/resume turns.
+        if not request.is_continuation and not request.background_resume and ctx.skills is not None:
+            runtime_events.extend(ctx.skills.consume_messages())
+
+        if self.session is not None:
+            for event in runtime_events:
+                self.session.add_runtime_event(content=event, model=self.model)
 
         if self.working_round is not None:
             self.working_round(ctx=ctx, model=self.model, background_resume=request.background_resume)
 
         adapter = await self.delivery.create(
             canonical_request=ModelRequest(
-                messages=(ModelMessage(role="user", content=message),),
+                messages=tuple(ModelMessage(role="user", content=event) for event in runtime_events)
+                + (ModelMessage(role="user", content=message),),
                 system_prompt="",
                 images=tuple(ImageInput(path=str(image)) for image in request.request.images),
                 background_notifications=tuple(request.background_notifications or ()),

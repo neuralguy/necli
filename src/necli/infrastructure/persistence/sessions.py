@@ -12,6 +12,7 @@ import necli.infrastructure.providers.model_catalog as app_models
 from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.core.models.session import SessionSearchMatch, SessionSearchResult, SessionSnapshot
 from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.persistence.session_payloads import SessionPayloads
 from necli.infrastructure.persistence.session_journal import append_event, compact_events, recover_history
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import safe_child_path
@@ -197,6 +198,21 @@ def _compressed_total_cost(data: dict) -> float:
 
 def _save_history(session: Any, *, directory: Path) -> None:
     """Write a session's complete history to its storage directory"""
+    payloads = SessionPayloads(root=directory.parent)
+    start = session.active_start_index
+    runs = []
+
+    for run in session.subagent_runs:
+        runs.append({**run, "buffers": [payloads.encode_mapping(session_id=session.id, data=buffer, fields={"prompt", "streaming_text", "response_history", "tool_events", "error"}) for buffer in run.get("buffers", [])]})
+
+    activity = []
+
+    for worker in session.subagent_activity:
+        if worker.get("finished", False):
+            activity.append(payloads.encode_mapping(session_id=session.id, data=worker, fields={"calls"}))
+        else:
+            activity.append(worker)
+
     data = {
         "id": session.id,
         "title": session.title,
@@ -205,7 +221,7 @@ def _save_history(session: Any, *, directory: Path) -> None:
         "created": format_local(ts=session.created_at),
         "updated_at": session.updated_at,
         "updated": format_local(ts=session.updated_at),
-        "messages": [m.to_dict() for m in session.messages],
+        "messages": [payloads.encode_message(session_id=session.id, message=message, archive=index < start) for index, message in enumerate(session.messages)],
         "compressions": [compression.to_dict() for compression in session.compressions],
         "compressed_stats": session._compressed_stats,
         # Preserve the provider's exact context estimate across resumed sessions
@@ -215,12 +231,19 @@ def _save_history(session: Any, *, directory: Path) -> None:
         "subagent_cache_read_tokens": int(
             getattr(session, "subagent_cache_read_tokens", 0) or 0
         ),
-        "subagent_runs": session.subagent_runs,
-        "subagent_activity": session.subagent_activity,
+        "subagent_runs": runs,
+        "subagent_activity": activity,
+        "task_runs": [payloads.encode_mapping(session_id=session.id, data=run, fields={"workers", "results", "phases"}) for run in session.task_runs],
         "subagent_usage": session.subagent_usage,
     }
     path = directory / "history.json"
     atomic_write_json(path=path, data=data)
+    payloads.sync(directory=directory)
+    payloads.sync(directory=directory.parent)
+    session.messages = [payloads.decode_message(session_id=session.id, data=message) for message in data["messages"]]
+    session.subagent_runs = [{**run, "buffers": [payloads.decode_mapping(session_id=session.id, data=buffer) for buffer in run["buffers"]]} for run in runs]
+    session.subagent_activity = [payloads.decode_mapping(session_id=session.id, data=worker) for worker in activity]
+    session.task_runs = [payloads.decode_mapping(session_id=session.id, data=run) for run in data["task_runs"]]
 
 
 def _save_summary(session: Any, *, directory: Path) -> None:
@@ -291,6 +314,8 @@ def _load_from_dir(session_dir: Path, *, session_factory: Callable, token_counte
     session.created_at = data.get("created_at", time.time())
     session.updated_at = data.get("updated_at", session.created_at)
 
+    payloads = SessionPayloads(root=session_dir.parent)
+
     try:
         session.messages = []
 
@@ -300,7 +325,7 @@ def _load_from_dir(session_dir: Path, *, session_factory: Callable, token_counte
             if migrated.get("tokens") is None:
                 migrated["tokens"] = token_counter.count(text=migrated.get("content", ""), model=migrated.get("model", ""))
 
-            session.messages.append(Message.from_dict(d=migrated))
+            session.messages.append(payloads.decode_message(session_id=session.id, data=migrated))
     except (KeyError, TypeError, ValueError) as error:
         logger.warning(f"session.load: invalid message in {history_path}: {error}")
         return None
@@ -351,11 +376,22 @@ def _load_from_dir(session_dir: Path, *, session_factory: Callable, token_counte
             if isinstance(tokens, dict)
         }
 
-    session.subagent_activity = data.get("subagent_activity", [])
+    session.subagent_activity = []
+
+    for worker in data.get("subagent_activity", []):
+        worker = dict(worker)
+        worker["finished"] = True
+
+        if "completed_calls" not in worker:
+            worker["completed_calls"] = sum(call["finished_at"] is not None for call in worker.get("calls", []))
+
+        session.subagent_activity.append(payloads.decode_mapping(session_id=session.id, data=worker))
+
+    session.task_runs = [payloads.decode_mapping(session_id=session.id, data=run) for run in data.get("task_runs", [])]
     raw_subagent_runs = data.get("subagent_runs", [])
 
     if isinstance(raw_subagent_runs, list):
-        session.subagent_runs = [run for run in raw_subagent_runs if isinstance(run, dict)]
+        session.subagent_runs = [{**run, "buffers": [payloads.decode_mapping(session_id=session.id, data=buffer) for buffer in run.get("buffers", [])]} for run in raw_subagent_runs if isinstance(run, dict)]
     # Restore unsaved last-response tokens from the final assistant message
     for m in reversed(session.messages):
         if m.role == "assistant":
@@ -374,8 +410,8 @@ def _load_from_dir(session_dir: Path, *, session_factory: Callable, token_counte
     return session
 
 
-def _load_session(session_id: str, *, root: Path, session_factory: Callable, token_counter: TokenCounter) -> Any | None:
-    """Resolve an exact or unique partial session identifier and load it"""
+def _resolve_session_directory(*, session_id: str, root: Path) -> Path | None:
+    """Resolve an exact or unique partial session identifier without reading history"""
     key = session_id.strip()
 
     if not key or not root.is_dir():
@@ -387,7 +423,7 @@ def _load_session(session_id: str, *, root: Path, session_factory: Callable, tok
         return None
 
     if session_dir.is_dir():
-        return _load_from_dir(session_dir=session_dir, session_factory=session_factory, token_counter=token_counter)
+        return session_dir
 
     try:
         dirs = [d for d in root.iterdir() if d.is_dir() and safe_child_path(base=root, name=d.name) == d]
@@ -398,13 +434,13 @@ def _load_session(session_id: str, *, root: Path, session_factory: Callable, tok
     matches = [d for d in dirs if d.name.startswith(key)]
 
     if len(matches) == 1:
-        return _load_from_dir(session_dir=matches[0], session_factory=session_factory, token_counter=token_counter)
+        return matches[0]
 
     if not matches:
         matches = [d for d in dirs if key in d.name]
 
         if len(matches) == 1:
-            return _load_from_dir(session_dir=matches[0], session_factory=session_factory, token_counter=token_counter)
+            return matches[0]
 
     return None
 
@@ -1125,7 +1161,8 @@ def _index_history(*, connection: sqlite3.Connection, history_path: Path) -> Non
         raise ValueError("history must contain a messages array")
 
     data = recover_history(directory=history_path.parent, data=data)
-    messages = [Message.from_dict(d=message) for message in data["messages"]]
+    payloads = SessionPayloads(root=history_path.parent.parent)
+    messages = [payloads.decode_message(session_id=history_path.parent.name, data=message) for message in data["messages"]]
     title = _first_user_message_title(msgs=data["messages"], fallback=data.get("title", ""))
     rows = []
 
@@ -1238,19 +1275,62 @@ class JsonSessionRepository:
 
     def load(self, *, session_id: str) -> SessionSnapshot | None:
         """Load and migrate an exact or unique partial session identifier"""
-        session = _load_session(session_id=session_id, root=self.root, session_factory=self.session_factory, token_counter=self.token_counter)
+        directory = _resolve_session_directory(session_id=session_id, root=self.root)
+
+        if directory is None:
+            return None
+
+        session = _load_from_dir(session_dir=directory, session_factory=self.session_factory, token_counter=self.token_counter)
 
         if session is None:
             return None
 
-        return self.snapshot_factory(session=session)
+        snapshot = self.snapshot_factory(session=session)
+        journal = directory / "journal.jsonl"
 
-    def save(self, *, snapshot: SessionSnapshot) -> None:
+        if journal.exists() and journal.stat().st_size:
+            return self.save(snapshot=snapshot)
+
+        return snapshot
+
+    def history_size(self, *, session_id: str) -> int:
+        """Estimate stored history bytes from file metadata without opening payloads"""
+        directory = _resolve_session_directory(session_id=session_id, root=self.root)
+
+        if directory is None:
+            return 0
+
+        size = 0
+
+        for name in ("history.json", "journal.jsonl"):
+            path = directory / name
+
+            if path.exists():
+                size += path.stat().st_size
+
+        payloads = directory / "payloads"
+
+        if payloads.is_dir():
+            size += sum(path.stat().st_size for path in payloads.iterdir() if path.is_file())
+
+        return size
+
+    def save(self, *, snapshot: SessionSnapshot) -> SessionSnapshot:
         """Persist a canonical snapshot and derived summaries"""
         session = self.aggregate_factory(snapshot=snapshot, pricing=ModelPricingCatalog(), token_counter=self.token_counter)
         directory = self.location(session_id=snapshot.session_id)
         _save_session(session=session, directory=directory)
-        compact_events(directory=directory, messages=[message.to_dict() for message in snapshot.messages])
+        payloads = SessionPayloads(root=self.root)
+        compact_events(directory=directory, messages=[payloads.encode_message(session_id=session.id, message=message, archive=False) for message in session.messages])
+        return self.snapshot_factory(session=session)
+
+    def read_payload(self, *, session_id: str, key: str) -> dict:
+        """Read one complete archive detail without retaining it"""
+        return SessionPayloads(root=self.root).read(session_id=session_id, key=key)
+
+    def archive_payload(self, *, session_id: str, payload: dict) -> str:
+        """Commit an immutable archive detail before releasing live owners"""
+        return SessionPayloads(root=self.root).write(session_id=session_id, payload=payload)
 
     def append_event(self, *, session_id: str, event: dict) -> None:
         """Commit an incremental record to the session-owned journal"""

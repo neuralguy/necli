@@ -47,9 +47,9 @@ class DeferredHeadlessInvocation:
 class _HeadlessEventHandler(HeadlessProjection):
     """Collect run metrics and emit compact tool progress"""
 
-    def __init__(self, quiet: bool = False) -> None:
+    def __init__(self, quiet: bool = False, *, collect_details: bool = True) -> None:
         """Initialize one run projection and output preferences"""
-        super().__init__()
+        super().__init__(collect_details=collect_details)
         self._quiet = quiet
 
     def emit(self, *, event: AgentEvent) -> None:
@@ -239,7 +239,7 @@ def run_command(ctx: click.Context, prompt: tuple[str, ...], model: str | None, 
     if max_tokens is not None:
         services.settings_overrides["max_tokens"] = max_tokens
 
-    handler = _HeadlessEventHandler(quiet=quiet)
+    handler = _HeadlessEventHandler(quiet=quiet, collect_details=full_json)
 
     try:
         text, metadata = asyncio.run(_run_once(services=services, selection=selection, permissions=invocation.permissions, prompt=full_prompt, workdir=resolved_workdir, handler=handler, timeout=timeout, api_session=api_session, mode=mode))

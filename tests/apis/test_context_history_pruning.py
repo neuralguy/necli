@@ -75,8 +75,8 @@ def test_prune_read_superseded_by_later_read():
     result, stats = prune_messages(messages, age_eviction=False)
 
     assert stats["pruned_blocks"] == 2
-    assert result[2].content.startswith("[content evicted to save tokens")
-    assert result[5].content.startswith("[content evicted to save tokens")
+    assert result[2].content.startswith("[Tool output")
+    assert result[5].content.startswith("[Tool output")
     assert messages[2].content == "a" * 3000
 
 
@@ -113,7 +113,7 @@ def test_prune_write_invalidates_read():
     result, stats = prune_messages(messages, age_eviction=False)
 
     assert stats["pruned_blocks"] == 1
-    assert "file modified in later round" in result[2].content
+    assert "outdated" in result[2].content
     assert result[5].content == "patched"
 
 
@@ -129,7 +129,7 @@ def test_prune_dedups_nested_read_range():
 
     assert stats["pruned_blocks"] == 1
     assert result[2].content == "a" * 3000
-    assert "range already read earlier" in result[5].content
+    assert "omitted to save tokens" in result[5].content
 
 
 def test_prune_keeps_partially_overlapping_read():
@@ -199,7 +199,7 @@ def test_prune_stale_read_evicted_above_threshold():
     )
 
     assert stats["pruned_blocks"] == 1
-    assert result[2].content.startswith("[content evicted to save tokens")
+    assert result[2].content.startswith("[Tool output")
     assert messages[2].content.startswith("$ cmd")
 
 
@@ -220,7 +220,7 @@ def test_prune_folds_old_tool_output_into_marker():
     assert set(stats["features"]) == {"tool_folding"}
     assert stats["features"]["tool_folding"]["blocks"] == 1
     assert stats["features"]["tool_folding"]["saved_chars"] > 0
-    assert result[2].content.startswith("[content evicted to save tokens — tool output folded")
+    assert result[2].content.startswith("[Tool output omitted to save tokens")
 
 
 def test_prune_preserves_old_and_new_skill_instructions():
@@ -335,7 +335,7 @@ def test_unbounded_read_covers_later_nested_range():
     messages.append(HumanMessage(content="third"))
     result, stats = prune_messages(messages=messages, age_eviction=False)
     assert result[2].content == "whole file"
-    assert "range already read earlier" in result[5].content
+    assert "omitted to save tokens" in result[5].content
     assert stats["pruned_blocks"] == 1
 
 
@@ -364,7 +364,7 @@ def test_failed_partial_write_invalidates_previous_read():
     )
     messages.append(HumanMessage(content="third"))
     result, _stats = prune_messages(messages=messages, age_eviction=False)
-    assert "file modified in later round" in result[2].content
+    assert "outdated" in result[2].content
     assert result[4].content == "partial failure"
 
 
@@ -399,5 +399,5 @@ def test_prune_keeps_retained_outputs_and_evicts_legacy_output():
     result, stats = prune_messages(messages=messages, min_context_tokens=0, keep_recent_rounds=1)
     assert result[2].content == "persistent data"
     assert result[4].content == "ephemeral data"
-    assert "evicted" in result[5].content
+    assert "omitted" in result[5].content
     assert stats["pruned_blocks"] == 1

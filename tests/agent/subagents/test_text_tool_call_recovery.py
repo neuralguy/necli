@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from necli.application.agent.subagent_api import _TextToolCallError
+from necli.application.prompts.runtime_events import format_runtime_event
 from necli.application.model_access import ApplicationModelAccess
 from necli.core.models.agent_events import SubagentProgressEvent
 from necli.core.models.provider_messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
@@ -47,7 +48,7 @@ def test_text_tool_envelope_stops_stream_and_recovers_native_execution(tmp_path,
 
         if attempts == 2:
             assert isinstance(kwargs["messages"][-1], HumanMessage)
-            assert kwargs["messages"][-1].content == "Your previous response printed tool-call markup or a JSON envelope as text instead of calling a tool. Call the available functions through the native tool-call channel. Do not print XML tags, tool JSON or invented batching wrappers. If the task is complete, return ordinary text with the required final-answer headings"
+            assert kwargs["messages"][-1].content == format_runtime_event("tool_call_format", "Your previous response printed tool-call markup or a JSON envelope as text instead of calling a tool. Call the available functions through the native tool-call channel. Do not print XML tags, tool JSON or invented batching wrappers. If the task is complete, return ordinary text with the required final-answer headings")
             return AIMessage(content="", tool_calls=[{"id": "native", "name": "shell", "args": {"command": "pwd"}}])
 
         return AIMessage(content=final)

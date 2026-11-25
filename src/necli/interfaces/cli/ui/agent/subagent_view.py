@@ -375,10 +375,10 @@ class SubagentTracker:
         if self._stopped:
             return
 
-        self._stopped = True
-        self._running = False
-
         if self._session is not None and not self._archived:
+            if self._save_session is None:
+                raise RuntimeError("Subagent history persistence is not configured for this session")
+
             self._session.add_subagent_run(
                 {
                     "name": self._name,
@@ -387,11 +387,17 @@ class SubagentTracker:
                     "buffers": [buffer.to_dict() for buffer in self._buffers],
                 }
             )
+
+            try:
+                self._save_session(session=self._session)
+            except Exception:
+                self._session.subagent_runs.pop()
+                raise
+
             self._archived = True
 
-            if self._save_session is None:
-                raise RuntimeError("Subagent history persistence is not configured for this session")
-            self._save_session(session=self._session)
+        self._stopped = True
+        self._running = False
         sh, self._shell = self._shell, None
 
         for buffer in self._buffers:
@@ -402,13 +408,15 @@ class SubagentTracker:
 
         self._ticker_task = None
 
-        if sh is None:
-            return
+        if sh is not None:
+            for key in self._row_keys:
+                sh.detach_rows(key)
 
-        for key in self._row_keys:
-            sh.detach_rows(key)
+            sh.print_block(renderable=self.render_summary())
 
-        sh.print_block(renderable=self.render_summary())
+        if self._session is not None:
+            for buffer, archived in zip(self._buffers, self._session.subagent_runs[-1]["buffers"], strict=True):
+                buffer.archive(reference=archived.reference)
 
     def cancel_all(self) -> bool:
         """Cancel every unfinished subagent in this tracker run"""

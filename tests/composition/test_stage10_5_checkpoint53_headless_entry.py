@@ -14,7 +14,7 @@ from click.testing import CliRunner
 
 def test_headless_invocations_have_independent_permissions_settings_and_providers(monkeypatch):
     import necli.bootstrap.lifecycle
-    from necli.bootstrap.terminal_root import build_headless_invocation
+    from necli.bootstrap.headless_root import build_headless_invocation
 
     monkeypatch.setattr(
         necli.bootstrap.lifecycle.ApplicationLifecycle, "initialize_data", lambda self: None
@@ -44,7 +44,7 @@ def test_headless_cli_executes_and_closes_composed_agent(monkeypatch):
     """Production adapters reach the execution seam without external API access."""
     import necli.bootstrap.lifecycle
     import necli.cli as main
-    from necli.bootstrap.terminal_root import build_headless_invocation
+    from necli.bootstrap.headless_root import build_headless_invocation
 
     monkeypatch.setattr(main, "initialize_process", lambda: None)
     monkeypatch.setattr(

@@ -18,6 +18,7 @@ from necli.application.prompts.builder import PromptBuilder
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import ModelSelection
 from necli.core.models.provider_messages import HumanMessage
+from necli.application.prompts.runtime_events import runtime_user_message
 from necli.core.models.agent_events import SubagentProgressEvent, SubagentWorkerRegistered
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.workspace import WorkspaceHandoff, WorkspaceLease, WorkspaceSetupError
@@ -146,7 +147,7 @@ class SubagentOrchestrator:
                 if attempt == 0:
                     response, _iterations, error = await self._run_bound_worker(worker=worker, start=worker.run)
                 else:
-                    worker.messages.append(HumanMessage(content=(
+                    worker.messages.append(runtime_user_message("integration_validation_failed", (
                         "Integration validation failed. Complete the pending merge in YOUR integration "
                         "worktree, using Git as needed. Do not touch the user checkout. "
                         f"Attempt {attempt}/3. Last error: {last_error}"

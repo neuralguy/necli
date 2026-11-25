@@ -2,6 +2,7 @@ import time
 from dataclasses import dataclass
 from typing import Protocol
 
+from necli.core.models.archive import ArchiveReference
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.usage import cache_read_part
 
@@ -49,6 +50,7 @@ class SubagentBuffer:
 
     def __init__(self, index: int, prompt: str, model_label: str = "", preset: str = "", depends_on: list | None = None, phase: str = "", label: str = "", role: str = "", control: SubagentControlProtocol | None = None):
         """Initialize one subagent execution buffer"""
+        self.archive_reference = None
         self.index = index
         self.prompt = prompt
         self.model_label = model_label
@@ -76,8 +78,40 @@ class SubagentBuffer:
         self.total_tokens = 0
         self.cache_read_tokens = 0
 
+    def __getattribute__(self, name: str):
+        """Read completed buffer details without retaining their live copies"""
+        if name in {"prompt", "streaming_text", "response_history", "tool_events", "error"}:
+            reference = object.__getattribute__(self, "archive_reference")
+
+            if reference is not None:
+                payload = reference.load()
+
+                if name == "tool_events":
+                    return [ToolEvent(**event) for event in payload[name]]
+
+                if name == "response_history":
+                    return {int(key): value for key, value in payload[name].items()}
+
+                return payload[name]
+
+        return super().__getattribute__(name)
+
+    def archive(self, *, reference: ArchiveReference) -> None:
+        """Release live payloads only after their immutable archive is committed"""
+        self.prompt = ""
+        self.streaming_text = ""
+        self.response_history = {}
+        self.tool_events = []
+        self.error = None
+        self.control = None
+        self.revision += 1
+        self.archive_reference = reference
+
     def to_dict(self) -> dict:
         """Serialize the complete subagent execution state"""
+        if self.archive_reference is not None:
+            return self.archive_reference.load()
+
         return {
             "index": self.index,
             "prompt": self.prompt,

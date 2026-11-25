@@ -1,11 +1,14 @@
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from necli.core.models.agent import ModelSelection
 from necli.interfaces.cli.commands import turn_execution
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 
 
-async def test_file_references_reach_model_without_static_context_notice(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("waiting", "expected_status"), [(True, "working"), (False, "done")])
+async def test_file_references_reach_model_without_static_context_notice(monkeypatch, tmp_path, waiting, expected_status):
     """Keep referenced file content in the request without a separate static notice"""
     (tmp_path / "sample.txt").write_text(data="reference-content", encoding="utf-8")
     state = MagicMock()
@@ -20,7 +23,7 @@ async def test_file_references_reach_model_without_static_context_notice(monkeyp
     state.agent_run.model = ModelSelection(provider_id="test", model_id="test")
     state.agent_run.execute = AsyncMock()
     state.agent_run.context.has_running_subagents.return_value = False
-    state.agent_run.context.waiting_for_background = False
+    state.agent_run.context.waiting_for_background = waiting
     state.agent_run.runtime.background.has_pending_finished.return_value = False
     state.projection = CliAgentProjection()
 
@@ -40,3 +43,4 @@ async def test_file_references_reach_model_without_static_context_notice(monkeyp
     assert state.agent_run.execute.call_args.kwargs["request"].request.text == "--- @sample.txt ---\nreference-content\n--- end @sample.txt ---\n\nExplain @sample.txt"
     state.shell.print_static.assert_not_called()
     state.session.add_user_message.assert_called_once_with(content="Explain @sample.txt", model="test")
+    turn_execution._set_activity_status.assert_called_with(state=state, status=expected_status)

@@ -9,6 +9,7 @@ from necli.core.models.agent_events import (
     SubagentRunStarted,
     SubagentWorkerRegistered,
 )
+from necli.core.models.archive import ArchivedMapping
 from necli.core.models.events import AgentEvent
 from necli.core.ports.cancellation import SubagentControlPort
 
@@ -21,6 +22,19 @@ class SubagentActivity:
         self._runs: dict[str, dict] = {}
         self._controls: dict[tuple[str, int], SubagentControlPort] = {}
         self._lock = RLock()
+        self._session = None
+        self._save_session = None
+
+    def bind_session(self, *, session, save_session) -> None:
+        """Bind finished inspection archives to their application-owned session"""
+        with self._lock:
+            if self._session is session:
+                return
+
+            self._session = session
+            self._save_session = save_session
+            self._runs = {run["id"]: run for run in session.task_runs}
+            self._controls.clear()
 
     def emit(self, *, event: AgentEvent) -> None:
         """Update run and worker facts from lifecycle events"""
@@ -61,6 +75,27 @@ class SubagentActivity:
                     worker["status"] = result.status
                     worker["output"] = result.response
                     worker["error"] = result.error
+
+                for worker in run["workers"]:
+                    control = self._controls[(event.run_id, worker["index"] - 1)]
+                    worker["cancel_requested"] = control.cancel_requested
+                    worker["in_tool_thread"] = control.in_tool_thread
+
+                if self._session is not None:
+                    reference = self._session.archive_payload(payload=run)
+                    archived = ArchivedMapping(metadata={key: value for key, value in run.items() if key not in {"workers", "results"}}, reference=reference)
+                    self._session.task_runs.append(archived)
+
+                    try:
+                        self._save_session(session=self._session)
+                    except Exception:
+                        self._session.task_runs.pop()
+                        raise
+
+                    self._runs[event.run_id] = archived
+
+                    for worker in run["workers"]:
+                        self._controls.pop((event.run_id, worker["index"] - 1))
 
                 return
 
@@ -108,6 +143,15 @@ class SubagentActivity:
             if run is None:
                 return None
 
+            if run["status"] == "finished":
+                if worker_index is not None:
+                    workers = run["workers"]
+
+                    if not any(worker["index"] == worker_index for worker in workers):
+                        return None
+
+                return False
+
             workers = run["workers"]
 
             if worker_index is not None:
@@ -125,18 +169,31 @@ class SubagentActivity:
 
             return requested
 
-    def snapshots(self) -> list[dict]:
+    def snapshots(self, *, run_id: str | None = None, include_finished: bool = True) -> list[dict]:
         """Read isolated run snapshots with live cancellation and phase facts"""
         with self._lock:
-            runs = deepcopy(x=list(self._runs.values()))
+            runs = []
+
+            for owned in self._runs.values():
+                if run_id is not None and owned["id"] != run_id:
+                    continue
+
+                if run_id is None and not include_finished and owned["status"] != "running":
+                    continue
+
+                if isinstance(owned, ArchivedMapping):
+                    runs.append(owned.materialize())
+                else:
+                    runs.append(deepcopy(x=owned))
 
             for run in runs:
                 phases = {}
 
                 for worker in run["workers"]:
-                    control = self._controls[(run["id"], worker["index"] - 1)]
-                    worker["cancel_requested"] = control.cancel_requested
-                    worker["in_tool_thread"] = control.in_tool_thread
+                    if run["status"] == "running":
+                        control = self._controls[(run["id"], worker["index"] - 1)]
+                        worker["cancel_requested"] = control.cancel_requested
+                        worker["in_tool_thread"] = control.in_tool_thread
                     phase = worker.get("phase") or "default"
                     phases.setdefault(phase, []).append(worker)
 

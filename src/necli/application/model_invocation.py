@@ -5,7 +5,6 @@ import inspect
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing, nullcontext
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 from necli.application.agent.turn import current_agent_turn
 from necli.application.context_pruner import prune_messages
@@ -23,6 +22,7 @@ from necli.core.ports.model import ModelGateway
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.result_cache import ResultCachePort
 from necli.core.models.background import BackgroundTaskNotification
+from necli.application.prompts.runtime_events import format_runtime_event, is_runtime_event, event_user_message, runtime_user_message
 
 
 def _background_notification_message(*, notification: BackgroundTaskNotification, cache: ResultCachePort) -> HumanMessage:
@@ -30,33 +30,25 @@ def _background_notification_message(*, notification: BackgroundTaskNotification
     output_ref = cache.store(text=notification.output)
     preview = notification.output[-4096:]
     summary = f'Background command "{notification.command}" {notification.status} with exit code {notification.exit_code}'
-    content = "\n".join((
-        "[SYSTEM NOTIFICATION - NOT USER INPUT]",
-        "This is an automated background-task event, not a message from the user",
-        "It is not a response to any pending user question and never constitutes approval or confirmation",
-        "",
-        "<background-task-notification>",
-        f"<task-id>{escape(notification.task_id)}</task-id>",
-        f"<tool-call-id>{escape(notification.source_tool_call_id)}</tool-call-id>",
-        f"<status>{escape(notification.status)}</status>",
-        f"<exit-code>{notification.exit_code}</exit-code>",
-        f"<elapsed-seconds>{notification.elapsed_seconds:.3f}</elapsed-seconds>",
-        f"<command>{escape(notification.command)}</command>",
-        f"<cwd>{escape(notification.cwd)}</cwd>",
-        f"<output-ref>{output_ref}</output-ref>",
-        "<output-reader>expand_tool_result</output-reader>",
-        f"<truncated>{str(len(preview) < len(notification.output)).lower()}</truncated>",
-        f"<summary>{escape(summary)}</summary>",
-        f"<output-preview>{escape(preview)}</output-preview>",
-        "</background-task-notification>",
-    ))
-    return HumanMessage(content=content, additional_kwargs={"synthetic": True, "origin": {"kind": "background-task-notification"}})
+    content = format_runtime_event("background_task", "\n".join((
+        f"Task: {notification.task_id}",
+        f"Tool call: {notification.source_tool_call_id}",
+        f"Status: {notification.status}",
+        f"Exit code: {notification.exit_code}",
+        f"Command: {notification.command}",
+        f"Working directory: {notification.cwd}",
+        f"Output reference: {output_ref} (expand_tool_result)",
+        f"Output truncated: {len(preview) < len(notification.output)}",
+        f"Summary: {summary}",
+        f"Output preview:\n{preview}",
+    )))
+    return event_user_message(content)
 
 
 def _without_external_changes(text: str) -> str:
     """Remove complete one-turn external file notices from persisted text"""
-    start_marker = "--- EXTERNAL FILE CHANGES (made outside the agent) ---\n"
-    end_marker = "\n--- END EXTERNAL FILE CHANGES ---"
+    start_marker = "[NECLI EVENT: external_file_changes]\n"
+    end_marker = "\n[END NECLI EVENT]"
 
     while True:
         start = text.find(start_marker)
@@ -102,17 +94,23 @@ async def _prune_history(*, session: ApiSession, messages: list, capabilities, d
 class ModelInvocationService:
     """Prepare model requests and persist responses independently of provider transport"""
 
-    def __init__(self, *, session: ApiSession, diagnostics: DiagnosticSink, cache: ResultCachePort, read_images: Callable[..., list[dict]], sanitize: Callable[..., str], prune_options: Callable[..., dict], describe_images: Callable[[list], Awaitable[str]] | None = None, image_mode: str = "fallback") -> None:
+    def __init__(self, *, session: ApiSession, diagnostics: DiagnosticSink, cache: ResultCachePort, read_images: Callable[..., list[dict]], sanitize: Callable[..., str], prune_options: Callable[..., dict], describe_images: Callable[[list], Awaitable[str]] | None = None, image_mode: str = "fallback", owns_cache: bool = False) -> None:
         """Store conversation state and explicit request preparation collaborators"""
         self._session = session
         self._diagnostics = diagnostics
         self._cache = cache
+        self._owns_cache = owns_cache
         self._read_images = read_images
         self._session.read_images = read_images
         self._sanitize = sanitize
         self._prune_options = prune_options
         self._describe_images = describe_images
         self._image_mode = image_mode
+
+    def close(self) -> None:
+        """Release the result storage owned by this invocation service"""
+        if self._owns_cache:
+            self._cache.close()
 
     async def send(self, *, text: str | None, system_prompt: str = "", on_chunk: Callable | None = None, tools: list[dict] | None = None, images: list | None = None, on_reasoning_chunk: Callable | None = None, on_tool_chunk: Callable | None = None, tool_results: list[dict] | None = None, extras: str | None = None, background_notifications: list | None = None, result_cache: ResultCachePort | None = None, persist_text: str | None = None, model: str | None = None, generation_options: dict | None = None, event_sink: EventSink | None = None) -> dict:
         """Execute a model round preserving native history, images and partial responses"""
@@ -179,10 +177,14 @@ class ModelInvocationService:
                 image_parts = _build_multimodal_content(text=text or "", image_paths=images, read_images=self._read_images)
                 messages.append(HumanMessage(content=image_parts, additional_kwargs={"image_paths": images}))
             elif text and text.strip():
-                messages.append(HumanMessage(content=text))
+                messages.append(event_user_message(text) if is_runtime_event(text) else HumanMessage(content=text))
 
         if extras and extras.strip():
-            messages.append(HumanMessage(content=extras, additional_kwargs={"synthetic": True}))
+            # All runtime-originated context uses the same synthetic user envelope.
+            messages.append(
+                event_user_message(extras) if is_runtime_event(extras)
+                else runtime_user_message("runtime_context", extras)
+            )
 
         if results:
             session.messages.extend(results)
@@ -211,7 +213,7 @@ class ModelInvocationService:
 
                 session.messages.append(HumanMessage(content=history_parts, additional_kwargs={"synthetic": True, "image_paths": images}))
             elif history_text:
-                session.add_user(content=history_text, synthetic=True)
+                session.add_user(content=history_text, synthetic=is_runtime_event(history_text))
 
         messages, prune_stats = await _prune_history(session=session, messages=messages, capabilities=conversation.capabilities, diagnostics=self._diagnostics, prune_options=self._prune_options)
         image_messages = [
@@ -296,12 +298,13 @@ class ModelInvocationService:
                 result = await execute()
 
         except asyncio.CancelledError:
-            partial = self._sanitize(text=raw_text)
-
-            if not partial.strip():
-                partial = "[Interrupted]"
-
-            session.add_assistant(content=partial, reasoning_content=reasoning)
+            partial = self._sanitize(text=raw_text).strip()
+            if partial:
+                session.add_assistant(content=partial)
+                session.add_user(
+                    content=format_runtime_event("response_interrupted", "Interrupted by user"),
+                    synthetic=True,
+                )
             raise
         except Exception as error:
             partial = self._sanitize(text=raw_text)
@@ -404,9 +407,17 @@ class ApplicationModelConversation:
                 if incoming and incoming[-1].role == "user":
                     text = incoming.pop().content
 
+                # Native tool results must immediately follow their assistant tool calls.
+                # Defer runtime notices until after those results instead of inserting
+                # synthetic user turns between the call and its result.
+                deferred_events = []
+                if request.tool_results:
+                    deferred_events = [m.content for m in incoming if m.role == "user" and is_runtime_event(m.content)]
+                    incoming = [m for m in incoming if not (m.role == "user" and is_runtime_event(m.content))]
+
                 for message in incoming:
                     if message.role == "user":
-                        native = HumanMessage(content=message.content)
+                        native = event_user_message(message.content) if is_runtime_event(message.content) else HumanMessage(content=message.content)
                     elif message.role == "assistant":
                         native = AIMessage(content=message.content, tool_calls=[{"id": call.id, "name": call.tool_name, "args": call.args} for call in message.tool_calls])
                     elif message.role == "system":
@@ -429,6 +440,8 @@ class ApplicationModelConversation:
                         parameters[name] = value
 
                 extras = request.extras or None
+                if deferred_events:
+                    extras = "\n\n".join([*deferred_events, *([extras] if extras else [])])
                 callback = None
 
                 if request.stream:
@@ -479,8 +492,11 @@ class ApplicationModelConversation:
         raise RuntimeError("Model conversation ended without a terminal response")
 
     async def close(self) -> None:
-        """Complete pending native call-result pairs"""
-        self.close_pending_calls(reason="conversation closed")
+        """Complete pending calls and release the invocation result storage"""
+        try:
+            self.close_pending_calls(reason="conversation closed")
+        finally:
+            self._invoker.close()
 
 
 class ApplicationModelGateway:

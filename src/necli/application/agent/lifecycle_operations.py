@@ -12,6 +12,7 @@ from necli.application.agent.messages import gather_proof, _truncate
 from necli.application.planning.service import strip_plan_progress
 from necli.application.agent.working import finish_working_round
 from necli.application.prompts.context import build_stop_hook_continuation, format_background_results
+from necli.application.prompts.runtime_events import format_runtime_event
 from necli.application.tools.tool_calls import tool_call_identity
 
 
@@ -40,12 +41,17 @@ def handle_hard_interrupt(session, full_response, model, last_usage, *, ctx: Age
     try:
         if session is not None:
             partial = clean_for_save(text=full_response or "").strip()
-            session.add_assistant_message(content=f"{partial}\n\n[Interrupted]", model=model or "", usage=last_usage or {})
+            if partial:
+                session.add_assistant_message(content=partial, model=model or "", usage=last_usage or {})
+                event = format_runtime_event("response_interrupted", "Interrupted by user")
+                session.add_runtime_event(content=event, model=model or "")
+                if ctx.conversation is not None:
+                    ctx.conversation.session.add_user(content=event, synthetic=True)
     except Exception as error:
         ctx.diagnostics.record(level="DEBUG", event_name="session.partial.error", message=str(error), values={})
 
     if ctx.conversation is not None:
-        ctx.conversation.close_pending_calls(reason="hard interrupt")
+        ctx.conversation.close_pending_calls(reason="interrupted by user")
 
     try:
         finish_working_round(ctx=ctx, force=True)

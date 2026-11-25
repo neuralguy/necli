@@ -2,7 +2,8 @@ from copy import deepcopy
 from threading import RLock
 
 from necli.application.sessions.session import Session
-from necli.core.models.session import Message, SessionSnapshot
+from necli.core.models.archive import ArchiveReference
+from necli.core.models.session import ArchivedMessage, Message, SessionSnapshot
 from necli.core.ports.pricing import PricingCatalog
 from necli.core.ports.session import SessionRepository
 from necli.core.ports.tokens import TokenCounter
@@ -17,6 +18,7 @@ def snapshot_session(*, session: Session) -> SessionSnapshot:
     metadata.pop("token_counter")
     metadata.pop("_cost_cache")
     metadata.pop("on_message")
+    metadata.pop("archive_payload")
     return SessionSnapshot(session_id=session.id, messages=tuple(deepcopy(x=session.messages)), metadata=deepcopy(x=metadata))
 
 
@@ -54,9 +56,13 @@ class SessionService:
             return None
 
         session = restore_session(snapshot=snapshot, pricing=self.pricing, token_counter=self.token_counter)
-        self.save(session=session)
         session.on_message = self.record_message
+        session.archive_payload = lambda *, payload: self.archive_payload(session=session, payload=payload)
         return session
+
+    def history_size(self, *, session_id: str) -> int:
+        """Estimate persisted history bytes without restoring an aggregate"""
+        return self.repository.history_size(session_id=session_id)
 
     def track(self, *, session: Session) -> None:
         """Attach incremental persistence to the current aggregate"""
@@ -67,6 +73,7 @@ class SessionService:
             self.save(session=session)
 
         session.on_message = self.record_message
+        session.archive_payload = lambda *, payload: self.archive_payload(session=session, payload=payload)
 
     def append_event(self, *, session: Session, event: dict) -> None:
         """Serialize incremental writes with full snapshot persistence"""
@@ -86,7 +93,27 @@ class SessionService:
     def save(self, *, session: Session) -> None:
         """Persist an aggregate and compact its incremental messages"""
         with self._lock:
-            self.repository.save(snapshot=snapshot_session(session=session))
+            persisted = self.repository.save(snapshot=snapshot_session(session=session))
+
+            if isinstance(persisted, SessionSnapshot):
+                messages = []
+
+                for original, saved in zip(session.messages, persisted.messages, strict=True):
+                    if isinstance(saved, ArchivedMessage):
+                        messages.append(saved)
+                    else:
+                        messages.append(original)
+
+                session.messages = messages
+                session.subagent_runs = persisted.metadata["subagent_runs"]
+                session.subagent_activity = persisted.metadata["subagent_activity"]
+                session.task_runs = persisted.metadata["task_runs"]
+
+    def archive_payload(self, *, session: Session, payload: dict) -> ArchiveReference:
+        """Commit an immutable detail payload through the repository boundary"""
+        with self._lock:
+            key = self.repository.archive_payload(session_id=session.id, payload=payload)
+            return ArchiveReference(session_id=session.id, key=key, read=self.repository.read_payload)
 
     def rename(self, *, session: Session, user_text: str) -> None:
         """Rename a new session through repository-owned identity"""

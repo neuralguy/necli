@@ -3,6 +3,7 @@ import uuid
 
 from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from necli.application.conversation import ApiSession
+from necli.application.prompts.runtime_events import is_runtime_event, event_user_message, runtime_user_message
 from necli.application.sessions.session import Session
 from necli.application.model_images import _build_multimodal_content
 
@@ -178,9 +179,8 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
     compression = session.latest_compression
 
     if compression is not None:
-        api_session.messages.append(
-            SystemMessage(content=compression.summary, additional_kwargs={"compressed": True})
-        )
+        # Compression is model-written context data, not a new system instruction.
+        api_session.messages.append(runtime_user_message("compressed_context", compression.summary))
         loaded += 1
 
     head_system: list[str] = []
@@ -208,7 +208,7 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
         for tool_call in pending_restore_calls:
             api_session.messages.append(
                 ToolMessage(
-                    content="(no output)",
+                    content="(skipped: cancelled by runtime)",
                     tool_call_id=tool_call.get("id", ""),
                     name=tool_call.get("name") or "tool",
                 )
@@ -313,7 +313,7 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
                     notices = "\n".join(f"[Previous image attachment unavailable: {path}]" for path in image_paths)
                     api_session.messages.append(HumanMessage(content=f"{full}\n\n{notices}".strip()))
             else:
-                api_session.messages.append(HumanMessage(content=full))
+                api_session.messages.append(event_user_message(full) if getattr(message, "synthetic", False) and is_runtime_event(full) else HumanMessage(content=full))
 
             human_since_ai = True
 

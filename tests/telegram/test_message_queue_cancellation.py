@@ -17,6 +17,7 @@ from necli.interfaces.telegram.bridge import TelegramBridge
 def test_cancel_waiting_message_preserves_neighbors_and_clears_controls(*, monkeypatch, cancel_id):
     """Route input through the dispatcher and cancel any position without losing adjacent turns"""
     monkeypatch.setattr(target=Bot, name="get_me", value=AsyncMock(return_value=SimpleNamespace(id=123, username="test")))
+    monkeypatch.setattr(target=Bot, name="delete_webhook", value=AsyncMock())
     monkeypatch.setattr(target=TelegramBridge, name="_run_polling", value=AsyncMock())
     monkeypatch.setattr(target=TelegramBridge, name="_run_sender", value=AsyncMock())
     send = AsyncMock()

@@ -5,6 +5,8 @@ import asyncio
 from types import SimpleNamespace
 
 from necli.application.agent.subagent_api import _ApiSubagentRunner
+from necli.bootstrap.session import create_session_service
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.core.models.agent_events import (
     SubagentProgressEvent, SubagentRunFinished, SubagentRunStarted,
     SubagentWorkerRegistered,
@@ -57,11 +59,11 @@ def test_automatic_workers_are_visible_and_accounted_once(monkeypatch, tmp_path,
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.subagent_view.get_shell", lambda: None)
     cli = CliAgentProjection()
     session_usages = []
-    cli.session = SimpleNamespace(
-        add_subagent_usage=lambda **data: session_usages.append(data),
-        add_subagent_run=lambda run: None,
-    )
-    cli.save_session = lambda **kwargs: None
+    service = create_session_service(root=tmp_path / "sessions", pricing=ModelPricingCatalog(), token_counter=SimpleNamespace(count=lambda *, text, model="": len(text)))
+    cli.session = service.create()
+    cli.session.add_user_message(content="work")
+    cli.session.add_subagent_usage = lambda **data: session_usages.append(data)
+    cli.save_session = service.save
     telegram = TelegramProjection()
     start = SubagentRunStarted(
         run_id=orchestrator._run_id, tasks=tuple(tasks), model_labels=("m", "m"),
@@ -71,9 +73,12 @@ def test_automatic_workers_are_visible_and_accounted_once(monkeypatch, tmp_path,
         projection.emit(start)
         for event in events:
             projection.emit(event)
+        if projection is cli:
+            buffers = cli.subagents[orchestrator._run_id][1]
+
         projection.emit(SubagentRunFinished(run_id=orchestrator._run_id, results=tuple(results)))
 
-    buffers = cli.subagents[orchestrator._run_id][1]
+    assert cli.subagents == {}
     assert [buffer.role for buffer in buffers] == ["implement", "verify", "merge", "verify"]
     assert [buffer.status for buffer in buffers] == ["done"] * 4
     assert [buffer.total_tokens for buffer in buffers[-2:]] == [29, 29]
