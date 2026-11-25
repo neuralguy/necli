@@ -35,11 +35,19 @@ def test_interactive_agent_compresses_and_continues(tmp_path):
 
             if "compress_history" not in tool_names:
                 message = {"role": "assistant", "content": "COMPRESSION_SUMMARY_MARKER"}
-            elif any(message.get("role") == "tool" for message in payload["messages"]):
+            elif any(message.get("tool_call_id") == "compress-1" for message in payload["messages"]):
                 message = {"role": "assistant", "tool_calls": [{"index": 0, "id": "finish-1", "type": "function", "function": {"name": "finish", "arguments": json.dumps(obj={"text": "CONTINUED_AFTER_COMPRESSION"})}}]}
                 reason = "tool_calls"
-            else:
+            elif any(message.get("tool_call_id") == "plan-1" for message in payload["messages"]):
                 message = {"role": "assistant", "tool_calls": [{"index": 0, "id": "compress-1", "type": "function", "function": {"name": "compress_history", "arguments": "{}"}}]}
+                reason = "tool_calls"
+            else:
+                args = {"action": "create", "goal": "Keep plan through compression", "steps": [
+                    {"title": "Initial stage", "status": "done"},
+                    {"title": "Compress context", "status": "in_progress"},
+                    {"title": "Continue task", "status": "pending"},
+                ]}
+                message = {"role": "assistant", "tool_calls": [{"index": 0, "id": "plan-1", "type": "function", "function": {"name": "plan", "arguments": json.dumps(obj=args)}}]}
                 reason = "tool_calls"
 
             self.send_response(code=200)
@@ -65,7 +73,7 @@ def test_interactive_agent_compresses_and_continues(tmp_path):
     thread.start()
     home = tmp_path / "home"
     home.mkdir()
-    (home / "config.json").write_text(data=json.dumps(obj={"onboarded": True, "active_api": "mock", "active_api_model": "mock", "model": "mock", "update_check_enabled": False, "user_prompt_enabled": False, "notifications_enabled": False, "helper_compress": False}), encoding="utf-8")
+    (home / "config.json").write_text(data=json.dumps(obj={"onboarded": True, "active_api": "mock", "active_api_model": "mock", "model": "mock", "update_check_enabled": False, "user_prompt_enabled": False, "notifications_enabled": False, "helper_compress": False, "tool_permissions": {"plan": "allow"}}), encoding="utf-8")
     (home / "apis.json").write_text(data=json.dumps(obj={"providers": [{"id": "mock", "name": "Mock", "type": "openai_compatible", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_format": "openai", "models": [{"id": "mock", "name": "mock"}], "default_model": "mock", "enabled": True, "streaming": True}], "keys": {"mock": ["test-key"]}}), encoding="utf-8")
     work = tmp_path / "workspace"
     work.mkdir()
@@ -97,8 +105,15 @@ def test_interactive_agent_compresses_and_continues(tmp_path):
 
         assert sent, f"returncode={process.poll()} requests={len(requests)} output={output.decode(errors='replace')[-3000:]}"
         assert b"CONTINUED_AFTER_COMPRESSION" in output, output.decode(errors="replace")[-3000:]
-        followup = next(payload for payload in requests if any(message.get("role") == "tool" for message in payload["messages"]))
-        assert any(message.get("content") == "COMPRESSION_SUMMARY_MARKER" for message in followup["messages"])
+        followup = next(payload for payload in requests if any(message.get("tool_call_id") == "compress-1" for message in payload["messages"]))
+        expected = (
+            "COMPRESSION_SUMMARY_MARKER\n\n[Active plan]\nGoal: Keep plan through compression\n"
+            "1. [done] Initial stage\n2. [in_progress] Compress context\n3. [pending] Continue task"
+        )
+        assert any(message.get("content") == expected for message in followup["messages"])
+        histories = list((home / "sessions").glob(pattern="*/history.json"))
+        assert len(histories) == 1
+        assert (histories[0].parent / ".plan.md").is_file()
         assert [message["tool_call_id"] for message in followup["messages"] if message.get("role") == "tool"] == ["compress-1"]
     finally:
         if process.poll() is None:

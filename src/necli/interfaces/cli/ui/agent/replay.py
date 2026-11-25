@@ -17,6 +17,7 @@ from rich.text import Text
 
 import necli.interfaces.cli.ui.agent.tool_view as tool_view
 from necli.core.models.planning import Plan, PlanStep, StepStatus
+from necli.core.models.session import Message
 from necli.interfaces.cli.ui.agent.plan_view import render_plan_panel
 from necli.application.sessions.transcript import message_tool_calls, pair_tool_results, parse_tool_results
 from necli.interfaces.cli.ui.agent.working_view import _finished_header
@@ -278,6 +279,10 @@ def _replay_item(
     kind = item.kind
     p = item.payload or {}
 
+    if kind == "history_omitted":
+        _out().print(Text(tr(key="sh.history_omitted", count=p["count"]), style=theme(role="muted")))
+        return
+
     if kind == "user":
         text = p.get("text", "")
 
@@ -521,10 +526,17 @@ def print_session_history(
 
 async def print_session_history_async(
     session: Session, store: RenderStore | None = None,
-    *, projection: CliAgentProjection | None = None,
+    *, projection: CliAgentProjection | None = None, start_index: int | None = 0,
 ) -> RenderStore:
-    """Restore the saved dialogue while keeping the terminal event loop alive."""
-    history_store = build_session_render_store(session=session)
+    """Restore selected dialogue or clear replay state without printing history"""
+    if start_index is None:
+        if store is not None:
+            store.clear()
+            return store
+
+        return RenderStore()
+
+    history_store = build_session_render_store(session=session, start_index=start_index)
     if store is not None:
         store.items = history_store.items
         history_store = store
@@ -534,12 +546,131 @@ async def print_session_history_async(
     return history_store
 
 
-def build_session_render_store(session: Session) -> RenderStore:
+def _history_text_size(*, value: object) -> int:
+    """Estimate structured replay text without serializing or tokenizing it"""
+    if isinstance(value, str):
+        return len(value)
+
+    if isinstance(value, dict):
+        return sum(_history_text_size(value=item) for item in value.values())
+
+    if isinstance(value, list):
+        return sum(_history_text_size(value=item) for item in value)
+
+    return 0
+
+
+def _message_history_size(*, message: Message) -> int:
+    """Estimate visible message text without counting duplicated payloads"""
+    if message.role == "assistant":
+        return len(message.content) + len(message.reasoning)
+
+    if message.role == "user":
+        if message.content.startswith("[BACKGROUND WORK FINISHED]"):
+            return 0
+
+        return len(message.content)
+
+    if message.role == "tool_call":
+        if message.tool_calls:
+            return _history_text_size(value=message.tool_calls)
+
+        return len(message.content)
+
+    if message.role in {"tool_result", "background_result"}:
+        size = 0
+
+        if message.role == "background_result":
+            size += _history_text_size(value=message.tool_calls)
+
+        if message.tool_results:
+            for result in message.tool_results:
+                record = result.get("execution_record", {}).get("result", result)
+                size += _history_text_size(value=record.get("output", ""))
+                size += _history_text_size(value=record.get("data", {}))
+
+            return size
+
+        return size + len(message.content)
+
+    if message.role == "worked":
+        return len(message.content)
+
+    return 0
+
+
+def session_history_tail_start(*, session: Session, max_chars: int = 1_000_000) -> int:
+    """Select a soft text-budget tail and retain its preceding tool invocations"""
+    start = len(session.messages)
+    size = 0
+
+    for index in range(len(session.messages) - 1, -1, -1):
+        message_size = _message_history_size(message=session.messages[index])
+
+        if size + message_size > max_chars and start < len(session.messages):
+            break
+
+        size += message_size
+        start = index
+
+    needed: set[str] = set()
+    legacy_result = False
+
+    for index in range(len(session.messages) - 1, start - 1, -1):
+        message = session.messages[index]
+
+        if message.role == "user":
+            needed.clear()
+            legacy_result = False
+        elif message.role == "tool_result":
+            if message.tool_results:
+                for result in message.tool_results:
+                    record = result.get("execution_record", {}).get("result", result)
+                    call_id = record.get("source_call_id", "")
+
+                    if call_id:
+                        needed.add(call_id)
+                    else:
+                        legacy_result = True
+            else:
+                legacy_result = True
+        elif message.role == "tool_call":
+            for call in message_tool_calls(message=message):
+                needed.discard(call.id)
+
+            legacy_result = False
+
+    if needed or legacy_result:
+        for index in range(start - 1, -1, -1):
+            message = session.messages[index]
+
+            if message.role == "user":
+                break
+
+            if message.role != "tool_call":
+                continue
+
+            start = index
+
+            for call in message_tool_calls(message=message):
+                needed.discard(call.id)
+
+            if not needed:
+                break
+
+    return start
+
+
+def build_session_render_store(session: Session, *, start_index: int = 0) -> RenderStore:
     """Reconstruct replay events from visible persisted session messages"""
     store = RenderStore()
     pending_calls: list[ToolCall] = []
 
-    for message in session.messages:
+    if start_index:
+        store.add(kind="history_omitted", payload={"count": start_index})
+
+    for index in range(start_index, len(session.messages)):
+        message = session.messages[index]
         content = message.content
 
         if message.role == "assistant":

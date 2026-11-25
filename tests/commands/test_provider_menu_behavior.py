@@ -116,7 +116,7 @@ def test_api_catalog_excludes_routers_and_opens_selected_provider(bound_ui_setti
             {"label": "Provider", "search": "https://Provider.invalid/v1", "cols": ["https://Provider.invalid/v1", "0", "1", "—"], "active": False},
             {"separator": True},
             {"label": ui.localization.t(key="api.chatgpt_connect"), "search": ui.localization.t(key="api.chatgpt_connect_hint"), "action": True},
-            {"label": ui.localization.t(key="api.add_provider"), "search": ui.localization.t(key="api.add_hint"), "action": True},
+            {"icon": ui.settings.get(key="menu_icons.add"), "icon_style": "accent", "label": ui.localization.t(key="api.add_provider"), "search": ui.localization.t(key="api.add_hint"), "action": True},
         ]
         overlay.future = asyncio.get_running_loop().create_future()
         overlay.handle_key(key="enter", event=None)
@@ -148,7 +148,7 @@ def test_api_catalog_keeps_connection_actions_when_only_routers_exist(bound_ui_s
         assert overlay.items == [
             {"separator": True},
             {"label": ui.localization.t(key="api.chatgpt_connect"), "search": ui.localization.t(key="api.chatgpt_connect_hint"), "action": True},
-            {"label": ui.localization.t(key="api.add_provider"), "search": ui.localization.t(key="api.add_hint"), "action": True},
+            {"icon": ui.settings.get(key="menu_icons.add"), "icon_style": "accent", "label": ui.localization.t(key="api.add_provider"), "search": ui.localization.t(key="api.add_hint"), "action": True},
         ]
         return next(selections)
 

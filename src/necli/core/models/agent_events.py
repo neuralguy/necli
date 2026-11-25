@@ -32,6 +32,14 @@ class ToolFinished(AgentEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class ToolCheckpoint(AgentEvent):
+    """Describe a durable boundary before dispatch or after an individual result"""
+
+    call: ToolCall
+    result: ToolResult | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ModelResponseReceived(AgentEvent):
     """Describe a completed model response"""
 
@@ -39,6 +47,8 @@ class ModelResponseReceived(AgentEvent):
     usage: dict | None = None
     reasoning: str = ""
     cancelled: bool = False
+    calls: tuple[dict, ...] = ()
+    recorded: bool = False
 
 
 @dataclass(frozen=True, slots=True)

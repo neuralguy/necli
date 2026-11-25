@@ -169,7 +169,15 @@ async def _generate_round_compress(
         for attempt in range(1, 4):
             try:
                 with _busy(state=state, label=f"{tr(key='sh.compressing')} ({attempt}/3)"):
-                    compressed, compression_model = await state.frontend_maintenance.generate_compression(history_text=history_text)
+                    result = await state.interrupt_controller.run_compression(
+                        coroutine=state.frontend_maintenance.generate_compression(history_text=history_text),
+                        shell=state.shell,
+                    )
+
+                    if result is None:
+                        return
+
+                    compressed, compression_model = result
                     compressed = compressed.strip()
 
                     if not compressed:
@@ -245,7 +253,7 @@ async def _apply_pending_round_compress(state: InteractiveState) -> bool:
         state.pending_context = None
         state._last_compress_round = sess.compression_round_count
         state._round_compress_rounds = sess.compression_round_count
-        state.compressed_at = print_compressed_marker(summary=str(pending["compressed"]))
+        state.compressed_at = print_compressed_marker(summary=sess.latest_compression.summary)
         _diagnose(state=state, level="info", event_name="terminal.compress_applied", message="Round compression applied", rounds=sess.compression_round_count, context_tokens=sess.context_tokens)
 
         try:

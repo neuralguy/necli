@@ -80,11 +80,15 @@ Use `/keybinds` or the Keyboard shortcuts entry in `/ui` to customize main-input
 
 Use `/statusline` to choose the information shown above the input field: provider, model, balance or subscription limits, message count, main-agent and subagent tokens and costs, context usage, Git, and the queue summary. Enter toggles and immediately saves each choice under `[statusline]` in `ui.toml`. A fictional status preview stays visible above the menu and updates after every toggle. Every enabled section has sample data even in an empty session, and the preview wraps instead of hiding sections on narrow terminals. Real session data remains unchanged outside the menu. Preferences persist between runs. The master switch hides all status-line information without resetting individual choices. Notices and queue controls remain available
 
+Session progress is saved during execution, not only when a task finishes. Messages and individual tool outcomes are synchronized to an incremental journal, and changing streamed answers are checkpointed every ten seconds. Resuming after a crash restores recorded progress and marks unknown execution outcomes without automatically rerunning commands. This does not unload the archived history from memory
+
 The `/sessions` catalog supports fuzzy search by session title, grouping by pinned status and activity date, and cumulative token totals. Use Ctrl+A to show other projects, Ctrl+P to pin, Ctrl+R to rename, and Ctrl+D twice to delete
+
+When restoring a large history through `--resume` or `/sessions`, choose full terminal replay, a recent tail with an approximate one-million-character budget, or no history display to continue in a clean terminal. The tail is selected by default, including on Esc or Ctrl+C. Messages remain whole and tool-call boundaries can extend the budget. Ctrl+O replays the selected range. This only limits terminal output, not the saved archive or model context. The complete history file is still read during loading
 
 The read-only `search_sessions` tool finds literal text in user and assistant messages across past saved sessions from all projects, including archived messages after compression. Optional `date_from` and `date_to` use inclusive local message dates in `YYYY-MM-DD` format. Results are newest first, exclude the active session, and include excerpts and archive paths for further reading. The first search builds a local index, subsequent searches refresh only changed archives, and the terminal heading shows the query in parentheses
 
-During long terminal-backed tasks, the agent can call `compress_history()` between major work stages and continue automatically. It uses the same compression and display as `/compress` and preserves the full session archive
+During long terminal-backed tasks, the agent can call `compress_history()` between major work stages and continue automatically. It uses the same compression and display as `/compress` and preserves the full session archive. During manual or automatic summary generation, press Ctrl+C once for confirmation and again to cancel compression without changing history or stopping the main task. Manual and automatic compression include the complete active plan with step statuses in the saved summary, preserve its `.plan.md` file, and keep its live terminal panel available
 
 ## Documents: DOCX and PPTX
 

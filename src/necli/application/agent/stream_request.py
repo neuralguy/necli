@@ -142,6 +142,7 @@ class StreamRequestAdapter(ModelRequestPort):
 
                 self.ctx.diagnostics.record(level="INFO", event_name="api.request.end", message="Model request completed", values={"duration": duration, "ttfb": ttfb, "input_tokens": input_tokens, "output_tokens": output_tokens, "tool_calls": len(native_calls), "finish_reason": finish_reason})
 
+            self.ctx.event_handler.emit(event=ModelResponseReceived(text=response, usage=usage or None, reasoning=reasoning, calls=tuple(native_calls)))
             await stream.on_text_complete(response)
             await stream.drain_pending_executions()
             stream.stop(show_final=True)
@@ -165,6 +166,7 @@ class StreamRequestAdapter(ModelRequestPort):
             await stream.cancel_and_drain_pending_executions()
             stream.stop(show_final=True)
             response = stream.buffer
+            self.ctx.event_handler.emit(event=ModelResponseReceived(text=response, usage=usage or None, reasoning=reasoning))
 
         except Exception as exception:
             self.ctx.diagnostics.record(level="ERROR", event_name="api.request.error", message=str(exception), values={"duration": time.monotonic() - stream.start_time})
@@ -175,7 +177,6 @@ class StreamRequestAdapter(ModelRequestPort):
             raise
 
         mark_response_processing()
-        self.ctx.event_handler.emit(event=ModelResponseReceived(text=response, usage=usage or None, reasoning=reasoning))
         self.ctx.event_handler.emit(event=RoundProgressEvent(kind="usage", index=iteration, usage=usage or None))
         visible_names = []
 

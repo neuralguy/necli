@@ -17,7 +17,6 @@ from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
 from necli.application.sessions.session import Session
 from necli.application.sessions.service import SessionService
-from necli.application.sessions.event_recorder import TypedEventRecorder
 from necli.bootstrap.planning import create_plan_service
 from necli.infrastructure.observability.event_telemetry import TypedEventTelemetry
 from necli.infrastructure.git import GitRepository as GitRepositoryAdapter
@@ -63,9 +62,8 @@ class ApplicationContainer:
         if event_sink is not None:
             sink = event_sink
 
-        recorder = TypedEventRecorder(session=session, save_session=self.session_service.save)
         telemetry_projection = TypedEventTelemetry(sink=self.runtime.telemetry.sink)
-        sink = CompositeEventSink(sinks=(sink, recorder, telemetry_projection))
+        sink = CompositeEventSink(sinks=(sink, telemetry_projection))
         selection = ModelSelection(provider_id=provider_id, model_id=model_id, display_name=display_name)
         conversation = None
         result_cache = ResultCache()

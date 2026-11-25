@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.29.0] — 2026-11-06
+
+Version 3.29 adds session checkpointing and control over how much history a restored session prints
+
+### Added
+
+- **Intermediate session saving and restoration**
+- **A choice of output volume when restoring a large session**, and continuation without printing history at all
+- **Compression can be cancelled with a double `Ctrl+C`**
+
+### Changed
+
+- Actions in the provider model menu were separated
+
+### Fixed
+
+- Fixed the plan display being lost after history compression
+
 ## [3.28.0] — 2026-11-06
 
 Version 3.28 overhauls the Telegram transport around pinned live previews, silent-mode settings, and reliable delivery

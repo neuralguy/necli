@@ -93,7 +93,7 @@ def make_run(*, session):
         conversation=conversation,
         model=ModelSelection(provider_id="sample", model_id="model"),
         mode=AgentMode.AGENT,
-        context=SimpleNamespace(interrupted=False, hard_interrupted=False),
+        context=SimpleNamespace(interrupted=False, hard_interrupted=False, plan=None, plan_service=None),
     )
     run.replace_session = lambda *, session: setattr(run, "session", session)
     run.replace_conversation = lambda *, conversation: setattr(run, "conversation", conversation)

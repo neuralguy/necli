@@ -7,6 +7,7 @@ from necli.application.history_mapper import restore_api_session_history
 from necli.application.sessions.compression import CompressionService
 from necli.application.sessions.service import SessionService
 from necli.application.sessions.session import Session
+from necli.core.models.agent_events import PlanUpdated
 from necli.core.models.provider_messages import BaseMessage
 
 if TYPE_CHECKING:
@@ -86,6 +87,19 @@ class FrontendSessionService:
 
     async def compress(self, *, agent_run: FrontendAgentRun, session: Session, compressed_text: str, model: str = "", tail_index: int | None = None, pending_messages: tuple[BaseMessage, ...] = ()) -> Session:
         """Record a full or partial compression and restore conversation history"""
+        plan = agent_run.context.plan
+
+        if plan is None and agent_run.context.plan_service is not None:
+            plan = agent_run.context.plan_service.load()
+
+        if plan is not None and not plan.is_complete:
+            lines = [compressed_text, "", "[Active plan]", f"Goal: {plan.goal}"]
+
+            for index, step in enumerate(plan.steps, start=1):
+                lines.append(f"{index}. [{step.status.value}] {step.title}")
+
+            compressed_text = "\n".join(lines)
+
         compression = self.compression_service(session=session)
         previous = {name: getattr(session, name) for name in ("compression_error", "_cost_cache", "last_provider_input", "updated_at")}
         previous_compressions = list(session.compressions)
@@ -118,6 +132,9 @@ class FrontendSessionService:
             conversation.session.messages.extend(pending_messages)
 
             raise
+
+        if plan is not None and not plan.is_complete:
+            agent_run.context.event_handler.emit(event=PlanUpdated(plan=plan))
 
         return session
 

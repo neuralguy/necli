@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from typing import Any
 from functools import partial
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from rich.table import Table
 from rich.text import Text
 
 from necli.application.agent.context import AgentContext, get_current_context
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.application.frontend.session_service import FrontendSessionService
@@ -114,6 +116,10 @@ class InterruptController:
         self.level = 0
         self.task: asyncio.Task[Any] | None = None
         self.ctx: AgentContext | None = None
+        self.compression_task: asyncio.Task[tuple[str, str]] | None = None
+        self._compression_confirmed = False
+        self._compression_cancel_requested = False
+        self._compression_shell: Shell | None = None
         self._saved_stderr = None
         self._invalidate_callback: Callable[[], None] | None = None
         self._diagnostics: DiagnosticSink | None = None
@@ -196,8 +202,51 @@ class InterruptController:
         if self._invalidate_callback is not None:
             self._invalidate_callback()
 
+    async def run_compression(self, *, coroutine: Awaitable[tuple[str, str]], shell: Shell | None) -> tuple[str, str] | None:
+        """Generate a summary with independent two-press cancellation"""
+        task = asyncio.ensure_future(coro_or_future=coroutine)
+        self.compression_task = task
+        self._compression_confirmed = False
+        self._compression_cancel_requested = False
+        self._compression_shell = shell
+
+        try:
+            return await asyncio.shield(arg=task)
+        except asyncio.CancelledError:
+            if not self._compression_cancel_requested or not task.cancelled():
+                raise
+
+            _notice(markup=tr(key="sh.compress_cancelled"), shell=shell)
+            return None
+        finally:
+            if not task.done():
+                task.cancel()
+
+                with suppress(asyncio.CancelledError):
+                    await task
+
+            self.compression_task = None
+            self._compression_confirmed = False
+            self._compression_cancel_requested = False
+            self._compression_shell = None
+
     def escalate(self) -> int:
         """Request a soft stop or hard cancellation without interrupting cleanup"""
+
+        if self.compression_task is not None:
+            if self.compression_task.done():
+                return 0
+
+            if not self._compression_confirmed:
+                self._compression_confirmed = True
+                _notice(markup=tr(key="sh.compress_cancel_confirm"), shell=self._compression_shell)
+                return 1
+
+            if not self._compression_cancel_requested:
+                self._compression_cancel_requested = True
+                self.compression_task.cancel()
+
+            return 2
 
         if not self.active:
             return 0

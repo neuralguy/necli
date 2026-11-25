@@ -142,6 +142,8 @@ async def _provider_menu(
         "action": True,
     })
     items.append({
+        "icon": ui.settings.get(key="menu_icons.add"),
+        "icon_style": "accent",
         "label": _(key="api.add_provider"),
         "search": _(key="api.add_hint"),
         "action": True,
@@ -1374,6 +1376,7 @@ async def _api_models_menu(provider_id: str, *, services: FrontendServices, shel
                 "checkable": False,
                 "hint": _(key="api.add_model_hint"),
                 "action": True,
+                "divider_before": True,
             }
         )
         items.append(

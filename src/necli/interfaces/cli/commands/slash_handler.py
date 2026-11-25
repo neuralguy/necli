@@ -20,6 +20,7 @@ from necli.interfaces.cli.commands.helpers import (
     _run_with_interrupt,
 )
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
+from necli.interfaces.cli.commands.history_display import choose_history_start
 from necli.interfaces.cli.commands.activity_display import _busy
 from necli.interfaces.cli.commands.mentor_review import _clear_mentor
 from necli.interfaces.cli.commands.definitions.contracts import SlashResult
@@ -366,6 +367,12 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
         history_task.cancel()
         with suppress(asyncio.CancelledError):
             await history_task
+
+    start_index = 0
+
+    if shell is not None:
+        start_index = await choose_history_start(session=new_session, shell=shell)
+
     clear_terminal()
 
     if shell is None:
@@ -374,7 +381,7 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
     else:
         await print_session_history_async(
             session=new_session, store=state.projection.render_store,
-            projection=state.projection,
+            projection=state.projection, start_index=start_index,
         )
 
     restore_session_plan(state=state)
@@ -400,9 +407,17 @@ async def _handle_compress(state: InteractiveState, *, preserve_pending: bool = 
     for attempt in range(1, 4):
         try:
             with _busy(state=state, label=f"{_tr(state, key='sh.compressing')} ({attempt}/3)"):
-                compressed, compression_model = await state.frontend_maintenance.generate_compression(
-                    history_text=history_text, action="compress",
+                result = await state.interrupt_controller.run_compression(
+                    coroutine=state.frontend_maintenance.generate_compression(
+                        history_text=history_text, action="compress",
+                    ),
+                    shell=state.shell,
                 )
+
+                if result is None:
+                    return None
+
+                compressed, compression_model = result
                 compressed = compressed.strip()
 
                 if not compressed:
@@ -442,6 +457,7 @@ async def _handle_compress(state: InteractiveState, *, preserve_pending: bool = 
         _print(state, renderable=f"  [{t(role='error')}]{escape(str(exc))}[/{t(role='error')}]")
         return
 
+    compressed = state.session.latest_compression.summary
     state.pending_context = None
     state.msg_num = state.session.message_count
     state._last_compress_round = state.session.compression_round_count

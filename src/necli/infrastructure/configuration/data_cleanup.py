@@ -82,7 +82,13 @@ def _clean_empty_sessions() -> int:
 
 def _is_empty_session_dir(path: Path) -> bool:
     """Report whether a session directory has no recoverable user history"""
+    journal_path = path / "journal.jsonl"
+
+    if journal_path.exists() and journal_path.stat().st_size:
+        return False
+
     history_path = path / "history.json"
+
     if not history_path.exists():
         return True
     try:

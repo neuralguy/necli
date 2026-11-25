@@ -1,10 +1,11 @@
 from copy import deepcopy
+from threading import RLock
 
-from necli.core.models.session import SessionSnapshot
-from necli.core.ports.session import SessionRepository
-from necli.core.ports.pricing import PricingCatalog
-from necli.core.ports.tokens import TokenCounter
 from necli.application.sessions.session import Session
+from necli.core.models.session import Message, SessionSnapshot
+from necli.core.ports.pricing import PricingCatalog
+from necli.core.ports.session import SessionRepository
+from necli.core.ports.tokens import TokenCounter
 
 
 def snapshot_session(*, session: Session) -> SessionSnapshot:
@@ -15,6 +16,7 @@ def snapshot_session(*, session: Session) -> SessionSnapshot:
     metadata.pop("accounting")
     metadata.pop("token_counter")
     metadata.pop("_cost_cache")
+    metadata.pop("on_message")
     return SessionSnapshot(session_id=session.id, messages=tuple(deepcopy(x=session.messages)), metadata=deepcopy(x=metadata))
 
 
@@ -36,10 +38,13 @@ class SessionService:
         self.repository = repository
         self.pricing = pricing
         self.token_counter = token_counter
+        self._lock = RLock()
 
     def create(self, *, working_dir: str = "") -> Session:
         """Create a new aggregate"""
-        return Session(working_dir=working_dir, pricing=self.pricing, token_counter=self.token_counter)
+        session = Session(working_dir=working_dir, pricing=self.pricing, token_counter=self.token_counter)
+        self.track(session=session)
+        return session
 
     def load(self, *, session_id: str) -> Session | None:
         """Restore an aggregate"""
@@ -48,11 +53,40 @@ class SessionService:
         if snapshot is None:
             return None
 
-        return restore_session(snapshot=snapshot, pricing=self.pricing, token_counter=self.token_counter)
+        session = restore_session(snapshot=snapshot, pricing=self.pricing, token_counter=self.token_counter)
+        self.save(session=session)
+        session.on_message = self.record_message
+        return session
+
+    def track(self, *, session: Session) -> None:
+        """Attach incremental persistence to the current aggregate"""
+        if session.on_message == self.record_message:
+            return
+
+        if session.messages:
+            self.save(session=session)
+
+        session.on_message = self.record_message
+
+    def append_event(self, *, session: Session, event: dict) -> None:
+        """Serialize incremental writes with full snapshot persistence"""
+        with self._lock:
+            self.repository.append_event(session_id=session.id, event=event)
+
+    def record_message(self, *, session: Session, message: Message) -> None:
+        """Persist a newly appended message before returning to its producer"""
+        self.append_event(session=session, event={
+            "kind": "message",
+            "message": message.to_dict(),
+            "metadata": {"id": session.id, "title": session.title, "working_dir": session.working_dir,
+                         "created_at": session.created_at, "updated_at": session.updated_at,
+                         "last_provider_input": session.last_provider_input},
+        })
 
     def save(self, *, session: Session) -> None:
-        """Persist an aggregate"""
-        self.repository.save(snapshot=snapshot_session(session=session))
+        """Persist an aggregate and compact its incremental messages"""
+        with self._lock:
+            self.repository.save(snapshot=snapshot_session(session=session))
 
     def rename(self, *, session: Session, user_text: str) -> None:
         """Rename a new session through repository-owned identity"""

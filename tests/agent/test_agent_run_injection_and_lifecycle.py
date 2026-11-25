@@ -16,7 +16,7 @@ from necli.application.planning.service import PlanService, plan_command_from_ar
 from necli.application.prompts.builder import PromptBuilder
 from necli.application.prompts.context import format_conversation_context
 from necli.core.models.agent import AgentMode, ModelSelection, UserRequest
-from necli.core.models.agent_events import PlanUpdated, ToolBatchFinished, ToolBatchStarted
+from necli.core.models.agent_events import PlanUpdated, ToolBatchFinished, ToolBatchStarted, ToolCheckpoint
 from necli.core.models.effects import ContextRetention, ResourceEffect
 from necli.core.models.messages import ModelMessage
 from necli.core.models.prompts import PromptContext, PromptTemplates
@@ -266,7 +266,7 @@ def test_replace_session_forgets_external_change_baselines(tmp_path):
         scripts=[Completed(message=ModelMessage(role="assistant", content="first"))]
     )
     run = build_run(tmp_path=tmp_path, services=services, conversation=conversation)
-    run.session_service = SimpleNamespace(location=lambda *, session, create=False: tmp_path)
+    run.session_service = SimpleNamespace(location=lambda *, session, create=False: tmp_path, track=lambda *, session: None)
     tracked = tmp_path / "tracked.txt"
     tracked.write_text(data="before", encoding="utf-8")
     run.context.file_state = WorkspaceFileStateReader()
@@ -293,7 +293,7 @@ def test_rebinding_same_session_preserves_plan_and_progress(tmp_path, completed)
     """Keep active and completed plans when the terminal rebinds its current session"""
     services = RecordingServices()
     run = build_run(tmp_path=tmp_path, services=services, conversation=Conversation(scripts=[]))
-    run.session_service = SimpleNamespace(location=lambda *, session, create=False: tmp_path)
+    run.session_service = SimpleNamespace(location=lambda *, session, create=False: tmp_path, track=lambda *, session: None)
     run.context.plan_service = PlanService(repository=MarkdownPlanRepository(directory=tmp_path))
     session = SimpleNamespace(id="current")
     run.replace_session(session=session)
@@ -331,6 +331,7 @@ def test_continuation_restores_only_current_session_plan(tmp_path, background_re
     run = build_run(tmp_path=tmp_path, services=services, conversation=Conversation(scripts=[]))
     run.session_service = SimpleNamespace(
         location=lambda *, session, create=False: tmp_path / session.id,
+        track=lambda *, session: None,
     )
     run.context.plan_service = PlanService(
         repository=MarkdownPlanRepository(directory=tmp_path / "original"),
@@ -527,4 +528,6 @@ def test_failure_and_cancellation_finish_batch(tmp_path, failure):
         assert caught.value is failure
 
     asyncio.run(scenario())
-    assert [type(event) for event in services.events] == [ToolBatchStarted, ToolBatchFinished]
+    assert [type(event) for event in services.events] == [ToolBatchStarted, ToolCheckpoint, ToolBatchFinished]
+    assert services.events[1].call is call
+    assert services.events[1].result is None

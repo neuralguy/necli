@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from necli.application.agent.context import AgentContext
-from necli.core.models.agent_events import ToolBatchFinished, ToolBatchStarted
+from necli.core.models.agent_events import ToolBatchFinished, ToolBatchStarted, ToolCheckpoint
 from necli.application.agent.turn import mark_tool_execution
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.events import EventSink
@@ -32,8 +32,10 @@ async def execute_and_show_async(
                 continue
 
             mark_tool_execution()
+            event_handler.emit(event=ToolCheckpoint(call=call))
             result = await context.tool_executor.execute(call=call, working_directory=Path(context.working_dir))
             result.source_call_id = call.id
+            event_handler.emit(event=ToolCheckpoint(call=call, result=result))
             context.step_tracker.record(result=result, working_dir=context.working_dir, file_state=context.file_state)
             results.append(result)
 

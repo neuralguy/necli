@@ -1,5 +1,6 @@
 import time
 import uuid
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import datetime
 
@@ -187,6 +188,7 @@ class Session:
         self.subagent_usage: dict[str, dict[str, int]] = {}
         self.accounting = UsageAccounting(pricing=pricing)
         self.token_counter = token_counter
+        self.on_message: Callable[..., None] | None = None
 
     def copy_history_from(self, source: "Session") -> None:
         """Copy archived dialogue, compression state, and accounting from another session"""
@@ -254,6 +256,9 @@ class Session:
         self.updated_at = time.time()
         self._auto_title(user_text=content)
 
+        if self.on_message is not None:
+            self.on_message(session=self, message=msg)
+
         return msg
 
     def add_assistant_message(
@@ -289,6 +294,10 @@ class Session:
         self.messages.append(msg)
         self._cost_cache = None
         self.updated_at = time.time()
+
+        if self.on_message is not None:
+            self.on_message(session=self, message=msg)
+
         return msg
 
     def _reconcile_input_tokens(self, real_input: int, model: str) -> None:
@@ -338,6 +347,10 @@ class Session:
         self.messages.append(msg)
         self._cost_cache = None
         self.updated_at = time.time()
+
+        if self.on_message is not None:
+            self.on_message(session=self, message=msg)
+
         return msg
 
     def add_tool_result(
@@ -359,6 +372,10 @@ class Session:
         self.messages.append(msg)
         self._cost_cache = None
         self.updated_at = time.time()
+
+        if self.on_message is not None:
+            self.on_message(session=self, message=msg)
+
         return msg
 
     def add_background_result(self, *, call: ToolCall, result: ToolResult) -> Message:
@@ -373,6 +390,10 @@ class Session:
         )
         self.messages.append(message)
         self.updated_at = message.timestamp
+
+        if self.on_message is not None:
+            self.on_message(session=self, message=message)
+
         return message
 
     def add_worked_message(self, content: str, model: str = "") -> Message:
@@ -386,6 +407,10 @@ class Session:
         )
         self.messages.append(msg)
         self.updated_at = time.time()
+
+        if self.on_message is not None:
+            self.on_message(session=self, message=msg)
+
         return msg
 
     def add_tool_call_message(self, content: str = "", model: str = "", *, tool_calls: list[dict] | None = None) -> Message:
@@ -400,6 +425,10 @@ class Session:
         )
         self.messages.append(msg)
         self.updated_at = time.time()
+
+        if self.on_message is not None:
+            self.on_message(session=self, message=msg)
+
         return msg
 
     def _message_index(self, message_id: str) -> int:

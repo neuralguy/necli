@@ -10,7 +10,8 @@ from necli.core.ports.model import ModelConversation
 from necli.core.models.agent import AgentMode, ModelSelection, TurnResult
 from necli.application.agent.runtime import AgentRuntime
 from necli.application.agent.turn import AgentTurn, use_agent_turn
-from necli.core.ports.events import EventSink
+from necli.core.ports.events import CompositeEventSink, EventSink
+from necli.application.sessions.event_recorder import TypedEventRecorder
 from necli.core.ports.permission import PermissionPolicy
 from necli.core.ports.hooks import HookPort
 from necli.application.agent.dependencies import RunToolServicesFactory
@@ -83,8 +84,20 @@ class AgentRun:
         if event_sink is None:
             event_sink = runtime.event_sink
 
+        self._recorder = TypedEventRecorder()
+
+        if session_service is not None:
+            self._recorder = TypedEventRecorder(session=session, save_session=session_service.save, append_event=session_service.append_event)
+
+            if session is not None:
+                session_service.track(session=session)
+
         self.event_sink = event_sink
-        runtime.background.bind_event_sink(event_sink=event_sink)
+
+        if session_service is not None:
+            self.event_sink = CompositeEventSink(sinks=(self._recorder, event_sink))
+
+        runtime.background.bind_event_sink(event_sink=self.event_sink)
         self.run_tools = run_tools
         self.interaction_port = interaction_port
         self.engine = engine
@@ -167,8 +180,12 @@ class AgentRun:
 
             if event_sink is not None:
                 self.event_sink = event_sink
-                self.context.event_handler = event_sink
-                self.runtime.background.bind_event_sink(event_sink=event_sink)
+
+                if self.session_service is not None:
+                    self.event_sink = CompositeEventSink(sinks=(self._recorder, event_sink))
+
+                self.context.event_handler = self.event_sink
+                self.runtime.background.bind_event_sink(event_sink=self.event_sink)
 
             if user_initiated:
                 self.context.routing_state = {}
@@ -213,6 +230,8 @@ class AgentRun:
     def replace_session(self, session: Session) -> None:
         """Replace the persisted session and its context metadata"""
         self.session = session
+        self.session_service.track(session=session)
+        self._recorder.replace_session(session=session)
         self.context.plan_dir = str(self.session_service.location(session=session, create=True))
         self.context.step_tracker.clear()
 

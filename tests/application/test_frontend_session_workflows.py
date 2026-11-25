@@ -1,11 +1,16 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from necli.application.agent.context import AgentContext
 from necli.application.conversation import ApiSession
 from necli.application.frontend.session_service import FrontendSessionService
 from necli.application.permissions.policy import ConfiguredPermissionPolicy
+from necli.application.planning.service import PlanCommand
+from necli.bootstrap.planning import create_plan_service
 from necli.bootstrap.session import create_session_service
+from necli.core.models.agent_events import PlanUpdated
 from necli.core.models.permission import PermissionDecision
 from necli.infrastructure.configuration.permissions import (
     get_decision,
@@ -29,7 +34,10 @@ def make_run(*, session=None, api_session):
     """Create a run-shaped owner with explicitly owned model history"""
     conversation = SimpleNamespace(session=api_session)
     conversation.reset = lambda: api_session.messages.clear()
-    run = SimpleNamespace(session=session, conversation=conversation)
+    run = SimpleNamespace(
+        session=session, conversation=conversation,
+        context=SimpleNamespace(plan=None, plan_service=None),
+    )
     run.replace_session = lambda *, session: setattr(run, "session", session)
     return run
 
@@ -148,6 +156,62 @@ async def test_compress_invalidator_observes_owned_session_and_preserves_other_r
     assert [message.content for message in api_session.messages] == ["summary"]
     assert other_run.conversation.session is other_session
     assert [message.content for message in other_session.messages] == ["independent question"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("reload_plan", [False, True])
+async def test_compression_preserves_full_plan_and_continues_updates(session_service, partial, reload_plan):
+    """Preserve plan persistence, model context and presentation across compression"""
+    session = session_service.create(working_dir="/work")
+    session.add_user_message(content="question")
+    session.add_assistant_message(content="first stage done", model="model")
+    directory = session_service.location(session=session, create=True)
+    service = create_plan_service(directory=directory)
+    service.apply(command=PlanCommand(action="create", data={
+        "goal": "Complete the task",
+        "steps": [
+            {"title": "Investigate", "status": "done"},
+            {"title": "Implement", "status": "in_progress"},
+            {"title": "Verify", "status": "pending"},
+            {"title": "Publish", "status": "pending"},
+        ],
+    }))
+    before = (directory / ".plan.md").read_text(encoding="utf-8")
+
+    if reload_plan:
+        service = create_plan_service(directory=directory)
+
+    api_session = ApiSession(provider_id="test", model_id="model", gateway=Gateway())
+    run = make_run(session=session, api_session=api_session)
+    sink = Mock()
+    run.context = AgentContext(plan_service=service, event_handler=sink)
+    options = {}
+
+    if partial:
+        session.add_user_message(content="continue")
+        options["tail_index"] = 2
+
+    await FrontendSessionService(session_service=session_service).compress(
+        agent_run=run, session=session, compressed_text="summary", **options,
+    )
+    expected = (
+        "summary\n\n[Active plan]\nGoal: Complete the task\n"
+        "1. [done] Investigate\n2. [in_progress] Implement\n"
+        "3. [pending] Verify\n4. [pending] Publish"
+    )
+    assert session.latest_compression.summary == expected
+    assert session_service.load(session_id=session.id).latest_compression.summary == expected
+    assert api_session.messages[0].content == expected
+    assert (directory / ".plan.md").read_text(encoding="utf-8") == before
+    sink.emit.assert_called_once_with(event=PlanUpdated(plan=service.plan))
+
+    if partial:
+        assert api_session.messages[1].content == "continue"
+
+    result = service.apply(command=PlanCommand(action="update", data={"index": 2, "status": "done"}))
+    assert result.changed
+    assert create_plan_service(directory=directory).load().current_step_index == 2
 
 
 @pytest.mark.asyncio

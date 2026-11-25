@@ -5,10 +5,16 @@ from types import SimpleNamespace
 import pytest
 from rich.console import Console
 
+from necli.application.agent.context import AgentContext
+from necli.application.conversation import ApiSession
+from necli.application.frontend.session_service import FrontendSessionService
+from necli.application.planning.service import PlanCommand
 from necli.bootstrap.planning import create_plan_service
-from necli.interfaces.cli.commands.agent_presentation import restore_session_plan
-
+from necli.bootstrap.session import create_session_service
 from necli.core.models.planning import Plan, StepStatus
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
+from necli.infrastructure.session.token_counter import LocalTokenCounter
+from necli.interfaces.cli.commands.agent_presentation import create_run_presenter, restore_session_plan
 from necli.interfaces.cli.ui.agent import plan_view, tool_view
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
@@ -44,6 +50,40 @@ class ImmediateShell(ShellOutputMixin):
     def _emit_static(self, write):
         """Execute the real shell terminal write immediately"""
         write()
+
+
+@pytest.mark.asyncio
+async def test_compression_restores_live_plan_zone(tmp_path):
+    """Restore a lost live plan zone after committing compressed model history"""
+    storage = create_session_service(
+        root=tmp_path / "sessions", pricing=ModelPricingCatalog(), token_counter=LocalTokenCounter(),
+    )
+    session = storage.create(working_dir=str(object=tmp_path))
+    session.add_user_message(content="task")
+    service = create_plan_service(directory=storage.location(session=session, create=True))
+    service.apply(command=PlanCommand(action="create", data={
+        "goal": "Preserve panel", "steps": [
+            {"title": "Investigate"}, {"title": "Implement"}, {"title": "Verify"},
+        ],
+    }))
+    shell = ImmediateShell()
+    shell.ui = _render_dependencies()[0]
+    projection = CliAgentProjection()
+    api = ApiSession(provider_id="test", model_id="model", gateway=SimpleNamespace())
+    run = SimpleNamespace(
+        context=AgentContext(plan_service=service),
+        conversation=SimpleNamespace(session=api, reset=api.messages.clear),
+        runtime=SimpleNamespace(background=None),
+    )
+    state = SimpleNamespace(agent_run=run, shell=shell, projection=projection, frontend_services=object())
+    run.context.event_handler = create_run_presenter(state=state)
+    await FrontendSessionService(session_service=storage).compress(
+        agent_run=run, session=session, compressed_text="summary",
+    )
+    assert "plan" in shell._dynamic
+    assert projection.plan_panel._plan is service.plan
+    assert projection.plan_panel.render() is not None
+    assert service.plan.current_step_index == 0
 
 
 def test_completed_plan_prints_and_replays_once(monkeypatch, tmp_path, capsys):

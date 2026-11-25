@@ -53,7 +53,7 @@ async def test_compression_preserves_pending_batch_and_rolls_back_failures(tmp_p
     api.add_assistant(content="next stage", tool_calls=calls)
     pending = api.messages[-1]
     conversation = SimpleNamespace(session=api, reset=api.messages.clear)
-    run = SimpleNamespace(conversation=conversation)
+    run = SimpleNamespace(conversation=conversation, context=SimpleNamespace(plan=None, plan_service=None))
     frontend = FrontendSessionService(session_service=storage)
     generate = AsyncMock(return_value=("summary of the first stage", "model"))
 
@@ -93,7 +93,7 @@ async def test_compression_preserves_pending_batch_and_rolls_back_failures(tmp_p
 
     registry = ToolRegistry()
     registry.register(tool=TOOL)
-    context = SimpleNamespace(mode="agent", history_compressor=compress, event_handler=Mock(), permission_policy=None)
+    context = SimpleNamespace(mode="agent", history_compressor=compress, event_handler=Mock(), permission_policy=None, result_cache=ResultCache())
     factory = RegistryRunToolServicesFactory(registry=registry, settings=SimpleNamespace(get=lambda *, key, default=None: default), hooks=SimpleNamespace(run=lambda **kwargs: {}), diagnostics=NullDiagnosticSink(), cancellation_factory=Mock)
     services = factory(context=context, model=None, interaction=None, background=False)
     call = ToolCall(command="compress_history", tool_name="compress_history", id="compress-1")

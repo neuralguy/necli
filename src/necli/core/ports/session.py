@@ -16,6 +16,10 @@ class SessionRepository(Protocol):
         """Persists a snapshot"""
         ...
 
+    def append_event(self, *, session_id: str, event: dict) -> None:
+        """Durably append incremental history or replace pending round activity"""
+        ...
+
     def rename(self, *, session_id: str, user_text: str) -> str:
         """Rename a new session and return its authoritative identity"""
         ...

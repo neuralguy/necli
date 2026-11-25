@@ -51,6 +51,7 @@ SLOW_FILES = frozenset(
         "integration/test_checkpoint94_terminal_menu_interrupts.py",
         "integration/test_checkpoint95_working_live.py",
         "integration/test_process_interrupts.py",
+        "integration/test_terminal_crash_recovery.py",
     }
 )
 

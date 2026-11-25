@@ -12,6 +12,7 @@ import necli.infrastructure.providers.model_catalog as app_models
 from necli.infrastructure.providers.pricing import ModelPricingCatalog
 from necli.core.models.session import SessionSearchMatch, SessionSearchResult, SessionSnapshot
 from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.persistence.session_journal import append_event, compact_events, recover_history
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import safe_child_path
 from necli.core.models.session import CompressionBoundary as CompressionRecord, Message
@@ -272,6 +273,8 @@ def _load_from_dir(session_dir: Path, *, session_factory: Callable, token_counte
         if not isinstance(raw_messages, list) or not all(isinstance(m, dict) for m in raw_messages):
             raise ValueError("history.messages must be a list of objects")
 
+        data = recover_history(directory=session_dir, data=data)
+        raw_messages = data.get("messages", [])
         raw_compressions = data.get("compressions", [])
     except (json.JSONDecodeError, OSError, ValueError) as error:
         logger.warning(f"session.load: parse error in {history_path}: {error}")
@@ -597,6 +600,8 @@ def _read_summary_from_history(session_dir: Path, *, token_counter: TokenCounter
         if not isinstance(msgs, list) or not all(isinstance(m, dict) for m in msgs):
             raise ValueError("history.messages must be a list of objects")
 
+        data = recover_history(directory=session_dir, data=data)
+        msgs = data.get("messages", [])
         compressed_stats = data.get("compressed_stats")
 
         if isinstance(compressed_stats, dict):
@@ -744,7 +749,12 @@ def _list_sessions(*, root: Path, token_counter: TokenCounter, limit: int = 20, 
         if not session_dir.is_dir():
             continue
 
-        info = _read_summary(session_dir=session_dir, token_counter=token_counter, fast=True)
+        journal = session_dir / "journal.jsonl"
+
+        if journal.exists() and journal.stat().st_size:
+            info = _read_summary_from_history(session_dir=session_dir, token_counter=token_counter)
+        else:
+            info = _read_summary(session_dir=session_dir, token_counter=token_counter, fast=True)
 
         if not info:
             info = _read_summary_from_history(session_dir=session_dir, token_counter=token_counter)
@@ -1114,6 +1124,7 @@ def _index_history(*, connection: sqlite3.Connection, history_path: Path) -> Non
     if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
         raise ValueError("history must contain a messages array")
 
+    data = recover_history(directory=history_path.parent, data=data)
     messages = [Message.from_dict(d=message) for message in data["messages"]]
     title = _first_user_message_title(msgs=data["messages"], fallback=data.get("title", ""))
     rows = []
@@ -1237,7 +1248,13 @@ class JsonSessionRepository:
     def save(self, *, snapshot: SessionSnapshot) -> None:
         """Persist a canonical snapshot and derived summaries"""
         session = self.aggregate_factory(snapshot=snapshot, pricing=ModelPricingCatalog(), token_counter=self.token_counter)
-        _save_session(session=session, directory=self.location(session_id=snapshot.session_id))
+        directory = self.location(session_id=snapshot.session_id)
+        _save_session(session=session, directory=directory)
+        compact_events(directory=directory, messages=[message.to_dict() for message in snapshot.messages])
+
+    def append_event(self, *, session_id: str, event: dict) -> None:
+        """Commit an incremental record to the session-owned journal"""
+        append_event(directory=self.location(session_id=session_id), event=event)
 
     def list_sessions(self, *, limit: int = 20, fast: bool = False) -> list[dict]:
         """List persisted non-empty sessions"""
@@ -1298,7 +1315,16 @@ class JsonSessionRepository:
 
                         try:
                             stat = history_path.stat()
-                            signature = (stat.st_mtime_ns, stat.st_size)
+                            modified = stat.st_mtime_ns
+                            size = stat.st_size
+                            journal_path = directory / "journal.jsonl"
+
+                            if journal_path.exists():
+                                journal_stat = journal_path.stat()
+                                modified = max(modified, journal_stat.st_mtime_ns)
+                                size += journal_stat.st_size
+
+                            signature = (modified, size)
 
                             if session_id in cached and cached[session_id][:2] == signature:
                                 if cached[session_id][2]:
