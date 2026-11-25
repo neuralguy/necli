@@ -1,7 +1,16 @@
 from collections.abc import Callable
+from string import ascii_lowercase, digits
 from typing import Any
 
-from necli.core.models.providers import AuthFlow, ModelConfigurationView, ProviderCapabilities, ProviderCommand, ProviderTemplate, ProviderView, UsageSnapshot
+from necli.core.models.providers import (
+    AuthFlow,
+    ModelConfigurationView,
+    ProviderCapabilities,
+    ProviderCommand,
+    ProviderTemplate,
+    ProviderView,
+    UsageSnapshot,
+)
 from necli.core.ports.providers import ProviderAdminPort
 
 
@@ -56,6 +65,31 @@ class ProviderService:
     def set_streaming(self, provider_id: str, enabled: bool) -> bool:
         """Set provider streaming behavior"""
         return self._admin.set_streaming(provider_id=provider_id, enabled=enabled)
+
+    def create_custom_provider(
+        self, *, name: str, template_id: str, base_url: str, api_key: str | None = None
+    ) -> ProviderView:
+        """Create a provider with an unused identifier and an optional explicit key choice"""
+        alphabet = f"{ascii_lowercase}{digits}_-"
+        base_id = "".join(
+            character for character in name.lower().replace(" ", "_") if character in alphabet
+        )[:40] or "custom"
+        provider_id = base_id
+        suffix = 2
+
+        while provider_id == "routers" or self._admin.get_provider(provider_id=provider_id) is not None:
+            provider_id = f"{base_id}-{suffix}"
+            suffix += 1
+
+        values: dict[str, Any] = {"template_id": template_id, "name": name, "base_url": base_url}
+
+        if api_key is not None:
+            values["api_key"] = api_key
+            values["requires_auth"] = bool(api_key)
+
+        return self._admin.execute(
+            command=ProviderCommand(provider_id=provider_id, action="template_create", values=values),
+        )
 
     def execute(self, command: ProviderCommand) -> Any:
         """Execute a neutral provider management command"""

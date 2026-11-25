@@ -69,7 +69,10 @@ class TelegramEventHandler:
         if isinstance(event, StreamChunkReceived):
             self.bridge.start_typing()
 
-            if event.kind in ("text", "finish"):
+            if event.kind == "reasoning":
+                if self.settings.get(key="telegram_show_thinking", default=True):
+                    self.bridge.stream_text(text=event.text, kind="reasoning")
+            elif event.kind in ("text", "finish"):
                 self.bridge.stream_text(text=event.text)
 
             return
@@ -94,12 +97,14 @@ class TelegramEventHandler:
 
                 return
 
-            if event.reasoning and self.settings.get(key="telegram_show_thinking", default=True):
-                self.mirror_reasoning(text=event.reasoning)
+            reasoning = None
+
+            if self.settings.get(key="telegram_show_thinking", default=True):
+                reasoning = format_reasoning(text=event.reasoning)
 
             message = format_assistant(text=event.text, cancelled=event.cancelled, settings=self.settings)
 
-            if not self.bridge.finish_stream(text=message) and message is not None:
+            if not self.bridge.finish_stream(text=message, reasoning=reasoning) and message is not None:
                 self.bridge.send(text=message)
 
             return
@@ -154,13 +159,6 @@ class TelegramEventHandler:
     def mirror_assistant(self, text: str, cancelled: bool = False) -> None:
         """Convert and send an assistant response to Telegram"""
         message = format_assistant(text=text, cancelled=cancelled, settings=self.settings)
-
-        if message is not None:
-            self.bridge.send(text=message)
-
-    def mirror_reasoning(self, text: str) -> None:
-        """Send assistant reasoning to Telegram when configured"""
-        message = format_reasoning(text=text)
 
         if message is not None:
             self.bridge.send(text=message)

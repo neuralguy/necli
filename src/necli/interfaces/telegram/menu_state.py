@@ -17,7 +17,8 @@ class PendingInput:
 
     future: asyncio.Future
     hint_message_id: int | None = None
-    token: str = ""
+    callbacks: dict[str, str | None] = field(default_factory=dict)
+    accepts_text: bool = True
 
 
 @dataclass

@@ -6,21 +6,21 @@ import io
 import secrets
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 try:
     from aiogram import Bot, Dispatcher, F, loggers
     from aiogram.client.default import DefaultBotProperties
     from aiogram.enums import ParseMode
-    from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter, TelegramServerError
-    from aiogram.types import BotCommand, BufferedInputFile, ReplyParameters
+    from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramRetryAfter, TelegramServerError
+    from aiogram.types import BotCommand, BufferedInputFile, FSInputFile, InputMediaPhoto, ReplyParameters
 except ModuleNotFoundError as exc:
     if exc.name != "aiogram" and not (exc.name or "").startswith("aiogram."):
         raise
     Bot = Dispatcher = F = None
     loggers = None
     DefaultBotProperties = ParseMode = None
-    BotCommand = BufferedInputFile = None
+    BotCommand = BufferedInputFile = FSInputFile = None
 try:
     from chatgpt_md_converter.html_splitter import split_html_for_telegram
 except ModuleNotFoundError as exc:
@@ -37,7 +37,7 @@ from necli.core.ports.telegram_pool import TelegramLease
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
-from necli.interfaces.telegram.event_mirror import format_assistant, format_provider_status, format_task_status, task_status_header, task_tool_entry
+from necli.interfaces.telegram.event_mirror import format_assistant, format_provider_status, format_reasoning, format_task_status, task_status_header, task_tool_entry
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
 from necli.interfaces.telegram.session_history import session_history, task_preview_path
 from necli.interfaces.telegram.view_helpers import escape_html
@@ -73,7 +73,7 @@ class TelegramBridge:
         self._polling_task: asyncio.Task | None = None
         self._sender_task: asyncio.Task | None = None
         self._send_queue: asyncio.Queue | None = None
-        self._stream: dict | None = None
+        self._streams: dict[str, dict] = {}
         self._silent_buffer: list[tuple[str, object | None]] = []
         self._silent_answer: str | None = None
         self.incoming_queue: asyncio.Queue | None = None
@@ -683,6 +683,7 @@ class TelegramBridge:
         self._task_status_message_id = None
         self._task_status_model = None
         self._task_status_data = self._empty_task_status_data()
+        self._streams.clear()
         self.agent_busy = False
         await self._flush_silent_buffer()
 
@@ -819,7 +820,7 @@ class TelegramBridge:
             self._bot = None
             self._dp = None
             self._send_queue = None
-            self._stream = None
+            self._streams.clear()
             self._silent_buffer = []
             self._silent_answer = None
             self.agent_busy = False
@@ -910,29 +911,42 @@ class TelegramBridge:
             self.send(text=split_html_for_telegram(text=preview)[0], bypass_silent=True)
             self.send(text=first, bypass_silent=True)
 
-    def stream_text(self, text: str) -> None:
-        """Coalesce accumulated model snapshots into one queued preview update"""
+    def stream_text(self, text: str, *, kind: Literal["answer", "reasoning"] = "answer") -> None:
+        """Coalesce model snapshots into one queued update per message"""
         if not text.strip() or not self._running or self._stopping or self._send_queue is None or self.is_silent_turn:
             return
 
-        if self._stream is None:
-            self._stream = {"text": "", "message_id": None, "pending": False}
+        if kind == "reasoning" and "answer" in self._streams and "reasoning" not in self._streams:
+            return
 
-        state = self._stream
+        state = self._streams.setdefault(kind, {"text": "", "message_id": None, "pending": False})
         state["text"] = text
 
         if not state["pending"]:
             state["pending"] = True
-            self._send_queue.put_nowait(item={"state": state, "final": False})
+            self._send_queue.put_nowait(item={"state": state, "final": False, "kind": kind})
 
-    def finish_stream(self, text: str | None) -> bool:
-        """Queue the authoritative final rendering after all earlier events"""
-        state, self._stream = self._stream, None
+    def finish_stream(self, text: str | None, *, reasoning: str | None = None) -> bool:
+        """Finalize reasoning before the answer, reusing its slot when reasoning arrived late"""
+        thinking = self._streams.pop("reasoning", None)
+        answer = self._streams.pop("answer", None)
 
-        if state is None or self._stopping or self._send_queue is None:
+        if self._stopping or self._send_queue is None:
             return False
 
-        self._send_queue.put_nowait(item={"state": state, "final": True, "text": text})
+        if thinking is not None:
+            self._send_queue.put_nowait(item={"state": thinking, "final": True, "text": reasoning})
+        elif reasoning is not None:
+            if answer is not None:
+                self._send_queue.put_nowait(item={"state": answer, "final": True, "text": reasoning})
+                return False
+
+            self.send(text=reasoning)
+
+        if answer is None:
+            return False
+
+        self._send_queue.put_nowait(item={"state": answer, "final": True, "text": text})
         return True
 
     async def _deliver_stream(self, item: dict) -> None:
@@ -956,7 +970,11 @@ class TelegramBridge:
             return
 
         state["pending"] = False
-        text = html.escape(s=state["text"], quote=False)
+        if item["kind"] == "reasoning":
+            text = format_reasoning(text=state["text"])
+        else:
+            text = html.escape(s=state["text"], quote=False)
+
         chunk = split_html_for_telegram(text=text)[0]
 
         if state["message_id"] is None:
@@ -964,6 +982,37 @@ class TelegramBridge:
         else:
             await self.edit_message_text_by_id(message_id=state["message_id"], text=chunk)
             await asyncio.sleep(delay=_SEND_INTERVAL)
+
+    def can_send_files(self) -> bool:
+        """Report whether the current bot can deliver files to its authorized chat"""
+        return self._running and not self._stopping and self._bot is not None and self._chat_id is not None
+
+    async def send_files(self, *, paths: list[Path], as_photo: bool) -> list[int]:
+        """Upload a document, single photo or album to the authorized chat"""
+        if not self.can_send_files():
+            raise RuntimeError("Telegram bot is not connected")
+
+        bot = cast(Bot, self._bot)
+        chat_id = cast(int, self._chat_id)
+
+        try:
+            if as_photo and len(paths) > 1:
+                messages = await bot.send_media_group(
+                    chat_id=chat_id, media=[InputMediaPhoto(media=FSInputFile(path=path)) for path in paths],
+                )
+            elif as_photo:
+                messages = [await bot.send_photo(chat_id=chat_id, photo=FSInputFile(path=paths[0]))]
+            else:
+                messages = [await bot.send_document(chat_id=chat_id, document=FSInputFile(path=paths[0]))]
+        except TelegramNetworkError as error:
+            raise RuntimeError("Telegram did not confirm delivery due to a network error. Check the chat before retrying") from error
+        except TelegramAPIError as error:
+            raise RuntimeError(error.message) from error
+
+        if len(messages) != len(paths):
+            raise RuntimeError("Telegram returned an unexpected number of message IDs. Check the chat before retrying")
+
+        return [message.message_id for message in messages]
 
     async def send_photo(self, image: bytes, caption: str = "") -> int | None:
         """Send one in-memory photo and return its message identifier"""

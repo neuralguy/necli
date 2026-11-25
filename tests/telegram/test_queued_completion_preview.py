@@ -85,6 +85,7 @@ async def test_silent_turn_delivers_tools_by_preference_and_only_the_final_answe
     try:
         bridge.begin_turn()
         await bridge.begin_task_status(text="Task card")
+        handler.emit(event=StreamChunkReceived(text="private reasoning", kind="reasoning"))
         handler.emit(event=StreamChunkReceived(text="private preview", kind="finish"))
         handler.emit(event=ModelResponseReceived(text="intermediate reply", reasoning="private reasoning"))
         handler.emit(event=ToolFinished(call=call, result=result))

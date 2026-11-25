@@ -2,11 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+from enum import Enum
 
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
 from necli.interfaces.telegram.menu_state import PendingInput, TelegramMenuState
+
+
+class InputAction(str, Enum):
+    """Distinguish stepping back from text input and cancellation"""
+
+    BACK = "back"
 
 
 async def ask_value(
@@ -17,10 +24,12 @@ async def ask_value(
     localization: Localization,
     inline: bool = False,
     optional: bool = False,
+    choices: dict[str, str] | None = None,
+    back_value: InputAction | None = None,
 ) -> str | None:
-    """Wait for user text and cancel when a command or reply button arrives"""
+    """Wait for text or an inline choice until the input is answered or canceled"""
     future: asyncio.Future = asyncio.get_running_loop().create_future()
-    pending = PendingInput(future=future)
+    pending = PendingInput(future=future, accepts_text=choices is None)
     previous = state.pending
 
     if previous is not None and not previous.future.done():
@@ -29,18 +38,37 @@ async def ask_value(
     state.pending = pending
 
     try:
-        text = f"{hint_html}\n<i>{localization.t(key='tgm.waiting_value')}</i>"
+        text = hint_html
 
-        if inline:
-            pending.token = secrets.token_hex(8)
-            row = [(localization.t(key="tgm.back"), f"cfginput:{pending.token}:back")]
+        if pending.accepts_text:
+            text += f"\n\n<i>{localization.t(key='tgm.waiting_value')}</i>"
+
+        if inline or choices is not None:
+            prefix = f"cfginput:{secrets.token_hex(8)}"
+            rows = []
+
+            if choices is not None:
+                for index, (value, label) in enumerate(choices.items()):
+                    callback = f"{prefix}:{index}"
+                    pending.callbacks[callback] = value
+                    rows.append([(label, callback)])
+
+            back = f"{prefix}:back"
+            pending.callbacks[back] = back_value
+            row = [(localization.t(key="tgm.back"), back)]
 
             if optional:
-                row.append((f"↪ {localization.t(key='tgm.settings_skip')}", f"cfginput:{pending.token}:skip"))
+                skip = f"{prefix}:skip"
+                pending.callbacks[skip] = ""
+                row.append((f"↪ {localization.t(key='tgm.settings_skip')}", skip))
 
-            pending.hint_message_id = await bridge.send_immediate(text=text, reply_markup=build_inline_keyboard(rows=[row]))
+            rows.append(row)
+            pending.hint_message_id = await bridge.send_immediate(text=text, reply_markup=build_inline_keyboard(rows=rows))
         else:
             pending.hint_message_id = await bridge.send_immediate(text=text)
+
+        if pending.hint_message_id is None:
+            return None
 
         try:
             return await asyncio.wait_for(fut=future, timeout=600.0)
@@ -78,7 +106,9 @@ async def text_listener(
     if pending is None or pending.future.done():
         return False
 
-    pending.future.set_result(text.strip())
+    if pending.accepts_text:
+        pending.future.set_result(text.strip())
+
     return True
 
 

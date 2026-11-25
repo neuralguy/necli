@@ -143,8 +143,8 @@ class StreamRequestAdapter(ModelRequestPort):
 
                 self.ctx.diagnostics.record(level="INFO", event_name="api.request.end", message="Model request completed", values={"duration": duration, "ttfb": ttfb, "input_tokens": input_tokens, "output_tokens": output_tokens, "tool_calls": len(native_calls), "finish_reason": finish_reason})
 
+            await stream.on_text_complete(text=response)
             self.ctx.event_handler.emit(event=ModelResponseReceived(text=response, usage=usage or None, reasoning=reasoning, calls=tuple(native_calls)))
-            await stream.on_text_complete(response)
             await stream.drain_pending_executions()
             stream.stop(show_final=True)
 

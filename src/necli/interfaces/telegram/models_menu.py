@@ -188,7 +188,7 @@ async def flow_model_filter(cb, *, services: FrontendServices, bridge: TelegramB
     """Read and apply a model filter from Telegram"""
     _ = localization.t
     query = await ask_value(
-        hint_html=f"🔍 <b>{_(key='tgm.filter_btn')}</b>\n{_(key='tgm.filter_hint')}",
+        hint_html=f"<b>{_(key='tgm.filter_btn')}</b>\n{_(key='tgm.filter_hint')}",
         bridge=bridge,
         state=state,
         localization=localization,

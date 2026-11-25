@@ -78,6 +78,7 @@ def test_reflect_prints_full_prompt_before_model_execution(monkeypatch, use_help
         interaction_port=object(),
         interrupt_controller=object(),
         telegram_interactions=None,
+        telegram_bridge=None,
     )
     console = SimpleNamespace(print=lambda renderable: print_static(renderable=renderable))
     monkeypatch.setattr(target=slash_handler, name="Console", value=lambda: console)

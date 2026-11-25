@@ -25,10 +25,11 @@ from necli.infrastructure.tools.search_sessions import SearchSessionsTool
 from necli.infrastructure.tools.shell import ShellTool
 from necli.infrastructure.tools.skill_tool import SkillTool
 from necli.infrastructure.tools.tasks import TasksTool
+from necli.infrastructure.tools.telegram_send import create_telegram_send_tool
 
 if TYPE_CHECKING:
     from necli.core.ports.background import BackgroundProcessControl
-    from necli.core.ports.interaction import UserInteractionPort
+    from necli.core.ports.interaction import FileDeliveryPort, UserInteractionPort
     from necli.core.ports.session import SessionRepository
 
 
@@ -63,9 +64,13 @@ class RegistryRunToolServicesFactory:
         self.background_process_control = background_process_control
         self.subagent_handler_factory = subagent_handler_factory
 
-    def __call__(self, *, context, model, interaction: UserInteractionPort | None, background: bool) -> RunToolServices:
+    def __call__(self, *, context, model, interaction: UserInteractionPort | None, background: bool, file_delivery: FileDeliveryPort | None = None) -> RunToolServices:
         """Produce independent executor/catalog registrations for current run state."""
         registry = self.registry.copy()
+
+        if file_delivery is not None and file_delivery.can_send_files():
+            registry.register(tool=create_telegram_send_tool(delivery=file_delivery))
+
         catalog = RegistryToolCatalog(registry=registry, settings=self.settings)
         mode = AgentMode(value=context.mode)
         executor = RegistryToolExecutor(

@@ -379,8 +379,11 @@ def format_reasoning(text: str) -> str | None:
     if not normalized_text:
         return None
 
-    return (
-        f"💭 <i>Thinking</i>\n<blockquote>"
-        f"{html_escape(text=trunc(text=normalized_text, limit=_MAX_OUTPUT))}"
-        f"</blockquote>"
-    )
+    body = html_escape(text=trunc(text=normalized_text, limit=_MAX_OUTPUT))
+    rendered = f"💭 <i>Thinking</i>\n<blockquote>{body}</blockquote>"
+
+    if len(rendered) > 4096:
+        body = html_escape(text=trunc(text=normalized_text, limit=800))
+        rendered = f"💭 <i>Thinking</i>\n<blockquote>{body}</blockquote>"
+
+    return rendered

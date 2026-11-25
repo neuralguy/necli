@@ -15,7 +15,7 @@ from necli.application.agent.stream_execution import StreamAwareExecutor
 from necli.application.agent.stream_request import StreamRequestAdapter
 from necli.application.diagnostics import NullDiagnosticSink
 from necli.core.models.agent import TokenUsage
-from necli.core.models.agent_events import ModelResponseReceived
+from necli.core.models.agent_events import ModelResponseReceived, StreamChunkReceived
 from necli.core.models.messages import ModelMessage
 from necli.core.models.provider_messages import HumanMessage
 from necli.core.models.request import GenerationParameters, ImageInput, ModelRequest
@@ -156,7 +156,9 @@ def test_request_forwards_canonical_fields_and_completed_overrides_stale_metadat
         "cache_read_tokens": 2,
         "cache_read_factor": 0.1,
     }
-    assert len([event for event in events if isinstance(event, ModelResponseReceived)]) == 1
+    visible_events = [event for event in events if isinstance(event, (StreamChunkReceived, ModelResponseReceived))]
+    assert [event.text for event in visible_events] == ["partial", "canonical", "canonical"]
+    assert isinstance(visible_events[-1], ModelResponseReceived)
 
 
 def test_send_reports_empty_finish_reason_when_completion_has_none(tmp_path):

@@ -13,6 +13,7 @@ class _Bridge:
         self.sent = []
         self.streamed = []
         self.finished = []
+        self.reasoning = None
         self.status = []
 
     def send(self, *, text):
@@ -23,9 +24,10 @@ class _Bridge:
         """Record a stream preview"""
         self.streamed.append(text)
 
-    def finish_stream(self, *, text):
+    def finish_stream(self, *, text, reasoning=None):
         """Record final rendering and request normal delivery"""
         self.finished.append(text)
+        self.reasoning = reasoning
         return False
 
     def update_task_status(self, **values):
@@ -100,11 +102,13 @@ def test_handler_instances_keep_injected_state_separate():
     second.emit(event=AgentNotice(code="notice", parameters={}))
 
     assert first_bridge.finished == [first_bridge.sent[0]]
-    assert second_bridge.finished == [second_bridge.sent[1]]
+    assert second_bridge.finished == [second_bridge.sent[0]]
+    assert first_bridge.reasoning is None
+    assert second_bridge.reasoning == "💭 <i>Thinking</i>\n<blockquote>thought</blockquote>"
     assert len(first_bridge.sent) == 2
-    assert len(second_bridge.sent) == 3
+    assert len(second_bridge.sent) == 2
     assert "first" in first_bridge.sent[0]
-    assert "second" in second_bridge.sent[1]
+    assert "second" in second_bridge.sent[0]
     assert first_bridge.sent[-1].endswith("one")
     assert second_bridge.sent[-1].endswith("two")
     assert first_localization is not second_localization

@@ -43,7 +43,8 @@ class FakeProvider:
         """Return one non-streaming response"""
         self.calls.append((messages, options))
         return AIMessageChunk(
-            content="answer", usage_metadata={"input_tokens": 5, "output_tokens": 3}
+            content="answer", additional_kwargs={"reasoning_content": "thinking"},
+            usage_metadata={"input_tokens": 5, "output_tokens": 3},
         )
 
     def spend_usage(self, usage):
@@ -108,7 +109,9 @@ def test_provider_transport_non_streaming_and_billing_toggle():
     request = ModelRequest(messages=(), system_prompt="", stream=False, bill_usage=False)
     events = asyncio.run(_collect(conversation=conversation, request=request))
 
-    assert [event.text for event in events if isinstance(event, TextDelta)] == ["answer"]
+    assert [event for event in events if isinstance(event, (ReasoningDelta, TextDelta))] == [
+        ReasoningDelta(text="thinking"), TextDelta(text="answer"),
+    ]
     assert isinstance(events[-1], Completed)
     assert provider.calls[0][1] == {"pro": False, "fast": False}
     assert provider.billed == []

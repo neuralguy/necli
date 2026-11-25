@@ -181,11 +181,8 @@ async def route_callback(
     if data.startswith("cfginput:"):
         pending = state.pending
 
-        if pending is not None and pending.token and not pending.future.done():
-            if data == f"cfginput:{pending.token}:back":
-                pending.future.set_result(None)
-            elif data == f"cfginput:{pending.token}:skip":
-                pending.future.set_result("")
+        if pending is not None and not pending.future.done() and data in pending.callbacks:
+            pending.future.set_result(pending.callbacks[data])
 
         return
 

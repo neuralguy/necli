@@ -1,4 +1,3 @@
-import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import TYPE_CHECKING
@@ -1189,23 +1188,7 @@ async def _api_add_menu(*, services: FrontendServices, shell: "Shell", ui: UiDep
     if not base_url:
         return
 
-    # Match characters outside the lowercase provider identifier alphabet
-    pid = re.sub(r"[^a-z0-9_-]", "", name.lower().replace(" ", "_"))
-
-    if not pid:
-        pid = "custom"
-
-    service.execute(
-        command=ProviderCommand(
-            provider_id=pid,
-            action="template_create",
-            values={
-                "template_id": template.id,
-                "name": name,
-                "base_url": base_url,
-            },
-        )
-    )
+    service.create_custom_provider(name=name, template_id=template.id, base_url=base_url)
 
 
 async def _connect_oauth_provider(provider_service, *, shell: "Shell", ui: UiDependencies) -> None:

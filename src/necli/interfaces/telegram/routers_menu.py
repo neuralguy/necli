@@ -194,7 +194,7 @@ async def toggle_router(cb, router_id: str, *, services: FrontendServices, bridg
 
 async def rename_router_flow(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Read and apply a new router name"""
-    raw = await ask_value(hint_html=f"✏️ <b>{localization.t(key='tgm.rename_btn')}</b>\n{localization.t(key='tgm.rename_hint')}", bridge=bridge, state=state, localization=localization)
+    raw = await ask_value(hint_html=f"<b>{localization.t(key='tgm.rename_btn')}</b>\n{localization.t(key='tgm.rename_hint')}", bridge=bridge, state=state, localization=localization)
 
     if raw is not None:
         value = raw.strip()
@@ -434,7 +434,7 @@ async def create_router_flow(cb, *, services: FrontendServices, bridge: Telegram
 
 async def flow_router_filter(cb, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Read and apply a router filter from Telegram"""
-    query = await ask_value(hint_html=f"🔍 <b>{localization.t(key='tgm.filter_btn')}</b>\n{localization.t(key='tgm.filter_hint')}", bridge=bridge, state=state, localization=localization)
+    query = await ask_value(hint_html=f"<b>{localization.t(key='tgm.filter_btn')}</b>\n{localization.t(key='tgm.filter_hint')}", bridge=bridge, state=state, localization=localization)
 
     if query is not None:
         normalized_query = query.strip()

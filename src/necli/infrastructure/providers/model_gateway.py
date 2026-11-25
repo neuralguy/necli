@@ -300,11 +300,6 @@ class ProviderModelConversation:
                 else:
                     result = await with_throttle_retry(coro_factory=lambda: self._provider.ainvoke(messages=messages, **options), event_sink=sink, on_retry_attempt=on_retry_attempt, retry_on_error=request.retry_on_error)
 
-                    text = content_to_text(content=result.content)
-
-                    if text:
-                        await on_text(value=text)
-
                 publish_model()
                 usage_info = _response_usage(response=result)
 
@@ -316,8 +311,6 @@ class ProviderModelConversation:
                 if usage_info and request.bill_usage:
                     self._provider.spend_usage(usage=usage_info)
 
-                usage = map_token_usage(value=usage_info)
-                queue.put_nowait(UsageUpdate(usage=usage))
                 raw_text = content_to_text(content=result.content)
                 calls = []
 
@@ -328,9 +321,15 @@ class ProviderModelConversation:
                 response_metadata = result.response_metadata
                 reasoning = result.additional_kwargs.get("reasoning_content") or response_metadata.get("reasoning_content") or ""
 
-                if (not request.stream or not self._provider.streaming) and reasoning:
-                    on_reasoning(value=reasoning)
+                if not request.stream or not self._provider.streaming:
+                    if reasoning:
+                        on_reasoning(value=reasoning)
 
+                    if raw_text:
+                        await on_text(value=raw_text)
+
+                usage = map_token_usage(value=usage_info)
+                queue.put_nowait(UsageUpdate(usage=usage))
                 metadata = {"text": raw_text, "raw_text": raw_text, "tool_calls": calls, "reasoning_content": reasoning, "usage": usage_info, "finish_reason": response_metadata.get("finish_reason"), "stream_incomplete": bool(response_metadata.get("stream_incomplete", False))}
                 metadata["usage_metadata"] = dict(result.usage_metadata)
                 queue.put_nowait(Completed(message=map_model_message(result=metadata), stop_reason=metadata["finish_reason"] or "", usage=usage, metadata=metadata))

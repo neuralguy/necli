@@ -86,7 +86,7 @@ async def show_effort(
     rows.append(back_row(target="menu:params", localization=localization))
     await bridge.edit_inline_message(
         callback_query=cb,
-        text=f"🎚 <b>{localization.t(key='tgm.par_effort')}</b>\n<i>{localization.t(key='tgm.current', value=_fmt_effort(v=current, localization=localization))}</i>",
+        text=f"<b>{localization.t(key='tgm.par_effort')}</b>\n<i>{localization.t(key='tgm.current', value=_fmt_effort(v=current, localization=localization))}</i>",
         reply_markup=build_inline_keyboard(rows=rows),
     )
 
@@ -296,7 +296,7 @@ async def create_role_flow(
     localization: Localization, user_prompts: UserPromptRepository,
 ) -> None:
     """Create a named role prompt"""
-    name = await ask_value(hint_html=f"🎭 <b>{localization.t(key='tgm.role_create_btn')}</b>\n{localization.t(key='tgm.role_name_hint')}", bridge=bridge, state=state, localization=localization)
+    name = await ask_value(hint_html=f"<b>{localization.t(key='tgm.role_create_btn')}</b>\n{localization.t(key='tgm.role_name_hint')}", bridge=bridge, state=state, localization=localization)
 
     if name is None or not name.strip():
         await show_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
@@ -326,7 +326,7 @@ async def delete_role_flow(
         return
 
     prompt = prompts[index]
-    answer = await ask_value(hint_html=f"🗑 <b>{localization.t(key='tgm.role_delete_btn')}</b>\n{localization.t(key='tgm.role_delete_hint')}\n<code>{escape_html(value=prompt.name)}</code>", bridge=bridge, state=state, localization=localization)
+    answer = await ask_value(hint_html=f"<b>{localization.t(key='tgm.role_delete_btn')}</b>\n{localization.t(key='tgm.role_delete_hint')}\n<code>{escape_html(value=prompt.name)}</code>", bridge=bridge, state=state, localization=localization)
 
     if answer == prompt.name:
         user_prompts.delete_user_prompt(name=prompt.name)

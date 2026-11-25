@@ -134,6 +134,43 @@ async def test_per_turn_factory_isolates_registrations_and_executes_echo(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_file_delivery_disappears_when_bot_disconnects(tmp_path):
+    """Keep delivery out of other turns and reject stale calls after shutdown"""
+    connected = False
+    sent = []
+
+    async def send_files(*, paths, as_photo):
+        """Record uploads that would have reached the frontend"""
+        sent.append((paths, as_photo))
+        return [42]
+
+    delivery = SimpleNamespace(can_send_files=lambda: connected, send_files=send_files)
+    registry = ToolRegistry()
+    factory = RegistryRunToolServicesFactory(registry=registry, settings=_Settings(), hooks=_Hooks(), diagnostics=_Diagnostics(), cancellation_factory=_Cancellation)
+    options = dict(
+        context=SimpleNamespace(mode="agent", event_handler=NullEventSink(), permission_policy=_Permissions()),
+        model=SimpleNamespace(provider_id="test", model_id="test"), interaction=None, background=False,
+    )
+    assert factory(**options, file_delivery=delivery).catalog.descriptors(mode=AgentMode.AGENT) == ()
+    connected = True
+    turn = factory(**options, file_delivery=delivery)
+    assert [tool.name for tool in turn.catalog.descriptors(mode=AgentMode.AGENT)] == ["telegram_send"]
+    assert factory(**options).catalog.descriptors(mode=AgentMode.AGENT) == ()
+    assert registry.names() == ()
+    connected = False
+    assert turn.catalog.descriptors(mode=AgentMode.AGENT) == ()
+    path = tmp_path / "stale.txt"
+    path.write_text(data="must not be uploaded", encoding="utf-8")
+    result = await turn.executor.execute(
+        call=ToolCall(tool_name="telegram_send", command="", args={"files": [{"path": str(path)}]}),
+        working_directory=tmp_path,
+    )
+    assert result.status == "error"
+    assert result.output == "Tool 'telegram_send' is not available in agent mode. Available tools: "
+    assert sent == []
+
+
+@pytest.mark.asyncio
 async def test_expand_result_uses_truncation_cache_without_cross_run_leaks(tmp_path):
     """Expand retained output through the composed executor and isolate run caches"""
     registry = ToolRegistry()

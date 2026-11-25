@@ -92,6 +92,72 @@ async def test_sender_stream_snapshots_and_long_final(monkeypatch, cancelled):
     assert not any(event['event_name'] == 'telegram.send_queue.drain_failed' for event in bridge.diagnostics.events)
 
 
+@pytest.mark.parametrize("kind", ["text", "finish"])
+async def test_reasoning_stream_keeps_its_place_before_answer_preview(monkeypatch, kind):
+    """Commit the latest reasoning to the first message without duplicating it"""
+    bridge, _ = await start_with_handler(monkeypatch=monkeypatch)
+    bot = FakeBot()
+    bridge._bot = bot
+    handler = handler_for(bridge=bridge, settings=bridge.services.settings)
+    first = "💭 <i>Thinking</i>\n<blockquote>Planning</blockquote>"
+    complete = "💭 <i>Thinking</i>\n<blockquote>Planning &amp; checking</blockquote>"
+
+    try:
+        bridge.begin_turn()
+        handler.emit(event=StreamChunkReceived(text="Planning", kind="reasoning"))
+        handler.emit(event=StreamChunkReceived(text="Answer preview", kind=kind))
+        await wait_for(bot=bot, predicate=lambda: len(bot.messages) == 2)
+        assert list(bot.messages.values()) == [first, "Answer preview"]
+
+        handler.emit(event=StreamChunkReceived(text="Planning & checking", kind="reasoning"))
+        handler.emit(event=ModelResponseReceived(text="Final answer", reasoning="Planning & checking"))
+        await wait_for(bot=bot, predicate=lambda: bot.messages.get(2) == "Final answer")
+        assert list(bot.messages.values()) == [complete, "Final answer"]
+        assert bot.sends == [first, "Answer preview"]
+    finally:
+        await bridge.stop()
+
+
+async def test_long_escaped_reasoning_stays_in_the_message_above_the_answer(monkeypatch):
+    """Keep even heavily escaped reasoning in one editable Telegram message"""
+    bridge, _ = await start_with_handler(monkeypatch=monkeypatch)
+    bot = FakeBot()
+    bridge._bot = bot
+    handler = handler_for(bridge=bridge, settings=bridge.services.settings)
+    reasoning = "Start " + "&" * 1500 + " end"
+
+    try:
+        bridge.begin_turn()
+        handler.emit(event=StreamChunkReceived(text="Start", kind="reasoning"))
+        handler.emit(event=StreamChunkReceived(text="Answer preview"))
+        await wait_for(bot=bot, predicate=lambda: len(bot.messages) == 2)
+        handler.emit(event=ModelResponseReceived(text="Final answer", reasoning=reasoning))
+        await wait_for(bot=bot, predicate=lambda: bot.messages.get(2) == "Final answer")
+        assert len(bot.messages) == 2
+        assert bot.messages[1].endswith(" end</blockquote>")
+        assert "&amp;" in bot.messages[1]
+    finally:
+        await bridge.stop()
+
+
+async def test_reasoning_first_available_at_completion_appears_above_answer(monkeypatch):
+    """Reuse the preview slot for reasoning that was not streamed by the provider"""
+    bridge, _ = await start_with_handler(monkeypatch=monkeypatch)
+    bot = FakeBot()
+    bridge._bot = bot
+    handler = handler_for(bridge=bridge, settings=bridge.services.settings)
+
+    try:
+        bridge.begin_turn()
+        handler.emit(event=StreamChunkReceived(text="Answer preview"))
+        await wait_for(bot=bot, predicate=lambda: bot.sends == ["Answer preview"])
+        handler.emit(event=ModelResponseReceived(text="Final answer", reasoning="Finalized thinking"))
+        await wait_for(bot=bot, predicate=lambda: bot.messages.get(2) == "Final answer")
+        assert list(bot.messages.values()) == ["💭 <i>Thinking</i>\n<blockquote>Finalized thinking</blockquote>", "Final answer"]
+    finally:
+        await bridge.stop()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streamed", [False, True])
 async def test_sender_retries_rate_limited_answer_before_following_messages(monkeypatch, streamed):

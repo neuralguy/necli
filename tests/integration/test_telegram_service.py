@@ -27,7 +27,7 @@ async def telegram_service_api():
     """Serve the Bot API and model wire protocol while observing live requests"""
     state = SimpleNamespace(
         updates=[], requests=asyncio.Queue(), outgoing=asyncio.Queue(), polling=asyncio.Event(),
-        preview_sent=asyncio.Event(), next_message=100, seen=[], files={},
+        preview_sent=asyncio.Event(), next_message=100, seen=[], files={}, uploads=asyncio.Queue(),
     )
 
     async def telegram(request):
@@ -58,6 +58,27 @@ async def telegram_service_api():
 
             if body["text"] == "Live preview":
                 state.preview_sent.set()
+        elif method == "sendMediaGroup":
+            photos = []
+            result = []
+
+            for item in json.loads(body["media"]):
+                upload = body[item["media"].removeprefix("attach://")]
+                photos.append((item["type"], upload.filename, upload.file.read()))
+                state.next_message += 1
+                result.append({"message_id": state.next_message, "date": 1, "chat": {"id": 9, "type": "private"}})
+
+            state.uploads.put_nowait((method, int(body["chat_id"]), photos))
+        elif method in {"sendPhoto", "sendDocument"}:
+            field = {"sendPhoto": "photo", "sendDocument": "document"}[method]
+            upload = body[body[field].removeprefix("attach://")]
+            state.uploads.put_nowait((method, int(body["chat_id"]), upload.filename, upload.file.read()))
+
+            if upload.filename == "rejected.txt":
+                return web.json_response(data={"ok": False, "error_code": 400, "description": "Bad Request: rejected fixture"}, status=400)
+
+            state.next_message += 1
+            result = {"message_id": state.next_message, "date": 1, "chat": {"id": 9, "type": "private"}}
         else:
             result = True
 
@@ -283,6 +304,35 @@ main()
         request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
         assert request["messages"][-1]["tool_call_id"] == "poll-fixture"
         assert request["messages"][-1]["content"] == "Q: Choose a fixture\nA: Alpha"
+        assert "telegram_send" in {tool["function"]["name"] for tool in request["tools"]}
+        photo_names = [f"pixel-{index}.png" for index in range(11)]
+
+        for name in photo_names:
+            (workspace / name).write_bytes(data=raster.getvalue())
+
+        (workspace / "rejected.txt").write_bytes(data=b"reject this upload")
+        outside = tmp_path / "outside.txt"
+        outside.write_bytes(data=b"outside workspace")
+        respond.set_result((tool_delta(name="telegram_send", identifier="send-fixture", arguments={"files": [
+            *({"path": name, "as": "photo"} for name in photo_names[:1]),
+            {"path": "missing.png", "as": "photo"},
+            *({"path": name, "as": "photo"} for name in photo_names[1:]),
+            {"path": "rejected.txt"}, {"path": str(outside)},
+        ]}), False))
+        assert await asyncio.wait_for(fut=state.uploads.get(), timeout=10) == (
+            "sendMediaGroup", 9, [("photo", name, raster.getvalue()) for name in photo_names[:10]],
+        )
+        assert await asyncio.wait_for(fut=state.uploads.get(), timeout=10) == ("sendPhoto", 9, photo_names[10], raster.getvalue())
+        assert await asyncio.wait_for(fut=state.uploads.get(), timeout=10) == ("sendDocument", 9, "rejected.txt", b"reject this upload")
+        assert await asyncio.wait_for(fut=state.uploads.get(), timeout=10) == ("sendDocument", 9, "outside.txt", b"outside workspace")
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["tool_call_id"] == "send-fixture"
+        first, missing, *photos, failure, document, status = request["messages"][-1]["content"].splitlines()
+        assert [line.partition(" (message ID: ")[0] for line in [first, *photos]] == [f"Sent {name!r}" for name in photo_names]
+        assert missing.partition(": ")[0] == "Failed 'missing.png'"
+        assert failure == "Failed 'rejected.txt': Bad Request: rejected fixture"
+        assert document.partition(" (message ID: ")[0] == f"Sent {str(outside)!r}"
+        assert status == "[exit 1]"
         respond.set_result((tool_delta(name="finish", identifier="finish-fixture", arguments={"text": "Fixture read and poll completed"}), False))
         await output_matching(state=state, match=lambda method, fields: fields["text"] == "Fixture read and poll completed")
 
@@ -300,8 +350,14 @@ main()
         release.touch()
         request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
         assert any("background-finished" in str(message.get("content", "")) for message in request["messages"])
-        respond.set_result(({"content": "Live preview"}, True))
-        await output_matching(state=state, match=lambda method, fields: fields["text"] == "Live preview and final")
+        thinking = "💭 <i>Thinking</i>\n<blockquote>Inspect the background result</blockquote>"
+        respond.set_result(({"reasoning_content": "Inspect the background result", "content": "Live preview"}, True))
+        answer_preview = "Live preview"
+        _, first = await output_matching(state=state, match=lambda method, fields: fields["text"] in (thinking, answer_preview))
+        assert first["text"] == thinking
+        preview_id, _ = await output_matching(state=state, match=lambda method, fields: method == "sendMessage" and fields["text"] == answer_preview)
+        answer_id, _ = await output_matching(state=state, match=lambda method, fields: fields["text"] == "Live preview and final")
+        assert answer_id == preview_id
 
         user_update(state=state, identifier=8, text="/start")
         _, controls = await output_matching(state=state, match=lambda method, fields: method == "sendMessage" and "keyboard" in json.loads(fields.get("reply_markup", "{}")))
@@ -356,7 +412,7 @@ main()
 
 @pytest.mark.skipif(condition=pty is None, reason="Terminal bridge requires a PTY")
 async def test_terminal_bridge_routes_tool_interactions_to_telegram(tmp_path, telegram_service_api):
-    """Answer an approval and a poll from a chat connected to a real terminal process"""
+    """Route interactions to the chat and expose identical tool schemas from both inputs"""
     state = telegram_service_api
     home = tmp_path / "home"
     workspace = tmp_path / "workspace"
@@ -405,6 +461,7 @@ main()
         assert request["messages"][-1]["content"] == (
             '<attachment name="drawing.svg">\n1: <svg><rect /></svg>\n</attachment>'
         )
+        telegram_tools = request["tools"]
         respond.set_result((tool_delta(name="read", identifier="read-fixture", arguments={"path": "sample.txt"}), False))
         message_id, approval = await output_matching(state=state, match=lambda method, fields: fields["text"] == "Allow read on sample.txt? Risk: read_only")
         allow, deny = json.loads(approval["reply_markup"])["inline_keyboard"][0]
@@ -422,8 +479,23 @@ main()
         request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
         assert request["messages"][-1]["tool_call_id"] == "poll-fixture"
         assert request["messages"][-1]["content"] == "Q: Which color?\nA: Blue"
+        assert "telegram_send" in {tool["function"]["name"] for tool in request["tools"]}
+        respond.set_result((tool_delta(name="telegram_send", identifier="bridge-send", arguments={"files": [{"path": "sample.txt"}]}), False))
+        assert await asyncio.wait_for(fut=state.uploads.get(), timeout=10) == ("sendDocument", 9, "sample.txt", b"local fixture content\n")
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["tool_call_id"] == "bridge-send"
         respond.set_result((tool_delta(name="finish", identifier="finish-fixture", arguments={"text": "Telegram interaction done"}), False))
         await output_matching(state=state, match=lambda method, fields: fields["text"] == "Telegram interaction done")
+        os.write(master, b"Send sample.txt to Telegram\r")
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["content"] == "Send sample.txt to Telegram"
+        assert request["tools"] == telegram_tools
+        respond.set_result((tool_delta(name="telegram_send", identifier="terminal-send", arguments={"files": [{"path": "sample.txt"}]}), False))
+        assert await asyncio.wait_for(fut=state.uploads.get(), timeout=10) == ("sendDocument", 9, "sample.txt", b"local fixture content\n")
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["tool_call_id"] == "terminal-send"
+        respond.set_result((tool_delta(name="finish", identifier="terminal-finish", arguments={"text": "Terminal upload done"}), False))
+        await output_matching(state=state, match=lambda method, fields: fields["text"] == "Terminal upload done")
     except (AssertionError, TimeoutError, asyncio.TimeoutError) as error:
         pytest.fail(f"{error!r}\n{output.decode(errors='replace')[-3000:]}", pytrace=False)
     finally:

@@ -180,11 +180,11 @@ async def add_provider_model_flow(cb, provider_id: str, *, services: FrontendSer
     _ = localization.t
     answers = await input_sequence(
         prompts=[
-            f"➕ <b>{_(key='tgm.pmodel_add')}</b>\n{_(key='tgm.pm_id_hint')}",
-            f"➕ <b>{_(key='tgm.pmodel_add')}</b>\n{_(key='tgm.pm_name_hint')}",
-            f"➕ <b>{_(key='tgm.pmodel_add')}</b>\n{_(key='tgm.pm_ctx_hint')}",
-            f"➕ <b>{_(key='tgm.pmodel_add')}</b>\n{_(key='tgm.pm_in_hint')}",
-            f"➕ <b>{_(key='tgm.pmodel_add')}</b>\n{_(key='tgm.pm_out_hint')}",
+            f"<b>{_(key='tgm.pmodel_add')}</b>\n{_(key='tgm.pm_id_hint')}",
+            f"<b>{_(key='tgm.pmodel_add')}</b>\n{_(key='tgm.pm_name_hint')}",
+            f"<b>{_(key='tgm.pmodel_add')}</b>\n{_(key='tgm.pm_ctx_hint')}",
+            f"<b>{_(key='tgm.pmodel_add')}</b>\n{_(key='tgm.pm_in_hint')}",
+            f"<b>{_(key='tgm.pmodel_add')}</b>\n{_(key='tgm.pm_out_hint')}",
         ],
         bridge=bridge,
         state=state,

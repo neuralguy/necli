@@ -28,6 +28,7 @@ class _FakeBridge:
         self.sent: list[str] = []
         self.streamed: list[str] = []
         self.finished: list[str | None] = []
+        self.reasoning: str | None = None
         self.recorded: list[tuple] = []
         self.status_updates: list[dict] = []
         self.typing_starts = 0
@@ -41,9 +42,10 @@ class _FakeBridge:
         """Record a stream preview"""
         self.streamed.append(text)
 
-    def finish_stream(self, *, text: str | None) -> bool:
+    def finish_stream(self, *, text: str | None, reasoning: str | None = None) -> bool:
         """Record final rendering and request normal delivery"""
         self.finished.append(text)
+        self.reasoning = reasoning
         return False
 
     def record_tool_result(self, call, result) -> None:
@@ -212,15 +214,16 @@ def test_mirror_cancelled_assistant_sends_partial_response() -> None:
     bridge_module._bridge = None
 
 
-def test_mirror_reasoning_sends_text() -> None:
-    bridge = _install_bridge()
+def test_model_response_finalizes_reasoning_even_without_answer() -> None:
+    """Keep reasoning from a model response that did not produce answer text"""
+    bridge = _FakeBridge()
     handler = _handler(bridge)
 
-    handler.mirror_reasoning(text="deep thought")
+    handler.emit(event=ModelResponseReceived(text="", reasoning="deep thought"))
 
-    assert len(bridge.sent) == 1
-    assert "deep thought" in bridge.sent[0]
-    bridge_module._bridge = None
+    assert bridge.finished == [None]
+    assert bridge.reasoning == "💭 <i>Thinking</i>\n<blockquote>deep thought</blockquote>"
+    assert bridge.sent == []
 
 
 def test_composite_fanout_is_independent() -> None:

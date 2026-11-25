@@ -104,9 +104,9 @@ async def add_key_flow(cb, provider_id: str, *, services: FrontendServices, brid
         state=state,
         localization=localization,
         prompts=[
-            f"🔑 <b>{_(key='tgm.key_add')}</b>\n{_(key='tgm.key_send_hint')}",
-            f"🔑 <b>{_(key='tgm.key_add')}</b>\n{_(key='tgm.key_name_hint')}",
-            f"🔑 <b>{_(key='tgm.key_add')}</b>\n{_(key='tgm.key_proxy_hint')}",
+            f"<b>{_(key='tgm.key_add')}</b>\n{_(key='tgm.key_send_hint')}",
+            f"<b>{_(key='tgm.key_add')}</b>\n{_(key='tgm.key_name_hint')}",
+            f"<b>{_(key='tgm.key_add')}</b>\n{_(key='tgm.key_proxy_hint')}",
         ]
     )
 

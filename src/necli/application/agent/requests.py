@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from necli.core.models.agent import UserRequest
 from necli.core.ports.events import EventSink
+from necli.core.ports.interaction import FileDeliveryPort
 from necli.core.models.background import BackgroundTaskNotification
 
 
@@ -19,3 +20,4 @@ class AgentRunRequest:
     background_notifications: list[BackgroundTaskNotification] | None = None
     runtime_events: tuple[str, ...] = ()
     event_sink: EventSink | None = None
+    file_delivery: FileDeliveryPort | None = None

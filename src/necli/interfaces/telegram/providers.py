@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import math
+from urllib.parse import urlsplit
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.interfaces.shared.localization import Localization
 from necli.core.models.providers import ProviderCommand
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT, PAGINATED_PAGE_SIZE
-from necli.interfaces.telegram.menu_state import TelegramMenuState
-from necli.interfaces.telegram.input import ask_value, input_sequence
+from necli.interfaces.telegram.input import InputAction, ask_value, input_sequence
 from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard
 from necli.interfaces.telegram.menu_helpers import clamp_page
+from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.view_helpers import clip, escape_html
 
 
@@ -71,7 +73,7 @@ async def activate_model_runtime(
 
 
 async def show_providers(
-    cb,
+    cb=None,
     page: int = 0,
     *,
     services: FrontendServices,
@@ -79,7 +81,7 @@ async def show_providers(
     state: TelegramMenuState,
     localization: Localization,
 ) -> None:
-    """Display a paginated provider list"""
+    """Display a paginated provider list in a new or existing message"""
     _ = localization.t
     providers = _providers_list(providers=services.providers)
     active = services.settings.get(key="active_api")
@@ -122,11 +124,12 @@ async def show_providers(
         f"{len(providers)}</i>\n\n"
         f"{escape_html(value=_(key='tgm.providers_guide'))}"
     )
-    await bridge.edit_inline_message(
-        callback_query=cb,
-        text=text,
-        reply_markup=build_inline_keyboard(rows=rows),
-    )
+    keyboard = build_inline_keyboard(rows=rows)
+
+    if cb is None:
+        await bridge.send_immediate(text=text, reply_markup=keyboard)
+    else:
+        await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=keyboard)
 
 
 async def show_provider_detail(
@@ -369,7 +372,7 @@ async def delete_provider_flow(cb, provider_id: str, *, services: FrontendServic
         state=state,
         localization=localization,
         hint_html=(
-            f"🗑 <b>{_(key='tgm.pr_delete')}</b>\n"
+            f"<b>{_(key='tgm.pr_delete')}</b>\n"
             f"{_(key='tgm.pr_delete_hint')}:\n"
             f"<code>{escape_html(value=provider_id)}</code>"
         )
@@ -405,63 +408,98 @@ async def delete_provider_flow(cb, provider_id: str, *, services: FrontendServic
     await show_providers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
 
 
+def _is_provider_url(*, value: str) -> bool:
+    """Recognize an HTTP endpoint or base URL"""
+    try:
+        url = urlsplit(url=value)
+    except ValueError:
+        return False
+
+    return (
+        url.scheme in ("http", "https")
+        and bool(url.hostname)
+        and not (url.query or url.fragment)
+        and not any(character.isspace() for character in value)
+    )
+
+
 async def add_provider_flow(cb, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
-    """Read and create a provider configuration"""
+    """Collect a name, API format, URL and key before creating a provider"""
     _ = localization.t
-    answers = await input_sequence(
-        bridge=bridge,
-        state=state,
-        localization=localization,
-        prompts=[
-            f"➕ <b>{_(key='tgm.providers_title')}</b>\nid:",
-            f"➕ <b>{_(key='tgm.providers_title')}</b>\nname:",
-            f"➕ <b>{_(key='tgm.providers_title')}</b>\nbase_url:",
-            f"➕ <b>{_(key='tgm.providers_title')}</b>\ntype (openai/anthropic):",
-            f"➕ <b>{_(key='tgm.providers_title')}</b>\n{_(key='tgm.key_send_hint')}",
-        ]
-    )
+    templates = {template.id: template for template in services.providers.templates() if template.format_label_key}
+    format_choices = {key: f"🔌 {_(key=template.format_label_key)}" for key, template in templates.items()}
+    heading = f"<b>{_(key='api.add_title')}</b>"
+    steps = ("name", "format", "url", "key")
+    answers: dict[str, str] = {}
+    step_index = 0
+    valid_url = True
 
-    if answers is None:
-        await show_providers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+    while 0 <= step_index < len(steps):
+        step = steps[step_index]
+        choices = None
+
+        if step == "name":
+            prompt = f"{_(key='api.field_name')}:"
+        elif step == "format":
+            prompt = f"{_(key='api.select_type')}:"
+            choices = format_choices
+        elif step == "url":
+            template = templates[answers["format"]]
+            hint_key = "tgm.pr_add_url_openai"
+
+            if template.api_format == "anthropic":
+                hint_key = "tgm.pr_add_url_anthropic"
+
+            prompt = _(key=hint_key)
+
+            if not valid_url:
+                prompt = f"{_(key='tgm.pr_add_url_invalid')}\n{prompt}"
+        else:
+            prompt = _(key="tgm.key_send_hint")
+
+        value = await ask_value(
+            hint_html=f"{heading}\n{escape_html(value=prompt)}",
+            bridge=bridge,
+            state=state,
+            localization=localization,
+            inline=True,
+            optional=step == "key",
+            choices=choices,
+            back_value=InputAction.BACK,
+        )
+
+        if value is None:
+            break
+
+        if value is InputAction.BACK:
+            step_index -= 1
+            valid_url = True
+            continue
+
+        if step == "name" and not value:
+            continue
+
+        if step == "url":
+            valid_url = _is_provider_url(value=value)
+
+            if not valid_url:
+                continue
+
+        answers[step] = value
+        step_index += 1
+
+    if step_index == len(steps):
+        key = answers["key"]
+
+        if key == "-":
+            key = ""
+
+        provider = services.providers.create_custom_provider(
+            name=answers["name"], template_id=answers["format"], base_url=answers["url"], api_key=key,
+        )
+        state.spawn(coro=asyncio.to_thread(services.providers.sync_models, provider_id=provider.descriptor.id))
+
+        await show_providers(services=services, bridge=bridge, state=state, localization=localization)
         return
 
-    provider_id, name, base_url, provider_type, key = answers
-
-    if not provider_id or not base_url:
-        await show_providers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
-        return
-
-    template = _template_for_input(raw=provider_type, providers=services.providers)
-
-    if template is None:
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=_(key="api.type_invalid"),
-            show_alert=True,
-        )
-        await show_providers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
-        return
-
-    services.providers.execute(
-        command=ProviderCommand(
-            provider_id=provider_id,
-            action="template_create",
-            values={
-                "template_id": template.id,
-                "name": name or template.name or provider_id,
-                **template.defaults,
-                "base_url": base_url or template.base_url,
-                "models": [],
-            },
-        )
-    )
-
-    if key and key != "-":
-        services.providers.execute(
-            command=ProviderCommand(
-                provider_id=provider_id,
-                action="api_key",
-                values={"key": key.strip()},
-            )
-        )
     await show_providers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)

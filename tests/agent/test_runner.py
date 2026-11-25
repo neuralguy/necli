@@ -76,9 +76,9 @@ def test_factory_receives_current_state(tmp_path):
     calls = []
     run = make_test_run(tmp_path=tmp_path)
 
-    def factory(*, context, model, interaction, background):
+    def factory(*, context, model, interaction, background, file_delivery):
         """Capture exact current dependencies and return explicit tool services"""
-        calls.append((context, model, interaction, background))
+        calls.append((context, model, interaction, background, file_delivery))
         return RunToolServices(catalog=context.tool_catalog, executor=context.tool_executor)
 
     run.run_tools = factory
@@ -89,7 +89,7 @@ def test_factory_receives_current_state(tmp_path):
     run.replace_conversation(conversation=replacement)
     result = asyncio.run(run.execute(request=AgentRunRequest(request=UserRequest(text="hello"))))
     assert result.text == "replacement"
-    assert calls == [(run.context, replacement.selection, interaction, True)]
+    assert calls == [(run.context, replacement.selection, interaction, True, None)]
     assert run.context.api_session is replacement.session
     assert len(replacement.requests) == 1
     assert replacement.requests[0].system_prompt

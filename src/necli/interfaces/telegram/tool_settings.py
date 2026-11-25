@@ -73,7 +73,7 @@ async def show_permissions(*, panel: SettingsPanel, services: FrontendServices, 
 
         options = (("allow", "session"), ("allow", "process"), ("allow", "forever"), ("deny", "session"), ("deny", "forever"))
         buttons = [(f"🔐 {t(key=f'perms.{decision}_{scope}_long')}", partial(set_rule, decision=decision, scope=scope)) for decision, scope in options]
-        buttons.append((f"↺ {t(key='perms.reset_one')}", reset_tool))
+        buttons.append((t(key="perms.reset_one"), reset_tool))
         status = permissions.get_decision(tool=name)
         scope = permissions.get_scope(tool=name)
 

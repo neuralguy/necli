@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import AsyncExitStack
+from dataclasses import replace
 from uuid import uuid4
 
 from necli.application.attachment_context import append_attachment_context
@@ -124,7 +125,7 @@ class TelegramSession:
         if message_id is not None:
             await self.bridge.begin_user_task(text=preview, session=self.run.session, message_id=message_id, model=self.run.model)
 
-        await self.run.execute(request=request)
+        await self.run.execute(request=replace(request, file_delivery=self.bridge))
 
     async def _execute_turn(self, *, request: AgentRunRequest, message_id: str | None = None, preview: str = "") -> None:
         """Present, execute and persist an interruptible turn"""

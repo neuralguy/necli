@@ -104,7 +104,7 @@ class _SubsView:
         buffer = buffers[agent_index]
 
         header = (
-            f"🤖 <b>{self.owner.localization.t(key='tgm.sub_pinned')}</b> · {escape_html(value=tracker.name)} · {done}/{total}"
+            f"<b>{self.owner.localization.t(key='tgm.sub_pinned')}</b> · {escape_html(value=tracker.name)} · {done}/{total}"
         )
 
         if failed:

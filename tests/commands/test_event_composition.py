@@ -121,6 +121,7 @@ def test_reflect_executes_request_with_state_projection(monkeypatch):
         interrupt_controller=object(),
         model_routes=SimpleNamespace(action_uses_helper=lambda **kwargs: False),
         telegram_interactions=None,
+        telegram_bridge=object(),
     )
 
     async def interrupt(**kwargs):
@@ -136,6 +137,7 @@ def test_reflect_executes_request_with_state_projection(monkeypatch):
     assert recorded == [(expected, "model")]
     assert received[0].request.text == expected
     assert received[0].event_sink.projection is state.projection
+    assert received[0].file_delivery is state.telegram_bridge
 
 
 def test_background_resume_connect_error_is_reported_and_closes_telegram_turn(monkeypatch):

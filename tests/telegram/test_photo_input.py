@@ -138,6 +138,7 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
         async def execute_agent(*, request):
             """Keep the turn active while inspecting real transport queues and status ownership"""
             assert request.request.text
+            assert request.file_delivery is bridge
 
             if source == "cli":
                 assert state.agent_run.interaction_port is state.interaction_port

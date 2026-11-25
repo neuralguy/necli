@@ -672,6 +672,7 @@ async def _handle_reflect(state: InteractiveState) -> None:
                     request=UserRequest(text=reflect_event),
                     is_continuation=state.msg_num > 1,
                     event_sink=presenter,
+                    file_delivery=state.telegram_bridge,
                 )
             )
         else:
@@ -685,6 +686,7 @@ async def _handle_reflect(state: InteractiveState) -> None:
                     request=UserRequest(text=reflect_event),
                     is_continuation=state.msg_num > 1,
                     event_sink=presenter,
+                    file_delivery=state.telegram_bridge,
                 )
             )
 

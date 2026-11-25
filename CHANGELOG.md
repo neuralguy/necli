@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.40.0] — 2026-11-25
+
+Version 3.40 turns Telegram into a two-way channel with outbound media and a simplified provider setup flow
+
+### Added
+
+- **Photo and file sending to Telegram**, including grouped photo albums
+- **Sending to Telegram from the terminal session**, so a running terminal agent can push output to the chat
+
+### Changed
+
+- **Provider creation in Telegram was simplified**: the provider menu is sent right after a key is saved, models load silently, and the tools item has a shorter label
+
+### Fixed
+
+- Fixed double icons and the ordering of thoughts in Telegram messages
+- Fixed missing spacing before the input hint
+
 ## [3.39.1] — 2026-11-25
 
 Version 3.39.1 consolidates prompt structure, moves subagent result persistence off the critical path, and speeds up headless startup
