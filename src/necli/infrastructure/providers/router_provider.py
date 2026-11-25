@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, aclosing
 from contextvars import Context, ContextVar, copy_context
 
+import httpx
 import tiktoken
 
 from necli.core.model_mapper import content_to_text
@@ -28,6 +29,7 @@ class RouterProvider(BaseProvider):
         route_resolver: Callable[..., BaseProvider],
         timeout_seconds: float | None = None, mode: str = "sequential",
         decision_route: dict | None = None, routing_hint: str = "",
+        decision_kind: str = "model", jev_api_key: str = "",
         decision_resolver: Callable[..., tuple[BaseProvider, int]] | None = None,
         **provider_kwargs,
     ) -> None:
@@ -39,6 +41,8 @@ class RouterProvider(BaseProvider):
         self.mode = mode
         self.decision_route = decision_route
         self.routing_hint = routing_hint
+        self.decision_kind = decision_kind
+        self.jev_api_key = jev_api_key
         self.decision_resolver = decision_resolver
         self.route_resolver = route_resolver
         self.provider_kwargs = dict(provider_kwargs)
@@ -59,6 +63,35 @@ class RouterProvider(BaseProvider):
     async def _automatic_routes(self, *, messages: list[BaseMessage]) -> list[dict]:
         """Choose one turn-wide candidate with the strongest model as decision fallback"""
         try:
+            if self.decision_kind == "jev":
+                conversation = "\n".join(
+                    f"{message.role}: {content_to_text(content=message.content)}"
+                    for message in messages if message.role != "system"
+                )
+                encoding = tiktoken.get_encoding(encoding_name="cl100k_base")
+                conversation = encoding.decode(tokens=encoding.encode(text=conversation, disallowed_special=())[-3000:])
+                criteria = {
+                    str(index + 1): f"{route['provider_id']}/{route['model_id']}, strength rank {index + 1} of {len(self.routes)}"
+                    for index, route in enumerate(self.routes)
+                }
+                async with httpx.AsyncClient(**self._http_client_kwargs(dynamic_timeout=self.timeout_seconds or 30)) as client:
+                    response = await client.post(
+                        url="https://api.typesafe.ai/v1/systemone",
+                        headers={"Authorization": f"Bearer {self.jev_api_key}"},
+                        json={"model": "jev-latest", "state": conversation, "questions": {"route": {
+                            "type": "choice",
+                            "instructions": f"Choose the best model for the task. Candidates are ranked strongest to weakest. {self.routing_hint}",
+                            "criteria": criteria,
+                        }}},
+                    )
+                    response.raise_for_status()
+                    answer = response.json()["answers"]["route"]
+
+                if answer["type"] != "choice" or answer["choice"] not in criteria:
+                    raise ValueError("Invalid Jev decision")
+
+                return [self.routes[int(answer["choice"]) - 1]]
+
             if self.decision_resolver is None:
                 raise ValueError("Router decision resolver is unavailable")
 
@@ -113,7 +146,10 @@ class RouterProvider(BaseProvider):
             logger.debug(f"Router {self.router_id} selected candidate {index + 1}")
             return [self.routes[index]]
         except Exception as error:
-            logger.warning(f"Router {self.router_id} decision failed, using strongest model: {error!r}")
+            if self.decision_kind == "jev":
+                logger.warning(f"Router {self.router_id} Jev decision failed, using strongest model")
+            else:
+                logger.warning(f"Router {self.router_id} decision failed, using strongest model: {error!r}")
             return self.routes[:1]
 
     async def _attempt(

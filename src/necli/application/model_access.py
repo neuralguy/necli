@@ -40,6 +40,7 @@ class ApplicationModelAccess:
             metadata={"provider_tools": tuple(tools)},
             stream=on_chunk is not None,
             bill_usage=False,
+            report_round_model=False,
             generation_options=generation_options or {},
             event_sink=event_sink,
         )

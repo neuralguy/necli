@@ -205,7 +205,9 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
         if router["mode"] == "automatic":
             decision_label = translate(key="routers.use_helper")
 
-            if router["decision_route"] is not None:
+            if router.get("decision_kind") == "jev":
+                decision_label = "Jev"
+            elif router["decision_route"] is not None:
                 decision_label = _route_title(route=router["decision_route"], services=services, ui=ui)[0]
 
             items.extend([
@@ -330,7 +332,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
         if choice == route_count + 4:
             available = _available_routes(services=services)
             selected = await card_menu(
-                items=[{"label": translate(key="routers.use_helper")}, {"label": translate(key="routers.choose_decision_model")}],
+                items=[{"label": translate(key="routers.use_helper")}, {"label": translate(key="routers.choose_decision_model")}, {"label": "Jev"}],
                 title=translate(key="routers.decision_model"), framed=True, shell=shell, ui=ui,
             )
 
@@ -350,7 +352,20 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
 
                 decision_route = available[model_index][0]
 
-            services.providers.execute(command=ProviderCommand(provider_id=router_id, values={"decision_route": decision_route}, action="router_settings"))
+            values = {"decision_route": decision_route, "decision_kind": "model"}
+
+            if selected == 2:
+                key = await overlays.ask_text(label=translate(key="routers.jev_key"), password=True, shell=shell, ui=ui)
+
+                if key is None or (not key.strip() and not router.get("has_jev_api_key")):
+                    continue
+
+                values = {"decision_kind": "jev"}
+
+                if key.strip():
+                    values["jev_api_key"] = key.strip()
+
+            services.providers.execute(command=ProviderCommand(provider_id=router_id, values=values, action="router_settings"))
             _reload_routes(services=services)
             continue
 

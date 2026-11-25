@@ -471,8 +471,8 @@ class SubagentRenderer:
 
         right = f"{self.state_label()}{ui_for_render().get(path='symbols.separator')}{format_tokens(tokens=buffer.total_tokens)} tok"
 
-        if buffer.tool_events:
-            right += f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.tools_n', n=len(buffer.tool_events))}"
+        if buffer.tool_calls:
+            right += f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.tools_n', n=buffer.tool_calls)}"
 
         right += f"{ui_for_render().get(path='symbols.separator')}{format_duration(seconds=buffer.elapsed)}"
         left.truncate(max_width=max(4, width - visible_width(s=right) - 1), overflow="ellipsis")

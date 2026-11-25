@@ -381,18 +381,25 @@ async def stream_with_throttle_retry(
         stream = astream_factory()
         iterator = stream.__aiter__()
         stream_idle = False
+        terminal_deadline = None
         preview_started = False
         confirmed_indexes: set[int] = set()
 
         try:
             while True:
+                chunk_timeout = idle_timeout
+
+                if terminal_deadline is not None:
+                    chunk_timeout = min(chunk_timeout, max(0.0, terminal_deadline - asyncio.get_running_loop().time()))
+
                 try:
-                    chunk = await asyncio.wait_for(iterator.__anext__(), timeout=idle_timeout)
+                    chunk = await asyncio.wait_for(fut=iterator.__anext__(), timeout=chunk_timeout)
                 except StopAsyncIteration:
                     break
                 except asyncio.TimeoutError:
-                    stream_idle = True
+                    stream_idle = terminal_deadline is None
                     break
+
                 saw_chunk = True
                 tc_chunks = getattr(chunk, "tool_call_chunks", None)
                 if tc_chunks:
@@ -432,6 +439,10 @@ async def stream_with_throttle_retry(
                 response_meta = getattr(chunk, "response_metadata", None) or {}
                 if isinstance(response_meta, dict):
                     merged_response_metadata.update(response_meta)
+
+                    if terminal_deadline is None and (response_meta.get("stream_complete") or response_meta.get("finish_reason") is not None):
+                        terminal_deadline = asyncio.get_running_loop().time() + 1.0
+
                 usage = getattr(chunk, "usage_metadata", None) or {}
                 if usage:
                     latest_usage = usage

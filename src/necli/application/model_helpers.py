@@ -3,11 +3,16 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from necli.application.diagnostics import emit
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.events import EventSink
 from necli.core.models.agent import ModelSelection
-from necli.core.models.provider_messages import HumanMessage
+from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
+from necli.core.models.mode import AgentMode
+from necli.core.models.tools import ToolCall
+from necli.application.tools.model_schemas import model_tool_schemas
 from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import Completed, Failed
 from necli.application.conversation import ApiSession
@@ -27,8 +32,13 @@ class ModelHelperService:
         self._build_poke_prompt = build_poke_prompt
         self._build_recap_prompt = build_recap_prompt
         self._image_description_prompt = image_description_prompt
+        self._poke_tools = None
 
-    async def _invoke(self, *, route, content: object, stream: bool = False, options: dict | None = None) -> Completed:
+    def configure_poke_tools(self, *, catalog, executor, working_directory):
+        """Bind an isolated executor for side questions"""
+        self._poke_tools = (catalog, executor, Path(working_directory))
+
+    async def _invoke(self, *, route, content: object, stream: bool = False, options: dict | None = None, event_sink: EventSink | None = None, native_messages: tuple | None = None, tools: tuple = ()) -> Completed:
         """Send one isolated user message and return its terminal completion"""
         conversation = self._session.gateway.open(
             selection=ModelSelection(provider_id=route.provider_id, model_id=route.model_id)
@@ -37,10 +47,12 @@ class ModelHelperService:
             request=ModelRequest(
                 messages=(),
                 system_prompt="",
-                native_messages=(HumanMessage(content=content),),
+                native_messages=native_messages or (HumanMessage(content=content),),
+                metadata={"provider_tools": tools},
                 generation_options=options or {},
                 stream=stream,
                 bill_usage=True,
+                event_sink=event_sink,
             )
         )
 
@@ -115,17 +127,70 @@ class ModelHelperService:
         emit(sink=self._diagnostics, level="info", event_name="API recap done", message=f"API recap done: {len(text)} chars in {round(time.monotonic() - started, 1)}s")
         return text
 
-    async def poke(self, question: str, context_block: str = "") -> tuple[str, str]:
+    async def poke(self, question: str, context_block: str = "", *, event_sink: EventSink | None = None) -> tuple[str, str]:
         """Create a mascot reply and remove a leading emotion tag"""
         route = self._routes.effective_action_route(
             action="poke", main_provider=self._session.provider_id, main_model=self._session.model_id
         )
         emit(sink=self._diagnostics, level="info", event_name="API poke", message=f"API poke: provider={route.provider_id} model={route.model_id}")
+        prompt = self._build_poke_prompt(question=question, context_block=context_block)
+        allowed = {"read", "grep", "shell", "web_search", "web_fetch"}
+        descriptors = ()
+
+        if self._poke_tools is not None:
+            catalog, executor, working_directory = self._poke_tools
+            descriptors = tuple(d for d in catalog.descriptors(mode=AgentMode.AGENT) if d.name in allowed)
+
+        available = {d.name for d in descriptors}
         result = await self._invoke(
-            route=route,
-            content=self._build_poke_prompt(question=question, context_block=context_block),
-            options={"max_tokens": 500},
+            route=route, content=prompt, options={"max_tokens": 500}, event_sink=event_sink,
+            tools=tuple(model_tool_schemas(descriptors=descriptors)),
         )
+        calls = list(result.metadata.get("tool_calls", ()) or ())
+
+        if calls:
+            messages = [
+                HumanMessage(content=prompt),
+                AIMessage(
+                    content=result.metadata.get("text", ""), tool_calls=calls,
+                    additional_kwargs={"reasoning_content": result.metadata.get("reasoning_content", "")},
+                ),
+            ]
+
+            for index, raw in enumerate(calls):
+                name = raw.get("name", "")
+                args = raw.get("args")
+
+                if index >= 5:
+                    output = "[error] Maximum of five tool calls per /poke."
+                elif name not in available:
+                    output = f"[error] Tool '{name}' is not available for /poke."
+                elif not isinstance(args, dict):
+                    output = "[error] Invalid tool arguments."
+                else:
+                    command = name
+
+                    if name == "shell":
+                        command = args.get("command", "")
+
+                    call = ToolCall(tool_name=name, command=command, args=dict(args), id=raw.get("id") or "")
+
+                    try:
+                        outcome = await executor.execute(call=call, working_directory=working_directory)
+                        output = outcome.output
+
+                        if outcome.status == "error":
+                            output = f"[error exit={outcome.exit_code}]\n{output}"
+                    except Exception as error:
+                        output = f"[error] {type(error).__name__}: {error}"
+
+                messages.append(ToolMessage(content=output, tool_call_id=raw.get("id") or "", name=name))
+
+            result = await self._invoke(route=route, content=prompt, native_messages=tuple(messages), options={"max_tokens": 500}, event_sink=event_sink)
+
+            if result.metadata.get("tool_calls"):
+                raise RuntimeError("/poke final response attempted additional tool calls")
+
         text = str(result.metadata.get("text", "")).strip()
         emotion = "neutral"
 

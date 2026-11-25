@@ -134,7 +134,9 @@ async def show_router_detail(cb, router_id: str, *, services: FrontendServices, 
         lines.append(escape_html(value=localization.t(key="routers.strength_order")))
         decision_label = localization.t(key="routers.use_helper")
 
-        if router["decision_route"] is not None:
+        if router.get("decision_kind") == "jev":
+            decision_label = "Jev"
+        elif router["decision_route"] is not None:
             decision_label = _route_title(route=router["decision_route"], services=services)
 
         lines.append(f"{localization.t(key='routers.decision_model')}: {escape_html(value=decision_label)}")
@@ -317,6 +319,7 @@ async def router_decision_flow(cb, router_id: str, *, services: FrontendServices
 
     labels = [localization.t(key="routers.decision_pick_prompt"), f"0. {localization.t(key='routers.use_helper')}"]
     labels.extend(f"{index + 1}. {escape_html(value=_route_title(route=route, services=services))}" for index, route in enumerate(available))
+    labels.append(f"{len(available) + 1}. Jev")
     hint = "\n".join(labels)
 
     while True:
@@ -327,16 +330,25 @@ async def router_decision_flow(cb, router_id: str, *, services: FrontendServices
 
         text = raw.strip()
 
-        if not text.isdecimal() or not 0 <= int(text) <= len(available):
+        if not text.isdecimal() or not 0 <= int(text) <= len(available) + 1:
             hint = f"{localization.t(key='routers.invalid_choice')}\n{hint}"
             continue
 
         route = None
+        values = {"decision_route": route, "decision_kind": "model"}
 
-        if int(text):
-            route = available[int(text) - 1]
+        if int(text) == len(available) + 1:
+            router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
 
-        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values={"decision_route": route}))
+            if router is None or not router.get("has_jev_api_key"):
+                hint = f"{localization.t(key='routers.jev_key_terminal')}\n{hint}"
+                continue
+
+            values = {"decision_kind": "jev"}
+        elif int(text):
+            values["decision_route"] = available[int(text) - 1]
+
+        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values=values))
         _refresh_router_runtime(services=services)
         break
 

@@ -332,7 +332,8 @@ def _compact_preview_content(
         phases = args["phases"]
 
         for index, phase in enumerate(iterable=phases, start=1):
-            implement = sum(task.get("role", "implement") != "scout" for task in phase["tasks"])
+            scout = sum(task.get("role", "implement") == "scout" for task in phase["tasks"])
+            implement = len(phase["tasks"]) - scout
             verify = sum(
                 task.get("role", "implement") != "scout" and task.get("check", False)
                 for task in phase["tasks"]
@@ -347,7 +348,7 @@ def _compact_preview_content(
             separator = ui_for_render().get(path="symbols.separator")
             rows.append(
                 Text(
-                    f"  {branch} {name}{separator}{len(phase['tasks'])}⌕"
+                    f"  {branch} {name}{separator}{scout}⌕"
                     f"{separator}{implement}⚒{separator}{verify}✓",
                     style=t(role="dim_text"),
                 )

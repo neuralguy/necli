@@ -80,7 +80,7 @@ class AgentRunFactory(Protocol):
         api_session: ApiSession | None = None,
         event_sink: EventSink | None = None,
         permission_policy: PermissionPolicy | None = None,
-        subagent_max_concurrency: int = 12,
+        subagent_max_concurrency: int = 30,
         interaction_port: UserInteractionPort | None = None,
         delivery: ModelDelivery | None = None,
         continuation: ContinuationFactory | None = None,

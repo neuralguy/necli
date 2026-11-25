@@ -104,8 +104,13 @@ class SubagentTool:
                     selected = task.preset_snapshot
                     if selected is None or selected.base != task.role:
                         raise ValueError(f"task {index}: invalid preset snapshot {task.preset!r}")
-                    if selected.model and selected.model != "main":
-                        if self.providers.resolve_model(query=selected.model) is None:
+                    if selected.model and selected.model != "main" and (not task.model or task.model == "default"):
+                        if selected.provider:
+                            provider = self.providers.get_provider(provider_id=selected.provider)
+
+                            if provider is None or not provider.enabled or not any(model.model_id == selected.model for model in provider.models):
+                                raise ValueError(f"task {index}: unknown preset model {selected.model!r} for provider {selected.provider!r}")
+                        elif self.providers.resolve_model(query=selected.model) is None:
                             raise ValueError(f"task {index}: unknown preset model {selected.model!r}")
         except ValueError as error:
             return ToolResult(name="subagent", status="error", exit_code=1, command=call.command,
@@ -115,16 +120,18 @@ class SubagentTool:
 
         for task in tasks:
             preset_model = None
+            preset_provider = None
 
             if task.preset:
                 preset = task.preset_snapshot
 
                 if preset is not None:
                     preset_model = preset.model
+                    preset_provider = preset.provider
 
             _, task_model = resolve_subagent_task_model(
                 requested_model=task.model, requested_provider=task.provider, preset_model=preset_model,
-                role=task.role, model_route=task.model_route, default_provider_id=self.model.provider_id,
+                preset_provider=preset_provider, role=task.role, model_route=task.model_route, default_provider_id=self.model.provider_id,
                 default_model_id=self.model.model_id, routes=self.routes, providers=self.providers,
             )
             task_models.append(task_model)

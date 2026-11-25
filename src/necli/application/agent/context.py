@@ -43,7 +43,7 @@ class AgentContext:
     plan_dir: str = ""
     event_handler: EventSink = field(default_factory=NullEventSink)
     permission_policy: PermissionPolicy | None = None
-    subagent_max_concurrency: int = 12
+    subagent_max_concurrency: int = 30
     interrupted: bool = False
     hard_interrupted: bool = False
     interrupt_level: int = 0

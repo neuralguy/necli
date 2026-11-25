@@ -60,8 +60,13 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
     cursor = 0
 
     while True:
+        model_label = preset.model or "default"
+
+        if preset.provider and preset.model:
+            model_label = f"{preset.provider}/{preset.model}"
+
         actions = [
-            {"label": ui.localization.t(key="presets.model_prompt"), "badge": preset.model or "default"},
+            {"label": ui.localization.t(key="presets.model_prompt"), "badge": model_label},
             {"label": ui.localization.t(key="params.reasoning_effort_title"), "badge": preset.effort},
             {"label": ui.localization.t(key="presets.tools")},
         ]
@@ -87,9 +92,9 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
             default_index = len(models)
             models.append(ModelConfigurationView(provider_id="", model_id="", display_name="default", context_window=0, input_price=0, output_price=0))
             labels.append("default")
-            current_provider = ""
+            current_provider = preset.provider or ""
 
-            if preset.model:
+            if preset.model and not current_provider:
                 resolved = services.providers.resolve_model(query=preset.model)
 
                 if resolved is not None:
@@ -108,7 +113,7 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
             )
 
             if selected is not None:
-                preset = service.configure(name=preset.name, model=models[selected].model_id or None, effort=preset.effort, tools=preset.tools)
+                preset = service.configure(name=preset.name, model=models[selected].model_id or None, provider=models[selected].provider_id, effort=preset.effort, tools=preset.tools)
         elif choice == 1:
             efforts = ["default", "low", "medium", "high", "xhigh", "max"]
             selected = await card_menu(items=[{"label": effort} for effort in efforts], title=ui.localization.t(key="params.reasoning_effort_title"), current=efforts.index(preset.effort), shell=shell, ui=ui)
@@ -165,7 +170,15 @@ async def agents_interactive(*, service: AgentPresetService, tools: ToolService,
 
         while True:
             presets = [preset for preset in service.list() if preset.system == (group == 0)]
-            items = [{"label": preset.name, "hint": preset.description, "badge": preset.model or "default"} for preset in presets]
+            items = []
+
+            for preset in presets:
+                model_label = preset.model or "default"
+
+                if preset.provider and preset.model:
+                    model_label = f"{preset.provider}/{preset.model}"
+
+                items.append({"label": preset.name, "hint": preset.description, "badge": model_label})
 
             if group == 1:
                 items.append({"label": ui.localization.t(key="presets.create"), "action": True})

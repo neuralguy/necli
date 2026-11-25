@@ -56,7 +56,7 @@ class ApplicationContainer:
         self.session_notes = session_notes
         self.file_state = file_state
 
-    def create_agent_run(self, *, provider_id: str, model_id: str, display_name: str, working_directory: str, mode: str = "agent", session: Session | None = None, api_session: ApiSession | None = None, event_sink: EventSink | None = None, permission_policy: PermissionPolicy | None = None, subagent_max_concurrency: int = 12, interaction_port: UserInteractionPort | None = None, delivery=None, continuation=None, working_round: Callable | None = None, background: bool = False) -> AgentRun:
+    def create_agent_run(self, *, provider_id: str, model_id: str, display_name: str, working_directory: str, mode: str = "agent", session: Session | None = None, api_session: ApiSession | None = None, event_sink: EventSink | None = None, permission_policy: PermissionPolicy | None = None, subagent_max_concurrency: int = 30, interaction_port: UserInteractionPort | None = None, delivery=None, continuation=None, working_round: Callable | None = None, background: bool = False) -> AgentRun:
         """Create a run with fresh per-run services"""
         sink = self.runtime.event_sink
 

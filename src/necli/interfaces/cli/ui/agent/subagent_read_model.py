@@ -60,6 +60,7 @@ class SubagentBuffer:
         self.streaming_text = ""
         self.response_history: dict[int, str] = {}
         self.tool_events: list[ToolEvent] = []
+        self.tool_calls = 0
         self.iteration = 0
         self.revision = 0
         self._on_change = None
@@ -90,6 +91,7 @@ class SubagentBuffer:
             "streaming_text": self.streaming_text,
             "response_history": self.response_history,
             "tool_events": [{**event.__dict__, "output": event.full_output or event.output} for event in self.tool_events[-MAX_TOOL_EVENTS:]],
+            "tool_calls": self.tool_calls,
             "iteration": self.iteration,
             "status": self.status,
             "error": self.error,
@@ -109,6 +111,7 @@ class SubagentBuffer:
         buffer.streaming_text = str(data.get("streaming_text", ""))
         buffer.response_history = {int(key): _bounded_response(str(value)) for key, value in list(data.get("response_history", {}).items())[-MAX_RESPONSE_HISTORY:]}
         buffer.tool_events = [ToolEvent(**{**event, "full_output": str(event.get("full_output", ""))[:MAX_TOOL_OUTPUT_CHARS], "output": str(event.get("output", ""))[:2000]}) for event in data.get("tool_events", [])[-MAX_TOOL_EVENTS:]]
+        buffer.tool_calls = int(data.get("tool_calls", len(data.get("tool_events", []))))
         buffer.iteration = int(data.get("iteration", 0))
         buffer.status = str(data.get("status", "error"))
         buffer.error = data.get("error")
@@ -204,9 +207,12 @@ class SubagentBuffer:
         """Record the start of one tool call"""
         self._mark_activity()
         self.status = "tools"
+        self.tool_calls += 1
         self.tool_events.append(ToolEvent(tool_name=tool_name, command=command, iteration=self.iteration, arguments=args))
+
         if len(self.tool_events) > MAX_TOOL_EVENTS:
             del self.tool_events[:-MAX_TOOL_EVENTS]
+
         self._changed()
 
     def on_tool_done(self, elapsed: float = 0.0, error: bool = False, output: str = "") -> None:

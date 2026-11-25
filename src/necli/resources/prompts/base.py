@@ -176,7 +176,7 @@ uninspected architecture or add speculative future work.
 SUBAGENTS_AGENT = """
 # Subagents: agent mode
 
-Delegate one bounded task when an independent context is useful: exploring, fixing 1 scoped bug, doing big but trivial work. Only one subagent run may be active at a time. Give implement a bounded objective, disjoint file ownership, relevant known context and nonempty measurable acceptance criteria.
+Delegate one bounded task when an independent context is useful: exploring, fixing 1 scoped bug, doing big but trivial work. Choose scout for independent research and implement for changes. Implement starts directly without an automatic scout. Only one subagent run may be active at a time. Give implement a bounded objective, disjoint file ownership, relevant known context and nonempty measurable acceptance criteria.
 
 Default worker tools: scout grep/read/web_search, implement grep/read/shell/patch_file/create_file/expand_tool_result. Workers cannot use cd or git.
 
@@ -196,7 +196,7 @@ The subagent tool accepts only phases. Example:
 Always specify each task's label, prompt, model and provider. Optional fields are role, acceptance, effort, code, check and depends_on. At most 100 public tasks per call. Phases are barriers - only explicit dependencies transfer results, not phase order. Build all known phases in one call unless scout findings are needed to define later tasks. Automatic workers do not change public indexes
 
 Public roles are scout and implement, including user roles based on them. Default role is implement
-Do not add redundant manual code scouts for an already well-defined implementation
+Choose scout when independent research is needed and implement when the task is ready for changes. Implement starts directly without an automatic scout. Use explicit dependencies to pass scout findings to implement
 
 Give implement one coherent objective, owned paths, known interfaces and nonempty observable acceptance criteria. Parallel implementers must not edit the same files, including tests
 

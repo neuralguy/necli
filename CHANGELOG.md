@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.18.0] — 2026-10-28
+
+Version 3.18 raises delegation throughput and adds tools to `/poke`
+
+### Added
+
+- **A dedicated `jev` selector for automatic model choice**
+- **Tools for `/poke`**, with errors and retries shown in the interface
+
+### Changed
+
+- **Subagent parallelism raised to 30**
+- **The mandatory scout before implementation was dropped**
+- A Python/Rust差异 audit and full-migration plan was recorded
+
+### Fixed
+
+- Fixed the subagent call counter in the interface
+- Fixed the model shown while waiting for subagents
+- Fixed a hang after the automatic verification verdict
+- Fixed provider selection for role models
+
 ## [3.17.1] — 2026-10-28
 
 Version 3.17.1 pins automatic routing for the whole turn and preserves transport state

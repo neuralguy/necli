@@ -526,7 +526,7 @@ class SubagentTracker:
         metrics = (
             f"{SubagentRenderer(buffer=buffer).state_label()}{ui_for_render().get(path='symbols.separator')}"
             f"{SubagentRenderer(buffer=buffer).token_metrics()}"
-            f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.calls_n', n=len(buffer.tool_events))}"
+            f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.calls_n', n=buffer.tool_calls)}"
             f"{ui_for_render().get(path='symbols.separator')}{self._fmt_clock(secs=buffer.elapsed)}"
         )
         left = f"{glyph} {ui_for_render().get(path='subagent.header_emoji')} {name}"
@@ -1112,7 +1112,7 @@ class AgentOverlay(Overlay):
             s=(
                 f"{SubagentRenderer(buffer=self._buffer).token_metrics()}"
                 f"{ui_for_render().get(path='symbols.separator')}"
-                f"{tr(key='subagent.calls_n', n=len(self._buffer.tool_events))}"
+                f"{tr(key='subagent.calls_n', n=self._buffer.tool_calls)}"
                 f"{ui_for_render().get(path='symbols.separator')}"
                 f"{self._tracker._fmt_clock(secs=self._buffer.elapsed)}"
             ),

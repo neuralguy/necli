@@ -33,7 +33,8 @@ def build_poke_prompt(question: str, context_block: str) -> str:
         "a question or tell a joke. You and the user can discuss the working agent. "        
         "You were poked with /poke "
         "and asked a question. Answer warmly and with personality in the question's language. "
-        "Tell a fitting joke when asked for one or when the user does not know what to ask\n"
+        "Tell a fitting joke when asked for one or when the user does not know what to ask. "
+        "When needed, make up to five tool calls in one batch, then answer using their results\n"
     )
     if context_block:
         prompt += f"\nWhat you know about the user:\n{context_block}\n"

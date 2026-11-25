@@ -245,7 +245,7 @@ class ApiConfiguration:
                 if item.get("parallel", False):
                     mode = "parallel"
 
-            routers.append({"id": router_id, "name": str(item.get("name") or router_id).strip() or router_id, "routes": routes, "enabled": bool(item.get("enabled", True)), "timeout_seconds": item.get("timeout_seconds"), "mode": mode, "decision_route": _normalize_router_route(route=item.get("decision_route")), "routing_hint": str(item.get("routing_hint", ""))})
+            routers.append({"id": router_id, "name": str(item.get("name") or router_id).strip() or router_id, "routes": routes, "enabled": bool(item.get("enabled", True)), "timeout_seconds": item.get("timeout_seconds"), "mode": mode, "decision_route": _normalize_router_route(route=item.get("decision_route")), "routing_hint": str(item.get("routing_hint", "")), "jev_api_key": str(item.get("jev_api_key", "")), "decision_kind": item.get("decision_kind", "model")})
 
         return routers
 
@@ -278,11 +278,11 @@ class ApiConfiguration:
                 routers = []
                 data["routers"] = routers
 
-            entry = {"id": router_id, "name": name.strip() or router_id, "routes": normalized, "enabled": True, "timeout_seconds": None, "mode": "sequential", "decision_route": None, "routing_hint": ""}
+            entry = {"id": router_id, "name": name.strip() or router_id, "routes": normalized, "enabled": True, "timeout_seconds": None, "mode": "sequential", "decision_route": None, "routing_hint": "", "decision_kind": "model", "jev_api_key": ""}
             existing = self.get_router(router_id=router_id)
 
             if existing is not None:
-                entry.update({key: existing[key] for key in ("enabled", "timeout_seconds", "mode", "decision_route", "routing_hint")})
+                entry.update({key: existing[key] for key in ("enabled", "timeout_seconds", "mode", "decision_route", "routing_hint", "decision_kind", "jev_api_key")})
 
             for index, router in enumerate(routers):
                 if isinstance(router, dict) and router.get("id") == router_id:
@@ -296,7 +296,7 @@ class ApiConfiguration:
 
     def set_router_settings(self, *, router_id: str, **values: Any) -> bool:
         """Update supplied router execution settings without resetting other fields"""
-        if values.keys() - {"timeout_seconds", "mode", "decision_route", "routing_hint"}:
+        if values.keys() - {"timeout_seconds", "mode", "decision_route", "routing_hint", "decision_kind", "jev_api_key"}:
             raise ValueError("Unknown router setting")
 
         timeout_seconds = values.get("timeout_seconds")
@@ -306,6 +306,9 @@ class ApiConfiguration:
 
         if "mode" in values and values["mode"] not in {"sequential", "parallel", "automatic"}:
             raise ValueError("Unknown router mode")
+
+        if "decision_kind" in values and values["decision_kind"] not in {"model", "jev"}:
+            raise ValueError("Unknown decision kind")
 
         if values.get("decision_route") is not None:
             route = _normalize_router_route(route=values["decision_route"])
@@ -325,7 +328,7 @@ class ApiConfiguration:
                 if isinstance(router, dict) and router.get("id") == router_id:
                     normalized = self.get_router(router_id=router_id)
                     router.pop("parallel", None)
-                    router.update({key: normalized[key] for key in ("mode", "decision_route", "routing_hint")})
+                    router.update({key: normalized[key] for key in ("mode", "decision_route", "routing_hint", "decision_kind", "jev_api_key")})
                     router.update(values)
                     self._save_apis(data=data)
                     return True

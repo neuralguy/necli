@@ -119,6 +119,6 @@ def create_headless_run(*, services: HeadlessRunDependencies | FrontendServices,
             decision_lookup=permissions.get_decision,
             confirmation_policy=_DenyConfirmationPolicy(),
         ),
-        subagent_max_concurrency=services.settings.get(key="subagent.max_concurrency", default=12),
+        subagent_max_concurrency=services.settings.get(key="subagent.max_concurrency", default=30),
         interaction_port=UnsupportedInteractionPort(),
     )

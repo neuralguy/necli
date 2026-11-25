@@ -5,6 +5,7 @@ import necli.infrastructure.providers.model_catalog as model_catalog
 import base64
 import mimetypes
 import os
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from uuid import uuid4
@@ -74,6 +75,7 @@ from necli.infrastructure.session.token_counter import LocalTokenCounter
 from necli.infrastructure.skills.filesystem import FilesystemSkillRepository
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
+from necli.infrastructure.tools.shell import ShellTool
 from necli.infrastructure.update import RepositoryUpdateService
 from necli.resources.prompts import base
 from necli.infrastructure.persistence.user_prompts import FileUserPromptRepository
@@ -210,6 +212,27 @@ def _build_invocation(*, headless: bool):
         token_counter=token_counter, session_notes=FileSessionNotesRepository(),
         file_state=WorkspaceFileStateReader(),
     )
+    def poke_tools(*, permission_policy, working_directory):
+        """Create an isolated tool executor for a side question"""
+        private_registry = registry.copy()
+        private_catalog = RegistryToolCatalog(registry=private_registry, settings=settings)
+        scope = {"value": None}
+        shell = ShellTool(background=background)
+        registration = private_registry.get(name="shell")
+
+        if registration is not None:
+            private_registry.register(tool=replace(registration, handler=lambda *, call: shell.execute(
+                call=call, working_directory=Path(working_directory), cancel_source=scope["value"],
+            )))
+
+        executor = RegistryToolExecutor(
+            registry=private_registry, catalog=private_catalog, settings=settings,
+            permission_policy=permission_policy, event_sink=NullEventSink(), hooks=hooks,
+            diagnostics=diagnostics, cancellation_factory=cancel_factory, mode=AgentMode.AGENT,
+            handler_context=_handler_directory, bind_cancellation=lambda *, cancellation: scope.update(value=cancellation),
+        )
+        return private_catalog, executor
+
     if headless:
         lifecycle.initialize_data()
         return HeadlessInvocation(
@@ -258,7 +281,7 @@ def _build_invocation(*, headless: bool):
             provider_id=settings.get(key="active_api", default=""),
             model_id=settings.get(key="active_api_model", default=""),
         )).compress_history(compress_prompt=compress_prompt, action=action),
-        make_model_helpers=make_helpers,
+        make_model_helpers=make_helpers, make_poke_tools=poke_tools,
         memory_repository=memory, permissions=permissions,
         make_telegram_frontend=make_telegram_frontend,
         confirmation=TerminalPermissionConfirmation(permissions=permissions, diagnostics=diagnostics),

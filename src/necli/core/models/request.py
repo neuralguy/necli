@@ -43,5 +43,6 @@ class ModelRequest:
     generation_options: Mapping[str, Any] = field(default_factory=dict)
     stream: bool = True
     bill_usage: bool = True
+    report_round_model: bool = True
     event_sink: EventSink | None = None
     routing_state: dict[str, list[dict]] | None = None

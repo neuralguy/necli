@@ -45,6 +45,7 @@ class TerminalBootstrap:
     compression_generator: Callable[..., Awaitable[tuple[str, str]]]
     # Optional actions are supplied by composition; no hidden global fallback.
     make_model_helpers: Callable[..., object] | None = None
+    make_poke_tools: Callable[..., tuple] | None = None
     memory_repository: object = None
     permissions: object = None
     confirmation: PermissionPolicy | None = None
@@ -55,7 +56,7 @@ class TerminalBootstrap:
 
 def create_active_poke_runner(*, state, bootstrap: TerminalBootstrap, initial_session: ApiSession):
     """Bind /poke to the active model, never a stale startup ApiSession."""
-    async def poke_current_model(*, question: str, context_block: str = ""):
+    async def poke_current_model(*, question: str, context_block: str = "", event_sink=None):
         selected = getattr(state.agent_run, "model", None)
         provider_id = str(getattr(selected, "provider_id", "") or
                           bootstrap.settings.get(key="active_api", default="") or
@@ -66,7 +67,11 @@ def create_active_poke_runner(*, state, bootstrap: TerminalBootstrap, initial_se
         if not provider_id or not model_id:
             raise RuntimeError("No active API model is configured for /poke")
         session = bootstrap.make_api_session(provider_id=provider_id, model_id=model_id)
-        return await bootstrap.make_model_helpers(session=session).poke(question, context_block)
+        helpers = bootstrap.make_model_helpers(session=session)
+        if bootstrap.make_poke_tools is not None:
+            catalog, executor = bootstrap.make_poke_tools(permission_policy=state.permission_policy, working_directory=state.workdir)
+            helpers.configure_poke_tools(catalog=catalog, executor=executor, working_directory=state.workdir)
+        return await helpers.poke(question=question, context_block=context_block, event_sink=event_sink)
 
     return poke_current_model
 
@@ -182,7 +187,7 @@ def compose_agent_run(*, state: InteractiveState, api_session: ApiSession, provi
         session=state.session,
         api_session=api_session,
         permission_policy=state.permission_policy,
-        subagent_max_concurrency=ui_config.get(path="subagent.max_concurrency", default=12),
+        subagent_max_concurrency=ui_config.get(path="subagent.max_concurrency", default=30),
         interaction_port=state.interaction_port,
         delivery=LiveDelivery(),
         continuation=recorded_continuation,

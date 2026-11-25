@@ -14,14 +14,18 @@ def create_router_provider(
     if router is None or not router.get("routes"):
         raise ValueError(f"Router '{model_id}' is not configured")
 
-    return RouterProvider(
+    provider = RouterProvider(
         router_id=model_id,
         routes=router["routes"],
         timeout_seconds=router["timeout_seconds"],
         mode=router["mode"],
         decision_route=router["decision_route"],
         routing_hint=router["routing_hint"],
+        decision_kind=router["decision_kind"],
+        jev_api_key=router["jev_api_key"],
         decision_resolver=decision_resolver,
         route_resolver=route_resolver,
         **kwargs,
     )
+    provider._proxy = definition.proxy
+    return provider

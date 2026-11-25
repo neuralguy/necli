@@ -309,6 +309,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self.overlay: Overlay | None = None
         self._overlay_stack: list[Overlay] = []
         self._mascot_answer: str = ""
+        self._mascot_retry: str = ""
         self._mascot_question: str = ""
         self._mascot_complete: bool = False
         self._mascot_task: asyncio.Task[None] | None = None
@@ -413,6 +414,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             self._mascot_task = None
 
         self._mascot_answer = ""
+        self._mascot_retry = ""
         self._mascot_question = ""
         self._mascot_complete = False
         self._poke_pane.reset()
@@ -433,7 +435,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         dot_count = 1
 
         while self._mascot_question == question:
-            self._mascot_answer = f"{phrase}{'.' * dot_count}"
+            self._mascot_answer = f"{phrase}{self._mascot_retry}{'.' * dot_count}"
             self.invalidate()
             dot_count = dot_count % 3 + 1
             await asyncio.sleep(0.4)

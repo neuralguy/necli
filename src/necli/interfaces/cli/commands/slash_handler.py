@@ -7,6 +7,7 @@ from rich.markup import escape
 
 from necli.application.agent.lifecycle_operations import stop_background_subagent_tasks
 from necli.core.models.agent import UserRequest
+from necli.core.models.streaming import ModelRetryScheduled
 from necli.application.agent.requests import AgentRunRequest
 from necli.application.agent.interactive_lifecycle import LiveDelivery
 from necli.application.agent.interactive_services import recorded_continuation
@@ -170,6 +171,28 @@ async def handle_slash_result(act: SlashResult, state: InteractiveState) -> bool
     return True
 
 
+class PokeRetrySink:
+    """Display retry failures in the active mascot response"""
+
+    def __init__(self, *, shell: Shell, question: str, phrase: str) -> None:
+        """Bind retry events to one mascot request"""
+        self.shell = shell
+        self.question = question
+        self.phrase = phrase
+
+    def emit(self, event) -> None:
+        """Show a scheduled retry without waiting for the next animation frame"""
+        if isinstance(event, ModelRetryScheduled) and self.shell._mascot_question == self.question:
+            error_name = str(event.error)
+
+            if isinstance(event.error, Exception):
+                error_name = type(event.error).__name__
+
+            self.shell._mascot_retry = f" ({event.attempt}/{event.total} {error_name})"
+            self.shell._mascot_answer = f"{self.phrase}{self.shell._mascot_retry}..."
+            self.shell.invalidate()
+
+
 async def _run_poke(state: InteractiveState, shell: Shell, question: str, context_block: str) -> None:
     """Fetch and reveal one mascot response independently from command dispatch"""
     phrase = shell.mascot_talk.pick(event="poke_thinking", force=True)
@@ -181,7 +204,11 @@ async def _run_poke(state: InteractiveState, shell: Shell, question: str, contex
 
     try:
         try:
-            _emotion, answer = await state.poke_answer(question=question, context_block=context_block)
+            _emotion, answer = await state.poke_answer(
+                question=question,
+                context_block=context_block,
+                event_sink=PokeRetrySink(shell=shell, question=question, phrase=phrase.rstrip(".…")),
+            )
         finally:
             thinking_task.cancel()
 
@@ -612,7 +639,7 @@ async def _handle_reflect(state: InteractiveState) -> None:
                 event_sink=presenter,
                 permission_policy=state.permission_policy,
                 interaction_port=state.interaction_port,
-                subagent_max_concurrency=state.frontend_services.settings.get(key="subagent.max_concurrency", default=12),
+                subagent_max_concurrency=state.frontend_services.settings.get(key="subagent.max_concurrency", default=30),
             )
 
             with helper_run.conversation.activate():

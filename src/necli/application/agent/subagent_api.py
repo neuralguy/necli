@@ -159,7 +159,7 @@ def resolve_subagent_task_model(
     *, requested_model: str | None, requested_provider: str | None,
     preset_model: str | None, role: str | None, model_route: str | None,
     default_provider_id: str, default_model_id: str,
-    routes: ModelRouteResolver, providers: ProviderService,
+    routes: ModelRouteResolver, providers: ProviderService, preset_provider: str | None = None,
 ) -> tuple[str, str]:
     """Resolve explicit task and preset overrides before route and role defaults"""
     if requested_model == "default":
@@ -174,6 +174,15 @@ def resolve_subagent_task_model(
         return default_provider_id, default_model_id
 
     if requested:
+        if not requested_model and not preset_provider and not requested_provider:
+            helper = routes.effective_route(kind="helper", main_provider=default_provider_id, main_model=default_model_id)
+
+            if requested.strip().lower() == helper.model_id.lower():
+                return helper.provider_id, helper.model_id
+
+        if not requested_model and not requested_provider:
+            requested_provider = preset_provider
+
         return resolve_subagent_model(
             requested=requested, requested_provider=requested_provider,
             default_provider_id=default_provider_id, default_model_id=default_model_id,
@@ -633,7 +642,7 @@ async def run_api_subagents(
     results: dict[int, SubagentResult] = {}
     next_worker_index = len(tasks)
     next_review_slot = 2000
-    automatic_presets = {role: preset_service.load(name=role) for role in ("scout", "verify")}
+    verify_preset = preset_service.load(name="verify")
     automatic_workers: dict[int, list[_ApiSubagentRunner]] = {}
 
     if auxiliary_leases is None:
@@ -650,10 +659,11 @@ async def run_api_subagents(
             raise ValueError(f"Preset {task.preset!r} is unavailable or has changed base role")
         run_presets.append(preset)
     max_context_tokens, max_wall_sec = subagent_budgets(task_count=len(tasks))
-    semaphore = None
 
-    if max_concurrency > 0:
-        semaphore = asyncio.Semaphore(value=max_concurrency)
+    if max_concurrency <= 0:
+        max_concurrency = 30
+
+    semaphore = asyncio.Semaphore(value=min(max_concurrency, 30))
 
     async def record(*, result: SubagentResult) -> SubagentResult:
         """Capture workspace changes and persist final state before successors run."""
@@ -714,18 +724,21 @@ async def run_api_subagents(
 
         return list(results.values())
 
-    def auxiliary_worker(*, parent: _ApiSubagentRunner, role: str, prompt: str) -> _ApiSubagentRunner:
-        """Create an automatic worker with independent conversation and role settings"""
+    def auxiliary_worker(*, parent: _ApiSubagentRunner, prompt: str) -> _ApiSubagentRunner:
+        """Create an automatic verifier with independent conversation and role settings"""
         nonlocal next_worker_index
-        preset = automatic_presets[role]
+        role = "verify"
+        preset = verify_preset
         preset_model = None
+        preset_provider = None
 
         if preset is not None:
             preset_model = preset.model
+            preset_provider = preset.provider
 
         provider_id, model_id = resolve_subagent_task_model(
             requested_model=None, requested_provider=None, preset_model=preset_model,
-            role=role, model_route=None, default_provider_id=default_provider_id,
+            preset_provider=preset_provider, role=role, model_route=None, default_provider_id=default_provider_id,
             default_model_id=default_model_id, routes=routes, providers=providers,
         )
         index = next_worker_index
@@ -741,7 +754,7 @@ async def run_api_subagents(
             build_system_extension=build_system_extension, catalog=catalog,
             executor=executor_factory(control=parent.control, role=role, preset=preset), store=store,
             dep_context=parent.dep_context, brief=parent.brief, goal_items=parent.goal_items,
-            preset=preset, code=role == "scout", max_context_tokens=max_context_tokens,
+            preset=preset, max_context_tokens=max_context_tokens,
             max_wall_sec=max_wall_sec, wave_size=parent.wave_size,
             foreground_timeout_seconds=foreground_timeout_seconds, diagnostics=diagnostics,
         )
@@ -755,32 +768,19 @@ async def run_api_subagents(
         return worker
 
     async def execute_implementation(*, runner: _ApiSubagentRunner, task: SubagentTask, reports: list[str]) -> tuple[str, int, str | None]:
-        """Run reconnaissance and bounded repair rounds without resetting either conversation"""
+        """Run implementation and bounded repair rounds without resetting either conversation"""
         nonlocal next_review_slot
 
         if task.role != "implement":
             return await runner.run()
 
-        event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="waiting", text="Waiting for scout"))
-        scout = auxiliary_worker(parent=runner, role="scout", prompt=task.prompt)
-        event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=scout.index, kind="started", model_label=scout.model_id))
-        context, _, scout_error = await scout.run()
-
-        if scout_error:
-            return "", 0, f"scout failed: {scout_error}"
-
-        automatic_workers[runner.index].remove(scout)
-        await store.append(result=SubagentResult(task_index=scout.index, response=context, model_label=scout.model_id, label="Automatic scout"), total=len(tasks))
-        runner.prompt += f"\n\nSCOUT SOURCE CONTEXT\n{context}\nImplement from the supplied source without repeating the investigation"
         runner.emit_terminal_event = False
-        event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="resumed", model_label=runner.model_id))
         text, iterations, error = await runner.run()
 
         if not task.check or error:
             return text, iterations, error
 
-        verifier = auxiliary_worker(parent=runner, role="verify", prompt=task.prompt)
-        verifier.dep_context += f"\nAutomatic scout source context:\n{context}"
+        verifier = auxiliary_worker(parent=runner, prompt=task.prompt)
         verifier.emit_terminal_event = False
         rounds = 2
 
@@ -869,15 +869,11 @@ async def run_api_subagents(
             if runner.control.cancel_requested:
                 raise asyncio.CancelledError
 
-            if semaphore is None:
+            event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="queued", model_label=runner.model_id))
+
+            async with semaphore:
                 event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="started", model_label=runner.model_id))
                 text, iterations, error = await execute_implementation(runner=runner, task=task, reports=reports)
-            else:
-                event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="queued", model_label=runner.model_id))
-
-                async with semaphore:
-                    event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="started", model_label=runner.model_id))
-                    text, iterations, error = await execute_implementation(runner=runner, task=task, reports=reports)
         except asyncio.CancelledError:
             text, iterations, error = "", runner.iterations, "interrupted"
             emit_error = True
@@ -933,13 +929,15 @@ async def run_api_subagents(
             preset = run_presets[index]
 
             preset_model = None
+            preset_provider = None
 
             if preset is not None:
                 preset_model = preset.model
+                preset_provider = preset.provider
 
             provider_id, model_id = resolve_subagent_task_model(
                 requested_model=task.model, requested_provider=task.provider, preset_model=preset_model,
-                role=task.role, model_route=task.model_route, default_provider_id=default_provider_id,
+                preset_provider=preset_provider, role=task.role, model_route=task.model_route, default_provider_id=default_provider_id,
                 default_model_id=default_model_id, routes=routes, providers=providers,
             )
             dependency_context = ""

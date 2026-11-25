@@ -345,7 +345,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 ),
                 _page(
                     "Пресеты и изоляция",
-                    _item("Автоматическая проверка", "Перед implement запускается scout с code=true. check по умолчанию false. Для нетривиальной работы check=true включает verify и исправления с сохранением обоих контекстов. /agents → verify задаёт максимум проверок, по умолчанию две. Успех завершает цикл раньше. Главный не запускает verify напрямую. Критерии приёмки получают оба агента, implement во время проверки показывает часы"),
+                    _item("Автоматическая проверка", "Implement запускается напрямую. Главный может отдельно запускать scout для исследования. check по умолчанию false. Для нетривиальной работы check=true включает verify и исправления с сохранением обоих контекстов. /agents → verify задаёт максимум проверок, по умолчанию две. Успех завершает цикл раньше. Главный не запускает verify напрямую. Критерии приёмки получают оба агента, implement во время проверки показывает часы"),
                     _item(
                         "/agents",
                         "Разделяет защищённые системные и редактируемые пользовательские роли. Для каждой настраиваются инструменты, модель и effort. Пользовательские роли наследуют конвейер и формат ответа scout, implement или verify. Пара model=default и provider=default использует настройки роли, конкретные ID переопределяют модель. Поле effort задачи переопределяет effort роли, default не передаётся провайдеру. Настройки verify применяются и к интеграционной проверке",
@@ -614,8 +614,8 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Delegation",
                     _item("Use them for large scopes", "Delegate a broad investigation or independent areas of work, not a small edit in one place"),
-                    _item("Parallel tasks", "Tasks in the same wave must own different files because they write directly to the shared working directory by default"),
-                    _item("Phases and dependencies", "Phases run in order. depends_on transfers complete results from earlier phases. Every implement starts with an automatic code scout"),
+                    _item("Parallel tasks", "Each run supports up to 100 tasks with at most 30 running simultaneously. subagent.max_concurrency defaults to 30 and can lower this cap. Tasks in the same wave must own different files because they write directly to the shared working directory by default"),
+                    _item("Phases and dependencies", "Phases run in order. depends_on transfers complete results from earlier phases. Implement starts directly. Main can schedule scout research independently"),
                     _item("Automatic verification", "Implement check defaults to false. Enable it for nontrivial changes needing independent checks. Verify reports feed back to the same implement conversation, then the same verifier rechecks. /agents verify configures the maximum number of checks, default two. Success ends early. Main cannot launch verify directly"),
                     _item("Presets", "/agents separates protected system roles from editable user roles. Configure tools, default model and effort for each role. Role models use the searchable /models catalog with pinning and a default routing option. User roles inherit a scout, implement or verify pipeline and answer contract. Use model=default and provider=default for role routing, or concrete IDs to override it. Task effort overrides role effort. Default effort is omitted from provider requests. Verify settings also apply to integration review"),
                 ),
@@ -674,7 +674,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Providers and models",
                     _item("/api", "Manage provider endpoints, API formats, credentials, models, streaming, prompt caching, and separate ChatGPT OAuth accounts selectable in /models"),
                     _item("Multiple credentials", "Give each credential a name, proxy, balance, and RPM limit, then choose the primary credential"),
-                    _item("/models", "Select the active model, refresh API catalogs, and configure routers with response timers, sequential or simultaneous requests, or automatic selection using a helper or separate decision model with optional routing guidance"),
+                    _item("/models", "Select the active model, refresh API catalogs, and configure routers with response timers, sequential or simultaneous requests, or automatic selection using a helper, separate decision model or Jev with a masked TypeSafe API key and optional routing guidance"),
                     _item("/proxy", "Set the global HTTP or SOCKS proxy used for API traffic"),
                 ),
                 _page(

@@ -196,13 +196,15 @@ class SubagentOrchestrator:
             preset = None
 
         preset_model = None
+        preset_provider = None
 
         if preset is not None:
             preset_model = preset.model
+            preset_provider = preset.provider
 
         provider_id, model_id = resolve_subagent_task_model(
             requested_model=None, requested_provider=None, preset_model=preset_model,
-            role="verify", model_route=None,
+            preset_provider=preset_provider, role="verify", model_route=None,
             default_provider_id=self._model.provider_id, default_model_id=self._model.model_id,
             routes=self._routes, providers=self._providers,
         )
@@ -358,13 +360,15 @@ class SubagentOrchestrator:
             preset = None
 
         preset_model = None
+        preset_provider = None
 
         if preset is not None:
             preset_model = preset.model
+            preset_provider = preset.provider
 
         provider_id, model_id = resolve_subagent_task_model(
             requested_model=None, requested_provider=None, preset_model=preset_model,
-            role="merge", model_route=None, default_provider_id=model.provider_id,
+            preset_provider=preset_provider, role="merge", model_route=None, default_provider_id=model.provider_id,
             default_model_id=model.model_id, routes=self._routes, providers=self._providers,
         )
         worker = _ApiSubagentRunner(

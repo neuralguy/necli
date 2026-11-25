@@ -236,7 +236,7 @@ class ProviderModelConversation:
             nonlocal displayed_model
             model = self._provider.selected_model
 
-            if sink is not None and model != displayed_model:
+            if request.report_round_model and sink is not None and model != displayed_model:
                 displayed_model = model
                 sink.emit(event=RoundProgressEvent(kind="model", model=model))
 
