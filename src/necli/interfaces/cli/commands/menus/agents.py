@@ -19,6 +19,17 @@ if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 
 
+def _preset_labels(*, preset: AgentPreset, ui: UiDependencies) -> tuple[str, str]:
+    """Localize system role labels while preserving user-authored metadata"""
+    if preset.system:
+        return (
+            f"{ui.localization.t(key=f'presets.role_{preset.name}')} ({preset.name})",
+            ui.localization.t(key=f"presets.role_{preset.name}_description"),
+        )
+
+    return preset.name, preset.description
+
+
 async def _preset_create_interactive(*, service: AgentPresetService, shell: Shell, ui: UiDependencies) -> None:
     """Create a user role with an explicit base contract"""
     def validate_name(value: str) -> str | None:
@@ -41,7 +52,7 @@ async def _preset_create_interactive(*, service: AgentPresetService, shell: Shel
     name = name.strip()
 
     bases = ["scout", "implement", "verify"]
-    choice = await card_menu(items=[{"label": base} for base in bases], title=ui.localization.t(key="presets.base"), current=1, shell=shell, ui=ui)
+    choice = await card_menu(items=[{"label": f"{ui.localization.t(key=f'presets.role_{base}')} ({base})"} for base in bases], title=ui.localization.t(key="presets.base"), current=1, shell=shell, ui=ui)
 
     if choice is None:
         return
@@ -60,14 +71,14 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
     cursor = 0
 
     while True:
-        model_label = preset.model or "default"
+        model_label = preset.model or ui.localization.t(key="presets.model_default")
 
         if preset.provider and preset.model:
             model_label = f"{preset.provider}/{preset.model}"
 
         actions = [
             {"label": ui.localization.t(key="presets.model_prompt"), "badge": model_label},
-            {"label": ui.localization.t(key="params.reasoning_effort_title"), "badge": preset.effort},
+            {"label": ui.localization.t(key="params.reasoning_effort_title"), "badge": ui.localization.t(key=f"params.effort_{preset.effort}")},
             {"label": ui.localization.t(key="presets.tools")},
         ]
 
@@ -80,7 +91,13 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
                 {"label": ui.localization.t(key="api.delete"), "action": True},
             ])
 
-        choice = await card_menu(current=cursor, items=actions, title=preset.name, facts=[preset.description, *preset.body[:400].splitlines()[:6]], shell=shell, ui=ui)
+        title, description = _preset_labels(preset=preset, ui=ui)
+        facts = [description]
+
+        if not preset.system:
+            facts.extend(preset.body[:400].splitlines()[:6])
+
+        choice = await card_menu(current=cursor, items=actions, title=title, facts=facts, shell=shell, ui=ui)
 
         if choice is None:
             return
@@ -90,8 +107,8 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
         if choice == 0:
             models, _, labels = _available_models(services=services, ui=ui)
             default_index = len(models)
-            models.append(ModelConfigurationView(provider_id="", model_id="", display_name="default", context_window=0, input_price=0, output_price=0))
-            labels.append("default")
+            models.append(ModelConfigurationView(provider_id="", model_id="", display_name=ui.localization.t(key="presets.model_default"), context_window=0, input_price=0, output_price=0))
+            labels.append(ui.localization.t(key="presets.model_default"))
             current_provider = preset.provider or ""
 
             if preset.model and not current_provider:
@@ -116,7 +133,7 @@ async def _preset_detail_menu(*, preset: AgentPreset, service: AgentPresetServic
                 preset = service.configure(name=preset.name, model=models[selected].model_id or None, provider=models[selected].provider_id, effort=preset.effort, tools=preset.tools)
         elif choice == 1:
             efforts = ["default", "low", "medium", "high", "xhigh", "max"]
-            selected = await card_menu(items=[{"label": effort} for effort in efforts], title=ui.localization.t(key="params.reasoning_effort_title"), current=efforts.index(preset.effort), shell=shell, ui=ui)
+            selected = await card_menu(items=[{"label": ui.localization.t(key=f"params.effort_{effort}")} for effort in efforts], title=ui.localization.t(key="params.reasoning_effort_title"), current=efforts.index(preset.effort), shell=shell, ui=ui)
 
             if selected is not None:
                 preset = service.configure(name=preset.name, model=preset.model, effort=efforts[selected], tools=preset.tools)
@@ -173,12 +190,13 @@ async def agents_interactive(*, service: AgentPresetService, tools: ToolService,
             items = []
 
             for preset in presets:
-                model_label = preset.model or "default"
+                model_label = preset.model or ui.localization.t(key="presets.model_default")
 
                 if preset.provider and preset.model:
                     model_label = f"{preset.provider}/{preset.model}"
 
-                items.append({"label": preset.name, "hint": preset.description, "badge": model_label})
+                label, description = _preset_labels(preset=preset, ui=ui)
+                items.append({"label": label, "hint": description, "badge": model_label})
 
             if group == 1:
                 items.append({"label": ui.localization.t(key="presets.create"), "action": True})

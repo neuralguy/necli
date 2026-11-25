@@ -77,7 +77,7 @@ async def _run_slash(*, state: InteractiveState, text: str, console) -> None:
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.slash_failed", message="Slash command failed", error=exc, command=text.split(maxsplit=1)[0])
         if state.shell is not None:
-            state.shell.print_block(renderable=Text(f"Command {text.split(maxsplit=1)[0]} failed: {exc}", style=t(role="error", settings=state.frontend_services.settings)))
+            state.shell.show_notice(renderable=Text(text=f"Command {text.split(maxsplit=1)[0]} failed: {exc}", style=t(role="error", settings=state.frontend_services.settings)))
     finally:
         _refresh_status(state=state)
         _queue_background_resume(state=state)

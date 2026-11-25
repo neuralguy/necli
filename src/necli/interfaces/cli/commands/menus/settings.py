@@ -5,12 +5,12 @@ from collections.abc import Awaitable, Callable
 from necli.application.frontend.dependencies import FrontendServices
 from necli.core.ports.user_prompts import UserPromptRepository
 from necli.interfaces.cli.commands.menus._style import card_menu
-from necli.interfaces.cli.commands.menus.display import full_blocks_interactive, patch_diff_interactive
+from necli.interfaces.cli.commands.menus.display import full_blocks_interactive, toggle_patch_diff
 from necli.interfaces.cli.commands.menus.helpers import helpers_interactive
 from necli.interfaces.cli.commands.menus.lang import lang_interactive
 from necli.interfaces.cli.commands.menus.lsp import lsp_interactive
 from necli.interfaces.cli.commands.menus.mcp import mcp_interactive
-from necli.interfaces.cli.commands.menus.notifications import notifications_interactive
+from necli.interfaces.cli.commands.menus.notifications import toggle_notifications
 from necli.interfaces.cli.commands.menus.params import params_interactive
 from necli.interfaces.cli.commands.menus.prompt import prompt_interactive
 from necli.interfaces.cli.commands.menus.themes import themes_interactive
@@ -42,28 +42,19 @@ async def _open_action(
     elif action == "params":
         await params_interactive(services=services, ui=ui, shell=shell)
     elif action == "lsp":
-        await lsp_interactive(service=services.integrations, services=services, ui=ui, shell=shell)
+        await lsp_interactive(service=services.integrations, ui=ui, shell=shell)
     elif action == "mcp":
         await mcp_interactive(service=services.integrations, ui=ui, shell=shell)
     elif action == "lang":
         await lang_interactive(services=services, ui=ui, shell=shell)
     elif action == "notifications":
-        await notifications_interactive(services=services, ui=ui, shell=shell, notifications=notifications)
+        toggle_notifications(services=services, notifications=notifications)
     elif action == "display_blocks":
         await full_blocks_interactive(services=services, ui=ui, shell=shell)
     elif action == "patch_diff":
-        await patch_diff_interactive(services=services, ui=ui, shell=shell)
+        toggle_patch_diff(services=services)
     elif action == "themes":
         await themes_interactive(services=services, ui=ui, shell=shell)
-    elif action == "poke":
-        choice = await card_menu(
-            items=[{"label": ui.localization.t(key="display.ui_group.mascot"),
-                    "active": bool(ui.settings.get(key="mascot.enabled"))}],
-            title=ui.localization.t(key="display.ui_group.mascot"), shell=shell, ui=ui,
-        )
-
-        if choice is not None:
-            ui.settings.set_value(key="mascot.enabled", value=not ui.settings.get(key="mascot.enabled"))
     else:
         raise ValueError(f"Unknown configuration section: {action}")
 
@@ -98,12 +89,25 @@ async def settings_interactive(
     cursor = 0
 
     while True:
+        if services.settings.get(key="notifications_enabled", default=True):
+            notifications_label = "notifications.on"
+        else:
+            notifications_label = "notifications.off"
+
+        if services.settings.get(key="diff.mode", default="inline") == "inline":
+            diff_label = "display.diff_inline"
+        else:
+            diff_label = "display.diff_side_by_side"
+
+        items = [
+            {"label": ui.localization.t(key=label), "hint": ui.localization.t(key=hint)}
+            for _, label, hint in entries
+        ]
+        items[1]["badge"] = ui.localization.t(key=notifications_label)
+        items[3]["badge"] = ui.localization.t(key=diff_label)
         choice = await card_menu(
             current=cursor,
-            items=[
-                {"label": ui.localization.t(key=label), "hint": ui.localization.t(key=hint)}
-                for _, label, hint in entries
-            ],
+            items=items,
             title=ui.localization.t(key="ui.title"), shell=shell, ui=ui,
             framed=True,
         )

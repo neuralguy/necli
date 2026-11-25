@@ -110,6 +110,20 @@ class ShellOutputMixin:
             if self.overlay is None:
                 self.invalidate()
 
+    def show_notice(self, renderable: Any) -> None:
+        """Show a temporary command response in the dynamic output area"""
+        if self._command_notice_timer is not None:
+            self._command_notice_timer.cancel()
+
+        self.set_dynamic(key="command_notice", renderable=renderable)
+
+        def expire() -> None:
+            """Remove the current command response after its display interval"""
+            self._command_notice_timer = None
+            self.clear_dynamic(key="command_notice")
+
+        self._command_notice_timer = asyncio.get_running_loop().call_later(delay=3.0, callback=expire)
+
     def _resolve(self, value: Any) -> Any:
         """Resolve a dynamic callable or return its value"""
         if callable(value):

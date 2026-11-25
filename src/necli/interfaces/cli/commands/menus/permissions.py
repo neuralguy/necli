@@ -62,12 +62,12 @@ async def _tool_detail_menu(tool: str, *, permissions: PermissionSettings, shell
 
     choice = await card_menu(
         items=[
-            {"label": ui.localization.t(key="perms.allow_session_long"), "hint": ui.localization.t(key="perms.allow_session_hint_short"), "icon": ui.settings.get(key="menu_icons.allow"), "icon_style": "success"},
-            {"label": ui.localization.t(key="perms.allow_process_long"), "hint": ui.localization.t(key="perms.allow_process_hint_short"), "icon": ui.settings.get(key="menu_icons.allow"), "icon_style": "success"},
-            {"label": ui.localization.t(key="perms.allow_forever_long"), "hint": ui.localization.t(key="perms.allow_forever_hint_short"), "icon": ui.settings.get(key="menu_icons.allow"), "icon_style": "success"},
-            {"label": ui.localization.t(key="perms.deny_session_long"), "icon": ui.settings.get(key="menu_icons.deny"), "icon_style": "error"},
-            {"label": ui.localization.t(key="perms.deny_forever_long"), "icon": ui.settings.get(key="menu_icons.deny"), "icon_style": "error"},
-            {"label": ui.localization.t(key="perms.reset_one"), "hint": ui.localization.t(key="perms.reset_one_hint"), "icon": ui.settings.get(key="menu_icons.unknown"), "icon_style": "dim"},
+            {"label": ui.localization.t(key="perms.allow_session_long"), "hint": ui.localization.t(key="perms.allow_session_hint_short")},
+            {"label": ui.localization.t(key="perms.allow_process_long"), "hint": ui.localization.t(key="perms.allow_process_hint_short")},
+            {"label": ui.localization.t(key="perms.allow_forever_long"), "hint": ui.localization.t(key="perms.allow_forever_hint_short")},
+            {"label": ui.localization.t(key="perms.deny_session_long")},
+            {"label": ui.localization.t(key="perms.deny_forever_long")},
+            {"label": ui.localization.t(key="perms.reset_one"), "hint": ui.localization.t(key="perms.reset_one_hint")},
         ],
         title=tool,
         status=decision,
@@ -101,9 +101,12 @@ async def permissions_interactive(*, permissions: PermissionSettings, services: 
     while True:
         tools = [str(tool["name"]) for tool in services.tools.list_tools()]
         items = [_tool_item(tool=tool, permissions=permissions, ui=ui) for tool in tools]
-        items.append({"label": ui.localization.t(key="perms.allow_all_title"), "skip": True})
-        items.append({"label": ui.localization.t(key="perms.allow_all"), "hint": ui.localization.t(key="perms.allow_all_hint"), "action": True})
-        items.append({"label": ui.localization.t(key="perms.reset_all"), "hint": ui.localization.t(key="perms.reset_all_hint"), "action": True})
+        items.append({"skip": True})
+
+        for key in ("allow_all", "reset_all"):
+            icon, _, label = ui.localization.t(key=f"perms.{key}").partition(" ")
+            items.append({"icon": icon, "label": label, "hint": ui.localization.t(key=f"perms.{key}_hint"), "action": True})
+
         allow_index = len(items) - 2
         reset_index = len(items) - 1
         counts: dict[PermissionDecisionValue, int] = {"allow": 0, "deny": 0, "ask": 0}

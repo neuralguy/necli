@@ -60,9 +60,9 @@ def _tr(state: InteractiveState, *, key: str, **kwargs) -> str:
 
 
 def _print(state: InteractiveState, renderable) -> None:
-    """Send static output through the owned shell when available."""
+    """Show command feedback dynamically when the owned shell is available"""
     if state.shell is not None:
-        state.shell.print_block(renderable=renderable)
+        state.shell.show_notice(renderable=renderable)
     else:
         Console().print(renderable)
 

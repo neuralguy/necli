@@ -870,7 +870,7 @@ class SettingsMenu(SelectOverlay):
 
         for index, item in enumerate(self.items):
             if item.get("divider_before"):
-                lines.extend(["", paint(text="─" * content_width, role="muted", settings=settings)])
+                lines.append(paint(text="─" * content_width, role="muted", settings=settings))
 
             right = str(item.get("value", item.get("badge", "")))
 

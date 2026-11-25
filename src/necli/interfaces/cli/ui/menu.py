@@ -1041,10 +1041,11 @@ async def select_api_model_menu(
     row_of_pos: list[int] = []
     total = 0
     version = 0
+    pinned_count = 0
 
     def _rebuild() -> None:
         """Rebuild filtered model order and grouped render rows"""
-        nonlocal order, flat, flat_group, row_of_pos, total, version
+        nonlocal order, flat, flat_group, row_of_pos, total, version, pinned_count
         q = query.casefold()
         tokens = q.split()
         order = [i for i in base_order if not tokens or all(t in haystacks[i] for t in tokens)]
@@ -1053,9 +1054,11 @@ async def select_api_model_menu(
             provider_order = list(dict.fromkeys(api_models[index].provider_id for index in order))
             order.sort(key=lambda i: (
                 i in action_indices,
-                model_identity(index=i) not in pinned_models,
                 provider_order.index(api_models[i].provider_id),
             ))
+            pinned = [i for i in order if i not in action_indices and model_identity(index=i) in pinned_models]
+            pinned_count = len(pinned)
+            order = pinned + order
 
         flat, flat_group, row_of_pos = [], [], []
         prev = None
@@ -1141,16 +1144,20 @@ async def select_api_model_menu(
         for pos, orig in enumerate(order):
             if orig in action_indices:
                 if not actions_started:
-                    entries.append((-1, -1))
+                    entries.append(("", -1))
                     actions_started = True
             else:
-                group = (model_identity(index=orig) in pinned_models, api_models[orig].provider_id)
+                group = (pos < pinned_count, api_models[orig].provider_id)
 
                 if group[0]:
                     group = (True, "")
 
                 if group != previous_group:
-                    entries.append((orig, -1))
+                    if group[0]:
+                        entries.append(("Pinned", -1))
+                    else:
+                        entries.append((groups[orig], -1))
+
                     previous_group = group
 
             if pos == sel:
@@ -1199,15 +1206,10 @@ async def select_api_model_menu(
 
         for orig, pos in entries[start:end]:
             if pos < 0:
-                if orig < 0:
-                    content.append("")
+                if orig:
+                    content.append(paint(text=f"  {orig}", role="accent", bold=True, settings=settings))
                 else:
-                    group = groups[orig]
-
-                    if model_identity(index=orig) in pinned_models:
-                        group = "Pinned"
-
-                    content.append(paint(text=f"  {group}", role="accent", bold=True, settings=settings))
+                    content.append("")
 
                 continue
 

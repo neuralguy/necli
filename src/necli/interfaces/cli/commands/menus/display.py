@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 
 async def _choose_mode(*, compact: bool, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
-    """Open the multi-select block picker for one display mode"""
+    """Toggle and persist individual blocks for one display mode"""
     tools = services.tools.list_tools()
     blocks = [str(tool["name"]) for tool in tools] + ["reasoning"]
     selected = ui.display.get_full_blocks(compact=compact)
@@ -19,7 +19,6 @@ async def _choose_mode(*, compact: bool, services: FrontendServices, shell: Shel
     if "*" in selected:
         selected = set(blocks)
 
-    checked = {index for index, name in enumerate(blocks) if name in selected}
     cursor = 0
 
     while True:
@@ -28,45 +27,48 @@ async def _choose_mode(*, compact: bool, services: FrontendServices, shell: Shel
         else:
             title = ui.localization.t(key="display.full")
 
-        result = await card_menu(
+        items = []
+
+        for name in blocks:
+            marker = "menu_icons.disabled"
+
+            if name in selected:
+                marker = "menu_icons.enabled"
+
+            items.append({"label": name, "badge": ui.settings.get(key=marker)})
+
+        choice = await card_menu(
             current=cursor,
-            items=[{"label": name, "active": name in selected} for name in blocks]
-            + [{"label": ui.localization.t(key="common.done")}],
+            items=[*items, {"label": ui.localization.t(key="common.done")}],
             shell=shell,
             ui=ui,
             title=title,
             facts=[facts_line(ui.localization.t(key="display.choose"), f"{len(selected)}/{len(blocks)}", ui=ui)],
-            multi=True,
-            checked=checked,
+            framed=True,
         )
 
-        if result is None:
-            return
-
-        choice, checked = result
-
         if choice is None or choice == len(blocks):
-            ui.display.set_full_blocks(compact=compact, blocks={blocks[index] for index in checked if index < len(blocks)})
             return
 
         cursor = choice
 
+        if blocks[choice] in selected:
+            selected.remove(blocks[choice])
+        else:
+            selected.add(blocks[choice])
 
-async def patch_diff_interactive(*, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
-    """Select inline or side-by-side patch rendering"""
-    current = str(services.settings.get(key="diff.mode", default="inline"))
-    choice = await card_menu(
-        items=[
-            {"label": ui.localization.t(key="display.diff_inline"), "active": current == "inline"},
-            {"label": ui.localization.t(key="display.diff_side_by_side"), "active": current == "side_by_side"},
-        ],
-        shell=shell,
-        ui=ui,
-        title=ui.localization.t(key="display.patch_diff"),
-    )
+        ui.display.set_full_blocks(compact=compact, blocks=selected)
 
-    if choice is not None and choice < 2:
-        services.settings.set_value(key="diff.mode", value=("inline", "side_by_side")[choice])
+
+def toggle_patch_diff(*, services: FrontendServices) -> None:
+    """Toggle inline and side-by-side patch rendering"""
+
+    if services.settings.get(key="diff.mode", default="inline") == "inline":
+        mode = "side_by_side"
+    else:
+        mode = "inline"
+
+    services.settings.set_value(key="diff.mode", value=mode)
 
 
 async def full_blocks_interactive(*, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
@@ -78,25 +80,25 @@ async def full_blocks_interactive(*, services: FrontendServices, shell: Shell, u
         full_blocks = ui.display.get_full_blocks(compact=False)
 
         if "*" in compact_blocks:
-            compact = "all"
+            compact = ui.localization.t(key="display.all")
         else:
             compact = str(len(compact_blocks))
 
         if "*" in full_blocks:
-            full = "all"
+            full = ui.localization.t(key="display.all")
         else:
             full = str(len(full_blocks))
 
         choice = await card_menu(
             current=cursor,
             items=[
-                {"label": ui.localization.t(key="display.compact"), "hint": f"- {len(compact_blocks)}"},
-                {"label": ui.localization.t(key="display.full"), "hint": f"- {len(full_blocks)}"},
+                {"label": ui.localization.t(key="display.compact"), "badge": compact},
+                {"label": ui.localization.t(key="display.full"), "badge": full},
             ],
             shell=shell,
             ui=ui,
             title=ui.localization.t(key="display.title"),
-            facts=[facts_line(ui.localization.t(key="display.compact"), compact, ui.localization.t(key="display.full"), full, ui=ui)],
+            framed=True,
         )
 
         if choice is None:

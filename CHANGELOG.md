@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.19.1] — 2026-10-28
+
+Version 3.19.1 finishes the menu unification across permissions, tools, skills, agents, interface, LSP, and MCP
+
+### Changed
+
+- **The tools catalog was expanded** and the skills menu now lists user skills only
+- **The agents menu is localized**, pinned models stay in provider lists, and interface toggles moved to Enter without decorative stars
+- **Command confirmations moved to the dynamic zone for three seconds**
+- **LSP and MCP menus were rebuilt after the mentor layout**, and the memory menu after the sessions layout
+
+### Fixed
+
+- Fixed duplicate icons and action alignment in the permissions menu
+- Fixed extra indentation when creating a skill
+- Fixed MCP and LSP menu rendering and row alignment
+
+### Removed
+
+- Removed the settings menu from `/poke`
+- Removed reconnecting all MCP servers
+- Removed the duplicated LSP section
+
 ## [3.19.0] — 2026-10-28
 
 Version 3.19 rebuilds the session catalog as a full-screen browser and reworks the mentor menu

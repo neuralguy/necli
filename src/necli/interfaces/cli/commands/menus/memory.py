@@ -110,7 +110,7 @@ async def memory_interactive(
     shell: Shell,
     ui: UiDependencies,
 ) -> None:
-    """Manage memory without ambient workspace/configuration or repository factories."""
+    """Manage memory through a full-width searchable catalog"""
     cursor = 0
 
     while True:
@@ -121,14 +121,10 @@ async def memory_interactive(
             toggle_label = ui.localization.t(key="memory.disable")
             toggle_icon = ui.settings.get(key="menu_icons.enabled")
             toggle_style = "success"
-            status = ui.localization.t(key="memory.enabled")
-            status_style = "success"
         else:
             toggle_label = ui.localization.t(key="memory.enable")
             toggle_icon = ui.settings.get(key="menu_icons.disabled")
             toggle_style = "muted"
-            status = ui.localization.t(key="memory.disabled")
-            status_style = "muted"
 
         items = [
             {
@@ -148,9 +144,7 @@ async def memory_interactive(
             items=items,
             title=ui.localization.t(key="memory.title"),
             catalog=True,
-            status=status,
-            status_style=status_style,
-            facts=[facts_line(ui.localization.t(key="memory.records"), str(len(records)), ui=ui)],
+            full_width=True,
             shell=shell,
             ui=ui,
         )

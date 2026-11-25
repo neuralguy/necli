@@ -288,6 +288,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self._dynamic_version: int = 0
         self._status_text: str = ""
         self._notice_text: str = ""
+        self._command_notice_timer: asyncio.TimerHandle | None = None
         self._confirm_exit_until: float | None = None
         self._dyn_cache: tuple[Any, str] | None = None
         self._ovl_cache: tuple[Any, str] | None = None
@@ -752,6 +753,11 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             self._terminal_background.restore()
 
         self.clear_mascot()
+
+        if self._command_notice_timer is not None:
+            self._command_notice_timer.cancel()
+            self._command_notice_timer = None
+            self.clear_dynamic(key="command_notice")
 
         if self._ticker_task is not None:
             self._ticker_task.cancel()

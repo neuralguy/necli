@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from necli.application.skills.service import SkillService
@@ -148,9 +149,13 @@ async def _skill_create_interactive(*, service: SkillService, ui: UiDependencies
 async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell: Shell) -> None:
     """Open the skill list and create action"""
     cursor = 0
+    user_directory = service.user_directory.expanduser().resolve()
 
     while True:
-        skills = service.list()
+        skills = [
+            summary for summary in service.list()
+            if Path(summary.path).parent.resolve() == user_directory
+        ]
 
         if not skills:
             choice = await card_menu(
@@ -179,9 +184,9 @@ async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell
                 icon_style = "success"
                 badge = ui.localization.t(key="skills.active")
             else:
-                icon = ui.settings.get(key="menu_icons.unknown")
-                icon_style = "dim"
-                badge = ""
+                icon = ui.settings.get(key="menu_icons.disabled")
+                icon_style = "muted"
+                badge = ui.localization.t(key="skills.inactive")
 
             if summary.description:
                 hint = summary.description
@@ -195,10 +200,11 @@ async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell
                     "label": summary.name,
                     "hint": hint,
                     "badge": badge,
-                    "badge_style": "success",
+                    "badge_style": icon_style,
                 }
             )
 
+        items.append({"separator": True})
         items.append(
             {
                 "label": ui.localization.t(key="skills.create"),
@@ -210,7 +216,8 @@ async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell
             current=cursor,
             items=items,
             title=ui.localization.t(key="skills.title"),
-            framed=True,
+            catalog=True,
+            catalog_padding=24,
             facts=[f"{len(skills)}{ui.settings.get(key='symbols.separator')}{active_count} {ui.localization.t(key='skills.active')}"],
             ui=ui, shell=shell,
         )
@@ -220,7 +227,7 @@ async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell
 
         cursor = choice
 
-        if choice == len(skills):
+        if choice == len(skills) + 1:
             await _skill_create_interactive(service=service, ui=ui, shell=shell)
             continue
 

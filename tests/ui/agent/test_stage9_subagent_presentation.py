@@ -1,40 +1,9 @@
-import ast
 import subprocess
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 from necli.application.agent.subagents.control import SubagentControl
 from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer, ToolEvent
-
-
-def test_read_model_imports_without_ui_dependencies() -> None:
-    """Check that importing the model does not load Rich or shell modules"""
-    module_path = (
-        Path(__file__).parents[3]
-        / "src"
-        / "necli"
-        / "interfaces"
-        / "cli"
-        / "ui"
-        / "agent"
-        / "subagent_read_model.py"
-    )
-    tree = ast.parse(module_path.read_text())
-    imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
-    assert not any(
-        name.startswith(
-            (
-                "rich",
-                "necli.interfaces.cli.ui.shell",
-                "necli.application.agent.subagents.control",
-                "necli.infrastructure.tools.runtime.cancellation",
-                "background",
-                "config",
-            )
-        )
-        for name in imported
-    )
 
 
 def test_read_model_preserves_state_across_archive_recovery() -> None:

@@ -225,9 +225,12 @@ async def plan(context: CommandContext) -> SlashResult:
     """Toggle plan presentation"""
     if context.projection is None:
         raise RuntimeError("Plan presentation is not composed for this terminal run")
+
     message = toggle_plan(shell=context.shell, projection=context.projection, ui=context.shell.ui)
+
     if message:
-        context.shell.print_block(renderable=message)
+        context.shell.show_notice(renderable=message)
+
     return SlashResult()
 
 
@@ -361,8 +364,5 @@ async def mentor(context: CommandContext) -> SlashResult:
 
 
 async def poke(context: CommandContext) -> SlashResult:
-    """Open mascot settings or return an independently handled side question"""
-    if not context.rest.strip():
-        return await settings(context=context)
-
+    """Return an independently handled side question"""
     return SlashResult(poke_question=context.rest.strip())

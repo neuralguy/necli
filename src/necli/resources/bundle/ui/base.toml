@@ -143,7 +143,6 @@ poll_unchecked = "[ ]" # Marker for an unselected poll option.
 input_edge = "▎" # Vertical marker for the edge of the input area.
 input_cursor = "▌" # Cursor symbol in the input area.
 password = "•" # Symbol used to mask password input.
-welcome = "✦" # Decorative symbol for the welcome screen.
 warning = "⚠" # Warning icon.
 compressed = "🗜" # Data compression icon.
 mentor = "🎓" # Mentor icon.

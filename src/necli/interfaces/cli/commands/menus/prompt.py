@@ -43,19 +43,15 @@ def _prompt_item(prompt: UserPrompt, active_name: str, *, ui: UiDependencies) ->
     if prompt.name == active_name:
         icon = ui.settings.get(key="menu_icons.enabled")
         icon_style = "success"
-        badge = ui.localization.t(key="prompt.active")
     else:
         icon = ui.settings.get(key="menu_icons.unknown")
         icon_style = "dim"
-        badge = ""
 
     return {
         "icon": icon,
         "icon_style": icon_style,
         "label": prompt.name,
-        "hint": hint,
-        "badge": badge,
-        "badge_style": "success",
+        "badge": hint,
     }
 
 
@@ -166,21 +162,22 @@ async def prompt_interactive(*, services: FrontendServices, ui: UiDependencies, 
     while True:
         prompts = user_prompts.list_user_prompts()
         active_prompt = user_prompts.get_active_user_prompt()
-        active_name = active_prompt.name if active_prompt is not None else ""
+
+        if active_prompt is not None:
+            active_name = active_prompt.name
+        else:
+            active_name = ""
+
         enabled = bool(services.settings.get(key="user_prompt_enabled", default=True))
 
         if enabled:
             toggle_label = ui.localization.t(key="prompt.disable")
             toggle_icon = ui.settings.get(key="menu_icons.enabled")
             toggle_style = "success"
-            status = ui.localization.t(key="prompt.enabled")
-            status_style = "success"
         else:
             toggle_label = ui.localization.t(key="prompt.enable")
             toggle_icon = ui.settings.get(key="menu_icons.disabled")
             toggle_style = "muted"
-            status = ui.localization.t(key="prompt.disabled")
-            status_style = "muted"
 
         items = [
             {
@@ -199,6 +196,7 @@ async def prompt_interactive(*, services: FrontendServices, ui: UiDependencies, 
                 "label": ui.localization.t(key="prompt.create"),
                 "hint": ui.localization.t(key="prompt.create_hint"),
                 "action": True,
+                "divider_before": True,
             }
         )
         choice = await card_menu(
@@ -206,8 +204,6 @@ async def prompt_interactive(*, services: FrontendServices, ui: UiDependencies, 
             items=items,
             title=ui.localization.t(key="prompt.title"),
             framed=True,
-            status=status,
-            status_style=status_style,
             facts=[facts_line(ui.localization.t(key="prompt.saved"), str(len(prompts)), ui=ui)],
             shell=shell,
             ui=ui,

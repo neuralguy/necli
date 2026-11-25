@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from necli.application.frontend.dependencies import FrontendServices
 from necli.interfaces.cli.commands.menus._style import CardMenu, facts_line
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.overlays import cell_width
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -61,6 +62,13 @@ class ToolsMenu(CardMenu):
             catalog=True,
         )
         self._update_facts()
+
+    def _catalog_sizing_items(self) -> list[dict]:
+        """Size the catalog for the widest value in each column"""
+        return [{
+            key: max((str(item.get(key, "")) for item in self._all_items), key=lambda value: cell_width(s=value), default="")
+            for key in ("icon", "label", "hint", "badge")
+        }]
 
     def _update_facts(self) -> None:
         """Refresh the tool count displayed by the catalog"""
