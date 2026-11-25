@@ -106,7 +106,7 @@ def test_space_cycles_variant_and_enter_applies_it(deps, fake_shell, monkeypatch
     ))
     assert deps.settings.get(key="extend") == "builtin:themes/necli.toml"
     assert deps.settings.get(key="variant") == "light"
-    assert deps.settings.get(key="colors.accent") == "#006a58"
+    assert deps.settings.get(key="colors.accent") == "#00705e"
 
 
 def test_space_keeps_single_variant_theme_unchanged(deps, fake_shell, monkeypatch, tmp_path):

@@ -76,14 +76,57 @@ def test_variant_selection_switches_resolved_palette(settings) -> None:
     """Apply the light variant of a theme without touching personal overrides"""
     set_theme(name="necli", variant="dark", settings=settings)
     assert get_active_variant(settings=settings) == "dark"
-    assert t(role="accent", settings=settings) == "#6ddebd"
-    assert t(role="bg_output", settings=settings) == "#081520"
+    assert t(role="accent", settings=settings) == "#58c9b4"
+    assert t(role="bg_output", settings=settings) == "#0b1520"
     settings.set_value(key="colors.warning", value="#abcdef")
     set_theme(name="necli", variant="light", settings=settings)
     assert get_active_variant(settings=settings) == "light"
-    assert t(role="accent", settings=settings) == "#006a58"
-    assert t(role="bg_output", settings=settings) == "#edf3f9"
+    assert t(role="accent", settings=settings) == "#00705e"
+    assert t(role="bg_output", settings=settings) == "#f7fafc"
     assert t(role="warning", settings=settings) == "#abcdef"
+
+
+def _luminance(*, color: str) -> float:
+    """Compute WCAG relative luminance for contrast assertions"""
+    channels = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear = []
+
+    for channel in channels:
+        if channel <= 0.04045:
+            linear.append(channel / 12.92)
+        else:
+            linear.append(((channel + 0.055) / 1.055) ** 2.4)
+
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast(*, first: str, second: str) -> float:
+    """Compute the WCAG contrast ratio between two hex colors"""
+    lighter = max(_luminance(color=first), _luminance(color=second))
+    darker = min(_luminance(color=first), _luminance(color=second))
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+@pytest.mark.parametrize("variant", ["dark", "light"])
+def test_builtin_theme_text_and_roles_remain_readable(settings, variant: str) -> None:
+    """Keep text, status roles and code surfaces above WCAG contrast thresholds"""
+    document = settings.get(key="ui.themes")["necli"][variant]
+    colors = document["colors"]
+
+    for surface in ("bg_output", "bg_code", "bg_input", "bg_select", "bg_thinking"):
+        assert _contrast(first=colors["fg_primary"], second=colors[surface]) >= 9.0
+
+    for role in ("dim_text", "dim_alt", "accent", "success", "warning", "error", "info"):
+        assert _contrast(first=colors[role], second=colors["bg_output"]) >= 4.5
+
+    for token in ("Token.Comment", "Token.Keyword", "Token.Name.Function", "Token.Literal.String"):
+        color = document["syntax"]["tokens"][token].removeprefix("italic ")
+        assert _contrast(first=color, second=document["syntax"]["background"]) >= 4.5
+
+    assert _contrast(first=colors["dim_alt"], second=colors["bg_output"]) > _contrast(
+        first=colors["dim_text"], second=colors["bg_output"],
+    )
+    assert colors["bg_thinking"] != colors["bg_code"]
 
 
 def test_flat_theme_reports_single_detected_variant(settings, tmp_path: Path) -> None:

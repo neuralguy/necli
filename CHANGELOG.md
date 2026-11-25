@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.34.0] — 2026-11-11
+
+Version 3.34 restructures reflection and reworks the bundled theme palettes
+
+### Changed
+
+- **The reflection prompt became a structured variant** with explicit criteria for selecting notes
+- **The `necli`, `mushoku-tensei`, and `re-zero` palettes were reworked**
+- The theme guide in `DOCS.md` was rewritten
+
 ## [3.33.0] — 2026-11-10
 
 Version 3.33 reformats tool output end to end so results are compact, grouped, and free of redundant metadata

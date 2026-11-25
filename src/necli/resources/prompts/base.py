@@ -85,6 +85,8 @@ GOOD - read it in ONE CALL: read lines=500, offset=0
 
 Narrow grep searches progressively. Use search results to identify relevant files, then inspect them with read instead of running more broad greps.
 Never repeat a search whose results already answer your question. Stop searching once you have enough evidence to make the change.
+
+Prefer tool execution over mental simulation. Never calculate coordinates, math, geometry, or long data structures in your head, and never draft full code files inside your thoughts. Keep reasoning blocks brief: formulate an immediate hypothesis and run a quick script or test via tools right away
 """
 
 

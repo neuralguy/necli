@@ -925,7 +925,37 @@ The Git menu displays file status and diffs, allows selecting changes and provid
 
 ### 12.5 Themes, localization and UI configuration
 
-The terminal ships the signature `necli` theme as inherited TOML resources with per-role overrides in two variants. A theme file may define a `[dark]` section, a `[light]` section, or both; each section holds any appearance tables and overlays the resolved document, so child themes inherit both variants from their parent. A theme without variant sections is flat and is offered as a single variant whose polarity is detected from the luminance of `colors.bg_output`. The dark variant combines ink surfaces with pastel mint accents, sky information, lavender keywords, warm amber warnings, and rose errors; the light variant keeps the same hue families on paper surfaces with darkened, more saturated accents. Both variants define all semantic colors, coordinated syntax highlighting, background-free command completions, and explicit secondary text colors rather than terminal-dependent dimming, and both pass the same contrast audit. Select a variant in `/ui` or use `extend = "builtin:themes/necli.toml"` together with `variant = "dark"` or `variant = "light"`; a missing `variant` key means dark. Existing defaults and local overrides are unchanged
+#### Theme guide
+
+The terminal ships the signature `necli` theme as an inherited TOML resource with two variants. Its dark variant combines ink surfaces with muted mint accents, sky information, lavender keywords, warm amber warnings and rose errors. The light variant keeps the same hue families on paper surfaces with darkened, saturated accents and near-black primary text. Both variants define all semantic colors, coordinated syntax highlighting, background-free command completions and explicit secondary text colors rather than terminal-dependent dimming, and both are covered by the WCAG contrast test in `tests/ui/test_themes.py`
+
+A theme is one TOML file that inherits a complete base and overlays only what it changes. Start from `extend = "builtin:base.toml"` to build an independent palette, or inherit `builtin:themes/necli.toml` to adjust the signature theme. Inheritance is recursive, tables merge, arrays and scalars replace, and the closest file wins
+
+A theme file may define a `[dark]` section, a `[light]` section, or both. Each section holds any appearance tables, such as `[dark.colors]`, `[dark.styles]`, `[dark.syntax]` and `[dark.syntax.tokens]`, and overlays the resolved document, so child themes inherit both variants from their parent. A theme without variant sections is flat and is offered as a single variant whose polarity is detected from the WCAG luminance of `colors.bg_output`
+
+A complete two-variant theme overrides these groups per variant:
+
+- `colors` — semantic roles used across the interface: `accent`, `success`, `warning`, `error`, `info`, `magenta`, `purple`, text roles and surfaces
+- `styles` — Rich text styles for plain text, inline code, secondary text, reasoning and borders
+- `syntax` — code block background and current-line highlight
+- `syntax.tokens` — Pygments token styles in Pygments notation
+
+##### Palette rules
+
+Design light variants as their own palette, not as an inversion of the dark one. Keep these measurable roles consistent in both variants:
+
+- Primary text must be dark on light surfaces and light on dark surfaces, with a contrast ratio of at least 12:1 against `bg_output`. The test requires at least 9:1 against every surface
+- `dim_text` is secondary text, `dim_alt` is stronger secondary text and must be more contrasted than `dim_text`, and `muted` is reserved for frames and separators, so it is deliberately the least contrasted role
+- Status roles, accents, comments and principal syntax tokens must reach at least 4.5:1 against their background
+- Surfaces form separate steps: `bg_output` is the base, `bg_code` holds code, `bg_input` is the editor, `bg_select` is the strongest selection surface and `bg_thinking` is a distinct reasoning surface, never a copy of `bg_code`
+- `bar_filled` follows `accent`, diff colors belong to the same hue family as the theme, and `onboarding_border` follows `muted`
+- Give functions their own syntax color, typically `info`, so they do not merge with strings or keywords
+
+Do not derive secondary text from terminal dimming. Pick explicit colors and check contrast with WCAG relative luminance, since perceived hue intensity is not a readability measure
+
+##### Selecting and creating themes
+
+Select a variant in `/ui` or use `extend = "builtin:themes/necli.toml"` together with `variant = "dark"` or `variant = "light"`; a missing `variant` key means dark. Existing defaults and local overrides are unchanged
 
 Locale assets under `resources/bundle/locales/` provide English and Russian text. Translation and formatting for interfaces live in `interfaces/shared`, while terminal-specific theme/layout logic stays under `interfaces/cli/ui`
 
@@ -937,8 +967,10 @@ Place custom theme files in the `themes/` directory next to `ui.toml`, normally 
 
 The complete defaults and commented sections live in `resources/bundle/ui/base.toml`. Built-in themes inherit this base. Sections include `statusline`, `colors`, `symbols`, `menu_icons`, `menu_permission_roles`, `spacing`, `borders`, `animation`, `tools`, `tool_categories`, `terminal_styles`, `styles`, `syntax`, `limits`, `paddings`, `spinner`, `diff`, `diff_colors`, `live_stream`, `subagent`, `activity_icons` and `mascot`. Terminal styles reference semantic colors using braces, such as `"bold {accent}"`. Syntax token styles use Pygments notation. Border names use Rich box names such as `SIMPLE`, `SQUARE`, or `ROUNDED`. Unknown box and Rich spinner names are rejected. Repeated border, cursor, password and bar glyphs must occupy one terminal cell. Padding arrays accept one, two or four nonnegative entries. Menu icon overrides apply directly where menu rows are produced. ANSI emphasis uses the same `styles.strong` and `styles.secondary` settings as Rich text. `symbols.ellipsis` controls clipping markers. Preview, compact tool-summary, and subagent-summary widths, reasoning-gutter width, onboarding layout dimensions, and progress-bar width are configured under `limits`. Task-history and plan indentation are configured under `spacing`. Markdown emphasis retains its semantic formatting. Inline code in answers, reasoning and Markdown tables uses `styles.inline_code` and inherits the surrounding background unless that style explicitly sets one. Terminal reset, cursor movement and internal progress markers are protocol controls, not appearance settings. Git and patch previews share `colors.diff_add_fg`, `colors.diff_add_bg`, `colors.diff_del_fg` and `colors.diff_del_bg` for change markers and backgrounds. Legacy `[diff_colors]` color entries no longer affect patch previews. Its prefix settings still control patch markers
 
+A minimal local theme can change only a few roles while inheriting everything else:
+
 ```toml
-extend = "builtin:themes/nord.toml"
+extend = "builtin:themes/necli.toml"
 
 [colors]
 accent = "#ff8800"
@@ -950,6 +982,38 @@ emoji = ">"
 [limits]
 max_width = 110
 ```
+
+A standalone user theme typically lives at `.data/themes/ocean.toml` and defines its own surfaces and roles per variant:
+
+```toml
+extend = "builtin:base.toml"
+
+[dark.colors]
+accent = "#58c9b4"
+fg_primary = "#dce5ec"
+dim_text = "#92a3b0"
+dim_alt = "#a6b5bf"
+muted = "#425565"
+bg_output = "#0b1520"
+bg_code = "#122230"
+bg_input = "#152633"
+bg_select = "#1c3547"
+bg_thinking = "#10202e"
+
+[light.colors]
+accent = "#00705e"
+fg_primary = "#1c2833"
+dim_text = "#52616e"
+dim_alt = "#3f4f5c"
+muted = "#c0cdd6"
+bg_output = "#f7fafc"
+bg_code = "#e9eff4"
+bg_input = "#eef3f7"
+bg_select = "#d9e6f0"
+bg_thinking = "#e4edf2"
+```
+
+Unspecified roles and syntax colors come from the base. After saving the file, restart the terminal or submit the next message, open `/ui`, highlight `themes/ocean`, cycle variants with space and inspect the live samples before pressing Enter. Invalid TOML, unknown fields, invalid colors and invalid styles are reported instead of silently falling back. Run `pytest tests/ui/test_themes.py -m "unit and not slow"` after changing the built-in theme to check its contrast contract
 
 Menu writes preserve comments and save only local overrides. Choosing a built-in theme changes `extend`, without clearing personal overrides. Custom themes are selected by editing `extend`. On first use, the previous `ui.json` and legacy `theme` / `theme_custom` settings are migrated when `ui.toml` does not exist. The JSON file remains unchanged as a backup and is no longer read once TOML exists. Legacy theme keys in `config.json` are no longer consulted after migration. Mascot onboarding state and subagent execution concurrency belong to general runtime settings, not theme files
 
