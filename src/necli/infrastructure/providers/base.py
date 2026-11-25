@@ -6,6 +6,7 @@ import json
 import threading
 import time
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from contextvars import ContextVar
 from typing import Any
 
@@ -474,6 +475,7 @@ class BaseProvider:
         messages: list[BaseMessage],
         **kwargs,
     ) -> AsyncIterator[AIMessageChunk]:
+        """Stream response chunks and close the owned transport on interruption"""
         self.refresh_credentials()
         params = self._build_params(**kwargs)
         params["messages"] = self._convert_messages(messages)
@@ -489,8 +491,9 @@ class BaseProvider:
 
         self._apply_openai_compatible_cache_control(params)
 
-        async for chunk in self._astream_attempt(params=params):
-            yield chunk
+        async with aclosing(thing=self._astream_attempt(params=params)) as stream:
+            async for chunk in stream:
+                yield chunk
 
     async def _astream_attempt(self, params: dict[str, Any]) -> AsyncIterator[AIMessageChunk]:
         await self._throttle_rpm()

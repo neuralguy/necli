@@ -68,6 +68,7 @@ class AgentContext:
     background_tasks: set[asyncio.Task] = field(default_factory=set)
     background_manager: BackgroundManager | None = None
     waiting_for_background: bool = False
+    routing_state: dict[str, list[dict]] = field(default_factory=dict)
     skills: "SkillService | None" = None
     _turn_stats: "TurnStats | None" = None
 

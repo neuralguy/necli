@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.17.1] — 2026-10-28
+
+Version 3.17.1 pins automatic routing for the whole turn and preserves transport state
+
+### Changed
+
+- **The auto-router model is pinned for the entire agent turn**
+- **The transport cache is preserved when the model switches**
+
+### Fixed
+
+- Fixed stream closing when a request is interrupted
+
 ## [3.17.0] — 2026-10-28
 
 Version 3.17 adds pinned models, router subscription usage, and multiple ChatGPT accounts

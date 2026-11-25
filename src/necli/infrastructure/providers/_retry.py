@@ -458,9 +458,6 @@ async def stream_with_throttle_retry(
                             await cast(Awaitable, callback_result)
 
             if stream_idle:
-                aclose = getattr(iterator, "aclose", None)
-                if callable(aclose):
-                    await aclose()
                 if not saw_chunk:
                     raise StreamIdleTimeout(
                         f"API stream stalled: no chunks for {idle_timeout:.0f}s"
@@ -574,3 +571,8 @@ async def stream_with_throttle_retry(
                 return best_partial
             error("api.request.error", exception=str(e), attempts=attempt + 1)
             raise
+        finally:
+            aclose = getattr(iterator, "aclose", None)
+
+            if callable(aclose):
+                await aclose()

@@ -149,14 +149,14 @@ class AgentRun:
             engine_result = await self.engine.execute(request=request)
             return engine_result.text
 
-        result = await self._execute_turn(operation=operation, background=self.background, event_sink=request.event_sink)
+        result = await self._execute_turn(operation=operation, background=self.background, event_sink=request.event_sink, user_initiated=request.user_initiated and not request.background_resume)
 
         if engine_result is not None:
             return replace(result, usage=engine_result.usage, tool_results=engine_result.tool_results)
 
         return result
 
-    async def _execute_turn(self, operation: Callable[[], Awaitable[str]], *, background: bool, event_sink: EventSink | None = None) -> TurnResult:
+    async def _execute_turn(self, operation: Callable[[], Awaitable[str]], *, background: bool, event_sink: EventSink | None = None, user_initiated: bool = True) -> TurnResult:
         """Serialize and execute an operation as one agent turn"""
         if self._closed:
             raise RuntimeError("agent run is closed")
@@ -170,9 +170,13 @@ class AgentRun:
                 self.context.event_handler = event_sink
                 self.runtime.background.bind_event_sink(event_sink=event_sink)
 
+            if user_initiated:
+                self.context.routing_state = {}
+
             turn = AgentTurn(
                 operation=operation,
                 is_interrupted=lambda: self.context.interrupted,
+                routing_state=self.context.routing_state,
             )
             services = self.run_tools(context=self.context, model=self.model, interaction=self.interaction_port, background=background)
             self.context.tool_catalog = services.catalog

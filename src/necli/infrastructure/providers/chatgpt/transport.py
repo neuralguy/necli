@@ -5,6 +5,7 @@ import codecs
 import json
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, aclosing
 from typing import Any
 
 import httpx
@@ -72,8 +73,9 @@ class ChatGPTProvider(BaseProvider):
         """Invoke the streaming-only endpoint and combine its chunks into one message"""
         result = AIMessageChunk()
 
-        async for chunk in self.astream(messages=messages, **kwargs):
-            result += chunk
+        async with aclosing(thing=self.astream(messages=messages, **kwargs)) as stream:
+            async for chunk in stream:
+                result += chunk
 
         return AIMessage(
             content=result.content,
@@ -372,14 +374,18 @@ class ChatGPTProvider(BaseProvider):
             await websocket.close()
 
     async def _websocket_events(self, payload: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        """Track response state and close the owned WebSocket event iterator"""
         if self._websocket is None:
             self._websocket = await self._connect_websocket()
+
         request = self._websocket_payload(payload)
         terminal = False
         output_text: list[str] = []
         output_items: list[dict[str, Any]] = []
+        stream = self._websocket.stream(payload=request)
+
         try:
-            async for event in self._websocket.stream(request):
+            async for event in stream:
                 event_type = event.get("type")
                 if event_type == "response.output_text.delta":
                     output_text.append(str(event.get("delta") or ""))
@@ -421,10 +427,15 @@ class ChatGPTProvider(BaseProvider):
                     terminal = True
                 elif event_type == "response.incomplete":
                     terminal = True
+
                 yield event
         finally:
-            if not terminal:
-                await self._close_websocket()
+            try:
+                await stream.aclose()
+            finally:
+                if not terminal:
+                    await self._close_websocket()
+
         if not terminal:
             raise ConnectionError("ChatGPT websocket closed before a terminal event")
 
@@ -553,14 +564,25 @@ class ChatGPTProvider(BaseProvider):
         )
 
     async def _astream_attempt(self, params: dict[str, Any]) -> AsyncIterator[AIMessageChunk]:
+        """Stream through the selected transport and close its nested iterators"""
         if self._websocket_enabled and not self._websocket_disabled:
             logger.debug("ChatGPT OAuth transport: WebSocket")
             payload = self._responses_payload(params, stream=True)
             yielded_any = False
+
             try:
-                async for chunk in self._stream_response_events(self._websocket_events(payload)):
-                    yielded_any = True
-                    yield chunk
+                async with AsyncExitStack() as stack:
+                    events = await stack.enter_async_context(
+                        cm=aclosing(thing=self._websocket_events(payload=payload)),
+                    )
+                    stream = await stack.enter_async_context(
+                        cm=aclosing(thing=self._stream_response_events(events=events)),
+                    )
+
+                    async for chunk in stream:
+                        yielded_any = True
+                        yield chunk
+
                 return
             except Exception as exc:
                 self._websocket_disabled = True
@@ -569,11 +591,15 @@ class ChatGPTProvider(BaseProvider):
                     logger.warning("ChatGPT websocket failed after partial response: {}", exc)
                     raise
                 logger.warning("ChatGPT websocket unavailable, using SSE: {}", exc)
+
         logger.debug("ChatGPT OAuth transport: SSE")
-        async for chunk in self._astream_sse_attempt(params):
-            yield chunk
+
+        async with aclosing(thing=self._astream_sse_attempt(params=params)) as stream:
+            async for chunk in stream:
+                yield chunk
 
     async def _astream_sse_attempt(self, params: dict[str, Any]) -> AsyncIterator[AIMessageChunk]:
+        """Stream SSE response chunks and close parsing before the HTTP response"""
         payload = self._responses_payload(params, stream=True)
         decoder = codecs.getincrementaldecoder("utf-8")()
         buffer = ""
@@ -620,8 +646,14 @@ class ChatGPTProvider(BaseProvider):
                             if isinstance(event, dict):
                                 yield event
 
-                async for chunk in self._stream_response_events(events()):
-                    yield chunk
+                async with AsyncExitStack() as stack:
+                    response_events = await stack.enter_async_context(cm=aclosing(thing=events()))
+                    stream = await stack.enter_async_context(
+                        cm=aclosing(thing=self._stream_response_events(events=response_events)),
+                    )
+
+                    async for chunk in stream:
+                        yield chunk
             finally:
                 await response.aclose()
 

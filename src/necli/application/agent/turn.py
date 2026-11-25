@@ -75,13 +75,18 @@ class AgentTurn:
         self,
         operation: Callable[[], Awaitable[str]],
         is_interrupted: Callable[[], bool],
+        routing_state: dict[str, list[dict]] | None = None,
     ) -> None:
         """Store the operation and interruption callback for the turn"""
         self._operation = operation
         self._is_interrupted = is_interrupted
         self.state = TurnState.CREATED
         self.history: list[TurnState] = [self.state]
-        self.routing_state: dict[str, list[dict]] = {}
+
+        if routing_state is None:
+            routing_state = {}
+
+        self.routing_state = routing_state
 
     def transition_to(self, next_state: TurnState) -> None:
         """Move the turn to a permitted lifecycle state"""

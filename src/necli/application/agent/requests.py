@@ -15,5 +15,6 @@ class AgentRunRequest:
     history: str | None = None
     is_continuation: bool = False
     background_resume: bool = False
+    user_initiated: bool = True
     background_notifications: list[BackgroundTaskNotification] | None = None
     event_sink: EventSink | None = None

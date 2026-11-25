@@ -291,7 +291,7 @@ async def _continue_mentor_work(state: InteractiveState, evaluation: MentorEvalu
     event_sink = CompositeEventSink(sinks=sinks)
     agent_run = state.agent_run
     agent_run.replace_session(session=state.session)
-    coroutine = agent_run.execute(request=AgentRunRequest(request=UserRequest(text=notice), is_continuation=True, event_sink=event_sink))
+    coroutine = agent_run.execute(request=AgentRunRequest(request=UserRequest(text=notice), is_continuation=True, user_initiated=False, event_sink=event_sink))
     cancelled = False
 
     try:

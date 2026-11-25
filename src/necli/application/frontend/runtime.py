@@ -59,9 +59,6 @@ class FrontendRuntimeService:
         if self._agent_run.session is not None:
             restore_api_session_history(session=self._agent_run.session, api_session=conversation.session)
 
-        if self._invalidate_model_callback is not None:
-            self._invalidate_model_callback()
-
         if self._on_model_changed is not None:
             self._on_model_changed(model_label=self.model_label)
 

@@ -214,7 +214,12 @@ class ProviderModelConversation:
         options.update(parameters)
 
         if isinstance(self._provider, RouterProvider):
-            options["routing_state"] = request.routing_state
+            routing_state = request.routing_state
+
+            if routing_state is None:
+                routing_state = {}
+
+            options["routing_state"] = routing_state
 
         tools = [_to_strict_tool(tool=tool) for tool in request.metadata.get("provider_tools", ())]
 
