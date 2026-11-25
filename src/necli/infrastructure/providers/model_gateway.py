@@ -1,17 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing, nullcontext
 from dataclasses import dataclass
-import uuid
-
 from typing import Any
 
-from necli.infrastructure.providers._retry import stream_with_throttle_retry, with_throttle_retry
-from necli.infrastructure.providers.base import BaseProvider, _RetryableStreamError
-from necli.infrastructure.providers.router_provider import RouterProvider
-from necli.infrastructure.providers.tool_schemas import _to_strict_tool
 from necli.core.model_mapper import content_to_text, map_model_message, map_token_usage
 from necli.core.models.agent import ModelSelection
 from necli.core.models.agent_events import RoundProgressEvent
@@ -19,10 +14,21 @@ from necli.core.models.messages import ModelMessage
 from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from necli.core.models.providers import ModelCapabilities
 from necli.core.models.request import ModelRequest
-from necli.core.models.streaming import Completed, Failed, ModelEvent, ReasoningDelta, TextDelta, ToolCallDelta, UsageUpdate
+from necli.core.models.streaming import (
+    Completed,
+    Failed,
+    ModelEvent,
+    ReasoningDelta,
+    TextDelta,
+    ToolCallDelta,
+    UsageUpdate,
+)
 from necli.core.ports.events import EventSink
 from necli.core.ports.model import ModelConversation
 from necli.core.ports.settings import SettingsPort
+from necli.infrastructure.providers._retry import stream_with_throttle_retry, with_throttle_retry
+from necli.infrastructure.providers.base import BaseProvider, _RetryableStreamError
+from necli.infrastructure.providers.router_provider import RouterProvider
 
 
 def _provider_defaults(*, settings: SettingsPort) -> dict[str, Any]:
@@ -221,7 +227,7 @@ class ProviderModelConversation:
 
             options["routing_state"] = routing_state
 
-        tools = [_to_strict_tool(tool=tool) for tool in request.metadata.get("provider_tools", ())]
+        tools = list(request.metadata.get("provider_tools", ()))
 
         if tools:
             options.update(tools=tools, tool_choice="auto")

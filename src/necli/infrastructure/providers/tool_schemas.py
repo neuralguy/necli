@@ -89,6 +89,52 @@ def _to_strict_params(params: dict) -> dict:
     return schema
 
 
+def _remove_claude_constraints(schema: dict[str, Any]) -> None:
+    """Remove unsupported constraints from schema nodes while preserving data"""
+    for key in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "maxItems", "uniqueItems"):
+        schema.pop(key, None)
+
+    if "minItems" in schema and schema["minItems"] not in (0, 1):
+        schema.pop("minItems")
+
+    for key in ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas"):
+        for child in schema.get(key, {}).values():
+            if isinstance(child, dict):
+                _remove_claude_constraints(schema=child)
+
+    for key in ("items", "additionalProperties", "contains", "not", "if", "then", "else", "propertyNames", "unevaluatedProperties", "unevaluatedItems"):
+        child = schema.get(key)
+
+        if isinstance(child, dict):
+            _remove_claude_constraints(schema=child)
+
+    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        for child in schema.get(key, []):
+            if isinstance(child, dict):
+                _remove_claude_constraints(schema=child)
+
+
+def _tools_for_model(*, tools: list[dict[str, Any]], model: str) -> list[dict[str, Any]]:
+    """Remove unsupported constraints for Claude model families"""
+    parts = model.lower().translate(str.maketrans({char: " " for char in "-_/.:@"})).split()
+
+    if "claude" not in parts or not {"opus", "sonnet", "haiku", "fable", "mythos"}.intersection(parts):
+        return [_to_strict_tool(tool=tool) for tool in tools]
+
+    result = copy.deepcopy(x=tools)
+
+    for tool in result:
+        tool["function"]["strict"] = False
+        schema = tool["function"]["parameters"]
+
+        for key in ("oneOf", "allOf", "anyOf"):
+            schema.pop(key, None)
+
+        _remove_claude_constraints(schema=schema)
+
+    return result
+
+
 def _to_strict_tool(tool: dict[str, Any]) -> dict[str, Any]:
     """Convert one compatible schema without mutating its registration"""
     params = tool["function"]["parameters"]

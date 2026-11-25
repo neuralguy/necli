@@ -1127,7 +1127,8 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
 
         if choice == 4:
             if service.set_prompt_cache(provider_id=pid, enabled=not cache_enabled):
-                _refresh_active_api_session(pid=pid, active_api=active_api, services=services)
+                if pid == active_api:
+                    await services.runtime.refresh_active_model()
 
             continue
 

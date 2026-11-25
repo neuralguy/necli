@@ -82,8 +82,7 @@ def test_gateway_invocation_normalizes_messages_and_tools_without_mutating_schem
     assert completed.usage.input_tokens == 3
     assert constructed == [{"provider_id": "sample", "model_id": "model", "temperature": 0.4}]
     assert schema == original
-    assert provider.calls[0][1]["tools"][0]["function"]["strict"]
-    assert provider.calls[0][1]["tools"][0]["function"]["parameters"]["required"] == ["path"]
+    assert provider.calls[0][1]["tools"] == [schema]
     assert [message.content for message in provider.calls[0][0]] == ["system", "hello"]
     assert provider.usage
 

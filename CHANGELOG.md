@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.34.1] — 2026-11-11
+
+Version 3.34.1 fixes tool-schema compatibility with Claude and request handling for Anthropic
+
+### Fixed
+
+- **Claude tool schemas were corrected**: constraints, nullable enums, and unsupported structures no longer reach the API
+- Fixed the cache setting not applying to the active dialog
+- Fixed reasoning passthrough from Anthropic responses
+
+### Removed
+
+- Removed forced `strict` for Claude models
+- Removed root-level conditionals from schemas sent to Claude
+- Removed empty text blocks from Anthropic requests
+
 ## [3.34.0] — 2026-11-11
 
 Version 3.34 restructures reflection and reworks the bundled theme palettes

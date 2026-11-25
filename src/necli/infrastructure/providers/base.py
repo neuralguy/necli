@@ -13,18 +13,19 @@ from typing import Any
 import httpx
 
 from necli.core.json_parser import loads_lenient
-from necli.infrastructure.providers.config import ApiConfiguration
 from necli.core.models.provider_messages import (
     AIMessage,
     AIMessageChunk,
     BaseMessage,
     ToolMessage,
 )
+from necli.core.models.providers import ModelCapabilities, PromptCacheCapability
+from necli.infrastructure.configuration.logger import api_raw_enabled, log_api_raw, logger
+from necli.infrastructure.providers._retry import PermanentAPIError, StreamIncompleteError
+from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.model_catalog import get_pricing
 from necli.infrastructure.providers.stream_response import finalize_openai_chat_stream
-from necli.infrastructure.providers._retry import PermanentAPIError, StreamIncompleteError
-from necli.infrastructure.configuration.logger import api_raw_enabled, log_api_raw, logger
-from necli.core.models.providers import ModelCapabilities, PromptCacheCapability
+from necli.infrastructure.providers.tool_schemas import _tools_for_model
 
 _SUPPORTED_PROXY_SCHEMES: tuple[str, ...] = ("http://", "https://", "socks5://", "socks5h://")
 
@@ -477,7 +478,7 @@ class BaseProvider:
         params = self._build_params(**kwargs)
         params["messages"] = self._convert_messages(messages)
         if tools := kwargs.get("tools"):
-            params["tools"] = tools
+            params["tools"] = _tools_for_model(tools=tools, model=self.model)
             params["tool_choice"] = kwargs.get("tool_choice", "auto")
         self._apply_openai_compatible_cache_control(params)
         return await self._http_post(params)
@@ -498,7 +499,7 @@ class BaseProvider:
             params["stop"] = stop
 
         if tools := kwargs.get("tools"):
-            params["tools"] = tools
+            params["tools"] = _tools_for_model(tools=tools, model=self.model)
             params["tool_choice"] = kwargs.get("tool_choice", "auto")
 
         self._apply_openai_compatible_cache_control(params)

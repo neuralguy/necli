@@ -15,8 +15,7 @@ try:
 except ImportError:
     aiohttp = None
 
-from necli.infrastructure.providers.base import BaseProvider, _RetryableStreamError
-from necli.infrastructure.providers.config import ApiConfiguration
+from necli.core.models.provider_definitions import ApiProviderDefinition
 from necli.core.models.provider_messages import (
     AIMessage,
     AIMessageChunk,
@@ -25,9 +24,11 @@ from necli.core.models.provider_messages import (
     SystemMessage,
     ToolMessage,
 )
-from necli.core.models.provider_definitions import ApiProviderDefinition
-from necli.infrastructure.providers.stream_response import finalize_anthropic_stream
 from necli.infrastructure.configuration.logger import api_raw_enabled, log_api_raw, logger
+from necli.infrastructure.providers.base import BaseProvider, _RetryableStreamError
+from necli.infrastructure.providers.config import ApiConfiguration
+from necli.infrastructure.providers.stream_response import finalize_anthropic_stream
+from necli.infrastructure.providers.tool_schemas import _tools_for_model
 
 _AIOHTTP_AVAILABLE = aiohttp is not None
 
@@ -103,7 +104,7 @@ class AnthropicProvider(BaseProvider):
         self,
         messages: list[BaseMessage],
     ) -> tuple[str | None, list[dict[str, Any]]]:
-        """Возвращает (system_prompt, messages_list) в формате Anthropic."""
+        """Convert history into native messages without empty text blocks"""
         system_parts: list[str] = []
         out: list[dict] = []
 
@@ -114,7 +115,11 @@ class AnthropicProvider(BaseProvider):
                 continue
 
             if isinstance(msg, HumanMessage):
-                out.append({"role": "user", "content": self._to_content_blocks(msg.content)})
+                blocks = self._to_content_blocks(content=msg.content)
+
+                if blocks:
+                    out.append({"role": "user", "content": blocks})
+
                 continue
 
             if isinstance(msg, AIMessage):
@@ -126,8 +131,8 @@ class AnthropicProvider(BaseProvider):
                     for part in content:
                         if isinstance(part, str) and part:
                             blocks.append({"type": "text", "text": part})
-                        elif isinstance(part, dict) and part.get("type") == "text":
-                            blocks.append({"type": "text", "text": part.get("text", "")})
+                        elif isinstance(part, dict) and part.get("type") == "text" and part.get("text"):
+                            blocks.append({"type": "text", "text": part["text"]})
                 for tc in msg.tool_calls or []:
                     blocks.append(
                         {
@@ -137,9 +142,9 @@ class AnthropicProvider(BaseProvider):
                             "input": tc.get("args") or {},
                         }
                     )
-                if not blocks:
-                    blocks.append({"type": "text", "text": ""})
-                out.append({"role": "assistant", "content": blocks})
+                if blocks:
+                    out.append({"role": "assistant", "content": blocks})
+
                 continue
 
             if isinstance(msg, ToolMessage):
@@ -160,21 +165,23 @@ class AnthropicProvider(BaseProvider):
                 )
                 continue
 
-            # fallback — как user text
-            out.append(
-                {
-                    "role": "user",
-                    "content": [{"type": "text", "text": str(msg.content)}],
-                }
-            )
+            blocks = self._to_content_blocks(content=str(msg.content))
+
+            if blocks:
+                out.append({"role": "user", "content": blocks})
 
         system_prompt = "\n\n".join(p for p in system_parts if p) or None
         return system_prompt, out
 
     @staticmethod
     def _to_content_blocks(content: Any) -> list[dict]:
+        """Convert user content without producing empty text blocks"""
         if isinstance(content, str):
-            return [{"type": "text", "text": content}]
+            if content:
+                return [{"type": "text", "text": content}]
+
+            return []
+
         if isinstance(content, list):
             blocks: list[dict] = []
             for part in content:
@@ -183,7 +190,9 @@ class AnthropicProvider(BaseProvider):
                 elif isinstance(part, dict):
                     ptype = part.get("type")
                     if ptype == "text":
-                        blocks.append({"type": "text", "text": part.get("text", "")})
+                        if part.get("text"):
+                            blocks.append({"type": "text", "text": part["text"]})
+
                     elif ptype == "image_url":
                         url = (part.get("image_url") or {}).get("url", "")
                         if url.startswith("data:"):
@@ -209,7 +218,7 @@ class AnthropicProvider(BaseProvider):
                                     "source": {"type": "url", "url": url},
                                 }
                             )
-            return blocks or [{"type": "text", "text": ""}]
+            return blocks
         return [{"type": "text", "text": str(content)}]
 
     @staticmethod
@@ -441,7 +450,7 @@ class AnthropicProvider(BaseProvider):
         if tools := kwargs.get("tools"):
             choice = kwargs.get("tool_choice", "auto")
             if choice != "none":
-                params["tools"] = self._convert_tools_to_anthropic(tools)
+                params["tools"] = self._convert_tools_to_anthropic(_tools_for_model(tools=tools, model=self.model))
                 tc = self._map_tool_choice(choice)
                 if tc is not None:
                     params["tool_choice"] = tc
@@ -480,7 +489,7 @@ class AnthropicProvider(BaseProvider):
         if tools := kwargs.get("tools"):
             choice = kwargs.get("tool_choice", "auto")
             if choice != "none":
-                params["tools"] = self._convert_tools_to_anthropic(tools)
+                params["tools"] = self._convert_tools_to_anthropic(_tools_for_model(tools=tools, model=self.model))
                 tc = self._map_tool_choice(choice)
                 if tc is not None:
                     params["tool_choice"] = tc
@@ -777,6 +786,15 @@ class AnthropicProvider(BaseProvider):
                                             }
                                         ],
                                     )
+                            elif dtype == "thinking_delta":
+                                thinking = delta.get("thinking") or ""
+
+                                if thinking:
+                                    yield AIMessageChunk(
+                                        content="",
+                                        additional_kwargs={"reasoning_content": thinking},
+                                    )
+
                         elif etype == "message_start":
                             usage = (event.get("message") or {}).get("usage") or {}
                             if usage:
@@ -889,6 +907,7 @@ class AnthropicProvider(BaseProvider):
                 return data
 
     def _parse_anthropic_response(self, data: dict[str, Any]) -> AIMessage:
+        """Preserve visible text, exposed thinking and native tool calls"""
         content_blocks = data.get("content") or []
         # Некоторые прокси при ошибке авторизации/маршрутизации отвечают
         # HTTP 200 с пустым content. Не превращаем это в "пустой ответ".
@@ -898,6 +917,7 @@ class AnthropicProvider(BaseProvider):
                 f"stop_reason={data.get('stop_reason')!r}, model={data.get('model')!r}"
             )
         text_parts: list[str] = []
+        thinking_parts: list[str] = []
         tool_calls: list[dict] = []
         for block in content_blocks:
             if not isinstance(block, dict):
@@ -905,6 +925,8 @@ class AnthropicProvider(BaseProvider):
             btype = block.get("type")
             if btype == "text":
                 text_parts.append(block.get("text") or "")
+            elif btype == "thinking":
+                thinking_parts.append(block["thinking"])
             elif btype == "tool_use":
                 tool_calls.append(
                     {
@@ -918,6 +940,7 @@ class AnthropicProvider(BaseProvider):
         usage_metadata = self._convert_usage_anthropic(data.get("usage") or {})
         return AIMessage(
             content="".join(text_parts),
+            additional_kwargs={"reasoning_content": "".join(thinking_parts)},
             tool_calls=tool_calls,
             usage_metadata=usage_metadata,
             response_metadata={

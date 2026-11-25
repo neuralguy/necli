@@ -280,6 +280,39 @@ def test_oauth_account_opens_without_waiting_for_usage_refresh(monkeypatch):
     service.refresh_usage.assert_not_awaited()
 
 
+@pytest.mark.parametrize("active_api", ["Provider", "Other"])
+def test_prompt_cache_toggle_reopens_active_conversation(bound_ui_settings, monkeypatch, active_api):
+    """Apply caching changes to the current conversation without reopening unrelated models"""
+    ui = UiDependencies(settings=bound_ui_settings, localization=Localization(settings=bound_ui_settings), display=None)
+    provider = provider_view(provider_id="Provider")
+    provider.prompt_cache = False
+    provider.streaming = True
+    provider.default_model = "model-id"
+    refresh = AsyncMock()
+    update = Mock(return_value=True)
+    services = SimpleNamespace(
+        providers=SimpleNamespace(
+            get_provider=lambda **kwargs: provider,
+            credentials=lambda **kwargs: [],
+            usage=lambda **kwargs: SimpleNamespace(values={}),
+            get_auth_flow=lambda **kwargs: SimpleNamespace(authenticated=True, details={}),
+            set_prompt_cache=update,
+        ),
+        runtime=SimpleNamespace(refresh_active_model=refresh),
+    )
+    monkeypatch.setattr(target=api, name="card_menu", value=AsyncMock(side_effect=[4, None]))
+    result = asyncio.run(main=api._api_provider_detail(
+        provider=provider, active_api=active_api, services=services, shell=object(), ui=ui,
+    ))
+    assert result is None
+    update.assert_called_once_with(provider_id="Provider", enabled=True)
+
+    if active_api == "Provider":
+        refresh.assert_awaited_once_with()
+    else:
+        refresh.assert_not_awaited()
+
+
 @pytest.mark.parametrize("oauth, credential_count", [(False, 0), (False, 1), (False, 2), (True, 0)])
 def test_provider_card_keeps_credentials_in_management_row(bound_ui_settings, monkeypatch, oauth, credential_count):
     """Keep key counts out of header facts while preserving OAuth identity and balance"""
