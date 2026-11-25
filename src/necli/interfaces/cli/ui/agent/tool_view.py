@@ -1121,6 +1121,7 @@ def _show_tool_compact(
     args: dict,
     *,
     skipped: bool = False,
+    lead_frame: str = "",
 ) -> None:
     """Render one compact tool-result block"""
     raw_args = args
@@ -1195,6 +1196,7 @@ def _show_tool_compact(
             ),
             status_icon=status_full,
             status_color=status_color,
+            lead_frame=lead_frame,
             ui=ui,
         ),
     ]
@@ -1263,6 +1265,8 @@ def show_tool_combined(
     call: ToolCall,
     result: ToolResult,
     subtitle: str = "",
+    *,
+    lead_frame: str = "",
 ):
     """Render one panel with command arguments above its result output"""
     if call.tool_name == "plan":
@@ -1279,6 +1283,7 @@ def show_tool_combined(
         cmd=cmd,
         tool_name=tool_name,
         args=args,
+        lead_frame=lead_frame,
     )
 
 

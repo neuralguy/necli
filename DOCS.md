@@ -106,7 +106,7 @@ These directories contain concrete integrations, storage implementations, extern
 
 `interfaces/` contains user-facing input and output adapters. CLI widgets and Telegram event handlers are not part of the application or core
 
-Submitted prompts use `colors.bg_input` across the full terminal width, including every wrapped text row, one blank row above the text and the timestamp row below it. The signature theme uses a lighter input surface without changing code backgrounds
+Submitted prompts use `colors.bg_input` across the full terminal width, including every wrapped text row, one blank row above the text and the timestamp row below it. One unstyled blank row separates the submitted prompt from the dynamic output area. The signature theme uses a lighter input surface without changing code backgrounds
 
 - **`interfaces/`** — `__init__.py`; interface package
 - **`interfaces/cli/`** — `__init__.py`; terminal frontend package
@@ -549,7 +549,9 @@ The file tools operate relative to the run's effective working directory. Hidden
 
 Patch previews prefer the nearest compact structural block, including multiline Python expressions and nested control blocks. Unchanged context is limited to six lines for small changes and grows with the change size up to twelve lines per hunk. Large constructs use a local window instead of displaying an entire enclosing function. Changed lines are never truncated by this context budget. Comment-only changes, Python docstring changes, complete declarations, and formats outside the supported code extensions retain their existing context-free previews
 
-Shell commands are executed through the tool permission path, not through a terminal UI shortcut. Commands can be foreground or background and can inherit the workspace's local virtual environment where configured. For a destructive command, the relevant permission and cancellation semantics still apply. File/shell operations in a subagent use the subagent's effective workspace path.
+Agent shell commands are executed through the tool permission path. Commands can be foreground or background and can inherit the workspace's local virtual environment where configured. For a destructive agent command, the relevant permission and cancellation semantics still apply. File/shell operations in a subagent use the subagent's effective workspace path
+
+Terminal input starting with `!` executes all remaining text directly as one shell command without calling the model, adding conversation context, or mirroring it to Telegram. Input history retains the command. Spaces, quotes, pipes, `&&`, `&`, redirections, and newlines pass through to the shell. Submission starts execution immediately without joining the agent queue. Empty commands are ignored. Each command runs in a separate managed process in the current workspace with the workspace shell environment. Directory and environment changes do not persist across submissions. Select its task row and press Enter to open the live output menu or Ctrl+X to cancel the process group. Final output, errors, and exit status use the shell result block. Direct user commands bypass model-tool permissions and do not publish background results to the agent
 
 On Windows, foreground/background shell commands and command hooks use `powershell.exe -NoProfile -NonInteractive` with UTF-8 console and Python streams. POSIX shell tools retain Bash. Native Windows utilities that ignore the console encoding require their own encoding option. Cancellation targets the Windows process tree through `taskkill /T /F`, rather than terminating only the shell
 

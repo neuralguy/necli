@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.31.0] — 2026-11-08
+
+Version 3.31 lets the user run shell commands directly from the input field
+
+### Added
+
+- **Shell commands can be executed from the input field**, with their own menu and marker
+- **The startup panel explains line breaks and command execution**
+
+### Changed
+
+- Spacing after manual shell commands and after sent messages was normalized, and the startup hint block was tightened
+
+### Fixed
+
+- Fixed opening the manual shell command menu
+
 ## [3.30.0] — 2026-11-07
 
 Version 3.30 lets the agent supply compression context and marks interrupted work in the next message

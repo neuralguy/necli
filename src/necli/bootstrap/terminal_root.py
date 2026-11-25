@@ -28,7 +28,7 @@ from necli.infrastructure.persistence.atomic import atomic_write_text
 from necli.infrastructure.persistence.telegram_pool import SqliteTelegramPool
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
-from necli.infrastructure.tools.shell import ShellTool
+from necli.infrastructure.tools.shell import ShellTool, shell_environment
 from necli.infrastructure.update import RepositoryUpdateService
 from necli.interfaces.cli.commands.activity_display import (
     _ctrl_o_replay,
@@ -46,8 +46,10 @@ from necli.interfaces.cli.commands.maintenance_tasks import (
 from necli.interfaces.cli.commands.permission_prompt import TerminalPermissionConfirmation
 from necli.interfaces.cli.commands.registry import COMMANDS
 from necli.interfaces.cli.commands.terminal_runtime import TerminalCallbacks
+from necli.interfaces.cli.commands.shell_command import run_shell_command
 from necli.interfaces.cli.commands.turn_execution import _run_turn
 from necli.interfaces.cli.ui.clipboard import cleanup_old_images
+from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 
 
 def build_terminal_invocation():
@@ -142,6 +144,15 @@ def build_terminal_invocation():
             report_directory=BASE_DIR / "insights",
         )
 
+    async def shell_command(*, state, command):
+        """Execute a user shell command with the workspace environment"""
+        with use_cli_projection(projection=state.projection):
+            await run_shell_command(
+                command=command, cwd=state.workdir,
+                env=shell_environment(working_dir=state.workdir),
+                processes=background, shell=state.shell,
+            )
+
     callbacks = TerminalCallbacks(
         cleanup_images=partial(cleanup_old_images, directory=BASE_DIR / "clipboard_images"),
         turn=_run_turn, slash=partial(_run_slash, console=console),
@@ -152,6 +163,7 @@ def build_terminal_invocation():
         task_done=_log_task_error, stop_recap=_stop_recap_tasks,
         stop_compression=_stop_round_compress_task,
         refresh_appearance=settings.refresh_appearance, prepare=prepare_terminal,
+        shell_command=shell_command,
     )
     shell_factory = bind_terminal_shell(
         settings=settings, display=DisplaySettingsAdapter(settings=settings),

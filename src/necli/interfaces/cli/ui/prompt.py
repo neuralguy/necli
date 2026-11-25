@@ -597,7 +597,8 @@ class InputPrompt:
         sh = self.shell
 
         if sh is not None:
-            sh.print_block_raw(block)
+            sh.print_block_raw(text=block)
+            sh.ensure_static_blank()
             return
 
         try:

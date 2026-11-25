@@ -18,6 +18,7 @@ from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import get_active_theme_name, set_theme
 from necli.interfaces.cli.ui.prompt import InputPrompt
 from necli.interfaces.cli.ui.rendering import RichBridge
+from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
 from necli.interfaces.cli.ui.text_layout import visible_width
 from scripts.theme_showcase import ShowcaseSettings
 
@@ -61,7 +62,31 @@ def test_submitted_prompt_background_includes_padding_and_timestamp(settings, mo
         prompt._diagnostics = None
         prompt._shell = Mock()
         prompt.echo_submitted(text=text, time_str="12:34:56")
-        prompt._shell.print_block_raw.assert_called_once_with(rendered)
+        prompt._shell.print_block_raw.assert_called_once_with(text=rendered)
+        prompt._shell.ensure_static_blank.assert_called_once_with()
+
+
+@pytest.mark.parametrize("text", ["hello", "first\nsecond"])
+def test_submitted_prompt_separates_scrollback_from_dynamic_area(settings, monkeypatch, text):
+    """Leave one unstyled blank row after submitted input in terminal scrollback"""
+    output = StringIO()
+    monkeypatch.setattr(target=prompt_module.sys, name="__stdout__", value=output)
+    shell = ShellOutputMixin()
+    shell.app = None
+    shell.term = Console(file=output, width=80, color_system=None)
+    shell._static_tail_blank = True
+    shell.mode = "agent"
+    prompt = InputPrompt.__new__(InputPrompt)
+    prompt._settings = settings
+    prompt._shell = shell
+    prompt._mode = "agent"
+    prompt.pending_images = []
+    prompt.echo_submitted(text=text, time_str="12:34:56")
+
+    assert output.getvalue().endswith("\n\n")
+    assert not output.getvalue().endswith("\n\n\n")
+    assert Text.from_ansi(text=output.getvalue()).plain.splitlines()[-2].strip() == "12:34:56"
+    assert shell.static_tail_blank()
 
 
 @pytest.mark.parametrize("width", [20, 40, 80])

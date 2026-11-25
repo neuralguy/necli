@@ -46,6 +46,7 @@ class TerminalCallbacks:
     refresh_appearance: Callable
     prepare: Callable | None = None
     cleanup_images: Callable | None = None
+    shell_command: Callable | None = None
 
 
 async def run_terminal(*, model, workdir, resume, console, callbacks, background_command, resume_command, lifecycle, initialize_state: Callable, make_shell: Callable, updates: UpdateService, history_start: int | None | Literal["tail"] = 0):
@@ -197,7 +198,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                 if bridge is not None:
                     telegram_queued = bridge.show_queued_message
 
-                adapter = InteractiveAdapter(shell=shell, queue=queue, background_command=background_command, run_immediate=lambda *, text: callbacks.immediate_slash(state=state, text=text, slash_lock=slash_lock), interrupt=state.interrupt_controller.escalate, mirror_user=mirror_submission, mark_working=lambda: callbacks.activity(state=state, status="working"), on_task_done=lambda task: callbacks.task_done(task, state=state), refresh_appearance=callbacks.refresh_appearance, on_telegram_queued=telegram_queued)
+                adapter = InteractiveAdapter(shell=shell, queue=queue, background_command=background_command, run_immediate=lambda *, text: callbacks.immediate_slash(state=state, text=text, slash_lock=slash_lock), interrupt=state.interrupt_controller.escalate, mirror_user=mirror_submission, mark_working=lambda: callbacks.activity(state=state, status="working"), on_task_done=lambda task: callbacks.task_done(task, state=state), refresh_appearance=callbacks.refresh_appearance, on_telegram_queued=telegram_queued, run_shell=lambda *, command: callbacks.shell_command(state=state, command=command))
                 await adapter.run()
             finally:
                 for unsubscribe in unsubscribers:

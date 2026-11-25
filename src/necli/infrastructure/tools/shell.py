@@ -20,7 +20,7 @@ from necli.infrastructure.tools.shell_process import shell_process_args, termina
 _FOREGROUND_TIMEOUT_SECONDS = 60
 SUBAGENT_FOREGROUND_TIMEOUT_SECONDS = 300
 
-def _utf8_env(working_dir: str) -> dict[str, str]:
+def shell_environment(working_dir: str) -> dict[str, str]:
     """Build a UTF-8 environment that activates a virtual environment in the working directory."""
     env = dict(os.environ)
     inherited_virtualenv = env.pop("VIRTUAL_ENV", None)
@@ -219,7 +219,7 @@ def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, worki
         )
 
     working_dir = str(working_directory)
-    env = _utf8_env(working_dir=working_dir)
+    env = shell_environment(working_dir=working_dir)
     if call.args["background"]:
         job_id = background.start_background(
             command=command,

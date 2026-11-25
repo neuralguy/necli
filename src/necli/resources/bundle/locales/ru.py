@@ -9,6 +9,8 @@ RU: dict[str, str] = {
     "welcome.tip_help": "чтобы увидеть все команды",
     "welcome.tip_use": "Используйте",
     "welcome.tip_at": "чтобы добавить файлы в контекст",
+    "welcome.tip_newline": "для переноса строки",
+    "welcome.tip_shell": "для выполнения команды",
     "welcome.tip_press": "Нажмите",
     "welcome.tip_tab": "для переключения agent/plan/swarm",
     "welcome.tip_ctrl_c": "чтобы прервать",

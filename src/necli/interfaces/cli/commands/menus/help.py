@@ -171,6 +171,10 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Сообщения",
                     _item(
+                        "!command",
+                        "Если ввод начинается с !, весь оставшийся текст выполняется как shell-команда в рабочей папке без модели и отправки в Telegram. Пробелы, кавычки, |, &&, &, перенаправления и переносы строк сохраняются. Команда запускается при отправке, даже если агент занят. Пустой ! ничего не делает. Команды сохраняются в истории ввода, но не в контексте модели. Каждый запуск независим: cd и переменные окружения не сохраняются между командами. Enter на строке задачи печатает текущий вывод, Ctrl+X останавливает процесс. Результат показывается блоком shell. Разрешения инструментов модели к прямым командам не применяются",
+                    ),
+                    _item(
                         "Настройка клавиш",
                         "Ниже указаны стандартные сочетания. /keybinds или соответствующий пункт /ui меняет клавиши основного ввода с немедленным сохранением. Клавиши меню и Esc не меняются",
                     ),
@@ -522,6 +526,10 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Messages and files",
+                    _item(
+                        "!command",
+                        "Start input with ! to run all remaining text as a shell command in the workspace without calling the model or mirroring it to Telegram. Spaces, quotes, |, &&, &, redirections, and newlines retain their shell meaning. Submission starts execution immediately even while the agent is busy. A bare ! does nothing. Commands stay in input history, not model context. Each process is independent: cd and environment changes do not persist across submissions. Enter on the task row opens the live output menu, Ctrl+X stops the process. Final output uses a shell block. Model-tool permissions do not apply to direct commands",
+                    ),
                     _item("Custom shortcuts", "The shortcuts below are defaults. Change main-input keys through /keybinds or /ui with immediate persistence. Menu keys and Escape stay unchanged"),
                     _item("Send or add a line", "Enter sends the message. Esc+Enter or a trailing backslash inserts a newline without sending"),
                     _item("Keep typing during a run", "New messages and non-immediate commands enter the queue while the current response continues. Immediate commands, including /tools, open without waiting. Numbered message previews appear above the input. Existing queued messages stay pending during waiting and resume in order after the task finishes. Fresh input during waiting can wake the agent without releasing the backlog"),

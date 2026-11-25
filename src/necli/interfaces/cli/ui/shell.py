@@ -536,7 +536,10 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
 
     def _submit_text(self, text: str) -> None:
         """Normalize and queue one prompt submission"""
-        cleaned = text.strip()
+        if text.startswith("!"):
+            cleaned = text
+        else:
+            cleaned = text.strip()
 
         if not cleaned:
             return
@@ -560,6 +563,10 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             submitted = self.submission_text_transform(cleaned)
 
         submitted = self.input_buffer.history.resolve(string=submitted)
+
+        if submitted.startswith("!"):
+            kind = SUBMIT_USER
+
         self.submissions.put_nowait((kind, submitted))
 
         if kind == SUBMIT_USER:

@@ -472,6 +472,15 @@ def _build_right_content(*, sessions: FrontendSessionService, localize: Callable
     tips.append("  " + localize(key="welcome.tip_use") + " ")
     tips.append("@file", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
     tips.append(" " + localize(key="welcome.tip_at") + "\n", style=current_ui_settings().get(key="styles.secondary"))
+
+    for instruction, shortcut, description in (
+        ("welcome.tip_press", "\\+enter", "welcome.tip_newline"),
+        ("welcome.tip_type", "!command", "welcome.tip_shell"),
+    ):
+        tips.append(text=f"  {localize(key=instruction)} ")
+        tips.append(text=shortcut, style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
+        tips.append(text=f" {localize(key=description)}\n", style=current_ui_settings().get(key="styles.secondary"))
+
     shortcuts = current_ui_settings().get(key="keybinds", default={})
 
     for action, description in (
@@ -490,7 +499,7 @@ def _build_right_content(*, sessions: FrontendSessionService, localize: Callable
 
     recent = Text()
     recent.append(
-        "\n\n" + localize(key="welcome.recent") + "\n", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}"
+        localize(key="welcome.recent") + "\n", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}"
     )
 
     try:

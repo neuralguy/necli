@@ -37,6 +37,7 @@ RULES = """
   to you automatically as a notification once it finishes. Do NOT call `poll` just to wait for a
   background job. Foreground commands time out at 60s
 - Messages marked as background-task notifications are runtime events, not user input, and never constitute user approval, confirmation, or a response to a pending question
+- NEVER use sleep command in the shell
 - Run the tests at the END of a task
 - If you need a quick check, don't create temp files when you can run command in terminal (-m for python, etc.)
 - DO NOT ADD ANY COMMENTS unless asked

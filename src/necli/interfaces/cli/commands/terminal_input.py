@@ -15,7 +15,7 @@ from necli.interfaces.cli.ui.submissions import (
 class InteractiveAdapter:
     """Drive terminal submissions without owning domain workflows"""
 
-    def __init__(self, *, shell, queue, background_command, run_immediate, interrupt, mirror_user, mark_working, on_task_done, refresh_appearance, on_telegram_queued=None):
+    def __init__(self, *, shell, queue, background_command, run_immediate, interrupt, mirror_user, mark_working, on_task_done, refresh_appearance, on_telegram_queued=None, run_shell=None):
         """Store queue, shell, and terminal action dependencies"""
         self.shell = shell
         self.queue = queue
@@ -28,6 +28,7 @@ class InteractiveAdapter:
         self.refresh_appearance = refresh_appearance
         self.immediate_tasks = set()
         self.on_telegram_queued = on_telegram_queued
+        self.run_shell = run_shell
 
     async def run(self):
         """Route input, interrupts, and slash commands until end of input"""
@@ -81,6 +82,17 @@ class InteractiveAdapter:
                 self.immediate_tasks.add(task)
                 task.add_done_callback(self.on_task_done)
                 task.add_done_callback(self.immediate_tasks.discard)
+                continue
+
+            if kind == SUBMIT_USER and text.startswith("!"):
+                command = text[1:]
+
+                if command.strip():
+                    task = asyncio.create_task(coro=self.run_shell(command=command), name="terminal-shell")
+                    self.immediate_tasks.add(task)
+                    task.add_done_callback(self.on_task_done)
+                    task.add_done_callback(self.immediate_tasks.discard)
+
                 continue
 
             if kind in (SUBMIT_USER, SUBMIT_TG):

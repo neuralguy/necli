@@ -55,12 +55,13 @@ def _status(job) -> tuple[str, str]:
 class BackgroundTaskView:
     """Own the compact row and overlay lifecycle for one background job"""
 
-    def __init__(self, job, *, cancel_job=None, snapshot_output=None) -> None:
+    def __init__(self, job, *, cancel_job=None, snapshot_output=None, snapshot_job=None) -> None:
         """Initialize view state for one background job"""
         self.context = copy_context()
         self.job = job
         self.cancel_job = cancel_job
         self.snapshot_output = snapshot_output
+        self.snapshot_job = snapshot_job
         self.shell = None
         self.overlay_task: asyncio.Task | None = None
         self._invalidate_pending = False
@@ -155,14 +156,17 @@ class BackgroundTaskView:
         ):
             return
 
-        self.overlay_task = asyncio.create_task(self._show(shell=shell))
+        self.overlay_task = asyncio.create_task(coro=self._show(shell=shell))
 
     async def _show(self, shell) -> None:
         """Run the job overlay together with its invalidation ticker"""
         ticker = asyncio.create_task(_overlay_ticker(shell=shell))
 
         try:
-            await shell.run_overlay(overlay=BackgroundTaskOverlay(job=self.job, cancel_job=self.cancel_job, snapshot_output=self.snapshot_output))
+            await shell.run_overlay(overlay=BackgroundTaskOverlay(
+                job=self.job, cancel_job=self.cancel_job,
+                snapshot_output=self.snapshot_output, snapshot_job=self.snapshot_job,
+            ))
         finally:
             ticker.cancel()
 
@@ -209,12 +213,13 @@ class BackgroundTaskOverlay(Overlay):
     expand_height = True
     restore_input_to_bottom = True
 
-    def __init__(self, job, *, cancel_job=None, snapshot_output=None) -> None:
+    def __init__(self, job, *, cancel_job=None, snapshot_output=None, snapshot_job=None) -> None:
         """Initialize overlay scrolling and follow state"""
         super().__init__()
         self.job = job
         self.cancel_job = cancel_job
         self.snapshot_output = snapshot_output
+        self.snapshot_job = snapshot_job
         self.offset = 0
         self.page = 1
         self.follow = True
@@ -224,6 +229,12 @@ class BackgroundTaskOverlay(Overlay):
 
     def version(self):
         """Return the render version used to refresh live job output"""
+        if self.snapshot_job is not None:
+            snapshot = self.snapshot_job(job_id=self.job.id)
+
+            if snapshot is not None:
+                self.job = snapshot
+
         tick = 0
 
         if self.job.status == "running":

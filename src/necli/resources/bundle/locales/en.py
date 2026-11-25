@@ -10,6 +10,8 @@ EN: dict[str, str] = {
     "welcome.tip_help": "to see all commands",
     "welcome.tip_use": "Use",
     "welcome.tip_at": "to add files to context",
+    "welcome.tip_newline": "to insert a newline",
+    "welcome.tip_shell": "to execute a command",
     "welcome.tip_press": "Press",
     "welcome.tip_tab": "to switch agent/plan/swarm",
     "welcome.tip_ctrl_c": "to interrupt",
