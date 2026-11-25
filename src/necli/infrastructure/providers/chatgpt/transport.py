@@ -463,7 +463,12 @@ class ChatGPTProvider(BaseProvider):
             elif event_type == "response.output_item.done":
                 item = event.get("item") or {}
                 item_id = str(item.get("id") or item.get("call_id") or "")
-                if item.get("type") == "function_call" and item_id not in argument_items:
+                if item.get("type") == "function_call":
+                    arguments = ""
+
+                    if item_id not in argument_items:
+                        arguments = str(item.get("arguments") or "{}")
+
                     yield AIMessageChunk(
                         content="",
                         tool_call_chunks=[
@@ -471,7 +476,8 @@ class ChatGPTProvider(BaseProvider):
                                 "index": int(event.get("output_index") or 0),
                                 "id": item.get("call_id") or item.get("id"),
                                 "name": item.get("name"),
-                                "args": str(item.get("arguments") or "{}"),
+                                "args": arguments,
+                                "confirmed": True,
                             }
                         ],
                     )

@@ -1421,11 +1421,8 @@ def show_tool_combined(
     )
 
 
-def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
-    """Render adjacent read and grep results as one compact block"""
-    if not pairs:
-        return
-
+def render_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> Group:
+    """Build a compact block for completed read and grep results"""
     n = len(pairs)
     names = {call.tool_name for call, _ in pairs}
     all_ok = all(r.status == "ok" for _, r in pairs)
@@ -1462,8 +1459,6 @@ def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
         synthetic_name = "read"
     else:
         synthetic_name = "grep"
-
-    _store_scan_group(pairs=pairs)
 
     status_text = f"{icon}{time_str} ↑{format_tokens(n=total_tk)}"
 
@@ -1507,8 +1502,7 @@ def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
         parts = [title]
 
     if not info_items:
-        print_block(renderable=Group(*parts))
-        return
+        return Group(*parts)
 
     if is_block_expanded(block_name=synthetic_name):
         indent = "  "
@@ -1549,7 +1543,16 @@ def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
             )
         )
 
-    print_block(renderable=Group(*parts))
+    return Group(*parts)
+
+
+def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
+    """Render and persist adjacent read and grep results as one compact block"""
+    if not pairs:
+        return
+
+    _store_scan_group(pairs=pairs)
+    print_block(renderable=render_scan_combined(pairs=pairs))
 
 
 def _format_grep_info(call: ToolCall, result: ToolResult) -> tuple[str, str]:

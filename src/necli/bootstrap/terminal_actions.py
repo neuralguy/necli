@@ -30,7 +30,7 @@ def bind_terminal_actions(*, state, shell, user_prompts, report_directory: Path)
     )
     state.settings_action = bind_settings_menu(
         services=state.frontend_services, ui=ui, shell=shell,
-        user_prompts=user_prompts, permissions=state.permissions,
+        user_prompts=user_prompts,
         notifications=notifications, open_memory=open_memory,
         open_insights=open_insights,
     )

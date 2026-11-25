@@ -1,19 +1,24 @@
 <!DOCTYPE html>
-<html lang="$lang">
+<html lang="$lang" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>$title</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<meta name="color-scheme" content="dark light">
 <style>
 $styles
 </style>
 </head>
 <body>
   <div class="container">
+    <header class="top"><a class="brand" href="#">insights</a><div class="actions"><button id="theme" type="button" aria-pressed="false"></button><button id="print" type="button"></button></div></header>
     <h1>$title</h1>
     <p class="subtitle">$subtitle</p>
 
+    <main id="dashboard"></main>
+    <noscript><p>JavaScript is required for dashboard charts, tables and filters</p></noscript>
+
+    <details class="model-analysis"><summary>$glance_title · AI</summary>
     <div class="at-a-glance">
       <div class="glance-title">$glance_title</div>
       <div class="glance-sections">$glance_html</div>
@@ -83,6 +88,7 @@ $styles
     </div>
 
     $fun_html
+    </details>
   </div>
   <script>
 $script

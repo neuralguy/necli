@@ -3,7 +3,8 @@ from __future__ import annotations
 import contextlib
 import sys
 
-from prompt_toolkit.input.vt100 import Vt100Input
+if sys.platform != "win32":
+    from prompt_toolkit.input.vt100 import Vt100Input
 
 _FOCUS_IN = "\x1b[I"
 _FOCUS_OUT = "\x1b[O"
@@ -138,7 +139,7 @@ def bind_focus_reporting_to_raw_mode(base_input, *, diagnostics) -> bool:
 def wrap_input_for_focus_tracking(base_input):
     """Intercept VT100 parser input so focus events do not become keystrokes"""
 
-    if not isinstance(base_input, Vt100Input):
+    if sys.platform == "win32" or not isinstance(base_input, Vt100Input):
         return None
 
     parser = base_input.vt100_parser

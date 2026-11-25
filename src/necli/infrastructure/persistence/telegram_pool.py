@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import fcntl
+import errno
 import os
 import sqlite3
 from collections.abc import Iterator
@@ -9,6 +9,11 @@ from pathlib import Path
 from typing import BinaryIO
 
 from necli.core.models.telegram import TelegramBot, TelegramOwner, TelegramPoolEntry
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 
 class FileTelegramLease:
@@ -80,10 +85,19 @@ class SqliteTelegramPool:
         handle = (self._directory / f"{bot_id}.lock").open(mode="a+b")
 
         try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        except OSError as error:
             handle.close()
-            return None
+
+            if error.errno in (errno.EACCES, errno.EAGAIN):
+                return None
+
+            raise
         except BaseException:
             handle.close()
             raise

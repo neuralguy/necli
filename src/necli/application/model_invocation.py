@@ -218,7 +218,7 @@ class ModelInvocationService:
                         value = reasoning
                     elif isinstance(event, ToolCallDelta):
                         callback = on_tool_chunk
-                        value = [{"index": event.index, "id": event.id, "name": event.name, "args": event.args_chunk}]
+                        value = [{"index": event.index, "id": event.id, "name": event.name, "args": event.args_chunk, "reset": event.reset, "confirmed": event.confirmed}]
                     elif isinstance(event, Completed):
                         return dict(event.metadata)
                     elif isinstance(event, Failed):
@@ -336,7 +336,7 @@ class ApplicationModelConversation:
         def on_tools(value: list) -> None:
             """Forward native tool fragments without changing their identity"""
             for tool in value:
-                queue.put_nowait(ToolCallDelta(index=tool.get("index", 0), id=tool.get("id") or "", name=tool.get("name") or "", args_chunk=tool.get("args") or "", reset=tool.get("reset", False)))
+                queue.put_nowait(ToolCallDelta(index=tool.get("index", 0), id=tool.get("id") or "", name=tool.get("name") or "", args_chunk=tool.get("args") or "", reset=tool.get("reset", False), confirmed=tool.get("confirmed", False)))
 
         async def produce() -> None:
             """Prepare canonical input and invoke the application service"""

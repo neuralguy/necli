@@ -6,6 +6,7 @@ from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.key_binding import KeyBindings
 
 from necli.interfaces.cli.ui.buffer_editing import _default_buffer_key
+from necli.interfaces.cli.ui.clipboard_copy import copy_to_clipboard
 from necli.interfaces.cli.ui.submissions import SUBMIT_EOF, SUBMIT_INTERRUPT
 from necli.interfaces.cli.ui.text_layout import wrapped_cursor_position
 
@@ -210,30 +211,8 @@ class ShellKeyBindings:
 
         @kb.add("c-c", eager=True)
         def ctrl_c(event) -> None:
-            """Cancel an overlay, clear input, or submit an interrupt"""
-            if overlay_takes(key="c-c", event=event):
-                shell.invalidate()
-                return
-
-            if shell.overlay is not None:
-                shell.overlay.finish(result=None)
-                shell.invalidate()
-                return
-
-            if shell.input_buffer.text:
-                shell.input_buffer.reset()
-
-                if shell._recalled_queue_count:
-                    shell._recalled_queue_count -= 1
-
-                if shell._recalled_queue_drafts:
-                    recalled = shell._recalled_queue_drafts.pop()
-                    shell._changing_queue_input = True
-                    shell.input_buffer.text = recalled
-                    shell.input_buffer.cursor_position = len(recalled)
-                    shell._changing_queue_input = False
-            else:
-                shell.submissions.put_nowait(item=(SUBMIT_INTERRUPT, None))
+            """Interrupt work without changing input or overlay state"""
+            shell.submissions.put_nowait(item=(SUBMIT_INTERRUPT, None))
 
             shell.invalidate()
 
@@ -291,15 +270,34 @@ class ShellKeyBindings:
 
         @kb.add("c-x", eager=True)
         def ctrl_x(event) -> None:
-            """Cancel only the focused background row"""
-            if overlay_takes(key="c-x", event=event):
-                shell.invalidate()
-                return
+            """Cut the entire active input into the system clipboard"""
+            buf = shell.input_buffer
 
-            groups = shell._focus_rows()
+            if shell.overlay is not None:
+                if not shell.overlay.wants_text:
+                    overlay_takes(key="c-x", event=event)
+                    shell.invalidate()
+                    return
 
-            if 0 <= shell._row_focus < len(groups):
-                groups[shell._row_focus].cancel()
+                buf = shell.overlay_buffer
+
+            if buf.text:
+                text = buf.text
+
+                if shell.overlay is None and shell.clipboard_text_transform is not None:
+                    text = shell.clipboard_text_transform(text=text)
+
+                error = copy_to_clipboard(text=text)
+
+                if error is not None:
+                    raise RuntimeError(f"Clipboard copy failed: {error}")
+
+                shell._changing_queue_input = True
+
+                try:
+                    buf.reset()
+                finally:
+                    shell._changing_queue_input = False
 
             shell.invalidate()
 

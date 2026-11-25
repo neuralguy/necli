@@ -9,18 +9,22 @@ from pathlib import Path
 
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout.processors import Processor, Transformation
+from prompt_toolkit.layout.utils import explode_text_fragments
 
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.interfaces.cli.ui.clipboard import grab_image_from_clipboard
+from necli.interfaces.cli.ui.configuration.themes import ansi_24bit
+from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.constants import (
     BAR_EMPTY_END,
     BAR_EMPTY_START,
     BAR_FILLED_END,
     BAR_FILLED_START,
 )
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, t as theme_color
-from necli.interfaces.cli.ui.clipboard import grab_image_from_clipboard
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.terminal_title import set_activity_status as set_terminal_activity_status
+from necli.interfaces.cli.ui.terminal_title import (
+    set_activity_status as set_terminal_activity_status,
+)
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
 from necli.interfaces.cli.ui.text_layout import visible_width
 
@@ -144,6 +148,56 @@ def separator_fragments(status_text: str | None = None):
     return [("class:separator", "─" * width)]
 
 
+class _PasteMarkerDisplay(Processor):
+    """Hide internal paste identifiers without changing buffer or history values"""
+
+    @staticmethod
+    def hidden_positions(*, text: str) -> set[int]:
+        """Locate hash suffixes inside compact paste markers"""
+        hidden: set[int] = set()
+        start = text.find(" #")
+
+        while start >= 0:
+            end = start + 18
+            opening = text.rfind("[", 0, start)
+
+            if (
+                opening >= 0
+                and "]" not in text[opening:start]
+                and "\n" not in text[opening:start]
+                and text[end:end + 1] == "]"
+                and all(char in "0123456789abcdef" for char in text[start + 2:end])
+            ):
+                hidden.update(range(start, end))
+
+            start = text.find(" #", start + 2)
+
+        return hidden
+
+    def apply_transformation(self, ti):
+        """Hide identifiers and preserve cursor coordinate mappings"""
+        characters = explode_text_fragments(fragments=ti.fragments)
+        hidden = self.hidden_positions(text="".join(item[1] for item in characters))
+        fragments = []
+        source_to_display = []
+        display_to_source = []
+
+        for index, fragment in enumerate(characters):
+            source_to_display.append(len(fragments))
+
+            if index not in hidden:
+                display_to_source.append(index)
+                fragments.append(fragment)
+
+        source_to_display.append(len(fragments))
+        display_to_source.append(len(characters))
+        return Transformation(
+            fragments=fragments,
+            source_to_display=source_to_display.__getitem__,
+            display_to_source=display_to_source.__getitem__,
+        )
+
+
 class _ImageHighlighter(Processor):
     """Highlight image placeholders inside the prompt buffer"""
 
@@ -200,6 +254,7 @@ class InputPrompt:
         self._shell = shell
         shell.submission_history_transform = self.history_submitted
         shell.submission_text_transform = self.expand_submitted
+        shell.clipboard_text_transform = self._expand_pasted_text
 
         self._bind_paste_keys(shell=shell)
 
@@ -207,6 +262,7 @@ class InputPrompt:
             control = shell.input_window.content
             control.input_processors = [
                 *(control.input_processors or []),
+                _PasteMarkerDisplay(),
                 _ImageHighlighter(settings=self._settings),
             ]
         except (AttributeError, TypeError) as exc:
@@ -403,17 +459,21 @@ class InputPrompt:
         return text, blocks
 
     def _expand_pasted_text(self, text: str) -> str:
-        """Expand stored long-paste markers into their original text"""
+        """Expand stored paste markers without consuming their original text"""
         for marker, pasted_texts in self._pasted_texts.items():
-            while pasted_texts and marker in text:
-                text = text.replace(marker, pasted_texts.pop(0), 1)
+            for pasted_text in pasted_texts:
+                if marker not in text:
+                    break
 
-        self._pasted_texts.clear()
+                text = text.replace(marker, pasted_text, 1)
+
         return text
 
     def expand_submitted(self, text: str) -> str:
         """Expand long-paste markers before a submission is queued"""
-        return self._expand_pasted_text(text=text)
+        text = self._expand_pasted_text(text=text)
+        self._pasted_texts.clear()
+        return text
 
     def set_activity_status(self, status: str, session=None) -> None:
         """Update prompt session activity state and terminal title"""
@@ -449,6 +509,8 @@ class InputPrompt:
         prefix: str = "",
     ) -> str:
         """Build the full-width terminal echo for submitted text"""
+        hidden = _PasteMarkerDisplay.hidden_positions(text=text)
+        text = "".join(char for index, char in enumerate(text) if index not in hidden)
         w = _get_term_width()
         mode_prefix = prefix + self._mode_prefix()
 

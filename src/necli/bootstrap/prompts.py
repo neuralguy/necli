@@ -62,9 +62,10 @@ def _project_instructions(working_dir: str) -> str:
         return instructions_file.read().strip()
 
 
-def _user_role(*, enabled: bool, user_prompts: UserPromptRepository) -> str:
-    """Return the selected user role prompt or the built-in role fallback"""
-    if not enabled:
+def _user_role(*, settings: SettingsPort, user_prompts: UserPromptRepository) -> str:
+    """Read current role enablement and return the selected prompt or built-in fallback"""
+
+    if not settings.get(key="user_prompt_enabled", default=True):
         return ROLE.strip()
 
     prompt = user_prompts.get_active_user_prompt()
@@ -131,7 +132,6 @@ def create_prompt_context_assembler(
 ) -> PromptContextAssembler:
     """Build the assembler with explicit acquisition dependencies and the bound model"""
 
-    user_prompt_enabled = bool(settings.get(key="user_prompt_enabled", default=True))
     memory_is_enabled = bool(settings.get(key="memory_enabled", default=True))
 
     return PromptContextAssembler(
@@ -140,7 +140,7 @@ def create_prompt_context_assembler(
         git_branch=_git_branch,
         platform_text=_platform_text,
         project_instructions=_project_instructions,
-        user_role=partial(_user_role, enabled=user_prompt_enabled, user_prompts=user_prompts),
+        user_role=partial(_user_role, settings=settings, user_prompts=user_prompts),
         skills=partial(_skills, repository=skills),
         memory_block=partial(_memory_block, repository=memory, enabled=memory_is_enabled),
         mcp_tools=partial(_mcp_tools, integrations=integrations, tool_catalog=tool_catalog),

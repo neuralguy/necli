@@ -22,6 +22,7 @@ from necli.infrastructure.tools.memory_tool import MemoryTool
 from necli.infrastructure.tools.shell import ShellTool
 from necli.infrastructure.tools.tasks import TasksTool
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry
+from necli.infrastructure.tools.runtime.expand_result import ExpandResultTool
 
 if TYPE_CHECKING:
     from necli.core.ports.background import BackgroundProcessControl
@@ -83,6 +84,9 @@ class RegistryRunToolServicesFactory:
             original = registry.get(name=name)
             if original is not None:
                 registry.register(tool=replace(original, handler=handler))
+
+        if registry.get(name="expand_tool_result") is not None:
+            bind("expand_tool_result", ExpandResultTool(cache=context.result_cache).execute)
 
         if registry.get(name="plan") is not None:
             if context.plan_service is None:

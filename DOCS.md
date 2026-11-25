@@ -259,7 +259,7 @@ uv run necli cli [--api PROVIDER] [--model MODEL] [--workdir PATH] [--resume SES
 | `--workdir`, `-w` | Agent's working directory, default current directory |
 | `--resume`, `-r` | Resume a stored session |
 
-Onboarding can select an API preset or ChatGPT sign-in. Afterwards `/api` manages providers and keys, `/models` chooses models and routers, and `/settings` holds general preferences. Working-directory selection affects relative tool paths, project memory and local environment for executed shell commands.
+Onboarding can select an API preset or ChatGPT sign-in. Afterwards `/api` manages providers and keys, `/models` chooses models and routers, and standalone commands manage preferences: `/helpers`, `/params`, `/prompts`, `/mcp`, `/lsp`, `/ui`, `/lang`, `/poke`, `/memory`, and `/insights`. Working-directory selection affects relative tool paths, project memory and local environment for executed shell commands.
 
 ### 3.3 Headless mode
 
@@ -416,9 +416,11 @@ Native function calling is the supported tool protocol. Schemas presented to a m
 
 ### 6.3 Live streaming and tool calls
 
+Completed inline `read` and `grep` calls appear immediately in an updating compact scan block across execution batches. The block is finalized before another tool, assistant text, or stream completion. A single scan remains a normal tool entry in the transcript
+
 `application/agent/native_tool_stream.py`, `stream.py`, `stream_execution.py`, and related modules handle incremental assembly, live tool previews, inline execution of eligible sealed native calls, and deferred calls. Each `ToolPolicy` declares whether execution is inline or `after_stream` and whether scheduling is serial or parallel-safe. State-changing operations such as planning and subagent orchestration are deferred when their policy requires it.
 
-In the interactive terminal, the `finish` call's leading `text` string is decoded incrementally, including split JSON escapes and Unicode surrogate pairs, and displayed through the normal Markdown block streamer. Its active block is live even when ordinary active-block streaming is disabled. Preview text stays separate from model message content, and confirming the same answer does not print or replay it twice. Visible previews remain provisional until schema validation and stop hooks complete. Interrupted previews remain visible without completing the turn. The provider retry layer publishes only `finish` previews before accepting an attempt, and resets preview assembly when another attempt begins. Other tool calls remain buffered until the winning attempt is accepted
+In the interactive terminal, the `finish` call's leading `text` string is decoded incrementally, including split JSON escapes and Unicode surrogate pairs, and displayed through the normal Markdown block streamer. Its active block is live even when ordinary active-block streaming is disabled. Preview text stays separate from model message content, and confirming the same answer does not print or replay it twice. Visible previews remain provisional until schema validation and stop hooks complete. Interrupted previews remain visible without completing the turn. The provider retry layer forwards tool argument fragments immediately and resets preview assembly when another attempt begins. In the interactive agent, inline tools execute when their individual call is confirmed by a provider completion event or by transition to a later call index. A closed JSON object alone does not authorize execution. Once a call is released for execution, an interrupted request is never replayed automatically. Only confirmed calls are retained, together with interruption metadata, so the next request can continue with their actual results
 
 Invalid or incomplete JSON arguments must not execute. The tool runtime validates normalized arguments before calling a handler; the model can receive a structured error rather than allowing a malformed request to reach the operating system.
 
@@ -426,13 +428,13 @@ Invalid or incomplete JSON arguments must not execute. The tool runtime validate
 
 Typed event models live under `core/models/agent_events.py` and `core/models/events.py`. Event sinks form the boundary between workflows and presentation. The terminal presenter (`interfaces/cli/ui/agent`), Telegram mirror and headless projection interpret the same execution events differently. Typed session/event recording preserves the information needed for replay and reports.
 
-Cancellation can arrive from the terminal, a frontend command, a running tool or an individual subagent. Run-scoped cancellation and the supervisor avoid treating interruption as a new user instruction. Completed background tool results can resume work through a notification delivery path, controlled by `background_autoresume`. Ctrl+X immediately cancels the focused subagent task even during tool execution and force-stops a focused background command's process group without a termination grace period. Cancellation updates its displayed status without waking the main agent. A delegated run with a cancelled task does not publish an automatic continuation result
+Cancellation can arrive from the terminal, a frontend command, a running tool or an individual subagent. Run-scoped cancellation and the supervisor avoid treating interruption as a new user instruction. Completed background tool results can resume work through a notification delivery path, controlled by `background_autoresume`. In task detail overlays, Ctrl+X immediately cancels the displayed subagent task even during tool execution or force-stops the displayed background command's process group without a termination grace period. Cancellation updates its displayed status without waking the main agent. A delegated run with a cancelled task does not publish an automatic continuation result
 
 ### 6.5 Working view and background jobs
 
-The interactive UI presents one active `Working` region with time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. Background shell processes and subagent runs appear as independently cancellable work. Subagent displays, archived task views, and background-command output views are borderless while retaining their headings, status indicators, and navigation. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
+The interactive UI presents one active `Working` region with time, request/tool activity and separate input, output and cache-read token counters for the main agent and subagents. A native tool with a live stream preview keeps that single animated heading with its argument in parentheses during execution, without an additional delayed tool indicator. Background shell processes and subagent runs appear as independently cancellable work. Subagent displays, archived task views, and background-command output views are borderless while retaining their headings, status indicators, and navigation. `infrastructure/tools/runtime/background.py:BackgroundSupervisor` owns job registration, output buffers, completion notifications, cancellation and pending result delivery.
 
-The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields for background shell work by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Launching background subagents, including phased runs, automatically suspends the main agent in `waiting` status. If a response contains a subagent call, every non-subagent call in that response is discarded without execution, including calls listed before delegation and calls accompanying a failed launch. When subagent delegation is available, streaming tool execution waits for the complete response so earlier calls cannot execute before a later subagent call arrives. No further model request is made while a delegated run is active. Unrelated background completions cannot resume the main agent before all delegated runs finish. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
+The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields for background shell work by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Launching background subagents, including phased runs, automatically suspends the main agent in `waiting` status. If a pending execution batch contains a subagent call, its non-subagent calls are discarded without execution, including calls accompanying a failed launch. Interactive inline calls confirmed earlier in the stream execute immediately, even when delegation is available. Their results are preserved if a later call delegates work. Delegation itself waits for the complete response. No further model request is made while a delegated run is active. Unrelated background completions cannot resume the main agent before all delegated runs finish. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
 
 ## 7. Tool system
 
@@ -470,6 +472,8 @@ The `shell` tool accepts `background=true`. The agent receives an initial job re
 
 Server-provided MCP tools are named `mcp__<server_id>__<tool_name>` and registered dynamically. `subagent` is a normal catalog entry in this architecture, backed by run-specific collaborators. Unlike the old package layout, the registry is not a process-wide mutable `TOOL_REGISTRY` constant living inside the tools package.
 
+`bootstrap/run_tools.py` binds `expand_tool_result` to the same run-owned cache used when shortening tool outputs. Expansion returns the complete retained text without shortening it again. Identifiers absent from that run's cache return a tool error and cannot expose another run's retained output
+
 ### 7.3 Argument validation and error handling
 
 `infrastructure/tools/runtime/arg_validation.py:validate_and_normalize` is the common source of shape validation. It handles JSON Schema constraints, parsing of stringified arrays/objects where declared, normalization of optional `null` placeholders, primitive coercion for declared integers/booleans, and insertion of schema defaults. Semantic validations that require filesystem contents or runtime state belong in the handler or its application service.
@@ -479,6 +483,8 @@ Do not repeat argument schema validation separately in each tool. Failure should
 ### 7.4 Files, patches and command execution
 
 The file tools operate relative to the run's effective working directory. `read` supports text and several structured formats, including images, PDFs, spreadsheets, DOCX and PPTX. `grep` narrows search paths and excludes common generated/dependency locations. `patch_file` applies explicit `patches` entries with find/replace data and reports failed hunks rather than assuming approximate replacements are safe.
+
+Patch previews prefer the nearest compact structural block, including multiline Python expressions and nested control blocks. Unchanged context is limited to six lines for small changes and grows with the change size up to twelve lines per hunk. Large constructs use a local window instead of displaying an entire enclosing function. Changed lines are never truncated by this context budget. Comment-only changes, Python docstring changes, complete declarations, and formats outside the supported code extensions retain their existing context-free previews
 
 Shell commands are executed through the tool permission path, not through a terminal UI shortcut. Commands can be foreground or background and can inherit the workspace's local virtual environment where configured. For a destructive command, the relevant permission and cancellation semantics still apply. File/shell operations in a subagent use the subagent's effective workspace path.
 
@@ -667,7 +673,7 @@ The active working view, provider/model status, `/stats`, session previews and r
 
 Memory is stored as Markdown files under `memory/`, partitioned by working directory and optionally global across projects. `infrastructure/configuration/paths.py` derives the project memory location using the directory name and a digest, while global memory lives in `_global`. Each `MemoryFile` has body text, a memory type, timestamps and optional metadata.
 
-Memory types include `user`, `feedback`, `project` and `reference`. `application/memory/service.py` selects relevant entries and formats an injection block for the model. The `memory` tool supports write, list, read and delete operations; `/settings` includes memory enable/disable and manual management. A disabled memory setting prevents use of persistent memory in the corresponding workflows.
+Memory types include `user`, `feedback`, `project` and `reference`. `application/memory/service.py` selects relevant entries and formats an injection block for the model. The `memory` tool supports write, list, read and delete operations; `/memory` provides memory enable/disable and manual management. A disabled memory setting prevents use of persistent memory in the corresponding workflows.
 
 Example user-authored entry:
 
@@ -704,7 +710,7 @@ Inspect changed files, run focused tests, and report concrete defects
 
 ### 11.4 Custom model-role prompts
 
-Named user instructions are persisted under `prompts/<name>.md` and selected through `/settings`. `active_user_prompt` identifies the current file; `user_prompt_enabled` controls injection. The application prompt builders (`application/prompts/` and `resources/prompts/`) combine base role, workspace/context details, agent instructions, model policy, skills, and eligible memories. Custom prompts affect how the model is instructed, not the actual architectural or permission boundaries.
+Named user instructions are persisted under `prompts/<name>.md` and selected through `/prompts`. `active_user_prompt` identifies the current file; `user_prompt_enabled` controls injection. Enablement, selection, and prompt text are read for each model request, so changes apply to the next request without restarting. The application prompt builders (`application/prompts/` and `resources/prompts/`) combine base role, workspace/context details, agent instructions, model policy, skills, and eligible memories. Custom prompts affect how the model is instructed, not the actual architectural or permission boundaries
 
 ### 11.5 Project instructions
 
@@ -716,7 +722,9 @@ The project's root `AGENTS.md` is an agent-facing instruction file. It describes
 
 `interfaces/cli/ui/shell.py` builds the persistent prompt_toolkit application. Related modules own layout, input editing, overlays, scrollback, clipboard integration, notifications, and terminal width handling. `interfaces/cli/ui/agent/` converts typed events into tool summaries, streaming text, working/status blocks, plan panels, diffs and subagent overlays.
 
-Input remains responsive during long model or tool operations. The command queue serializes agent turns rather than launching overlapping turns against one mutable session. Rendered history can be replayed from the session's event/read model, allowing compact and full views without repeating executed tools.
+Input remains responsive during long model or tool operations. The command queue serializes agent turns rather than launching overlapping turns against one mutable session. Rendered history can be replayed from the session's event/read model, allowing compact and full views without repeating executed tools
+
+Streaming Markdown reads the LaTeX converter from its owning CLI projection at render time, including when the converter is bound after stream construction. Deferred reasoning redraws bind that same projection instead of depending on the shell redraw task's context
 
 Waiting messages appear above the input in a compact block with queue positions and up to four equal-width preview rows. All preview rows share the same background derived from the active theme. Long messages are clipped to terminal width, and older hidden messages are represented by a count. Press Up on an empty input field to return the newest waiting message to the editor
 
@@ -727,14 +735,14 @@ Waiting messages appear above the input in a compact block with queue positions 
 | `Enter` | Submit input |
 | `Esc+Enter` | Insert a newline |
 | `Tab` | Cycle `agent → planning → swarm` outside overlays |
-| `Ctrl+C` | Cancel an overlay or input draft; interrupt work when input is empty |
+| `Ctrl+C` | Interrupt work without changing input or closing overlays |
 | `Ctrl+D` | Confirm exit when input is empty |
 | `Ctrl+O` | Switch between compact/full session replay |
-| `Ctrl+X` | Immediately cancel only the focused subagent task or force-stop the focused background command's process group. Do nothing when no task has focus |
+| `Ctrl+X` | Cut the entire active input field to the system clipboard, expanding every compact paste marker to its original text. Preserve input if copying fails. In task detail overlays, cancel the displayed task |
 | `Ctrl+Space` | Refresh completion |
 | `@` in input | Start path/file completion where supported |
 
-Input handling also supports terminal clipboard workflows and pasted-image attachments through the terminal UI. Ctrl+V tries an image first, then plain text. Ctrl+P pastes only an image. Images are saved in the active session's repository-owned clipboard directory. Exact clipboard behavior depends on the host system and available clipboard utilities. Standard navigation keys work in the input buffer or an active overlay according to focus
+Input handling also supports terminal clipboard workflows and pasted-image attachments through the terminal UI. Ctrl+V tries an image first, then plain text. Ctrl+P pastes only an image. Images are saved in the active session's repository-owned clipboard directory. Exact clipboard behavior depends on the host system and available clipboard utilities. Compact paste markers hide internal identifiers in the input buffer, history suggestions, and submitted-text echo while retaining them internally for full-text restoration. Standard navigation keys work in the input buffer or an active overlay according to focus
 
 ### 12.3 Slash commands
 
@@ -759,17 +767,23 @@ The authoritative command list is `interfaces/cli/commands/definitions/catalog.p
 | `/skills` | Browse/manage reusable skill instructions |
 | `/agents` | Manage subagent presets |
 | `/tasks` | Inspect completed subagent work |
-| `/themes` | Choose terminal color themes |
+| `/ui` | Configure themes, notifications, blocks, patch diffs, and interface elements |
 | `/plan` | Inspect/expand the current plan |
 | `/help` | Open the command reference |
-| `/poke` | Ask an auxiliary one-off question |
-| `/settings` | Configure model, UI, memory and other preferences |
+| `/poke [question]` | Configure the mascot or ask a one-off side question |
+| `/helpers` | Select helper models and action routes |
+| `/params` | Configure generation parameters and timeouts |
+| `/prompts` | Manage persistent model instructions |
+| `/mcp` | Manage MCP servers |
+| `/lsp` | Manage LSP servers |
+| `/lang` | Choose the interface language |
+| `/memory` | Enable and manage persistent memory |
 | `/stats` | View token, cost and session statistics |
-| `/insights` | Analyze session history into an HTML report |
+| `/insights` | Generate an HTML analysis report or manage saved reports |
 | `/copy` | Copy recent assistant output |
 | `/tg` | Configure Telegram bridge |
 
-The menu implementation is split among `interfaces/cli/commands/menus/` modules. `/settings` links to grouped settings for model parameters, helper/image models, tools, session/memory behavior, Telegram and display preferences. It is not necessary to hardcode those settings again in a new slash-command handler.
+The menu implementation is split among `interfaces/cli/commands/menus/` modules. Standalone configuration commands open the existing section menus directly. `/ui` groups themes, notifications, full blocks, patch diffs, and interface customization. `/poke` without arguments opens mascot settings, while `/poke <question>` keeps its side-question workflow. `/insights` offers report generation and saved-report management. The terminal no longer exposes `/settings` or `/themes`. Telegram retains its separate `/settings` menu
 
 ### 12.4 Git, diffs and history
 
@@ -835,9 +849,9 @@ When an agent calls `poll`, Telegram can present inline buttons and accept answe
 
 ### 14.1 MCP servers
 
-`infrastructure/tools/mcp_client.py:MCPManager` manages server processes/connections, lists available remote tools, invokes them and releases sessions. Configuration comes from the runtime `mcp_servers.json`; `/settings` has integration menus for server management. `register_mcp_tools` projects discovered tools into the existing `ToolRegistry` with names of the form `mcp__server__tool`, and disconnection/reconnection changes the available catalog.
+`infrastructure/tools/mcp_client.py:MCPManager` manages server processes/connections, lists available remote tools, invokes them and releases sessions. Configuration comes from the runtime `mcp_servers.json`; `/mcp` provides server management. `register_mcp_tools` projects discovered tools into the existing `ToolRegistry` with names of the form `mcp__server__tool`, and disconnection/reconnection changes the available catalog.
 
-MCP server availability is external. A configured server may not start, its tools may disappear, and its advertised schema is not proof that executing it is harmless. Permission and tool-availability policies still apply. To diagnose server failures, inspect the configured executable, environment, server logs and `/settings` integration status rather than changing the agent loop.
+MCP server availability is external. A configured server may not start, its tools may disappear, and its advertised schema is not proof that executing it is harmless. Permission and tool-availability policies still apply. To diagnose server failures, inspect the configured executable, environment, server logs and `/mcp` integration status rather than changing the agent loop.
 
 ### 14.2 Language Server Protocol
 
@@ -875,7 +889,7 @@ Mentor review is a model judgment, not proof of code correctness. It does not re
 
 ### 16.2 Cross-session insights
 
-`application/insights/service.py:generate_insights` reads persisted sessions through the injected session service, computes local metrics and a bounded transcript, sends a structured analysis request, and renders an HTML report. Rendering belongs to `interfaces/shared/insights`; persistence uses `infrastructure/persistence/insights_report.py`. `/insights` starts the workflow, and saved report management is available through settings menus.
+`application/insights/service.py:generate_insights` reads persisted sessions through the injected session service, computes local metrics and a bounded transcript, sends a structured analysis request, and renders a standalone HTML dashboard. The report includes UTC daily activity with period and metric filters, CSV export, session distributions and statistics, directory and exact model-name breakdowns, token accounting coverage, dark/light themes, and print/PDF support. Filters affect only daily activity. Missing metadata is shown as unavailable with coverage counts, not silently replaced by zero. Branch archives are not deduplicated. Git commits, verified billing and task success are not collected. Model-generated analysis remains in a separate expandable section. Rendering belongs to `interfaces/shared/insights`; persistence uses `infrastructure/persistence/insights_report.py`. `/insights` starts the workflow, and saved report management is available through the same `/insights` menu
 
 Reports summarize local historical sessions and can include statistics, usage patterns and model-generated interpretation. Their interpretations should not be confused with measured repository test results. Insight generation does not automatically alter long-term memory.
 

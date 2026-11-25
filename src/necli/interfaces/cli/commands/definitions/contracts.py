@@ -45,7 +45,7 @@ class CommandContext:
     actions: dict[str, Callable[..., Awaitable[SlashResult]]]
     insights_tasks: InsightsTasks | None = None
     insights_generate: Callable[..., Awaitable[dict]] | None = None
-    settings_action: Callable[[], Awaitable[None]] | None = None
+    settings_action: Callable[..., Awaitable[None]] | None = None
     telegram_bridge: object | None = None
     projection: CliAgentProjection | None = None
 

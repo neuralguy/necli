@@ -15,7 +15,7 @@ def build_insights_prompt(transcript: str, metrics: dict, language: str) -> str:
     )
     return (
         "You are an analyst producing a rich, in-depth Interaction Insights report about "
-        "how a specific user collaborates with the necli AI coding agent. You are given "
+        "how a specific user collaborates with the AI coding agent. You are given "
         "precomputed METRICS and a TRANSCRIPT of all their sessions. Produce a thorough, "
         "evidence-grounded analysis that helps make future interactions dramatically better\n\n"
         f"WRITE EVERY HUMAN-READABLE STRING IN THIS LANGUAGE: {language_name}. Keep code "
@@ -43,7 +43,11 @@ def build_insights_prompt(transcript: str, metrics: dict, language: str) -> str:
         '  "fun_ending": {"headline": "memorable highlight", "detail": "1-2 sentences"}\n'
         "}\n\n"
         "Ground everything in the transcript and metrics with concrete examples, numbers, and "
-        "quotes. Use 3-6 project areas, 3 big wins, 2-4 friction items, 2-4 features, "
+        "quotes. Never infer productivity, code quality, task completion, provider identity or "
+        "billing from activity counts or model names. Missing data is unknown, not zero. "
+        "Branches can repeat shared history. The transcript may be truncated. Label uncertain "
+        "interpretations and do not invent counts when evidence is absent. "
+        "Use 3-6 project areas, 3 big wins, 2-4 friction items, 2-4 features, "
         "2-3 usage patterns, 2-3 horizon items, 3-6 AGENTS.md rules, and 3-6 rows for "
         "intents, session types, and satisfaction. Return valid JSON without markdown fences\n\n"
         f"METRICS:\n{metrics_json}\n\n"

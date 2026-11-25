@@ -36,7 +36,7 @@ def _python_context_range(
     lines: list[str],
     anchor_start: int,
     anchor_end: int,
-) -> tuple[int, int, bool] | None:
+) -> tuple[int, int] | None:
     """Return the structural Python range that owns a change"""
     tree = _python_tree(lines=lines)
 
@@ -86,17 +86,14 @@ def _python_context_range(
         if isinstance(value, expression_types) and 1 < end - start <= 20:
             expressions.append((start, end))
 
-    if controls:
-        start, end = max(controls, key=lambda item: (item[1] - item[0], -item[0]))
-        return start, end, False
-
     if expressions:
-        start, end = min(expressions, key=lambda item: (item[1] - item[0], item[0]))
-        return start, end, True
+        return min(expressions, key=lambda item: (item[1] - item[0], item[0]))
+
+    if controls:
+        return min(controls, key=lambda item: (item[1] - item[0], item[0]))
 
     if declarations:
-        start, end = min(declarations, key=lambda item: (item[1] - item[0], item[0]))
-        return start, end, False
+        return min(declarations, key=lambda item: (item[1] - item[0], item[0]))
 
     return None
 
@@ -583,10 +580,10 @@ def _context_bounds(
     change_end: int,
     suffix: str,
     budget: int,
-) -> tuple[int, int, bool]:
+) -> tuple[int, int]:
     """Select a suitable logical range around a change"""
     if not lines:
-        return 0, 0, False
+        return 0, 0
 
     anchor_start = min(change_start, len(lines) - 1)
     anchor_end = max(anchor_start + 1, min(change_end, len(lines)))
@@ -602,10 +599,10 @@ def _context_bounds(
         )
 
         if python_range is not None:
-            start, end, complete_expression = python_range
+            start, end = python_range
 
-            if complete_expression or end - start <= maximum_range_size:
-                return start, end, complete_expression
+            if end - start <= maximum_range_size:
+                return start, end
 
         if _python_tree(lines=lines) is None:
             structural_ranges = (_indent_ranges(lines=lines),)
@@ -622,8 +619,7 @@ def _context_bounds(
         ]
 
         if candidates:
-            start, end = max(candidates, key=lambda item: (item[1] - item[0], -item[0]))
-            return start, end, False
+            return min(candidates, key=lambda item: (item[1] - item[0], item[0]))
 
     paragraph_candidates = [
         (start, end)
@@ -636,19 +632,19 @@ def _context_bounds(
             paragraph_candidates,
             key=lambda item: (item[1] - item[0], -item[0]),
         )
-        return start, end, False
+        return start, end
 
     before = budget // 2
     after = budget - before
     start = max(0, anchor_start - before)
     end = min(len(lines), anchor_end + after)
-    return start, end, False
+    return start, end
 
 
 def _context_budget(old_count: int, new_count: int) -> int:
     """Return an adaptive logical-context line budget"""
     change_size = max(old_count, new_count, 1)
-    return min(60, max(12, change_size * 2))
+    return min(12, max(6, change_size))
 
 
 def _context_lines(
@@ -661,14 +657,14 @@ def _context_lines(
     """Build shared unchanged context around one diff opcode"""
     _, i1, i2, j1, j2 = opcodes[opcode_index]
     budget = _context_budget(old_count=i2 - i1, new_count=j2 - j1)
-    old_start, old_end, old_complete_expression = _context_bounds(
+    old_start, old_end = _context_bounds(
         lines=old_lines,
         change_start=i1,
         change_end=i2,
         suffix=suffix,
         budget=budget,
     )
-    new_start, new_end, new_complete_expression = _context_bounds(
+    new_start, new_end = _context_bounds(
         lines=new_lines,
         change_start=j1,
         change_end=j2,
@@ -680,14 +676,11 @@ def _context_lines(
     before_count = available_before
     after_count = available_after
 
-    if (
-        not old_complete_expression
-        and not new_complete_expression
-        and before_count + after_count > budget
-    ):
+    if before_count + after_count > budget:
         before_count = min(available_before, budget // 2)
         after_count = min(available_after, budget - before_count)
         before_count = min(available_before, budget - after_count)
+
     before_lines: list[str] = []
     after_lines: list[str] = []
 

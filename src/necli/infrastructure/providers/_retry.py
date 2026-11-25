@@ -297,29 +297,46 @@ async def stream_with_throttle_retry(
         if sink is not None:
             sink.emit(event=ModelRetryAttempted(attempt=current_attempt + 1, total=_MAX_RETRIES, error=exc))
 
-    # Native tool fragments must not reach the execution pipeline until the
-    # provider attempt is accepted. Otherwise a syntactically complete JSON
-    # object can write files before an SSE error/EOF forces a retry, and the
-    # original (now abandoned) call may still run after recovery.
-    def _publish_accepted_tools(result) -> None:
-        if not on_tool_chunk:
+    def _publish_confirmed_tools(*, indexes: list[int]) -> None:
+        """Release completed calls once while retaining their provider indexes"""
+        if on_tool_chunk is None:
             return
-        # Publish only the normalized calls belonging to the winning attempt.
-        # This also prevents an abandoned fragment from leaking into the next
-        # attempt's native parser when the provider resets tool-call indexes.
+
         accepted = []
-        for index, call in enumerate(getattr(result, "tool_calls", None) or []):
-            if not isinstance(call, dict):
+
+        for index in indexes:
+            if index in confirmed_indexes:
                 continue
-            args = call.get("args")
-            if not isinstance(args, str):
-                args = json.dumps(args if isinstance(args, dict) else {}, ensure_ascii=False)
-            accepted.append({
-                "index": index, "id": call.get("id"), "name": call.get("name"),
-                "args": args,
-            })
+
+            tool = tool_acc[index]
+            arguments = "".join(tool["parts"])
+
+            try:
+                parsed = loads_lenient(text=arguments)
+            except (TypeError, ValueError):
+                continue
+
+            if not tool["name"] or not isinstance(parsed, dict):
+                continue
+
+            confirmed_indexes.add(index)
+            accepted.append({"index": index, "id": tool["id"], "name": tool["name"], "args": arguments, "confirmed": True})
+
         if accepted:
             on_tool_chunk(accepted)
+
+    def _confirmed_partial(*, exception: Exception) -> AIMessageChunk:
+        """Preserve released calls and expose an interrupted response without replay"""
+        logger.warning(f"Model stream interrupted after completed tool calls, not retrying: {exception}")
+        merged_response_metadata["stream_incomplete"] = True
+        merged_response_metadata["stream_error"] = str(exception)
+        return _result_chunk(
+            full_text=full_text, full_reasoning=full_reasoning,
+            tool_acc=tool_acc, tool_order=[index for index in tool_order if index in confirmed_indexes],
+            latest_direct_tool_calls=[], latest_usage=latest_usage,
+            merged_additional_kwargs=merged_additional_kwargs,
+            merged_response_metadata=merged_response_metadata, saw_chunk=saw_chunk,
+        )
 
     # Между ретраями on_chunk получает ПОЛНЫЙ текст с нуля. Чтобы при повторе
     # после частичного стрима не «откатить» UI назад и не продублировать вывод,
@@ -345,6 +362,7 @@ async def stream_with_throttle_retry(
         iterator = stream.__aiter__()
         stream_idle = False
         preview_started = False
+        confirmed_indexes: set[int] = set()
 
         try:
             while True:
@@ -358,19 +376,27 @@ async def stream_with_throttle_retry(
                 saw_chunk = True
                 tc_chunks = getattr(chunk, "tool_call_chunks", None)
                 if tc_chunks:
-                    _accumulate_tool_chunks(tool_acc, tool_order, list(tc_chunks))
+                    _accumulate_tool_chunks(acc=tool_acc, order=tool_order, chunks=list(tc_chunks))
+
+                    if on_tool_chunk is not None:
+                        previews = [dict(tool, confirmed=False) for tool in tc_chunks]
+                        previews[0]["reset"] = not preview_started
+                        on_tool_chunk(previews)
+                        preview_started = True
+
+                    completed_indexes = []
+
+                    for tool in tc_chunks:
+                        index = tool.get("index", 0)
+                        completed_indexes.extend(previous for previous in tool_order if previous < index)
+
+                        if tool.get("confirmed"):
+                            completed_indexes.append(index)
+
+                    _publish_confirmed_tools(indexes=completed_indexes)
                 direct_tool_calls = getattr(chunk, "tool_calls", None) or []
                 if direct_tool_calls:
                     latest_direct_tool_calls = list(direct_tool_calls)
-
-                if on_tool_chunk:
-                    for index in tool_order:
-                        tool = tool_acc[index]
-
-                        if tool.get("name") == "finish":
-                            on_tool_chunk([{"index": index, "id": tool["id"], "name": tool["name"], "args": "".join(tool["parts"]), "reset": not preview_started}])
-                            preview_started = True
-                            break
 
                 add_kw = getattr(chunk, "additional_kwargs", None) or {}
                 if isinstance(add_kw, dict):
@@ -436,7 +462,15 @@ async def stream_with_throttle_retry(
                 saw_chunk=saw_chunk,
             )
             if not merged_response_metadata.get("stream_incomplete"):
-                _publish_accepted_tools(result)
+                if not tool_order and latest_direct_tool_calls:
+                    direct_chunks = []
+
+                    for index, call in enumerate(latest_direct_tool_calls):
+                        direct_chunks.append({"index": index, "id": call.get("id"), "name": call.get("name"), "args": call.get("args")})
+
+                    _accumulate_tool_chunks(acc=tool_acc, order=tool_order, chunks=direct_chunks)
+
+                _publish_confirmed_tools(indexes=tool_order)
                 return result
 
             # Провайдер закрыл соединение чисто, но без терминального события.
@@ -451,8 +485,9 @@ async def stream_with_throttle_retry(
                 )
                 return result
 
-            # Clean HTTP EOF is not proof that a tool call is authorized.
-            # Retrying is safe now that speculative execution is disabled.
+            if confirmed_indexes:
+                return _confirmed_partial(exception=StreamIncompleteError("API stream ended after completed tool calls"))
+
             if result.tool_calls or result.tool_call_chunks:
                 logger.warning("Discarding unconfirmed streamed tool calls")
                 if attempt >= _MAX_RETRIES - 1:
@@ -479,6 +514,9 @@ async def stream_with_throttle_retry(
             attempt += 1
             continue
         except Exception as e:
+            if confirmed_indexes:
+                return _confirmed_partial(exception=e)
+
             # Retrying HTTP 400/401/403/404/422 cannot fix the request and
             # previously multiplied provider backoff by another six attempts.
             if isinstance(e, PermanentAPIError):

@@ -705,6 +705,14 @@ class AnthropicProvider(BaseProvider):
                                 )
                         continue
 
+                    if etype == "content_block_stop":
+                        idx = event.get("index", 0)
+
+                        if idx in current_blocks:
+                            yield AIMessageChunk(content="", tool_call_chunks=[{"index": idx, "confirmed": True}])
+
+                        continue
+
                     if etype == "message_delta":
                         stop_reason = (event.get("delta") or {}).get("stop_reason")
                         if stop_reason:
@@ -836,6 +844,12 @@ class AnthropicProvider(BaseProvider):
                                         }
                                     ],
                                 )
+                        elif etype == "content_block_stop":
+                            idx = event.get("index", 0)
+
+                            if idx in current_blocks:
+                                yield AIMessageChunk(content="", tool_call_chunks=[{"index": idx, "confirmed": True}])
+
                         elif etype == "message_delta":
                             stop_reason = (event.get("delta") or {}).get("stop_reason")
                             if stop_reason:

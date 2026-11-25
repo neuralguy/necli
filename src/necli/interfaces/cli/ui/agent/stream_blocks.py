@@ -1,5 +1,4 @@
 import re
-from collections.abc import Callable
 
 from rich.console import Console, Group
 from rich.text import Text
@@ -8,6 +7,7 @@ from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, inline_md, is_markdown_block
+from necli.interfaces.cli.ui.agent.projection_context import CliAgentProjection
 from necli.interfaces.cli.ui.agent.stream_view import _stream_max_lines
 from necli.interfaces.cli.ui.agent.tool_view import print_block
 from necli.interfaces.cli.ui.formatting import escape_md_underscores, latex_to_unicode
@@ -100,12 +100,12 @@ class BlockStreamer:
         console: Console,
         *,
         diagnostics: DiagnosticSink | None = None,
-        convert_fragment: Callable[[str], str] | None = None,
+        projection: CliAgentProjection | None = None,
     ):
         """Initialize block-stream state and its rendering dependencies"""
         self.console = console
         self.diagnostics = diagnostics
-        self.convert_fragment = convert_fragment
+        self.projection = projection
         self._printed_blocks: int = 0
         self._emitted_blocks: list[str] = []
         self._active_text: str = ""
@@ -138,9 +138,14 @@ class BlockStreamer:
         if not block_text or not block_text.strip():
             return Text("")
 
+        convert_fragment = None
+
+        if self.projection is not None:
+            convert_fragment = self.projection.latex_converter
+
         def _md(txt: str):
             """Render one normalized Markdown fragment"""
-            txt = escape_md_underscores(text=latex_to_unicode(text=txt, convert_fragment=self.convert_fragment))
+            txt = escape_md_underscores(text=latex_to_unicode(text=txt, convert_fragment=convert_fragment))
 
             try:
                 return ResponseMarkdown(
@@ -158,7 +163,7 @@ class BlockStreamer:
                 return Text(txt)
 
         if is_first:
-            block_text = latex_to_unicode(text=block_text, convert_fragment=self.convert_fragment)
+            block_text = latex_to_unicode(text=block_text, convert_fragment=convert_fragment)
             stripped = block_text.lstrip("\n").rstrip()
             first_nl = stripped.find("\n")
 

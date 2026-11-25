@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import time
-from itertools import cycle
 
 from rich.console import Console, Group
 from rich.text import Text
 
 from necli.core.models.agent_events import NativeToolProgress, StreamChunkReceived, StreamLifecycleEvent
 from necli.application.agent.stream_parser import _clean_display_text
+from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.agent.stream_blocks import BlockStreamer
 from necli.interfaces.cli.ui.agent.stream_view import render_live_group, render_partial_tool, render_reasoning_panel
 from necli.interfaces.cli.ui.agent.tool_view import print_block, spinner_frames
@@ -24,7 +24,7 @@ class StreamProjection:
         self.block_streamer = BlockStreamer(
             console=self.console,
             diagnostics=getattr(projection, "diagnostics", None),
-            convert_fragment=getattr(projection, "latex_converter", None),
+            projection=projection,
         )
         self.text = ""
         self.reasoning = ""
@@ -37,7 +37,7 @@ class StreamProjection:
         self.reasoning_item = None
         self.stored_text_end = 0
         self.dynamic = False
-        self._spinner = cycle(spinner_frames())
+        self._spinner_frames = spinner_frames()
         self._message_index = 1
         self.completion_preview = False
 
@@ -147,16 +147,21 @@ class StreamProjection:
 
     def _live_renderable(self):
         """Build the current dynamic reasoning and partial-tool frame"""
-        group = render_live_group(
-            reasoning_text=self.reasoning,
-            reasoning_elapsed=self._reasoning_elapsed(),
-        )
+        with use_cli_projection(projection=self.projection):
+            group = render_live_group(
+                reasoning_text=self.reasoning,
+                reasoning_elapsed=self._reasoning_elapsed(),
+            )
+
         active = self._active_tool()
+
         if active is not None:
             partial = render_partial_tool(
                 body=active.arguments,
                 tool_name=active.name,
-                spinner_frame=next(self._spinner),
+                spinner_frame=self._spinner_frames[
+                    int(self._elapsed() / 0.15) % len(self._spinner_frames)
+                ],
                 attrs_header="",
             )
             if partial is not None:

@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.6.0] — 2026-10-16
+
+Version 3.6 splits settings into dedicated commands and stabilizes Windows and Telegram
+
+### Changed
+
+- **`/settings` was split into dedicated commands**
+- **`patch_file` smart range selection was improved**
+- Tools appear immediately, and Insights generation uses a new report template
+- **`Ctrl+C` no longer clears anything; `Ctrl+X` clears everything and copies it**
+
+### Fixed
+
+- Fixed Windows focus handling and Telegram polling on Windows
+- Fixed general Telegram breakage and other Windows-specific defects
+- Fixed the spinner on running tools and `grep`+`read` grouping
+- Fixed the `expand` tool and LaTeX rendering
+- Fixed duplicated tool animation
+- Fixed `/prompts` not switching the active prompt
+
+### Removed
+
+- Removed the hash marker from long-paste recall
+
 ## [3.5.0] — 2026-10-13
 
 Version 3.5 fixes context loss on session restore and adds live task tracking

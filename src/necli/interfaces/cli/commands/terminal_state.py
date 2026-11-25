@@ -83,7 +83,7 @@ class InteractiveState:
     poke_history: deque[tuple[str, str]] = field(default_factory=lambda: deque(maxlen=5))
     insights_tasks: InsightsTasks = field(default_factory=InsightsTasks)
     insights_generate: object = None
-    settings_action: Callable[[], Awaitable[None]] | None = None
+    settings_action: Callable[..., Awaitable[None]] | None = None
     recap_task: object = None
     recap_background_tasks: set[object] = field(default_factory=set)
     background_resume_blocked: bool = False

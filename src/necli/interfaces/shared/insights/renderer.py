@@ -3,10 +3,9 @@ from __future__ import annotations
 import datetime
 import html
 import json
+from collections.abc import Callable
 from pathlib import Path
 from string import Template
-
-from collections.abc import Callable
 
 
 def _esc(value, /) -> str:
@@ -88,8 +87,8 @@ def render_html(*, analysis: dict, metrics: dict, lang: str, localize: Callable[
 
     if metrics.get("first_ts") and metrics.get("last_ts"):
         span = (
-            f"{datetime.datetime.fromtimestamp(metrics['first_ts']).strftime('%Y-%m-%d')} → "
-            f"{datetime.datetime.fromtimestamp(metrics['last_ts']).strftime('%Y-%m-%d')}"
+            f"{datetime.datetime.fromtimestamp(timestamp=metrics['first_ts'], tz=datetime.timezone.utc).strftime('%Y-%m-%d')} → "
+            f"{datetime.datetime.fromtimestamp(timestamp=metrics['last_ts'], tz=datetime.timezone.utc).strftime('%Y-%m-%d')}"
         )
 
     glance = analysis.get("glance") or {}
@@ -285,10 +284,12 @@ def render_html(*, analysis: dict, metrics: dict, lang: str, localize: Callable[
         color="#8b5cf6",
     )
     static_directory = Path(__file__).with_name("static")
+    dashboard_data = json.dumps(obj=metrics, ensure_ascii=False).replace("<", "\\u003c")
     script = Template(
         template=(static_directory / "report.js").read_text(encoding="utf-8")
     ).substitute(
         {
+            "report_data": dashboard_data,
             "js_copy": json.dumps(obj=copy_label),
             "js_copied": json.dumps(obj=translate("copied")),
             "js_copied_n": json.dumps(obj=translate("copied_n")),
@@ -350,7 +351,7 @@ def render_html(*, analysis: dict, metrics: dict, lang: str, localize: Callable[
                 messages=metrics.get("total_user", 0),
                 sessions=metrics.get("total_sessions", 0),
                 span=span,
-                time=datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                time=datetime.datetime.now(tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             ),
             "time_of_day_bars": time_of_day_bars,
             "title": localize(key="insights.title"),

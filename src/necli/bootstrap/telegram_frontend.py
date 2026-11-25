@@ -52,7 +52,7 @@ class TelegramFrontend:
         if self.menu.pending is not None or self.poll.has_pending:
             return False
 
-        return not self.services.background.has_running()
+        return not self.services.background.running()
 
     async def reset(self) -> None:
         """Finish the previous bot's collaborators and create fresh interaction state"""

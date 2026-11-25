@@ -20,12 +20,11 @@ class StreamEarlyAbort(Exception):
 class LiveStream:
     """Streaming with provider-native tool-call execution"""
 
-    def __init__(self, model: str, ctx: AgentContext, message_num: int = 1, defer_execution: bool = False):
+    def __init__(self, model: str, ctx: AgentContext, message_num: int = 1):
         """Initialize stream state for one model response"""
         self.model = model
         self.ctx = ctx
         self.message_num = message_num
-        self.defer_execution = defer_execution
         self._assembler = ResponseAssembler()
         self._tool_pipeline = StreamingToolPipeline()
         self._reasoning_started_at: float | None = None
@@ -79,16 +78,6 @@ class LiveStream:
         self._tool_pipeline.pending_tasks = value
 
     @property
-    def _deferred_native_scan_calls(self):
-        """Returns deferred read and grep calls owned by the tool pipeline"""
-        return self._tool_pipeline.deferred_native_calls
-
-    @_deferred_native_scan_calls.setter
-    def _deferred_native_scan_calls(self, value) -> None:
-        """Replaces deferred read and grep calls owned by the tool pipeline"""
-        self._tool_pipeline.deferred_native_calls = value
-
-    @property
     def _native_scheduled_indexes(self):
         """Returns indexes scheduled by the native-call tool pipeline"""
         return self._tool_pipeline.scheduled_indexes
@@ -128,7 +117,6 @@ class LiveStream:
         self.inline_results = []
         self.inline_calls = []
         self.inline_call_keys = []
-        self._deferred_native_scan_calls = []
         self.ctx.step_tracker.reset()
         self._native_tool_chunks = {}
         self._native_parser = NativeToolStreamParser(diagnostics=self.ctx.diagnostics)
@@ -178,11 +166,8 @@ class LiveStream:
 
         self.ctx.event_handler.emit(event=NativeToolProgress(index=index, name="", arguments="", finished=True))
 
-    def _schedule_native_call(self, call: NativeCall, *, final: bool = False) -> None:
+    def _schedule_native_call(self, call: NativeCall) -> None:
         """Schedules an executable sealed native call"""
-
-        if self.defer_execution:
-            return
 
         descriptor = self.ctx.tool_catalog.get(name=call.name)
 
@@ -197,7 +182,6 @@ class LiveStream:
             coroutine=self._exec_sealed_call(call=call),
             index=call.index,
             name=call.name,
-            final=final,
         )
         if task is None:
             self.ctx.diagnostics.record(level="DEBUG", event_name="stream.schedule.skipped", message="Native stream execution was not scheduled", values={})
@@ -256,7 +240,7 @@ class LiveStream:
             self.ctx.event_handler.emit(event=NativeToolProgress(index=index, name=str(current["name"]), arguments=current["args"]))
             self.ctx.event_handler.emit(event=RoundProgressEvent(kind="stream", index=index + 1, call=str(current["name"]), detail=current["args"]))
 
-        ready = self._native_parser.feed(chunks)
+        self._native_parser.feed(chunks=chunks)
 
         for call in self._native_parser.calls:
             if call.name == "finish":
@@ -268,8 +252,11 @@ class LiveStream:
 
                 break
 
-        for call in ready:
-            self._schedule_native_call(call)
+        confirmed = {chunk["index"] for chunk in chunks if chunk.get("confirmed")}
+
+        for call in self._native_parser.calls:
+            if call.index in confirmed:
+                self._schedule_native_call(call=call)
 
     async def _execute_native_calls(self, pending: list[tuple[NativeCall, ToolCall]]) -> None:
         """Executes native calls in one batch and records their results"""
@@ -289,23 +276,6 @@ class LiveStream:
             native_call.state = CallState.EXECUTED
         if any(result.fatal for result in results):
             self.ctx.interrupted = True
-
-    async def _flush_deferred_native_scan_tools_locked(self) -> None:
-        """Executes deferred read and grep calls while holding the execution lock"""
-        if not self._deferred_native_scan_calls:
-            return
-        pending = list(self._deferred_native_scan_calls)
-        self._deferred_native_scan_calls.clear()
-        await self._execute_native_calls(pending=pending)
-
-    async def _flush_deferred_native_scan_tools(self) -> None:
-        """Execute deferred parallel-safe calls in one batch"""
-        if not self._deferred_native_scan_calls:
-            return
-        if self._native_exec_lock is None:
-            self._native_exec_lock = asyncio.Lock()
-        async with self._native_exec_lock:
-            await self._flush_deferred_native_scan_tools_locked()
 
     async def _exec_sealed_call(self, call: NativeCall) -> None:
         """Executes one sealed native call while the response is streaming"""
@@ -328,25 +298,16 @@ class LiveStream:
             self._freeze_reasoning_before_native_tools()
             await asyncio.sleep(delay=0)
 
-            descriptor = self.ctx.tool_catalog.get(name=tool_call.tool_name)
-
-            if descriptor is not None and descriptor.policy.scheduling == "parallel_safe":
-                self._deferred_native_scan_calls.append((call, tool_call))
-            else:
-                await self._flush_deferred_native_scan_tools_locked()
-                await self._execute_native_calls(pending=[(call, tool_call)])
+            await self._execute_native_calls(pending=[(call, tool_call)])
 
         self._refresh_after_native_tool(call.index)
 
     async def drain_pending_executions(self) -> None:
         """Seals remaining calls and waits for started native executions"""
-        remaining = self._native_parser.finish()
-        for call in remaining:
-            self._schedule_native_call(call, final=True)
+        self._native_parser.finish()
 
         if self._pending_exec_tasks:
             await asyncio.gather(*self._pending_exec_tasks)
-            await self._flush_deferred_native_scan_tools()
             self._pending_exec_tasks.clear()
 
     async def cancel_and_drain_pending_executions(self) -> None:

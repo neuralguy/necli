@@ -4,8 +4,7 @@ import asyncio
 from collections.abc import Coroutine
 from dataclasses import dataclass, field
 
-from necli.application.agent.native_tool_stream import NativeCall, NativeToolStreamParser
-from necli.core.models.tools import ToolCall
+from necli.application.agent.native_tool_stream import NativeToolStreamParser
 
 
 class ResponseAssembler:
@@ -23,7 +22,6 @@ class StreamingToolPipeline:
     """Stores speculative native tool execution state used by LiveStream"""
 
     pending_tasks: list[asyncio.Task[object]] = field(default_factory=list)
-    deferred_native_calls: list[tuple[NativeCall, ToolCall]] = field(default_factory=list)
     scheduled_indexes: set[int] = field(default_factory=set)
     executed_indexes: set[int] = field(default_factory=set)
     execution_lock: asyncio.Lock | None = None

@@ -128,7 +128,21 @@ def _read_key(*, text_input: bool = False) -> str:
             }.get(code, "")
 
         if ch == "\x1b":
-            return "escape"
+            if not msvcrt.kbhit():
+                return "escape"
+
+            prefix = msvcrt.getwch()
+
+            if prefix not in ("[", "O"):
+                return "escape"
+
+            code = msvcrt.getwch()
+            return {
+                "A": "up",
+                "B": "down",
+                "C": "right",
+                "D": "left",
+            }.get(code, "")
 
         if text_input:
             return _normalize_text(ch=ch)

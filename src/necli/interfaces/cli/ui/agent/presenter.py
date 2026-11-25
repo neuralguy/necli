@@ -39,7 +39,7 @@ from necli.interfaces.cli.ui.agent.subagent_display import (
     show_subagent_start,
     show_subagent_status,
 )
-from necli.interfaces.cli.ui.agent.tool_view import print_block, print_static, show_command, show_plan_update, show_scan_combined, show_tool_combined, _w
+from necli.interfaces.cli.ui.agent.tool_view import print_block, print_static, show_command, show_plan_update, render_scan_combined, show_scan_combined, show_tool_combined, _w
 from necli.interfaces.cli.ui.shell import Shell
 from rich.panel import Panel
 from rich.text import Text
@@ -58,6 +58,7 @@ class RichAgentPresenter:
         self._scan_pairs = None
         self._scan_batch = False
         self._tool_shell = None
+        self._streaming_tools = False
 
     def _color(self, role: str) -> str:
         """Resolve a theme role against this presenter's settings."""
@@ -65,6 +66,18 @@ class RichAgentPresenter:
 
     def emit(self, event: AgentEvent) -> None:
         """Route one factual event to its presentation owner"""
+        if isinstance(event, StreamLifecycleEvent):
+            if event.kind == "started":
+                self._flush_stream_scans()
+                self._streaming_tools = True
+            elif event.kind in {"finished", "completed"}:
+                self._flush_stream_scans()
+                self._streaming_tools = False
+        elif isinstance(event, (ToolStarted, ToolFinished)) and event.call.tool_name not in {"read", "grep"}:
+            self._flush_stream_scans()
+        elif isinstance(event, StreamChunkReceived) and event.kind in {"text", "finish"}:
+            self._flush_stream_scans()
+
         self.projection.stream.emit(event=event)
         self._emit_bound(event=event)
 
@@ -83,8 +96,13 @@ class RichAgentPresenter:
             self.projection.emit(event=event)
         elif isinstance(event, ToolBatchStarted):
             self._scan_batch = sum(call.tool_name in {"read", "grep"} for call in event.calls) >= 2
-            self._scan_pairs = []
+            if self._scan_pairs is None:
+                self._scan_pairs = []
+
         elif isinstance(event, ToolBatchFinished):
+            if self._streaming_tools:
+                return
+
             if self._scan_pairs:
                 self._render_scan_batch()
             self._scan_pairs = None
@@ -92,8 +110,16 @@ class RichAgentPresenter:
         elif isinstance(event, ToolFinished):
             if event.call.tool_name == "poll":
                 self._render_poll_answer(result=event.result)
-            elif self._scan_batch and event.call.tool_name in {"read", "grep"}:
+            elif (self._scan_batch or self._streaming_tools) and event.call.tool_name in {"read", "grep"}:
                 self._scan_pairs.append((event.call, event.result, event.subtitle))
+
+                if self._streaming_tools:
+                    self.shell.set_dynamic(
+                        key="scans",
+                        renderable=render_scan_combined(
+                            pairs=[(call, result) for call, result, _ in self._scan_pairs],
+                        ),
+                    )
             elif event.call.tool_name == "shell" and event.call.args.get("background") is True and event.result.status == "ok":
                 pass
             else:
@@ -101,7 +127,12 @@ class RichAgentPresenter:
 
             self._clear_tool_zone()
         elif isinstance(event, ToolStarted):
-            if event.call.tool_name not in {"poll", "shell", "subagent"}:
+            has_stream_preview = event.call.tool_name not in {"read", "grep"} and any(
+                tool.name == event.call.tool_name
+                for tool in self.projection.stream.native_tools.values()
+            )
+
+            if not has_stream_preview and event.call.tool_name not in {"poll", "shell", "subagent"}:
                 self._tool_shell = self._raise_tool_zone(call=event.call, detail=self._working_detail(call=event.call))
         elif isinstance(event, ToolCommandReceived):
             show_command(cmd=event.call.command, tool_name=event.call.tool_name, args=event.call.args, subtitle=event.subtitle)
@@ -188,6 +219,19 @@ class RichAgentPresenter:
                 text.append("\n")
         if text.plain.strip():
             print_block(renderable=Panel(text, border_style=self._color("accent"), padding=(0, 1), width=_w()))
+
+    def _flush_stream_scans(self) -> None:
+        """Finalize the visible scan group before the next transcript block"""
+        if not self._streaming_tools or not self._scan_pairs:
+            return
+
+        self.shell.clear_dynamic(key="scans")
+
+        if len(self._scan_pairs) == 1:
+            call, result, subtitle = self._scan_pairs.pop()
+            self._render_tool_result(event=ToolFinished(call=call, result=result, subtitle=subtitle))
+        else:
+            self._render_scan_batch()
 
     def _render_scan_batch(self) -> None:
         """Render and persist queued scan completions"""

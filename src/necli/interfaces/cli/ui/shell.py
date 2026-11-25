@@ -316,6 +316,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self.on_ctrl_o: Callable[[], None] | None = None
         self.on_edit_queued: Callable[[], str | None] | None = None
         self.submission_text_transform: Callable[[str], str] | None = None
+        self.clipboard_text_transform: Callable[[str], str] | None = None
         self.submission_history_transform: (
             Callable[[str], tuple[str, dict[str, str]]] | None
         ) = None

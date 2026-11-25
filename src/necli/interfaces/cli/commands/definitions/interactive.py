@@ -11,11 +11,9 @@ from necli.interfaces.cli.commands.menus.permissions import permissions_interact
 from necli.interfaces.cli.commands.menus.routers import routers_interactive
 from necli.interfaces.cli.commands.menus.proxy import _validate as validate_proxy
 from necli.interfaces.cli.commands.menus.proxy import proxy_interactive
-from necli.interfaces.cli.commands.menus.settings import settings_interactive
 from necli.interfaces.cli.commands.menus.skills import skills_interactive
 from necli.interfaces.cli.commands.menus.stats import stats_interactive
 from necli.interfaces.cli.commands.menus.telegram import telegram_interactive
-from necli.interfaces.cli.commands.menus.themes import themes_interactive
 from necli.interfaces.cli.commands.menus.tools import tools_interactive
 from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.commands.mentor import configure_mentor
@@ -148,13 +146,30 @@ async def stats(context: CommandContext) -> SlashResult:
 
 
 async def insights(context: CommandContext) -> SlashResult:
-    """Open usage insights"""
-    if context.insights_tasks is None or context.insights_generate is None:
-        raise RuntimeError("Insights workflow is not composed for this terminal run")
-    await insights_interactive(
-        tasks=context.insights_tasks, generate=context.insights_generate,
+    """Generate insights or manage saved reports"""
+    choice = await card_menu(
+        items=[
+            {"label": context.shell.ui.localization.t(key="insights.generate")},
+            {"label": context.shell.ui.localization.t(key="insights.reports.title")},
+        ],
+        title=context.shell.ui.localization.t(key="insights.title"),
         ui=context.shell.ui, shell=context.shell,
     )
+
+    if choice == 0:
+        if context.insights_tasks is None or context.insights_generate is None:
+            raise RuntimeError("Insights workflow is not composed for this terminal run")
+
+        await insights_interactive(
+            tasks=context.insights_tasks, generate=context.insights_generate,
+            ui=context.shell.ui, shell=context.shell,
+        )
+    elif choice == 1:
+        if context.settings_action is None:
+            raise RuntimeError("Report management is not composed for this terminal run")
+
+        await context.settings_action(action="insights_reports")
+
     return SlashResult()
 
 
@@ -187,10 +202,11 @@ async def tools(context: CommandContext) -> SlashResult:
 
 
 async def settings(context: CommandContext) -> SlashResult:
-    """Open settings"""
+    """Open the configuration section named by a standalone command"""
     if context.settings_action is None:
         raise RuntimeError("Settings workflow is not composed for this terminal run")
-    await context.settings_action()
+
+    await context.settings_action(action=context.command_name.removeprefix("/"))
     return SlashResult()
 
 
@@ -219,12 +235,6 @@ async def help_command(context: CommandContext) -> SlashResult:
                 accent = theme_color(role='accent', settings=context.services.settings)
                 console.print(f"  [{accent}]{command_label(name=command.name)}[/{accent}]  {tr(key=command.desc_key)}")
 
-    return SlashResult()
-
-
-async def themes(context: CommandContext) -> SlashResult:
-    """Open theme selection"""
-    await themes_interactive(services=context.services, ui=context.shell.ui, shell=context.shell)
     return SlashResult()
 
 
@@ -325,5 +335,8 @@ async def mentor(context: CommandContext) -> SlashResult:
 
 
 async def poke(context: CommandContext) -> SlashResult:
-    """Return an independently handled mascot question"""
+    """Open mascot settings or return an independently handled side question"""
+    if not context.rest.strip():
+        return await settings(context=context)
+
     return SlashResult(poke_question=context.rest.strip())
