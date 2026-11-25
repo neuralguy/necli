@@ -1,31 +1,13 @@
 import asyncio
 
 from necli.interfaces.cli.commands.registry import is_immediate
-from necli.interfaces.cli.ui.submissions import (
-    SUBMIT_BG_RESUME,
-    SUBMIT_EOF,
-    SUBMIT_INTERRUPT,
-    SUBMIT_SLASH,
-    SUBMIT_TG,
-    SUBMIT_USER,
-)
+from necli.interfaces.cli.ui.submissions import SUBMIT_BG_RESUME, SUBMIT_EOF, SUBMIT_INTERRUPT, SUBMIT_SLASH, SUBMIT_TG, SUBMIT_USER
 
 
 class InteractiveAdapter:
     """Drive terminal submissions without owning domain workflows"""
 
-    def __init__(
-        self,
-        *,
-        shell,
-        queue,
-        background_command,
-        run_immediate,
-        interrupt,
-        mirror_user,
-        mark_working,
-        on_task_done,
-    ):
+    def __init__(self, *, shell, queue, background_command, run_immediate, interrupt, mirror_user, mark_working, on_task_done):
         """Store queue, shell, and terminal action dependencies"""
         self.shell = shell
         self.queue = queue

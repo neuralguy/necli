@@ -271,7 +271,9 @@ class WordWrapProcessor(Processor):
         fragments = explode_text_fragments(ti.fragments)
         chars = [fragment[1] for fragment in fragments]
         width = max(1, ti.width)
-        padding_items, codepoint_widths = _word_wrap_data(text="".join(chars), width=width)
+        padding_items, codepoint_widths = _word_wrap_data(
+            text="".join(chars), width=width
+        )
         padding_by_index = dict(padding_items)
         result: list[tuple] = []
         # Source-to-display mapping size in character positions
@@ -308,5 +310,7 @@ class WordWrapProcessor(Processor):
         return Transformation(
             result,
             source_to_display=lambda i: source_to_display[min(i, len(chars))],
-            display_to_source=lambda i: display_to_source[min(i, len(display_to_source) - 1)],
+            display_to_source=lambda i: display_to_source[
+                min(i, len(display_to_source) - 1)
+            ],
         )

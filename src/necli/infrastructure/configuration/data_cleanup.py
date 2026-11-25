@@ -42,6 +42,8 @@ def run_cleanup() -> int:
     return freed
 
 
+
+
 def _clean_root_junk() -> int:
     """Remove known obsolete files from the runtime data root"""
     freed = 0
@@ -55,6 +57,8 @@ def _clean_root_junk() -> int:
         if path.is_file():
             freed += _unlink(path=path)
     return freed
+
+
 
 
 def _clean_empty_sessions() -> int:
@@ -142,6 +146,8 @@ def _pinned_session_ids() -> set[str] | None:
         return None
 
 
+
+
 def _clean_runs(name: str, max_age_days: int) -> int:
     """Remove expired entries from one runtime subdirectory"""
     base = BASE_DIR / name
@@ -160,6 +166,8 @@ def _clean_runs(name: str, max_age_days: int) -> int:
         else:
             freed += _unlink(path=child)
     return freed
+
+
 
 
 def _clean_temp_files(name: str, max_age_days: int) -> int:
@@ -182,6 +190,8 @@ def _clean_temp_files(name: str, max_age_days: int) -> int:
     return freed
 
 
+
+
 def _ran_recently() -> bool:
     """Report whether cleanup ran within its minimum interval"""
 
@@ -198,6 +208,8 @@ def _touch_marker() -> None:
         _MARKER.write_text(str(int(time.time())), encoding="utf-8")
     except OSError as error:
         logger.warning(f"Cleanup marker write failed: {error}", exc_info=True)
+
+
 
 
 def _dir_size(path: Path) -> int:

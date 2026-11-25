@@ -7,12 +7,14 @@ from rich.text import Text
 
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as _i18n
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t as _theme
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.text_styles import inline_markdown_text, styled_count_text
 
 # Matches Markdown heading, quote, list, ordered-list, and horizontal-rule prefixes
-_MD_LINE_PREFIX_RE = re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+|[-*_]{3,}\s*$)")
+_MD_LINE_PREFIX_RE = re.compile(
+    r"^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+|[-*_]{3,}\s*$)"
+)
 # Matches complete backtick or tilde Markdown code fence delimiter lines
 _MD_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})[^\n]*$")
 

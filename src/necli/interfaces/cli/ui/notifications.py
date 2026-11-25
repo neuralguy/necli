@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.diagnostics import DiagnosticSink
@@ -115,12 +116,7 @@ def send_desktop_notification(title: str, body: str, *, diagnostics) -> bool:
         )
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError):
-        diagnostics.record(
-            level="debug",
-            event_name="desktop.notification_failed",
-            message="Desktop notification failed",
-            values={},
-        )
+        diagnostics.record(level="debug", event_name="desktop.notification_failed", message="Desktop notification failed", values={})
         return False
 
 
@@ -142,14 +138,7 @@ def notifications_enabled(*, settings: SettingsPort) -> bool:
 class DesktopNotifications:
     """Send desktop notifications using explicitly owned runtime dependencies"""
 
-    def __init__(
-        self,
-        *,
-        settings: SettingsPort,
-        localization: Localization,
-        background: BackgroundManager,
-        diagnostics: DiagnosticSink,
-    ):
+    def __init__(self, *, settings: SettingsPort, localization: Localization, background: BackgroundManager, diagnostics: DiagnosticSink):
         """Initialize notification dependencies and duplicate-suppression state"""
         self.settings = settings
         self.localization = localization
@@ -157,25 +146,12 @@ class DesktopNotifications:
         self.diagnostics = diagnostics
         self.last_notify_monotonic = 0.0
 
-    def notify_turn_finished(
-        self,
-        *,
-        elapsed: float | None,
-        focused: bool,
-        now: float,
-        cancelled: bool = False,
-        poll: bool = False,
-    ) -> bool:
+    def notify_turn_finished(self, *, elapsed: float | None, focused: bool, now: float, cancelled: bool = False, poll: bool = False) -> bool:
         """Schedule a completion notification when the turn passes all gates"""
         if poll or self.background.running():
             return False
 
-        if (
-            not notifications_enabled(settings=self.settings)
-            or elapsed is None
-            or elapsed < 60.0
-            or focused
-        ):
+        if not notifications_enabled(settings=self.settings) or elapsed is None or elapsed < 60.0 or focused:
             return False
 
         if now - self.last_notify_monotonic < 5.0:
@@ -184,23 +160,13 @@ class DesktopNotifications:
         self.last_notify_monotonic = now
 
         if cancelled:
-            body = self.localization.t(
-                key="notifications.cancelled_body",
-                time=self.localization.format_duration(seconds=elapsed),
-            )
+            body = self.localization.t(key="notifications.cancelled_body", time=self.localization.format_duration(seconds=elapsed))
         else:
-            body = self.localization.t(
-                key="notifications.done_body",
-                time=self.localization.format_duration(seconds=elapsed),
-            )
+            body = self.localization.t(key="notifications.done_body", time=self.localization.format_duration(seconds=elapsed))
 
         _send_in_thread(title=_APP_NAME, body=body, diagnostics=self.diagnostics)
         return True
 
     def notify_test(self) -> None:
         """Send the settings test notification without completion gates"""
-        _send_in_thread(
-            title=_APP_NAME,
-            body=self.localization.t(key="notifications.test_body"),
-            diagnostics=self.diagnostics,
-        )
+        _send_in_thread(title=_APP_NAME, body=self.localization.t(key="notifications.test_body"), diagnostics=self.diagnostics)

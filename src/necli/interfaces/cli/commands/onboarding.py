@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import shutil
 import sys
-from functools import partial
 from io import StringIO
 
 from rich.align import Align
@@ -14,22 +13,19 @@ from rich.table import Table
 from rich.text import Text
 
 from necli.application.providers.service import ProviderService
-from necli.core.models.providers import ProviderCommand
+from functools import partial
 from necli.core.ports.onboarding import OnboardingUi
+from necli.core.models.providers import ProviderCommand
 from necli.core.ports.settings import SettingsPort
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell, print_static
-from necli.interfaces.cli.ui.agent.theme_preview import render_theme_preview
 from necli.interfaces.cli.ui.configuration.i18n import LANG_DISPLAY, SUPPORTED_LANGS
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.themes import (
-    BUILTIN_THEMES,
-    get_active_theme_name,
-    list_themes,
-    set_theme,
-)
+from necli.interfaces.cli.ui.configuration.themes import BUILTIN_THEMES, get_active_theme_name, list_themes, set_theme
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
+from necli.interfaces.cli.ui.agent.theme_preview import render_theme_preview
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell, print_static
 from necli.interfaces.cli.ui.menu import run_ui_sync
 from necli.interfaces.cli.ui.onboarding_standalone import DirectOnboardingUi
+
 
 
 def needs_onboarding(*, settings: SettingsPort) -> bool:
@@ -94,9 +90,7 @@ def _show_hero(step: int, total: int, title_key: str) -> None:
     print_static(renderable="")
 
 
-async def _step_language(
-    start: int = 0, *, settings: SettingsPort, ui: OnboardingUi
-) -> tuple[bool, int]:
+async def _step_language(start: int = 0, *, settings: SettingsPort, ui: OnboardingUi) -> tuple[bool, int]:
     """Let the user choose the interface language"""
     _show_hero(step=1, total=3, title_key="onboarding.title_lang")
     current = settings.get(key="language", default="en")
@@ -209,9 +203,7 @@ def _theme_list_panel(
     return buffer.getvalue()
 
 
-async def _step_theme(
-    start: int = 0, *, settings: SettingsPort, ui: OnboardingUi
-) -> tuple[bool, int]:
+async def _step_theme(start: int = 0, *, settings: SettingsPort, ui: OnboardingUi) -> tuple[bool, int]:
     """Let the user preview and choose the active theme"""
     _show_hero(step=2, total=3, title_key="onboarding.title_theme")
     names = list_themes()
@@ -259,9 +251,7 @@ async def _step_theme(
     return True, -(choice + 2)
 
 
-def _activate_provider(
-    *, provider_id: str, providers: ProviderService, settings: SettingsPort
-) -> None:
+def _activate_provider(*, provider_id: str, providers: ProviderService, settings: SettingsPort) -> None:
     """Select a configured provider and its default or first available model"""
     provider = providers.get_provider(provider_id=provider_id)
 
@@ -280,16 +270,17 @@ def _activate_provider(
     settings.set_value(key="active_api_model", value=model_id)
 
 
-async def _step_provider(
-    start: int = 0, *, providers: ProviderService, settings: SettingsPort, ui: OnboardingUi
-) -> tuple[bool, int]:
+async def _step_provider(start: int = 0, *, providers: ProviderService, settings: SettingsPort, ui: OnboardingUi) -> tuple[bool, int]:
     """Create the selected provider and request credentials when needed"""
     _show_hero(step=3, total=3, title_key="onboarding.title_provider")
     templates = sorted(
         (template for template in providers.templates() if template.onboarding_order is not None),
         key=lambda template: template.onboarding_order,
     )
-    items = [{"label": template.name, "hint": template.base_url} for template in templates]
+    items = [
+        {"label": template.name, "hint": template.base_url}
+        for template in templates
+    ]
     items.append(
         {
             "label": tr(key="onboarding.skip_provider"),
@@ -343,9 +334,7 @@ async def _step_provider(
     return False, choice
 
 
-async def _ask_api_key(
-    *, provider_id: str, name: str, providers: ProviderService, ui: OnboardingUi
-) -> None:
+async def _ask_api_key(*, provider_id: str, name: str, providers: ProviderService, ui: OnboardingUi) -> None:
     """Request and store an optional provider API key"""
     print_static(renderable="")
     print_static(renderable=f"[dim]{tr(key='onboarding.key_prompt_hint')}[/dim]")
@@ -387,9 +376,7 @@ async def _ask_oauth_login(*, provider_id: str, providers: ProviderService) -> N
     try:
         await providers.authenticate(provider_id=provider_id)
     except RuntimeError as exc:
-        print_static(
-            renderable=f"[{theme_color(role='warning')}]⚠[/{theme_color(role='warning')}] {exc}"
-        )
+        print_static(renderable=f"[{theme_color(role='warning')}]⚠[/{theme_color(role='warning')}] {exc}")
     else:
         print_static(
             renderable=f"[{theme_color(role='success')}]✓[/{theme_color(role='success')}] "
@@ -416,9 +403,7 @@ def _ensure_default_provider(*, providers: ProviderService, settings: SettingsPo
         if settings.get(key="active_api", default=""):
             return
 
-        _activate_provider(
-            provider_id=configured[0].descriptor.id, providers=providers, settings=settings
-        )
+        _activate_provider(provider_id=configured[0].descriptor.id, providers=providers, settings=settings)
 
         return
 
@@ -441,15 +426,9 @@ def _ensure_default_provider(*, providers: ProviderService, settings: SettingsPo
     _activate_provider(provider_id=provider_id, providers=providers, settings=settings)
 
 
-async def run_onboarding_async(
-    *, providers: ProviderService, settings: SettingsPort, ui: OnboardingUi
-) -> None:
+async def run_onboarding_async(*, providers: ProviderService, settings: SettingsPort, ui: OnboardingUi) -> None:
     """Run all onboarding steps with backward navigation"""
-    steps = [
-        partial(_step_language, settings=settings, ui=ui),
-        partial(_step_theme, settings=settings, ui=ui),
-        partial(_step_provider, providers=providers, settings=settings, ui=ui),
-    ]
+    steps = [partial(_step_language, settings=settings, ui=ui), partial(_step_theme, settings=settings, ui=ui), partial(_step_provider, providers=providers, settings=settings, ui=ui)]
     cursors = [0] * len(steps)
     index = 0
 
@@ -474,7 +453,4 @@ async def run_onboarding_async(
 
 def run_onboarding(*, providers: ProviderService, settings: SettingsPort) -> None:
     """Run the asynchronous onboarding flow from synchronous startup code"""
-    run_ui_sync(
-        coro=run_onboarding_async(providers=providers, settings=settings, ui=DirectOnboardingUi()),
-        shell=get_shell(),
-    )
+    run_ui_sync(coro=run_onboarding_async(providers=providers, settings=settings, ui=DirectOnboardingUi()), shell=get_shell())

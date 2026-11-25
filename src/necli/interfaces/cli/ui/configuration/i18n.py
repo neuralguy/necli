@@ -5,8 +5,8 @@ import re
 from string import Formatter
 from typing import Any
 
-from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.resources.bundle.locales import EN, RU
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 
 DEFAULT_LANGUAGE = "en"
 
@@ -43,6 +43,7 @@ def _pick_form(n: int, forms: tuple[str, ...], lang: str) -> str:
     k = abs(n)
 
     if lang == "ru":
+
         if k % 10 == 1 and k % 100 != 11:
             i = 0
         elif k % 10 in (2, 3, 4) and k % 100 not in (12, 13, 14):
@@ -119,9 +120,7 @@ def t(key: str, **kwargs: Any) -> str:
     return s
 
 
-def format_duration(
-    seconds: float, *, decimal_seconds: bool = False, milliseconds: bool = False
-) -> str:
+def format_duration(seconds: float, *, decimal_seconds: bool = False, milliseconds: bool = False) -> str:
     """Format a duration with localized compact units"""
     try:
         value = max(0.0, float(seconds))

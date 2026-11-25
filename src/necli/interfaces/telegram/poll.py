@@ -44,14 +44,7 @@ class _PendingPoll:
 class TelegramPollInteraction:
     """Own Telegram poll requests and their pending callback state"""
 
-    def __init__(
-        self,
-        *,
-        bridge: TelegramBridge,
-        state: TelegramMenuState,
-        localization: Localization,
-        diagnostics: DiagnosticSink,
-    ) -> None:
+    def __init__(self, *, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization, diagnostics: DiagnosticSink) -> None:
         """Bind the Telegram services used by this interaction"""
         self._bridge = bridge
         self._state = state
@@ -62,9 +55,7 @@ class TelegramPollInteraction:
         self._tasks: set[asyncio.Task] = set()
         self._closed = False
 
-    def _poll_text(
-        self, *, question: str, step_info: str, multiple: bool, checked_count: int
-    ) -> str:
+    def _poll_text(self, *, question: str, step_info: str, multiple: bool, checked_count: int) -> str:
         """Format one poll step message for Telegram"""
         header = f"📊 <b>{escape_html(value=question)}</b>"
 
@@ -81,9 +72,7 @@ class TelegramPollInteraction:
 
         return f"{header}\n<i>{hint}</i>"
 
-    def _poll_keyboard(
-        self, *, poll_id: str, options: list[str], multiple: bool, checked: set[int]
-    ) -> InlineKeyboardMarkup:
+    def _poll_keyboard(self, *, poll_id: str, options: list[str], multiple: bool, checked: set[int]) -> InlineKeyboardMarkup:
         """Build inline answer buttons for one poll step"""
         rows: list[list[tuple[str, str]]] = []
 
@@ -118,9 +107,7 @@ class TelegramPollInteraction:
             reply_markup=None,
         )
 
-    async def _settle(
-        self, *, poll_id: str, pending: _PendingPoll, answer: str | list[str]
-    ) -> None:
+    async def _settle(self, *, poll_id: str, pending: _PendingPoll, answer: str | list[str]) -> None:
         """Resolve one waiting poll step and report its answer"""
         self._pending.pop(poll_id, None)
 
@@ -131,16 +118,9 @@ class TelegramPollInteraction:
 
         if isinstance(answer, list):
             shown = ", ".join(answer)
-        await self._note_final(
-            pending=pending,
-            suffix_html=self._localization.t(
-                key="tgm.poll_answered", answer=escape_html(value=shown)
-            ),
-        )
+        await self._note_final(pending=pending, suffix_html=self._localization.t(key="tgm.poll_answered", answer=escape_html(value=shown)))
 
-    async def _run_step(
-        self, *, question: str, options: list[str], step_info: str, multiple: bool
-    ) -> tuple[str | list[str], bool]:
+    async def _run_step(self, *, question: str, options: list[str], step_info: str, multiple: bool) -> tuple[str | list[str], bool]:
         """Run one poll step on the current event loop"""
         poll_id = str(next(self._sequence))
         pending = _PendingPoll(
@@ -154,12 +134,8 @@ class TelegramPollInteraction:
 
         try:
             pending.message_id = await self._bridge.send_immediate(
-                text=self._poll_text(
-                    question=question, step_info=step_info, multiple=multiple, checked_count=0
-                ),
-                reply_markup=self._poll_keyboard(
-                    poll_id=poll_id, options=options, multiple=multiple, checked=set()
-                ),
+                text=self._poll_text(question=question, step_info=step_info, multiple=multiple, checked_count=0),
+                reply_markup=self._poll_keyboard(poll_id=poll_id, options=options, multiple=multiple, checked=set()),
             )
 
             if pending.message_id is None:
@@ -170,10 +146,7 @@ class TelegramPollInteraction:
                 answer = await asyncio.wait_for(fut=pending.future, timeout=_STEP_TIMEOUT)
             except asyncio.TimeoutError:
                 self._pending.pop(poll_id, None)
-                await self._note_final(
-                    pending=pending,
-                    suffix_html=f"<i>{self._localization.t(key='tgm.poll_skipped')}</i>",
-                )
+                await self._note_final(pending=pending, suffix_html=f"<i>{self._localization.t(key='tgm.poll_skipped')}</i>")
                 return _SKIPPED, True
 
             return answer, False
@@ -194,20 +167,12 @@ class TelegramPollInteraction:
 
             for index, step in enumerate(request.steps):
                 step_info = f"{index + 1}/{len(request.steps)}" if len(request.steps) > 1 else ""
-                answer, timed_out = await self._run_step(
-                    question=step.question,
-                    options=list(step.options),
-                    step_info=step_info,
-                    multiple=step.multiple,
-                )
+                answer, timed_out = await self._run_step(question=step.question, options=list(step.options), step_info=step_info, multiple=step.multiple)
                 selections = tuple(answer) if isinstance(answer, list) else (answer,)
                 answers.append(PollAnswer(question=step.question, selections=selections))
 
                 if timed_out:
-                    answers.extend(
-                        PollAnswer(question=remaining.question, selections=(_SKIPPED,))
-                        for remaining in request.steps[index + 1 :]
-                    )
+                    answers.extend(PollAnswer(question=remaining.question, selections=(_SKIPPED,)) for remaining in request.steps[index + 1 :])
                     break
 
             return tuple(answers)
@@ -222,9 +187,7 @@ class TelegramPollInteraction:
         pending = self._pending.get(poll_id)
 
         if pending is None:
-            await self._bridge.answer_callback(
-                callback_query=callback_query, text=self._localization.t(key="tgm.poll_stale")
-            )
+            await self._bridge.answer_callback(callback_query=callback_query, text=self._localization.t(key="tgm.poll_stale"))
             return
 
         if action == "opt":
@@ -239,18 +202,8 @@ class TelegramPollInteraction:
                 await self._bridge.answer_callback(callback_query=callback_query)
                 await self._bridge.edit_message_text_by_id(
                     message_id=pending.message_id,
-                    text=self._poll_text(
-                        question=pending.question,
-                        step_info=pending.step_info,
-                        multiple=True,
-                        checked_count=len(pending.checked),
-                    ),
-                    reply_markup=self._poll_keyboard(
-                        poll_id=poll_id,
-                        options=pending.options,
-                        multiple=True,
-                        checked=pending.checked,
-                    ),
+                    text=self._poll_text(question=pending.question, step_info=pending.step_info, multiple=True, checked_count=len(pending.checked)),
+                    reply_markup=self._poll_keyboard(poll_id=poll_id, options=pending.options, multiple=True, checked=pending.checked),
                 )
                 return
 
@@ -259,15 +212,8 @@ class TelegramPollInteraction:
             return
 
         if action == "custom":
-            await self._bridge.answer_callback(
-                callback_query=callback_query, text=self._localization.t(key="tgm.poll_type_answer")
-            )
-            raw = await ask_value(
-                hint_html=f"✏ <b>{escape_html(value=pending.question)}</b>",
-                bridge=self._bridge,
-                state=self._state,
-                localization=self._localization,
-            )
+            await self._bridge.answer_callback(callback_query=callback_query, text=self._localization.t(key="tgm.poll_type_answer"))
+            raw = await ask_value(hint_html=f"✏ <b>{escape_html(value=pending.question)}</b>", bridge=self._bridge, state=self._state, localization=self._localization)
 
             if self._pending.get(poll_id) is not pending:
                 return
@@ -283,15 +229,8 @@ class TelegramPollInteraction:
             pending.checked.add(len(pending.options) - 1)
             await self._bridge.edit_message_text_by_id(
                 message_id=pending.message_id,
-                text=self._poll_text(
-                    question=pending.question,
-                    step_info=pending.step_info,
-                    multiple=True,
-                    checked_count=len(pending.checked),
-                ),
-                reply_markup=self._poll_keyboard(
-                    poll_id=poll_id, options=pending.options, multiple=True, checked=pending.checked
-                ),
+                text=self._poll_text(question=pending.question, step_info=pending.step_info, multiple=True, checked_count=len(pending.checked)),
+                reply_markup=self._poll_keyboard(poll_id=poll_id, options=pending.options, multiple=True, checked=pending.checked),
             )
             return
 

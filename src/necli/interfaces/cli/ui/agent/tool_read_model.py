@@ -52,7 +52,9 @@ def relative_display_path(path: str, *, workdir: str) -> str:
     return path
 
 
-def format_path_for_title(path: object, *, workdir: str, pluralize) -> str:
+def format_path_for_title(
+    path: object, *, workdir: str, pluralize
+) -> str:
     """Format one path or path collection for a compact title"""
     if isinstance(path, (list, tuple)):
         names: list[str] = []
@@ -91,7 +93,9 @@ def compact_display_value(value: str, *, expanded: bool, head: int, tail: int) -
     return compact_content(text=value, head=head, tail=tail)
 
 
-def prepare_display_args(args: dict, *, expanded: bool, head: int, tail: int) -> dict:
+def prepare_display_args(
+    args: dict, *, expanded: bool, head: int, tail: int
+) -> dict:
     """Normalize tool arguments for terminal presentation"""
     display_args = dict(args)
 

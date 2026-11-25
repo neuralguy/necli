@@ -5,23 +5,19 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, aclosing
 from contextvars import Context, ContextVar, copy_context
 
-from necli.core.models.provider_messages import AIMessage, AIMessageChunk, BaseMessage
-from necli.core.models.providers import ModelCapabilities
-from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.providers.base import BaseProvider
+from necli.core.models.provider_messages import AIMessage, AIMessageChunk, BaseMessage
+from necli.infrastructure.configuration.logger import logger
+from necli.core.models.providers import ModelCapabilities
 
 
 class RouterProvider(BaseProvider):
     """Select a single provider for each request"""
 
     def __init__(
-        self,
-        router_id: str,
-        routes: list[dict],
-        *,
+        self, router_id: str, routes: list[dict], *,
         route_resolver: Callable[..., BaseProvider],
-        timeout_seconds: float | None = None,
-        parallel: bool = False,
+        timeout_seconds: float | None = None, parallel: bool = False,
         **provider_kwargs,
     ) -> None:
         """Store provider routes and request selection settings"""
@@ -35,8 +31,7 @@ class RouterProvider(BaseProvider):
         self._provider_name = "Routers"
         self._provider_id = "routers"
         self._selection: ContextVar[list[tuple[BaseProvider, Context] | None] | None] = ContextVar(
-            f"router_selection_{id(self)}",
-            default=None,
+            f"router_selection_{id(self)}", default=None,
         )
 
     def _candidate(self, route: dict) -> BaseProvider:
@@ -48,12 +43,8 @@ class RouterProvider(BaseProvider):
         )
 
     async def _attempt(
-        self,
-        route: dict,
-        messages: list[BaseMessage],
-        streaming: bool,
-        stack: AsyncExitStack,
-        kwargs: dict,
+        self, route: dict, messages: list[BaseMessage], streaming: bool,
+        stack: AsyncExitStack, kwargs: dict,
     ) -> tuple:
         """Wait for a complete response or the first stream chunk"""
         llm = self._candidate(route=route)
@@ -75,11 +66,8 @@ class RouterProvider(BaseProvider):
         return await asyncio.wait_for(fut=respond(), timeout=self.timeout_seconds)
 
     async def _select(
-        self,
-        messages: list[BaseMessage],
-        streaming: bool,
-        stack: AsyncExitStack,
-        kwargs: dict,
+        self, messages: list[BaseMessage], streaming: bool,
+        stack: AsyncExitStack, kwargs: dict,
     ) -> tuple:
         """Select the first successful response and cancel other requests"""
         errors = []
@@ -93,11 +81,8 @@ class RouterProvider(BaseProvider):
             tasks = [
                 asyncio.create_task(
                     coro=self._attempt(
-                        route=route,
-                        messages=messages,
-                        streaming=streaming,
-                        stack=stack,
-                        kwargs=kwargs,
+                        route=route, messages=messages, streaming=streaming,
+                        stack=stack, kwargs=kwargs,
                     ),
                     name=f"router:{route['provider_id']}/{route['model_id']}",
                 )
@@ -140,36 +125,25 @@ class RouterProvider(BaseProvider):
 
         async with AsyncExitStack() as stack:
             _, _, result, _ = await self._select(
-                messages=messages,
-                streaming=False,
-                stack=stack,
-                kwargs=kwargs,
+                messages=messages, streaming=False, stack=stack, kwargs=kwargs,
             )
             return result
 
     def astream(
-        self,
-        messages: list[BaseMessage],
-        **kwargs,
+        self, messages: list[BaseMessage], **kwargs,
     ) -> AsyncIterator[AIMessageChunk]:
         """Bind a fresh request selection shared with stream advancement tasks"""
         self._selection.set([None])
         return self._stream(messages=messages, **kwargs)
 
     async def _stream(
-        self,
-        messages: list[BaseMessage],
-        **kwargs,
+        self, messages: list[BaseMessage], **kwargs,
     ) -> AsyncIterator[AIMessageChunk]:
         """Deliver the winning stream without fallback after its first chunk"""
         async with AsyncExitStack() as stack:
             llm, stream, first, context = await self._select(
-                messages=messages,
-                streaming=True,
-                stack=stack,
-                kwargs=kwargs,
+                messages=messages, streaming=True, stack=stack, kwargs=kwargs,
             )
-
             async def resume(operation: Awaitable) -> AIMessageChunk | None:
                 """Capture child context changes after advancement or closure"""
                 nonlocal context
@@ -185,8 +159,7 @@ class RouterProvider(BaseProvider):
                 while True:
                     try:
                         chunk = await context.run(
-                            asyncio.create_task,
-                            coro=resume(operation=anext(stream)),
+                            asyncio.create_task, coro=resume(operation=anext(stream)),
                         )
                     except StopAsyncIteration:
                         break
@@ -197,8 +170,7 @@ class RouterProvider(BaseProvider):
             finally:
                 try:
                     await context.run(
-                        asyncio.create_task,
-                        coro=resume(operation=stream.aclose()),
+                        asyncio.create_task, coro=resume(operation=stream.aclose()),
                     )
                 finally:
                     self._selection.get()[0] = (llm, context)

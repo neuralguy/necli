@@ -16,24 +16,11 @@ def assess_write_paths(*, paths: tuple[str, ...], facts: tuple[str, ...]) -> Ris
 
         if any(
             resolved == directory or resolved.startswith(f"{directory}{os.sep}")
-            for directory in (
-                "/etc",
-                "/usr",
-                "/bin",
-                "/sbin",
-                "/boot",
-                "/lib",
-                "/var/lib",
-                "/System",
-                "/Library",
-                "/Windows",
-            )
+            for directory in ("/etc", "/usr", "/bin", "/sbin", "/boot", "/lib", "/var/lib", "/System", "/Library", "/Windows")
         ):
             return RiskAssessment(level="destructive", facts=facts)
 
-        if resolved != working_directory and not resolved.startswith(
-            f"{working_directory}{os.sep}"
-        ):
+        if resolved != working_directory and not resolved.startswith(f"{working_directory}{os.sep}"):
             return RiskAssessment(level="destructive", facts=facts)
 
         if f"{os.sep}.ssh{os.sep}" in resolved or resolved.endswith("/.env"):

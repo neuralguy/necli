@@ -74,9 +74,7 @@ def _to_strict_params(params: dict) -> dict:
         node.pop("default", None)
         properties = node.get("properties")
         declared_type = node.get("type")
-        is_object = declared_type == "object" or (
-            isinstance(declared_type, list) and "object" in declared_type
-        )
+        is_object = declared_type == "object" or (isinstance(declared_type, list) and "object" in declared_type)
 
         if is_object and isinstance(properties, dict) and properties:
             required = [name for name in node.get("required", []) if name in properties]

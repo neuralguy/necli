@@ -6,6 +6,7 @@ from necli.core.ports.result_cache import ResultCachePort
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 
+
 def execute_expand_tool_result(*, call: ToolCall, cache: ResultCachePort) -> ToolResult:
     """Return cached tool output for a validated result identifier"""
     result_id = call.args["id"]
@@ -30,9 +31,7 @@ def execute_expand_tool_result(*, call: ToolCall, cache: ResultCachePort) -> Too
         exit_code=0,
         command=call.command,
         full_content=True,
-        effects=(
-            ResourceEffect(kind="read", resource=result_id, metadata={"resource_type": "cache"}),
-        ),
+        effects=(ResourceEffect(kind="read", resource=result_id, metadata={"resource_type": "cache"}),),
     )
 
 
@@ -56,9 +55,7 @@ def execute_unbound_expand_result(*, call: ToolCall) -> ToolResult:
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Describe the cached result lookup for permission review"""
     return PermissionRequest(
-        risk=RiskAssessment(
-            level="read_only", facts=("Reads a tool result from the current cache",)
-        ),
+        risk=RiskAssessment(level="read_only", facts=("Reads a tool result from the current cache",)),
         operation="expand_tool_result",
         resources=(call.args["id"],),
     )
@@ -70,23 +67,11 @@ TOOL = RegisteredTool(
         description='Returns the full text of a previously truncated tool output. Use when you see the marker \'expand via call expand_tool_result {"id": "..."}\' in a result and need the full text',
         input_schema={
             "type": "object",
-            "properties": {
-                "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Identifier from the truncation marker",
-                }
-            },
+            "properties": {"id": {"type": "string", "minLength": 1, "description": "Identifier from the truncation marker"}},
             "required": ["id"],
             "additionalProperties": False,
         },
-        policy=ToolPolicy(
-            allowed_modes=frozenset({AgentMode.AGENT}),
-            scheduling="parallel_safe",
-            stream_phase="inline",
-            read_only=True,
-            allowed_roles=frozenset({"implementer"}),
-        ),
+        policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implementer"})),
         category="context",
     ),
     handler=execute_unbound_expand_result,

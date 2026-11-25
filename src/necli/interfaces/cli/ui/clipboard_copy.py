@@ -76,7 +76,9 @@ def copy_to_clipboard(*, text: str) -> str | None:
 
                 return None
 
-            r = subprocess.run(cmd, input=data, env=env, capture_output=True, timeout=5)
+            r = subprocess.run(
+                cmd, input=data, env=env, capture_output=True, timeout=5
+            )
 
             if r.returncode == 0:
                 return None

@@ -7,7 +7,9 @@ from typing import Any
 
 
 def _append_text(current: Any, piece: Any) -> str:
-    return (current if isinstance(current, str) else "") + (piece if isinstance(piece, str) else "")
+    return (current if isinstance(current, str) else "") + (
+        piece if isinstance(piece, str) else ""
+    )
 
 
 def finalize_openai_chat_stream(events: Iterable[dict[str, Any]]) -> dict[str, Any]:
@@ -66,7 +68,9 @@ def finalize_openai_chat_stream(events: Iterable[dict[str, Any]]) -> dict[str, A
                 for reasoning_key in ("reasoning_content", "reasoning"):
                     piece = delta.get(reasoning_key)
                     if isinstance(piece, str) and piece:
-                        message[reasoning_key] = _append_text(message.get(reasoning_key), piece)
+                        message[reasoning_key] = _append_text(
+                            message.get(reasoning_key), piece
+                        )
 
                 refusal = delta.get("refusal")
                 if isinstance(refusal, str) and refusal:
@@ -105,18 +109,14 @@ def finalize_openai_chat_stream(events: Iterable[dict[str, Any]]) -> dict[str, A
                 # Preserve provider-specific delta fields without clobbering
                 # the fields that need concatenation above.
                 for key, value in delta.items():
-                    if (
-                        key
-                        not in {
-                            "role",
-                            "content",
-                            "reasoning_content",
-                            "reasoning",
-                            "refusal",
-                            "tool_calls",
-                        }
-                        and value is not None
-                    ):
+                    if key not in {
+                        "role",
+                        "content",
+                        "reasoning_content",
+                        "reasoning",
+                        "refusal",
+                        "tool_calls",
+                    } and value is not None:
                         message[key] = deepcopy(value)
 
             finish_reason = raw_choice.get("finish_reason")
@@ -206,11 +206,17 @@ def finalize_anthropic_stream(events: Iterable[dict[str, Any]]) -> dict[str, Any
                 block["text"] = _append_text(block.get("text"), delta.get("text"))
             elif dtype == "thinking_delta":
                 block["type"] = block.get("type") or "thinking"
-                block["thinking"] = _append_text(block.get("thinking"), delta.get("thinking"))
+                block["thinking"] = _append_text(
+                    block.get("thinking"), delta.get("thinking")
+                )
             elif dtype == "signature_delta":
-                block["signature"] = _append_text(block.get("signature"), delta.get("signature"))
+                block["signature"] = _append_text(
+                    block.get("signature"), delta.get("signature")
+                )
             elif dtype == "input_json_delta":
-                json_inputs[index] = _append_text(json_inputs.get(index), delta.get("partial_json"))
+                json_inputs[index] = _append_text(
+                    json_inputs.get(index), delta.get("partial_json")
+                )
             else:
                 for key, value in delta.items():
                     if key != "type" and value is not None:

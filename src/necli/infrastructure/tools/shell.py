@@ -8,19 +8,17 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
-
+from necli.infrastructure.configuration.logger import debug, logger
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.core.ports.background import BackgroundProcessControl
 from necli.core.ports.cancellation import CancellationSource
-from necli.infrastructure.configuration.logger import debug, logger
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 _FOREGROUND_TIMEOUT_SECONDS = 60
 SUBAGENT_FOREGROUND_TIMEOUT_SECONDS = 300
-
 
 def _utf8_env(working_dir: str) -> dict[str, str]:
     """Build a UTF-8 environment that activates a virtual environment in the working directory."""
@@ -181,14 +179,7 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
     )
 
 
-def execute_shell(
-    *,
-    call: ToolCall,
-    background: BackgroundProcessControl,
-    working_directory: Path,
-    cancel_source: CancellationSource | None,
-    foreground_timeout_seconds: float,
-) -> ToolResult:
+def execute_shell(*, call: ToolCall, background: BackgroundProcessControl, working_directory: Path, cancel_source: CancellationSource | None, foreground_timeout_seconds: float) -> ToolResult:
     """Execute a validated shell command under safety, timeout, and cancellation policies."""
     command = call.args["command"]
     blocked = _is_blocked(command=command)
@@ -205,11 +196,8 @@ def execute_shell(
 
     if file_write_hint is not None:
         return ToolResult(
-            name=call.tool_name,
-            status="error",
-            output=file_write_hint,
-            exit_code=-1,
-            command=command,
+            name=call.tool_name, status="error", output=file_write_hint,
+            exit_code=-1, command=command,
         )
 
     working_dir = str(working_directory)
@@ -281,7 +269,9 @@ def execute_shell(
                 _terminate_process_group(process=process, force=True)
                 partial_stdout, partial_stderr = process.communicate()
 
-            logger.warning(f"Shell timed out after {foreground_timeout} seconds: {command[:200]!r}")
+            logger.warning(
+                f"Shell timed out after {foreground_timeout} seconds: {command[:200]!r}"
+            )
             if foreground_timeout_seconds == SUBAGENT_FOREGROUND_TIMEOUT_SECONDS:
                 parts: list[str] = [
                     f"Command exceeded the {foreground_timeout}s foreground timeout and was killed"
@@ -342,26 +332,16 @@ def execute_shell(
 class ShellTool:
     """Execute shell commands with explicit process ownership and run state"""
 
-    def __init__(
-        self,
-        *,
-        background: BackgroundProcessControl,
-        foreground_timeout_seconds: float = _FOREGROUND_TIMEOUT_SECONDS,
-    ) -> None:
+    def __init__(self, *, background: BackgroundProcessControl, foreground_timeout_seconds: float = _FOREGROUND_TIMEOUT_SECONDS) -> None:
         """Store process control and the foreground timeout policy"""
         self.background = background
         self.foreground_timeout_seconds = foreground_timeout_seconds
 
-    def execute(
-        self, *, call: ToolCall, working_directory: Path, cancel_source: CancellationSource | None
-    ) -> ToolResult:
+    def execute(self, *, call: ToolCall, working_directory: Path, cancel_source: CancellationSource | None) -> ToolResult:
         """Execute one command in the supplied run directory and cancellation scope"""
         return execute_shell(
-            call=call,
-            background=self.background,
-            working_directory=working_directory,
-            cancel_source=cancel_source,
-            foreground_timeout_seconds=self.foreground_timeout_seconds,
+            call=call, background=self.background, working_directory=working_directory,
+            cancel_source=cancel_source, foreground_timeout_seconds=self.foreground_timeout_seconds,
         )
 
 

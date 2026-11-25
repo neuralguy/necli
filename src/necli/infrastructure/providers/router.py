@@ -6,12 +6,7 @@ from necli.infrastructure.providers.router_provider import RouterProvider
 
 
 def create_router_provider(
-    definition,
-    model_id: str,
-    *,
-    route_resolver: Callable[..., BaseProvider],
-    configuration: ApiConfiguration,
-    **kwargs,
+    definition, model_id: str, *, route_resolver: Callable[..., BaseProvider], configuration: ApiConfiguration, **kwargs,
 ) -> RouterProvider:
     """Create the configured router provider"""
     router = configuration.get_router(router_id=model_id)

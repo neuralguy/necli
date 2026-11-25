@@ -19,25 +19,24 @@ class ProgressRepository:
         self._lock = asyncio.Lock()
 
     def initialize(self, *, total: int) -> None:
-        """Create the initial progress log and shared scratchpad"""
+        """Create the progress log and dedicated worker result directory"""
         self.run_directory.mkdir(parents=True, exist_ok=True)
+        (self.run_directory / "results").mkdir(parents=True, exist_ok=True)
         self.progress_path.write_text(
             f"# Subagent progress ({total} tasks)\n\n"
             "Each subagent is appended here the moment it finishes\n\n",
             encoding="utf-8",
         )
 
-        if not self.shared_path.exists():
-            self.shared_path.write_text(
-                "# Shared scratchpad\n\nSubagents append contracts and decisions here\n",
-                encoding="utf-8",
-            )
 
     async def append(self, *, result: SubagentResult, total: int) -> None:
         """Append a completed subagent result to the progress log"""
         block = format_subagent_block(result=result, total=total)
 
         async with self._lock:
+            (self.run_directory / "results" / f"{result.task_index + 1}.md").write_text(
+                block + "\n", encoding="utf-8",
+            )
             with self.progress_path.open("a", encoding="utf-8") as stream:
                 stream.write(block + "\n\n")
 

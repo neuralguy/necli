@@ -4,17 +4,18 @@ import asyncio
 import shutil
 import sys
 import time
+
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from rich.console import Console
 
 from necli.core.ports.frontend_settings import PinnedSessions
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.shared.time import format_relative
 from necli.interfaces.cli.ui._keyreader import drain_keys as _drain_keys
 from necli.interfaces.cli.ui._keyreader import drain_text_keys as _drain_text_keys
 from necli.interfaces.cli.ui._keyreader import raw_mode
-from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlays import (
     BOLD,
     DIM,
@@ -33,7 +34,7 @@ from necli.interfaces.cli.ui.overlays import (
     section,
     two_column,
 )
-from necli.interfaces.shared.time import format_relative
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -496,9 +497,7 @@ def select_menu(
                     continue
 
                 content = _build_content()
-                rendered_count = _move_up_and_overwrite(
-                    stream=sys.stdout, new_content=content, prev_lines=rendered_count
-                )
+                rendered_count = _move_up_and_overwrite(stream=sys.stdout, new_content=content, prev_lines=rendered_count)
     finally:
         clear_lines(n=rendered_count)
 
@@ -925,7 +924,9 @@ async def select_api_model_menu(
         else:
             sel_row = 0
 
-        start, end, above, below = scroll_window(total=len(flat), selected=sel_row, budget=budget)
+        start, end, above, below = scroll_window(
+            total=len(flat), selected=sel_row, budget=budget
+        )
 
         if title:
             menu_title = title
@@ -959,47 +960,25 @@ async def select_api_model_menu(
             head.append(f"  {pal.dim}{ui.localization.t(key='common.no_data')}{pal.reset}")
             return "\n".join(head)
 
-        cols = [
-            ("  " + cell(value=ui.localization.t(key="menu.col_model"), width=name_w - 2), pal.dim)
-        ]
+        cols = [("  " + cell(value=ui.localization.t(key="menu.col_model"), width=name_w - 2), pal.dim)]
 
         if in_w:
             cols.append(
-                (
-                    "  "
-                    + cell(
-                        value=ui.localization.t(key="menu.col_input"), width=in_w, align="right"
-                    ),
-                    pal.dim,
-                )
+                ("  " + cell(value=ui.localization.t(key="menu.col_input"), width=in_w, align="right"), pal.dim)
             )
 
         if out_w:
             cols.append(
-                (
-                    "  "
-                    + cell(
-                        value=ui.localization.t(key="menu.col_output"), width=out_w, align="right"
-                    ),
-                    pal.dim,
-                )
+                ("  " + cell(value=ui.localization.t(key="menu.col_output"), width=out_w, align="right"), pal.dim)
             )
 
         if ctx_w:
             cols.append(
-                (
-                    "  "
-                    + cell(
-                        value=ui.localization.t(key="menu.col_context"), width=ctx_w, align="right"
-                    ),
-                    pal.dim,
-                )
+                ("  " + cell(value=ui.localization.t(key="menu.col_context"), width=ctx_w, align="right"), pal.dim)
             )
 
         if id_w:
-            cols.append(
-                ("  " + cell(value=ui.localization.t(key="menu.col_id"), width=id_w), pal.dim)
-            )
+            cols.append(("  " + cell(value=ui.localization.t(key="menu.col_id"), width=id_w), pal.dim))
 
         head.append(row_line(cells=cols, width=width, ui=ui))
 
@@ -1044,12 +1023,7 @@ async def select_api_model_menu(
 
             if orig in action_indices:
                 lines.append(
-                    row_line(
-                        cells=[(f"  {name}", pal.accent)],
-                        width=width,
-                        selected=ridx == sel_row,
-                        ui=ui,
-                    )
+                    row_line(cells=[(f"  {name}", pal.accent)], width=width, selected=ridx == sel_row, ui=ui)
                 )
                 continue
 
@@ -1068,10 +1042,14 @@ async def select_api_model_menu(
             ]
 
             if in_w:
-                cells.append(("  " + cell(value=price_in, width=in_w, align="right"), pal.dim))
+                cells.append(
+                    ("  " + cell(value=price_in, width=in_w, align="right"), pal.dim)
+                )
 
             if out_w:
-                cells.append(("  " + cell(value=price_out, width=out_w, align="right"), pal.dim))
+                cells.append(
+                    ("  " + cell(value=price_out, width=out_w, align="right"), pal.dim)
+                )
 
             if ctx_w:
                 cells.append(("  " + cell(value=ctx, width=ctx_w, align="right"), pal.dim))

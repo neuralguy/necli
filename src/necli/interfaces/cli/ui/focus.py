@@ -76,12 +76,7 @@ def _write_seq(seq: str, *, diagnostics) -> None:
         out.write(seq)
         out.flush()
     except OSError:
-        diagnostics.record(
-            level="debug",
-            event_name="terminal.focus_write_failed",
-            message="Terminal focus control sequence write failed",
-            values={},
-        )
+        diagnostics.record(level="debug", event_name="terminal.focus_write_failed", message="Terminal focus control sequence write failed", values={})
         return
 
 

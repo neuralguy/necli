@@ -2,24 +2,14 @@ import asyncio
 import json
 import time
 
+from necli.core.models.tools import ToolCall, ToolResult
 from necli.application.agent.context import AgentContext
+from necli.core.models.agent_events import NativeToolProgress, RoundProgressEvent, StreamChunkReceived, StreamLifecycleEvent
 from necli.application.agent.executor import execute_and_show_async
-from necli.application.agent.native_tool_stream import (
-    CallState,
-    NativeCall,
-    NativeToolStreamParser,
-    merge_argument_fragment,
-)
+from necli.application.agent.native_tool_stream import CallState, NativeCall, NativeToolStreamParser, merge_argument_fragment
 from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.streaming import ResponseAssembler, StreamingToolPipeline
 from necli.application.tools.tool_calls import native_tool_calls_to_calls, tool_call_identity
-from necli.core.models.agent_events import (
-    NativeToolProgress,
-    RoundProgressEvent,
-    StreamChunkReceived,
-    StreamLifecycleEvent,
-)
-from necli.core.models.tools import ToolCall, ToolResult
 
 
 class StreamEarlyAbort(Exception):
@@ -146,12 +136,8 @@ class LiveStream:
         self._native_exec_lock = None
         self._native_tools_started = False
         self._ttfb = None
-        self.ctx.event_handler.emit(
-            event=RoundProgressEvent(kind="continue", model=self.model, index=self.message_num)
-        )
-        self.ctx.event_handler.emit(
-            event=StreamLifecycleEvent(kind="started", model=self.model, index=self.message_num)
-        )
+        self.ctx.event_handler.emit(event=RoundProgressEvent(kind="continue", model=self.model, index=self.message_num))
+        self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="started", model=self.model, index=self.message_num))
 
     def on_reasoning_update(self, text: str):
         """Updates terminal and event consumers with accumulated reasoning"""
@@ -160,9 +146,7 @@ class LiveStream:
         if self._reasoning_started_at is None and text.strip():
             self._reasoning_started_at = time.monotonic()
         self.reasoning_buffer = text
-        self.ctx.event_handler.emit(
-            event=RoundProgressEvent(kind="stream", text=text, index=self.message_num)
-        )
+        self.ctx.event_handler.emit(event=RoundProgressEvent(kind="stream", text=text, index=self.message_num))
         self.ctx.event_handler.emit(event=StreamChunkReceived(text=text, kind="reasoning"))
 
     def _freeze_reasoning_before_native_tools(self) -> None:
@@ -170,14 +154,7 @@ class LiveStream:
         if self._native_tools_started:
             return
         self._native_tools_started = True
-        self.ctx.event_handler.emit(
-            event=StreamLifecycleEvent(
-                kind="native_tools",
-                model=self.model,
-                index=self.message_num,
-                reasoning=self.reasoning_buffer,
-            )
-        )
+        self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="native_tools", model=self.model, index=self.message_num, reasoning=self.reasoning_buffer))
 
     def _active_native_tool_chunk(self) -> dict | None:
         """Returns the earliest unfinished executable native tool chunk"""
@@ -197,9 +174,7 @@ class LiveStream:
         self._native_executed_indexes.add(index)
         self._native_tool_chunks.pop(index, None)
 
-        self.ctx.event_handler.emit(
-            event=NativeToolProgress(index=index, name="", arguments="", finished=True)
-        )
+        self.ctx.event_handler.emit(event=NativeToolProgress(index=index, name="", arguments="", finished=True))
 
     def _schedule_native_call(self, call: NativeCall, *, final: bool = False) -> None:
         """Schedules an executable sealed native call"""
@@ -220,12 +195,7 @@ class LiveStream:
             final=final,
         )
         if task is None:
-            self.ctx.diagnostics.record(
-                level="DEBUG",
-                event_name="stream.schedule.skipped",
-                message="Native stream execution was not scheduled",
-                values={},
-            )
+            self.ctx.diagnostics.record(level="DEBUG", event_name="stream.schedule.skipped", message="Native stream execution was not scheduled", values={})
 
     def on_native_tool_update(self, chunks: list[dict]) -> None:
         """Accumulates native call deltas and schedules newly sealed calls"""
@@ -268,19 +238,8 @@ class LiveStream:
             self._freeze_reasoning_before_native_tools()
 
         for index, current in self._native_tool_chunks.items():
-            self.ctx.event_handler.emit(
-                event=NativeToolProgress(
-                    index=index, name=str(current["name"]), arguments=current["args"]
-                )
-            )
-            self.ctx.event_handler.emit(
-                event=RoundProgressEvent(
-                    kind="stream",
-                    index=index + 1,
-                    call=str(current["name"]),
-                    detail=current["args"],
-                )
-            )
+            self.ctx.event_handler.emit(event=NativeToolProgress(index=index, name=str(current["name"]), arguments=current["args"]))
+            self.ctx.event_handler.emit(event=RoundProgressEvent(kind="stream", index=index + 1, call=str(current["name"]), detail=current["args"]))
 
         ready = self._native_parser.feed(chunks)
         for call in ready:
@@ -394,18 +353,11 @@ class LiveStream:
             self._first_chunk_time = time.monotonic() - self.start_time
             self._ttfb = self._first_chunk_time
 
-            self.ctx.diagnostics.record(
-                level="INFO",
-                event_name="api.stream.first",
-                message="First response chunk",
-                values={"ttfb": self._ttfb},
-            )
+            self.ctx.diagnostics.record(level="INFO", event_name="api.stream.first", message="First response chunk", values={"ttfb": self._ttfb})
 
     def _update_working_round(self, text: str) -> None:
         """Updates the active round with streamed response text"""
-        self.ctx.event_handler.emit(
-            event=RoundProgressEvent(kind="stream", text=text, index=self.message_num)
-        )
+        self.ctx.event_handler.emit(event=RoundProgressEvent(kind="stream", text=text, index=self.message_num))
 
     def _emit_stream_chunk(self, text: str) -> None:
         """Sends accumulated response text to event consumers"""
@@ -413,15 +365,5 @@ class LiveStream:
 
     def stop(self, show_final: bool = True, cancelled: bool = False):
         """Finalizes terminal output and sanitizes the completed response"""
-        self.ctx.event_handler.emit(
-            event=StreamLifecycleEvent(
-                kind="finished",
-                model=self.model,
-                index=self.message_num,
-                text=self.buffer,
-                reasoning=self.reasoning_buffer,
-                show_final=show_final,
-                cancelled=cancelled,
-            )
-        )
+        self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="finished", model=self.model, index=self.message_num, text=self.buffer, reasoning=self.reasoning_buffer, show_final=show_final, cancelled=cancelled))
         self.buffer = sanitize_response(self.buffer)

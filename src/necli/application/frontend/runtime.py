@@ -6,11 +6,7 @@ from typing import TYPE_CHECKING
 from necli.application.history_mapper import restore_api_session_history
 
 if TYPE_CHECKING:
-    from necli.application.frontend.contracts import (
-        FrontendAgentRun,
-        ModeChangedCallback,
-        ModelChangedCallback,
-    )
+    from necli.application.frontend.contracts import FrontendAgentRun, ModelChangedCallback, ModeChangedCallback
 
 from necli.core.models.agent import ModelSelection
 from necli.core.models.mode import AgentMode
@@ -20,14 +16,7 @@ from necli.core.ports.model import ModelConversation
 class FrontendRuntimeService:
     """Coordinate neutral runtime actions for one agent run"""
 
-    def __init__(
-        self,
-        *,
-        agent_run: FrontendAgentRun,
-        on_model_changed: ModelChangedCallback | None = None,
-        on_mode_changed: ModeChangedCallback | None = None,
-        invalidate_model_callback: Callable[[], None] | None = None,
-    ):
+    def __init__(self, *, agent_run: FrontendAgentRun, on_model_changed: ModelChangedCallback | None = None, on_mode_changed: ModeChangedCallback | None = None, invalidate_model_callback: Callable[[], None] | None = None):
         """Store a run and optional change callbacks"""
         self._agent_run = agent_run
         self._on_model_changed = on_model_changed
@@ -61,18 +50,14 @@ class FrontendRuntimeService:
 
     async def activate_model(self, *, provider_id: str, model_id: str, display_name: str = ""):
         """Open and activate a model conversation while preserving run context"""
-        selection = ModelSelection(
-            provider_id=provider_id, model_id=model_id, display_name=display_name
-        )
+        selection = ModelSelection(provider_id=provider_id, model_id=model_id, display_name=display_name)
         previous = self._agent_run.conversation
         await previous.close()
         conversation = self._agent_run.runtime.model_gateway.open(selection=selection)
         self._agent_run.replace_conversation(conversation=conversation)
 
         if self._agent_run.session is not None:
-            restore_api_session_history(
-                session=self._agent_run.session, api_session=conversation.session
-            )
+            restore_api_session_history(session=self._agent_run.session, api_session=conversation.session)
 
         if self._invalidate_model_callback is not None:
             self._invalidate_model_callback()

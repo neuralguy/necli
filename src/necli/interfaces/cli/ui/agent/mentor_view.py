@@ -9,15 +9,11 @@ from rich.panel import Panel
 from rich.text import Text
 
 from necli.application.agent.subagents.control import SubagentControl
-from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
-from necli.interfaces.cli.ui.agent.subagent_renderer import execution_lines
-from necli.interfaces.cli.ui.agent.subagent_view import (
-    _full_argument_lines,
-    _scan_group_line,
-    _wrap_preserve,
-)
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
+from necli.interfaces.cli.ui.agent.subagent_renderer import execution_lines
+from necli.interfaces.cli.ui.agent.subagent_view import _full_argument_lines, _scan_group_line, _wrap_preserve
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.text_layout import clip_visible
 
@@ -25,9 +21,7 @@ from necli.interfaces.cli.ui.text_layout import clip_visible
 class MentorView:
     """Own reviewer buffers, row status, and overlay opening"""
 
-    def __init__(
-        self, text: str, model_label: str, *, shell, control_factory: Callable[[], SubagentControl]
-    ) -> None:
+    def __init__(self, text: str, model_label: str, *, shell, control_factory: Callable[[], SubagentControl]) -> None:
         """Initialize one persistent mentor view"""
         self.text = text
         self.model_label = model_label
@@ -148,15 +142,7 @@ class MentorOverlay(Overlay):
                     style=f"bold {t(role='magenta')}",
                 )
             )
-            lines.extend(
-                execution_lines(
-                    buffer=buffer,
-                    width=inner,
-                    wrap_text=_wrap_preserve,
-                    scan_group=_scan_group_line,
-                    argument_lines=_full_argument_lines,
-                )
-            )
+            lines.extend(execution_lines(buffer=buffer, width=inner, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines))
 
         if not lines:
             lines.append(Text(f"  {tr(key='mentor.no_reviews')}", style="dim"))

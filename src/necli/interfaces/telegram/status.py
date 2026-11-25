@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+
 from necli.application.frontend.dependencies import FrontendServices
+from necli.interfaces.shared.formatting import format_tokens
 from necli.application.frontend.runtime import FrontendRuntimeService
 from necli.core.models.providers import ProviderCommand
-from necli.interfaces.shared.formatting import format_tokens
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import IncomingMessage, TelegramBridge
 from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard
@@ -22,13 +24,7 @@ def _progress_bar(value: float, limit: float, width: int = 10) -> str:
     return "▰" * filled + "▱" * (width - filled)
 
 
-def format_status(
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    projection: TelegramProjection,
-    localization: Localization,
-) -> str:
+def format_status(*, services: FrontendServices, bridge: TelegramBridge, projection: TelegramProjection, localization: Localization) -> str:
     """Render current agent and session status"""
     runtime = services.runtime
     session = runtime.session
@@ -42,9 +38,7 @@ def format_status(
     model = None
 
     if provider is not None:
-        model = next(
-            (item for item in provider.models if item.model_id == selection.model_id), None
-        )
+        model = next((item for item in provider.models if item.model_id == selection.model_id), None)
 
     ctx_limit = 0
 
@@ -71,9 +65,7 @@ def format_status(
     working = projection.working
 
     if working is not None:
-        output_tokens = (
-            working.output_tokens + working.estimated_output_tokens + working.token_estimate
-        )
+        output_tokens = working.output_tokens + working.estimated_output_tokens + working.token_estimate
         out_prefix = ""
 
         if working.estimated_output_tokens or working.token_estimate:
@@ -103,9 +95,7 @@ def format_status(
     balance = 0.0
 
     if provider is not None and provider.descriptor.capabilities.composite:
-        balance = services.providers.execute(
-            command=ProviderCommand(provider_id=provider_id, action="router_balance")
-        )
+        balance = services.providers.execute(command=ProviderCommand(provider_id=provider_id, action="router_balance"))
     elif provider is not None:
         balance = services.providers.usage(provider_id=provider_id).values.get("balance", 0.0)
 
@@ -130,33 +120,20 @@ def mode_view(*, runtime: FrontendRuntimeService, localization: Localization) ->
         if mode_id == runtime.mode:
             mark = "● "
 
-        lines.append(
-            f"{mark}{emoji} <b>{mode_id}</b> — {escape_html(value=localization.t(key=desc_key))}"
-        )
+        lines.append(f"{mark}{emoji} <b>{mode_id}</b> — {escape_html(value=localization.t(key=desc_key))}")
         rows.append([(f"{mark}{emoji} {mode_id}", f"modeset:{mode_id}")])
 
     rows.append(back_row(target="menu:settings", localization=localization))
     return "\n".join(lines), rows
 
 
-async def show_mode(
-    cb, *, runtime: FrontendRuntimeService, bridge: TelegramBridge, localization: Localization
-) -> None:
+async def show_mode(cb, *, runtime: FrontendRuntimeService, bridge: TelegramBridge, localization: Localization) -> None:
     """Display available agent modes"""
     text, rows = mode_view(runtime=runtime, localization=localization)
-    await bridge.edit_inline_message(
-        callback_query=cb, text=text, reply_markup=build_inline_keyboard(rows=rows)
-    )
+    await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
 
 
-async def apply_mode(
-    cb,
-    new_mode: str,
-    *,
-    runtime: FrontendRuntimeService,
-    bridge: TelegramBridge,
-    localization: Localization,
-) -> None:
+async def apply_mode(cb, new_mode: str, *, runtime: FrontendRuntimeService, bridge: TelegramBridge, localization: Localization) -> None:
     """Apply a selected agent mode"""
 
     if new_mode not in ("agent", "planning", "swarm"):
@@ -164,20 +141,14 @@ async def apply_mode(
         return
 
     runtime.set_mode(mode=new_mode)
-    await bridge.answer_callback(
-        callback_query=cb, text=localization.t(key="tgm.mode_switched", mode=new_mode)
-    )
+    await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.mode_switched", mode=new_mode))
     await show_mode(cb=cb, runtime=runtime, bridge=bridge, localization=localization)
 
 
-async def hard_stop(
-    cb, *, runtime: FrontendRuntimeService, bridge: TelegramBridge, localization: Localization
-) -> None:
+async def hard_stop(cb, *, runtime: FrontendRuntimeService, bridge: TelegramBridge, localization: Localization) -> None:
     """Escalate an active interruption to a hard stop"""
     runtime.hard_stop()
-    await bridge.edit_inline_message(
-        callback_query=cb, text=f"■ <b>{localization.t(key='tgm.stop_hard')}</b>", reply_markup=None
-    )
+    await bridge.edit_inline_message(callback_query=cb, text=f"■ <b>{localization.t(key='tgm.stop_hard')}</b>", reply_markup=None)
 
 
 def soft_stop(*, runtime: FrontendRuntimeService) -> bool:
@@ -185,9 +156,7 @@ def soft_stop(*, runtime: FrontendRuntimeService) -> bool:
     return runtime.soft_stop()
 
 
-def queue_telegram_action(
-    action: str, placeholder_id: int | None = None, *, bridge: TelegramBridge
-) -> None:
+def queue_telegram_action(action: str, placeholder_id: int | None = None, *, bridge: TelegramBridge) -> None:
     """Queue a Telegram service action with an optional placeholder message"""
 
     if not bridge.is_running or bridge.incoming_queue is None or bridge.chat_id is None:
@@ -198,9 +167,7 @@ def queue_telegram_action(
     if placeholder_id is not None:
         text = f"{text}:{placeholder_id}"
 
-    bridge.incoming_queue.put_nowait(
-        IncomingMessage(text=text, chat_id=bridge.chat_id, user_id=0, username="")
-    )
+    bridge.incoming_queue.put_nowait(IncomingMessage(text=text, chat_id=bridge.chat_id, user_id=0, username=""))
 
 
 def start_new_chat(*, runtime: FrontendRuntimeService, bridge: TelegramBridge) -> None:

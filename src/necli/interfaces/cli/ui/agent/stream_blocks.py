@@ -4,14 +4,14 @@ from rich.console import Console, Group
 from rich.text import Text
 
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, inline_md, is_markdown_block
-from necli.interfaces.cli.ui.agent.projection_context import latex_converter_for_render
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.agent.stream_view import _stream_max_lines
 from necli.interfaces.cli.ui.agent.tool_view import print_block
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.agent.projection_context import latex_converter_for_render
 from necli.interfaces.cli.ui.formatting import escape_md_underscores, latex_to_unicode
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 
 _BLOCK_ZONE = "block"
 
@@ -133,9 +133,7 @@ class BlockStreamer:
 
         def _md(txt: str):
             """Render one normalized Markdown fragment"""
-            txt = escape_md_underscores(
-                text=latex_to_unicode(text=txt, convert_fragment=latex_converter_for_render())
-            )
+            txt = escape_md_underscores(text=latex_to_unicode(text=txt, convert_fragment=latex_converter_for_render()))
 
             try:
                 return ResponseMarkdown(
@@ -146,17 +144,14 @@ class BlockStreamer:
             except (TypeError, ValueError) as exc:
                 if self.diagnostics is not None:
                     self.diagnostics.record(
-                        level="debug",
-                        event_name="ui.stream.markdown_render_failed",
+                        level="debug", event_name='ui.stream.markdown_render_failed',
                         message="Stream Markdown rendering failed",
                         values={"error": str(exc), "error_type": type(exc).__name__},
                     )
                 return Text(txt)
 
         if is_first:
-            block_text = latex_to_unicode(
-                text=block_text, convert_fragment=latex_converter_for_render()
-            )
+            block_text = latex_to_unicode(text=block_text, convert_fragment=latex_converter_for_render())
             stripped = block_text.lstrip("\n").rstrip()
             first_nl = stripped.find("\n")
 

@@ -4,10 +4,10 @@ from pathlib import Path
 
 from prompt_toolkit.completion import Completer, Completion, merge_completers
 
-from necli.interfaces.cli.ui._filters import should_ignore as _should_ignore
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.formatting import format_size as _format_size
 from necli.interfaces.shared.localization import Localization
+from necli.interfaces.cli.ui._filters import should_ignore as _should_ignore
+from necli.interfaces.cli.ui.formatting import format_size as _format_size
 
 _MAX_RESULTS = 50
 
@@ -76,9 +76,7 @@ class SlashCommandCompleter(Completer):
     """Provide slash-command completions in the injected display order"""
 
     def __init__(
-        self,
-        *,
-        slash_commands: Sequence[tuple[str, str]],
+        self, *, slash_commands: Sequence[tuple[str, str]],
         localization: Localization | None = None,
     ) -> None:
         """Store the ordered command names and descriptions supplied by composition"""
@@ -105,11 +103,8 @@ class SlashCommandCompleter(Completer):
                 text=name,
                 start_position=-len(text),
                 display=name,
-                display_meta=(
-                    self.localization.t(key=description)
-                    if self.localization is not None
-                    else description
-                ),
+                display_meta=(self.localization.t(key=description)
+                              if self.localization is not None else description),
             )
 
 
@@ -119,8 +114,7 @@ def make_combined_completer(
     """Build the merged completer from explicit UI dependencies and command labels"""
     file_completer = FileAtCompleter(working_dir=working_dir, ui=ui)
     slash_completer = SlashCommandCompleter(
-        slash_commands=slash_commands,
-        localization=ui.localization,
+        slash_commands=slash_commands, localization=ui.localization,
     )
     merged = merge_completers(completers=[slash_completer, file_completer])
     return merged, file_completer

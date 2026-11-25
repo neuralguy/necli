@@ -1,13 +1,13 @@
 import time
-from collections.abc import Awaitable, Callable
 
 from necli.application.diagnostics import NullDiagnosticSink
 from necli.application.memory.cleanup import MemoryCleanupService
 from necli.application.memory.service import MemoryService
-from necli.core.ports.memory import MemoryRepository
+from collections.abc import Awaitable, Callable
 from necli.infrastructure.configuration.paths import MEMORY_DIR
-from necli.infrastructure.memory.filesystem import FilesystemMemoryRepository
 from necli.infrastructure.persistence.settings_store import memory_enabled
+from necli.core.ports.memory import MemoryRepository
+from necli.infrastructure.memory.filesystem import FilesystemMemoryRepository
 from necli.resources.prompts.memory import build_memory_cleanup_prompt
 
 AUTO_CLEANUP_ENABLED = False
@@ -44,9 +44,7 @@ def create_memory_service() -> MemoryService:
     return MemoryService(repository=create_memory_repository())
 
 
-def create_memory_cleanup_service(
-    *, invoker: Callable[[str], Awaitable[str]]
-) -> MemoryCleanupService:
+def create_memory_cleanup_service(*, invoker: Callable[[str], Awaitable[str]]) -> MemoryCleanupService:
     """Build the model-assisted memory cleanup workflow"""
 
     return MemoryCleanupService(

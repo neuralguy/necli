@@ -1,18 +1,13 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from necli.application.agent.loop_kernel import (
-    LoopStop,
-    ModelEventSink,
-    ModelRequestPort,
-    request_stream,
-)
-from necli.core.models.agent_events import ModelResponseReceived
+from necli.application.agent.loop_kernel import LoopStop, ModelEventSink, ModelRequestPort, StreamStop, request_stream
 from necli.core.models.provider_messages import AIMessage
 from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import Completed, TextDelta
 from necli.core.models.tools import ToolDescriptor
 from necli.core.ports.model import ModelConversation
+from necli.core.models.agent_events import ModelResponseReceived
 
 
 @dataclass
@@ -24,9 +19,7 @@ class CanonicalModelRequestAdapter(ModelRequestPort):
     on_chunk: Callable[[str], None] | None = None
     on_event: ModelEventSink | None = None
 
-    async def request(
-        self, *, schemas: list[ToolDescriptor], iteration: int
-    ) -> AIMessage | LoopStop:
+    async def request(self, *, schemas: list[ToolDescriptor], iteration: int) -> AIMessage | LoopStop:
         """Request one response, retaining canonical request state for every iteration"""
         prepared = replace(
             self.canonical_request,
@@ -53,16 +46,7 @@ class CanonicalModelRequestAdapter(ModelRequestPort):
                     return False
 
             if isinstance(event, Completed) and self.on_event is not None:
-                consumed = self.on_event(
-                    event=ModelResponseReceived(
-                        text=event.message.content,
-                        usage={
-                            "input_tokens": event.usage.input_tokens,
-                            "output_tokens": event.usage.output_tokens,
-                            "cache_read_tokens": event.usage.cache_read_tokens,
-                        },
-                    )
-                )
+                consumed = self.on_event(event=ModelResponseReceived(text=event.message.content, usage={"input_tokens": event.usage.input_tokens, "output_tokens": event.usage.output_tokens, "cache_read_tokens": event.usage.cache_read_tokens}))
 
                 if hasattr(consumed, "__await__"):
                     consumed = await consumed
@@ -84,16 +68,10 @@ class CanonicalModelRequestAdapter(ModelRequestPort):
         if outcome.response is not None:
             response = outcome.response
             response.response_metadata["finish_reason"] = completed.stop_reason
-            response.response_metadata["usage"] = (
-                dict(completed.metadata.get("usage") or {}) | response.usage_metadata
-            )
+            response.response_metadata["usage"] = dict(completed.metadata.get("usage") or {}) | response.usage_metadata
             return response
 
-        if (
-            outcome.stop is not None
-            and outcome.stop.reason == "failed"
-            and outcome.stop.error is not None
-        ):
+        if outcome.stop is not None and outcome.stop.reason == "failed" and outcome.stop.error is not None:
             raise outcome.stop.error
 
         if outcome.stop is not None:

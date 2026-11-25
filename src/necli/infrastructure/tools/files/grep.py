@@ -9,9 +9,10 @@ from necli.application.workspace_context import resolve_path
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
-from necli.infrastructure.filesystem.policy import is_ignored_dir
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.infrastructure.filesystem.policy import is_ignored_dir
+from necli.core.models.tools import ToolCall, ToolResult
 
 
 def _visible_files(root: Path) -> Iterator[tuple[Path, Path]]:
@@ -32,12 +33,7 @@ def _visible_files(root: Path) -> Iterator[tuple[Path, Path]]:
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Assess a read-only file search operation"""
     path = call.args["path"]
-    return PermissionRequest(
-        risk=RiskAssessment(level="read_only", facts=("Searches filesystem content",)),
-        operation="grep",
-        resources=(path,),
-        parameters={"path": path},
-    )
+    return PermissionRequest(risk=RiskAssessment(level="read_only", facts=("Searches filesystem content",)), operation="grep", resources=(path,), parameters={"path": path})
 
 
 def execute_grep(call: ToolCall) -> ToolResult:
@@ -113,9 +109,7 @@ def execute_grep(call: ToolCall) -> ToolResult:
         if len(results) >= limit:
             break
 
-    effects = (
-        ResourceEffect(kind="read", resource=path_arg, metadata={"resource_type": "filesystem"}),
-    )
+    effects = (ResourceEffect(kind="read", resource=path_arg, metadata={"resource_type": "filesystem"}),)
     if not results:
         return ToolResult(
             name="grep",
@@ -150,56 +144,8 @@ TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="grep",
         description="Search file contents with a regular expression or list files by include globs. Path may be a file or directory. Directories are searched recursively while automatically excluding hidden directories, dependencies, caches, build output, and other project junk",
-        input_schema={
-            "type": "object",
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "minLength": 1,
-                    "pattern": r"\S",
-                    "description": "Regular expression to find in file contents",
-                },
-                "path": {
-                    "type": "string",
-                    "minLength": 1,
-                    "pattern": r"\S",
-                    "description": "File or directory to search",
-                    "default": ".",
-                },
-                "include": {
-                    "oneOf": [
-                        {"type": "string", "minLength": 1, "pattern": r"\S"},
-                        {
-                            "type": "array",
-                            "minItems": 1,
-                            "items": {"type": "string", "minLength": 1, "pattern": r"\S"},
-                        },
-                    ],
-                    "description": "File glob(s), such as '*.py' or 'src/**/*.ts'. This can also specify a file path",
-                },
-                "case_sensitive": {
-                    "type": "boolean",
-                    "description": "Match case exactly, default false",
-                    "default": False,
-                },
-                "max_results": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 200,
-                    "description": "Maximum results, default 100",
-                    "default": 100,
-                },
-            },
-            "anyOf": [{"required": ["pattern"]}, {"required": ["include"]}],
-            "additionalProperties": False,
-        },
-        policy=ToolPolicy(
-            allowed_modes=frozenset(AgentMode),
-            scheduling="parallel_safe",
-            stream_phase="inline",
-            read_only=True,
-            allowed_roles=frozenset({"implementer", "scout", "verifier", "mentor"}),
-        ),
+        input_schema={"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Regular expression to find in file contents"}, "path": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "File or directory to search", "default": "."}, "include": {"oneOf": [{"type": "string", "minLength": 1, "pattern": r"\S"}, {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1, "pattern": r"\S"}}], "description": "File glob(s), such as '*.py' or 'src/**/*.ts'. This can also specify a file path"}, "case_sensitive": {"type": "boolean", "description": "Match case exactly, default false", "default": False}, "max_results": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum results, default 100", "default": 100}}, "anyOf": [{"required": ["pattern"]}, {"required": ["include"]}], "additionalProperties": False},
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implementer", "scout", "verifier", "mentor"})),
         category="files",
         result_kind="search_results",
     ),

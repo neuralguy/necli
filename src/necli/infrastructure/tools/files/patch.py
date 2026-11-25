@@ -4,12 +4,13 @@ import difflib
 from necli.application.workspace_context import resolve_path
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
-from necli.core.models.permission import PermissionRequest
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
-from necli.infrastructure.configuration.logger import logger
-from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.core.models.permission import PermissionRequest, RiskAssessment
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.tools.files.permission import assess_write_paths
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.infrastructure.configuration.logger import logger
+from necli.core.models.tools import ToolCall, ToolResult
 
 
 def _node_range(node: ast.AST) -> tuple[int, int]:
@@ -615,7 +616,9 @@ def _context_bounds(
         candidates = [
             (start, end)
             for start, end in ranges
-            if start <= anchor_start and end >= anchor_end and end - start <= maximum_range_size
+            if start <= anchor_start
+            and end >= anchor_end
+            and end - start <= maximum_range_size
         ]
 
         if candidates:
@@ -922,12 +925,7 @@ def _close_match_hint(text: str, find: str) -> str:
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Assess the filesystem risk of applying file patches"""
     path = call.args["path"]
-    return PermissionRequest(
-        risk=assess_write_paths(paths=(path,), facts=("Modifies file content",)),
-        operation="patch_file",
-        resources=(path,),
-        parameters=call.args,
-    )
+    return PermissionRequest(risk=assess_write_paths(paths=(path,), facts=("Modifies file content",)), operation="patch_file", resources=(path,), parameters=call.args)
 
 
 def patch_file(call: ToolCall) -> ToolResult:
@@ -1114,17 +1112,8 @@ def patch_file(call: ToolCall) -> ToolResult:
         line_starts=result_line_starts,
         patch_changes=patch_changes,
         result_kind="file_change",
-        data={
-            "path": path_str,
-            "changed_lines": changed,
-            "added_lines": added,
-            "removed_lines": removed,
-        },
-        effects=(
-            ResourceEffect(
-                kind="modify", resource=path_str, metadata={"resource_type": "filesystem"}
-            ),
-        ),
+        data={"path": path_str, "changed_lines": changed, "added_lines": added, "removed_lines": removed},
+        effects=(ResourceEffect(kind="modify", resource=path_str, metadata={"resource_type": "filesystem"}),),
     )
 
 
@@ -1132,35 +1121,8 @@ TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="patch_file",
         description="Targeted file edits. FIND must match the current file exactly and be unique; a patch fails when FIND is absent or occurs more than once. Line endings in FIND and replace are converted automatically. Each patch is applied sequentially, and matching patches are written even if another patch fails. Failed patches are reported with their index and FIND/REPLACE content",
-        input_schema={
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "minLength": 1, "pattern": r"\S"},
-                "patches": {
-                    "type": "array",
-                    "minItems": 1,
-                    "description": "Each patch object MUST cover exactly one contiguous changed region. Use unchanged text only as minimal leading or trailing context. Any unchanged line between changes, including a blank line or setup code, requires separate patch objects. Never replace enclosing code to combine separated edits. But do NOT split patches when you need to just replace code. Just replace it in 1 patch, not 2 (add and delete)",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "find": {"type": "string", "minLength": 1},
-                            "replace": {"type": "string"},
-                        },
-                        "required": ["find", "replace"],
-                        "additionalProperties": False,
-                    },
-                },
-            },
-            "required": ["path", "patches"],
-            "additionalProperties": False,
-        },
-        policy=ToolPolicy(
-            allowed_modes=frozenset({AgentMode.AGENT}),
-            scheduling="serial",
-            stream_phase="inline",
-            allowed_roles=frozenset({"implementer"}),
-            streamed_write_capable=True,
-        ),
+        input_schema={"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "pattern": r"\S"}, "patches": {"type": "array", "minItems": 1, "description": "Each patch object MUST cover exactly one contiguous changed region. Use unchanged text only as minimal leading or trailing context. Any unchanged line between changes, including a blank line or setup code, requires separate patch objects. Never replace enclosing code to combine separated edits. But do NOT split patches when you need to just replace code. Just replace it in 1 patch, not 2 (add and delete)", "items": {"type": "object", "properties": {"find": {"type": "string", "minLength": 1}, "replace": {"type": "string"}}, "required": ["find", "replace"], "additionalProperties": False}}}, "required": ["path", "patches"], "additionalProperties": False},
+        policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implementer"}), streamed_write_capable=True),
         category="files",
         result_kind="file_change",
     ),

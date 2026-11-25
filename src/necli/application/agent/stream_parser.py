@@ -1,12 +1,12 @@
 import re
 
+from necli.application.planning.service import strip_plan_progress
 from necli.application.agent.sanitizer import (
     _ROLE_LEAK_RE,
     _strip_proxy_markers,
     strip_fake_runtime_tool_results,
     strip_reasoning_tags,
 )
-from necli.application.planning.service import strip_plan_progress
 
 
 def _clean_display_text(text: str) -> str:

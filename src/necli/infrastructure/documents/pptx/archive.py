@@ -79,7 +79,9 @@ class PackageArchive:
             with zipfile.ZipFile(file=BytesIO(initial_bytes=data), mode="r") as package:
                 parts = [info for info in package.infolist() if not info.is_dir()]
                 if len(parts) > _MAX_ARCHIVE_PARTS:
-                    raise ValueError(f"PPTX contains too many parts (>{_MAX_ARCHIVE_PARTS})")
+                    raise ValueError(
+                        f"PPTX contains too many parts (>{_MAX_ARCHIVE_PARTS})"
+                    )
 
                 entries: dict[str, bytes] = {}
                 total_size = 0
@@ -143,7 +145,9 @@ class PackageArchive:
 
         return relationships
 
-    def write_rels(self, part_path: str, relationships: dict[str, Relationship]) -> None:
+    def write_rels(
+        self, part_path: str, relationships: dict[str, Relationship]
+    ) -> None:
         """Serialize relationships associated with one package part"""
 
         root = ET.Element(f"{{{REL_NS}}}Relationships")

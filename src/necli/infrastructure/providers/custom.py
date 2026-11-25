@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from necli.core.models.provider_definitions import ApiProviderDefinition
-from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.providers.base import BaseProvider
 from necli.infrastructure.providers.config import ApiConfiguration
+from necli.core.models.provider_definitions import ApiProviderDefinition
+from necli.infrastructure.configuration.logger import logger
 
 
 class CustomHttpProvider(BaseProvider):
@@ -44,8 +44,7 @@ class CustomHttpProvider(BaseProvider):
 def create_custom_provider(
     definition: ApiProviderDefinition,
     model_id: str,
-    *,
-    configuration: ApiConfiguration,
+    *, configuration: ApiConfiguration,
     **kwargs: Any,
 ) -> CustomHttpProvider:
     """Создаёт CustomHttpProvider из определения."""

@@ -37,7 +37,9 @@ def apply_operation(document: PptxDocument, op: dict[str, Any]) -> dict[str, Any
         if "image_path" in op:
             image_path = Path(op["image_path"])
             data = image_path.read_bytes()
-            extension = image_path.suffix.lstrip(".") or op.get("extension", "png")
+            extension = image_path.suffix.lstrip(".") or op.get(
+                "extension", "png"
+            )
         else:
             data = b64decode(s=op["data_base64"])
             extension = op.get("extension", "png")
@@ -254,7 +256,9 @@ def apply_operations(
                 document.archive = before.archive
                 document.deck = before.deck
 
-            raise PptxError(f"operation {index} ({operation['op']}) failed: {exc}") from exc
+            raise PptxError(
+                f"operation {index} ({operation['op']}) failed: {exc}"
+            ) from exc
 
         result["index"] = index
         results.append(result)

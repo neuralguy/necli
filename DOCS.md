@@ -48,7 +48,7 @@ These files own workflows and policies, independent of concrete HTTP clients, fi
 
 - **`application/`** — context pruning, conversation and model services: `__init__.py`, `autoprune_policy.py`, `context_pruner.py`, `conversation.py`, `diagnostics.py`, `history_mapper.py`, `model_access.py`, `model_helpers.py`, `model_images.py`, `model_invocation.py`, `model_routes.py`, `workspace_context.py`
 - **`application/agent/`** — agent turn ownership, streaming, execution and lifecycle: `__init__.py`, `commit_agent.py`, `context.py`, `dependencies.py`, `engine.py`, `executor.py`, `file_changes.py`, `headless_services.py`, `interactive_lifecycle.py`, `interactive_services.py`, `lifecycle_operations.py`, `loop_kernel.py`, `main_lifecycle.py`, `main_policies.py`, `messages.py`, `model_request.py`, `native_tool_stream.py`, `project_stats.py`, `requests.py`, `runner.py`, `runtime.py`, `sanitizer.py`, `stream.py`, `stream_execution.py`, `stream_parser.py`, `stream_request.py`, `streaming.py`, `subagent_api.py`, `telemetry.py`, `turn.py`, `working.py`
-- **`application/agent/subagents/`** — task execution graph, scheduling, task specification, formatting and coordination: `__init__.py`, `control.py`, `format.py`, `orchestrator.py`, `scheduler.py`, `specs.py`
+- **`application/agent/subagents/`** — task execution graph, role capabilities, answer contracts, change reports and integration review: `__init__.py`, `changes.py`, `contracts.py`, `control.py`, `format.py`, `integration_review.py`, `orchestrator.py`, `roles.py`, `scheduler.py`, `specs.py`
 - **`application/frontend/`** — frontend-facing application services, contracts and maintenance: `contracts.py`, `dependencies.py`, `maintenance.py`, `runtime.py`, `session_service.py`
 - **`application/insights/`** — session analytics and report generation: `__init__.py`, `metrics.py`, `schema.py`, `service.py`, `sessions.py`
 - **`application/integrations/`** — integration workflows: `service.py`
@@ -56,11 +56,11 @@ These files own workflows and policies, independent of concrete HTTP clients, fi
 - **`application/memory/`** — long-term memory services and cleanup policy: `__init__.py`, `cleanup.py`, `extract.py`, `service.py`
 - **`application/permissions/`** — permission decision policy: `policy.py`
 - **`application/planning/`** — plan lifecycle and updates: `__init__.py`, `service.py`
-- **`application/presets/`** — agent-preset management: `__init__.py`, `service.py`
+- **`application/presets/`** — agent-preset management and role contracts: `__init__.py`, `roles.py`, `service.py`
 - **`application/prompts/`** — system prompt and context assembly: `__init__.py`, `assembler.py`, `builder.py`, `context.py`, `helpers.py`
 - **`application/providers/`** — provider administration and coordination: `__init__.py`, `service.py`
 - **`application/sessions/`** — sessions, transcript recording, compression and accounting: `__init__.py`, `accounting.py`, `compression.py`, `event_recorder.py`, `service.py`, `session.py`, `transcript.py`
-- **`application/skills/`** — skill activation and management: `__init__.py`, `service.py`
+- **`application/skills/`** — skill activation and mode-specific instructions: `__init__.py`, `service.py`, `subagent_instructions.py`
 - **`application/tools/`** — tool execution services and model-facing schema projection: `execution.py`, `model_schemas.py`, `service.py`, `tool_calls.py`
 
 ### 1.3 Bootstrap
@@ -102,7 +102,7 @@ These directories contain concrete integrations, storage implementations, extern
 - **`infrastructure/tools/files/`** — `__init__.py`, `create_file.py`, `docx_tool.py`, `grep.py`, `patch.py`, `permission.py`, `pptx_tool.py`, `read.py`; file and document tools
 - **`infrastructure/tools/runtime/`** — `__init__.py`, `arg_validation.py`, `background.py`, `cancellation.py`, `catalog.py`, `expand_result.py`, `result_cache.py`; tool registry, validation, cancellation and background services
 - **`infrastructure/tools/web/`** — `__init__.py`, `image_search.py`, `web_fetch.py`, `web_search.py`; web and image search
-- **`infrastructure/workspace/`** — `__init__.py`, `git.py`; Git worktree and isolated-workspace management
+- **`infrastructure/workspace/`** — `__init__.py`, `git.py`, `ranges.py`; Git worktree and isolated-workspace management
 
 ### 1.6 Interface packages
 
@@ -137,7 +137,7 @@ These files are packaged content, not runtime state; user-owned versions of prom
 - **`resources/bundle/skills/default/docx-mastery/`** — `SKILL.md`
 - **`resources/bundle/skills/default/frontend-design/`** — `SKILL.md`
 - **`resources/bundle/skills/default/pptx-mastery/`** — `SKILL.md`
-- **`resources/bundle/skills/default/subagents/`** — `SKILL.md`
+- **`resources/bundle/skills/default/subagents/`** — `SKILL.md`, `agent.md`, `swarm.md`
 - **`resources/prompts/`** — `__init__.py`, `commit_agent.py`, `insights.py`, `memory.py`, `mentor.py`, `native.py`, `notices.py`, `session.py`, `skills.py`, `subagents.py`
 
 ### 1.8 Test suite
@@ -276,6 +276,7 @@ printf 'Summarize these files' | uv run necli run --quiet
 |---|---|
 | `--api`, `-A` | Configured provider |
 | `--model`, `-m` | Model for this run |
+| `--mode` | `agent` (default) for bounded delegation or `swarm` for phased workflows |
 | `--workdir`, `-w` | Working directory |
 | `--base-url` | Ephemeral OpenAI-compatible endpoint; requires `--model` |
 | `--key` | Ephemeral key override; otherwise `NECLI_API_KEY` can supply it |
@@ -390,7 +391,7 @@ Routers are managed under `/models` and persisted in `apis.json`. After streamin
 
 `application/model_routes.py:ModelRouteResolver` derives the effective route from settings and the current main model. Named actions such as compression, autoprune, recap, `/poke`, `/commit`, reflection and insights can choose main or helper independently. Missing/unavailable helper configuration falls back to the main model.
 
-For subagents, an explicit task model/preset takes precedence; a `verifier` defaults to the main route while `scout` and `implementer` use the helper route unless explicitly overridden. The image route supports fallback behavior or a mode that describes images before the main request. An image-model choice does not itself imply every model/API supports vision.
+For subagents, an explicit task or preset model takes precedence. `scout` and `verify` default to the helper route, while `implement` and automatic `merge` use the main model. `model:"main"` explicitly selects the current main model. The image route supports fallback behavior or a mode that describes images before the main request. An image-model choice does not itself imply every model/API supports vision.
 
 ## 6. Agent execution, streaming, and events
 
@@ -547,25 +548,26 @@ Running a command in the background does not bypass permission assessment. Follo
 
 The `subagent` tool is implemented by `infrastructure/tools/subagent.py:SubagentTool`, which instantiates `application/agent/subagents/orchestrator.py:SubagentOrchestrator`. `application/agent/subagent_api.py` runs individual model sessions; the shared `ModelToolLoop` manages model/tool iterations. `SubagentScheduler` validates a directed acyclic task graph and produces dependency-respecting waves. Subagent storage, progress and optional worktree provisioning are injected through `core/ports/subagents.py`, `core/ports/workspace.py`, and cancellation contracts.
 
-Each task has its own model conversation, prompt, execution state, result and cancellation handle. It does not inherit the main dialogue history. A run can execute at most **100 tasks**, with concurrency limited by the configured cap (`subagent.max_concurrency`, historically 12 by default). Finishing one task does not imply another dependent task receives its findings unless dependency-context injection is explicitly enabled.
+Each task has its own model conversation, prompt, execution state, result and cancellation handle. It does not inherit the main dialogue history. A run can execute at most **100 tasks**, with concurrency limited by the configured cap (`subagent.max_concurrency`, historically 12 by default). Explicit dependencies automatically transfer completed reports to successors. Phase barriers only order execution and do not invent dependencies
 
 ### 9.2 Roles and model routing
 
-Every task must declare one role:
+A task may select a built-in or custom role. The default is `implement`
 
 | Role | Goal | Default model route |
 |---|---|---|
 | `scout` | Investigate and return relevant findings | Helper, else main |
-| `implementer` | Make changes or execute implementation tasks | Helper, else main |
-| `verifier` | Independently assess outcome and run checks | Main |
+| `implement` | Make changes against acceptance criteria | Main |
+| `verify` | Independently assess outcome and run checks | Helper, else main |
+| `merge` | Automatically integrate worker branches | Main |
 
-The role selects prompt instructions and role-filtered tool schemas. Subagents do not have unrestricted access to the main agent's tool catalog. The current runner further filters scout access to arbitrary process-category tools; tool availability must be determined from both the registered policy and the runner's restrictions, not from role descriptions alone.
+The shared role capability matrix controls exposed and executable tools. Scout has read, grep and web search. Implement has read, grep, shell, patch_file, create_file and expand_tool_result. Verify has read, grep, shell and expand_tool_result but no file-editing tools. Automatic merge has read, grep, patch and shell. Merge cannot be scheduled explicitly
 
-`model_route` may be `auto`, `helper` or `main`. A task's explicit `model`/`provider` selection and an optional preset model override routing. Presets are files in the runtime `agents/<name>/AGENT.md` directory, managed with `/agents`.
+An explicit `model` ID or `"main"` and an optional preset model override default routing. Custom roles are selected through `role` and inherit their preset's `base: scout | implement | verify` contract. Presets live in `agents/<name>/AGENT.md` and are managed with `/agents`. Load the mode-specific subagents skill before delegation and reload it after switching modes
 
 ### 9.3 Input forms and dependencies
 
-One task:
+Agent mode accepts one task:
 
 ```json
 {
@@ -575,7 +577,7 @@ One task:
 }
 ```
 
-Multiple phases:
+Swarm mode accepts only phased workflows:
 
 ```json
 {
@@ -591,32 +593,40 @@ Multiple phases:
     {
       "name": "Implementation",
       "tasks": [
-        {"prompt": "Refactor provider adapters", "role": "implementer", "label": "Adapters", "include_dependency_context": true}
+        {"prompt": "Refactor provider adapters", "role": "implement", "label": "Adapters", "acceptance": ["Provider behavior is preserved"], "depends_on": [1]}
       ]
     },
     {
       "name": "Verification",
       "tasks": [
-        {"prompt": "Run architecture and provider tests", "role": "verifier", "label": "Verify", "include_dependency_context": true}
+        {"prompt": "Run architecture and provider tests", "role": "verify", "label": "Verify", "depends_on": [2]}
       ]
     }
   ]
 }
 ```
 
-`prompt` and `role` are required per task. Supported additional fields include `label`, `phase`, `preset`, `model`, `provider`, `model_route`, `depends_on`, and `include_dependency_context`. `depends_on` uses **1-based task indexes**. A dependency waits for the specified predecessor; `include_dependency_context=true` also adds its completed result to the successor prompt. Phases automatically introduce dependencies on the preceding phase when none are explicitly supplied. The scheduler rejects cycles and invalid indexes.
+`label` and `prompt` are required. Optional task fields are `role`, `model` and `acceptance`, plus `depends_on` in swarm mode. Dependencies use global **1-based task indexes** from earlier phases. Every swarm implement task requires a directly dependent verify task. Implement tasks require nonempty acceptance criteria. Phases with more than three tasks require a shared `brief` of at most 12,000 characters
+
+The shared argument validator checks JSON Schema constraints before handlers run, including types, unknown fields, nonblank strings, duplicate dependencies and conditional requirements. The task parser resolves installed roles and checks cross-task semantics, including earlier-phase dependencies, verification coverage and the total task limit across phases. It does not repeat schema validation
 
 ### 9.4 Shared vs isolated workspaces
 
 `isolate=false` is the default. Subagents then write directly to the main working directory: parallel implementers must own disjoint files or changes will conflict. This is not isolated sandboxing.
 
-`isolate=true` provisions a Git worktree and branch per task using the workspace port. This separates working trees and allows result branches to be reviewed and merged explicitly. Worktree setup can fail, for example when the source is not a suitable Git checkout, in which case task results report the error. The orchestration result can include branch/commit information, changed files and diff statistics; users must verify and integrate those changes rather than assuming an isolated change has landed in the main tree.
+`isolate=true` provisions a branch and Git worktree per task. Automatic merge workers integrate dependencies and final results on separate integration branches. A separate integration verifier can block publication. Successful publication advances a checkout-specific Git handoff ref with compare-and-swap, without changing the user's checkout
+
+`start_from:"latest"` resumes the last published integration revision. `start_from:"working"` starts a new chain from the checkout HEAD. An explicit `start_from` requires `isolate:true`. Failed integrations are not published. Results report branch, commit, changed-file and integration details
+
+Scout, implement and verify must not use Git. Direct Git commands are rejected outside an assigned merge worktree. Merge permits `git merge --no-ff --no-edit subagent/<branch>`, ordinary `git commit --no-edit` or `git commit -m <message>`, staging with `git add`, and explicitly listed inspection options for status, diff, log, show, rev-parse, merge-base and ls-files. Unlisted options, history rewriting, alternate Git directories, shell chaining and variable or command expansion are rejected. Staging paths cannot be absolute, traverse a parent directory or name `.git`
+
+This filter is defense in depth, not a security sandbox. Arbitrary interpreters and scripts can invoke Git indirectly, and shell commands can modify files despite read-only role instructions. Runtime checks reject dirty verification worktrees but do not replace process isolation
 
 ### 9.5 Time and context budgets
 
 `application/agent/subagents/scheduler.py:subagent_budgets` currently returns a budget of **500,000 active-context tokens and one hour** for a one-task run, and **1,000,000 tokens and two hours** for a multi-task run. There is no fixed iteration count in this helper. These are execution budgets, not promises about model context support, price or duration.
 
-Results and progress are persisted per run under the resolved data root's `subagents/` directory. Terminal overlays expose task activity; `/tasks` exposes completed subagent runs. Background subagent execution uses the same supervisor completion/notification path as background shell work. Cancellation must propagate to active tasks and report an appropriate terminal state.
+Results and progress are persisted per run under the resolved data root's `subagents/` directory. Terminal overlays expose task activity; `/tasks` exposes completed subagent runs. Background subagent execution uses the same supervisor completion/notification path as background shell work. Cancellation preserves worktrees with uncommitted changes or an uncertain clean state and records them in `recovery.json` and `RECOVERY.md`. This is not indefinite retention: startup cleanup still deletes expired subagent run directories after 14 days without checking recovery reports. Recover uncommitted files outside that directory before it expires
 
 ## 10. Sessions, history, context, and usage
 
@@ -685,7 +695,9 @@ Inspect changed files, run focused tests, and report concrete defects
 
 ### 11.3 Subagent presets
 
-The built-in resource bundle seeds agent presets into the runtime `agents/` directory when absent. User presets are stored as `agents/<name>/AGENT.md`, with `name`, `description` and an optional `model` in frontmatter. Their bodies provide subagent-specific instructions; `/agents` supports management. A task may use a named preset plus a required `scout`, `implementer` or `verifier` role. A preset does not invent a fourth role or override enforced tool permissions.
+Bundled roles and user presets are listed together, with user presets taking precedence by name. User presets live in `agents/<name>/AGENT.md`, with `name`, `description`, optional `model`, and `base` in frontmatter. An omitted base defaults to `implement`. Select a custom preset by its name in the task's `role` field, not through a separate `preset` argument. Its base must be `scout`, `implement` or `verify` and determines permissions, model defaults and pipeline requirements
+
+Built-in names `scout`, `implement`, `verify` and `merge` are reserved. `/agents` asks for a base role when creating a profile, defaulting to implement. Existing profiles can be changed by editing their frontmatter. An optional `## Output format` section declares unique uppercase final-answer headings. A verify preset must retain `CHECKED`, `GOAL` and `OUTSTANDING`. The chosen preset is snapshotted before execution so later edits cannot change an active task's contract
 
 ### 11.4 Custom model-role prompts
 
@@ -843,7 +855,7 @@ The generic `read` tool supports additional formats for inspection, including PD
 
 ### 16.1 Mentor review and repair
 
-`/mentor` activates a separate model-assisted review workflow implemented under `interfaces/cli/commands/mentor*`, `bootstrap/mentor.py` and `resources/prompts/mentor.py`. It is distinct from the `verifier` subagent role: mentor mode can review completed tasks, report defects, and drive repair rounds within the configured maximum (`mentor_max_rounds`, default ten). Disable it if per-task review overhead is not wanted.
+`/mentor` activates a separate model-assisted review workflow implemented under `interfaces/cli/commands/mentor*`, `bootstrap/mentor.py` and `resources/prompts/mentor.py`. It is distinct from the `verify` subagent role: mentor mode can review completed tasks, report defects, and drive repair rounds within the configured maximum (`mentor_max_rounds`, default ten). Disable it if per-task review overhead is not wanted.
 
 Mentor review is a model judgment, not proof of code correctness. It does not replace explicit test execution and review of the final diff.
 
@@ -879,7 +891,7 @@ Logs are stored under a complete source checkout's `logs/`, or under the appropr
 | Missing MCP tool | MCP server status and dynamic registration, not the static tool list alone |
 | Missing symbol references | LSP server availability, project root, file language |
 | Subagents modify the same file | Shared workspace (`isolate=false`) and overlapping task ownership |
-| Isolated subagent changes missing from main tree | Worktree branch/commit must be reviewed and merged |
+| Isolated subagent changes missing from main tree | Integration is published on a separate branch and does not update the user checkout. Inspect the integration report and branch before merging |
 | Memory not injected | `memory_enabled`, current working-directory scope, selected relevant entries |
 | Model memory cleanup never runs | `AUTO_CLEANUP_ENABLED` is intentionally `False` |
 | Saved session not found | Effective `NECLI_HOME`, session ID and current data-root selection |
@@ -972,7 +984,7 @@ Preserve `ModelToolLoop` as the common execution owner, `SubagentScheduler` as t
 ## 20. Boundaries and known limitations
 
 - Installed dependencies and optional external tools must match the current repository manifests and host environment
-- Worktree isolation requires a functional Git environment and does not automatically merge changes back into the parent branch
+- Worktree isolation requires a functional Git environment. Automatic integration and review operate on a separate branch and never update the parent checkout
 - Agent prompts and subagent roles can guide behavior, but only tool policies, permissions and tests actually enforce constraints
 - Provider-reported usage, model discovery and configured prices depend on external services and are not guaranteed to stay current
 - Automatic model-assisted memory consolidation is implemented but disabled

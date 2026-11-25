@@ -48,6 +48,7 @@ def _pick_form(n: int, forms: tuple[str, ...], lang: str) -> str:
     k = abs(n)
 
     if lang == "ru":
+
         if k % 10 == 1 and k % 100 != 11:
             i = 0
         elif k % 10 in (2, 3, 4) and k % 100 not in (12, 13, 14):

@@ -3,12 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.core.ports.frontend_settings import (
-    PermissionDecisionValue,
-    PermissionScope,
-    PermissionSettings,
-)
 from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line
+from necli.core.ports.frontend_settings import PermissionDecisionValue, PermissionScope, PermissionSettings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 
 if TYPE_CHECKING:
@@ -56,9 +52,7 @@ def _tool_item(tool: str, *, permissions: PermissionSettings, ui: UiDependencies
     }
 
 
-async def _tool_detail_menu(
-    tool: str, *, permissions: PermissionSettings, shell: Shell, ui: UiDependencies
-) -> None:
+async def _tool_detail_menu(tool: str, *, permissions: PermissionSettings, shell: Shell, ui: UiDependencies) -> None:
     """Open decision actions for one tool"""
     decision = permissions.get_decision(tool=tool)
     scope = permissions.get_scope(tool=tool)
@@ -70,40 +64,12 @@ async def _tool_detail_menu(
 
     choice = await card_menu(
         items=[
-            {
-                "label": ui.localization.t(key="perms.allow_session_long"),
-                "hint": ui.localization.t(key="perms.allow_session_hint_short"),
-                "icon": "✓",
-                "icon_style": "success",
-            },
-            {
-                "label": ui.localization.t(key="perms.allow_process_long"),
-                "hint": ui.localization.t(key="perms.allow_process_hint_short"),
-                "icon": "✓",
-                "icon_style": "success",
-            },
-            {
-                "label": ui.localization.t(key="perms.allow_forever_long"),
-                "hint": ui.localization.t(key="perms.allow_forever_hint_short"),
-                "icon": "✓",
-                "icon_style": "success",
-            },
-            {
-                "label": ui.localization.t(key="perms.deny_session_long"),
-                "icon": "✗",
-                "icon_style": "error",
-            },
-            {
-                "label": ui.localization.t(key="perms.deny_forever_long"),
-                "icon": "✗",
-                "icon_style": "error",
-            },
-            {
-                "label": ui.localization.t(key="perms.reset_one"),
-                "hint": ui.localization.t(key="perms.reset_one_hint"),
-                "icon": "·",
-                "icon_style": "dim",
-            },
+            {"label": ui.localization.t(key="perms.allow_session_long"), "hint": ui.localization.t(key="perms.allow_session_hint_short"), "icon": "✓", "icon_style": "success"},
+            {"label": ui.localization.t(key="perms.allow_process_long"), "hint": ui.localization.t(key="perms.allow_process_hint_short"), "icon": "✓", "icon_style": "success"},
+            {"label": ui.localization.t(key="perms.allow_forever_long"), "hint": ui.localization.t(key="perms.allow_forever_hint_short"), "icon": "✓", "icon_style": "success"},
+            {"label": ui.localization.t(key="perms.deny_session_long"), "icon": "✗", "icon_style": "error"},
+            {"label": ui.localization.t(key="perms.deny_forever_long"), "icon": "✗", "icon_style": "error"},
+            {"label": ui.localization.t(key="perms.reset_one"), "hint": ui.localization.t(key="perms.reset_one_hint"), "icon": "·", "icon_style": "dim"},
         ],
         title=tool,
         status=decision,
@@ -130,28 +96,14 @@ async def _tool_detail_menu(
         permissions.reset_tool(tool=tool)
 
 
-async def permissions_interactive(
-    *, permissions: PermissionSettings, services: FrontendServices, shell: Shell, ui: UiDependencies
-) -> None:
+async def permissions_interactive(*, permissions: PermissionSettings, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
     """Open all tool permissions and bulk actions"""
     while True:
         tools = [str(tool["name"]) for tool in services.tools.list_tools()]
         items = [_tool_item(tool=tool, permissions=permissions, ui=ui) for tool in tools]
         items.append({"label": ui.localization.t(key="perms.allow_all_title"), "skip": True})
-        items.append(
-            {
-                "label": ui.localization.t(key="perms.allow_all"),
-                "hint": ui.localization.t(key="perms.allow_all_hint"),
-                "action": True,
-            }
-        )
-        items.append(
-            {
-                "label": ui.localization.t(key="perms.reset_all"),
-                "hint": ui.localization.t(key="perms.reset_all_hint"),
-                "action": True,
-            }
-        )
+        items.append({"label": ui.localization.t(key="perms.allow_all"), "hint": ui.localization.t(key="perms.allow_all_hint"), "action": True})
+        items.append({"label": ui.localization.t(key="perms.reset_all"), "hint": ui.localization.t(key="perms.reset_all_hint"), "action": True})
         allow_index = len(items) - 2
         reset_index = len(items) - 1
         counts: dict[PermissionDecisionValue, int] = {"allow": 0, "deny": 0, "ask": 0}
@@ -163,14 +115,7 @@ async def permissions_interactive(
         choice = await card_menu(
             items=items,
             title=ui.localization.t(key="perms.title"),
-            facts=[
-                facts_line(
-                    f"{counts['allow']} allow",
-                    f"{counts['deny']} deny",
-                    f"{counts['ask']} ask",
-                    f"{len(tools)} tools",
-                )
-            ],
+            facts=[facts_line(f"{counts['allow']} allow", f"{counts['deny']} deny", f"{counts['ask']} ask", f"{len(tools)} tools")],
             shell=shell,
             ui=ui,
         )
@@ -181,18 +126,9 @@ async def permissions_interactive(
         if choice == allow_index:
             scope_choice = await card_menu(
                 items=[
-                    {
-                        "label": ui.localization.t(key="perms.scope_session"),
-                        "hint": ui.localization.t(key="perms.scope_session_hint"),
-                    },
-                    {
-                        "label": ui.localization.t(key="perms.scope_process"),
-                        "hint": ui.localization.t(key="perms.scope_process_hint"),
-                    },
-                    {
-                        "label": ui.localization.t(key="perms.scope_forever"),
-                        "hint": ui.localization.t(key="perms.scope_forever_hint"),
-                    },
+                    {"label": ui.localization.t(key="perms.scope_session"), "hint": ui.localization.t(key="perms.scope_session_hint")},
+                    {"label": ui.localization.t(key="perms.scope_process"), "hint": ui.localization.t(key="perms.scope_process_hint")},
+                    {"label": ui.localization.t(key="perms.scope_forever"), "hint": ui.localization.t(key="perms.scope_forever_hint")},
                 ],
                 title=ui.localization.t(key="perms.allow_all_title"),
                 shell=shell,
@@ -217,9 +153,7 @@ async def permissions_interactive(
             continue
 
         if choice == reset_index:
-            if await confirm_delete(
-                question=ui.localization.t(key="perms.reset_q"), shell=shell, ui=ui
-            ):
+            if await confirm_delete(question=ui.localization.t(key="perms.reset_q"), shell=shell, ui=ui):
                 permissions.reset_all()
 
             continue

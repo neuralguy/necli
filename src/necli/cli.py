@@ -1,12 +1,7 @@
 import click
 
 from necli.bootstrap.process import initialize_process
-from necli.bootstrap.terminal_entry import (
-    deferred_headless_invocation,
-    deferred_terminal_invocation,
-    interactive,
-    run_command,
-)
+from necli.bootstrap.terminal_entry import deferred_headless_invocation, deferred_terminal_invocation, interactive, run_command
 
 
 @click.group()

@@ -61,40 +61,20 @@ def apply_plan_command(plan: Plan | None, command: PlanCommand) -> PlanCommandRe
         goal = data["goal"].strip()
 
         if not goal:
-            return PlanCommandResult(
-                plan=plan,
-                action=action,
-                focus_index=None,
-                message="Plan goal must contain text",
-                changed=False,
-            )
+            return PlanCommandResult(plan=plan, action=action, focus_index=None, message="Plan goal must contain text", changed=False)
 
         try:
             created = Plan(goal=goal)
             created.set_steps(steps=data["steps"])
         except ValueError as error:
-            return PlanCommandResult(
-                plan=plan, action=action, focus_index=None, message=str(error), changed=False
-            )
+            return PlanCommandResult(plan=plan, action=action, focus_index=None, message=str(error), changed=False)
 
         plan = created
         plan.ensure_progress()
-        return PlanCommandResult(
-            plan=plan,
-            action=action,
-            focus_index=plan.current_step_index,
-            message=f"Plan created with {plan.total} steps",
-            changed=True,
-        )
+        return PlanCommandResult(plan=plan, action=action, focus_index=plan.current_step_index, message=f"Plan created with {plan.total} steps", changed=True)
 
     if plan is None:
-        return PlanCommandResult(
-            plan=None,
-            action=action,
-            focus_index=None,
-            message="No active plan exists",
-            changed=False,
-        )
+        return PlanCommandResult(plan=None, action=action, focus_index=None, message="No active plan exists", changed=False)
 
     focus = None
 
@@ -128,24 +108,12 @@ def apply_plan_command(plan: Plan | None, command: PlanCommand) -> PlanCommandRe
                             break
 
             if index is None or index not in range(plan.total):
-                return PlanCommandResult(
-                    plan=plan,
-                    action=action,
-                    focus_index=None,
-                    message="Plan update did not resolve a step",
-                    changed=False,
-                )
+                return PlanCommandResult(plan=plan, action=action, focus_index=None, message="Plan update did not resolve a step", changed=False)
 
             resolved.append((index, StepStatus(value=item["status"])))
 
         if not resolved:
-            return PlanCommandResult(
-                plan=plan,
-                action=action,
-                focus_index=None,
-                message="Plan update did not resolve a step",
-                changed=False,
-            )
+            return PlanCommandResult(plan=plan, action=action, focus_index=None, message="Plan update did not resolve a step", changed=False)
 
         for index, status in resolved:
             plan.update_step(index=index, status=status)
@@ -156,56 +124,28 @@ def apply_plan_command(plan: Plan | None, command: PlanCommand) -> PlanCommandRe
         focus = data.get("index", plan.total + 1) - 1
 
         if focus not in range(plan.total + 1):
-            return PlanCommandResult(
-                plan=plan,
-                action=action,
-                focus_index=None,
-                message="Plan insertion index is out of range",
-                changed=False,
-            )
+            return PlanCommandResult(plan=plan, action=action, focus_index=None, message="Plan insertion index is out of range", changed=False)
 
         title = data["title"].strip()
 
         if not title:
-            return PlanCommandResult(
-                plan=plan,
-                action=action,
-                focus_index=None,
-                message="Plan step title must contain text",
-                changed=False,
-            )
+            return PlanCommandResult(plan=plan, action=action, focus_index=None, message="Plan step title must contain text", changed=False)
 
-        plan.add_step(
-            title=title, index=focus, status=StepStatus(value=data.get("status", "pending"))
-        )
+        plan.add_step(title=title, index=focus, status=StepStatus(value=data.get("status", "pending")))
         plan.ensure_progress(preferred_start=focus)
         message = "Plan step added"
     elif action == "remove_step":
         focus = data["index"] - 1
 
         if focus not in range(plan.total):
-            return PlanCommandResult(
-                plan=plan,
-                action=action,
-                focus_index=None,
-                message="Plan removal index is out of range",
-                changed=False,
-            )
+            return PlanCommandResult(plan=plan, action=action, focus_index=None, message="Plan removal index is out of range", changed=False)
 
         plan.remove_step(index=focus)
         message = "Plan step removed"
     else:
-        return PlanCommandResult(
-            plan=plan,
-            action=action,
-            focus_index=None,
-            message="Plan action is invalid",
-            changed=False,
-        )
+        return PlanCommandResult(plan=plan, action=action, focus_index=None, message="Plan action is invalid", changed=False)
 
-    return PlanCommandResult(
-        plan=plan, action=action, focus_index=focus, message=message, changed=True
-    )
+    return PlanCommandResult(plan=plan, action=action, focus_index=focus, message=message, changed=True)
 
 
 class PlanService:

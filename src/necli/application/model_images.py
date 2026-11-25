@@ -1,9 +1,7 @@
 from collections.abc import Callable
 
 
-def _build_multimodal_content(
-    *, text: str, image_paths: list, read_images: Callable[..., list[dict]]
-) -> list[dict]:
+def _build_multimodal_content(*, text: str, image_paths: list, read_images: Callable[..., list[dict]]) -> list[dict]:
     """Build neutral multimodal content through the supplied image acquisition boundary"""
     parts: list[dict] = []
 

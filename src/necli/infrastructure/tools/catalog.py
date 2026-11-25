@@ -38,19 +38,14 @@ class RegistryToolCatalog:
         if descriptor is None:
             return False
 
-        return descriptor.policy.always_enabled or name not in self.settings.get(
-            key="disabled_tools", default=[]
-        )
+        return descriptor.policy.always_enabled or name not in self.settings.get(key="disabled_tools", default=[])
 
     def descriptors(self, *, mode: AgentMode) -> tuple[ToolDescriptor, ...]:
         """Return isolated effective schemas for enabled available tools"""
         descriptors = []
 
         for tool in self.registry.values():
-            if (
-                not self.is_enabled(name=tool.descriptor.name)
-                or mode not in tool.descriptor.policy.allowed_modes
-            ):
+            if not self.is_enabled(name=tool.descriptor.name) or mode not in tool.descriptor.policy.allowed_modes:
                 continue
 
             if tool.available is not None and not tool.available():

@@ -6,9 +6,7 @@ from typing import Any, Protocol
 class DiagnosticSink(Protocol):
     """Records diagnostics without coupling callers to a logging backend"""
 
-    def record(
-        self, *, level: str, event_name: str, message: str, values: Mapping[str, Any]
-    ) -> None:
+    def record(self, *, level: str, event_name: str, message: str, values: Mapping[str, Any]) -> None:
         """Records one diagnostic event"""
 
     def span(self, *, event_name: str, values: Mapping[str, Any]) -> AbstractContextManager[None]:

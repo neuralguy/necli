@@ -219,7 +219,9 @@ def _paragraph_xml(paragraph: Paragraph) -> str:
     if paragraph.line_height is not None:
         extras += f'<a:lnSpc><a:spcPct val="{round(paragraph.line_height * 1000)}"/></a:lnSpc>'
     elif paragraph.line_exact is not None:
-        extras += f'<a:lnSpc><a:spcPts val="{round(paragraph.line_exact * 100)}"/></a:lnSpc>'
+        extras += (
+            f'<a:lnSpc><a:spcPts val="{round(paragraph.line_exact * 100)}"/></a:lnSpc>'
+        )
 
     if paragraph.space_before is not None:
         extras += f'<a:spcBef><a:spcPts val="{round(paragraph.space_before * 100)}"/></a:spcBef>'
@@ -234,9 +236,7 @@ def _paragraph_xml(paragraph: Paragraph) -> str:
         elif bullet_type == "number":
             extras += f'<a:buAutoNum type="{xml_escape_attr(value=paragraph.bullet.get("num_type", "arabicPeriod"))}"/>'
         else:
-            extras += (
-                f'<a:buChar char="{xml_escape_attr(value=paragraph.bullet.get("char", "•"))}"/>'
-            )
+            extras += f'<a:buChar char="{xml_escape_attr(value=paragraph.bullet.get("char", "•"))}"/>'
 
     paragraph_properties = ""
     if attrs or extras:
@@ -268,7 +268,9 @@ def _text_xml(body: TextBody | None) -> str:
         if body.font_scale is not None:
             font_scale = body.font_scale
 
-        body_pr += f'<a:normAutofit fontScale="{round(font_scale * 100000)}"/>'
+        body_pr += (
+            f'<a:normAutofit fontScale="{round(font_scale * 100000)}"/>'
+        )
     elif body.autofit == "resize":
         body_pr += "<a:spAutoFit/>"
     else:
@@ -320,15 +322,15 @@ def _table_xml(element: Element, numeric_id: int, name: str, descr: str) -> str:
                 text = TextBody(paragraphs=[Paragraph(runs=[TextRun(text="")])])
 
             body = _text_xml(body=text)
-            body = body.replace("<p:txBody>", "<a:txBody>").replace("</p:txBody>", "</a:txBody>")
+            body = body.replace("<p:txBody>", "<a:txBody>").replace(
+                "</p:txBody>", "</a:txBody>"
+            )
             cells_xml += f"<a:tc{attrs}>{body}<a:tcPr>{fill}</a:tcPr></a:tc>"
 
         table_rows += f'<a:tr h="{max(1, height)}">{cells_xml}</a:tr>'
 
     xfrm = element.transform.offset
-    frame_xfrm = (
-        f'<p:xfrm><a:off x="{xfrm.x}" y="{xfrm.y}"/><a:ext cx="{xfrm.cx}" cy="{xfrm.cy}"/></p:xfrm>'
-    )
+    frame_xfrm = f'<p:xfrm><a:off x="{xfrm.x}" y="{xfrm.y}"/><a:ext cx="{xfrm.cx}" cy="{xfrm.cy}"/></p:xfrm>'
     return f'<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{numeric_id}" name="{name}"{descr}/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>{frame_xfrm}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>{grid}</a:tblGrid>{table_rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>'
 
 
@@ -433,7 +435,11 @@ def _new_element(
 
     number = (
         max(
-            (int(element.id) for element in _walk(elements=slide.elements) if element.id.isdigit()),
+            (
+                int(element.id)
+                for element in _walk(elements=slide.elements)
+                if element.id.isdigit()
+            ),
             default=1,
         )
         + 1
@@ -607,7 +613,9 @@ class PptxDocument:
         )
 
     @classmethod
-    def create_blank(cls, width_emu: int = 12_192_000, height_emu: int = 6_858_000) -> PptxDocument:
+    def create_blank(
+        cls, width_emu: int = 12_192_000, height_emu: int = 6_858_000
+    ) -> PptxDocument:
         """Create a one-slide blank presentation with the requested dimensions"""
 
         archive = PackageArchive(
@@ -627,7 +635,9 @@ class PptxDocument:
         """Return one slide by index or raise for an invalid index"""
 
         if not 0 <= index < len(self.deck.slides):
-            raise PptxError(f"slide_index {index} is outside [0, {len(self.deck.slides) - 1}]")
+            raise PptxError(
+                f"slide_index {index} is outside [0, {len(self.deck.slides) - 1}]"
+            )
 
         return self.deck.slides[index]
 
@@ -706,7 +716,8 @@ class PptxDocument:
             (
                 relation
                 for relation in rels.values()
-                if resolve_target(base_part=pres_path, target=relation.target) == anchor_slide.path
+                if resolve_target(base_part=pres_path, target=relation.target)
+                == anchor_slide.path
             ),
             None,
         )
@@ -903,7 +914,13 @@ class PptxDocument:
         for row in rows:
             parsed_rows.append(
                 [
-                    {"text": TextBody(paragraphs=[Paragraph(runs=[TextRun(text=str(value))])])}
+                    {
+                        "text": TextBody(
+                            paragraphs=[
+                                Paragraph(runs=[TextRun(text=str(value))])
+                            ]
+                        )
+                    }
                     for value in row
                 ]
             )
@@ -934,7 +951,9 @@ class PptxDocument:
             if element.type not in {"shape", "text"}:
                 raise PptxError(f"element {element_id} does not carry editable text")
 
-            element.text = TextBody(paragraphs=[Paragraph(runs=[TextRun(text="")])])
+            element.text = TextBody(
+                paragraphs=[Paragraph(runs=[TextRun(text="")])]
+            )
 
         if replace_all:
             element.text.paragraphs = [Paragraph(runs=[TextRun(text=text)])]
@@ -951,7 +970,9 @@ class PptxDocument:
         element.dirty = True
         return element
 
-    def replace_all(self, search: str, replacement: str, *, case_sensitive: bool = True) -> int:
+    def replace_all(
+        self, search: str, replacement: str, *, case_sensitive: bool = True
+    ) -> int:
         """Replace matching text across editable text bodies in the presentation"""
 
         if not search:
@@ -991,7 +1012,9 @@ class PptxDocument:
 
         return count
 
-    def transform(self, slide_index: int, element_id: str, patch: dict[str, Any]) -> Element:
+    def transform(
+        self, slide_index: int, element_id: str, patch: dict[str, Any]
+    ) -> Element:
         """Apply position, size, rotation, or flip changes to one element"""
 
         element = self.require_element(
@@ -1021,7 +1044,9 @@ class PptxDocument:
         element.dirty = True
         return element
 
-    def set_fill(self, slide_index: int, element_id: str, fill: dict[str, Any]) -> Element:
+    def set_fill(
+        self, slide_index: int, element_id: str, fill: dict[str, Any]
+    ) -> Element:
         """Replace the fill properties of one element"""
 
         element = self.require_element(
@@ -1051,7 +1076,9 @@ class PptxDocument:
         element.dirty = True
         return element
 
-    def set_font(self, slide_index: int, element_id: str, patch: dict[str, Any]) -> Element:
+    def set_font(
+        self, slide_index: int, element_id: str, patch: dict[str, Any]
+    ) -> Element:
         """Apply character formatting changes across runs in one element"""
 
         element = self.require_element(
@@ -1144,7 +1171,11 @@ class PptxDocument:
 
         while len(element.rows[row]) <= column:
             element.rows[row].append(
-                {"text": TextBody(paragraphs=[Paragraph(runs=[TextRun(text="")])])}
+                {
+                    "text": TextBody(
+                        paragraphs=[Paragraph(runs=[TextRun(text="")])]
+                    )
+                }
             )
 
         element.rows[row][column]["text"] = TextBody(
@@ -1166,7 +1197,9 @@ class PptxDocument:
 
         return found
 
-    def group(self, slide_index: int, element_ids: list[str], name: str | None = None) -> Element:
+    def group(
+        self, slide_index: int, element_ids: list[str], name: str | None = None
+    ) -> Element:
         """Replace selected sibling elements with a new group while preserving z-order"""
 
         slide = self.slide(index=slide_index)
@@ -1183,8 +1216,14 @@ class PptxDocument:
 
         x0 = min(element.transform.offset.x for element in members)
         y0 = min(element.transform.offset.y for element in members)
-        x1 = max(element.transform.offset.x + element.transform.offset.cx for element in members)
-        y1 = max(element.transform.offset.y + element.transform.offset.cy for element in members)
+        x1 = max(
+            element.transform.offset.x + element.transform.offset.cx
+            for element in members
+        )
+        y1 = max(
+            element.transform.offset.y + element.transform.offset.cy
+            for element in members
+        )
         group = _new_element(
             slide=slide,
             kind="group",
@@ -1246,7 +1285,9 @@ class PptxDocument:
 
             c_sld_end = c_sld.end()
             slide.body_prefix = (
-                slide.body_prefix[:c_sld_end] + background + slide.body_prefix[c_sld_end:]
+                slide.body_prefix[:c_sld_end]
+                + background
+                + slide.body_prefix[c_sld_end:]
             )
 
         slide.structure_dirty = True
@@ -1272,7 +1313,7 @@ class PptxDocument:
 
         # Matches the opening p:sld root tag and captures its closing angle bracket
         slide.body_prefix, replacements = re.subn(
-            pattern=r"(<p:sld\b[^>]*?)(>)",
+            pattern=r'(<p:sld\b[^>]*?)(>)',
             repl=repl,
             string=slide.body_prefix,
             count=1,
@@ -1306,9 +1347,13 @@ class PptxDocument:
             if rid:
                 rel = rels.get(rid.group(1))
                 if rel:
-                    mapped[resolve_target(base_part=pres_path, target=rel.target)] = tag
+                    mapped[
+                        resolve_target(base_part=pres_path, target=rel.target)
+                    ] = tag
 
-        missing_paths = [slide.path for slide in self.deck.slides if slide.path not in mapped]
+        missing_paths = [
+            slide.path for slide in self.deck.slides if slide.path not in mapped
+        ]
         if missing_paths:
             raise PptxError("slide relationship is missing")
 
@@ -1347,7 +1392,9 @@ class PptxDocument:
             for element in _walk(elements=result.elements):
                 changed = False
                 if element.text:
-                    element.text.paragraphs = [Paragraph(runs=[TextRun(text="")])]
+                    element.text.paragraphs = [
+                        Paragraph(runs=[TextRun(text="")])
+                    ]
                     changed = True
 
                 for row in element.rows:
@@ -1412,7 +1459,8 @@ class PptxDocument:
             (
                 relation
                 for relation in rels.values()
-                if resolve_target(base_part=pres_path, target=relation.target) == slide.path
+                if resolve_target(base_part=pres_path, target=relation.target)
+                == slide.path
             ),
             None,
         )

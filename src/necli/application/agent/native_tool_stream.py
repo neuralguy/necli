@@ -187,12 +187,7 @@ class NativeToolStreamParser:
                 self.late_chunks += 1
 
                 if self.diagnostics is not None:
-                    self.diagnostics.record(
-                        level="DEBUG",
-                        event_name="stream.chunk.late",
-                        message="Ignored sealed-call chunk",
-                        values={"index": index, "late_chunks": self.late_chunks},
-                    )
+                    self.diagnostics.record(level="DEBUG", event_name="stream.chunk.late", message="Ignored sealed-call chunk", values={"index": index, "late_chunks": self.late_chunks})
 
                 continue
 
@@ -224,7 +219,9 @@ class NativeToolStreamParser:
             if isinstance(arguments, str) and arguments:
                 call.append_argument_fragment(piece=arguments)
             elif isinstance(arguments, dict):
-                call.append_argument_fragment(piece=json.dumps(obj=arguments, ensure_ascii=False))
+                call.append_argument_fragment(
+                    piece=json.dumps(obj=arguments, ensure_ascii=False)
+                )
 
             if (
                 call.state is CallState.COLLECTING
@@ -251,11 +248,6 @@ class NativeToolStreamParser:
                 ready.append(call)
 
         if self.late_chunks and self.diagnostics is not None:
-            self.diagnostics.record(
-                level="INFO",
-                event_name="stream.chunk.late.summary",
-                message="Native stream finished with late chunks",
-                values={"late_chunks": self.late_chunks},
-            )
+            self.diagnostics.record(level="INFO", event_name="stream.chunk.late.summary", message="Native stream finished with late chunks", values={"late_chunks": self.late_chunks})
 
         return ready

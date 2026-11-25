@@ -1,13 +1,8 @@
 from functools import partial
 
-from necli.infrastructure.configuration import lsp as lsp_config
 from necli.infrastructure.configuration import mcp as mcp_config
-from necli.infrastructure.tools.lsp_client import TOOL as LSP_REFERENCES_TOOL
-from necli.infrastructure.tools.lsp_client import (
-    LSPManager,
-    execute_lsp_references,
-    init_lsp_from_config,
-)
+from necli.infrastructure.configuration import lsp as lsp_config
+from necli.infrastructure.tools.lsp_client import LSPManager, TOOL as LSP_REFERENCES_TOOL, init_lsp_from_config, execute_lsp_references
 from necli.infrastructure.tools.mcp_client import MCPManager, register_mcp_tools
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegistry
 

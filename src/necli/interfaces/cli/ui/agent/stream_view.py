@@ -7,31 +7,27 @@ from rich.console import Group
 from rich.table import Table
 from rich.text import Text
 
-from necli.application.workspace_context import get_working_dir
-from necli.interfaces.cli.ui.agent.markdown import ThoughtMarkdown
-from necli.interfaces.cli.ui.agent.projection_context import latex_converter_for_render
 from necli.interfaces.cli.ui.agent.think_view import (
     append_expand_hint,
     collapsed_thought_text,
     compact_thought_preview,
     render_thinking_summary,
 )
-from necli.interfaces.cli.ui.agent.tool_read_model import (
-    format_path_for_title as _format_path_for_title,
-)
+from necli.interfaces.cli.ui.configuration.legacy_read import is_block_full_for_render as is_block_full
+from necli.interfaces.cli.ui.configuration.i18n import format_duration
+from necli.interfaces.cli.ui.configuration.i18n import plural as _plural
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.agent.markdown import ThoughtMarkdown
+from necli.interfaces.cli.ui.agent.tool_read_model import format_path_for_title as _format_path_for_title
 from necli.interfaces.cli.ui.agent.tool_view import (
     is_expanded_preview,
     tool_display,
     tool_title_arg,
 )
-from necli.interfaces.cli.ui.configuration.i18n import format_duration
-from necli.interfaces.cli.ui.configuration.i18n import plural as _plural
-from necli.interfaces.cli.ui.configuration.legacy_read import (
-    is_block_full_for_render as is_block_full,
-)
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.agent.projection_context import latex_converter_for_render
 from necli.interfaces.cli.ui.formatting import latex_to_unicode
+from necli.application.workspace_context import get_working_dir
 
 
 def _stream_max_lines() -> int:
@@ -166,7 +162,9 @@ def _partial_tool_primary_argument(
             text = _format_path_for_title(
                 path=text,
                 workdir=get_working_dir(),
-                pluralize=lambda *, count, singular, plural: _plural(count, singular, plural),
+                pluralize=lambda *, count, singular, plural: _plural(
+                    count, singular, plural
+                ),
             )
 
         if tool_name != "shell" and len(text) > 120:

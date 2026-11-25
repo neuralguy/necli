@@ -6,23 +6,23 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from necli.application.agent.project_stats import StepTracker
-from necli.application.conversation import ApiSession
-from necli.application.planning.service import PlanService
-from necli.application.prompts.assembler import PromptContextAssembler
-from necli.application.prompts.builder import PromptBuilder
 from necli.core.models.planning import Plan
+from necli.application.planning.service import PlanService
+from necli.application.agent.project_stats import StepTracker
+from necli.core.ports.events import EventSink, NullEventSink
+from necli.core.ports.permission import PermissionPolicy
 from necli.core.ports.background import BackgroundManager
+from necli.application.conversation import ApiSession
+from necli.core.ports.model import ModelConversation
+from necli.core.ports.tools import ToolCatalog, ToolExecutor
+from necli.core.ports.result_cache import ResultCachePort
+from necli.core.ports.tokens import TokenCounter
+from necli.core.ports.session_notes import SessionNotesRepository
+from necli.core.ports.workspace import FileStateReader
 from necli.core.ports.cancellation import CancellationSource
 from necli.core.ports.diagnostics import DiagnosticSink
-from necli.core.ports.events import EventSink, NullEventSink
-from necli.core.ports.model import ModelConversation
-from necli.core.ports.permission import PermissionPolicy
-from necli.core.ports.result_cache import ResultCachePort
-from necli.core.ports.session_notes import SessionNotesRepository
-from necli.core.ports.tokens import TokenCounter
-from necli.core.ports.tools import ToolCatalog, ToolExecutor
-from necli.core.ports.workspace import FileStateReader
+from necli.application.prompts.assembler import PromptContextAssembler
+from necli.application.prompts.builder import PromptBuilder
 
 if TYPE_CHECKING:
     from necli.application.agent.telemetry import TurnStats

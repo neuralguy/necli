@@ -45,9 +45,7 @@ def _tool_item(tool: dict[str, object], *, ui: UiDependencies) -> dict:
     }
 
 
-async def tools_interactive(
-    *, services: FrontendServices, shell: Shell, ui: UiDependencies
-) -> None:
+async def tools_interactive(*, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
     """Open the tool list and apply enable or disable actions"""
     while True:
         tools = services.tools.list_tools()

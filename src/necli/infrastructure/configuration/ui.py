@@ -5,8 +5,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from necli.core.ports.settings import SettingsPort
 from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.core.ports.settings import SettingsPort
 
 UI_NAMESPACES = (
     "display_full_blocks_compact",

@@ -1,8 +1,9 @@
-from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Mapping
+
+from necli.core.models.events import AgentEvent
 
 from necli.core.models.agent import TokenUsage
-from necli.core.models.events import AgentEvent
 from necli.core.models.messages import ModelMessage
 
 
@@ -66,7 +67,7 @@ class Completed(ModelEvent):
 
     message: ModelMessage
     stop_reason: str = ""
-    usage: TokenUsage = field(default_factory=TokenUsage)
+    usage: TokenUsage = TokenUsage()
     metadata: Mapping[str, object] = field(default_factory=dict)
 
 

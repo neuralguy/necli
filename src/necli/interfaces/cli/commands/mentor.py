@@ -1,26 +1,27 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 
+from necli.core.models.agent_events import SubagentProgressEvent
 from necli.application.agent.subagent_api import _ApiSubagentRunner
 from necli.application.agent.subagents.control import SubagentControl
 from necli.application.frontend.dependencies import FrontendServices
-from necli.core.models.agent_events import SubagentProgressEvent
 from necli.core.models.provider_messages import HumanMessage, SystemMessage
 from necli.core.models.providers import ModelConfigurationView
-from necli.interfaces.cli.commands.menus._style import card_menu
-from necli.interfaces.cli.ui.agent.subagent_view import SubagentBuffer
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.menu import select_api_model_menu
-from necli.interfaces.cli.ui.overlays import ask_text
 from necli.interfaces.cli.ui.provider_usage import format_provider_usage
+from necli.interfaces.cli.commands.menus._style import card_menu
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.resources.prompts.mentor import (
+    MENTOR_SYSTEM_PROMPT,
     build_mentor_evaluation_prompt,
     build_mentor_recheck_prompt,
 )
+from necli.interfaces.cli.ui.agent.subagent_view import SubagentBuffer
+from necli.interfaces.cli.ui.menu import select_api_model_menu
+from necli.interfaces.cli.ui.overlays import ask_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,10 +112,7 @@ class MentorSession:
     """Keep one persistent mentor conversation between task reviews"""
 
     def __init__(
-        self,
-        *,
-        mentor: Mentor,
-        working_dir: str,
+        self, *, mentor: Mentor, working_dir: str,
         compress_history: Callable[..., Awaitable[tuple[str, str]]],
         runner_factory: Callable[..., _MentorRunner],
         control_factory: Callable[[], SubagentControl],
@@ -218,8 +216,7 @@ class MentorSession:
             return
 
         compressed, _model = await self._compress_history(
-            history_text=history_text,
-            action="compress",
+            history_text=history_text, action="compress",
         )
         compressed = compressed.strip()
 
@@ -235,10 +232,8 @@ class MentorSession:
     def _build_runner(self, *, buffer: SubagentBuffer | None) -> _MentorRunner:
         """Create the subagent runner that executes the mentor conversation"""
         return self._runner_factory(
-            mentor=self.mentor,
-            working_dir=self.working_dir,
-            control=self._control,
-            event_sink=self._event_sink,
+            mentor=self.mentor, working_dir=self.working_dir,
+            control=self._control, event_sink=self._event_sink,
         )
 
 
@@ -258,9 +253,7 @@ def _parse_verdict(report: str) -> MentorEvaluation:
     )
 
 
-def _available_models(
-    *, services: FrontendServices
-) -> tuple[list[ModelConfigurationView], list[str], list[str]]:
+def _available_models(*, services: FrontendServices) -> tuple[list[ModelConfigurationView], list[str], list[str]]:
     """Return models from every enabled provider with display metadata"""
     service = services.providers
     active_provider = str(services.settings.get(key="active_api", default=""))
@@ -343,9 +336,7 @@ async def configure_mentor(*, services: FrontendServices, shell, ui) -> Mentor |
             "action": True,
         }
     )
-    choice = await card_menu(
-        items=items, title=translate(key="mentor.model_title"), shell=shell, ui=ui
-    )
+    choice = await card_menu(items=items, title=translate(key="mentor.model_title"), shell=shell, ui=ui)
 
     if choice is None:
         return None
@@ -377,9 +368,7 @@ async def configure_mentor(*, services: FrontendServices, shell, ui) -> Mentor |
 
         provider_id = providers[model_choice]
         model_id = models[model_choice].model_id
-        model_label = (
-            f"{labels[model_choice].split(' · ', 1)[0]} / {models[model_choice].display_name}"
-        )
+        model_label = f"{labels[model_choice].split(' · ', 1)[0]} / {models[model_choice].display_name}"
 
     text = await ask_text(label=translate(key="mentor.instructions"), shell=shell, ui=ui)
 

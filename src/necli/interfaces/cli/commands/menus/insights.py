@@ -24,11 +24,8 @@ class InsightsTasks:
         self._next_id = 0
 
     async def start(
-        self,
-        *,
-        generate: Callable[..., Awaitable[dict]],
-        ui: UiDependencies,
-        shell: Shell,
+        self, *, generate: Callable[..., Awaitable[dict]],
+        ui: UiDependencies, shell: Shell,
     ) -> None:
         """Schedule the composed generator without blocking the input loop."""
         if self._closed:
@@ -42,12 +39,8 @@ class InsightsTasks:
         task.add_done_callback(self._tasks.discard)
 
     async def _generate(
-        self,
-        *,
-        generate: Callable[..., Awaitable[dict]],
-        ui: UiDependencies,
-        shell: Shell,
-        task_id: int,
+        self, *, generate: Callable[..., Awaitable[dict]],
+        ui: UiDependencies, shell: Shell, task_id: int,
     ) -> None:
         localize = ui.localization.t
         stages = {
@@ -75,9 +68,7 @@ class InsightsTasks:
         else:
             self._print_result(
                 message=localize(key="insights.done", path=str(Path(result["report_path"]))),
-                error=False,
-                shell=shell,
-                ui=ui,
+                error=False, shell=shell, ui=ui,
             )
         finally:
             indicator.finish()
@@ -102,11 +93,8 @@ class InsightsTasks:
 
 
 async def insights_interactive(
-    *,
-    tasks: InsightsTasks,
-    generate: Callable[..., Awaitable[dict]],
-    ui: UiDependencies,
-    shell: Shell,
+    *, tasks: InsightsTasks, generate: Callable[..., Awaitable[dict]],
+    ui: UiDependencies, shell: Shell,
 ) -> None:
     """Start one report using the explicit run-owned controller and workflow."""
     await tasks.start(generate=generate, ui=ui, shell=shell)

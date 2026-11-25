@@ -37,6 +37,4 @@ def set_full_blocks(*, compact: bool, blocks: set[str] | list[str]) -> None:
     else:
         key = "display_full_blocks_full"
 
-    settings.set_value(
-        key=key, value=sorted(set(filter(None, (block.strip() for block in blocks))))
-    )
+    settings.set_value(key=key, value=sorted(set(filter(None, (block.strip() for block in blocks)))))

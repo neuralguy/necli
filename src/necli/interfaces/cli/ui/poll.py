@@ -9,9 +9,8 @@ import time
 from rich.cells import cell_len
 from rich.console import Console
 
-from necli.interfaces.cli.ui._keyreader import drain_keys, raw_mode
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, t
+from necli.interfaces.cli.ui._keyreader import drain_keys, raw_mode
 from necli.interfaces.cli.ui.menu import run_ui_sync
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import (
@@ -26,6 +25,7 @@ from necli.interfaces.cli.ui.overlays import (
     spacer,
     two_column,
 )
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 
 _CANCELLED = "(отменено)"
 _SKIPPED = "(пропущено)"
@@ -410,9 +410,7 @@ class _PollOverlay(Overlay):
     async def _custom_answer(self) -> None:
         """Apply a nested custom answer to poll state"""
         try:
-            raw_answer = await ask_text(
-                label=f"? {self.question}", shell=self.shell, ui=self.shell.ui
-            )
+            raw_answer = await ask_text(label=f"? {self.question}", shell=self.shell, ui=self.shell.ui)
 
             if raw_answer is None:
                 answer = None

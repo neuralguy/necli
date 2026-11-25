@@ -3,18 +3,16 @@ from __future__ import annotations
 import copy
 import json
 import numbers
-import os
-import sys
 import threading
-from pathlib import Path
 from typing import TypeVar, overload
 
-from loguru import logger
-
 from necli.infrastructure.persistence.atomic import atomic_write_json
+from loguru import logger
+from pathlib import Path
+import os
+import sys
 
 T = TypeVar("T")
-
 
 def resolve_base_dir() -> Path:
     """Find the shared runtime home without importing a config package child."""
@@ -160,7 +158,9 @@ def get(key: str, default: object = None) -> object:
     with _CONFIG_LOCK:
         value = _load_config().get(key, default)
 
-        if default is not None and value is not None and not _type_ok(value=value, default=default):
+        if default is not None and value is not None and not _type_ok(
+            value=value, default=default
+        ):
             value = default
 
         if isinstance(value, (dict, list, set)):

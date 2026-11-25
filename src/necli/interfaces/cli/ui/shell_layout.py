@@ -26,12 +26,7 @@ from prompt_toolkit.layout.scrollable_pane import ScrollablePane
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.formatting import (
-    BAR_EMPTY_END,
-    BAR_EMPTY_START,
-    BAR_FILLED_END,
-    BAR_FILLED_START,
-)
+from necli.interfaces.cli.ui.formatting import BAR_EMPTY_END, BAR_EMPTY_START, BAR_FILLED_END, BAR_FILLED_START
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.rendering import ansi_rows
 from necli.interfaces.cli.ui.terminal import term_size
@@ -92,8 +87,12 @@ class _PokeScrollablePane(ScrollablePane):
         self._follow_end = True
         super().__init__(
             content=content,
-            keep_cursor_visible=Condition(func=lambda: bool(self._shell.input_buffer.text)),
-            keep_focused_window_visible=Condition(func=lambda: bool(self._shell.input_buffer.text)),
+            keep_cursor_visible=Condition(
+                func=lambda: bool(self._shell.input_buffer.text)
+            ),
+            keep_focused_window_visible=Condition(
+                func=lambda: bool(self._shell.input_buffer.text)
+            ),
             max_available_height=10000,
             show_scrollbar=Condition(func=lambda: self._overflowing),
             display_arrows=False,
@@ -153,7 +152,9 @@ class _PokeScrollablePane(ScrollablePane):
         overflowing = virtual_height > write_position.height
 
         if overflowing:
-            virtual_height = self._content_height(width=max(1, write_position.width - 1))
+            virtual_height = self._content_height(
+                width=max(1, write_position.width - 1)
+            )
 
         overflow_changed = overflowing != self._overflowing
         self._overflowing = overflowing
@@ -345,7 +346,8 @@ class ShellLayoutMixin:
 
         head = "─── "
         has_bar = all(
-            m in text for m in (BAR_FILLED_START, BAR_FILLED_END, BAR_EMPTY_START, BAR_EMPTY_END)
+            m in text
+            for m in (BAR_FILLED_START, BAR_FILLED_END, BAR_EMPTY_START, BAR_EMPTY_END)
         )
 
         if not has_bar:
@@ -415,7 +417,9 @@ class ShellLayoutMixin:
         if self._queue_edit_hint():
             return ""
 
-        return getattr(self, "_mascot_question", "") or getattr(self, "_mascot_hint", "")
+        return getattr(self, "_mascot_question", "") or getattr(
+            self, "_mascot_hint", ""
+        )
 
     def _prompt_width(self) -> int:
         """Return the visible width of prompt fragments"""
@@ -453,7 +457,10 @@ class ShellLayoutMixin:
 
     def _confirm_exit_active(self) -> bool:
         """Report whether exit confirmation is still active"""
-        return self._confirm_exit_until is not None and time.monotonic() < self._confirm_exit_until
+        return (
+            self._confirm_exit_until is not None
+            and time.monotonic() < self._confirm_exit_until
+        )
 
     def _overlay_ansi(self) -> str:
         """Render and cache the active overlay as ANSI text"""
@@ -664,12 +671,18 @@ class ShellLayoutMixin:
                 style="class:completion-menu",
                 z_index=10**8,
             ),
-            filter=has_completions & ~is_done & Condition(lambda: self._menu_max_height() > 0),
+            filter=has_completions
+            & ~is_done
+            & Condition(lambda: self._menu_max_height() > 0),
         )
 
     def _active_layout_container(self) -> Container:
         """Select the normal root or expanded mascot viewport"""
-        if self._mascot_question and not self.input_buffer.text and self.overlay is None:
+        if (
+            self._mascot_question
+            and not self.input_buffer.text
+            and self.overlay is None
+        ):
             return self._poke_pane
 
         return self._shell_root

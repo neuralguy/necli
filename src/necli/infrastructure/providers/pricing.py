@@ -1,5 +1,5 @@
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.infrastructure.providers.model_catalog import MODEL_DEFINITIONS, get_pricing
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 
 
 class ModelPricingCatalog:
@@ -32,17 +32,10 @@ class FrontendModelStatistics:
             return float(match.input_price), float(match.output_price)
         # Static fallback catalog only. Never consult another run's active config.
         for item in MODEL_DEFINITIONS:
-            if model.casefold() in (
-                item.display_name.casefold(),
-                *(name.casefold() for name in item.identifiers),
-            ):
+            if model.casefold() in (item.display_name.casefold(), *(name.casefold() for name in item.identifiers)):
                 return item.pricing.input_price, item.pricing.output_price
         return 0.0, 0.0
 
     def get_context_limit(self, *, model: str) -> int:
         match = self._find(model)
-        return (
-            int(match.context_window)
-            if match is not None and match.context_window > 0
-            else DEFAULT_CONTEXT_LIMIT
-        )
+        return int(match.context_window) if match is not None and match.context_window > 0 else DEFAULT_CONTEXT_LIMIT

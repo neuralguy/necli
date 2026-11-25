@@ -3,8 +3,8 @@ import itertools
 import shutil
 import textwrap
 import time
-from collections.abc import Callable
 from contextlib import suppress
+from collections.abc import Callable
 
 from rich.console import Group
 from rich.panel import Panel
@@ -12,18 +12,19 @@ from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
-from necli.interfaces.cli.ui.agent.subagent_overlays import TasksOverlay
-from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer, ToolEvent
-from necli.interfaces.cli.ui.agent.subagent_renderer import SubagentRenderer, execution_lines
-from necli.interfaces.cli.ui.agent.tool_read_model import tool_title_arg
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
+from necli.interfaces.cli.ui.agent.subagent_renderer import SubagentRenderer, execution_lines
+from necli.interfaces.cli.ui.agent.subagent_overlays import TasksOverlay
+from necli.interfaces.cli.ui.agent.subagent_read_model import ToolEvent
+from necli.interfaces.cli.ui.agent.tool_read_model import tool_title_arg
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.rows import RowGroup
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width, wrap_visible
 
 
@@ -85,7 +86,11 @@ def _full_argument_lines(tool_name: str, arguments: dict) -> list[str]:
     if tool_name != "shell":
         title_key = tool_title_arg(tool_name=tool_name) or ""
 
-    filtered = {key: value for key, value in arguments.items() if key != title_key}
+    filtered = {
+        key: value
+        for key, value in arguments.items()
+        if key != title_key
+    }
 
     if not filtered:
         return []
@@ -268,8 +273,7 @@ class SubagentTracker:
         """Attribute failed overlay scheduling to this tracker, never another run."""
         if self._diagnostics is not None:
             self._diagnostics.record(
-                level="debug",
-                event_name=event_name,
+                level="debug", event_name=event_name,
                 message="Subagent overlay scheduling failed",
                 values={"error": str(error), "error_type": type(error).__name__},
             )
@@ -283,6 +287,7 @@ class SubagentTracker:
     def name(self) -> str:
         """Return the display name of this tracker run"""
         return self._name
+
 
     def _throttled_invalidate(self) -> None:
         """Refresh rows at once for rare events and throttle streaming bursts"""
@@ -310,7 +315,9 @@ class SubagentTracker:
                 if sh is None:
                     continue
 
-                if self._dirty or any(b.status not in ("done", "error") for b in self._buffers):
+                if self._dirty or any(
+                    b.status not in ("done", "error") for b in self._buffers
+                ):
                     self._dirty = False
                     self._last_inv = time.monotonic()
                     sh.invalidate()
@@ -371,6 +378,23 @@ class SubagentTracker:
                     ),
                 )
 
+    def add_worker(self, *, buffer: SubagentBuffer) -> None:
+        """Show an automatically scheduled worker in the existing run."""
+        self._buffers.append(buffer)
+        if self._shell is not None:
+            buffer.bind_change(self._throttled_invalidate)
+            if not self._phased:
+                key = f"subagent-{self._seq}-{buffer.index}"
+                self._row_keys.append(key)
+                self._shell.attach_rows(
+                    key, RowGroup(
+                        label_fn=lambda b=buffer: self.agent_row_label(buffer=b),
+                        open_fn=lambda b=buffer: self.open_agent(buffer=b),
+                        kind="agent", cancel_fn=lambda b=buffer: b.request_cancel(),
+                    ),
+                )
+            self._shell.invalidate()
+
     def stop(self) -> None:
         """Detach this tracker and print its final compact summary once"""
         if self._stopped:
@@ -391,9 +415,7 @@ class SubagentTracker:
             self._archived = True
 
             if self._save_session is None:
-                raise RuntimeError(
-                    "Subagent history persistence is not configured for this session"
-                )
+                raise RuntimeError("Subagent history persistence is not configured for this session")
             self._save_session(session=self._session)
         sh, self._shell = self._shell, None
 
@@ -490,7 +512,9 @@ class SubagentTracker:
 
         header = Text()
         header.append(f"{glyph} Subagents", style=f"bold {style}")
-        header.append(f" · {self._name} · {done}/{len(self._buffers)} done", style="dim")
+        header.append(
+            f" · {self._name} · {done}/{len(self._buffers)} done", style="dim"
+        )
 
         if failed:
             header.append(f" · {failed} failed", style=t(role="error"))
@@ -527,7 +551,7 @@ class SubagentTracker:
         try:
             self._overlay_task = asyncio.get_running_loop().create_task(self._show_table(sh=sh))
         except RuntimeError as exc:
-            self._record_overlay_failure(event_name="ui.subagents.table_schedule_failed", error=exc)
+            self._record_overlay_failure(event_name='ui.subagents.table_schedule_failed', error=exc)
 
     def open_agent(self, buffer: SubagentBuffer) -> None:
         """Open the interactive execution log for one attached subagent row"""
@@ -544,7 +568,7 @@ class SubagentTracker:
                 self._show_overlay(sh=sh, overlay=AgentOverlay(tracker=self, buffer=buffer)),
             )
         except RuntimeError as exc:
-            self._record_overlay_failure(event_name="ui.subagents.agent_schedule_failed", error=exc)
+            self._record_overlay_failure(event_name='ui.subagents.agent_schedule_failed', error=exc)
 
     async def _show_table(self, sh) -> None:
         """Open the swarm overlay through the shared overlay runner"""
@@ -561,6 +585,7 @@ class SubagentTracker:
 
             with suppress(asyncio.CancelledError):
                 await ticker
+
 
     def _seen_phases(self) -> list[str]:
         """Return unique phase names in first-seen order"""
@@ -593,9 +618,14 @@ class SubagentTracker:
 
         return phases[-1]
 
+
     def _total_elapsed(self) -> float:
         """Return wall-clock elapsed time across the full tracker run"""
-        starts = [b.activity_start_time for b in self._buffers if b.activity_start_time is not None]
+        starts = [
+            b.activity_start_time
+            for b in self._buffers
+            if b.activity_start_time is not None
+        ]
 
         if not starts:
             return 0.0
@@ -604,7 +634,11 @@ class SubagentTracker:
         all_done = all(b.status in ("done", "error") for b in self._buffers)
 
         if all_done:
-            ends = [b.activity_end_time for b in self._buffers if b.activity_end_time is not None]
+            ends = [
+                b.activity_end_time
+                for b in self._buffers
+                if b.activity_end_time is not None
+            ]
 
             if ends:
                 end = max(ends)
@@ -894,9 +928,7 @@ class SubagentTracker:
 
         # Available detail-panel content width in terminal cells
         inner = max(20, width - 4 - 2 * h_pad)
-        lines: list[Text] = SubagentRenderer(buffer=b).render_block(
-            width=inner, wrap_words=_wrap_words
-        )
+        lines: list[Text] = SubagentRenderer(buffer=b).render_block(width=inner, wrap_words=_wrap_words)
 
         if expanded:
             lines.extend(_detail_tail(b=b, inner=inner))
@@ -920,7 +952,9 @@ def _follow_anchor(bufs: list[SubagentBuffer]) -> int:
     return max(0, len(bufs) - 1)
 
 
-def _detail_tail(b: SubagentBuffer, inner: int, limit: int = 8) -> list[Text]:
+def _detail_tail(
+    b: SubagentBuffer, inner: int, limit: int = 8
+) -> list[Text]:
     """Build error, stream, or tool rows for an expanded subagent detail"""
     if b.error:
         return [
@@ -993,13 +1027,7 @@ class AgentOverlay(Overlay):
             budget = _term_rows() - 3
 
         inner = max(20, width - 6)
-        lines = execution_lines(
-            buffer=self._buffer,
-            width=inner,
-            wrap_text=_wrap_preserve,
-            scan_group=_scan_group_line,
-            argument_lines=_full_argument_lines,
-        )
+        lines = execution_lines(buffer=self._buffer, width=inner, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines)
         self._total = len(lines)
         self._page = max(1, budget - 4)
         max_offset = max(0, len(lines) - self._page)
@@ -1099,19 +1127,7 @@ async def tasks_interactive(session) -> None:
     if shell is None:
         return
 
-    await shell.run_overlay(
-        overlay=TasksOverlay(
-            session=session,
-            render_execution=lambda *, buffer, width, full: execution_lines(
-                buffer=buffer,
-                width=width,
-                full=full,
-                wrap_text=_wrap_preserve,
-                scan_group=_scan_group_line,
-                argument_lines=_full_argument_lines,
-            ),
-        )
-    )
+    await shell.run_overlay(overlay=TasksOverlay(session=session, render_execution=lambda *, buffer, width, full: execution_lines(buffer=buffer, width=width, full=full, wrap_text=_wrap_preserve, scan_group=_scan_group_line, argument_lines=_full_argument_lines)))
 
 
 class SwarmOverlay(Overlay):
@@ -1304,16 +1320,16 @@ class SwarmOverlay(Overlay):
                 self._show_selected_agent(buffer=selected),
             )
         except RuntimeError as exc:
-            self._tracker._record_overlay_failure(
-                event_name="ui.subagents.nested_agent_schedule_failed", error=exc
-            )
+            self._tracker._record_overlay_failure(event_name='ui.subagents.nested_agent_schedule_failed', error=exc)
 
     async def _show_selected_agent(self, buffer: SubagentBuffer) -> None:
         """Run the nested execution-log overlay for one selected subagent"""
         if self.shell is None:
             return
 
-        await self.shell.run_overlay(overlay=AgentOverlay(tracker=self._tracker, buffer=buffer))
+        await self.shell.run_overlay(
+            overlay=AgentOverlay(tracker=self._tracker, buffer=buffer)
+        )
 
     def _switch_phase(self, delta: int) -> None:
         """Move the phase selection by one signed delta"""

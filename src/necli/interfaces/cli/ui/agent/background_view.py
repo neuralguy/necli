@@ -9,14 +9,14 @@ from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
 
-from necli.core.models.tools import ToolCall, ToolResult
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
-from necli.interfaces.cli.ui.agent.tool_view import show_tool_combined
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.core.models.tools import ToolCall, ToolResult
+from necli.interfaces.cli.ui.agent.tool_view import show_tool_combined
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.rows import RowGroup
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width
 
 _VIEWS: dict[str, BackgroundTaskView] = {}
@@ -148,7 +148,9 @@ class BackgroundTaskView:
         """Open the job output overlay when one is not already active"""
         shell = self.shell
 
-        if shell is None or (self.overlay_task is not None and not self.overlay_task.done()):
+        if shell is None or (
+            self.overlay_task is not None and not self.overlay_task.done()
+        ):
             return
 
         self.overlay_task = asyncio.create_task(self._show(shell=shell))
@@ -158,11 +160,7 @@ class BackgroundTaskView:
         ticker = asyncio.create_task(_overlay_ticker(shell=shell))
 
         try:
-            await shell.run_overlay(
-                overlay=BackgroundTaskOverlay(
-                    job=self.job, cancel_job=self.cancel_job, snapshot_output=self.snapshot_output
-                )
-            )
+            await shell.run_overlay(overlay=BackgroundTaskOverlay(job=self.job, cancel_job=self.cancel_job, snapshot_output=self.snapshot_output))
         finally:
             ticker.cancel()
 

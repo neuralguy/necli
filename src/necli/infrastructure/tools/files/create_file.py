@@ -2,11 +2,12 @@ from necli.application.workspace_context import resolve_path
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
-from necli.infrastructure.configuration.logger import logger
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.tools.files.permission import assess_write_paths
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.core.models.tools import ToolCall, ToolResult
 
 
 def assess_permission(*, call: ToolCall) -> PermissionRequest:

@@ -7,8 +7,8 @@ try:
 except ImportError:  # Only available on Unix-like platforms.
     resource = None
 
-from necli.application.diagnostics import NullDiagnosticSink
 from necli.infrastructure.configuration import logger as logging_service
+from necli.application.diagnostics import NullDiagnosticSink
 from necli.interfaces.cli.ui.terminal_title import reset_terminal_title
 
 

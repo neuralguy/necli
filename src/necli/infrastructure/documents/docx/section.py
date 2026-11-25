@@ -94,7 +94,11 @@ def section_settings_from_xml(xml: str) -> dict:
 
 def read_section_settings(parsed) -> dict:
     sect = next(
-        (b for b in parsed.blocks if b.hidden and b.original_xml and "<w:sectPr" in b.original_xml),
+        (
+            b
+            for b in parsed.blocks
+            if b.hidden and b.original_xml and "<w:sectPr" in b.original_xml
+        ),
         None,
     )
     return section_settings_from_xml(sect.original_xml if sect else "")
@@ -215,7 +219,9 @@ def apply_section_settings(sect_pr_xml: str, s: dict) -> str:
             tag = tag[:-1] + f' w:space="{col_space}">'
             if columns > 1 and not re.search(r'\sw:num="', tag):
                 tag = tag[:-1] + f' w:num="{columns}">'
-            xml = xml[: cm.start()] + tag + cm.group(0)[len(open_tag) :] + xml[cm.end() :]
+            xml = (
+                xml[: cm.start()] + tag + cm.group(0)[len(open_tag) :] + xml[cm.end() :]
+            )
         else:
             tag = f'<w:cols{num_attr} w:space="{col_space}"/>'
             xml = xml[: cm.start()] + tag + xml[cm.end() :]

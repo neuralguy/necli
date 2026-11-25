@@ -127,9 +127,7 @@ class BackgroundSupervisor:
         self._external_running = 0
         self._counter = 0
         self._event_sink = event_sink
-        self._observers: list[
-            Callable[[BackgroundJobSnapshot, Literal["started", "finished"]], None]
-        ] = []
+        self._observers: list[Callable[[BackgroundJobSnapshot, Literal["started", "finished"]], None]] = []
         self._loop: asyncio.AbstractEventLoop | None = None
         self._finish_event: asyncio.Event | None = None
         self._closed = False
@@ -154,9 +152,7 @@ class BackgroundSupervisor:
 
     def _pending_locked(self) -> bool:
         """Report protected undelivered completions"""
-        return bool(self._external_results) or any(
-            job.finished.is_set() and not job.delivered for job in self._jobs.values()
-        )
+        return bool(self._external_results) or any(job.finished.is_set() and not job.delivered for job in self._jobs.values())
 
     def _refresh_event(self) -> None:
         """Set or clear the event from current protected state"""
@@ -193,13 +189,7 @@ class BackgroundSupervisor:
     def running(self) -> bool:
         """Report running or undelivered work"""
         with self._lock:
-            return (
-                self._external_running > 0
-                or self._pending_locked()
-                or any(
-                    job.status == "running" and job.deliver_result for job in self._jobs.values()
-                )
-            )
+            return self._external_running > 0 or self._pending_locked() or any(job.status == "running" and job.deliver_result for job in self._jobs.values())
 
     def register_external_work(self) -> None:
         """Record external work starting"""
@@ -244,23 +234,7 @@ class BackgroundSupervisor:
         if job.status == "running":
             output = job.buffer.snapshot()
 
-        return BackgroundJobSnapshot(
-            id=job.id,
-            command=job.command,
-            cwd=job.cwd,
-            source_tool_call_id=job.source_tool_call_id,
-            status=job.status,
-            output=output,
-            exit_code=job.exit_code,
-            started_at=job.started_at,
-            finished_at=job.finished_at,
-            delivered=job.delivered,
-            revision=job.revision,
-            cancel_requested=job.cancel_requested,
-            deliver_result=job.deliver_result,
-            visible=job.visible,
-            timeout=job.timeout,
-        )
+        return BackgroundJobSnapshot(id=job.id, command=job.command, cwd=job.cwd, source_tool_call_id=job.source_tool_call_id, status=job.status, output=output, exit_code=job.exit_code, started_at=job.started_at, finished_at=job.finished_at, delivered=job.delivered, revision=job.revision, cancel_requested=job.cancel_requested, deliver_result=job.deliver_result, visible=job.visible, timeout=job.timeout)
 
     def snapshot(self, *, job_id: str) -> BackgroundJobSnapshot | None:
         """Read immutable job facts under lock"""
@@ -282,21 +256,13 @@ class BackgroundSupervisor:
 
             return job.buffer.snapshot(max_chars=max_chars)
 
-    def add_job_observer(
-        self, *, callback: Callable[[BackgroundJobSnapshot, Literal["started", "finished"]], None]
-    ) -> None:
+    def add_job_observer(self, *, callback: Callable[[BackgroundJobSnapshot, Literal["started", "finished"]], None]) -> None:
         """Register an owner-local lifecycle observer"""
         with self._lock:
             if callback not in self._observers:
                 self._observers.append(callback)
 
-    def _emit(
-        self,
-        *,
-        snapshot: BackgroundJobSnapshot,
-        kind: Literal["started", "updated", "detached"],
-        lifecycle: Literal["started", "finished"] | None = None,
-    ) -> None:
+    def _emit(self, *, snapshot: BackgroundJobSnapshot, kind: Literal["started", "updated", "detached"], lifecycle: Literal["started", "finished"] | None = None) -> None:
         """Publish immutable snapshots outside the state lock"""
         if not snapshot.visible:
             return
@@ -354,15 +320,7 @@ class BackgroundSupervisor:
         timed_out = False
 
         try:
-            kwargs = dict(
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=False,
-                bufsize=0,
-                cwd=job.cwd,
-                env=env | {"PYTHONUNBUFFERED": "1"},
-            )
+            kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=False, bufsize=0, cwd=job.cwd, env=env | {"PYTHONUNBUFFERED": "1"})
 
             if sys.platform != "win32":
                 kwargs.update(executable="/bin/bash", start_new_session=True)
@@ -376,11 +334,7 @@ class BackgroundSupervisor:
                 job.process = process
 
                 for stream, stderr in ((process.stdout, False), (process.stderr, True)):
-                    reader = threading.Thread(
-                        target=self._read_pipe,
-                        kwargs=dict(job=job, stream=stream, stderr=stderr),
-                        daemon=True,
-                    )
+                    reader = threading.Thread(target=self._read_pipe, kwargs=dict(job=job, stream=stream, stderr=stderr), daemon=True)
                     reader.start()
                     readers.append(reader)
 
@@ -488,33 +442,14 @@ class BackgroundSupervisor:
 
                 self.signal_finish()
 
-    def start_background(
-        self,
-        *,
-        command: str,
-        cwd: str,
-        env: dict[str, str],
-        source_tool_call_id: str = "",
-        visible: bool = True,
-        deliver_result: bool = True,
-        timeout: float = 3600,
-    ) -> str:
+    def start_background(self, *, command: str, cwd: str, env: dict[str, str], source_tool_call_id: str = "", visible: bool = True, deliver_result: bool = True, timeout: float = 3600) -> str:
         """Start an owned job and return its identifier"""
         with self._lock:
             if self._closed:
                 raise RuntimeError("Background supervisor is closed")
 
             self._counter += 1
-            job = _Job(
-                id=f"bg-{self._counter}",
-                command=command,
-                cwd=cwd,
-                source_tool_call_id=source_tool_call_id,
-                visible=visible,
-                deliver_result=deliver_result,
-                delivered=not deliver_result,
-                timeout=timeout,
-            )
+            job = _Job(id=f"bg-{self._counter}", command=command, cwd=cwd, source_tool_call_id=source_tool_call_id, visible=visible, deliver_result=deliver_result, delivered=not deliver_result, timeout=timeout)
             self._jobs[job.id] = job
             snapshot = self._snapshot_locked(job=job)
 
@@ -528,9 +463,7 @@ class BackgroundSupervisor:
 
         with self._lock:
             if not self._closed:
-                job.thread = threading.Thread(
-                    target=self._run_job, kwargs=dict(job=job, env=dict(env)), daemon=True
-                )
+                job.thread = threading.Thread(target=self._run_job, kwargs=dict(job=job, env=dict(env)), daemon=True)
                 job.thread.start()
                 return job.id
 
@@ -573,12 +506,7 @@ class BackgroundSupervisor:
             job = self._jobs.get(job_id)
 
         if job is None:
-            return ToolResult(
-                name="shell",
-                status="error",
-                output=f"Background job {job_id} disappeared",
-                exit_code=-1,
-            )
+            return ToolResult(name="shell", status="error", output=f"Background job {job_id} disappeared", exit_code=-1)
 
         job.finished.wait()
 
@@ -600,14 +528,7 @@ class BackgroundSupervisor:
         elif job.status == "cancelled":
             output = f"[cancelled by user]\n{output}"
 
-        return ToolResult(
-            name="shell",
-            status=status,
-            output=output,
-            exit_code=job.exit_code,
-            command=job.command,
-            source_call_id=job.source_tool_call_id,
-        )
+        return ToolResult(name="shell", status=status, output=output, exit_code=job.exit_code, command=job.command, source_call_id=job.source_tool_call_id)
 
     def drain(self) -> list[ToolResult | BackgroundTaskNotification]:
         """Deliver pending results once and emit detachment snapshots"""
@@ -622,24 +543,8 @@ class BackgroundSupervisor:
                     continue
 
                 job.delivered = True
-                state_word = {
-                    "done": "completed",
-                    "cancelled": "cancelled",
-                    "timeout": "timed_out",
-                    "error": "failed",
-                }[job.status]
-                results.append(
-                    BackgroundTaskNotification(
-                        task_id=job.id,
-                        source_tool_call_id=job.source_tool_call_id,
-                        status=state_word,
-                        exit_code=job.exit_code,
-                        elapsed_seconds=max(0.0, job.finished_at - job.started_at),
-                        command=job.command,
-                        cwd=job.cwd,
-                        output=job.output,
-                    )
-                )
+                state_word = {"done": "completed", "cancelled": "cancelled", "timeout": "timed_out", "error": "failed"}[job.status]
+                results.append(BackgroundTaskNotification(task_id=job.id, source_tool_call_id=job.source_tool_call_id, status=state_word, exit_code=job.exit_code, elapsed_seconds=max(0.0, job.finished_at - job.started_at), command=job.command, cwd=job.cwd, output=job.output))
                 detached.append(self._snapshot_locked(job=job))
                 del self._jobs[job.id]
 

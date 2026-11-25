@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 
+from necli.application.sessions.service import SessionService
 from necli.application.insights.metrics import collect_metrics
 from necli.application.insights.schema import ANALYSIS_SCHEMA, parse_analysis
 from necli.application.insights.sessions import build_transcript, load_all_sessions
-from necli.application.sessions.service import SessionService
 
 
 async def generate_insights(
@@ -20,7 +20,6 @@ async def generate_insights(
     on_progress: Callable[[str], None] | None = None,
 ) -> dict:
     """Analyze persisted sessions and emit the report through explicit collaborators"""
-
     def stage(name: str) -> None:
         """Notify the caller about the current generation stage"""
         if on_progress is not None:

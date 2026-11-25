@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from necli.application.skills.service import SkillService
-from necli.core.models.skills import SkillInfo
 from necli.interfaces.cli.commands.menus._editor import editor_command, open_in_editor
 from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete
+from necli.core.models.skills import SkillInfo
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlays import ask_text
 
@@ -13,14 +13,14 @@ if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 
 
-async def _skill_detail_menu(
-    skill: SkillInfo, *, service: SkillService, ui: UiDependencies, shell: Shell
-) -> None:
+async def _skill_detail_menu(skill: SkillInfo, *, service: SkillService, ui: UiDependencies, shell: Shell) -> None:
     """Open enablement, editing, and deletion actions for one skill"""
 
     while True:
         active = service.is_active(name=skill.name)
-        body_lines = [line for line in skill.body[:400].splitlines() if line.strip()][:6]
+        body_lines = [
+            line for line in skill.body[:400].splitlines() if line.strip()
+        ][:6]
 
         if active:
             toggle_label = ui.localization.t(key="skills.toggle_disable")
@@ -111,20 +111,15 @@ async def _skill_detail_menu(
 
         if await confirm_delete(
             question=ui.localization.t(key="skills.delete_q", name=skill.name),
-            ui=ui,
-            shell=shell,
+            ui=ui, shell=shell,
         ):
             service.remove(name=skill.name)
             return
 
 
-async def _skill_create_interactive(
-    *, service: SkillService, ui: UiDependencies, shell: Shell
-) -> None:
+async def _skill_create_interactive(*, service: SkillService, ui: UiDependencies, shell: Shell) -> None:
     """Collect fields for a new user skill and open it for editing"""
-    name = await ask_text(
-        label=f"{ui.localization.t(key='skills.field_name')}:", shell=shell, ui=ui
-    )
+    name = await ask_text(label=f"{ui.localization.t(key='skills.field_name')}:", shell=shell, ui=ui)
 
     if not name:
         return
@@ -158,8 +153,7 @@ async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell
                 items=[{"label": ui.localization.t(key="skills.create"), "action": True}],
                 title=ui.localization.t(key="skills.title"),
                 facts=[ui.localization.t(key="skills.no_skills", dir=service.user_directory)],
-                ui=ui,
-                shell=shell,
+                ui=ui, shell=shell,
             )
 
             if choice == 0:
@@ -211,8 +205,7 @@ async def skills_interactive(*, service: SkillService, ui: UiDependencies, shell
             items=items,
             title=ui.localization.t(key="skills.title"),
             facts=[f"{len(skills)} · {active_count} {ui.localization.t(key='skills.active')}"],
-            ui=ui,
-            shell=shell,
+            ui=ui, shell=shell,
         )
 
         if choice is None:

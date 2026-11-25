@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -35,10 +36,7 @@ class MascotHooks:
         command = getattr(result, "command", "").lower()
         output = getattr(result, "output", "").lower()
         is_error = status == "error" or exit_code != 0
-        is_test = any(
-            marker in command
-            for marker in ("pytest", "go test", "npm test", "npx jest", "cargo test", "tox")
-        )
+        is_test = any(marker in command for marker in ("pytest", "go test", "npm test", "npx jest", "cargo test", "tox"))
 
         if not is_error:
             had_fails = self._state["test_fail_streak"] >= 2

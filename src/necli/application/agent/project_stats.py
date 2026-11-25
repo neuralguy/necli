@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 
-from necli.core.models.tools import ToolResult
 from necli.core.ports.workspace import FileStateReader
+from necli.core.models.tools import ToolResult
 
 
 @dataclass

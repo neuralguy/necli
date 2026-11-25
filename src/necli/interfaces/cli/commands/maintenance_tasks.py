@@ -1,15 +1,13 @@
 import asyncio
 
-from rich.markup import escape
-
-from necli.application.autoprune_policy import AutoprunePolicy
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.interfaces.cli.commands.activity_display import _diagnose, _log_task_error
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
-from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank
-from necli.interfaces.cli.ui.agent.shell_scope import print_static as _static
+from necli.application.autoprune_policy import AutoprunePolicy
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
+from rich.markup import escape
+from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank, print_static as _static
 
 
 def _maybe_launch_recap(state: InteractiveState) -> None:
@@ -21,13 +19,7 @@ def _maybe_launch_recap(state: InteractiveState) -> None:
     try:
         transcript = state.frontend_maintenance.recap_source(session=state.session)
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="debug",
-            event_name="terminal.recap_source_failed",
-            message="Recap source failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="debug", event_name="terminal.recap_source_failed", message="Recap source failed", error=exc)
         return
 
     if not transcript.strip():
@@ -39,33 +31,14 @@ def _maybe_launch_recap(state: InteractiveState) -> None:
         try:
             return await state.frontend_maintenance.generate_recap(conversation_text=transcript)
         except Exception as exc:
-            _diagnose(
-                state=state,
-                level="debug",
-                event_name="terminal.recap_generation_failed",
-                message="Recap generation failed",
-                error=exc,
-            )
+            _diagnose(state=state, level="debug", event_name="terminal.recap_generation_failed", message="Recap generation failed", error=exc)
             return ""
 
     try:
         state.recap_task = asyncio.ensure_future(_run_recap())
-        _diagnose(
-            state=state,
-            level="info",
-            event_name="terminal.recap_launched",
-            message="Recap generation launched",
-            message_number=state.msg_num,
-            session_id=state.session.id,
-        )
+        _diagnose(state=state, level="info", event_name="terminal.recap_launched", message="Recap generation launched", message_number=state.msg_num, session_id=state.session.id)
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="debug",
-            event_name="terminal.recap_task_failed",
-            message="Recap task creation failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="debug", event_name="terminal.recap_task_failed", message="Recap task creation failed", error=exc)
         state.recap_task = None
 
 
@@ -87,13 +60,7 @@ def _schedule_recap_output(state: InteractiveState) -> None:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            _diagnose(
-                state=state,
-                level="debug",
-                event_name="terminal.recap_await_failed",
-                message="Awaiting recap failed",
-                error=exc,
-            )
+            _diagnose(state=state, level="debug", event_name="terminal.recap_await_failed", message="Awaiting recap failed", error=exc)
             return
 
         if not text or not text.strip():
@@ -106,13 +73,7 @@ def _schedule_recap_output(state: InteractiveState) -> None:
     try:
         output_task = asyncio.create_task(_deliver(), name="recap-output")
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="debug",
-            event_name="terminal.recap_output_failed",
-            message="Recap output scheduling failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="debug", event_name="terminal.recap_output_failed", message="Recap output scheduling failed", error=exc)
         generation_task.cancel()
         return
 
@@ -142,13 +103,7 @@ async def _stop_recap_tasks(state: InteractiveState) -> None:
         except asyncio.CancelledError:
             continue
         except Exception as exc:
-            _diagnose(
-                state=state,
-                level="error",
-                event_name="terminal.recap_shutdown_failed",
-                message="Recap task failed during shutdown",
-                error=exc,
-            )
+            _diagnose(state=state, level="error", event_name="terminal.recap_shutdown_failed", message="Recap task failed during shutdown", error=exc)
 
 
 async def _stop_round_compress_task(state: InteractiveState) -> None:
@@ -168,13 +123,7 @@ async def _stop_round_compress_task(state: InteractiveState) -> None:
     except asyncio.CancelledError:
         return
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="error",
-            event_name="terminal.compress_shutdown_failed",
-            message="Compression task failed during shutdown",
-            error=exc,
-        )
+        _diagnose(state=state, level="error", event_name="terminal.compress_shutdown_failed", message="Compression task failed during shutdown", error=exc)
 
 
 def _autoprune_profile(*, state: InteractiveState) -> str | None:
@@ -189,13 +138,7 @@ def _autoprune_profile(*, state: InteractiveState) -> str | None:
             return policy.feature_profile("autoprune_safety_compress")
         return None
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="debug",
-            event_name="terminal.prune_profile_failed",
-            message="Compression profile resolution failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="debug", event_name="terminal.prune_profile_failed", message="Compression profile resolution failed", error=exc)
         return None
 
 
@@ -206,11 +149,7 @@ def _context_window(*, state: InteractiveState) -> int:
     provider_id = str(settings.get(key="active_api", default="") or "")
     model_id = str(settings.get(key="active_api_model", default="") or "")
     provider = services.providers.get_provider(provider_id=provider_id) if provider_id else None
-    selected = (
-        next((model for model in provider.models if model.model_id == model_id), None)
-        if provider
-        else None
-    )
+    selected = next((model for model in provider.models if model.model_id == model_id), None) if provider else None
     return max(1, int(getattr(selected, "context_window", 0) or DEFAULT_CONTEXT_LIMIT))
 
 
@@ -225,18 +164,11 @@ async def _generate_round_compress(
     """Generate a round-compression summary outside the sequential turn queue"""
 
     try:
-        compressed, compression_model = await state.frontend_maintenance.generate_compression(
-            history_text=history_text
-        )
+        compressed, compression_model = await state.frontend_maintenance.generate_compression(history_text=history_text)
         compressed = compressed.strip()
 
         if not compressed:
-            _diagnose(
-                state=state,
-                level="warning",
-                event_name="terminal.compress_empty",
-                message="Generated compression summary empty",
-            )
+            _diagnose(state=state, level="warning", event_name="terminal.compress_empty", message="Generated compression summary empty")
 
             if getattr(state, "_round_compress_rounds", 0) == rounds:
                 state._round_compress_rounds = 0
@@ -262,13 +194,7 @@ async def _generate_round_compress(
         if getattr(state, "_round_compress_rounds", 0) == rounds:
             state._round_compress_rounds = 0
 
-        _diagnose(
-            state=state,
-            level="warning",
-            event_name="terminal.compress_generation_failed",
-            message="Round compression generation failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="warning", event_name="terminal.compress_generation_failed", message="Round compression generation failed", error=exc)
         _static(
             renderable=f"[{t(role='error')}]✗ {tr(key='autoprune.round_compress_failed', error=str(exc))}[/{t(role='error')}]"
         )
@@ -302,12 +228,7 @@ async def _apply_pending_round_compress(state: InteractiveState) -> bool:
         if getattr(state, "_round_compress_rounds", 0) == int(pending["rounds"]):
             state._round_compress_rounds = 0
 
-        _diagnose(
-            state=state,
-            level="info",
-            event_name="terminal.compress_stale",
-            message="Compression summary dropped because history changed",
-        )
+        _diagnose(state=state, level="info", event_name="terminal.compress_stale", message="Compression summary dropped because history changed")
         return False
 
     state._round_compress_pending = None
@@ -324,14 +245,7 @@ async def _apply_pending_round_compress(state: InteractiveState) -> bool:
         state.pending_context = None
         state._last_compress_round = sess.compression_round_count
         state._round_compress_rounds = sess.compression_round_count
-        _diagnose(
-            state=state,
-            level="info",
-            event_name="terminal.compress_applied",
-            message="Round compression applied",
-            rounds=sess.compression_round_count,
-            context_tokens=sess.context_tokens,
-        )
+        _diagnose(state=state, level="info", event_name="terminal.compress_applied", message="Round compression applied", rounds=sess.compression_round_count, context_tokens=sess.context_tokens)
         saved_chars = max(
             0,
             len(str(pending["history_text"])) - len(str(pending["compressed"])),
@@ -346,26 +260,14 @@ async def _apply_pending_round_compress(state: InteractiveState) -> bool:
             if state.mascot_hooks is not None:
                 state.mascot_hooks.notify_context(pruned=True)
         except Exception as exc:
-            _diagnose(
-                state=state,
-                level="debug",
-                event_name="terminal.compress_mascot_failed",
-                message="Mascot context update failed",
-                error=exc,
-            )
+            _diagnose(state=state, level="debug", event_name="terminal.compress_mascot_failed", message="Mascot context update failed", error=exc)
 
         return True
     except Exception as exc:
         if getattr(state, "_round_compress_rounds", 0) == int(pending["rounds"]):
             state._round_compress_rounds = 0
 
-        _diagnose(
-            state=state,
-            level="warning",
-            event_name="terminal.compress_apply_failed",
-            message="Compression could not be applied",
-            error=exc,
-        )
+        _diagnose(state=state, level="warning", event_name="terminal.compress_apply_failed", message="Compression could not be applied", error=exc)
         _static(
             renderable=f"[{t(role='error')}]✗ {tr(key='autoprune.round_compress_failed', error=str(exc))}[/{t(role='error')}]"
         )
@@ -388,15 +290,9 @@ async def _maybe_auto_compress(state: InteractiveState) -> None:
         sess = state.session
         rounds = sess.message_count
         ctx_tokens = sess.context_tokens
-        every = int(
-            policy.profile_get(profile=profile, key="autoprune_compress_every_rounds", default=10)
-        )
-        at_tokens = int(
-            policy.profile_get(profile=profile, key="autoprune_compress_at_tokens", default=200_000)
-        )
-        safety_percent = int(
-            policy.profile_get(profile=profile, key="autoprune_safety_percent", default=90)
-        )
+        every = int(policy.profile_get(profile=profile, key="autoprune_compress_every_rounds", default=10))
+        at_tokens = int(policy.profile_get(profile=profile, key="autoprune_compress_at_tokens", default=200_000))
+        safety_percent = int(policy.profile_get(profile=profile, key="autoprune_safety_percent", default=90))
         ctx_limit = _context_window(state=state)
         base_round = getattr(state, "_last_compress_round", sess.compression_round_count)
         hit_rounds = (rounds - base_round) >= every
@@ -421,16 +317,10 @@ async def _maybe_auto_compress(state: InteractiveState) -> None:
             return
 
         _diagnose(
-            state=state,
-            level="info",
-            event_name="terminal.auto_compress_trigger",
+            state=state, level="info", event_name="terminal.auto_compress_trigger",
             message="Automatic compression triggered",
-            session_id=sess.id,
-            rounds=rounds,
-            context_tokens=ctx_tokens,
-            hit_rounds=hit_rounds,
-            hit_tokens=hit_tokens,
-            hit_percent=hit_percent,
+            session_id=sess.id, rounds=rounds, context_tokens=ctx_tokens,
+            hit_rounds=hit_rounds, hit_tokens=hit_tokens, hit_percent=hit_percent,
         )
         _static(renderable=f"[dim]⚙︎ {tr(key='autoprune.round_compress_start', n=rounds)}[/dim]")
 
@@ -442,9 +332,7 @@ async def _maybe_auto_compress(state: InteractiveState) -> None:
         if tail_index <= 0:
             return
 
-        history_text = state.frontend_maintenance.compression_source(
-            session=sess, tail_index=tail_index
-        )
+        history_text = state.frontend_maintenance.compression_source(session=sess, tail_index=tail_index)
 
         if not history_text.strip():
             return
@@ -461,13 +349,7 @@ async def _maybe_auto_compress(state: InteractiveState) -> None:
             name=f"autoprune-compress-{rounds}",
         )
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="warning",
-            event_name="terminal.auto_compress_failed",
-            message="Automatic compression failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="warning", event_name="terminal.auto_compress_failed", message="Automatic compression failed", error=exc)
         _static(
             renderable=f"[{t(role='error')}]✗ {tr(key='send.auto_compress_failed', error=str(exc))}[/{t(role='error')}]"
         )

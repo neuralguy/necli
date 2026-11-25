@@ -1,5 +1,6 @@
 ---
 name: research
+base: scout
 description: Gathers facts from the codebase and the web with concrete references
 ---
 

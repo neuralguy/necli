@@ -1,7 +1,7 @@
 import click
 
-from necli.core.models.tools import ToolResult
 from necli.interfaces.shared.formatting import format_tokens
+from necli.core.models.tools import ToolResult
 from necli.interfaces.shared.localization import format_duration
 
 
@@ -24,9 +24,7 @@ def emit_tool_progress(*, name: str, detail: str, result: ToolResult) -> None:
     click.echo(line, err=True)
 
 
-def summary_line(
-    *, duration: float, model_calls: int, tool_calls: int, input_tokens: int, output_tokens: int
-) -> str:
+def summary_line(*, duration: float, model_calls: int, tool_calls: int, input_tokens: int, output_tokens: int) -> str:
     """Format duration and token usage for one run"""
     return (
         f"✓ Worked {format_duration(seconds=duration)} "

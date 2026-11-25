@@ -47,9 +47,7 @@ class ToolMessage(BaseMessage):
 
     role = "tool"
 
-    def __init__(
-        self, content: Any = "", tool_call_id: str = "", name: str = "", **kwargs: Any
-    ) -> None:
+    def __init__(self, content: Any = "", tool_call_id: str = "", name: str = "", **kwargs: Any) -> None:
         """Initialize a tool result and its associated call identity"""
         super().__init__(content, **kwargs)
         self.tool_call_id = tool_call_id
@@ -61,13 +59,7 @@ class AIMessage(BaseMessage):
 
     role = "assistant"
 
-    def __init__(
-        self,
-        content: Any = "",
-        tool_calls: list | None = None,
-        usage_metadata: dict | None = None,
-        **kwargs: Any,
-    ) -> None:
+    def __init__(self, content: Any = "", tool_calls: list | None = None, usage_metadata: dict | None = None, **kwargs: Any) -> None:
         """Initialize assistant content, tool calls, and usage"""
         super().__init__(content, **kwargs)
         self.tool_calls: list = list(tool_calls or [])
@@ -77,14 +69,7 @@ class AIMessage(BaseMessage):
 class AIMessageChunk(AIMessage):
     """Accumulates streamed assistant fragments"""
 
-    def __init__(
-        self,
-        content: Any = "",
-        tool_calls: list | None = None,
-        tool_call_chunks: list | None = None,
-        usage_metadata: dict | None = None,
-        **kwargs: Any,
-    ) -> None:
+    def __init__(self, content: Any = "", tool_calls: list | None = None, tool_call_chunks: list | None = None, usage_metadata: dict | None = None, **kwargs: Any) -> None:
         """Initialize an assistant chunk and its partial tool calls"""
         super().__init__(content, tool_calls=tool_calls, usage_metadata=usage_metadata, **kwargs)
         self.tool_call_chunks: list = list(tool_call_chunks or [])
@@ -119,14 +104,7 @@ class AIMessageChunk(AIMessage):
         if not merged_calls:
             merged_calls = list(other.tool_calls or self.tool_calls or [])
 
-        return AIMessageChunk(
-            content=first_content + second_content,
-            tool_calls=merged_calls,
-            tool_call_chunks=merged_chunks,
-            usage_metadata=merged_usage,
-            additional_kwargs=merged_kwargs,
-            response_metadata=merged_metadata,
-        )
+        return AIMessageChunk(content=first_content + second_content, tool_calls=merged_calls, tool_call_chunks=merged_chunks, usage_metadata=merged_usage, additional_kwargs=merged_kwargs, response_metadata=merged_metadata)
 
 
 def _merge_tool_call_chunks(a: list, b: list) -> list:
@@ -179,13 +157,6 @@ def _tc_chunks_to_tool_calls(chunks: list) -> list:
         else:
             args = {}
 
-        result.append(
-            {
-                "id": chunk.get("id") or "",
-                "name": chunk.get("name") or "",
-                "args": args,
-                "type": "tool_call",
-            }
-        )
+        result.append({"id": chunk.get("id") or "", "name": chunk.get("name") or "", "args": args, "type": "tool_call"})
 
     return result

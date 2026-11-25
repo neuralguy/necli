@@ -1,56 +1,24 @@
 import json
 from pathlib import Path
 
-from necli.core.models.effects import ArtifactRef, ResourceEffect, ToolMetrics
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.core.models.effects import ArtifactRef, ResourceEffect, ToolMetrics
 
 
 def serialize_tool_call(*, call: ToolCall) -> dict:
     """Capture a tool invocation"""
-    return {
-        "id": call.id,
-        "command": call.command,
-        "tool_name": call.tool_name,
-        "args": dict(call.args),
-    }
+    return {"id": call.id, "command": call.command, "tool_name": call.tool_name, "args": dict(call.args)}
 
 
 def deserialize_tool_call(d: dict) -> ToolCall:
     """Restore a tool invocation"""
-    return ToolCall(
-        id=d.get("id", ""),
-        command=d.get("command", ""),
-        tool_name=d.get("tool_name", ""),
-        args=dict(d.get("args") or {}),
-    )
+    return ToolCall(id=d.get("id", ""), command=d.get("command", ""), tool_name=d.get("tool_name", ""), args=dict(d.get("args") or {}))
 
 
 def serialize_tool_result(*, result: ToolResult) -> dict:
     """Capture structured execution metadata"""
     output = result.to_dict()
-    output.update(
-        elapsed=result.elapsed,
-        full_content=result.full_content,
-        fatal=result.fatal,
-        source_call_id=result.source_call_id,
-        result_kind=result.result_kind,
-        data=dict(result.data),
-        effects=[
-            {
-                "kind": effect.kind,
-                "resource": effect.resource,
-                "start": effect.start,
-                "end": effect.end,
-                "metadata": dict(effect.metadata),
-            }
-            for effect in result.effects
-        ],
-        artifacts=[
-            {"kind": artifact.kind, "path": artifact.path, "summary": artifact.summary}
-            for artifact in result.artifacts
-        ],
-        metrics={"elapsed": result.metrics.elapsed, "retries": result.metrics.retries},
-    )
+    output.update(elapsed=result.elapsed, full_content=result.full_content, fatal=result.fatal, source_call_id=result.source_call_id, result_kind=result.result_kind, data=dict(result.data), effects=[{"kind": effect.kind, "resource": effect.resource, "start": effect.start, "end": effect.end, "metadata": dict(effect.metadata)} for effect in result.effects], artifacts=[{"kind": artifact.kind, "path": artifact.path, "summary": artifact.summary} for artifact in result.artifacts], metrics={"elapsed": result.metrics.elapsed, "retries": result.metrics.retries})
 
     if result.line_starts is not None:
         output["line_starts"] = list(result.line_starts)
@@ -74,22 +42,7 @@ def deserialize_tool_result(d: dict) -> ToolResult:
     if isinstance(record, dict):
         d = record["result"]
 
-    result = ToolResult(
-        name=d.get("name", "unknown"),
-        status=d.get("status", "ok"),
-        output=d.get("output", ""),
-        exit_code=int(d.get("exit_code") or 0),
-        command=d.get("command", ""),
-        elapsed=float(d.get("elapsed") or 0),
-        full_content=bool(d.get("full_content", False)),
-        fatal=bool(d.get("fatal", False)),
-        source_call_id=d.get("source_call_id", ""),
-        result_kind=d.get("result_kind", "text"),
-        data=d.get("data", {}),
-        effects=tuple(ResourceEffect(**effect) for effect in d.get("effects", [])),
-        artifacts=tuple(ArtifactRef(**artifact) for artifact in d.get("artifacts", [])),
-        metrics=ToolMetrics(**d.get("metrics", {})),
-    )
+    result = ToolResult(name=d.get("name", "unknown"), status=d.get("status", "ok"), output=d.get("output", ""), exit_code=int(d.get("exit_code") or 0), command=d.get("command", ""), elapsed=float(d.get("elapsed") or 0), full_content=bool(d.get("full_content", False)), fatal=bool(d.get("fatal", False)), source_call_id=d.get("source_call_id", ""), result_kind=d.get("result_kind", "text"), data=d.get("data", {}), effects=tuple(ResourceEffect(**effect) for effect in d.get("effects", [])), artifacts=tuple(ArtifactRef(**artifact) for artifact in d.get("artifacts", [])), metrics=ToolMetrics(**d.get("metrics", {})))
 
     if d.get("image_path"):
         result.image_path = Path(d["image_path"])
@@ -101,9 +54,7 @@ def deserialize_tool_result(d: dict) -> ToolResult:
         result.line_starts = [int(value) for value in d["line_starts"]]
 
     if isinstance(d.get("patch_changes"), list):
-        result.patch_changes = [
-            dict(change) for change in d["patch_changes"] if isinstance(change, dict)
-        ]
+        result.patch_changes = [dict(change) for change in d["patch_changes"] if isinstance(change, dict)]
 
     return result
 
@@ -119,14 +70,7 @@ def message_tool_calls(*, message) -> list[ToolCall]:
             if command == "shell":
                 command = str(call.get("args", {}).get("command") or command)
 
-            calls.append(
-                ToolCall(
-                    id=call.get("id", ""),
-                    command=command,
-                    tool_name=call["name"],
-                    args=call.get("args", {}),
-                )
-            )
+            calls.append(ToolCall(id=call.get("id", ""), command=command, tool_name=call["name"], args=call.get("args", {})))
 
         return calls
 
@@ -159,9 +103,7 @@ def parse_tool_calls_json(content: str) -> list[ToolCall]:
 
         if name == "shell":
             command = str(args.get("command") or name)
-        calls.append(
-            ToolCall(id=str(item.get("id") or ""), command=command, tool_name=name, args=args)
-        )
+        calls.append(ToolCall(id=str(item.get("id") or ""), command=command, tool_name=name, args=args))
 
     return calls
 
@@ -204,24 +146,7 @@ def parse_tool_results(text: str) -> list[ToolResult]:
         words = command.split(maxsplit=1)
         name = "shell"
 
-        if words and words[0] in {
-            "shell",
-            "read",
-            "grep",
-            "patch_file",
-            "create_file",
-            "docx",
-            "pptx",
-            "poll",
-            "skill",
-            "subagent",
-            "web_search",
-            "web_fetch",
-            "image_search",
-            "expand_tool_result",
-            "memory",
-            "lsp_references",
-        }:
+        if words and words[0] in {"shell", "read", "grep", "patch_file", "create_file", "docx", "pptx", "poll", "skill", "subagent", "web_search", "web_fetch", "image_search", "expand_tool_result", "memory", "lsp_references"}:
             name = words[0]
 
         status = "ok"
@@ -229,22 +154,12 @@ def parse_tool_results(text: str) -> list[ToolResult]:
         if exit_code:
             status = "error"
 
-        results.append(
-            ToolResult(
-                name=name,
-                status=status,
-                output=output.strip("\n"),
-                command=command,
-                exit_code=exit_code,
-            )
-        )
+        results.append(ToolResult(name=name, status=status, output=output.strip("\n"), command=command, exit_code=exit_code))
 
     return results
 
 
-def pair_tool_results(
-    *, pending_calls: list[ToolCall], results: list[ToolResult]
-) -> list[tuple[ToolCall, ToolResult]]:
+def pair_tool_results(*, pending_calls: list[ToolCall], results: list[ToolResult]) -> list[tuple[ToolCall, ToolResult]]:
     """Match results by source identity before legacy order"""
     pairs = []
 
@@ -261,11 +176,7 @@ def pair_tool_results(
             call = pending_calls.pop(0)
 
         if call is None:
-            call = ToolCall(
-                id=result.source_call_id,
-                command=result.command or result.name,
-                tool_name=result.name,
-            )
+            call = ToolCall(id=result.source_call_id, command=result.command or result.name, tool_name=result.name)
 
         pairs.append((call, result))
 

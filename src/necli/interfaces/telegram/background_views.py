@@ -15,14 +15,7 @@ from necli.interfaces.telegram.view_helpers import clip, escape_html, fit_head
 class TelegramBackgroundViews:
     """Own Telegram cards and refresh tasks for background processes"""
 
-    def __init__(
-        self,
-        *,
-        bridge: TelegramBridge,
-        localization: Localization,
-        processes: BackgroundProcessControl,
-        diagnostics: DiagnosticSink,
-    ) -> None:
+    def __init__(self, *, bridge: TelegramBridge, localization: Localization, processes: BackgroundProcessControl, diagnostics: DiagnosticSink) -> None:
         """Initialize injected dependencies and empty instance-owned state"""
         self.bridge = bridge
         self.localization = localization
@@ -45,12 +38,7 @@ class TelegramBackgroundViews:
 
             for result in results:
                 if isinstance(result, Exception):
-                    self.diagnostics.record(
-                        level="ERROR",
-                        event_name="telegram_background_view",
-                        message=str(result),
-                        values={},
-                    )
+                    self.diagnostics.record(level="ERROR", event_name="telegram_background_view", message=str(result), values={})
 
     def _on_event(self, snapshot: BackgroundJobSnapshot, event: str) -> None:
         """Handle lifecycle snapshots for a managed background process"""
@@ -80,13 +68,7 @@ class TelegramBackgroundViews:
 
     def _render(self, *, snapshot: BackgroundJobSnapshot) -> str:
         """Render a background process snapshot as Telegram HTML"""
-        labels = {
-            "running": "job_running",
-            "done": "job_done",
-            "error": "job_error",
-            "timeout": "job_timeout",
-            "cancelled": "job_cancelled",
-        }
+        labels = {"running": "job_running", "done": "job_done", "error": "job_error", "timeout": "job_timeout", "cancelled": "job_cancelled"}
         label = self.localization.t(key=f"tgm.{labels.get(snapshot.status, snapshot.status)}")
         end = snapshot.finished_at or time.monotonic()
         elapsed = max(0.0, end - snapshot.started_at)
@@ -99,19 +81,11 @@ class TelegramBackgroundViews:
         elif snapshot.status == "running":
             glyph = "⏳"
 
-        lines = [
-            f"<b>{self.localization.t(key='tgm.bg_started')}</b> · <code>{escape_html(value=snapshot.id)}</code>",
-            f"<pre>${escape_html(value=clip(text=snapshot.command, limit=400))}</pre>",
-            f"{glyph} {label} · {self.localization.format_duration(seconds=elapsed)}",
-        ]
-        output = self.processes.snapshot_job_output(
-            job_id=snapshot.id, max_chars=VIEW_OUTPUT_BUDGET
-        )
+        lines = [f"<b>{self.localization.t(key='tgm.bg_started')}</b> · <code>{escape_html(value=snapshot.id)}</code>", f"<pre>${escape_html(value=clip(text=snapshot.command, limit=400))}</pre>", f"{glyph} {label} · {self.localization.format_duration(seconds=elapsed)}"]
+        output = self.processes.snapshot_job_output(job_id=snapshot.id, max_chars=VIEW_OUTPUT_BUDGET)
 
         if output.strip() and output.strip() != "(no output)":
-            lines.append(
-                f"<pre>{escape_html(value=fit_head(text=output, budget=VIEW_OUTPUT_BUDGET, localization=self.localization))}</pre>"
-            )
+            lines.append(f"<pre>{escape_html(value=fit_head(text=output, budget=VIEW_OUTPUT_BUDGET, localization=self.localization))}</pre>")
 
         if snapshot.status == "running":
             lines.append(f"<i>{self.localization.t(key='tgm.bg_pinned')}</i>")
@@ -153,9 +127,7 @@ class TelegramBackgroundViews:
 
             if text != view["last_text"] and view["message_id"] is not None:
                 view["last_text"] = text
-                await self.bridge.edit_message_text_by_id(
-                    message_id=view["message_id"], text=text, reply_markup=None
-                )
+                await self.bridge.edit_message_text_by_id(message_id=view["message_id"], text=text, reply_markup=None)
 
     async def _finalize(self, *, job_id: str) -> None:
         """Update and summarize a completed background process"""
@@ -168,9 +140,7 @@ class TelegramBackgroundViews:
         message_id = view["message_id"]
 
         if message_id is not None:
-            await self.bridge.edit_message_text_by_id(
-                message_id=message_id, text=self._render(snapshot=snapshot), reply_markup=None
-            )
+            await self.bridge.edit_message_text_by_id(message_id=message_id, text=self._render(snapshot=snapshot), reply_markup=None)
             await self.bridge.unpin_message_by_id(message_id=message_id)
 
         if not self.bridge.is_running:
@@ -180,6 +150,4 @@ class TelegramBackgroundViews:
         output = self.processes.snapshot_job_output(job_id=job_id, max_chars=VIEW_OUTPUT_BUDGET)
         end = snapshot.finished_at or time.monotonic()
         elapsed = max(0.0, end - snapshot.started_at)
-        self.bridge.send(
-            text=f"<b>{self.localization.t(key=title)}</b> · <code>{escape_html(value=job_id)}</code> · {self.localization.t(key='tgm.exit_code', code=snapshot.exit_code)} · {self.localization.format_duration(seconds=elapsed)}\n<pre>${escape_html(value=clip(text=snapshot.command, limit=300))}</pre>\n<pre>{escape_html(value=fit_head(text=output, budget=VIEW_OUTPUT_BUDGET, localization=self.localization))}</pre>"
-        )
+        self.bridge.send(text=f"<b>{self.localization.t(key=title)}</b> · <code>{escape_html(value=job_id)}</code> · {self.localization.t(key='tgm.exit_code', code=snapshot.exit_code)} · {self.localization.format_duration(seconds=elapsed)}\n<pre>${escape_html(value=clip(text=snapshot.command, limit=300))}</pre>\n<pre>{escape_html(value=fit_head(text=output, budget=VIEW_OUTPUT_BUDGET, localization=self.localization))}</pre>")

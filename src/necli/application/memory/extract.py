@@ -1,9 +1,9 @@
 from datetime import datetime
 
-from necli.application.diagnostics import emit
 from necli.application.memory.service import is_pinned
-from necli.core.json_parser import extract_json
+from necli.application.diagnostics import emit
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.json_parser import extract_json
 from necli.core.ports.memory import MemoryRepository
 
 
@@ -148,19 +148,7 @@ def apply_memory_decisions(
 
                 repository.delete(path=source_path)
         except Exception as error:
-            emit(
-                sink=diagnostics,
-                level="warning",
-                event_name="memory.extract: action failed",
-                message=f"memory.extract: action for {target_name} failed",
-                values={"target": target_name, "exception": error},
-            )
+            emit(sink=diagnostics, level="warning", event_name="memory.extract: action failed", message=f"memory.extract: action for {target_name} failed", values={"target": target_name, "exception": error})
 
-    emit(
-        sink=diagnostics,
-        level="info",
-        event_name="memory.extract",
-        message=f"memory.extract: applied {changed}/{len(items)} decision(s)",
-        values={"changed": changed, "total": len(items)},
-    )
+    emit(sink=diagnostics, level="info", event_name="memory.extract", message=f"memory.extract: applied {changed}/{len(items)} decision(s)", values={"changed": changed, "total": len(items)})
     return changed

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Mapping
 
 from necli.core.models.effects import ArtifactRef, ContextRetention, ResourceEffect, ToolMetrics
 from necli.core.models.mode import AgentMode
@@ -50,7 +49,7 @@ class ToolResult:
     data: Mapping[str, JsonValue] = field(default_factory=dict)
     effects: tuple[ResourceEffect, ...] = ()
     artifacts: tuple[ArtifactRef, ...] = ()
-    metrics: ToolMetrics = field(default_factory=ToolMetrics)
+    metrics: ToolMetrics = ToolMetrics()
     source_call_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:

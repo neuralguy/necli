@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from necli.core.models.subagents import SubagentResult, SubagentTask
+from necli.application.agent.subagents.changes import changed_block
 
 
 def subagent_budgets(task_count: int) -> tuple[int, float]:
@@ -19,6 +20,7 @@ class TaskGraph:
     """Store zero-based dependencies for every task in an execution"""
 
     dependencies: tuple[frozenset[int], ...]
+    phases: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,8 +40,12 @@ class SubagentScheduler:
         waves: list[TaskWave] = []
 
         while remaining:
+            earliest_phase = min(graph.phases[index] for index in remaining) if graph.phases else 0
             ready = tuple(
-                index for index in sorted(remaining) if graph.dependencies[index] <= completed
+                index
+                for index in sorted(remaining)
+                if graph.dependencies[index] <= completed
+                and (not graph.phases or graph.phases[index] == earliest_phase)
             )
 
             if not ready:
@@ -86,7 +92,7 @@ class SubagentScheduler:
         if errors:
             raise ValueError("; ".join(errors))
 
-        graph = TaskGraph(dependencies=tuple(dependencies))
+        graph = TaskGraph(dependencies=tuple(dependencies), phases=tuple(task.phase_index for task in tasks))
         self.waves(graph=graph)
         return graph
 
@@ -94,6 +100,7 @@ class SubagentScheduler:
         self,
         task: SubagentTask,
         results: dict[int, SubagentResult],
+        tasks: Sequence[SubagentTask] | None = None,
     ) -> str:
         """Format completed predecessor results for a task prompt"""
         parts: list[str] = []
@@ -105,11 +112,18 @@ class SubagentScheduler:
             if result is None:
                 continue
 
-            body = (result.response or result.error or "").strip()
-
-            if not body:
-                continue
-
-            parts.append(f"--- Subagent {index + 1} result ---\n{body}")
+            source_role = tasks[index].role if tasks is not None else ""
+            if result.status == "failed" and source_role == "implement":
+                body = "Agent stopped before producing a valid final answer."
+            else:
+                body = (result.response or result.error or "").strip()
+            header = (
+                f"--- Subagent {index + 1} ({source_role}) status: {result.status} ---"
+                if tasks is not None else f"--- Subagent {index + 1} result ---"
+            )
+            segments = [header, body or "No final response."]
+            if source_role == "implement":
+                segments.append(changed_block(result.changed_ranges))
+            parts.append("\n".join(segments))
 
         return "\n\n".join(parts)

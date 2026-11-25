@@ -15,11 +15,7 @@ class LineStats:
 
     def __add__(self, other: "LineStats") -> "LineStats":
         """Combine line-count summaries"""
-        return LineStats(
-            modified=self.modified + other.modified,
-            added=self.added + other.added,
-            deleted=self.deleted + other.deleted,
-        )
+        return LineStats(modified=self.modified + other.modified, added=self.added + other.added, deleted=self.deleted + other.deleted)
 
 
 @dataclass(frozen=True)

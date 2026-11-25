@@ -192,7 +192,8 @@ def _text_layout(
         for line_runs in wrapped_runs:
             lines.append(
                 {
-                    "x": left + emu_to_px(value=paragraph.mar_l or 0, scale=scale),
+                    "x": left
+                    + emu_to_px(value=paragraph.mar_l or 0, scale=scale),
                     "y": cursor + default_size,
                     "height": line_height,
                     "runs": line_runs,
@@ -245,7 +246,9 @@ def _data_uri(document: PptxDocument, media_ref: str | None) -> str | None:
     return f"data:{mime};base64,{b64encode(s=data).decode(encoding='ascii')}"
 
 
-def _node(element: Element, viewport: dict[str, float], document: PptxDocument) -> dict[str, Any]:
+def _node(
+    element: Element, viewport: dict[str, float], document: PptxDocument
+) -> dict[str, Any]:
     """Convert one presentation model element into a renderer node"""
 
     scale = viewport["scale"]
@@ -298,11 +301,16 @@ def _node(element: Element, viewport: dict[str, float], document: PptxDocument) 
         )
     elif element.type == "group":
         node["children"] = [
-            _node(element=child, viewport=viewport, document=document) for child in element.children
+            _node(element=child, viewport=viewport, document=document)
+            for child in element.children
         ]
     elif element.type == "table":
-        node["columns"] = [emu_to_px(value=value, scale=scale) for value in element.col_widths]
-        node["rows"] = [emu_to_px(value=value, scale=scale) for value in element.row_heights]
+        node["columns"] = [
+            emu_to_px(value=value, scale=scale) for value in element.col_widths
+        ]
+        node["rows"] = [
+            emu_to_px(value=value, scale=scale) for value in element.row_heights
+        ]
         cells: list[list[dict[str, Any]]] = []
         for row_index, row in enumerate(element.rows):
             rendered_row: list[dict[str, Any]] = []
@@ -356,7 +364,9 @@ def build_render_slide(
     return {
         "slide_index": slide_index,
         "size": viewport,
-        "background": _fill(fill=slide.background or {"type": "solid", "color": "#FFFFFF"}),
+        "background": _fill(
+            fill=slide.background or {"type": "solid", "color": "#FFFFFF"}
+        ),
         "nodes": [
             _node(element=element, viewport=viewport, document=document)
             for element in slide.elements
@@ -364,7 +374,9 @@ def build_render_slide(
     }
 
 
-def _svg_style(fill: dict[str, Any], stroke: dict[str, Any] | None, opacity: float) -> str:
+def _svg_style(
+    fill: dict[str, Any], stroke: dict[str, Any] | None, opacity: float
+) -> str:
     """Convert renderer fill, stroke, and opacity properties into SVG attributes"""
 
     fill_type = fill.get("type")
@@ -376,9 +388,13 @@ def _svg_style(fill: dict[str, Any], stroke: dict[str, Any] | None, opacity: flo
         style = f'fill="{escape(s=fill.get("bg", "#FFFFFF"))}"'
 
     if stroke:
-        style += f' stroke="{escape(s=stroke["color"])}" stroke-width="{stroke["width"]:.2f}"'
+        style += (
+            f' stroke="{escape(s=stroke["color"])}" stroke-width="{stroke["width"]:.2f}"'
+        )
         if stroke.get("dash"):
-            dash = {"dash": "6 3", "dot": "2 3", "dashDot": "6 3 2 3"}.get(stroke["dash"], "")
+            dash = {"dash": "6 3", "dot": "2 3", "dashDot": "6 3 2 3"}.get(
+                stroke["dash"], ""
+            )
             if dash:
                 style += f' stroke-dasharray="{dash}"'
     else:
@@ -504,15 +520,11 @@ def _shape_svg(node: dict[str, Any], definitions: list[str]) -> str:
     elif geometry in {"triangle", "rtTriangle"}:
         element = f'<path d="M {x + width / 2:.3f} {y:.3f} L {x + width:.3f} {y + height:.3f} L {x:.3f} {y + height:.3f} Z" {style}/>'
     elif geometry in {"line", "straightConnector1"}:
-        element = (
-            f'<line x1="{x:.3f}" y1="{y:.3f}" x2="{x + width:.3f}" y2="{y + height:.3f}" {style}/>'
-        )
+        element = f'<line x1="{x:.3f}" y1="{y:.3f}" x2="{x + width:.3f}" y2="{y + height:.3f}" {style}/>'
     elif geometry == "diamond":
         element = f'<path d="M {x + width / 2:.3f} {y:.3f} L {x + width:.3f} {y + height / 2:.3f} L {x + width / 2:.3f} {y + height:.3f} L {x:.3f} {y + height / 2:.3f} Z" {style}/>'
     else:
-        element = (
-            f'<rect x="{x:.3f}" y="{y:.3f}" width="{width:.3f}" height="{height:.3f}" {style}/>'
-        )
+        element = f'<rect x="{x:.3f}" y="{y:.3f}" width="{width:.3f}" height="{height:.3f}" {style}/>'
 
     text = _text_svg(
         layout=node.get("text"),
@@ -619,7 +631,9 @@ def _chart_svg(node: dict[str, Any]) -> str:
     output = [
         f'<rect x="{box["x"]:.3f}" y="{box["y"]:.3f}" width="{box["width"]:.3f}" height="{box["height"]:.3f}" fill="#FFFFFF" stroke="#A0A0A0"/>'
     ]
-    values = [v for s in series for v in s.get("values", []) if isinstance(v, (int, float))]
+    values = [
+        v for s in series for v in s.get("values", []) if isinstance(v, (int, float))
+    ]
     max_value = max(values, default=1)
     if max_value == 0:
         max_value = 1
@@ -654,7 +668,8 @@ def _svg_node(node: dict[str, Any], definitions: list[str]) -> str:
 
     if node["type"] == "group":
         return "".join(
-            _svg_node(node=child, definitions=definitions) for child in node.get("children", [])
+            _svg_node(node=child, definitions=definitions)
+            for child in node.get("children", [])
         )
 
     if node["type"] == "table":
@@ -667,7 +682,9 @@ def _svg_node(node: dict[str, Any], definitions: list[str]) -> str:
     return f'<rect x="{box["x"]}" y="{box["y"]}" width="{box["width"]}" height="{box["height"]}" fill="#F3F4F6" stroke="#9CA3AF"/><text x="{box["x"] + 4}" y="{box["y"] + 16}" font-size="12" fill="#4B5563">{escape(s=node.get("kind", "unsupported"))}</text>'
 
 
-def render_svg(document: PptxDocument, slide_index: int, fit_width_px: int = 1280) -> str:
+def render_svg(
+    document: PptxDocument, slide_index: int, fit_width_px: int = 1280
+) -> str:
     """Return a complete SVG preview for one slide"""
 
     tree = build_render_slide(
@@ -680,7 +697,9 @@ def render_svg(document: PptxDocument, slide_index: int, fit_width_px: int = 128
     if tree["background"].get("type") == "solid":
         background = tree["background"].get("color", "#FFFFFF")
 
-    content: list[str] = [f'<rect width="100%" height="100%" fill="{escape(s=background)}"/>']
+    content: list[str] = [
+        f'<rect width="100%" height="100%" fill="{escape(s=background)}"/>'
+    ]
     for node in tree["nodes"]:
         content.append(_svg_node(node=node, definitions=definitions))
 
@@ -743,7 +762,9 @@ def _draw_text(
             x += draw.textlength(text=text, font=font)
 
 
-def _draw_node(draw: ImageDraw.ImageDraw, canvas: Image.Image, node: dict[str, Any]) -> None:
+def _draw_node(
+    draw: ImageDraw.ImageDraw, canvas: Image.Image, node: dict[str, Any]
+) -> None:
     """Draw one renderer node and nested children onto a Pillow raster canvas"""
 
     box = node["box"]
@@ -823,7 +844,9 @@ def _draw_node(draw: ImageDraw.ImageDraw, canvas: Image.Image, node: dict[str, A
         )
         if uri and uri.startswith(raster_prefixes):
             encoded = uri.partition(",")[2]
-            image = Image.open(fp=BytesIO(initial_bytes=b64decode(s=encoded))).convert(mode="RGBA")
+            image = Image.open(
+                fp=BytesIO(initial_bytes=b64decode(s=encoded))
+            ).convert(mode="RGBA")
             crop = node.get("src_rect")
             if crop:
                 left, top, right, bottom = _crop_fractions(crop=crop)
@@ -890,7 +913,9 @@ def _draw_node(draw: ImageDraw.ImageDraw, canvas: Image.Image, node: dict[str, A
 
                 draw.rectangle(
                     xy=(round(x), round(y), round(x + width), round(y + height)),
-                    fill=hex_to_rgba(color=cell.get("fill", {}).get("color", "#FFFFFF")),
+                    fill=hex_to_rgba(
+                        color=cell.get("fill", {}).get("color", "#FFFFFF")
+                    ),
                     outline=(107, 114, 128, 255),
                 )
                 _draw_text(

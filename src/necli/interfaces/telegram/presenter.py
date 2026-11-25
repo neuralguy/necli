@@ -9,10 +9,11 @@ from necli.core.models.agent_events import (
     PlanUpdated,
     RoundProgressEvent,
     StatusChanged,
-    StreamChunkReceived,
     SubagentProgressEvent,
+    SubagentWorkerRegistered,
     SubagentRunFinished,
     SubagentRunStarted,
+    StreamChunkReceived,
     ToolFinished,
 )
 from necli.core.models.planning import Plan
@@ -20,6 +21,7 @@ from necli.core.models.usage import cache_read_part, usage_parts
 from necli.core.ports.settings import SettingsPort
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
+from necli.interfaces.telegram.projection import TelegramProjection
 from necli.interfaces.telegram.event_mirror import (
     format_assistant,
     format_plan,
@@ -28,7 +30,6 @@ from necli.interfaces.telegram.event_mirror import (
     format_tool_result,
     format_user,
 )
-from necli.interfaces.telegram.projection import TelegramProjection
 
 
 class TelegramEventHandler:
@@ -58,7 +59,7 @@ class TelegramEventHandler:
             self.on_subagent_run(tracker=self.projection.active_subagent_run)
             return
 
-        if isinstance(event, (SubagentProgressEvent, SubagentRunFinished, RoundProgressEvent)):
+        if isinstance(event, (SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished, RoundProgressEvent)):
             return
 
         if isinstance(event, StreamChunkReceived):

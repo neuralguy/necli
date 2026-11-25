@@ -2,20 +2,19 @@ import json
 import shutil
 import time
 import uuid
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import necli.infrastructure.providers.model_catalog as app_models
-from necli.core.models.session import CompressionBoundary as CompressionRecord
-from necli.core.models.session import Message, SessionSnapshot
-from necli.core.ports.tokens import TokenCounter
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
+from necli.core.models.session import SessionSnapshot
+from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import safe_child_path
-from necli.infrastructure.persistence.atomic import atomic_write_json
-from necli.infrastructure.providers.pricing import ModelPricingCatalog
+from necli.core.models.session import CompressionBoundary as CompressionRecord, Message
 from necli.infrastructure.session.notes import save_session_notes
+from necli.core.ports.tokens import TokenCounter
 
 _SUMMARY_RAW = "_summary_raw"
 
@@ -197,7 +196,9 @@ def _save_history(session: Any, *, directory: Path) -> None:
         "last_provider_input": session.last_provider_input,
         "subagent_input_tokens": session.subagent_input_tokens,
         "subagent_output_tokens": session.subagent_output_tokens,
-        "subagent_cache_read_tokens": int(getattr(session, "subagent_cache_read_tokens", 0) or 0),
+        "subagent_cache_read_tokens": int(
+            getattr(session, "subagent_cache_read_tokens", 0) or 0
+        ),
         "subagent_runs": session.subagent_runs,
         "subagent_usage": session.subagent_usage,
     }
@@ -236,9 +237,7 @@ def _save_session(session: Any, *, directory: Path) -> None:
         raise
 
 
-def _load_from_dir(
-    session_dir: Path, *, session_factory: Callable, token_counter: TokenCounter
-) -> Any | None:
+def _load_from_dir(session_dir: Path, *, session_factory: Callable, token_counter: TokenCounter) -> Any | None:
     """Load and validate a session from its storage directory"""
     history_path = session_dir / "history.json"
 
@@ -280,9 +279,7 @@ def _load_from_dir(
             migrated = dict(raw)
 
             if migrated.get("tokens") is None:
-                migrated["tokens"] = token_counter.count(
-                    text=migrated.get("content", ""), model=migrated.get("model", "")
-                )
+                migrated["tokens"] = token_counter.count(text=migrated.get("content", ""), model=migrated.get("model", ""))
 
             session.messages.append(Message.from_dict(d=migrated))
     except (KeyError, TypeError, ValueError) as error:
@@ -357,9 +354,7 @@ def _load_from_dir(
     return session
 
 
-def _load_session(
-    session_id: str, *, root: Path, session_factory: Callable, token_counter: TokenCounter
-) -> Any | None:
+def _load_session(session_id: str, *, root: Path, session_factory: Callable, token_counter: TokenCounter) -> Any | None:
     """Resolve an exact or unique partial session identifier and load it"""
     key = session_id.strip()
 
@@ -372,14 +367,10 @@ def _load_session(
         return None
 
     if session_dir.is_dir():
-        return _load_from_dir(
-            session_dir=session_dir, session_factory=session_factory, token_counter=token_counter
-        )
+        return _load_from_dir(session_dir=session_dir, session_factory=session_factory, token_counter=token_counter)
 
     try:
-        dirs = [
-            d for d in root.iterdir() if d.is_dir() and safe_child_path(base=root, name=d.name) == d
-        ]
+        dirs = [d for d in root.iterdir() if d.is_dir() and safe_child_path(base=root, name=d.name) == d]
     except OSError:
         logger.debug(f"session.load: cannot list {root}", exc_info=True)
         return None
@@ -387,17 +378,13 @@ def _load_session(
     matches = [d for d in dirs if d.name.startswith(key)]
 
     if len(matches) == 1:
-        return _load_from_dir(
-            session_dir=matches[0], session_factory=session_factory, token_counter=token_counter
-        )
+        return _load_from_dir(session_dir=matches[0], session_factory=session_factory, token_counter=token_counter)
 
     if not matches:
         matches = [d for d in dirs if key in d.name]
 
         if len(matches) == 1:
-            return _load_from_dir(
-                session_dir=matches[0], session_factory=session_factory, token_counter=token_counter
-            )
+            return _load_from_dir(session_dir=matches[0], session_factory=session_factory, token_counter=token_counter)
 
     return None
 
@@ -506,9 +493,7 @@ def _history_context_tokens(data: dict, *, token_counter: TokenCounter) -> int:
     return active_tokens + compression_tokens
 
 
-def _get_context_tokens(
-    summary_data: dict, session_dir: Path, *, token_counter: TokenCounter
-) -> int:
+def _get_context_tokens(summary_data: dict, session_dir: Path, *, token_counter: TokenCounter) -> int:
     """Read the best available persisted context token count"""
     ctx = summary_data.get("context_tokens")
 
@@ -650,9 +635,7 @@ def _read_summary_from_history(session_dir: Path, *, token_counter: TokenCounter
         return None
 
 
-def _read_summary(
-    session_dir: Path, *, token_counter: TokenCounter, fast: bool = False
-) -> dict | None:
+def _read_summary(session_dir: Path, *, token_counter: TokenCounter, fast: bool = False) -> dict | None:
     """Read summary metadata from a session directory"""
     summary_path = session_dir / "summary.json"
 
@@ -670,9 +653,7 @@ def _read_summary(
         title = str(data.get("title", ""))
 
         if not fast and title.rstrip().endswith(("...", "…")):
-            history = _read_summary_from_history(
-                session_dir=session_dir, token_counter=token_counter
-            )
+            history = _read_summary_from_history(session_dir=session_dir, token_counter=token_counter)
 
             if history and history.get("title"):
                 title = history["title"]
@@ -681,9 +662,7 @@ def _read_summary(
             tokens = data.get("context_tokens", data.get("total_tokens", 0))
             cost = float(data.get("total_cost", 0.0) or 0.0)
         else:
-            tokens = _get_context_tokens(
-                summary_data=data, session_dir=session_dir, token_counter=token_counter
-            )
+            tokens = _get_context_tokens(summary_data=data, session_dir=session_dir, token_counter=token_counter)
             cost = _recalc_summary_total_cost(data=data)
 
         result = {
@@ -711,21 +690,14 @@ def _read_summary(
 
 
 def _enrich_summary(
-    info: dict,
-    data: dict,
-    root: Path,
-    *,
-    token_counter: TokenCounter,
-    prices: dict[str, tuple[float, float]] | None = None,
+    info: dict, data: dict, root: Path, *, token_counter: TokenCounter, prices: dict[str, tuple[float, float]] | None = None
 ) -> None:
     """Add expensive token, cost, and title data to summary metadata"""
     if prices is None:
         prices = {}
 
     session_dir = root / info["id"]
-    info["tokens"] = _get_context_tokens(
-        summary_data=data, session_dir=session_dir, token_counter=token_counter
-    )
+    info["tokens"] = _get_context_tokens(summary_data=data, session_dir=session_dir, token_counter=token_counter)
     info["cost"] = _recalc_summary_total_cost(data=data, prices=prices)
 
     if str(info.get("title", "")).rstrip().endswith(("...", "\u2026")):
@@ -735,9 +707,7 @@ def _enrich_summary(
             info["title"] = history["title"]
 
 
-def _list_sessions(
-    *, root: Path, token_counter: TokenCounter, limit: int = 20, fast: bool = False
-) -> list[dict]:
+def _list_sessions(*, root: Path, token_counter: TokenCounter, limit: int = 20, fast: bool = False) -> list[dict]:
     """List non-empty persisted sessions with newest activity first"""
     sessions = []
 
@@ -773,9 +743,7 @@ def _list_sessions(
         data = info.pop(_SUMMARY_RAW, None)
 
         if not fast and data is not None:
-            _enrich_summary(
-                info=info, data=data, root=root, prices=prices, token_counter=token_counter
-            )
+            _enrich_summary(info=info, data=data, root=root, prices=prices, token_counter=token_counter)
 
     return sessions
 
@@ -812,9 +780,7 @@ def _ensure_model_stats(stats: dict, model: str) -> dict:
     return stats["by_model"][model]
 
 
-def _get_period_statistics_from_history(
-    days: int, *, root: Path, usage_iterator: Callable, token_counter: TokenCounter
-) -> dict:
+def _get_period_statistics_from_history(days: int, *, root: Path, usage_iterator: Callable, token_counter: TokenCounter) -> dict:
     """Calculate statistics for recent activity from persisted histories"""
     stats = _empty_statistics(days=days)
     cutoff = time.time() - days * 86400
@@ -1009,15 +975,11 @@ def _get_period_statistics_from_history(
     return stats
 
 
-def _get_statistics(
-    *, root: Path, usage_iterator: Callable, token_counter: TokenCounter, days: int | None = None
-) -> dict:
+def _get_statistics(*, root: Path, usage_iterator: Callable, token_counter: TokenCounter, days: int | None = None) -> dict:
     """Calculate all-time or period session statistics"""
 
     if days is not None:
-        return _get_period_statistics_from_history(
-            days=days, root=root, usage_iterator=usage_iterator, token_counter=token_counter
-        )
+        return _get_period_statistics_from_history(days=days, root=root, usage_iterator=usage_iterator, token_counter=token_counter)
 
     stats = _empty_statistics()
     prices: dict[str, tuple[float, float]] = {}
@@ -1116,16 +1078,7 @@ def _get_statistics(
 class JsonSessionRepository:
     """Persist snapshots and query existing session JSON histories"""
 
-    def __init__(
-        self,
-        *,
-        root: Path,
-        session_factory: Callable,
-        snapshot_factory: Callable,
-        aggregate_factory: Callable,
-        usage_iterator: Callable,
-        token_counter: TokenCounter,
-    ):
+    def __init__(self, *, root: Path, session_factory: Callable, snapshot_factory: Callable, aggregate_factory: Callable, usage_iterator: Callable, token_counter: TokenCounter):
         """Store the session root and injected aggregate codec operations"""
         self.root = root
         self.session_factory = session_factory
@@ -1138,15 +1091,7 @@ class JsonSessionRepository:
         """Rename a new session from its first user request"""
         pieces = session_id.split("_")
 
-        if (
-            len(pieces) != 3
-            or len(pieces[0]) != 8
-            or len(pieces[1]) != 6
-            or len(pieces[2]) != 6
-            or not pieces[0].isdecimal()
-            or not pieces[1].isdecimal()
-            or any(char not in "0123456789abcdef" for char in pieces[2])
-        ):
+        if len(pieces) != 3 or len(pieces[0]) != 8 or len(pieces[1]) != 6 or len(pieces[2]) != 6 or not pieces[0].isdecimal() or not pieces[1].isdecimal() or any(char not in "0123456789abcdef" for char in pieces[2]):
             return session_id
 
         characters = []
@@ -1190,12 +1135,7 @@ class JsonSessionRepository:
 
     def load(self, *, session_id: str) -> SessionSnapshot | None:
         """Load and migrate an exact or unique partial session identifier"""
-        session = _load_session(
-            session_id=session_id,
-            root=self.root,
-            session_factory=self.session_factory,
-            token_counter=self.token_counter,
-        )
+        session = _load_session(session_id=session_id, root=self.root, session_factory=self.session_factory, token_counter=self.token_counter)
 
         if session is None:
             return None
@@ -1204,22 +1144,13 @@ class JsonSessionRepository:
 
     def save(self, *, snapshot: SessionSnapshot) -> None:
         """Persist a canonical snapshot and derived summaries"""
-        session = self.aggregate_factory(
-            snapshot=snapshot, pricing=ModelPricingCatalog(), token_counter=self.token_counter
-        )
+        session = self.aggregate_factory(snapshot=snapshot, pricing=ModelPricingCatalog(), token_counter=self.token_counter)
         _save_session(session=session, directory=self.location(session_id=snapshot.session_id))
 
     def list_sessions(self, *, limit: int = 20, fast: bool = False) -> list[dict]:
         """List persisted non-empty sessions"""
-        return _list_sessions(
-            root=self.root, limit=limit, fast=fast, token_counter=self.token_counter
-        )
+        return _list_sessions(root=self.root, limit=limit, fast=fast, token_counter=self.token_counter)
 
     def get_statistics(self, *, days: int | None = None) -> dict:
         """Calculate persisted usage statistics"""
-        return _get_statistics(
-            root=self.root,
-            days=days,
-            usage_iterator=self.usage_iterator,
-            token_counter=self.token_counter,
-        )
+        return _get_statistics(root=self.root, days=days, usage_iterator=self.usage_iterator, token_counter=self.token_counter)

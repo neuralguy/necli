@@ -3,6 +3,33 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+
+## [3.1.0] — 2026-10-11
+
+Version 3.1 redesigns subagent delegation around distinct agent and swarm contracts, explicit acceptance criteria, automatic isolated integration, and independent review of the combined result
+
+### Added
+
+- **Mode-specific delegation contracts** provide one bounded task in agent mode and phased workflows in swarm mode. Headless runs accept `--mode agent|swarm`, and delegation requires loading the subagents skill for the current mode
+- **Acceptance-driven workflows** require criteria for implementation tasks and a directly dependent verify task for every swarm implementation. Explicit dependencies automatically forward completed reports, while larger phases require a shared brief
+- **Automatic integration workers** merge isolated implementation branches into separate dependency and final integration worktrees without changing the user's checkout. A distinct integration verifier reviews the combined code before publication
+- **Cross-run integration handoff** resumes the latest published integration revision by default, supports an explicit restart from the checkout HEAD, and uses compare-and-swap publication to prevent concurrent runs from overwriting each other's handoff
+- **Runtime change reports and recovery artifacts** provide changed-file line ranges to successors and preserve unfinished worktrees on cancellation or uncertain cleanup, with `recovery.json` and `RECOVERY.md` for manual recovery. Existing startup retention still applies to old run directories
+
+### Changed
+
+- **Built-in roles are now scout, implement and verify**, with merge reserved for automatic orchestration. Scout and verify default to the helper model, while implement and merge use the main model. An explicit `model:"main"` selects the current main model
+- **Custom roles inherit a declared base contract** through `base: scout|implement|verify` in `AGENT.md` and are selected by name in the task's `role` field. Presets are snapshotted before execution, and optional output headings cannot remove mandatory verification sections
+- **Phases are execution barriers, not implicit dependencies**. Global one-based `depends_on` indexes must reference earlier phases, and only explicit dependencies transfer results or implementation workspaces
+- **Worker capabilities and final-answer contracts are enforced centrally**, with role-specific tools, bounded correction prompts for malformed final reports, and separate failed, error and skipped outcomes
+- **Bundled delegation instructions, README, reference documentation and `/agents` help** now describe the redesigned roles, model routing, schemas, isolation and integration behavior
+
+### Fixed
+
+- Removed repeated structural argument validation from the task parser. Shared JSON Schema validation now owns types, required and unknown fields, nonblank text, dependency uniqueness and conditional brief/isolation requirements, while the parser retains runtime role and cross-task checks
+- Restricted direct Git use to explicit merge-role command forms in the assigned integration worktree, rejecting history rewriting, autostash, unlisted options, alternate directories, shell chaining and expansion. This command filter is defense in depth, not a sandbox against arbitrary scripts
+- Preserved existing worktree directories and branches when run identifiers collide, and avoided force-deleting unmerged stale branches during cleanup
+
 ## [3.0.0] — 2026-10-10
 
 Version 3.0 migrates the runtime to Clean Architecture, adds persistent mentor review and Telegram desktop control, replaces the bundled ChatGPT model catalog with live discovery, and improves subagent observability, provider configuration, and session reliability
@@ -35,9 +62,6 @@ Version 3.0 migrates the runtime to Clean Architecture, adds persistent mentor r
 - **The Telegram reply keyboard hides after a selection** and places the silent-mode toggle first
 - **Agent, mentor, and subagent instructions were revised** around focused delegation, verification, tool usage, and task completion, including updates to the bundled subagents skill
 - **Repository ignore rules were updated** to ignore `pytest.ini` and stop ignoring `.prev_git` and `.claude` directories
-- **Release metadata and documentation were updated for 3.0.0**, including the package version and lockfile, the rewritten architecture and implementation guide in `DOCS.md`, the architecture summary in `README.md`, and package/console launch examples in both READMEs
-- **Tracked verification coverage was extended** with package installation and resource-boundary checks, headless execution and command-composition tests, shared contract checks, and MCP lifecycle, SDK stdio, and timeout integration tests
-- **Local verification fixtures were corrected outside the tracked release tree**: nested pytest explicitly selects the architecture test, MCP fixtures expose SDK 2.x Python field names, and the PTY timer test recognizes partial ANSI redraws. The architecture checker permits only the exact deferred Telegram frontend import, with tests rejecting broader exceptions. These files remain ignored by Git and are not included in the release commit
 
 ### Fixed
 
@@ -60,7 +84,6 @@ Version 3.0 migrates the runtime to Clean Architecture, adds persistent mentor r
 - Removed fuzzy and whitespace-approximate matching from `patch_file`
 - Removed `promote_reasoning_fallback`, so provider reasoning is no longer promoted into the final answer when response content is empty
 - Removed the bundled ChatGPT OAuth model catalog and its hardcoded model names, context sizes, and reference API prices
-- Removed the top-level `tasks[]` form from the subagent tool schema and corrected action-specific schema requirements. Delegation now uses a single `prompt` or `phases[]`, with tasks nested inside each phase
 
 ## [2.0.0] — 2026-09-17
 
@@ -102,7 +125,7 @@ Version 2.0 is a major internal and user-facing overhaul: the runtime now uses n
 - **PPTX creation, editing, parsing, and rendering were consolidated under the packaged `pptx_engine`.** Operation schemas now validate required slide, element, image, table, crop, opacity, movement, and size fields before execution.
 - **Background execution has run-scoped delivery.** Shell jobs use bounded head/tail output buffers, chunked binary reads, throttled UI invalidation, cancellable live rows and overlays, and a shared wake-up channel for shell and subagent results; oversized completion notices remain expandable through the receiving run’s result cache.
 - **Subagent orchestration and display were strengthened.** DAG phases use dedicated scheduler models, progress updates refresh once per second, each task exposes live token usage and cancellation, independently attached subagents name their model and split cache, input, and output counts in the same `c ↑ ↓` form as the input status line, completed results reach the main agent reliably, and subagent usage contributes to session and status totals.
-- **The subagent system was simplified.** The duplicate sync entry point, orchestrator facade, legacy progress log, `items`/`stages` pipeline templates, progress-only reply heuristic, and per-task `mode` are gone: delegation is `prompt`, `tasks[]`, or `phases[]` with optional presets from `/agents`. Subagents share one streamed model-call path with a single silent retry, tiered context/wall-clock budgets (500k tokens and one hour for a single subagent, 1M tokens and two hours for phased runs, no iteration cap), run-dir-scoped progress and scratchpad paths, and a minimal system prompt (project `AGENTS.md` plus preset, without skills catalog, MCP listing, or memory). The bundled presets are now `research`, `implement`, and `audit`.
+- **The subagent system was simplified.** The duplicate sync entry point, orchestrator facade, legacy progress log, `items`/`stages` pipeline templates, progress-only reply heuristic, and per-task `mode` are gone: delegation is `prompt` or `phases[]` with optional presets from `/agents`. Subagents share one streamed model-call path with a single silent retry, tiered context/wall-clock budgets (500k tokens and one hour for a single subagent, 1M tokens and two hours for phased runs, no iteration cap), run-dir-scoped progress and scratchpad paths, and a minimal system prompt (project `AGENTS.md` plus preset, without skills catalog, MCP listing, or memory). The bundled presets are now `research`, `implement`, and `audit`.
 - **Queued input preserves message boundaries.** Messages submitted during a turn run sequentially as separate turns, appear as up to three graduated cards, and can be recalled one at a time into a reversible draft stack rather than being merged into one request.
 - **`Ctrl+X` cancels live work.** It stops the focused background or subagent row, the job shown in an overlay, or all cancellable rows when none is focused, and interrupted work is recorded visibly.
 - **Session replay is more complete.** Resumed sessions print their full visible history, while `Ctrl+O` reconstructs the current session in compact or expanded form and is disabled during unsafe reasoning-stream redraws.

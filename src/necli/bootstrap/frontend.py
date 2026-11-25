@@ -1,10 +1,6 @@
 from collections.abc import Callable
 
-from necli.application.frontend.dependencies import (
-    FrontendAgentRun,
-    ModeChangedCallback,
-    ModelChangedCallback,
-)
+from necli.application.frontend.dependencies import FrontendAgentRun, ModelChangedCallback, ModeChangedCallback
 from necli.application.frontend.runtime import FrontendRuntimeService
 from necli.application.frontend.session_service import FrontendSessionService
 from necli.application.sessions.service import SessionService

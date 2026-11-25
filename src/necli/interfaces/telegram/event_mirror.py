@@ -5,9 +5,7 @@ import html
 try:
     from chatgpt_md_converter import telegram_format
 except ModuleNotFoundError as error:
-    if error.name != "chatgpt_md_converter" and not (error.name or "").startswith(
-        "chatgpt_md_converter."
-    ):
+    if error.name != "chatgpt_md_converter" and not (error.name or "").startswith("chatgpt_md_converter."):
         raise
     telegram_format = None
 
@@ -37,6 +35,7 @@ _TG_EMOJI_OVERRIDES = {
     "expand_tool_result": "🔎",
     "memory": "🧠",
 }
+
 
 
 def tool_label_with_emoji(tool_name: str) -> str:
@@ -213,7 +212,9 @@ def format_plan(plan: Plan) -> str:
         if title.startswith(icon):
             title = title[len(icon) :].lstrip()
 
-        lines.append(f"{icon} <b>{index}.</b> {html_escape(text=trunc(text=title, limit=200))}")
+        lines.append(
+            f"{icon} <b>{index}.</b> {html_escape(text=trunc(text=title, limit=200))}"
+        )
 
     return "\n".join(lines)
 
@@ -249,9 +250,7 @@ def format_assistant(
     if body:
         # Markdown conversion is optional; when unavailable, escape all HTML
         # instead of leaking untrusted model text into Telegram parse mode.
-        rendered = (
-            telegram_format(text=body) if telegram_format is not None else html_escape(text=body)
-        )
+        rendered = telegram_format(text=body) if telegram_format is not None else html_escape(text=body)
     else:
         rendered = "[Interrupted]"
 

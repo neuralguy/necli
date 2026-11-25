@@ -12,9 +12,7 @@ def normalize_grapheme_styles(text: Text, *, console: Console) -> Text:
     position = 0
 
     for grapheme in iter_graphemes(text.plain):
-        normalized.append(
-            grapheme, style=text.get_style_at_offset(console=console, offset=position)
-        )
+        normalized.append(grapheme, style=text.get_style_at_offset(console=console, offset=position))
         position += len(grapheme)
 
     return normalized

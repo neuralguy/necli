@@ -1,21 +1,19 @@
 import json
 import re
 
-from rich.text import Text
-
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.tokens import TokenCounter
+from necli.interfaces.shared.localization import Localization
+from rich.text import Text
+
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.formatting import format_tokens
 from necli.interfaces.cli.ui.text_layout import clip_visible
 from necli.interfaces.cli.ui.text_styles import styled_count_text
-from necli.interfaces.shared.localization import Localization
 
 
-def result_list_preview(
-    *, result: ToolResult, expanded: bool, ui: UiDependencies
-) -> list[Text] | None:
+def result_list_preview(*, result: ToolResult, expanded: bool, ui: UiDependencies) -> list[Text] | None:
     """Build bounded Rich preview rows for a result list"""
     rows = [line for line in result.output.rstrip("\n").split("\n") if line.strip()]
 
@@ -27,22 +25,11 @@ def result_list_preview(
     else:
         shown = rows[:2]
 
-    out = [
-        Text(text=f"      {line.strip()}", style=t(role="dim_text", settings=ui.settings))
-        for line in shown
-    ]
+    out = [Text(text=f"      {line.strip()}", style=t(role="dim_text", settings=ui.settings)) for line in shown]
     remaining = len(rows) - len(shown)
 
     if remaining:
-        out.append(
-            styled_count_text(
-                message=ui.localization.t(key="compact.more_lines", n=remaining),
-                n=remaining,
-                prefix="        ",
-                base_style=f"italic {t(role='dim_text', settings=ui.settings)}",
-                number_style=f"bold {t(role='info', settings=ui.settings)}",
-            )
-        )
+        out.append(styled_count_text(message=ui.localization.t(key="compact.more_lines", n=remaining), n=remaining, prefix="        ", base_style=f"italic {t(role='dim_text', settings=ui.settings)}", number_style=f"bold {t(role='info', settings=ui.settings)}"))
 
     return out
 
@@ -63,9 +50,7 @@ def format_elapsed(elapsed: float, *, localization: Localization) -> str:
     return " " + localization.format_duration(seconds=elapsed, decimal_seconds=True)
 
 
-def format_tool_tokens(
-    call: ToolCall | None, result: ToolResult, *, token_counter: TokenCounter
-) -> str:
+def format_tool_tokens(call: ToolCall | None, result: ToolResult, *, token_counter: TokenCounter) -> str:
     """Format aggregate tool-result token usage"""
     read_tools = {
         "read",
@@ -180,9 +165,7 @@ def compact_title_text(
             arg_disp = f"{combined_read_count} files"
 
     search_queries = args.get("queries")
-    grouped_search = (
-        tool_name == "web_search" and isinstance(search_queries, list) and len(search_queries) > 1
-    )
+    grouped_search = tool_name == "web_search" and isinstance(search_queries, list) and len(search_queries) > 1
 
     if grouped_search:
         arg_disp = ""

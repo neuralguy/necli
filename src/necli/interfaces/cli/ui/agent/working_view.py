@@ -8,12 +8,12 @@ from typing import Any
 from rich.console import Group
 from rich.text import Text
 
-from necli.core.models.usage import cache_read_part, usage_parts
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.core.models.usage import cache_read_part, usage_parts
 from necli.interfaces.cli.ui.formatting import format_tokens as _fmt_tokens
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.text_layout import clip_visible
 
 _FINISH_WORKED = "worked"
@@ -204,9 +204,7 @@ class WorkingRound:
         """Report the larger declared or observed tool-call count"""
         return max(self.declared_calls, len(self.calls))
 
-    def set_retry_status(
-        self, attempt: int, total: int, error: Exception | str | None = None
-    ) -> None:
+    def set_retry_status(self, attempt: int, total: int, error: Exception | str | None = None) -> None:
         """Display the active retry attempt and its explanation"""
         if not self.active:
             return
@@ -265,9 +263,7 @@ class WorkingRound:
         self.token_estimate = 0
         self.invalidate()
 
-    def add_subagent_usage(
-        self, input_tokens: int, output_tokens: int, cache_read_tokens: int = 0
-    ) -> None:
+    def add_subagent_usage(self, input_tokens: int, output_tokens: int, cache_read_tokens: int = 0) -> None:
         """Add billed tokens reported by a subagent response"""
         self.input_tokens += input_tokens
         self.output_tokens += output_tokens
@@ -376,11 +372,7 @@ class WorkingRound:
             live_outcome = self._interrupt_outcome()
 
             if live_outcome != _FINISH_WORKED:
-                header = _finished_header(
-                    elapsed=self.elapsed,
-                    outcome=live_outcome,
-                    stopping=live_outcome == _FINISH_STOPPED,
-                )
+                header = _finished_header(elapsed=self.elapsed, outcome=live_outcome, stopping=live_outcome == _FINISH_STOPPED)
             elif self.waiting:
                 header = _waiting_header(elapsed=self.elapsed)
             else:
@@ -458,14 +450,8 @@ class WorkingRound:
                     {
                         key: summary[key]
                         for key in (
-                            "elapsed",
-                            "ai_requests",
-                            "calls",
-                            "cache_read_tokens",
-                            "input_tokens",
-                            "output_tokens",
-                            "output_estimated",
-                            "outcome",
+                            "elapsed", "ai_requests", "calls", "cache_read_tokens",
+                            "input_tokens", "output_tokens", "output_estimated", "outcome",
                         )
                     },
                     ensure_ascii=False,

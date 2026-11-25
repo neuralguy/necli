@@ -11,8 +11,8 @@ from prompt_toolkit.application.current import get_app_or_none
 from rich.console import Console, Group
 from rich.text import Text
 
-from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
 from necli.interfaces.cli.ui.rendering import _raw_ends_blank, _renderable_ends_blank
 from necli.interfaces.cli.ui.rows import RowGroup
 from necli.interfaces.cli.ui.text_layout import clip_visible
@@ -34,7 +34,9 @@ def _render_mascot_markdown(text: str, width: int) -> list[list[tuple[str, str]]
         emoji=False,
         legacy_windows=False,
     )
-    segments = console.render(ResponseMarkdown(text), console.options.update_width(width))
+    segments = console.render(
+        ResponseMarkdown(text), console.options.update_width(width)
+    )
 
     lines: list[list[tuple[str, str]]] = [[]]
 
@@ -160,7 +162,8 @@ class ShellOutputMixin:
             ordered.append("plan")
 
         parts = [
-            (key, self.bridge.to_ansi(self._resolve(value=dynamic[key]), w)) for key in ordered
+            (key, self.bridge.to_ansi(self._resolve(value=dynamic[key]), w))
+            for key in ordered
         ]
         chunks: list[str] = []
 
@@ -411,7 +414,11 @@ class ShellOutputMixin:
 
     def _queue_edit_hint(self) -> str:
         """Return the queued-message edit hint when applicable"""
-        if self.overlay is not None or self.input_buffer.text or not self._queued_messages:
+        if (
+            self.overlay is not None
+            or self.input_buffer.text
+            or not self._queued_messages
+        ):
             return ""
 
         return tr(key="queue.edit_hint")
@@ -535,7 +542,11 @@ class ShellOutputMixin:
 
         agents = sum(group.summary_count for group in hidden if group.kind == "agent")
         tasks = sum(group.summary_count for group in hidden if group.kind == "task")
-        other = sum(group.summary_count for group in hidden if group.kind not in ("agent", "task"))
+        other = sum(
+            group.summary_count
+            for group in hidden
+            if group.kind not in ("agent", "task")
+        )
 
         if agents and tasks:
             return tr(key="rows.more_both", agents=agents, tasks=tasks)

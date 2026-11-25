@@ -83,12 +83,7 @@ class AgentQueue:
             try:
                 self._on_change()
             except Exception as exc:
-                self._diagnostics.record(
-                    level="debug",
-                    event_name="queue.on_change_failed",
-                    message="Queue change callback failed",
-                    values={"error": repr(exc)},
-                )
+                self._diagnostics.record(level="debug", event_name="queue.on_change_failed", message="Queue change callback failed", values={"error": repr(exc)})
 
     def pending_message_texts(self) -> list[str]:
         """Return queued user messages and commands that have not entered a running batch"""
@@ -173,24 +168,14 @@ class AgentQueue:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self._diagnostics.record(
-                    level="error",
-                    event_name="queue.turn_failed",
-                    message="Agent queue turn failed",
-                    values={"error": repr(exc)},
-                )
+                self._diagnostics.record(level="error", event_name="queue.turn_failed", message="Agent queue turn failed", values={"error": repr(exc)})
                 # Never hide an unhandled turn error in a diagnostics file while
                 # leaving the user staring at an idle prompt.
                 if self._on_error is not None:
                     try:
                         self._on_error(exc)
                     except Exception as display_error:
-                        self._diagnostics.record(
-                            level="error",
-                            event_name="queue.error_display_failed",
-                            message="Could not show queue failure",
-                            values={"error": repr(display_error)},
-                        )
+                        self._diagnostics.record(level="error", event_name="queue.error_display_failed", message="Could not show queue failure", values={"error": repr(display_error)})
             finally:
                 if not self.pending:
                     self.busy = False
@@ -213,3 +198,5 @@ class AgentQueue:
 
             with contextlib.suppress(asyncio.CancelledError):
                 await self._worker_task
+
+

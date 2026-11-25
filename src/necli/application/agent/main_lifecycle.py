@@ -1,26 +1,26 @@
-from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Callable
 
 from necli.application.agent.context import AgentContext
-from necli.application.agent.engine import PreparedAgentTurn
+from necli.core.models.agent_events import PlanUpdated
+from necli.application.agent.messages import build_first_message
+from necli.core.models.agent import TurnResult, TurnState
 from necli.application.agent.headless_services import HeadlessTurnState
 from necli.application.agent.interactive_services import InteractiveServices
-from necli.application.agent.loop_kernel import LoopOutcome, RunBudget, ToolCatalogView
-from necli.application.agent.main_policies import ContinuationFactory, ModelDelivery
-from necli.application.agent.messages import build_first_message
-from necli.application.agent.requests import AgentRunRequest
-from necli.application.agent.turn import mark_background_wait
-from necli.application.agent.working import begin_working_round, continue_working_round
-from necli.application.prompts.context import format_conversation_context
 from necli.application.sessions.service import SessionService
 from necli.application.sessions.session import Session
-from necli.core.models.agent import TurnResult, TurnState
-from necli.core.models.agent_events import PlanUpdated
+from necli.application.agent.turn import mark_background_wait
+from necli.application.agent.working import begin_working_round, continue_working_round
+from necli.application.agent.engine import PreparedAgentTurn
+from necli.application.agent.loop_kernel import LoopOutcome, RunBudget, ToolCatalogView
+from necli.application.agent.requests import AgentRunRequest
+from necli.application.agent.main_policies import ModelDelivery, ContinuationFactory
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput, ModelRequest
-from necli.core.ports.background import BackgroundManager
-from necli.core.ports.hooks import HookPort
 from necli.core.ports.model import ModelConversation
+from necli.core.ports.hooks import HookPort
+from necli.core.ports.background import BackgroundManager
+from necli.application.prompts.context import format_conversation_context
 
 
 def start_working_round(*, ctx, model, background_resume):
@@ -61,11 +61,7 @@ class MainLifecycle:
         if self.session is not None:
             location = self.session_service.location(session=self.session, create=True)
 
-            if (
-                ctx.session_id
-                and ctx.session_id != self.session.id
-                and ctx.plan_service is not None
-            ):
+            if ctx.session_id and ctx.session_id != self.session.id and ctx.plan_service is not None:
                 ctx.plan_service.relocate(directory=location)
 
             ctx.plan_dir = str(location)
@@ -104,18 +100,10 @@ class MainLifecycle:
             if self.session is not None:
                 session_dir = str(self.session_service.location(session=self.session))
 
-            message = await build_first_message(
-                user_text=user_message,
-                history=request.history,
-                session_dir=session_dir,
-                context=ctx,
-                format_context=format_conversation_context,
-            )
+            message = await build_first_message(user_text=user_message, history=request.history, session_dir=session_dir, context=ctx, format_context=format_conversation_context)
 
         if self.working_round is not None:
-            self.working_round(
-                ctx=ctx, model=self.model, background_resume=request.background_resume
-            )
+            self.working_round(ctx=ctx, model=self.model, background_resume=request.background_resume)
 
         adapter = await self.delivery.create(
             canonical_request=ModelRequest(
@@ -130,19 +118,8 @@ class MainLifecycle:
             model=self.model,
             session=self.session,
         )
-        self.services = self.continuation(
-            adapter=adapter,
-            context=ctx,
-            conversation=self.conversation,
-            execute_batch=self.execute_batch,
-            hooks=self.hooks,
-            background=self.background,
-        )
-        return PreparedAgentTurn(
-            profile=self.services.profile(),
-            catalog=ToolCatalogView(get_schemas=self.services.get_schemas),
-            budget=RunBudget(max_iterations=None),
-        )
+        self.services = self.continuation(adapter=adapter, context=ctx, conversation=self.conversation, execute_batch=self.execute_batch, hooks=self.hooks, background=self.background)
+        return PreparedAgentTurn(profile=self.services.profile(), catalog=ToolCatalogView(get_schemas=self.services.get_schemas), budget=RunBudget(max_iterations=None))
 
     def finish(self, *, request: AgentRunRequest, outcome: LoopOutcome) -> TurnResult:
         """Return the prepared policy's completed turn result"""

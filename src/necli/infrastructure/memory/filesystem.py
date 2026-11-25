@@ -1,12 +1,12 @@
 import re
 from pathlib import Path
 
-from necli.core.models.memory import MemoryFile
-from necli.core.ports.memory import MemoryRepository
+from necli.infrastructure.persistence.atomic import atomic_write_text
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.memory import MEMORY_TYPES
 from necli.infrastructure.configuration.paths import global_memory_dir, memory_dir_for
-from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.core.models.memory import MemoryFile
+from necli.core.ports.memory import MemoryRepository
 
 
 class FilesystemMemoryRepository(MemoryRepository):

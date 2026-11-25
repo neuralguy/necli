@@ -38,9 +38,7 @@ def _exact_cache_key(text: str) -> str:
     """Return a bounded cache key that identifies a measured text"""
     if len(text) <= _EXACT_TOKEN_CHARS:
         return text
-    return hashlib.blake2b(
-        text.encode(encoding="utf-8", errors="replace"), digest_size=8
-    ).hexdigest()
+    return hashlib.blake2b(text.encode(encoding="utf-8", errors="replace"), digest_size=8).hexdigest()
 
 
 def _count_tiktoken_with_ratio(text: str, encoding_name: str) -> int:
@@ -61,7 +59,7 @@ def _count_tiktoken_with_ratio(text: str, encoding_name: str) -> int:
 
     if ratio is None:
         encoding = _get_encoding(encoding_name=encoding_name)
-        sample = text[:_EXACT_TOKEN_CHARS]
+        sample = text[: _EXACT_TOKEN_CHARS]
         sample_tokens = len(encoding.encode(text=sample))
         ratio = sample_tokens / len(sample)
         _encoding_char_cache[ratio_key] = ratio

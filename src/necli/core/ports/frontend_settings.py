@@ -1,5 +1,6 @@
 from typing import Literal, Protocol
 
+
 PermissionDecisionValue = Literal["ask", "allow", "deny"]
 PermissionScope = Literal["session", "process", "forever"]
 
@@ -13,9 +14,7 @@ class PermissionSettings(Protocol):
     def get_scope(self, *, tool: str) -> PermissionScope | None:
         """Read the scope of an effective decision"""
 
-    def set_decision(
-        self, *, tool: str, decision: PermissionDecisionValue, scope: PermissionScope
-    ) -> None:
+    def set_decision(self, *, tool: str, decision: PermissionDecisionValue, scope: PermissionScope) -> None:
         """Write one scoped permission decision"""
 
     def reset_tool(self, *, tool: str) -> None:

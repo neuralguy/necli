@@ -1,15 +1,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from necli.core.models.providers import (
-    AuthFlow,
-    ModelConfigurationView,
-    ProviderCapabilities,
-    ProviderCommand,
-    ProviderTemplate,
-    ProviderView,
-    UsageSnapshot,
-)
+from necli.core.models.providers import AuthFlow, ModelConfigurationView, ProviderCapabilities, ProviderCommand, ProviderTemplate, ProviderView, UsageSnapshot
 from necli.core.ports.providers import ProviderAdminPort
 
 
@@ -101,9 +93,7 @@ class ProviderService:
         """Refresh provider usage"""
         return await self._admin.refresh_usage(provider_id=provider_id, force=force)
 
-    def subscribe_usage(
-        self, provider_id: str, listener: Callable[[UsageSnapshot], None]
-    ) -> Callable[[], None]:
+    def subscribe_usage(self, provider_id: str, listener: Callable[[UsageSnapshot], None]) -> Callable[[], None]:
         """Subscribe to provider usage updates"""
         return self._admin.subscribe_usage(provider_id=provider_id, listener=listener)
 

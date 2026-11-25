@@ -1,28 +1,29 @@
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from collections import deque
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from necli.interfaces.cli.ui.shell import Shell
     from necli.interfaces.cli.commands.mentor import Mentor, MentorSession
     from necli.interfaces.cli.ui.agent.mentor_view import MentorView
-    from necli.interfaces.cli.ui.shell import Shell
+from necli.interfaces.cli.commands.menus.insights import InsightsTasks
+from necli.application.frontend.runtime import FrontendRuntimeService
+from necli.application.frontend.dependencies import FrontendServices
+from necli.application.frontend.session_service import FrontendSessionService
+from necli.application.frontend.maintenance import FrontendMaintenanceService
+from necli.application.model_routes import ModelRouteResolver
+from necli.application.conversation import ApiSession
+
 from rich.console import Console
 from rich.markup import escape
 
-from necli.application.conversation import ApiSession
-from necli.application.frontend.dependencies import FrontendServices
-from necli.application.frontend.maintenance import FrontendMaintenanceService
-from necli.application.frontend.runtime import FrontendRuntimeService
-from necli.application.frontend.session_service import FrontendSessionService
-from necli.application.model_routes import ModelRouteResolver
-from necli.application.sessions.session import Session
-from necli.interfaces.cli.commands.helpers import InterruptController
-from necli.interfaces.cli.commands.menus.insights import InsightsTasks
-from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.commands.helpers import InterruptController
+from necli.application.sessions.session import Session
+from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 
 
 @dataclass
@@ -64,7 +65,9 @@ class InteractiveState:
     prompt_input: object = None
     current_ctx: object = None
 
-    mode_state: dict = field(default_factory=lambda: {"mode": "agent", "changed": False})
+    mode_state: dict = field(
+        default_factory=lambda: {"mode": "agent", "changed": False}
+    )
     welcome_meta: dict = field(default_factory=dict)
     compressed_at: float = 0.0
 

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from necli.application.frontend.dependencies import FrontendServices
 from necli.application.model_routes import ModelRouteResolver
+from necli.application.frontend.dependencies import FrontendServices
 from necli.core.models.providers import ModelConfigurationView
+from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.provider_usage import format_provider_usage
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -16,9 +15,7 @@ from necli.interfaces.cli.ui.menu import select_api_model_menu
 _HELPER_ACTIONS = ("compress", "autoprune", "recap", "poke", "commit", "reflect", "insights")
 
 
-def _available_models(
-    *, services: FrontendServices
-) -> tuple[list[ModelConfigurationView], list[str], list[str]]:
+def _available_models(*, services: FrontendServices) -> tuple[list[ModelConfigurationView], list[str], list[str]]:
     """Return enabled provider models with parallel provider and group metadata"""
     active = services.settings.get(key="active_api", default="")
     service = services.providers
@@ -58,9 +55,7 @@ def _available_models(
     return models, providers, labels
 
 
-async def _choose_route(
-    kind: str, *, services: FrontendServices, ui: UiDependencies, shell: Shell
-) -> None:
+async def _choose_route(kind: str, *, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Select one explicit model route for a helper kind"""
     tr = ui.localization.t
     models, providers, labels = _available_models(services=services)
@@ -85,14 +80,10 @@ async def _choose_route(
         )
 
 
-async def _choose_image_mode(
-    *, services: FrontendServices, ui: UiDependencies, shell: Shell
-) -> None:
+async def _choose_image_mode(*, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Select when the image model handles attached images"""
     tr = ui.localization.t
-    current = ModelRouteResolver(
-        settings=services.settings, providers=services.providers
-    ).image_mode()
+    current = ModelRouteResolver(settings=services.settings, providers=services.providers).image_mode()
     choice = await card_menu(
         items=[
             {
@@ -115,14 +106,10 @@ async def _choose_image_mode(
         services.settings.set_value(key="image_model_mode", value=("fallback", "all")[choice])
 
 
-async def _choose_action_route(
-    action: str, *, services: FrontendServices, ui: UiDependencies, shell: Shell
-) -> None:
+async def _choose_action_route(action: str, *, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Select the helper or main agent for one action"""
     tr = ui.localization.t
-    uses_helper = ModelRouteResolver(
-        settings=services.settings, providers=services.providers
-    ).action_uses_helper(action=action)
+    uses_helper = ModelRouteResolver(settings=services.settings, providers=services.providers).action_uses_helper(action=action)
     choice = await card_menu(
         items=[
             {
@@ -145,9 +132,7 @@ async def _choose_action_route(
         services.settings.set_value(key=f"helper_{action}", value=choice == 1)
 
 
-async def helpers_interactive(
-    *, services: FrontendServices, ui: UiDependencies, shell: Shell
-) -> None:
+async def helpers_interactive(*, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Open helper model and routing settings"""
     tr = ui.localization.t
 
@@ -227,6 +212,4 @@ async def helpers_interactive(
         elif choice == 2:
             await _choose_image_mode(services=services, ui=ui, shell=shell)
         else:
-            await _choose_action_route(
-                services=services, action=_HELPER_ACTIONS[choice - 3], ui=ui, shell=shell
-            )
+            await _choose_action_route(services=services, action=_HELPER_ACTIONS[choice - 3], ui=ui, shell=shell)

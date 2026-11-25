@@ -4,12 +4,12 @@ import subprocess
 from datetime import datetime
 from functools import partial
 
-from necli.application.integrations.service import IntegrationService
 from necli.application.memory.service import format_memory_block
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.core.models.agent import AgentMode, ModelSelection
 from necli.core.models.prompts import ExternalToolSummary
 from necli.core.models.skills import SkillSummary
+from necli.application.integrations.service import IntegrationService
 from necli.core.ports.memory import MemoryRepository
 from necli.core.ports.settings import SettingsPort
 from necli.core.ports.skills import SkillRepository
@@ -80,9 +80,7 @@ def _skills(*, repository: SkillRepository) -> list[SkillSummary]:
     return list(repository.list())
 
 
-def _memory_block(
-    working_dir: str, memory_query: str, *, repository: MemoryRepository, enabled: bool
-) -> str:
+def _memory_block(working_dir: str, memory_query: str, *, repository: MemoryRepository, enabled: bool) -> str:
     """Build the persistent memory block text when memory is enabled"""
     if not enabled:
         return ""
@@ -94,9 +92,7 @@ def _memory_block(
     )
 
 
-def _mcp_tools(
-    *, integrations: IntegrationService, tool_catalog: ToolCatalog
-) -> list[ExternalToolSummary]:
+def _mcp_tools(*, integrations: IntegrationService, tool_catalog: ToolCatalog) -> list[ExternalToolSummary]:
     """List enabled external MCP tool summaries from the supplied owners"""
     server_info = {server["id"]: server for server in integrations.mcp_status()}
     server_configs = {server["id"]: server for server in integrations.mcp_configs()}

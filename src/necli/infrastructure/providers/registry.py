@@ -8,37 +8,31 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.infrastructure.providers.base import BaseProvider
+from necli.infrastructure.providers.config import ApiConfiguration, normalize_base_url
+from necli.infrastructure.providers.model_catalog import normalize_model_name
 from necli.core.models.provider_definitions import (
     API_FORMAT_WIRING,
     SUPPORTED_API_FORMATS,
     ApiModelInfo,
     ApiProviderDefinition,
 )
+from necli.infrastructure.providers.provider_plugins import ProviderPlugin, ProviderPluginRegistry
+from necli.infrastructure.providers.anthropic import create_anthropic_provider
+from necli.infrastructure.providers.chatgpt_plugin import create_chatgpt_plugin
+from necli.infrastructure.providers.compatible_discovery import discover_models, discovery_available, sync_prices
+from necli.infrastructure.providers.custom import create_custom_provider
+from necli.infrastructure.providers.openai import create_openai_provider
+from necli.infrastructure.providers.router import create_router_provider
+from necli.infrastructure.configuration.logger import logger
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.providers import ProviderCapabilities, ProviderTemplate
 from necli.core.ports.settings import SettingsPort
-from necli.infrastructure.configuration.logger import logger
-from necli.infrastructure.providers.anthropic import create_anthropic_provider
-from necli.infrastructure.providers.base import BaseProvider
-from necli.infrastructure.providers.chatgpt_plugin import create_chatgpt_plugin
-from necli.infrastructure.providers.compatible_discovery import (
-    discover_models,
-    discovery_available,
-    sync_prices,
-)
-from necli.infrastructure.providers.config import ApiConfiguration, normalize_base_url
-from necli.infrastructure.providers.custom import create_custom_provider
-from necli.infrastructure.providers.model_catalog import normalize_model_name
-from necli.infrastructure.providers.openai import create_openai_provider
-from necli.infrastructure.providers.provider_plugins import ProviderPlugin, ProviderPluginRegistry
-from necli.infrastructure.providers.router import create_router_provider
 
 _OPENAI_TYPE_ALIASES = {"openai_compatible", "openai", "custom", ""}
 
 
-def _normalize_provider_wire(
-    *, plugins: ProviderPluginRegistry, provider_type: str, api_format: str, base_url: str
-) -> tuple[str, str, str]:
+def _normalize_provider_wire(*, plugins: ProviderPluginRegistry, provider_type: str, api_format: str, base_url: str) -> tuple[str, str, str]:
     """Return the canonical (type, api_format, base_url) triple for a provider"""
 
     ptype = (provider_type or "").strip().lower()
@@ -181,14 +175,7 @@ def _freeze_cache_value(value: Any) -> Any:
 class ProviderRegistry:
     """Load API provider definitions and cache constructed provider instances"""
 
-    def __init__(
-        self,
-        *,
-        configuration: ApiConfiguration,
-        plugins: ProviderPluginRegistry,
-        settings: SettingsPort,
-        definitions_directory: Path,
-    ) -> None:
+    def __init__(self, *, configuration: ApiConfiguration, plugins: ProviderPluginRegistry, settings: SettingsPort, definitions_directory: Path) -> None:
         """Store collaborators without reading files or registering plugins"""
         self._configuration = configuration
         self._plugins = plugins
@@ -250,9 +237,7 @@ class ProviderRegistry:
         with self._lock:
             return dict(self._definitions)
 
-    def resolve_child_provider(
-        self, *, provider_id: str, model_id: str, **kwargs: Any
-    ) -> BaseProvider:
+    def resolve_child_provider(self, *, provider_id: str, model_id: str, **kwargs: Any) -> BaseProvider:
         """Resolve a non-composite child without recursive router construction"""
         definition = self.get_definition(provider_id=provider_id)
 
@@ -269,9 +254,7 @@ class ProviderRegistry:
         self.load_all()
 
         if kwargs:
-            kwargs_key = tuple(
-                sorted((key, _freeze_cache_value(value=value)) for key, value in kwargs.items())
-            )
+            kwargs_key = tuple(sorted((key, _freeze_cache_value(value=value)) for key, value in kwargs.items()))
         else:
             kwargs_key = ()
 
@@ -428,9 +411,7 @@ class ProviderRegistry:
         else:
             self._definitions.pop("routers", None)
 
-    def _create_instance(
-        self, *, defn: ApiProviderDefinition, model_id: str, **kwargs: Any
-    ) -> BaseProvider:
+    def _create_instance(self, *, defn: ApiProviderDefinition, model_id: str, **kwargs: Any) -> BaseProvider:
         """Construct one provider instance through the plugin owning its wire type"""
         if not defn.proxy:
             global_proxy = str(self._settings.get(key="proxy", default="") or "").strip()
@@ -438,12 +419,7 @@ class ProviderRegistry:
             if global_proxy:
                 defn = replace(defn, proxy=global_proxy)
 
-        wire_type, wire_format, wire_url = _normalize_provider_wire(
-            plugins=self._plugins,
-            provider_type=defn.type,
-            api_format=defn.api_format,
-            base_url=defn.base_url,
-        )
+        wire_type, wire_format, wire_url = _normalize_provider_wire(plugins=self._plugins, provider_type=defn.type, api_format=defn.api_format, base_url=defn.base_url)
 
         if (wire_type, wire_format, wire_url) != (defn.type, defn.api_format, defn.base_url):
             defn = replace(defn, type=wire_type, api_format=wire_format, base_url=wire_url)
@@ -452,25 +428,16 @@ class ProviderRegistry:
         credentials = defn.extra.get("ephemeral_credentials")
 
         if credentials is not None:
-            instance = plugin.factory(
-                definition=replace(defn, requires_auth=False),
-                model_id=model_id,
-                configuration=self._configuration,
-                **kwargs,
-            )
+            instance = plugin.factory(definition=replace(defn, requires_auth=False), model_id=model_id, configuration=self._configuration, **kwargs)
             instance._api_credentials = credentials
             instance._credentials_pinned = True
             instance._requires_auth = defn.requires_auth
             return instance
 
-        return plugin.factory(
-            definition=defn, model_id=model_id, configuration=self._configuration, **kwargs
-        )
+        return plugin.factory(definition=defn, model_id=model_id, configuration=self._configuration, **kwargs)
 
 
-def build_builtin_plugins(
-    *, configuration: ApiConfiguration, route_resolver: Callable[..., BaseProvider]
-) -> list[ProviderPlugin]:
+def build_builtin_plugins(*, configuration: ApiConfiguration, route_resolver: Callable[..., BaseProvider]) -> list[ProviderPlugin]:
     """Build the builtin transport plugin descriptors with explicitly bound collaborators"""
     discovery = partial(discover_models, configuration=configuration)
 
@@ -493,17 +460,7 @@ def build_builtin_plugins(
             discovery_available=discovery_available,
             sync_prices=sync_prices,
             templates=(
-                ProviderTemplate(
-                    id="anthropic",
-                    name="Anthropic",
-                    provider_type="anthropic",
-                    api_format="anthropic",
-                    base_url="https://api.anthropic.com",
-                    capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=False),
-                    format_label_key="api.type_anthropic",
-                    format_hint_key="api.type_anthropic_hint",
-                    onboarding_order=2,
-                ),
+                ProviderTemplate(id="anthropic", name="Anthropic", provider_type="anthropic", api_format="anthropic", base_url="https://api.anthropic.com", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=False), format_label_key="api.type_anthropic", format_hint_key="api.type_anthropic_hint", onboarding_order=2),
             ),
         ),
         ProviderPlugin(
@@ -514,70 +471,13 @@ def build_builtin_plugins(
             discovery_available=discovery_available,
             sync_prices=sync_prices,
             templates=(
-                ProviderTemplate(
-                    id="openai",
-                    name="OpenAI",
-                    provider_type="openai_compatible",
-                    api_format="openai",
-                    base_url="https://api.openai.com/v1",
-                    capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True),
-                    onboarding_order=1,
-                ),
-                ProviderTemplate(
-                    id="google",
-                    name="Google Gemini",
-                    provider_type="openai_compatible",
-                    api_format="openai",
-                    base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-                    capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=False),
-                    onboarding_order=3,
-                ),
-                ProviderTemplate(
-                    id="openrouter",
-                    name="OpenRouter",
-                    provider_type="openai_compatible",
-                    api_format="openai",
-                    base_url="https://openrouter.ai/api/v1",
-                    capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True),
-                    onboarding_order=4,
-                ),
-                ProviderTemplate(
-                    id="groq",
-                    name="Groq",
-                    provider_type="openai_compatible",
-                    api_format="openai",
-                    base_url="https://api.groq.com/openai/v1",
-                    capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True),
-                    onboarding_order=5,
-                ),
-                ProviderTemplate(
-                    id="xai",
-                    name="xAI Grok",
-                    provider_type="openai_compatible",
-                    api_format="openai",
-                    base_url="https://api.x.ai/v1",
-                    capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True),
-                    onboarding_order=6,
-                ),
-                ProviderTemplate(
-                    id="ollama",
-                    name="Ollama",
-                    provider_type="openai_compatible",
-                    api_format="openai",
-                    base_url="http://localhost:11434/v1",
-                    capabilities=ProviderCapabilities(auth_kind="none", model_discovery=True),
-                    defaults={"requires_auth": False},
-                    onboarding_order=7,
-                ),
-                ProviderTemplate(
-                    id="compatible",
-                    name="OpenAI-compatible",
-                    provider_type="openai_compatible",
-                    api_format="openai",
-                    capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True),
-                    format_label_key="api.type_openai",
-                    format_hint_key="api.type_openai_hint",
-                ),
+                ProviderTemplate(id="openai", name="OpenAI", provider_type="openai_compatible", api_format="openai", base_url="https://api.openai.com/v1", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True), onboarding_order=1),
+                ProviderTemplate(id="google", name="Google Gemini", provider_type="openai_compatible", api_format="openai", base_url="https://generativelanguage.googleapis.com/v1beta/openai/", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=False), onboarding_order=3),
+                ProviderTemplate(id="openrouter", name="OpenRouter", provider_type="openai_compatible", api_format="openai", base_url="https://openrouter.ai/api/v1", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True), onboarding_order=4),
+                ProviderTemplate(id="groq", name="Groq", provider_type="openai_compatible", api_format="openai", base_url="https://api.groq.com/openai/v1", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True), onboarding_order=5),
+                ProviderTemplate(id="xai", name="xAI Grok", provider_type="openai_compatible", api_format="openai", base_url="https://api.x.ai/v1", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True), onboarding_order=6),
+                ProviderTemplate(id="ollama", name="Ollama", provider_type="openai_compatible", api_format="openai", base_url="http://localhost:11434/v1", capabilities=ProviderCapabilities(auth_kind="none", model_discovery=True), defaults={"requires_auth": False}, onboarding_order=7),
+                ProviderTemplate(id="compatible", name="OpenAI-compatible", provider_type="openai_compatible", api_format="openai", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True), format_label_key="api.type_openai", format_hint_key="api.type_openai_hint"),
             ),
         ),
         ProviderPlugin(

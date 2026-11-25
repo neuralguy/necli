@@ -7,6 +7,7 @@ from necli.infrastructure.persistence.settings_store import set_value as set_val
 SESSIONS_DIR = BASE_DIR / "sessions"
 
 
+
 def get_active_api() -> str:
     """Return the active provider identifier"""
     return cast(str, get(key="active_api", default=""))

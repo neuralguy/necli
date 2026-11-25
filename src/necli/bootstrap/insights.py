@@ -5,22 +5,19 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from necli.application.insights.service import generate_insights
-from necli.infrastructure.persistence.insights_report import list_reports, write_report
 from necli.interfaces.cli.commands.menus.insights_reports import insights_reports_interactive
-from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.infrastructure.persistence.insights_report import list_reports, write_report
 from necli.interfaces.shared.insights.renderer import render_html
+from necli.application.insights.service import generate_insights
 from necli.resources.prompts.insights import build_insights_prompt
+from necli.interfaces.cli.ui.dependencies import UiDependencies
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 
 
 def bind_insights_reports_menu(
-    *,
-    report_directory: Path,
-    ui: UiDependencies,
-    shell: Shell,
+    *, report_directory: Path, ui: UiDependencies, shell: Shell,
 ) -> Callable[[], Awaitable[None]]:
     """Return a zero-argument settings action bound to one report directory."""
 
@@ -40,26 +37,20 @@ def bind_insights_reports_menu(
         await insights_reports_interactive(
             list_saved_reports=list_saved_reports,
             delete_saved_report=delete_saved_report,
-            ui=ui,
-            shell=shell,
+            ui=ui, shell=shell,
         )
 
     return open_menu
 
 
 def bind_insights_generation(
-    *,
-    sessions,
-    analyze,
-    report_directory: Path,
-    ui: UiDependencies,
+    *, sessions, analyze, report_directory: Path, ui: UiDependencies,
 ) -> Callable[..., Awaitable[dict]]:
     """Bind persistence, reporting and model analysis at the composition boundary.
 
     `analyze` is the explicitly constructed application ModelHelperService.insights
     method, not a global provider lookup. The language is read at invocation time.
     """
-
     async def run(*, on_progress=None) -> dict:
         async def analyze_prompt(*, prompt, schema):
             return await analyze(prompt, schema)

@@ -9,32 +9,26 @@ from pathlib import Path
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout.processors import Processor, Transformation
 
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.clipboard import grab_image_from_clipboard
-from necli.interfaces.cli.ui.configuration.themes import ansi_24bit
-from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.constants import (
     BAR_EMPTY_END,
     BAR_EMPTY_START,
     BAR_FILLED_END,
     BAR_FILLED_START,
 )
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, t as theme_color
+from necli.interfaces.cli.ui.clipboard import grab_image_from_clipboard
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.terminal_title import (
-    set_activity_status as set_terminal_activity_status,
-)
+from necli.interfaces.cli.ui.terminal_title import set_activity_status as set_terminal_activity_status
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
 from necli.interfaces.cli.ui.text_layout import visible_width
 
 
-def _record_prompt_error(
-    *, diagnostics: DiagnosticSink | None, event_name: str, error: Exception
-) -> None:
+def _record_prompt_error(*, diagnostics: DiagnosticSink | None, event_name: str, error: Exception) -> None:
     """Send a recoverable prompt failure only to its explicitly supplied run sink."""
     if diagnostics is not None:
         diagnostics.record(
-            level="debug",
-            event_name=event_name,
+            level="debug", event_name=event_name,
             message="Terminal prompt operation failed",
             values={"error": str(error), "error_type": type(error).__name__},
         )
@@ -56,9 +50,7 @@ def _get_clipboard_text(*, diagnostics: DiagnosticSink | None = None) -> str:
 
             return ""
         except OSError as exc:
-            _record_prompt_error(
-                diagnostics=diagnostics, event_name="prompt.clipboard_read_failed", error=exc
-            )
+            _record_prompt_error(diagnostics=diagnostics, event_name="prompt.clipboard_read_failed", error=exc)
             return ""
 
     for cmd in [
@@ -79,9 +71,7 @@ def _get_clipboard_text(*, diagnostics: DiagnosticSink | None = None) -> str:
         except FileNotFoundError:
             continue
         except OSError as exc:
-            _record_prompt_error(
-                diagnostics=diagnostics, event_name="prompt.clipboard_read_failed", error=exc
-            )
+            _record_prompt_error(diagnostics=diagnostics, event_name="prompt.clipboard_read_failed", error=exc)
             continue
 
     return ""
@@ -174,9 +164,7 @@ class _ImageHighlighter(Processor):
                     continue
 
                 if i % 2 == 1:
-                    fragments.append(
-                        (f"{theme_color(role='accent', settings=self._settings)} underline", part)
-                    )
+                    fragments.append((f"{theme_color(role='accent', settings=self._settings)} underline", part))
                 else:
                     fragments.append((style, part))
 
@@ -220,11 +208,7 @@ class InputPrompt:
                 _ImageHighlighter(settings=self._settings),
             ]
         except (AttributeError, TypeError) as exc:
-            _record_prompt_error(
-                diagnostics=self._diagnostics,
-                event_name="prompt.image_highlighter_failed",
-                error=exc,
-            )
+            _record_prompt_error(diagnostics=self._diagnostics, event_name="prompt.image_highlighter_failed", error=exc)
 
     @property
     def mode(self) -> str:
@@ -256,9 +240,7 @@ class InputPrompt:
         try:
             sh.overlay.handle_key(key=key, event=event)
         except (AttributeError, TypeError, ValueError) as exc:
-            _record_prompt_error(
-                diagnostics=self._diagnostics, event_name="prompt.overlay_key_failed", error=exc
-            )
+            _record_prompt_error(diagnostics=self._diagnostics, event_name="prompt.overlay_key_failed", error=exc)
 
         sh.invalidate()
         return True
@@ -449,10 +431,8 @@ class InputPrompt:
         if self.session is not None:
             if self._diagnostics is not None:
                 set_session_terminal_title(
-                    session=self.session,
-                    status=status,
-                    localization=self._localization,
-                    diagnostics=self._diagnostics,
+                    session=self.session, status=status,
+                    localization=self._localization, diagnostics=self._diagnostics,
                 )
 
     def _mode_prefix(self) -> str:
@@ -484,7 +464,9 @@ class InputPrompt:
 
         fg = ansi_24bit(color=theme_color(role="fg_primary", settings=self._settings))
 
-        image_paths = {f"[image{idx}]": p for idx, p in enumerate(self.pending_images, start=1)}
+        image_paths = {
+            f"[image{idx}]": p for idx, p in enumerate(self.pending_images, start=1)
+        }
 
         def _linkify(seg: str) -> str:
             """Wrap image placeholders in terminal file hyperlinks"""
@@ -537,9 +519,7 @@ class InputPrompt:
         try:
             block = self.render_echo(text=text, time_str=time_str, prefix=prefix or "")
         except (OSError, TypeError, ValueError) as exc:
-            _record_prompt_error(
-                diagnostics=self._diagnostics, event_name="prompt.echo_render_failed", error=exc
-            )
+            _record_prompt_error(diagnostics=self._diagnostics, event_name="prompt.echo_render_failed", error=exc)
             return
 
         sh = self.shell
@@ -552,6 +532,4 @@ class InputPrompt:
             sys.__stdout__.write(block)
             sys.__stdout__.flush()
         except OSError as exc:
-            _record_prompt_error(
-                diagnostics=self._diagnostics, event_name="prompt.echo_write_failed", error=exc
-            )
+            _record_prompt_error(diagnostics=self._diagnostics, event_name="prompt.echo_write_failed", error=exc)

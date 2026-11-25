@@ -1,11 +1,11 @@
 import asyncio
 
-from necli.core.models.telegram import IncomingMessage
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
+from necli.core.models.telegram import IncomingMessage
 from necli.interfaces.cli.ui.submissions import SUBMIT_BG_RESUME, SUBMIT_TG
 
-BACKGROUND_COMMAND = "\x00bg-resume"
-TELEGRAM_ACTION_PREFIX = "\x00tg-action:"
+BACKGROUND_COMMAND = '\x00bg-resume'
+TELEGRAM_ACTION_PREFIX = '\x00tg-action:'
 
 
 def _queue_background_resume(state: InteractiveState) -> None:
@@ -69,14 +69,14 @@ async def _tg_pump(state: InteractiveState, tg_bridge) -> None:
         if not text.startswith("/"):
             try:
                 tg_bridge.schedule_coro(
-                    tg_bridge.begin_task_status(text="📨 <i>task received — working…</i>")
+                    tg_bridge.begin_task_status(
+                        text="📨 <i>task received — working…</i>"
+                    )
                 )
             except Exception as exc:
                 state.frontend_services.diagnostics.record(
-                    level="debug",
-                    event_name="telegram.ack_failed",
-                    message="Telegram acknowledgment failed",
-                    values={"error": str(exc)},
+                    level="debug", event_name="telegram.ack_failed",
+                    message="Telegram acknowledgment failed", values={"error": str(exc)},
                 )
 
         shell.submissions.put_nowait(item=(SUBMIT_TG, text))

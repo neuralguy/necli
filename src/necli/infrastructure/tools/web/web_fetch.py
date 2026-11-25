@@ -14,9 +14,10 @@ except ImportError:  # Optional web-page extraction backend.
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
-from necli.infrastructure.configuration.logger import logger
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.infrastructure.configuration.logger import logger
+from necli.core.models.tools import ToolCall, ToolResult
 
 _MAX_RETRIES = 2
 
@@ -172,27 +173,12 @@ TOOL = RegisteredTool(
         input_schema={
             "type": "object",
             "properties": {
-                "urls": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "minItems": 1,
-                    "description": "URLs to fetch",
-                },
-                "raw": {
-                    "type": "boolean",
-                    "description": "Return raw HTML markup instead of extracted text",
-                    "default": False,
-                },
+                "urls": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "URLs to fetch"},
+                "raw": {"type": "boolean", "description": "Return raw HTML markup instead of extracted text", "default": False},
             },
             "required": ["urls"],
         },
-        policy=ToolPolicy(
-            allowed_modes=frozenset(AgentMode),
-            scheduling="parallel_safe",
-            stream_phase="inline",
-            read_only=True,
-            allowed_roles=frozenset({"implementer", "mentor"}),
-        ),
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implementer", "mentor"})),
         category="network",
         result_kind="page",
     ),

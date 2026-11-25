@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 
+from necli.core.models.workspace import AgentPreset
+
 
 @dataclass(slots=True)
 class SubagentTask:
@@ -10,11 +12,15 @@ class SubagentTask:
     model: str | None = None
     provider: str | None = None
     preset: str | None = None
+    preset_snapshot: AgentPreset | None = None
     depends_on: list[int] = field(default_factory=list)
     phase: str | None = None
     label: str | None = None
     model_route: str | None = None
     include_dependency_context: bool = False
+    acceptance: list[str] = field(default_factory=list)
+    phase_index: int = 0
+    brief: str = ""
 
 
 @dataclass(slots=True)
@@ -36,3 +42,5 @@ class SubagentResult:
     files_changed: list[str] = field(default_factory=list)
     diff_stat: str = ""
     has_changes: bool = False
+    status: str = "ok"  # ok | failed | error | skipped
+    changed_ranges: dict[str, tuple[str, ...]] = field(default_factory=dict)

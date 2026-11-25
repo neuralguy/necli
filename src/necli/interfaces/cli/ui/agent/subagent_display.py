@@ -5,8 +5,8 @@ from rich.panel import Panel
 from rich.text import Text
 
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 
 console = Console()
 
@@ -83,7 +83,9 @@ def show_subagent_done(index: int, result=None):
 
         stats = ", ".join(filter(None, [iters, elapsed]))
         text = Text()
-        text.append(f"  {done_emoji} Subagent {index + 1} ", style=f"bold {t(role='success')}")
+        text.append(
+            f"  {done_emoji} Subagent {index + 1} ", style=f"bold {t(role='success')}"
+        )
         model_label = getattr(result, "model_label", "")
 
         if model_label:

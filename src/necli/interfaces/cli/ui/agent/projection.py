@@ -1,25 +1,18 @@
-from necli.core.models.agent_events import (
-    RoundProgressEvent,
-    SubagentProgressEvent,
-    SubagentRunFinished,
-    SubagentRunStarted,
-)
+from necli.core.models.agent_events import RoundProgressEvent, SubagentProgressEvent, SubagentRunFinished, SubagentRunStarted, SubagentWorkerRegistered
 from necli.core.models.usage import cache_read_part, usage_parts
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.agent.render_store import RenderStore
 from necli.interfaces.cli.ui.agent.stream_projection import StreamProjection
 from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
-from necli.interfaces.cli.ui.agent.subagent_renderer import tool_activity
 from necli.interfaces.cli.ui.agent.subagent_view import SubagentTracker
+from necli.interfaces.cli.ui.agent.subagent_renderer import tool_activity
 from necli.interfaces.cli.ui.agent.working_view import WorkingRound
 
 
 class CliAgentProjection:
     """Own CLI presentation state and apply progress events"""
 
-    def __init__(
-        self, render_store: RenderStore | None = None, *, diagnostics: DiagnosticSink | None = None
-    ) -> None:
+    def __init__(self, render_store: RenderStore | None = None, *, diagnostics: DiagnosticSink | None = None) -> None:
         """Initialize the CLI presentation state"""
         if render_store is None:
             self.render_store = RenderStore()
@@ -52,14 +45,10 @@ class CliAgentProjection:
         if isinstance(event, RoundProgressEvent):
             if event.kind in {"start", "continue"}:
                 if self.working is None or not self.working.active:
-                    self.working = WorkingRound(
-                        projection=self, model=event.model, index=event.index
-                    )
+                    self.working = WorkingRound(projection=self, model=event.model, index=event.index)
                 elif event.kind == "start":
                     self.working.finish()
-                    self.working = WorkingRound(
-                        projection=self, model=event.model, index=event.index
-                    )
+                    self.working = WorkingRound(projection=self, model=event.model, index=event.index)
                 else:
                     self.working.begin_stream(model=event.model, index=event.index)
             elif self.working is not None:
@@ -78,17 +67,11 @@ class CliAgentProjection:
                 elif event.kind == "call_finished":
                     self.working.finish_call(name=event.call)
                 elif event.kind == "retry":
-                    self.working.set_retry_status(
-                        attempt=event.attempt, total=event.total, error=event.error
-                    )
+                    self.working.set_retry_status(attempt=event.attempt, total=event.total, error=event.error)
                 elif event.kind == "retry_cleared":
                     self.working.clear_retry_status()
                 elif event.kind == "subagent_usage":
-                    self.working.add_subagent_usage(
-                        input_tokens=event.input_tokens,
-                        output_tokens=event.output_tokens,
-                        cache_read_tokens=event.cache_read_tokens,
-                    )
+                    self.working.add_subagent_usage(input_tokens=event.input_tokens, output_tokens=event.output_tokens, cache_read_tokens=event.cache_read_tokens)
                 elif event.kind == "invalidate":
                     self.working.invalidate()
             return
@@ -108,16 +91,23 @@ class CliAgentProjection:
                 )
                 for index, task in enumerate(event.tasks)
             ]
-            tracker = SubagentTracker(
-                buffers=buffers,
-                name=event.name,
-                phased=event.phased,
-                session=self.session,
-                save_session=self.save_session,
-                diagnostics=self.diagnostics,
-            )
+            tracker = SubagentTracker(buffers=buffers, name=event.name, phased=event.phased, session=self.session, save_session=self.save_session, diagnostics=self.diagnostics)
             tracker.start()
             self.subagents[event.run_id] = (tracker, buffers, set())
+            return
+
+        if isinstance(event, SubagentWorkerRegistered):
+            run = self.subagents.get(event.run_id)
+            if run is None:
+                return
+            tracker, buffers, _ = run
+            if event.index != len(buffers):
+                return
+            buffer = SubagentBuffer(
+                index=event.index, prompt=event.prompt, model_label=event.model_label,
+                role=event.role, label=event.label, phase=event.phase, control=event.control,
+            )
+            tracker.add_worker(buffer=buffer)
             return
 
         if isinstance(event, SubagentProgressEvent):
@@ -137,32 +127,17 @@ class CliAgentProjection:
                 input_tokens, output_tokens = usage_parts(usage=event.usage)
                 cache_read_tokens = cache_read_part(usage=event.usage)
                 if self.working is not None:
-                    self.working.add_subagent_usage(
-                        input_tokens=input_tokens,
-                        output_tokens=output_tokens,
-                        cache_read_tokens=cache_read_tokens,
-                    )
+                    self.working.add_subagent_usage(input_tokens=input_tokens, output_tokens=output_tokens, cache_read_tokens=cache_read_tokens)
                 if self.session is not None:
-                    self.session.add_subagent_usage(
-                        input_tokens=input_tokens,
-                        output_tokens=output_tokens,
-                        cache_read_tokens=cache_read_tokens,
-                        model=event.model_label or buffer.model_label,
-                    )
+                    self.session.add_subagent_usage(input_tokens=input_tokens, output_tokens=output_tokens, cache_read_tokens=cache_read_tokens, model=event.model_label or buffer.model_label)
                 if self.refresh_status is not None:
                     self.refresh_status()
             elif event.kind == "tool_started":
                 command, emoji = tool_activity(call=event.call)
-                buffer.on_tool_start(
-                    tool_name=event.call.tool_name, command=command, args=event.call.args
-                )
+                buffer.on_tool_start(tool_name=event.call.tool_name, command=command, args=event.call.args)
                 buffer.tool_events[-1].emoji = emoji
             elif event.kind == "tool_finished":
-                buffer.on_tool_done(
-                    elapsed=event.elapsed,
-                    error=event.result.status == "error",
-                    output=event.result.output,
-                )
+                buffer.on_tool_done(elapsed=event.elapsed, error=event.result.status == "error", output=event.result.output)
             elif event.kind == "done":
                 buffer.on_done(response=event.text)
             elif event.kind == "error":

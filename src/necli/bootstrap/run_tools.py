@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from necli.application.agent.dependencies import RunToolServices
-from necli.application.workspace_context import use_working_dir
 from necli.core.models.mode import AgentMode
 from necli.core.ports.cancellation import CancellationSourceFactory
 from necli.core.ports.diagnostics import DiagnosticSink
@@ -15,17 +14,18 @@ from necli.core.ports.hooks import HookPort
 from necli.core.ports.settings import SettingsPort
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
-from necli.infrastructure.tools.memory_tool import MemoryTool
+from necli.application.workspace_context import use_working_dir
 from necli.infrastructure.tools.plan import PlanTool
 from necli.infrastructure.tools.poll import PollTool
-from necli.infrastructure.tools.runtime.catalog import ToolRegistry
-from necli.infrastructure.tools.shell import ShellTool
 from necli.infrastructure.tools.skill_tool import SkillTool
+from necli.infrastructure.tools.memory_tool import MemoryTool
+from necli.infrastructure.tools.shell import ShellTool
+from necli.infrastructure.tools.runtime.catalog import ToolRegistry
 
 if TYPE_CHECKING:
     from necli.core.ports.background import BackgroundProcessControl
-    from necli.core.ports.interaction import UserInteractionPort
     from necli.core.ports.memory import MemoryRepository
+    from necli.core.ports.interaction import UserInteractionPort
 
 
 @contextmanager
@@ -59,9 +59,7 @@ class RegistryRunToolServicesFactory:
         self.background_process_control = background_process_control
         self.subagent_handler_factory = subagent_handler_factory
 
-    def __call__(
-        self, *, context, model, interaction: UserInteractionPort | None, background: bool
-    ) -> RunToolServices:
+    def __call__(self, *, context, model, interaction: UserInteractionPort | None, background: bool) -> RunToolServices:
         """Produce independent executor/catalog registrations for current run state."""
         registry = self.registry.copy()
         catalog = RegistryToolCatalog(registry=registry, settings=self.settings)
@@ -77,9 +75,7 @@ class RegistryRunToolServicesFactory:
             cancellation_factory=self.cancellation_factory,
             mode=mode,
             handler_context=_handler_directory,
-            bind_cancellation=lambda *, cancellation: setattr(
-                context, "tool_cancel_scope", cancellation
-            ),
+            bind_cancellation=lambda *, cancellation: setattr(context, "tool_cancel_scope", cancellation),
         )
 
         def bind(name: str, handler: Callable) -> None:
@@ -95,6 +91,7 @@ class RegistryRunToolServicesFactory:
             bind("plan", lambda *, call: plan.execute(call))
 
         if registry.get(name="poll") is not None and interaction is not None:
+
             bind("poll", PollTool(interaction_port=interaction).execute)
 
         if registry.get(name="skill") is not None:
@@ -108,39 +105,22 @@ class RegistryRunToolServicesFactory:
                 raise RuntimeError("memory tool requires an injected memory repository")
 
             memory = MemoryTool(repository=self.memory_repository)
-            bind(
-                "memory",
-                lambda *, call: memory.execute(
-                    call=call, working_directory=Path(context.working_dir)
-                ),
-            )
+            bind("memory", lambda *, call: memory.execute(call=call, working_directory=Path(context.working_dir)))
 
         if registry.get(name="shell") is not None:
             if self.background_process_control is None:
                 raise RuntimeError("shell tool requires an injected background process controller")
 
             shell = ShellTool(background=self.background_process_control)
-            bind(
-                "shell",
-                lambda *, call: shell.execute(
-                    call=call,
-                    working_directory=Path(context.working_dir),
-                    cancel_source=context.tool_cancel_scope,
-                ),
-            )
+            bind("shell", lambda *, call: shell.execute(
+                call=call, working_directory=Path(context.working_dir), cancel_source=context.tool_cancel_scope,
+            ))
 
         if registry.get(name="subagent") is not None:
             if self.subagent_handler_factory is None:
                 raise RuntimeError("subagent tool requires an explicitly composed handler factory")
-            bind(
-                "subagent",
-                self.subagent_handler_factory(
-                    context=context,
-                    model=model,
-                    catalog=catalog,
-                    executor=executor,
-                    background=background,
-                ),
-            )
+            bind("subagent", self.subagent_handler_factory(
+                context=context, model=model, catalog=catalog, executor=executor, background=background,
+            ))
 
         return RunToolServices(catalog=catalog, executor=executor)

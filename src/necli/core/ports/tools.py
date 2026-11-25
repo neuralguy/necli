@@ -5,6 +5,7 @@ from typing import Protocol, TypeVar
 from necli.core.models.agent import AgentMode
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolResult
 
+
 RegisteredToolType = TypeVar("RegisteredToolType")
 
 

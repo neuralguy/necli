@@ -9,6 +9,7 @@ from PIL import Image, ImageChops, ImageGrab
 
 from necli.core.models.desktop import DesktopOperationError, DesktopScreenshot
 
+
 _KEY_ALIASES = {
     "alt": "Alt_L",
     "altgr": "ISO_Level3_Shift",
@@ -74,9 +75,7 @@ class DesktopAdapter:
                 reference = original_image
 
                 if (reference.width, reference.height) != (marked_image.width, marked_image.height):
-                    reference = original_image.resize(
-                        (marked_image.width, marked_image.height), Image.LANCZOS
-                    )
+                    reference = original_image.resize((marked_image.width, marked_image.height), Image.LANCZOS)
 
                 red, green, blue = ImageChops.difference(reference, marked_image).split()
                 channels = ImageChops.lighter(ImageChops.lighter(red, green), blue)
@@ -314,9 +313,7 @@ class XTestController:
             return
 
         if shift:
-            shift_keycode = self._x11.XKeysymToKeycode(
-                self._display, self._x11.XStringToKeysym(b"Shift_L")
-            )
+            shift_keycode = self._x11.XKeysymToKeycode(self._display, self._x11.XStringToKeysym(b"Shift_L"))
             self._xtst.XTestFakeKeyEvent(self._display, shift_keycode, 1, 0)
 
         self._xtst.XTestFakeKeyEvent(self._display, keycode, 1, 0)

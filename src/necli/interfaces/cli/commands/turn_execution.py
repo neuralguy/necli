@@ -1,23 +1,12 @@
 import asyncio
 from datetime import datetime
 from pathlib import Path
-
 from rich.text import Text
 
 from necli.application.agent.context import get_current_context, set_current_context
 from necli.application.agent.lifecycle_operations import partition_background_results
-from necli.application.agent.requests import AgentRunRequest
 from necli.core.models.agent import AgentMode, UserRequest
-from necli.core.ports.events import CompositeEventSink
-from necli.interfaces.cli.commands.activity_display import (
-    _diagnose,
-    _notify_turn_done,
-    _refresh_status,
-    _set_activity_status,
-    _turn_paused_for_background,
-)
-from necli.interfaces.cli.commands.agent_presentation import create_run_presenter
-from necli.interfaces.cli.commands.git_status import build_status_line
+from necli.application.agent.requests import AgentRunRequest
 from necli.interfaces.cli.commands.helpers import _print_response_separator, _run_with_interrupt
 from necli.interfaces.cli.commands.maintenance_tasks import (
     _apply_pending_round_compress,
@@ -25,16 +14,26 @@ from necli.interfaces.cli.commands.maintenance_tasks import (
     _maybe_launch_recap,
     _schedule_recap_output,
 )
-from necli.interfaces.cli.commands.mentor import MentorEvaluation
 from necli.interfaces.cli.commands.mentor_review import _clear_mentor, _evaluate_completed_mentor
+from necli.interfaces.cli.commands.activity_display import (
+    _diagnose,
+    _notify_turn_done,
+    _refresh_status,
+    _set_activity_status,
+    _turn_paused_for_background,
+)
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
-from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
+from necli.interfaces.cli.commands.mentor import MentorEvaluation
+from necli.interfaces.cli.commands.git_status import build_status_line
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
+from necli.core.ports.events import CompositeEventSink
+from necli.resources.prompts.notices import build_mode_switch_notice
+from necli.interfaces.cli.commands.agent_presentation import create_run_presenter
+from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.file_context import expand_at_references
 from necli.interfaces.cli.ui.submissions import SUBMIT_BG_RESUME
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
-from necli.interfaces.shared.localization import Localization
-from necli.resources.prompts.notices import build_mode_switch_notice
 
 
 async def _run_turn(
@@ -50,13 +49,7 @@ async def _run_turn(
         if state.mascot_hooks is not None:
             state.mascot_hooks.turn_started()
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="debug",
-            event_name="terminal.mascot_start_failed",
-            message="Mascot start hook failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="debug", event_name="terminal.mascot_start_failed", message="Mascot start hook failed", error=exc)
 
     status = build_status_line(state=state)
     submitted_at = datetime.now().strftime("%H:%M:%S")
@@ -100,25 +93,12 @@ async def _run_turn(
     user_message = state.session.add_user_message(content=user, model=state.cur_model)
 
     try:
-        set_session_terminal_title(
-            session=state.session,
-            localization=Localization(settings=state.frontend_services.settings),
-            diagnostics=state.agent_run.runtime.diagnostics,
-        )
+        set_session_terminal_title(session=state.session, localization=Localization(settings=state.frontend_services.settings), diagnostics=state.agent_run.runtime.diagnostics)
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="debug",
-            event_name="terminal.title_failed",
-            message="Terminal title update failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="debug", event_name="terminal.title_failed", message="Terminal title update failed", error=exc)
 
     if message_images:
-        session_images = (
-            state.frontend_services.sessions.location(session=state.session, create=True)
-            / "clipboard_images"
-        )
+        session_images = state.frontend_services.sessions.location(session=state.session, create=True) / "clipboard_images"
         fixed_images = []
 
         for image_path in message_images:
@@ -132,12 +112,7 @@ async def _run_turn(
 
         message_images = fixed_images
         user_message.attachments = [
-            {
-                "path": str(image_path),
-                "name": image_path.name,
-                "mime": "image/png",
-                "is_image": True,
-            }
+            {"path": str(image_path), "name": image_path.name, "mime": "image/png", "is_image": True}
             for image_path in message_images
         ]
 
@@ -150,31 +125,21 @@ async def _run_turn(
         state.projection.session = state.session
         state.projection.render_store.add_user(text=user, status=status, time_str=submitted_at)
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="error",
-            event_name="terminal.render_user_failed",
-            message="Rendering user message failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="error", event_name="terminal.render_user_failed", message="Rendering user message failed", error=exc)
 
     _refresh_status(state=state)
     agent_message = user
     background_notifications = []
 
     if state.agent_run.runtime.background.has_pending_finished():
-        background_notice, background_notifications = partition_background_results(
-            results=state.agent_run.runtime.background.drain(), context=state.agent_run.context
-        )
+        background_notice, background_notifications = partition_background_results(results=state.agent_run.runtime.background.drain(), context=state.agent_run.context)
 
         if background_notice:
             agent_message = f"{background_notice}\n\n{agent_message}"
 
         state.background_resume_blocked = False
 
-    _, file_context_block, file_refs = expand_at_references(
-        text=user, working_dir=state.workdir, diagnostics=state.agent_run.runtime.diagnostics
-    )
+    _, file_context_block, file_refs = expand_at_references(text=user, working_dir=state.workdir, diagnostics=state.agent_run.runtime.diagnostics)
 
     if file_context_block:
         ref_names = [reference.raw for reference in file_refs if not reference.error]
@@ -184,15 +149,11 @@ async def _run_turn(
             files_str += "..."
 
         if state.shell is not None:
-            state.shell.print_static(
-                renderable=f"[dim]▱ {state.shell.localization.t(key='send.context_files', files=files_str)}[/dim]"
-            )
+            state.shell.print_static(renderable=f"[dim]▱ {state.shell.localization.t(key='send.context_files', files=files_str)}[/dim]")
         agent_message = file_context_block + "\n\n" + agent_message
 
     if state.mode_state["changed"]:
-        agent_message = (
-            build_mode_switch_notice(mode=state.mode_state["mode"]) + "\n\n" + agent_message
-        )
+        agent_message = build_mode_switch_notice(mode=state.mode_state["mode"]) + "\n\n" + agent_message
         state.mode_state["changed"] = False
 
     history_for_msg = None
@@ -233,18 +194,7 @@ async def _run_turn(
 
     try:
         with use_cli_projection(projection=state.projection):
-            state.last_elapsed, cancelled = await _run_with_interrupt(
-                coroutine=coro,
-                session=state.session,
-                agent_context=agent_run.context,
-                session_service=state.frontend_services.sessions,
-                shell=state.shell,
-                controller=state.interrupt_controller,
-                diagnostics=state.agent_run.runtime.diagnostics,
-                colors=lambda *, role: theme_color(
-                    role=role, settings=state.frontend_services.settings
-                ),
-            )
+            state.last_elapsed, cancelled = await _run_with_interrupt(coroutine=coro, session=state.session, agent_context=agent_run.context, session_service=state.frontend_services.sessions, shell=state.shell, controller=state.interrupt_controller, diagnostics=state.agent_run.runtime.diagnostics, colors=lambda *, role: theme_color(role=role, settings=state.frontend_services.settings))
 
         if cancelled:
             state.background_resume_blocked = True
@@ -258,11 +208,7 @@ async def _run_turn(
         if not cancelled:
             await _evaluate_completed_mentor(state=state, continue_work=_continue_mentor_work)
 
-        if (
-            not cancelled
-            and not state.background_resume_blocked
-            and state.agent_run.runtime.background.has_pending_finished()
-        ):
+        if not cancelled and not state.background_resume_blocked and state.agent_run.runtime.background.has_pending_finished():
             shell = state.shell
 
             if shell is not None:
@@ -272,31 +218,15 @@ async def _run_turn(
             if state.mascot_hooks is not None:
                 state.mascot_hooks.turn_done(cancelled=cancelled)
         except Exception as exc:
-            _diagnose(
-                state=state,
-                level="debug",
-                event_name="terminal.mascot_done_failed",
-                message="Mascot done hook failed",
-                error=exc,
-            )
+            _diagnose(state=state, level="debug", event_name="terminal.mascot_done_failed", message="Mascot done hook failed", error=exc)
     except Exception as exc:
         _set_activity_status(state=state, status="idle")
-        _diagnose(
-            state=state,
-            level="error",
-            event_name="terminal.turn_failed",
-            message="Interactive turn failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="error", event_name="terminal.turn_failed", message="Interactive turn failed", error=exc)
         if state.shell is not None:
-            state.shell.print_block(
-                renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style="red")
-            )
+            state.shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style="red"))
     finally:
         if tg_bridge is not None and tg_bridge.is_running:
-            await tg_bridge.end_turn(
-                waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled)
-            )
+            await tg_bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled))
 
     if message_images:
         try:
@@ -304,12 +234,7 @@ async def _run_turn(
 
             if api_sess is not None and getattr(api_sess, "image_fallback", False):
                 user_message.attachments = []
-                _diagnose(
-                    state=state,
-                    level="info",
-                    event_name="terminal.image_fallback",
-                    message="Image fallback removed photo from session history",
-                )
+                _diagnose(state=state, level="info", event_name="terminal.image_fallback", message="Image fallback removed photo from session history")
             elif api_sess is not None:
                 cache = getattr(api_sess, "image_description_cache", {})
 
@@ -319,13 +244,7 @@ async def _run_turn(
                     if description:
                         attachment["description"] = description
         except Exception as exc:
-            _diagnose(
-                state=state,
-                level="debug",
-                event_name="terminal.image_cleanup_failed",
-                message="Image fallback history cleanup failed",
-                error=exc,
-            )
+            _diagnose(state=state, level="debug", event_name="terminal.image_cleanup_failed", message="Image fallback history cleanup failed", error=exc)
 
     _print_response_separator(shell=state.shell)
     _schedule_recap_output(state=state)
@@ -362,32 +281,15 @@ async def _continue_mentor_work(state: InteractiveState, evaluation: MentorEvalu
     event_sink = CompositeEventSink(sinks=sinks)
     agent_run = state.agent_run
     agent_run.replace_session(session=state.session)
-    coroutine = agent_run.execute(
-        request=AgentRunRequest(
-            request=UserRequest(text=notice), is_continuation=True, event_sink=event_sink
-        )
-    )
+    coroutine = agent_run.execute(request=AgentRunRequest(request=UserRequest(text=notice), is_continuation=True, event_sink=event_sink))
     cancelled = False
 
     try:
         with use_cli_projection(projection=state.projection):
-            state.last_elapsed, cancelled = await _run_with_interrupt(
-                coroutine=coroutine,
-                session=state.session,
-                agent_context=agent_run.context,
-                session_service=state.frontend_services.sessions,
-                shell=state.shell,
-                controller=state.interrupt_controller,
-                diagnostics=state.agent_run.runtime.diagnostics,
-                colors=lambda *, role: theme_color(
-                    role=role, settings=state.frontend_services.settings
-                ),
-            )
+            state.last_elapsed, cancelled = await _run_with_interrupt(coroutine=coroutine, session=state.session, agent_context=agent_run.context, session_service=state.frontend_services.sessions, shell=state.shell, controller=state.interrupt_controller, diagnostics=state.agent_run.runtime.diagnostics, colors=lambda *, role: theme_color(role=role, settings=state.frontend_services.settings))
     finally:
         if bridge is not None and bridge.is_running:
-            await bridge.end_turn(
-                waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled)
-            )
+            await bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled))
 
     if cancelled:
         state.background_resume_blocked = True
@@ -401,9 +303,7 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
     """Run a continuation turn for newly completed background work"""
     state.agent_run.runtime.background.clear_finish_event()
 
-    notice, background_notifications = partition_background_results(
-        results=state.agent_run.runtime.background.drain(), context=state.agent_run.context
-    )
+    notice, background_notifications = partition_background_results(results=state.agent_run.runtime.background.drain(), context=state.agent_run.context)
 
     if not notice and not background_notifications:
         return False
@@ -415,19 +315,9 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
         state.session.add_system_message(content=notice, model=state.cur_model)
 
     try:
-        set_session_terminal_title(
-            session=state.session,
-            localization=Localization(settings=state.frontend_services.settings),
-            diagnostics=state.agent_run.runtime.diagnostics,
-        )
+        set_session_terminal_title(session=state.session, localization=Localization(settings=state.frontend_services.settings), diagnostics=state.agent_run.runtime.diagnostics)
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="debug",
-            event_name="terminal.title_failed",
-            message="Terminal title update failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="debug", event_name="terminal.title_failed", message="Terminal title update failed", error=exc)
 
     try:
         agent_run = getattr(state, "agent_run", None)
@@ -441,13 +331,7 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
             state.projection.context = context
             state.projection.session = state.session
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="debug",
-            event_name="terminal.resume_render_failed",
-            message="Background-resume render preparation failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="debug", event_name="terminal.resume_render_failed", message="Background-resume render preparation failed", error=exc)
 
     presenter = create_run_presenter(state=state)
     sinks = [presenter]
@@ -476,18 +360,7 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
 
     try:
         with use_cli_projection(projection=state.projection):
-            state.last_elapsed, cancelled = await _run_with_interrupt(
-                coroutine=coro,
-                session=state.session,
-                agent_context=agent_context,
-                session_service=state.frontend_services.sessions,
-                shell=state.shell,
-                controller=state.interrupt_controller,
-                diagnostics=state.agent_run.runtime.diagnostics,
-                colors=lambda *, role: theme_color(
-                    role=role, settings=state.frontend_services.settings
-                ),
-            )
+            state.last_elapsed, cancelled = await _run_with_interrupt(coroutine=coro, session=state.session, agent_context=agent_context, session_service=state.frontend_services.sessions, shell=state.shell, controller=state.interrupt_controller, diagnostics=state.agent_run.runtime.diagnostics, colors=lambda *, role: theme_color(role=role, settings=state.frontend_services.settings))
 
         if cancelled:
             state.background_resume_blocked = True
@@ -502,32 +375,18 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
         if not cancelled:
             await _evaluate_completed_mentor(state=state, continue_work=_continue_mentor_work)
 
-        if (
-            not cancelled
-            and not state.background_resume_blocked
-            and state.agent_run.runtime.background.has_pending_finished()
-        ):
+        if not cancelled and not state.background_resume_blocked and state.agent_run.runtime.background.has_pending_finished():
             shell = state.shell
 
             if shell is not None:
                 shell.submissions.put_nowait(item=(SUBMIT_BG_RESUME, None))
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="error",
-            event_name="terminal.resume_failed",
-            message="Background-resume turn failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="error", event_name="terminal.resume_failed", message="Background-resume turn failed", error=exc)
         if state.shell is not None:
-            state.shell.print_block(
-                renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style="red")
-            )
+            state.shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style="red"))
         _set_activity_status(state=state, status="idle")
     finally:
         if tg_bridge is not None and tg_bridge.is_running:
-            await tg_bridge.end_turn(
-                waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled)
-            )
+            await tg_bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled))
 
     return True

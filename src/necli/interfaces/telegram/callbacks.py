@@ -85,36 +85,22 @@ async def route_callback(
     runtime = services.runtime
 
     if data in ("menu:settings", "menu:main"):
-        await show_settings(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_settings(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data == "menu:models":
         state.route_pick_for = None
-        await show_models(
-            cb=cb, page=0, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_models(cb=cb, page=0, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("mdl:"):
-        await show_models(
-            cb=cb,
-            page=int(data.split(":", 1)[1]),
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_models(cb=cb, page=int(data.split(":", 1)[1]), services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data == "mdlfilter":
+
         if state.route_pick_for is None:
-            state.spawn(
-                coro=flow_model_filter(
-                    cb=cb, services=services, bridge=bridge, state=state, localization=localization
-                )
-            )
+            state.spawn(coro=flow_model_filter(cb=cb, services=services, bridge=bridge, state=state, localization=localization))
 
         return
 
@@ -122,272 +108,99 @@ async def route_callback(
         index = int(data.split(":", 1)[1])
 
         if state.route_pick_for is not None:
-            state.spawn(
-                coro=append_selected_route(
-                    cb=cb,
-                    index=index,
-                    services=services,
-                    bridge=bridge,
-                    state=state,
-                    localization=localization,
-                )
-            )
+            state.spawn(coro=append_selected_route(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization))
         else:
-            state.spawn(
-                coro=select_model(
-                    cb=cb,
-                    index=index,
-                    services=services,
-                    bridge=bridge,
-                    state=state,
-                    localization=localization,
-                )
-            )
+            state.spawn(coro=select_model(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization))
 
         return
 
     if data == "menu:routers":
-        await show_routers(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("rtr:"):
-        await show_routers(
-            cb=cb,
-            page=int(data.split(":", 1)[1]),
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_routers(cb=cb, page=int(data.split(":", 1)[1]), services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data == "rtrfilter":
-        state.spawn(
-            coro=flow_router_filter(
-                cb=cb, services=services, bridge=bridge, state=state, localization=localization
-            )
-        )
+        state.spawn(coro=flow_router_filter(cb=cb, services=services, bridge=bridge, state=state, localization=localization))
         return
 
     if data == "rtradd":
-        state.spawn(
-            coro=create_router_flow(
-                cb=cb, services=services, bridge=bridge, state=state, localization=localization
-            )
-        )
+        state.spawn(coro=create_router_flow(cb=cb, services=services, bridge=bridge, state=state, localization=localization))
         return
 
     if data.startswith("rtrsel:"):
-        await show_router_detail(
-            cb=cb,
-            router_id=data.split(":", 1)[1],
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_router_detail(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("rttgl:"):
-        await toggle_router(
-            cb=cb,
-            router_id=data.split(":", 1)[1],
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await toggle_router(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("rtrtime:"):
-        state.spawn(
-            coro=router_timeout_flow(
-                cb=cb,
-                router_id=data.split(":", 1)[1],
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-            )
-        )
+        state.spawn(coro=router_timeout_flow(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization))
         return
 
     if data.startswith("rtrmode:"):
-        await toggle_router_parallel(
-            cb=cb,
-            router_id=data.split(":", 1)[1],
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await toggle_router_parallel(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("rtren:"):
-        state.spawn(
-            coro=rename_router_flow(
-                cb=cb,
-                router_id=data.split(":", 1)[1],
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-            )
-        )
+        state.spawn(coro=rename_router_flow(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization))
         return
 
     if data.startswith("rtrdel:"):
-        state.spawn(
-            coro=delete_router(
-                cb=cb,
-                router_id=data.split(":", 1)[1],
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-            )
-        )
+        state.spawn(coro=delete_router(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization))
         return
 
     if data.startswith("rtroutes:"):
-        await show_routes(
-            cb=cb,
-            router_id=data.split(":", 1)[1],
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_routes(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("rtrm:"):
         router_id, index = data.split(":", 2)[1:]
-        await remove_route(
-            cb=cb,
-            router_id=router_id,
-            index=int(index),
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await remove_route(cb=cb, router_id=router_id, index=int(index), services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("rtadd:"):
-        await add_route_pick(
-            cb=cb,
-            target=data.split(":", 1)[1],
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await add_route_pick(cb=cb, target=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data == "menu:providers":
-        await show_providers(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_providers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("prv:"):
-        await show_providers(
-            cb=cb,
-            page=int(data.split(":", 1)[1]),
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_providers(cb=cb, page=int(data.split(":", 1)[1]), services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data == "prdadd":
-        state.spawn(
-            coro=add_provider_flow(
-                cb=cb, services=services, bridge=bridge, state=state, localization=localization
-            )
-        )
+        state.spawn(coro=add_provider_flow(cb=cb, services=services, bridge=bridge, state=state, localization=localization))
         return
 
     if data.startswith("prdsel:"):
-        await show_provider_detail(
-            cb=cb,
-            provider_id=data.split(":", 1)[1],
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_provider_detail(cb=cb, provider_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("prda:"):
         provider_id, action = data.split(":", 2)[1:]
 
         if action == "activate":
-            await activate_provider(
-                cb=cb,
-                provider_id=provider_id,
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-            )
+            await activate_provider(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         elif action == "edit":
-            state.spawn(
-                coro=edit_provider_flow(
-                    cb=cb,
-                    provider_id=provider_id,
-                    services=services,
-                    bridge=bridge,
-                    state=state,
-                    localization=localization,
-                )
-            )
+            state.spawn(coro=edit_provider_flow(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization))
         elif action == "cache":
-            await toggle_prompt_cache(
-                cb=cb,
-                provider_id=provider_id,
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-            )
+            await toggle_prompt_cache(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         elif action == "streaming":
-            await toggle_streaming(
-                cb=cb,
-                provider_id=provider_id,
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-            )
+            await toggle_streaming(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         elif action == "delask":
-            state.spawn(
-                coro=delete_provider_flow(
-                    cb=cb,
-                    provider_id=provider_id,
-                    services=services,
-                    bridge=bridge,
-                    state=state,
-                    localization=localization,
-                )
-            )
+            state.spawn(coro=delete_provider_flow(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization))
 
         return
 
     if data.startswith("prkadd:"):
-        state.spawn(
-            coro=add_key_flow(
-                cb=cb,
-                provider_id=data.split(":", 1)[1],
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-            )
-        )
+        state.spawn(coro=add_key_flow(cb=cb, provider_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization))
         return
 
     if data.startswith("prka:"):
@@ -405,14 +218,7 @@ async def route_callback(
         return
 
     if data.startswith("prk:"):
-        await show_keys(
-            cb=cb,
-            provider_id=data.split(":", 1)[1],
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_keys(cb=cb, provider_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("prmedit:"):
@@ -488,15 +294,11 @@ async def route_callback(
         return
 
     if data in ("menu:params", "menu:params_back"):
-        await show_params(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_params(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data == "par:effort":
-        await show_effort(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_effort(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data.startswith("pareff:"):
@@ -505,127 +307,43 @@ async def route_callback(
         if value == "-":
             value = ""
 
-        await set_effort(
-            cb=cb,
-            value=value,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await set_effort(cb=cb, value=value, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if data == "par:temp":
-        state.spawn(
-            coro=flow_param_input(
-                cb=cb,
-                parameter="temperature",
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-            )
-        )
+        state.spawn(coro=flow_param_input(cb=cb, parameter="temperature", services=services, bridge=bridge, state=state, localization=localization))
         return
 
     if data == "par:tokens":
-        state.spawn(
-            coro=flow_param_input(
-                cb=cb,
-                parameter="max_tokens",
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-            )
-        )
+        state.spawn(coro=flow_param_input(cb=cb, parameter="max_tokens", services=services, bridge=bridge, state=state, localization=localization))
         return
 
     if data == "menu:role":
-        await show_role(
-            cb=cb,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-            user_prompts=user_prompts,
-        )
+        await show_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
         return
 
     if data == "role:toggle":
-        await toggle_role(
-            cb=cb,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-            user_prompts=user_prompts,
-        )
+        await toggle_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
         return
 
     if data == "role:create":
-        state.spawn(
-            coro=create_role_flow(
-                cb=cb,
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-                user_prompts=user_prompts,
-            )
-        )
+        state.spawn(coro=create_role_flow(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts))
         return
 
     if data.startswith("role:view:"):
-        await show_role_prompt(
-            cb=cb,
-            index=int(data.rsplit(":", 1)[1]),
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-            user_prompts=user_prompts,
-        )
+        await show_role_prompt(cb=cb, index=int(data.rsplit(":", 1)[1]), services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
         return
 
     if data.startswith("role:select:"):
-        await select_role_prompt(
-            cb=cb,
-            index=int(data.rsplit(":", 1)[1]),
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-            user_prompts=user_prompts,
-        )
+        await select_role_prompt(cb=cb, index=int(data.rsplit(":", 1)[1]), services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
         return
 
     if data.startswith("role:edit:"):
-        state.spawn(
-            coro=edit_role_flow(
-                cb=cb,
-                index=int(data.rsplit(":", 1)[1]),
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-                user_prompts=user_prompts,
-            )
-        )
+        state.spawn(coro=edit_role_flow(cb=cb, index=int(data.rsplit(":", 1)[1]), services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts))
         return
 
     if data.startswith("role:delete:"):
-        state.spawn(
-            coro=delete_role_flow(
-                cb=cb,
-                index=int(data.rsplit(":", 1)[1]),
-                services=services,
-                bridge=bridge,
-                state=state,
-                localization=localization,
-                user_prompts=user_prompts,
-            )
-        )
+        state.spawn(coro=delete_role_flow(cb=cb, index=int(data.rsplit(":", 1)[1]), services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts))
         return
 
     if data.startswith("modeset:"):

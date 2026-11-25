@@ -9,16 +9,17 @@ import threading
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 from urllib.parse import unquote, urlparse
-
 from necli.application.workspace_context import resolve_path
+from typing import Any
+
+from necli.infrastructure.configuration.logger import logger
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
-from necli.infrastructure.configuration.logger import logger
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.core.models.tools import ToolCall, ToolResult
 
 _EXT_TO_LANG = {
     ".py": "python",
@@ -59,6 +60,8 @@ def _path_from_uri(uri: str) -> str:
     return uri
 
 
+
+
 @dataclass
 class LSPServer:
     id: str
@@ -84,6 +87,8 @@ def _detect_root(file_path: Path, markers: list[str]) -> Path:
             if (parent / m).exists():
                 return parent
     return cur
+
+
 
 
 class LSPManager:
@@ -131,6 +136,7 @@ class LSPManager:
         fut: Future = asyncio.run_coroutine_threadsafe(coro, loop)
         return fut.result(timeout=timeout)
 
+
     def init_from_configs(self, configs: list[dict]) -> None:
         """Сохраняет конфиги enabled-серверов. Запуск — ленивый по языку файла."""
         self._configs = []
@@ -139,7 +145,9 @@ class LSPManager:
                 continue
             cmd = cfg.get("command", "")
             if not cmd or shutil.which(cmd) is None:
-                logger.debug("lsp: skip '{}' (command '{}' not in PATH)", cfg.get("id"), cmd)
+                logger.debug(
+                    "lsp: skip '{}' (command '{}' not in PATH)", cfg.get("id"), cmd
+                )
                 continue
             self._configs.append(cfg)
         logger.info("lsp: {} server(s) configured (lazy start)", len(self._configs))
@@ -210,6 +218,7 @@ class LSPManager:
         err = srv.error if srv and srv.error else "failed to start"
         return f"LSP server '{cfg['id']}' could not start ({err})." + fallback
 
+
     async def _start_async(self, server: LSPServer) -> None:
         cmd = server.config["command"]
         args = server.config.get("args") or []
@@ -243,7 +252,9 @@ class LSPManager:
                 },
                 "workspace": {"workspaceFolders": True},
             },
-            "workspaceFolders": [{"uri": root_uri, "name": Path(server.root_path).name}],
+            "workspaceFolders": [
+                {"uri": root_uri, "name": Path(server.root_path).name}
+            ],
             "clientInfo": {"name": "necli-api", "version": "1.0"},
             "initializationOptions": server.config.get("initialization_options") or {},
         }
@@ -252,7 +263,9 @@ class LSPManager:
         # Конфигурация (pyright: diagnosticMode, useLibraryCodeForTypes и т.п.).
         settings = server.config.get("settings")
         if settings:
-            await self._notify(server, "workspace/didChangeConfiguration", {"settings": settings})
+            await self._notify(
+                server, "workspace/didChangeConfiguration", {"settings": settings}
+            )
 
     async def _reader_loop(self, server: LSPServer) -> None:
         proc = server._proc
@@ -291,7 +304,9 @@ class LSPManager:
             server._pending.clear()
             for fut in pending:
                 if not fut.done():
-                    fut.set_exception(ConnectionError(f"LSP server '{server.id}' reader stopped"))
+                    fut.set_exception(
+                        ConnectionError(f"LSP server '{server.id}' reader stopped")
+                    )
 
     def _dispatch(self, server: LSPServer, msg: dict) -> None:
         if "id" in msg and ("result" in msg or "error" in msg):
@@ -346,7 +361,9 @@ class LSPManager:
 
             task.add_done_callback(_done)
         except Exception as e:
-            logger.debug("lsp[{}] reply to server request id={} failed: {}", server.id, rid, e)
+            logger.debug(
+                "lsp[{}] reply to server request id={} failed: {}", server.id, rid, e
+            )
 
     async def _send(self, server: LSPServer, msg: dict) -> None:
         body = json.dumps(msg, ensure_ascii=False).encode("utf-8")
@@ -354,7 +371,9 @@ class LSPManager:
         server._proc.stdin.write(header + body)
         await server._proc.stdin.drain()
 
-    async def _request(self, server: LSPServer, method: str, params: dict, timeout: float = 10.0):
+    async def _request(
+        self, server: LSPServer, method: str, params: dict, timeout: float = 10.0
+    ):
         rid = server._next_id
         server._next_id += 1
         fut = asyncio.get_running_loop().create_future()
@@ -366,7 +385,9 @@ class LSPManager:
             )
             return await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError as e:
-            raise RuntimeError(f"LSP request '{method}' timed out after {timeout}s") from e
+            raise RuntimeError(
+                f"LSP request '{method}' timed out after {timeout}s"
+            ) from e
         finally:
             # Also runs on send failure and caller cancellation. _dispatch may
             # already have popped it; pop is intentionally idempotent.
@@ -398,7 +419,10 @@ class LSPManager:
             },
         )
 
-    def _run_action(self, file_path_str: str, line: int, character: int, action: str) -> ToolResult:
+
+    def _run_action(
+        self, file_path_str: str, line: int, character: int, action: str
+    ) -> ToolResult:
         path = resolve_path(file_path_str)
         if not path.exists():
             return ToolResult(
@@ -449,14 +473,20 @@ class LSPManager:
             "position": pos,
         }
         if action == "definition":
-            res = await self._request(server, "textDocument/definition", params, timeout=15.0)
+            res = await self._request(
+                server, "textDocument/definition", params, timeout=15.0
+            )
             return _format_locations(res, "definition")
         if action == "references":
             params["context"] = {"includeDeclaration": True}
-            res = await self._request(server, "textDocument/references", params, timeout=20.0)
+            res = await self._request(
+                server, "textDocument/references", params, timeout=20.0
+            )
             return _format_locations(res, "references")
         if action == "hover":
-            res = await self._request(server, "textDocument/hover", params, timeout=15.0)
+            res = await self._request(
+                server, "textDocument/hover", params, timeout=15.0
+            )
             return _format_hover(res)
         if action == "diagnostics":
             uri = _uri_for_path(path)
@@ -495,6 +525,7 @@ class LSPManager:
             diags = server._diagnostics.get(uri) or []
             return _format_diagnostics(diags, path)
         raise ValueError(f"unknown action {action}")
+
 
     def shutdown(self) -> None:
         for sid in list(self.servers.keys()):
@@ -598,6 +629,8 @@ class LSPManager:
             logger.debug("lsp disconnect_by_key '{}': {}", key, e)
 
 
+
+
 def _format_locations(res: Any, kind: str) -> str:
     if not res:
         return f"{kind}: ничего не найдено"
@@ -608,7 +641,12 @@ def _format_locations(res: Any, kind: str) -> str:
         if not isinstance(loc, dict):
             continue
         uri = loc.get("uri") or loc.get("targetUri") or ""
-        rng = loc.get("range") or loc.get("targetSelectionRange") or loc.get("targetRange") or {}
+        rng = (
+            loc.get("range")
+            or loc.get("targetSelectionRange")
+            or loc.get("targetRange")
+            or {}
+        )
         start = rng.get("start") or {}
         ln = start.get("line", 0) + 1
         ch = start.get("character", 0)
@@ -678,6 +716,8 @@ def _format_hover(res: Any) -> str:
     return text or "hover: пустой контент"
 
 
+
+
 def _exec_action(*, call: ToolCall, action: str, manager: LSPManager) -> ToolResult:
     """Execute a validated language server request on the supplied manager"""
     args = call.args
@@ -686,25 +726,18 @@ def _exec_action(*, call: ToolCall, action: str, manager: LSPManager) -> ToolRes
     character = args.get("character", 0)
     if not isinstance(path, str) or not path.strip():
         return ToolResult(
-            name=f"lsp_{action}",
-            status="error",
-            output="LSP requires a non-empty path",
-            exit_code=1,
-            command=f"lsp_{action}",
+            name=f"lsp_{action}", status="error", output="LSP requires a non-empty path",
+            exit_code=1, command=f"lsp_{action}",
         )
-    if type(line) is not int or line < 1 or type(character) is not int or character < 0:
+    if (type(line) is not int or line < 1 or
+            type(character) is not int or character < 0):
         return ToolResult(
-            name=f"lsp_{action}",
-            status="error",
+            name=f"lsp_{action}", status="error",
             output="LSP position requires line >= 1 and character >= 0 (integers)",
-            exit_code=1,
-            command=f"lsp_{action}",
+            exit_code=1, command=f"lsp_{action}",
         )
     return manager._run_action(
-        file_path_str=path,
-        line=line,
-        character=character,
-        action=action,
+        file_path_str=path, line=line, character=character, action=action,
     )
 
 
@@ -712,9 +745,7 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Describe symbol-reference lookup without frontend-specific formatting"""
     return PermissionRequest(
         risk=RiskAssessment(level="read_only", facts=("Finds symbol references",)),
-        operation=call.tool_name,
-        resources=(call.args["path"],),
-        parameters=call.args,
+        operation=call.tool_name, resources=(call.args["path"],), parameters=call.args,
     )
 
 
@@ -724,11 +755,7 @@ def execute_lsp_references(*, call: ToolCall, manager: LSPManager) -> ToolResult
     result.result_kind = "search_results"
 
     if result.status == "ok":
-        result.effects = (
-            ResourceEffect(
-                kind="read", resource=call.args["path"], metadata={"resource_type": "filesystem"}
-            ),
-        )
+        result.effects = (ResourceEffect(kind="read", resource=call.args["path"], metadata={"resource_type": "filesystem"}),)
 
     return result
 
@@ -740,30 +767,19 @@ def execute_unbound_lsp(*, call: ToolCall) -> ToolResult:
 
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
-        name="lsp_references",
-        description="Find all references to a symbol via LSP",
+        name="lsp_references", description="Find all references to a symbol via LSP",
         input_schema={
             "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "line": {"type": "integer"},
-                "character": {"type": "integer"},
-            },
-            "required": ["path", "line", "character"],
-            "additionalProperties": False,
+            "properties": {"path": {"type": "string"}, "line": {"type": "integer"}, "character": {"type": "integer"}},
+            "required": ["path", "line", "character"], "additionalProperties": False,
         },
         policy=ToolPolicy(
-            allowed_modes=frozenset(AgentMode),
-            scheduling="parallel_safe",
-            stream_phase="inline",
-            read_only=True,
-            allowed_roles=frozenset({"implementer", "scout", "verifier"}),
+            allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline",
+            read_only=True, allowed_roles=frozenset({"implementer", "scout", "verifier"}),
         ),
-        category="filesystem",
-        result_kind="search_results",
+        category="filesystem", result_kind="search_results",
     ),
-    handler=execute_unbound_lsp,
-    permission_assessor=assess_permission,
+    handler=execute_unbound_lsp, permission_assessor=assess_permission,
 )
 
 
@@ -772,11 +788,17 @@ def execute_lsp_diagnostics(*, call: ToolCall, manager: LSPManager) -> ToolResul
     return _exec_action(call=call, action="diagnostics", manager=manager)
 
 
+
+
 def init_lsp_from_config(*, manager: LSPManager, configs: list[dict]) -> int:
     """Configure the owned manager for lazy language server startup"""
     manager.init_from_configs(configs=configs)
     return len(
-        [c for c in configs if c.get("enabled", True) and shutil.which(c.get("command", ""))]
+        [
+            c
+            for c in configs
+            if c.get("enabled", True) and shutil.which(c.get("command", ""))
+        ]
     )
 
 

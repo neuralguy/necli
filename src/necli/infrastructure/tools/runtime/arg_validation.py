@@ -149,7 +149,9 @@ def _coerce_scalar_strings(value: Any, schema: dict[str, Any]) -> Any:
     item_schema = schema.get("items")
 
     if isinstance(value, list) and isinstance(item_schema, dict):
-        return [_coerce_scalar_strings(value=item, schema=item_schema) for item in value]
+        return [
+            _coerce_scalar_strings(value=item, schema=item_schema) for item in value
+        ]
 
     return value
 

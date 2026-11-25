@@ -15,13 +15,7 @@ if TYPE_CHECKING:
 class FrontendSessionService:
     """Coordinate session changes and compression for one run"""
 
-    def __init__(
-        self,
-        *,
-        session_service: SessionService,
-        compression_service: Callable[..., CompressionService] = CompressionService,
-        invalidate_model_callback: Callable[[], None] | None = None,
-    ):
+    def __init__(self, *, session_service: SessionService, compression_service: Callable[..., CompressionService] = CompressionService, invalidate_model_callback: Callable[[], None] | None = None):
         """Store persistence and compression services"""
         self.session_service = session_service
         self.compression_service = compression_service
@@ -76,9 +70,7 @@ class FrontendSessionService:
         """Create a new session containing a copy of the supplied history"""
         branch = self.session_service.create(working_dir=session.working_dir)
         branch.copy_history_from(source=session)
-        first_user = next(
-            (message.content for message in session.messages if message.role == "user"), ""
-        )
+        first_user = next((message.content for message in session.messages if message.role == "user"), "")
 
         if first_user:
             self.session_service.rename(session=branch, user_text=first_user)
@@ -87,21 +79,10 @@ class FrontendSessionService:
         await self._activate(agent_run=agent_run, session=branch)
         return branch
 
-    async def compress(
-        self,
-        *,
-        agent_run: FrontendAgentRun,
-        session: Session,
-        compressed_text: str,
-        model: str = "",
-        tail_index: int | None = None,
-    ) -> Session:
+    async def compress(self, *, agent_run: FrontendAgentRun, session: Session, compressed_text: str, model: str = "", tail_index: int | None = None) -> Session:
         """Record a full or partial compression and restore conversation history"""
         compression = self.compression_service(session=session)
-        previous = {
-            name: getattr(session, name)
-            for name in ("compression_error", "_cost_cache", "last_provider_input", "updated_at")
-        }
+        previous = {name: getattr(session, name) for name in ("compression_error", "_cost_cache", "last_provider_input", "updated_at")}
         previous_compressions = list(session.compressions)
         conversation = agent_run.conversation
 
@@ -109,9 +90,7 @@ class FrontendSessionService:
             if tail_index is None:
                 compression.compress_reset(compressed_text=compressed_text, model=model)
             else:
-                compression.compress_reset_partial(
-                    compressed_text=compressed_text, tail_index=tail_index, model=model
-                )
+                compression.compress_reset_partial(compressed_text=compressed_text, tail_index=tail_index, model=model)
 
             self.session_service.save(session=session)
 

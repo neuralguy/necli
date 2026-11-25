@@ -5,9 +5,9 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable
 from contextlib import nullcontext
 from contextvars import ContextVar
+from collections.abc import Callable
 from traceback import format_exception
 from typing import Any
 
@@ -15,38 +15,30 @@ from rich.console import Console, Group
 from rich.text import Text
 
 import necli.interfaces.cli.ui.agent.tool_view as tool_view
-from necli.application.sessions.session import Session
-from necli.application.sessions.transcript import (
-    message_tool_calls,
-    pair_tool_results,
-    parse_tool_results,
-)
 from necli.core.models.planning import Plan, PlanStep, StepStatus
-from necli.core.models.tools import ToolCall, ToolResult
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
 from necli.interfaces.cli.ui.agent.plan_view import render_plan_panel
-from necli.interfaces.cli.ui.agent.projection_context import (
-    CliAgentProjection,
-    get_cli_projection,
-    use_cli_projection,
-)
+from necli.application.sessions.transcript import message_tool_calls, pair_tool_results, parse_tool_results
+from necli.interfaces.cli.ui.agent.working_view import _finished_header
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.interfaces.cli.ui.configuration.themes import t as theme
+from necli.application.sessions.session import Session
+from necli.interfaces.shared.time import format_local
+from necli.core.models.tools import ToolCall, ToolResult
+from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
 from necli.interfaces.cli.ui.agent.render_store import (
     RenderItem,
     RenderStore,
     deserialize_tool_call,
     deserialize_tool_result,
 )
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.agent.stream_view import render_reasoning_panel
-from necli.interfaces.cli.ui.agent.working_view import _finished_header
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.themes import t as theme
 from necli.interfaces.cli.ui.formatting import format_tokens
 from necli.interfaces.cli.ui.prompt import separator_fragments
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
+from necli.interfaces.cli.ui.agent.projection_context import CliAgentProjection, get_cli_projection, use_cli_projection
 from necli.interfaces.cli.ui.terminal import color_system_for, detect_color_depth
 from necli.interfaces.cli.ui.text_layout import visible_width
-from necli.interfaces.shared.time import format_local
 
 
 class _StaticWriter:
@@ -54,9 +46,7 @@ class _StaticWriter:
 
     def __init__(self) -> None:
         """Initialize an empty pending write buffer"""
-        self._parts: ContextVar[tuple[str, ...]] = ContextVar(
-            "replay_static_writer_parts", default=()
-        )
+        self._parts: ContextVar[tuple[str, ...]] = ContextVar("replay_static_writer_parts", default=())
 
     def write(self, text: str) -> int:
         """Append text to the pending write buffer"""
@@ -85,18 +75,12 @@ class _StaticWriter:
 console = Console(file=_StaticWriter(), force_terminal=True)
 
 # This is a task/context-scoped routing handle, not a process-wide active sink.
-_REPLAY_SINK: ContextVar[tuple[Console, io.StringIO] | None] = ContextVar(
-    "cli_replay_sink", default=None
-)
+_REPLAY_SINK: ContextVar[tuple[Console, io.StringIO] | None] = ContextVar("cli_replay_sink", default=None)
 
 
 def _diagnose(
-    *,
-    event_name: str,
-    message: str,
-    error: Exception | None = None,
-    diagnostics: DiagnosticSink | None = None,
-    **values: object,
+    *, event_name: str, message: str, error: Exception | None = None,
+    diagnostics: DiagnosticSink | None = None, **values: object,
 ) -> None:
     """Report failures only to the projection/run that owns this replay."""
     projection = get_cli_projection()
@@ -104,11 +88,7 @@ def _diagnose(
     if sink is None:
         return
     if error is not None:
-        values.update(
-            error=str(error),
-            error_type=type(error).__name__,
-            traceback="".join(format_exception(error)),
-        )
+        values.update(error=str(error), error_type=type(error).__name__, traceback="".join(format_exception(error)))
     sink.record(level="debug", event_name=event_name, message=message, values=values)
 
 
@@ -141,12 +121,7 @@ def _raw(text: str, *, diagnostics: DiagnosticSink | None = None) -> None:
         sys.__stdout__.write(text)
         sys.__stdout__.flush()
     except OSError as error:
-        _diagnose(
-            event_name="ui.replay.raw_write_failed",
-            message="Raw replay output failed",
-            error=error,
-            diagnostics=diagnostics,
-        )
+        _diagnose(event_name='ui.replay.raw_write_failed', message="Raw replay output failed", error=error, diagnostics=diagnostics)
 
 
 def set_welcome_capture(capture: str, *, projection: CliAgentProjection) -> None:
@@ -236,10 +211,8 @@ def _replay_inner(store: RenderStore) -> None:
             )
         except (KeyError, TypeError, ValueError) as error:
             _diagnose(
-                event_name="ui.replay.item_failed",
-                message="Replay item could not be rendered",
-                error=error,
-                kind=item.kind,
+                event_name='ui.replay.item_failed', message="Replay item could not be rendered",
+                error=error, kind=item.kind,
             )
 
 
@@ -394,9 +367,7 @@ def _replay_item(
         details.append(" ", style="dim")
         details.append(f"↑{format_tokens(n=input_tokens)}", style=theme(role="fg_primary"))
         details.append(" ", style="dim")
-        details.append(
-            f"↓{output_prefix}{format_tokens(n=output_tokens)}", style=theme(role="fg_primary")
-        )
+        details.append(f"↓{output_prefix}{format_tokens(n=output_tokens)}", style=theme(role="fg_primary"))
         _out().print(header)
         _out().print(details)
         return
@@ -452,10 +423,8 @@ def print_compressed_marker(summary: str = "", timestamp: float | None = None) -
 
 
 def print_session_history(
-    session: Session,
-    store: RenderStore | None = None,
-    *,
-    projection: CliAgentProjection | None = None,
+    session: Session, store: RenderStore | None = None,
+    *, projection: CliAgentProjection | None = None,
 ) -> RenderStore:
     """Build and render all visible persisted session messages"""
     history_store = build_session_render_store(session=session)
@@ -646,11 +615,7 @@ def _replay_plan(plan: dict, focus_index: object | None = None) -> None:
         try:
             status = StepStatus(status_str)
         except ValueError:
-            _diagnose(
-                event_name="ui.replay.invalid_plan_status",
-                message="Invalid replay plan status",
-                status=repr(status_str),
-            )
+            _diagnose(event_name='ui.replay.invalid_plan_status', message="Invalid replay plan status", status=repr(status_str))
             status = StepStatus.PENDING
 
         steps.append(
@@ -671,11 +636,7 @@ def _replay_plan(plan: dict, focus_index: object | None = None) -> None:
         if focus_index is not None:
             idx = int(focus_index)
     except (TypeError, ValueError):
-        _diagnose(
-            event_name="ui.replay.invalid_plan_focus",
-            message="Invalid replay plan focus index",
-            focus_index=repr(focus_index),
-        )
+        _diagnose(event_name='ui.replay.invalid_plan_focus', message="Invalid replay plan focus index", focus_index=repr(focus_index))
 
     _out().print()
     _out().print(render_plan_panel(plan=p, focus_index=idx, ui=tool_view._render_dependencies()[0]))

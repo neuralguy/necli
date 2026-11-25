@@ -2,34 +2,30 @@ import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from necli.application.conversation import ApiSession
+from necli.application.model_routes import ModelRouteResolver
+from necli.application.frontend.maintenance import FrontendMaintenanceService
+from necli.application.integrations.service import IntegrationService
+from necli.application.providers.service import ProviderService
+from necli.application.tools.service import ToolService
+from necli.interfaces.cli.commands.helpers import _resolve_or_exit
+from necli.interfaces.cli.commands.terminal_state import InteractiveState
+from necli.interfaces.cli.commands.onboarding import _ensure_default_provider, needs_onboarding, run_onboarding_async
+from necli.interfaces.cli.commands.permission_policy import ConfigPermissionPolicy
+from necli.core.ports.permission import PermissionPolicy
+from necli.interfaces.cli.commands.poll_interaction import TerminalInteractionPort
+from necli.bootstrap.container import ApplicationContainer
+from necli.bootstrap.model_selection import default_model
 from necli.application.agent.interactive_lifecycle import LiveDelivery
 from necli.application.agent.interactive_services import recorded_continuation
 from necli.application.agent.main_lifecycle import start_working_round
-from necli.application.conversation import ApiSession
-from necli.application.frontend.maintenance import FrontendMaintenanceService
 from necli.application.history_mapper import restore_api_session_history
-from necli.application.integrations.service import IntegrationService
-from necli.application.model_routes import ModelRouteResolver
-from necli.application.providers.service import ProviderService
-from necli.application.tools.service import ToolService
-from necli.bootstrap.container import ApplicationContainer
-from necli.bootstrap.model_selection import default_model
-from necli.core.ports.onboarding import OnboardingUi
-from necli.core.ports.permission import PermissionPolicy
 from necli.core.ports.settings import SettingsPort
-from necli.interfaces.cli.commands.helpers import _resolve_or_exit
-from necli.interfaces.cli.commands.onboarding import (
-    _ensure_default_provider,
-    needs_onboarding,
-    run_onboarding_async,
-)
-from necli.interfaces.cli.commands.permission_policy import ConfigPermissionPolicy
-from necli.interfaces.cli.commands.poll_interaction import TerminalInteractionPort
-from necli.interfaces.cli.commands.terminal_state import InteractiveState
+from necli.core.ports.onboarding import OnboardingUi
+from necli.resources.prompts.session import COMPRESS_PROMPT
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.configuration.settings import UIConfig
 from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.shared.localization import Localization
-from necli.resources.prompts.session import COMPRESS_PROMPT
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -59,19 +55,14 @@ class TerminalBootstrap:
 
 def create_active_poke_runner(*, state, bootstrap: TerminalBootstrap, initial_session: ApiSession):
     """Bind /poke to the active model, never a stale startup ApiSession."""
-
     async def poke_current_model(*, question: str, context_block: str = ""):
         selected = getattr(state.agent_run, "model", None)
-        provider_id = str(
-            getattr(selected, "provider_id", "")
-            or bootstrap.settings.get(key="active_api", default="")
-            or initial_session.provider_id
-        )
-        model_id = str(
-            getattr(selected, "model_id", "")
-            or bootstrap.settings.get(key="active_api_model", default="")
-            or initial_session.model_id
-        )
+        provider_id = str(getattr(selected, "provider_id", "") or
+                          bootstrap.settings.get(key="active_api", default="") or
+                          initial_session.provider_id)
+        model_id = str(getattr(selected, "model_id", "") or
+                       bootstrap.settings.get(key="active_api_model", default="") or
+                       initial_session.model_id)
         if not provider_id or not model_id:
             raise RuntimeError("No active API model is configured for /poke")
         session = bootstrap.make_api_session(provider_id=provider_id, model_id=model_id)
@@ -80,16 +71,7 @@ def create_active_poke_runner(*, state, bootstrap: TerminalBootstrap, initial_se
     return poke_current_model
 
 
-async def resolve_startup(
-    *,
-    model,
-    workdir,
-    api_provider,
-    console,
-    lifecycle,
-    bootstrap: TerminalBootstrap,
-    onboarding_ui: OnboardingUi,
-):
+async def resolve_startup(*, model, workdir, api_provider, console, lifecycle, bootstrap: TerminalBootstrap, onboarding_ui: OnboardingUi):
     """Select provider, model, and working directory before shell startup"""
     lifecycle.initialize_data()
     settings = bootstrap.settings
@@ -99,9 +81,7 @@ async def resolve_startup(
         provider = bootstrap.providers.get_provider(provider_id=api_provider)
 
         if provider is None:
-            console.print(
-                f"[{t(role='error', settings=bootstrap.settings)}]{localize(key='boot.api_not_found', name=api_provider)}[/{t(role='error', settings=bootstrap.settings)}]"
-            )
+            console.print(f"[{t(role='error', settings=bootstrap.settings)}]{localize(key='boot.api_not_found', name=api_provider)}[/{t(role='error', settings=bootstrap.settings)}]")
             console.print(f"[dim]{localize(key='boot.add_via_api')}[/dim]")
             return None
 
@@ -119,18 +99,14 @@ async def resolve_startup(
                 api_model = provider.models[0].model_id
 
         if not api_model:
-            console.print(
-                f"[{t(role='error', settings=bootstrap.settings)}]{localize(key='boot.no_models_for', name=api_provider)}[/{t(role='error', settings=bootstrap.settings)}]"
-            )
+            console.print(f"[{t(role='error', settings=bootstrap.settings)}]{localize(key='boot.no_models_for', name=api_provider)}[/{t(role='error', settings=bootstrap.settings)}]")
             return None
 
         settings.set_value(key="active_api", value=api_provider)
         settings.set_value(key="active_api_model", value=api_model)
 
     if needs_onboarding(settings=settings):
-        await run_onboarding_async(
-            providers=bootstrap.providers, settings=settings, ui=onboarding_ui
-        )
+        await run_onboarding_async(providers=bootstrap.providers, settings=settings, ui=onboarding_ui)
     elif not settings.get(key="active_api", default=""):
         _ensure_default_provider(providers=bootstrap.providers, settings=settings)
 
@@ -139,10 +115,8 @@ async def resolve_startup(
 
     if model:
         model = _resolve_or_exit(
-            name=model,
-            settings=bootstrap.settings,
-            resolve_model=bootstrap.resolve_model,
-            list_models=bootstrap.list_models,
+            name=model, settings=bootstrap.settings,
+            resolve_model=bootstrap.resolve_model, list_models=bootstrap.list_models,
         )
     else:
         model = settings.get(key="model", default=default_model(settings=settings))
@@ -158,7 +132,6 @@ async def resolve_startup(
 
 def bind_frontend_runtime(*, state: InteractiveState, bootstrap: TerminalBootstrap):
     """Bind presentation state to the owned application run and maintenance."""
-
     def model_changed(*, model_label):
         state.cur_model = model_label
         state.msg_num = state.session.message_count
@@ -194,19 +167,11 @@ def bind_frontend_runtime(*, state: InteractiveState, bootstrap: TerminalBootstr
     return state.frontend_runtime
 
 
-def compose_agent_run(
-    *,
-    state: InteractiveState,
-    api_session: ApiSession,
-    provider_id: str,
-    model_id: str,
-    bootstrap: TerminalBootstrap,
-):
+def compose_agent_run(*, state: InteractiveState, api_session: ApiSession, provider_id: str, model_id: str, bootstrap: TerminalBootstrap):
     """Create a run via the owned container and bind its typed frontend services."""
     ui_config = UIConfig(settings=bootstrap.settings)
     state.permission_policy = ConfigPermissionPolicy(
-        permissions=bootstrap.permissions,
-        confirmation=bootstrap.confirmation,
+        permissions=bootstrap.permissions, confirmation=bootstrap.confirmation,
     )
     state.interaction_port = TerminalInteractionPort()
     state.agent_run = bootstrap.container.create_agent_run(
@@ -239,16 +204,12 @@ def initialize_state(*, model, workdir, resume, console, lifecycle, bootstrap: T
         session = bootstrap.container.session_service.load(session_id=resume)
 
         if session is None:
-            console.print(
-                f"[{t(role='error', settings=bootstrap.settings)}]{localize(key='boot.session_not_found', name=resume)}[/{t(role='error', settings=bootstrap.settings)}]"
-            )
+            console.print(f"[{t(role='error', settings=bootstrap.settings)}]{localize(key='boot.session_not_found', name=resume)}[/{t(role='error', settings=bootstrap.settings)}]")
             return None
     else:
         session = bootstrap.container.session_service.create(working_dir=workdir)
 
-    state = InteractiveState(
-        session=session, msg_num=session.message_count, cur_model=model, workdir=workdir
-    )
+    state = InteractiveState(session=session, msg_num=session.message_count, cur_model=model, workdir=workdir)
     state._last_compress_round = session.compression_round_count
     provider_id = bootstrap.settings.get(key="active_api", default="")
     model_id = bootstrap.settings.get(key="active_api_model", default="")
@@ -276,16 +237,8 @@ def initialize_state(*, model, workdir, resume, console, lifecycle, bootstrap: T
     state.make_api_session = bootstrap.make_api_session
     state.permissions = bootstrap.permissions
     state.memory_repository = bootstrap.memory_repository
-    compose_agent_run(
-        state=state,
-        api_session=api_session,
-        provider_id=provider_id,
-        model_id=model_id,
-        bootstrap=bootstrap,
-    )
-    if bootstrap.make_telegram_frontend is not None and bootstrap.settings.get(
-        key="telegram_enabled", default=False
-    ):
+    compose_agent_run(state=state, api_session=api_session, provider_id=provider_id, model_id=model_id, bootstrap=bootstrap)
+    if bootstrap.make_telegram_frontend is not None and bootstrap.settings.get(key="telegram_enabled", default=False):
         frontend = bootstrap.make_telegram_frontend(
             services=state.frontend_services,
             diagnostics=state.agent_run.runtime.diagnostics,
@@ -296,9 +249,7 @@ def initialize_state(*, model, workdir, resume, console, lifecycle, bootstrap: T
         state.telegram_events = lambda: frontend.presenter
     if bootstrap.make_model_helpers is not None:
         helpers = bootstrap.make_model_helpers(session=api_session)
-        state.poke_answer = create_active_poke_runner(
-            state=state, bootstrap=bootstrap, initial_session=api_session
-        )
+        state.poke_answer = create_active_poke_runner(state=state, bootstrap=bootstrap, initial_session=api_session)
         state.insights_analyze = helpers.insights
     if bootstrap.commit_agent_factory is not None:
         state.commit_agent = bootstrap.commit_agent_factory(state=state)

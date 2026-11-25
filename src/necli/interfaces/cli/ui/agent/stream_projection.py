@@ -6,20 +6,12 @@ from itertools import cycle
 from rich.console import Console, Group
 from rich.text import Text
 
+from necli.core.models.agent_events import NativeToolProgress, StreamChunkReceived, StreamLifecycleEvent
 from necli.application.agent.stream_parser import _clean_display_text
-from necli.core.models.agent_events import (
-    NativeToolProgress,
-    StreamChunkReceived,
-    StreamLifecycleEvent,
-)
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.agent.stream_blocks import BlockStreamer
-from necli.interfaces.cli.ui.agent.stream_view import (
-    render_live_group,
-    render_partial_tool,
-    render_reasoning_panel,
-)
+from necli.interfaces.cli.ui.agent.stream_view import render_live_group, render_partial_tool, render_reasoning_panel
 from necli.interfaces.cli.ui.agent.tool_view import print_block, spinner_frames
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 
 
 class StreamProjection:
@@ -29,9 +21,7 @@ class StreamProjection:
         """Initialize stream presentation state for one CLI projection"""
         self.projection = projection
         self.console = Console()
-        self.block_streamer = BlockStreamer(
-            console=self.console, diagnostics=getattr(projection, "diagnostics", None)
-        )
+        self.block_streamer = BlockStreamer(console=self.console, diagnostics=getattr(projection, "diagnostics", None))
         self.text = ""
         self.reasoning = ""
         self.native_tools: dict[int, NativeToolProgress] = {}
@@ -157,9 +147,7 @@ class StreamProjection:
             return
         self._store_reasoning()
         if self.projection.context is None or not self.projection.context.silent_console:
-            print_block(
-                renderable=render_reasoning_panel(self.reasoning, elapsed=self._reasoning_elapsed())
-            )
+            print_block(renderable=render_reasoning_panel(self.reasoning, elapsed=self._reasoning_elapsed()))
         self.reasoning_printed = True
 
     def _store_reasoning(self) -> None:
@@ -169,21 +157,17 @@ class StreamProjection:
         if self.reasoning_item is None:
             self.reasoning_item = self.projection.render_store.add_reasoning(text=self.reasoning)
         else:
-            self.projection.render_store.update_reasoning(
-                item=self.reasoning_item, text=self.reasoning
-            )
+            self.projection.render_store.update_reasoning(item=self.reasoning_item, text=self.reasoning)
 
     def _store_text(self) -> None:
         """Persist newly rendered compact assistant response text"""
         if len(self.text) <= self.stored_text_end:
             return
-        segment = self.text[self.stored_text_end :]
+        segment = self.text[self.stored_text_end:]
         if not segment.strip():
             return
         self.stored_text_end = len(self.text)
-        self.projection.render_store.add_assistant_block(
-            text=_clean_display_text(text=segment), subtitle="", message_num=self._message_index
-        )
+        self.projection.render_store.add_assistant_block(text=_clean_display_text(text=segment), subtitle="", message_num=self._message_index)
 
     def _stop(self) -> None:
         """Finalize visible blocks and replay output"""

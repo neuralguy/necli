@@ -1,40 +1,22 @@
 import asyncio
 from dataclasses import replace
 
-from necli.application.agent.lifecycle_operations import (
-    clean_for_save,
-    collect_image_paths,
-    dedupe_tool_calls,
-    emit_autoprune_statuses,
-    fire_stop_hooks,
-    partition_background_results,
-)
-from necli.application.agent.loop_kernel import LoopStop, RunProfile
-from necli.application.agent.messages import (
-    MAX_PROXY_ERROR_RETRIES,
-    MAX_TRUNCATION_RETRIES,
-    _build_result_extras,
-    build_structured_tool_results,
-    gather_proof,
-    is_api_proxy_error,
-    is_likely_truncated,
-)
-from necli.application.agent.model_request import CanonicalModelRequestAdapter
-from necli.application.agent.sanitizer import sanitize_response
-from necli.application.agent.turn import (
-    mark_model_request,
-    mark_response_processing,
-    mark_tool_execution,
-)
-from necli.application.prompts.context import TOKEN_LIMIT_CONTINUATION
-from necli.application.tools.tool_calls import build_repeat_tool_notice
-from necli.core.models.agent import AgentMode, TokenUsage, TurnResult, TurnState
+from necli.application.agent.lifecycle_operations import emit_autoprune_statuses, clean_for_save, fire_stop_hooks, collect_image_paths, partition_background_results, dedupe_tool_calls
 from necli.core.models.agent_events import RoundProgressEvent
+from necli.application.agent.messages import gather_proof, is_api_proxy_error, is_likely_truncated, MAX_PROXY_ERROR_RETRIES, MAX_TRUNCATION_RETRIES, _build_result_extras, build_structured_tool_results
+from necli.core.models.streaming import Completed
+from necli.application.prompts.context import TOKEN_LIMIT_CONTINUATION
+from necli.application.agent.sanitizer import sanitize_response
+from necli.application.agent.turn import mark_model_request, mark_response_processing, mark_tool_execution
+from necli.core.models.agent import TurnResult, TurnState
+from necli.application.agent.loop_kernel import LoopStop, RunProfile
+from necli.application.agent.model_request import CanonicalModelRequestAdapter
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput
-from necli.core.models.streaming import Completed
+from necli.core.models.agent import AgentMode, TokenUsage
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.hooks import HookPort
+from necli.application.tools.tool_calls import build_repeat_tool_notice
 
 
 class CallbackDelivery:
@@ -45,18 +27,8 @@ class CallbackDelivery:
         proof = await gather_proof(working_dir=context.working_dir)
         mode = AgentMode(value=context.mode)
         assembler = context.prompt_assembler
-        prompt_context = replace(
-            assembler.assemble(
-                proof=proof,
-                mode=mode,
-                working_dir=context.working_dir,
-                memory_query=context.memory_query,
-            ),
-            model=conversation.selection,
-        )
-        canonical_request = replace(
-            canonical_request, system_prompt=context.prompt_builder.build(context=prompt_context)
-        )
+        prompt_context = replace(assembler.assemble(proof=proof, mode=mode, working_dir=context.working_dir, memory_query=context.memory_query), model=conversation.selection)
+        canonical_request = replace(canonical_request, system_prompt=context.prompt_builder.build(context=prompt_context))
 
         async def publish_response(*, event):
             """Publish canonical events and pruning status once per response"""
@@ -65,41 +37,18 @@ class CallbackDelivery:
 
             context.event_handler.emit(event=event)
 
-        return CanonicalModelRequestAdapter(
-            conversation=conversation,
-            canonical_request=canonical_request,
-            on_chunk=request.on_chunk,
-            on_event=publish_response,
-        )
+        return CanonicalModelRequestAdapter(conversation=conversation, canonical_request=canonical_request, on_chunk=request.on_chunk, on_event=publish_response)
 
 
-def unrecorded_continuation(
-    *, adapter, context, conversation, execute_batch, hooks: HookPort, background: BackgroundManager
-):
+def unrecorded_continuation(*, adapter, context, conversation, execute_batch, hooks: HookPort, background: BackgroundManager):
     """Create fresh unrecorded continuation state for the acquired model adapter"""
-    return HeadlessTurnState(
-        context=context,
-        model=adapter,
-        conversation=conversation,
-        execute_batch=execute_batch,
-        hooks=hooks,
-        background=background,
-    )
+    return HeadlessTurnState(context=context, model=adapter, conversation=conversation, execute_batch=execute_batch, hooks=hooks, background=background)
 
 
 class HeadlessTurnState:
     """Hold per-turn policy, tool and canonical request state"""
 
-    def __init__(
-        self,
-        *,
-        context,
-        model,
-        conversation,
-        execute_batch,
-        hooks: HookPort,
-        background: BackgroundManager,
-    ):
+    def __init__(self, *, context, model, conversation, execute_batch, hooks: HookPort, background: BackgroundManager):
         """Store dependencies and initialize continuation state"""
         self.execute_batch = execute_batch
         self.hooks = hooks
@@ -117,9 +66,7 @@ class HeadlessTurnState:
 
     def profile(self):
         """Build shared-loop ports bound to this turn's operations"""
-        return RunProfile(
-            name="main", model=self.model, executor=self, policy=self, conversation=self
-        )
+        return RunProfile(name="main", model=self.model, executor=self, policy=self, conversation=self)
 
     def get_schemas(self):
         """Return the live canonical tool catalog"""
@@ -140,9 +87,7 @@ class HeadlessTurnState:
             if self.proxy_error_retries < MAX_PROXY_ERROR_RETRIES:
                 self.proxy_error_retries += 1
                 self.next_request(text="continue")
-                self.context.event_handler.emit(
-                    event=RoundProgressEvent(kind="retry", detail="api_error")
-                )
+                self.context.event_handler.emit(event=RoundProgressEvent(kind="retry", detail="api_error"))
                 return True
         else:
             self.proxy_error_retries = 0
@@ -151,9 +96,7 @@ class HeadlessTurnState:
 
         if calls:
             self.stop_hook_count = 0
-            self.repeat_tool_notice = build_repeat_tool_notice(
-                previous_executed=self.previous_executed, calls=calls
-            )
+            self.repeat_tool_notice = build_repeat_tool_notice(previous_executed=self.previous_executed, calls=calls)
             return True
 
         if is_likely_truncated(text=text) and self.truncated_retries < MAX_TRUNCATION_RETRIES:
@@ -162,25 +105,16 @@ class HeadlessTurnState:
             return True
 
         final_text = clean_for_save(text=text).strip()
-        blocked, continuation = fire_stop_hooks(
-            final_text=final_text,
-            ctx=self.context,
-            hooks=self.hooks,
-            stop_hook_count=self.stop_hook_count,
-        )
+        blocked, continuation = fire_stop_hooks(final_text=final_text, ctx=self.context, hooks=self.hooks, stop_hook_count=self.stop_hook_count)
 
         if blocked and self.stop_hook_count < 3:
             self.stop_hook_count += 1
             self.next_request(text=continuation)
-            self.context.event_handler.emit(
-                event=RoundProgressEvent(kind="retry", detail="stop_hook")
-            )
+            self.context.event_handler.emit(event=RoundProgressEvent(kind="retry", detail="stop_hook"))
             return True
 
         if blocked:
-            self.context.event_handler.emit(
-                event=RoundProgressEvent(kind="finish", detail="stop_hook_limit")
-            )
+            self.context.event_handler.emit(event=RoundProgressEvent(kind="finish", detail="stop_hook_limit"))
 
         self.finished = final_text
         return False
@@ -197,21 +131,11 @@ class HeadlessTurnState:
     async def execute(self, *, calls):
         """Execute one selected tool batch and prepare follow-up request data"""
         mark_tool_execution()
-        self.results = await self.execute_batch(
-            calls=calls, event_handler=self.context.event_handler, context=self.context
-        )
-        self.previous_executed = [
-            (call, result.status == "ok") for call, result in zip(calls, self.results, strict=False)
-        ]
+        self.results = await self.execute_batch(calls=calls, event_handler=self.context.event_handler, context=self.context)
+        self.previous_executed = [(call, result.status == "ok") for call, result in zip(calls, self.results, strict=False)]
         image_paths = collect_image_paths(results=self.results)
-        background_notice, background_notifications = partition_background_results(
-            results=self.background.drain(), context=self.context
-        )
-        extras = _build_result_extras(
-            working_dir=self.context.working_dir,
-            step_tracker=self.context.step_tracker,
-            ctx=self.context,
-        )
+        background_notice, background_notifications = partition_background_results(results=self.background.drain(), context=self.context)
+        extras = _build_result_extras(working_dir=self.context.working_dir, step_tracker=self.context.step_tracker, ctx=self.context)
 
         if background_notice:
             if extras:
@@ -225,15 +149,7 @@ class HeadlessTurnState:
             else:
                 extras = self.repeat_tool_notice
 
-        self.next_request(
-            text="",
-            images=image_paths,
-            tool_results=build_structured_tool_results(
-                results=self.results, calls=calls, round_index=self.iteration, context=self.context
-            ),
-            extras=extras,
-            background_notifications=background_notifications,
-        )
+        self.next_request(text="", images=image_paths, tool_results=build_structured_tool_results(results=self.results, calls=calls, round_index=self.iteration, context=self.context), extras=extras, background_notifications=background_notifications)
         self.context.step_tracker.reset()
         return self.results
 
@@ -249,20 +165,9 @@ class HeadlessTurnState:
         """Leave policy retry response persistence to the canonical request invocation"""
         return None
 
-    def next_request(
-        self, *, text, images=(), tool_results=(), extras=None, background_notifications=()
-    ):
+    def next_request(self, *, text, images=(), tool_results=(), extras=None, background_notifications=()):
         """Replace canonical request state for the next shared-loop iteration"""
-        self.model.canonical_request = replace(
-            self.model.canonical_request,
-            messages=(ModelMessage(role="user", content=text),),
-            system_prompt="",
-            images=tuple(ImageInput(path=str(image)) for image in images),
-            tool_results=tuple(tool_results),
-            extras=extras or {},
-            background_notifications=tuple(background_notifications),
-            persist_text=text or None,
-        )
+        self.model.canonical_request = replace(self.model.canonical_request, messages=(ModelMessage(role="user", content=text),), system_prompt="", images=tuple(ImageInput(path=str(image)) for image in images), tool_results=tuple(tool_results), extras=extras or {}, background_notifications=tuple(background_notifications), persist_text=text or None)
 
     def cancel(self) -> TurnResult:
         """Close pending calls and propagate cancellation to the caller"""
@@ -273,13 +178,4 @@ class HeadlessTurnState:
         """Return the final result using captured stop-hook output"""
         text = getattr(self, "finished", sanitize_response(outcome.response.content))
         usage = outcome.response.usage_metadata
-        return TurnResult(
-            text=text,
-            state=TurnState.COMPLETED,
-            usage=TokenUsage(
-                input_tokens=usage.get("input_tokens", 0),
-                output_tokens=usage.get("output_tokens", 0),
-                cache_read_tokens=usage.get("cache_read_tokens", 0),
-            ),
-            tool_results=tuple(self.results),
-        )
+        return TurnResult(text=text, state=TurnState.COMPLETED, usage=TokenUsage(input_tokens=usage.get("input_tokens", 0), output_tokens=usage.get("output_tokens", 0), cache_read_tokens=usage.get("cache_read_tokens", 0)), tool_results=tuple(self.results))

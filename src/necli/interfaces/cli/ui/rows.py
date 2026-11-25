@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-
 from necli.interfaces.cli.ui.shell_contracts import ShellBufferHost
 
 

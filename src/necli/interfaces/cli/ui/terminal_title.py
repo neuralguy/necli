@@ -1,6 +1,7 @@
 import os
 import sys
 
+from necli.core.ports.settings import SettingsPort
 from necli.interfaces.shared.localization import Localization
 
 _STATUS_EMOJI = {
@@ -61,12 +62,7 @@ def set_terminal_title(title: str, *, diagnostics) -> None:
         out.write(f"\033]2;{safe}\007")
         out.flush()
     except OSError:
-        diagnostics.record(
-            level="debug",
-            event_name="terminal.title_write_failed",
-            message="Terminal title write failed",
-            values={},
-        )
+        diagnostics.record(level="debug", event_name="terminal.title_write_failed", message="Terminal title write failed", values={})
         return
 
     return None
@@ -89,16 +85,11 @@ def session_title(session, status: str | None = None, *, localization: Localizat
     return f"{activity_emoji(status=status)} {cwd} — {title}"
 
 
-def set_session_terminal_title(
-    session, status: str | None = None, *, localization: Localization, diagnostics
-) -> None:
+def set_session_terminal_title(session, status: str | None = None, *, localization: Localization, diagnostics) -> None:
     """Update the current activity state and terminal session title"""
 
     if status is not None:
         set_activity_status(status=status)
 
-    set_terminal_title(
-        title=session_title(session=session, status=status, localization=localization),
-        diagnostics=diagnostics,
-    )
+    set_terminal_title(title=session_title(session=session, status=status, localization=localization), diagnostics=diagnostics)
     return None

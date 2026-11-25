@@ -6,10 +6,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.core.models.update import UpdateInfo
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.settings import SettingsPort
-from necli.infrastructure.persistence.atomic import atomic_write_json
 
 
 @dataclass(kw_only=True)
@@ -24,21 +24,14 @@ class RepositoryUpdateService:
     def _git(self, *args: str, timeout: int = 20) -> subprocess.CompletedProcess[str]:
         """Run Git without shell expansion in this repository."""
         return subprocess.run(
-            ["git", *args],
-            cwd=self.repo_dir,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
+            ["git", *args], cwd=self.repo_dir, capture_output=True,
+            text=True, timeout=timeout, check=False,
         )
 
     def _diagnose(self, *, event_name: str, error: Exception | None = None) -> None:
         values = {} if error is None else {"error": str(error), "error_type": type(error).__name__}
         self.diagnostics.record(
-            level="warning",
-            event_name=event_name,
-            message="Repository update state error",
-            values=values,
+            level="warning", event_name=event_name, message="Repository update state error", values=values,
         )
 
     def _load_state(self) -> dict[str, object]:
@@ -146,12 +139,8 @@ class RepositoryUpdateService:
 
         try:
             sync = subprocess.run(
-                ["uv", "sync", "--quiet"],
-                cwd=self.repo_dir,
-                capture_output=True,
-                text=True,
-                timeout=600,
-                check=False,
+                ["uv", "sync", "--quiet"], cwd=self.repo_dir,
+                capture_output=True, text=True, timeout=600, check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             self._diagnose(event_name="repository.update.dependency_sync_failed", error=error)

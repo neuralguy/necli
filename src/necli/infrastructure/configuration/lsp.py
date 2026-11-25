@@ -6,9 +6,9 @@ import threading
 
 from necli.infrastructure.configuration._sync import set_enabled as _set_enabled
 from necli.infrastructure.configuration._sync import synchronized
+from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import BASE_DIR
-from necli.infrastructure.persistence.atomic import atomic_write_json
 
 LSP_FILE = BASE_DIR / "lsp_servers.json"
 _load_failed = False
@@ -132,7 +132,9 @@ def remove_server(server_id: str) -> bool:
 def set_enabled(server_id: str, enabled: bool) -> bool:
     """Change whether one language server may start"""
     data = _load()
-    if not _set_enabled(items=data.get("servers", []), item_id=server_id, enabled=enabled):
+    if not _set_enabled(
+        items=data.get("servers", []), item_id=server_id, enabled=enabled
+    ):
         return False
     _save(data=data)
     return True

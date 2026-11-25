@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import json
 
-from necli.application.prompts.context import REPEAT_TOOL_NOTICE
 from necli.core.models.tools import ToolCall
+from necli.application.prompts.context import REPEAT_TOOL_NOTICE
 
 
 def tool_call_identity(call: ToolCall) -> tuple[str, str]:

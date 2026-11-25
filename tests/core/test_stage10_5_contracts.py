@@ -8,15 +8,9 @@ from typing import get_type_hints
 
 import pytest
 
+from necli.core.models.agent_events import AgentNotice, SubagentFinished, SubagentRunStarted, ToolCommandReceived, ToolFinished
 from necli.application.agent.dependencies import RunToolServices, RunToolServicesFactory
 from necli.application.frontend.dependencies import AgentRunFactory, FrontendServices
-from necli.core.models.agent_events import (
-    AgentNotice,
-    SubagentFinished,
-    SubagentRunStarted,
-    ToolCommandReceived,
-    ToolFinished,
-)
 from necli.core.models.background import BackgroundJobSnapshot
 from necli.core.models.events import BackgroundJobEvent
 from necli.core.models.git import GitFile, GitSnapshot, LineStats
@@ -27,13 +21,13 @@ from necli.core.ports.background import BackgroundManager, BackgroundProcessCont
 from necli.core.ports.cancellation import CancellationSource, SubagentControlPort
 from necli.core.ports.frontend_settings import DisplaySettings, PermissionSettings, PinnedSessions
 from necli.core.ports.git import GitRepository
+from necli.core.ports.user_prompts import UserPromptRepository
 from necli.core.ports.result_cache import ResultCachePort
 from necli.core.ports.session_notes import SessionNotesRepository
 from necli.core.ports.settings import SettingsPort
 from necli.core.ports.subagents import SubagentStoreFactory
 from necli.core.ports.tokens import TokenCounter
 from necli.core.ports.tools import ToolCatalog, ToolExecutor
-from necli.core.ports.user_prompts import UserPromptRepository
 from necli.core.ports.workspace import FileStateReader
 
 
@@ -66,61 +60,30 @@ def test_narrow_port_signatures() -> None:
     for method, names in expected:
         signature = inspect.signature(obj=method)
         assert list(signature.parameters) == names
-        assert all(
-            signature.parameters[name].kind == inspect.Parameter.KEYWORD_ONLY for name in names[1:]
-        )
+        assert all(signature.parameters[name].kind == inspect.Parameter.KEYWORD_ONLY for name in names[1:])
 
-    assert (
-        get_type_hints(obj=FileStateReader.capture)["return"] == dict[str, tuple[float, int] | None]
-    )
+    assert get_type_hints(obj=FileStateReader.capture)["return"] == dict[str, tuple[float, int] | None]
 
 
 def test_background_completion_surface() -> None:
     """Check actual completion and external work methods"""
     assert {name for name in vars(BackgroundManager) if not name.startswith("_")} == {
-        "running",
-        "drain",
-        "register_event_loop",
-        "get_finish_event",
-        "clear_finish_event",
-        "has_pending_finished",
-        "register_external_work",
-        "finish_external_work",
-        "publish_external_result",
-        "bind_event_sink",
-        "discard_delivery",
-        "close",
+        "running", "drain", "register_event_loop", "get_finish_event", "clear_finish_event",
+        "has_pending_finished", "register_external_work", "finish_external_work",
+        "publish_external_result", "bind_event_sink", "discard_delivery", "close",
     }
-    assert (
-        inspect.signature(obj=BackgroundManager.clear_finish_event).parameters["force"].default
-        is False
-    )
-    assert list(inspect.signature(obj=BackgroundProcessControl.snapshot_job_output).parameters) == [
-        "self",
-        "job_id",
-        "max_chars",
-    ]
+    assert inspect.signature(obj=BackgroundManager.clear_finish_event).parameters["force"].default is False
+    assert list(inspect.signature(obj=BackgroundProcessControl.snapshot_job_output).parameters) == ["self", "job_id", "max_chars"]
     assert "process" not in get_type_hints(obj=BackgroundManager)
 
 
 def test_snapshot_is_immutable_and_neutral() -> None:
     """Check background snapshots contain no runtime objects"""
     snapshot = BackgroundJobSnapshot(
-        id="bg-1",
-        command="true",
-        cwd="/work",
-        source_tool_call_id="call-1",
-        status="done",
-        output="",
-        exit_code=0,
-        started_at=1.0,
-        finished_at=2.0,
-        delivered=False,
-        revision=1,
-        cancel_requested=False,
-        deliver_result=True,
-        visible=True,
-        timeout=3600,
+        id="bg-1", command="true", cwd="/work", source_tool_call_id="call-1",
+        status="done", output="", exit_code=0, started_at=1.0, finished_at=2.0,
+        delivered=False, revision=1, cancel_requested=False, deliver_result=True,
+        visible=True, timeout=3600,
     )
     event = BackgroundJobEvent(kind="updated", job=snapshot)
     assert event.job is snapshot
@@ -142,10 +105,7 @@ def test_event_contracts() -> None:
 
 def test_run_tool_factory_contract() -> None:
     """Check exact per-turn construction inputs"""
-    assert [item.name for item in fields(class_or_instance=RunToolServices)] == [
-        "catalog",
-        "executor",
-    ]
+    assert [item.name for item in fields(class_or_instance=RunToolServices)] == ["catalog", "executor"]
     signature = inspect.signature(obj=RunToolServicesFactory.__call__)
     assert list(signature.parameters) == ["self", "context", "model", "interaction", "background"]
     assert get_type_hints(obj=RunToolServicesFactory.__call__)["return"] is RunToolServices
@@ -156,20 +116,9 @@ def test_frontend_bundle_contract() -> None:
     """Check required typed frontend service fields"""
     bundle_fields = fields(class_or_instance=FrontendServices)
     assert [item.name for item in bundle_fields] == [
-        "providers",
-        "model_stats",
-        "diagnostics",
-        "git",
-        "tools",
-        "sessions",
-        "runtime",
-        "integrations",
-        "settings",
-        "background",
-        "create_agent_run",
-        "pinned",
-        "permissions",
-        "presets",
+        "providers", "model_stats", "diagnostics", "git", "tools", "sessions",
+        "runtime", "integrations", "settings", "background", "create_agent_run",
+        "pinned", "permissions", "presets",
     ]
     assert all(item.kw_only for item in bundle_fields)
     assert object not in get_type_hints(obj=FrontendServices).values()
@@ -177,47 +126,17 @@ def test_frontend_bundle_contract() -> None:
     assert "tool_registry" not in signature.parameters
     assert "integration_service" not in signature.parameters
     assert "session_service" not in signature.parameters
-    assert all(
-        item.kind == inspect.Parameter.KEYWORD_ONLY
-        for name, item in signature.parameters.items()
-        if name != "self"
-    )
+    assert all(item.kind == inspect.Parameter.KEYWORD_ONLY for name, item in signature.parameters.items() if name != "self")
 
 
 def test_frontend_specific_contracts() -> None:
     """Check verified configuration and Git menu APIs"""
     assert list(inspect.signature(obj=PinnedSessions.toggle).parameters) == ["self", "sid"]
-    assert list(inspect.signature(obj=PermissionSettings.set_decision).parameters) == [
-        "self",
-        "tool",
-        "decision",
-        "scope",
-    ]
-    assert list(inspect.signature(obj=DisplaySettings.set_full_blocks).parameters) == [
-        "self",
-        "compact",
-        "blocks",
-    ]
-    assert list(inspect.signature(obj=UserPromptRepository.create_user_prompt).parameters) == [
-        "self",
-        "name",
-        "text",
-    ]
-    assert list(inspect.signature(obj=GitRepository.file_diff).parameters) == [
-        "self",
-        "workdir",
-        "file",
-        "offset",
-        "limit",
-    ]
-    snapshot = GitSnapshot(
-        root="/work",
-        branch="main",
-        files=[
-            GitFile(path="a", stats=LineStats(added=2)),
-            GitFile(path="b", stats=LineStats(deleted=3)),
-        ],
-    )
+    assert list(inspect.signature(obj=PermissionSettings.set_decision).parameters) == ["self", "tool", "decision", "scope"]
+    assert list(inspect.signature(obj=DisplaySettings.set_full_blocks).parameters) == ["self", "compact", "blocks"]
+    assert list(inspect.signature(obj=UserPromptRepository.create_user_prompt).parameters) == ["self", "name", "text"]
+    assert list(inspect.signature(obj=GitRepository.file_diff).parameters) == ["self", "workdir", "file", "offset", "limit"]
+    snapshot = GitSnapshot(root="/work", branch="main", files=[GitFile(path="a", stats=LineStats(added=2)), GitFile(path="b", stats=LineStats(deleted=3))])
     assert snapshot.total == LineStats(added=2, deleted=3)
 
 
@@ -225,12 +144,10 @@ def test_core_and_bundle_import_boundaries() -> None:
     """Check direct contract imports respect logical ownership"""
     source_root = Path(__file__).resolve().parents[2] / "src"
     paths = list((source_root / "necli" / "core").rglob("*.py"))
-    paths.extend(
-        [
-            source_root / "necli" / "application" / "agent" / "dependencies.py",
-            source_root / "necli" / "application" / "frontend" / "dependencies.py",
-        ]
-    )
+    paths.extend([
+        source_root / "necli" / "application" / "agent" / "dependencies.py",
+        source_root / "necli" / "application" / "frontend" / "dependencies.py",
+    ])
 
     for path in paths:
         allowed = set(sys.stdlib_module_names) | {"necli", "__future__"}

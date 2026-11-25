@@ -18,12 +18,5 @@ class RunToolServices:
 class RunToolServicesFactory(Protocol):
     """Bind tool collaborators to current run state"""
 
-    def __call__(
-        self,
-        *,
-        context: AgentContext,
-        model: ModelSelection,
-        interaction: UserInteractionPort | None,
-        background: bool,
-    ) -> RunToolServices:
+    def __call__(self, *, context: AgentContext, model: ModelSelection, interaction: UserInteractionPort | None, background: bool) -> RunToolServices:
         """Create tool services for the current context and model"""

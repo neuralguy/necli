@@ -3,12 +3,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-from necli.core.models.agent_events import (
-    RoundProgressEvent,
-    SubagentProgressEvent,
-    SubagentRunFinished,
-    SubagentRunStarted,
-)
+from necli.core.models.agent_events import RoundProgressEvent, SubagentProgressEvent, SubagentRunFinished, SubagentRunStarted, SubagentWorkerRegistered
 from necli.core.models.usage import cache_read_part, usage_parts
 
 
@@ -157,19 +152,19 @@ class TelegramProjection:
             return
 
         if isinstance(event, SubagentRunStarted):
-            buffers = [
-                TelegramSubagentBuffer(
-                    index=index,
-                    label=task.label or f"Sub{index + 1}",
-                    prompt=task.prompt,
-                    control=event.controls[index],
-                    phase=task.phase or "",
-                )
-                for index, task in enumerate(event.tasks)
-            ]
+            buffers = [TelegramSubagentBuffer(index=index, label=task.label or f"Sub{index + 1}", prompt=task.prompt, control=event.controls[index], phase=task.phase or "") for index, task in enumerate(event.tasks)]
             run = TelegramSubagentRun(name=event.name, buffers=buffers, phased=event.phased)
             self.subagent_runs[event.run_id] = run
             self.active_subagent_run = run
+            return
+
+        if isinstance(event, SubagentWorkerRegistered):
+            run = self.subagent_runs.get(event.run_id)
+            if run is not None and event.index == len(run.buffers):
+                run.buffers.append(TelegramSubagentBuffer(
+                    index=event.index, label=event.label, prompt=event.prompt,
+                    control=event.control, phase=event.phase,
+                ))
             return
 
         if isinstance(event, SubagentProgressEvent):
@@ -203,11 +198,7 @@ class TelegramProjection:
                 buffer.error = event.text
             elif event.kind == "tool_started":
                 buffer.status = "tools"
-                buffer.tool_events.append(
-                    TelegramSubagentToolEvent(
-                        status="running", emoji="", command=event.call.command
-                    )
-                )
+                buffer.tool_events.append(TelegramSubagentToolEvent(status="running", emoji="", command=event.call.command))
             elif event.kind == "tool_finished":
                 tool = buffer.tool_events[-1]
 

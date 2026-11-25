@@ -22,15 +22,16 @@ def _collect_models(*, services: FrontendServices):
         (provider for provider in providers if provider.enabled),
         key=lambda provider: provider.descriptor.id != active,
     )
-    return [(provider.descriptor.id, model) for provider in ordered for model in provider.models]
+    return [
+        (provider.descriptor.id, model)
+        for provider in ordered
+        for model in provider.models
+    ]
 
 
 def _is_active_model(provider_id: str, model_id: str, *, services: FrontendServices) -> bool:
     """Return whether a provider model is currently active"""
-    return (
-        services.settings.get(key="active_api") == provider_id
-        and services.settings.get(key="active_api_model") == model_id
-    )
+    return services.settings.get(key="active_api") == provider_id and services.settings.get(key="active_api_model") == model_id
 
 
 def _models_view(page: int, *, services: FrontendServices, state: TelegramMenuState):
@@ -45,9 +46,7 @@ def _models_view(page: int, *, services: FrontendServices, state: TelegramMenuSt
     return clamp_page(page=page, total_pages=total_pages), total_pages
 
 
-def _models_text(
-    page: int, total_pages: int, count: int, *, state: TelegramMenuState, localization: Localization
-) -> str:
+def _models_text(page: int, total_pages: int, count: int, *, state: TelegramMenuState, localization: Localization) -> str:
     """Render the model list heading and filter state"""
     _ = localization.t
     lines = [
@@ -63,14 +62,7 @@ def _models_text(
     return "\n".join(lines)
 
 
-def models_keyboard(
-    page: int,
-    total_pages: int,
-    *,
-    services: FrontendServices,
-    state: TelegramMenuState,
-    localization: Localization,
-):
+def models_keyboard(page: int, total_pages: int, *, services: FrontendServices, state: TelegramMenuState, localization: Localization):
     """Build controls for the model list"""
     _ = localization.t
     filter_label = _(key="tgm.filter_btn")
@@ -98,9 +90,7 @@ def models_keyboard(
             index = page * MODEL_PAGE_SIZE + chunk_index
             mark = ""
 
-            if _is_active_model(
-                provider_id=provider_id, model_id=model.model_id, services=services
-            ):
+            if _is_active_model(provider_id=provider_id, model_id=model.model_id, services=services):
                 mark = "● "
             row.append(
                 (
@@ -129,15 +119,7 @@ def models_keyboard(
     return build_inline_keyboard(rows=rows)
 
 
-async def show_models(
-    cb,
-    page: int = 0,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def show_models(cb, page: int = 0, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Display a paginated model list"""
     page, total_pages = _models_view(page=page, services=services, state=state)
     await bridge.edit_inline_message(
@@ -149,25 +131,11 @@ async def show_models(
             state=state,
             localization=localization,
         ),
-        reply_markup=models_keyboard(
-            page=page,
-            total_pages=total_pages,
-            services=services,
-            state=state,
-            localization=localization,
-        ),
+        reply_markup=models_keyboard(page=page, total_pages=total_pages, services=services, state=state, localization=localization),
     )
 
 
-async def select_model(
-    cb,
-    index: int,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def select_model(cb, index: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Select a model or append it to the route currently being created"""
     _ = localization.t
     if not 0 <= index < len(state.model_entries):
@@ -188,12 +156,7 @@ async def select_model(
             services=services,
         )
     except Exception as error:
-        state.diagnostics.record(
-            level="warning",
-            event_name="telegram_model_switch_failed",
-            message=f"Telegram model switch failed: {error}",
-            values={"exception": error},
-        )
+        state.diagnostics.record(level="warning", event_name="telegram_model_switch_failed", message=f"Telegram model switch failed: {error}", values={"exception": error})
         await bridge.answer_callback(
             callback_query=cb,
             text=f"{_(key='common.error')}: {error}",
@@ -205,19 +168,10 @@ async def select_model(
         callback_query=cb,
         text=_(key="tgm.model_chosen", name=model.display_name),
     )
-    await show_models(
-        cb=cb, services=services, bridge=bridge, state=state, localization=localization
-    )
+    await show_models(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def flow_model_filter(
-    cb,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def flow_model_filter(cb, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Read and apply a model filter from Telegram"""
     _ = localization.t
     query = await ask_value(
@@ -228,9 +182,7 @@ async def flow_model_filter(
     )
 
     if query is None:
-        await show_models(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_models(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     normalized_query = query.strip()
@@ -240,6 +192,4 @@ async def flow_model_filter(
     else:
         state.model_filter = normalized_query
 
-    await show_models(
-        cb=cb, page=0, services=services, bridge=bridge, state=state, localization=localization
-    )
+    await show_models(cb=cb, page=0, services=services, bridge=bridge, state=state, localization=localization)

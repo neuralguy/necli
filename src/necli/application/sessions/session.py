@@ -3,9 +3,8 @@ import uuid
 from datetime import datetime
 
 from necli.application.sessions.accounting import UsageAccounting
-from necli.core.models.session import CompressionBoundary as CompressionRecord
-from necli.core.models.session import Message
 from necli.core.ports.pricing import PricingCatalog
+from necli.core.models.session import CompressionBoundary as CompressionRecord, Message
 from necli.core.ports.tokens import TokenCounter
 
 
@@ -51,9 +50,7 @@ def _usage_rows(messages: list[Message]) -> list[tuple]:
     return rows
 
 
-def iter_assistant_usage(
-    *, rows, token_counter: TokenCounter, compressions=(), base_round_count: int = 0
-):
+def iter_assistant_usage(*, rows, token_counter: TokenCounter, compressions=(), base_round_count: int = 0):
     """Yield compression-aware model usage for each assistant row
 
     Exact provider usage wins when available. Otherwise input tokens are estimated
@@ -116,7 +113,9 @@ def iter_assistant_usage(
         if normalized_round_count > round_number:
             raise ValueError("compression accounting round count exceeds history")
 
-        normalized_compressions.append((normalized_round_count, boundary, str(summary)))
+        normalized_compressions.append(
+            (normalized_round_count, boundary, str(summary))
+        )
         previous_boundary = boundary
         previous_round_count = normalized_round_count
 
@@ -200,7 +199,9 @@ class Session:
         self._last_assistant_tokens = source._last_assistant_tokens
         self.subagent_input_tokens = source.subagent_input_tokens
         self.subagent_output_tokens = source.subagent_output_tokens
-        self.subagent_cache_read_tokens = int(getattr(source, "subagent_cache_read_tokens", 0) or 0)
+        self.subagent_cache_read_tokens = int(
+            getattr(source, "subagent_cache_read_tokens", 0) or 0
+        )
         self.subagent_runs = [dict(run) for run in source.subagent_runs]
         self.subagent_usage = {
             model: dict(tokens) for model, tokens in source.subagent_usage.items()
@@ -267,8 +268,7 @@ class Session:
             id=self._next_message_id(),
             parent_id=self._last_message_id(),
             reasoning=reasoning,
-            tokens=int((usage or {}).get("output") or 0)
-            or self.token_counter.count(text=content, model=model),
+            tokens=int((usage or {}).get("output") or 0) or self.token_counter.count(text=content, model=model),
         )
 
         if usage:
@@ -368,9 +368,7 @@ class Session:
         self.updated_at = time.time()
         return msg
 
-    def add_tool_call_message(
-        self, content: str = "", model: str = "", *, tool_calls: list[dict] | None = None
-    ) -> Message:
+    def add_tool_call_message(self, content: str = "", model: str = "", *, tool_calls: list[dict] | None = None) -> Message:
         """Append native tool-call metadata for replay and restoration"""
         msg = Message(
             role="tool_call",
@@ -658,7 +656,9 @@ class Session:
             base = 0.0
 
         return (
-            base + sum(s["total_cost"] for s in self._compute_cost().values()) + self.subagent_cost
+            base
+            + sum(s["total_cost"] for s in self._compute_cost().values())
+            + self.subagent_cost
         )
 
     @property

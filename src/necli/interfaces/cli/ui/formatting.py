@@ -8,8 +8,9 @@ from necli.interfaces.cli.ui.constants import (
     BAR_FILLED_START,
 )
 
-
-def _latex_fragment_to_unicode(latex: str, *, convert_fragment: Callable[[str], str] | None) -> str:
+def _latex_fragment_to_unicode(
+    latex: str, *, convert_fragment: Callable[[str], str] | None
+) -> str:
     """Delegate mathematical rendering to the composed optional adapter."""
     if convert_fragment is None:
         raise RuntimeError("LaTeX rendering requires pylatexenc")
@@ -23,7 +24,9 @@ _LATEX_FENCE_RE = re.compile(
 )
 
 
-def latex_to_unicode(text: str, *, convert_fragment: Callable[[str], str] | None = None) -> str:
+def latex_to_unicode(
+    text: str, *, convert_fragment: Callable[[str], str] | None = None
+) -> str:
     """Replace supported LaTeX math expressions with Unicode equivalents
 
     Handles $...$, $$...$$, \\[...\\], \\(...\\) and ```latex/```math fenced blocks
@@ -40,9 +43,7 @@ def latex_to_unicode(text: str, *, convert_fragment: Callable[[str], str] | None
 
     def _replace_fence(m: re.Match) -> str:
         """Convert the body captured from a labeled math fence"""
-        return _latex_fragment_to_unicode(
-            latex=m.group(1).strip(), convert_fragment=convert_fragment
-        )
+        return _latex_fragment_to_unicode(latex=m.group(1).strip(), convert_fragment=convert_fragment)
 
     result = _LATEX_FENCE_RE.sub(_replace_fence, text)
 
@@ -84,9 +85,7 @@ def latex_to_unicode(text: str, *, convert_fragment: Callable[[str], str] | None
 
     def _replace_dollar(m: re.Match) -> str:
         """Convert a dollar-delimited LaTeX match"""
-        return _latex_fragment_to_unicode(
-            latex=m.group(1).strip(), convert_fragment=convert_fragment
-        )
+        return _latex_fragment_to_unicode(latex=m.group(1).strip(), convert_fragment=convert_fragment)
 
     # Match display math enclosed by paired double-dollar delimiters
     protected = re.sub(

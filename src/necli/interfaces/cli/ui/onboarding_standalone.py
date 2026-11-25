@@ -10,40 +10,22 @@ class DirectOnboardingUi:
     """Use the existing direct terminal renderers before Shell startup."""
 
     async def select_menu(
-        self,
-        *,
-        items: list[dict],
-        current: int = 0,
-        title: str = "",
-        allow_back: bool = False,
-        allow_forward: bool = False,
+        self, *, items: list[dict], current: int = 0, title: str = "",
+        allow_back: bool = False, allow_forward: bool = False,
     ) -> int | None:
         return select_menu(
-            items=items,
-            current=current,
-            title=title,
-            allow_back=allow_back,
-            allow_forward=allow_forward,
+            items=items, current=current, title=title,
+            allow_back=allow_back, allow_forward=allow_forward,
         )
 
     async def panel_menu(
-        self,
-        *,
-        render_fn,
-        hint_text: str,
-        total: int,
-        initial_selected: int = 0,
-        allow_back: bool = False,
-        allow_forward: bool = False,
+        self, *, render_fn, hint_text: str, total: int, initial_selected: int = 0,
+        allow_back: bool = False, allow_forward: bool = False,
     ) -> int | None:
         return _panel_menu_direct(
-            render_fn=render_fn,
-            stream=sys.stdout,
-            hint_text=hint_text,
-            total=total,
-            initial_selected=initial_selected,
-            allow_back=allow_back,
-            allow_forward=allow_forward,
+            render_fn=render_fn, stream=sys.stdout, hint_text=hint_text,
+            total=total, initial_selected=initial_selected,
+            allow_back=allow_back, allow_forward=allow_forward,
         )
 
     async def ask_text(self, *, label: str, password: bool = False) -> str | None:

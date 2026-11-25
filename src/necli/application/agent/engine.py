@@ -2,15 +2,9 @@ import asyncio
 from dataclasses import dataclass
 from typing import Protocol
 
-from necli.application.agent.loop_kernel import (
-    LoopOutcome,
-    ModelToolLoop,
-    RunBudget,
-    RunProfile,
-    ToolCatalogView,
-)
-from necli.application.agent.requests import AgentRunRequest
 from necli.core.models.agent import TurnResult
+from necli.application.agent.loop_kernel import LoopOutcome, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView
+from necli.application.agent.requests import AgentRunRequest
 
 
 @dataclass(frozen=True)
@@ -66,9 +60,7 @@ class AgentEngine:
             return prepared
 
         try:
-            outcome = await self.loop.run(
-                profile=prepared.profile, catalog=prepared.catalog, budget=prepared.budget
-            )
+            outcome = await self.loop.run(profile=prepared.profile, catalog=prepared.catalog, budget=prepared.budget)
         except asyncio.CancelledError:
             return services.cancel()
 

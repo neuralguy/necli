@@ -24,18 +24,14 @@ async def insights_reports_interactive(
     while True:
         reports = list(list_saved_reports())
         items = [
-            {
-                "label": report.name,
-                "hint": localize(key="insights.reports.file_hint", path=str(report)),
-            }
+            {"label": report.name, "hint": localize(key="insights.reports.file_hint", path=str(report))}
             for report in reports
         ]
         choice = await card_menu(
             items=items,
             title=localize(key="insights.reports.title"),
             facts=[facts_line(localize(key="insights.reports.count"), str(len(reports)))],
-            shell=shell,
-            ui=ui,
+            shell=shell, ui=ui,
         )
         if choice is None:
             return
@@ -44,28 +40,20 @@ async def insights_reports_interactive(
         report = reports[choice]
         action = await card_menu(
             items=[
-                {
-                    "label": localize(key="insights.reports.edit"),
-                    "hint": localize(key="insights.reports.edit_hint"),
-                    "action": True,
-                },
-                {
-                    "label": localize(key="insights.reports.delete"),
-                    "hint": localize(key="insights.reports.delete_hint"),
-                    "action": True,
-                },
+                {"label": localize(key="insights.reports.edit"),
+                 "hint": localize(key="insights.reports.edit_hint"), "action": True},
+                {"label": localize(key="insights.reports.delete"),
+                 "hint": localize(key="insights.reports.delete_hint"), "action": True},
             ],
             title=report.name,
             facts=[facts_line(str(report))],
             expand=True,
-            shell=shell,
-            ui=ui,
+            shell=shell, ui=ui,
         )
         if action == 0:
             await open_in_editor(path=str(report))
         elif action == 1 and await confirm_delete(
             question=localize(key="insights.reports.delete_q", name=report.name),
-            shell=shell,
-            ui=ui,
+            shell=shell, ui=ui,
         ):
             delete_saved_report(report)

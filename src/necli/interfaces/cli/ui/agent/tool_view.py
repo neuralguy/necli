@@ -5,56 +5,15 @@ from rich.console import Group
 from rich.syntax import Syntax
 from rich.text import Text
 
-from necli.application.workspace_context import get_working_dir, resolve_path
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.cli.ui.agent import plan_view
-from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, inline_md, is_markdown_block
-from necli.interfaces.cli.ui.agent.projection_context import (
-    get_cli_projection,
-    latex_converter_for_render,
-)
-from necli.interfaces.cli.ui.agent.renderer_primitives import (
-    create_background_row as _create_background_row,
-)
-from necli.interfaces.cli.ui.agent.renderer_primitives import wrap_styled_text as _wrap_styled_text
+from necli.interfaces.cli.ui.agent.projection_context import get_cli_projection, latex_converter_for_render
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
-from necli.interfaces.cli.ui.agent.tool_read_model import (
-    format_path_for_title as _format_path_for_title,
-)
-from necli.interfaces.cli.ui.agent.tool_read_model import prepare_display_args, tool_title_arg
-from necli.interfaces.cli.ui.agent.tool_read_model import (
-    relative_display_path as _relative_display_path,
-)
-from necli.interfaces.cli.ui.agent.tool_renderer import (
-    compact_summary_line as _compact_summary_line,
-)
-from necli.interfaces.cli.ui.agent.tool_renderer import compact_title_text as _compact_title_text
-from necli.interfaces.cli.ui.agent.tool_renderer import file_link_style as _renderer_file_link_style
-from necli.interfaces.cli.ui.agent.tool_renderer import format_elapsed as _renderer_format_elapsed
-from necli.interfaces.cli.ui.agent.tool_renderer import (
-    format_tool_tokens as _renderer_format_tokens,
-)
-from necli.interfaces.cli.ui.agent.tool_renderer import result_list_preview
-from necli.interfaces.cli.ui.configuration.i18n import plural as _plural
-from necli.interfaces.cli.ui.configuration.i18n import t as _i18n
-from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings, ui_for_render
-from necli.interfaces.cli.ui.configuration.legacy_read import (
-    is_block_full_for_render as is_block_full,
-)
-from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.formatting import (
-    escape_md_underscores,
-    format_tokens,
-    latex_to_unicode,
-)
-from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP
-from necli.interfaces.cli.ui.text_layout import visible_width
-from necli.interfaces.cli.ui.text_styles import styled_count_text
 from necli.interfaces.shared.localization import Localization
 
 console = plan_view.console
-
 
 class _RenderTokenCounter:
     """Count display-only tokens with the run-owned counter if available."""
@@ -82,14 +41,13 @@ def _render_dependencies() -> tuple[UiDependencies, object]:
         ui = shell.ui
     else:
         settings = current_ui_settings()
-        ui = UiDependencies(
-            settings=settings, localization=Localization(settings=settings), display=None
-        )
+        ui = UiDependencies(settings=settings, localization=Localization(settings=settings), display=None)
 
     projection = get_cli_projection()
     ctx = None if projection is None else projection.context
     counter = None if ctx is None else getattr(ctx, "token_counter", None)
     return ui, _RenderTokenCounter(counter=counter)
+
 
 
 def render_store_for_output():
@@ -145,13 +103,38 @@ def show_plan_update(*, plan, action="", focus_index=None):
     projection = get_cli_projection()
     if projection is not None:
         plan_view.show_plan_update(
-            plan=plan,
-            action=action,
-            focus_index=focus_index,
-            shell=get_shell(),
-            projection=projection,
-            ui=_render_dependencies()[0],
+            plan=plan, action=action, focus_index=focus_index, shell=get_shell(),
+            projection=projection, ui=_render_dependencies()[0],
         )
+from necli.application.workspace_context import get_working_dir, resolve_path
+from necli.interfaces.cli.ui.configuration.legacy_read import is_block_full_for_render as is_block_full
+from necli.interfaces.cli.ui.configuration.i18n import plural as _plural
+from necli.interfaces.cli.ui.configuration.i18n import t as _i18n
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, inline_md, is_markdown_block
+from necli.interfaces.cli.ui.formatting import escape_md_underscores, format_tokens, latex_to_unicode
+from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP
+from necli.interfaces.cli.ui.text_layout import visible_width
+from necli.interfaces.cli.ui.text_styles import styled_count_text
+from necli.interfaces.cli.ui.agent.renderer_primitives import (
+    create_background_row as _create_background_row,
+    wrap_styled_text as _wrap_styled_text,
+)
+from necli.interfaces.cli.ui.agent.tool_read_model import (
+    format_path_for_title as _format_path_for_title,
+    prepare_display_args,
+    relative_display_path as _relative_display_path,
+    tool_title_arg,
+)
+from necli.interfaces.cli.ui.agent.tool_renderer import (
+    compact_summary_line as _compact_summary_line,
+    compact_title_text as _compact_title_text,
+    file_link_style as _renderer_file_link_style,
+    format_elapsed as _renderer_format_elapsed,
+    format_tool_tokens as _renderer_format_tokens,
+    result_list_preview,
+)
 
 
 def _store_tool(call, result, subtitle: str = "") -> None:
@@ -355,7 +338,9 @@ def _preview_limit() -> int | None:
     return int(ui_for_render().get("limits.compact_preview_lines", 8))
 
 
-def _compact_preview_content(tool_name: str, args: dict, result: ToolResult | None) -> list | None:
+def _compact_preview_content(
+    tool_name: str, args: dict, result: ToolResult | None
+) -> list | None:
     """Build rich compact-preview rows for a completed tool call"""
     if tool_name == "patch_file" and result is not None:
         if "No changes in" in (result.output or ""):
@@ -560,11 +545,7 @@ def _compact_preview_content(tool_name: str, args: dict, result: ToolResult | No
         return out
 
     if tool_name == "lsp_references" and result is not None and result.status == "ok":
-        return result_list_preview(
-            result=result,
-            expanded=is_block_expanded(block_name="lsp_references"),
-            ui=_render_dependencies()[0],
-        )
+        return result_list_preview(result=result, expanded=is_block_expanded(block_name="lsp_references"), ui=_render_dependencies()[0])
 
     if tool_name == "image_search" and result is not None and result.status == "ok":
         if not is_block_expanded(block_name=tool_name):
@@ -630,14 +611,10 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
             else:
                 suffix = str(requested_lines)
 
-        line = Text(
-            f"   {ui_for_render().get('symbols.summary_prefix', '⎿  ')}", style=t(role="info")
-        )
+        line = Text(f"   {ui_for_render().get('symbols.summary_prefix', '⎿  ')}", style=t(role="info"))
         line.append(
             _relative_display_path(path=path, workdir=get_working_dir()),
-            style=_renderer_file_link_style(
-                raw_path=path, base_color="info", resolve_path=resolve_path
-            ),
+            style=_renderer_file_link_style(raw_path=path, base_color="info", resolve_path=resolve_path),
         )
 
         if suffix:
@@ -685,9 +662,7 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
         if path_part:
             line.append(
                 _relative_display_path(path=path_part, workdir=get_working_dir()),
-                style=_renderer_file_link_style(
-                    raw_path=path_part, base_color="info", resolve_path=resolve_path
-                ),
+                style=_renderer_file_link_style(raw_path=path_part, base_color="info", resolve_path=resolve_path),
             )
 
         if suffix_part:
@@ -935,7 +910,9 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
     for group in groups:
         line_groups = ("before_lines", "old_lines", "new_lines", "after_lines")
         dedented = textwrap.dedent(
-            "\n".join(line for hunk in group for key in line_groups for line in hunk[key])
+            "\n".join(
+                line for hunk in group for key in line_groups for line in hunk[key]
+            )
         ).split("\n")
         offset = 0
 
@@ -946,7 +923,9 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                 offset += count
 
     total_rows = sum(
-        len(hunk["old_lines"]) + len(hunk["new_lines"]) for hunk in hunks if not hunk["failed"]
+        len(hunk["old_lines"]) + len(hunk["new_lines"])
+        for hunk in hunks
+        if not hunk["failed"]
     )
 
     if is_block_expanded(block_name="patch_file"):
@@ -1063,18 +1042,14 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             old_bodies: list[Text | None] = [None]
         else:
             old_bodies = list(
-                _wrap_styled_text(
-                    text=_highlight(old_line or ""), width=cell_width, console=console
-                )
+                _wrap_styled_text(text=_highlight(old_line or ""), width=cell_width, console=console)
             )
 
         if new_number is None:
             new_bodies: list[Text | None] = [None]
         else:
             new_bodies = list(
-                _wrap_styled_text(
-                    text=_highlight(new_line or ""), width=cell_width, console=console
-                )
+                _wrap_styled_text(text=_highlight(new_line or ""), width=cell_width, console=console)
             )
 
         rows = []
@@ -1205,13 +1180,11 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             continue
 
         for offset, line in enumerate(before_lines):
-            out.extend(
-                _context_row(
-                    old_number=hunk["before_start"] + offset,
-                    new_number=hunk["before_new_start"] + offset,
-                    line=line,
-                )
-            )
+            out.extend(_context_row(
+                old_number=hunk["before_start"] + offset,
+                new_number=hunk["before_new_start"] + offset,
+                line=line,
+            ))
 
         if mode == "side_by_side" and console.width >= 72:
             paired = max(len(old_lines), len(new_lines))
@@ -1268,13 +1241,11 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                 shown_rows += 1
 
         for offset, line in enumerate(after_lines):
-            out.extend(
-                _context_row(
-                    old_number=hunk["after_old_start"] + offset,
-                    new_number=hunk["after_new_start"] + offset,
-                    line=line,
-                )
-            )
+            out.extend(_context_row(
+                old_number=hunk["after_old_start"] + offset,
+                new_number=hunk["after_new_start"] + offset,
+                line=line,
+            ))
 
     rest_rows = max(0, total_rows - shown_rows)
 
@@ -1371,7 +1342,9 @@ def _show_tool_compact(
             format_path=lambda *, path, workdir: _format_path_for_title(
                 path=path,
                 workdir=workdir,
-                pluralize=lambda *, count, singular, plural: _plural(count, singular, plural),
+                pluralize=lambda *, count, singular, plural: _plural(
+                    count, singular, plural
+                ),
             ),
             title_arg=tool_title_arg,
             expanded=is_block_expanded,
@@ -1403,8 +1376,7 @@ def _show_tool_compact(
         cmd=cmd,
         workdir=get_working_dir(),
         relative_path=_relative_display_path,
-        ui=ui,
-        token_counter=token_counter,
+        ui=ui, token_counter=token_counter,
     )
 
     if summary:
@@ -1523,7 +1495,9 @@ def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
                 format_path=lambda *, path, workdir: _format_path_for_title(
                     path=path,
                     workdir=workdir,
-                    pluralize=lambda *, count, singular, plural: _plural(count, singular, plural),
+                    pluralize=lambda *, count, singular, plural: _plural(
+                        count, singular, plural
+                    ),
                 ),
                 title_arg=tool_title_arg,
                 expanded=is_block_expanded,
@@ -1567,9 +1541,7 @@ def show_scan_combined(pairs: list[tuple[ToolCall, ToolResult]]) -> None:
             line.append(f"{indent}{prefix}", style=t(role="info"))
             line.append(
                 _relative_display_path(path=path, workdir=get_working_dir()),
-                style=_renderer_file_link_style(
-                    raw_path=path, base_color="info", resolve_path=resolve_path
-                ),
+                style=_renderer_file_link_style(raw_path=path, base_color="info", resolve_path=resolve_path),
             )
             if call.tool_name == "grep":
                 line.append(f" {suffix}", style=t(role="info"))

@@ -3,22 +3,15 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from necli.core.models.agent import ModelSelection
-from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage
 from necli.core.models.providers import ModelCapabilities
 from necli.core.ports.model import ModelGateway
+from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage
 
 
 class ApiSession:
     """Store neutral messages and image state for one selected model"""
 
-    def __init__(
-        self,
-        *,
-        provider_id: str,
-        model_id: str,
-        gateway: ModelGateway,
-        read_images: Callable[..., list[dict]] | None = None,
-    ) -> None:
+    def __init__(self, *, provider_id: str, model_id: str, gateway: ModelGateway, read_images: Callable[..., list[dict]] | None = None) -> None:
         """Create application conversation state with its required gateway"""
         self.provider_id = provider_id
         self.model_id = model_id

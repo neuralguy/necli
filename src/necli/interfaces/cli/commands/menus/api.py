@@ -1,15 +1,14 @@
 import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-
+from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.providers import ProviderCommand
+from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 from necli.interfaces.cli.commands.definitions.contracts import SlashResult
 from necli.interfaces.cli.commands.menus._style import (
     card_menu,
@@ -17,8 +16,9 @@ from necli.interfaces.cli.commands.menus._style import (
     facts_line,
     with_spinner,
 )
-from necli.interfaces.cli.ui import overlays
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.interfaces.cli.ui.configuration.i18n import t as _
+from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.menu import (
     ROW_INDENT,
     Palette,
@@ -35,7 +35,6 @@ from necli.interfaces.cli.ui.menu import (
     section_line,
 )
 from necli.interfaces.cli.ui.overlays import key_hints, refresh_active_panel
-from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 
 
 def _shorten_url(url: str, max_len: int = 36) -> str:
@@ -136,10 +135,7 @@ def _provider_rows(providers, active_api: str, *, services: FrontendServices) ->
 async def _provider_menu(
     providers,
     active_api: str,
-    *,
-    services: FrontendServices,
-    shell: "Shell",
-    ui: UiDependencies,
+    *, services: FrontendServices, shell: "Shell", ui: UiDependencies,
     oauth_connected: bool = False,
     oauth_weekly_label: str = "",
 ) -> int | None:
@@ -306,7 +302,8 @@ async def _provider_menu(
             orig = order[pos - 1]
             r = rows[orig]
             is_active = (
-                orig < total_providers and visible_providers[orig].descriptor.id == active_api
+                orig < total_providers
+                and visible_providers[orig].descriptor.id == active_api
             )
             active_icon = "  "
             active_style = ""
@@ -378,7 +375,10 @@ async def _provider_menu(
     initial_pos = 0
 
     for pos, orig in enumerate(order):
-        if orig < total_providers and visible_providers[orig].descriptor.id == active_api:
+        if (
+            orig < total_providers
+            and visible_providers[orig].descriptor.id == active_api
+        ):
             initial_pos = pos + 1
             break
 
@@ -390,8 +390,7 @@ async def _provider_menu(
         total=total,
         initial_selected=initial_pos,
         on_key=on_key,
-        shell=shell,
-        ui=ui,
+        shell=shell, ui=ui,
     )
 
     if result_pos is None:
@@ -430,7 +429,7 @@ async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiD
             usage = provider_service.usage(provider_id=oauth_provider.descriptor.id)
             weekly_state["label"] = format_provider_usage(usage=usage.values)
 
-            def _update_usage(usage, weekly_state=weekly_state) -> None:
+            def _update_usage(usage) -> None:
                 """Update the provider selector after usage refresh"""
                 weekly_state["label"] = format_provider_usage(usage=usage.values)
                 refresh_active_panel(shell=shell)
@@ -447,9 +446,7 @@ async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiD
                 active_api=active_api,
                 oauth_connected=oauth_connected,
                 oauth_weekly_label=partial(weekly_state.__getitem__, "label"),
-                services=services,
-                shell=shell,
-                ui=ui,
+                services=services, shell=shell, ui=ui,
             )
         finally:
             if unsubscribe_usage is not None:
@@ -468,9 +465,7 @@ async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiD
                 force=True,
             )
             provider = provider_service.get_provider(provider_id=oauth_provider.descriptor.id)
-            result = await _api_provider_detail(
-                provider=provider, active_api=active_api, services=services, shell=shell, ui=ui
-            )
+            result = await _api_provider_detail(provider=provider, active_api=active_api, services=services, shell=shell, ui=ui)
 
             if result is not None:
                 return result
@@ -489,17 +484,13 @@ async def api_interactive(*, services: FrontendServices, shell: "Shell", ui: UiD
             await provider_service.refresh_usage(provider_id=provider_id, force=True)
             provider = provider_service.get_provider(provider_id=provider_id)
 
-        result = await _api_provider_detail(
-            provider=provider, active_api=active_api, services=services, shell=shell, ui=ui
-        )
+        result = await _api_provider_detail(provider=provider, active_api=active_api, services=services, shell=shell, ui=ui)
 
         if result is not None:
             return result
 
 
-async def _api_model_add(
-    provider_id: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies
-):
+async def _api_model_add(provider_id: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies):
     """Add one text model to a provider"""
 
     model_id = await overlays.ask_text(f"{_(key='api.field_model_id')}:", shell=shell, ui=ui)
@@ -507,9 +498,7 @@ async def _api_model_add(
     if not model_id:
         return
 
-    display_name = await overlays.ask_text(
-        f"{_(key='api.field_display_name')}:", shell=shell, ui=ui
-    )
+    display_name = await overlays.ask_text(f"{_(key='api.field_display_name')}:", shell=shell, ui=ui)
 
     if display_name is None:
         return
@@ -562,9 +551,7 @@ async def _api_model_add(
     )
 
 
-async def _api_model_edit(
-    provider_id: str, model, *, services: FrontendServices, shell: "Shell", ui: UiDependencies
-):
+async def _api_model_edit(provider_id: str, model, *, services: FrontendServices, shell: "Shell", ui: UiDependencies):
     """Edit one configured provider model"""
 
     head = f"{model.display_name} · "
@@ -626,12 +613,12 @@ async def _api_model_edit(
     )
 
 
-async def _api_format_choice(
-    current: str = "openai", *, services: FrontendServices, shell: "Shell", ui: UiDependencies
-) -> str | None:
+async def _api_format_choice(current: str = "openai", *, services: FrontendServices, shell: "Shell", ui: UiDependencies) -> str | None:
     """Let the user pick the provider API family"""
     templates = [
-        template for template in services.providers.templates() if template.format_label_key
+        template
+        for template in services.providers.templates()
+        if template.format_label_key
     ]
     items = [
         {"label": _(key=template.format_label_key), "hint": _(key=template.format_hint_key)}
@@ -659,9 +646,7 @@ async def _api_format_choice(
     return formats[choice]
 
 
-async def _confirm_provider_url(
-    base_url: str, suggested_url: str, *, shell: "Shell", ui: UiDependencies
-) -> str | None:
+async def _confirm_provider_url(base_url: str, suggested_url: str, *, shell: "Shell", ui: UiDependencies) -> str | None:
     """Confirm the base URL after an API family switch"""
     items = [{"label": _(key="api.keep_url"), "hint": base_url}]
 
@@ -685,9 +670,7 @@ async def _confirm_provider_url(
     return base_url
 
 
-async def _api_provider_edit(
-    provider_id: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies
-):
+async def _api_provider_edit(provider_id: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies):
     """Edit one provider configuration"""
 
     service = services.providers
@@ -740,9 +723,7 @@ async def _api_provider_edit(
         base_url = view.base_url
 
     if new_format != current_format:
-        confirmed = await _confirm_provider_url(
-            base_url=base_url, suggested_url=suggested_url, shell=shell, ui=ui
-        )
+        confirmed = await _confirm_provider_url(base_url=base_url, suggested_url=suggested_url, shell=shell, ui=ui)
 
         if confirmed is None:
             return
@@ -755,12 +736,13 @@ async def _api_provider_edit(
     values["base_url"] = base_url or view.base_url
     values["provider_type"] = template.provider_type
     values["api_format"] = new_format
-    service.update_provider(command=ProviderCommand(provider_id=provider_id, values=values))
+    service.update_provider(
+        command=ProviderCommand(provider_id=provider_id, values=values)
+    )
     _refresh_active_api_session(
         pid=provider_id,
         active_api=services.settings.get(key="active_api", default=""),
-        services=services,
-    )
+    services=services)
 
 
 def _mask_api_key(api_key: str) -> str:
@@ -802,14 +784,7 @@ def _refresh_active_api_session(pid: str, active_api: str, *, services: Frontend
     services.runtime.invalidate_model()
 
 
-async def _api_keys_menu(
-    provider_id: str,
-    active_api: str,
-    *,
-    services: FrontendServices,
-    shell: "Shell",
-    ui: UiDependencies,
-) -> None:
+async def _api_keys_menu(provider_id: str, active_api: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies) -> None:
     """Manage credentials for one provider"""
 
     while True:
@@ -877,9 +852,7 @@ async def _api_keys_menu(
             if name is None:
                 continue
 
-            proxy = await overlays.ask_text(
-                label=_(key="api.key_proxy_optional"), shell=shell, ui=ui
-            )
+            proxy = await overlays.ask_text(label=_(key="api.key_proxy_optional"), shell=shell, ui=ui)
 
             if proxy is None:
                 continue
@@ -1138,14 +1111,10 @@ async def _api_keys_menu(
                         values={"index": choice},
                     )
                 )
-                _refresh_active_api_session(
-                    pid=provider_id, active_api=active_api, services=services
-                )
+                _refresh_active_api_session(pid=provider_id, active_api=active_api, services=services)
 
 
-async def _api_provider_detail(
-    provider, active_api: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies
-):
+async def _api_provider_detail(provider, active_api: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies):
     """Manage one provider and return any requested provider switch"""
     r = SlashResult()
     service = services.providers
@@ -1162,9 +1131,7 @@ async def _api_provider_detail(
         is_oauth = provider.descriptor.capabilities.auth_kind == "oauth"
         auth_flow = service.get_auth_flow(provider_id=pid)
         has_key = auth_flow.authenticated or bool(credentials)
-        cache_enabled = (
-            provider.prompt_cache and provider.descriptor.capabilities.prompt_cache.value != "none"
-        )
+        cache_enabled = provider.prompt_cache and provider.descriptor.capabilities.prompt_cache.value != "none"
 
         if cache_enabled:
             cache_status = _(key="api.prompt_cache_on")
@@ -1200,9 +1167,7 @@ async def _api_provider_detail(
         elif usage.get("balance"):
             balance_status = f"{usage['balance']:g}$"
 
-        model_names = ", ".join(model.display_name for model in provider.models) or _(
-            key="common.none"
-        )
+        model_names = ", ".join(model.display_name for model in provider.models) or _(key="common.none")
 
         default_model = provider.default_model
 
@@ -1329,11 +1294,7 @@ async def _api_provider_detail(
             status=status,
             status_style=status_style,
             facts=[
-                facts_line(
-                    f"id: {pid}",
-                    f"type: {provider.configuration.get('type', '')}",
-                    provider.base_url,
-                ),
+                facts_line(f"id: {pid}", f"type: {provider.configuration.get('type', '')}", provider.base_url),
                 facts_line(key_status, f"balance: {balance_status}"),
                 facts_line(
                     f"{_(key='api.prompt_cache')}: {cache_status}",
@@ -1382,9 +1343,7 @@ async def _api_provider_detail(
                 continue
 
             if choice == 4:
-                if await confirm_delete(
-                    question=_(key="api.chatgpt_disconnect_q"), shell=shell, ui=ui
-                ):
+                if await confirm_delete(question=_(key="api.chatgpt_disconnect_q"), shell=shell, ui=ui):
                     service.disconnect(provider_id=pid)
                     _refresh_active_api_session(pid=pid, active_api=active_api, services=services)
 
@@ -1399,9 +1358,7 @@ async def _api_provider_detail(
                 continue
 
         if choice == 1:
-            await _api_keys_menu(
-                provider_id=pid, active_api=active_api, services=services, shell=shell, ui=ui
-            )
+            await _api_keys_menu(provider_id=pid, active_api=active_api, services=services, shell=shell, ui=ui)
             continue
 
         if choice == 2:
@@ -1429,9 +1386,7 @@ async def _api_provider_detail(
             continue
 
         if choice == 7:
-            if await confirm_delete(
-                question=_(key="api.delete_provider_q", name=pid), shell=shell, ui=ui
-            ):
+            if await confirm_delete(question=_(key="api.delete_provider_q", name=pid), shell=shell, ui=ui):
                 if is_active:
                     services.settings.set_value(key="active_api", value="")
                     services.settings.set_value(key="active_api_model", value="")
@@ -1460,8 +1415,7 @@ async def _api_add_menu(*, services: FrontendServices, shell: "Shell", ui: UiDep
 
     service = services.providers
     template = next(
-        template
-        for template in service.templates()
+        template for template in service.templates()
         if template.format_label_key and template.api_format == api_format
     )
     suggested_url = template.base_url
@@ -1547,11 +1501,7 @@ async def _connect_oauth_provider(provider_service, *, shell: "Shell", ui: UiDep
 def _sync_all_models(replace: bool, *, services: FrontendServices) -> list[str]:
     """Refresh configured API providers concurrently and report each outcome"""
     service = services.providers
-    providers = [
-        provider
-        for provider in service.list_providers()
-        if provider.descriptor.capabilities.model_discovery
-    ]
+    providers = [provider for provider in service.list_providers() if provider.descriptor.capabilities.model_discovery]
     outcomes = []
 
     with ThreadPoolExecutor(max_workers=max(1, len(providers))) as pool:
@@ -1580,13 +1530,7 @@ def _sync_all_models(replace: bool, *, services: FrontendServices) -> list[str]:
     return outcomes
 
 
-async def api_sync_models(
-    provider_id: str | None = None,
-    *,
-    services: FrontendServices,
-    shell: "Shell",
-    ui: UiDependencies,
-):
+async def api_sync_models(provider_id: str | None = None, *, services: FrontendServices, shell: "Shell", ui: UiDependencies):
     """Choose a synchronization mode and refresh one or all API providers"""
 
     choice = await card_menu(
@@ -1634,9 +1578,7 @@ async def api_sync_models(
     await card_menu(items=[], title=_(key="api.refresh_models"), facts=outcomes, shell=shell, ui=ui)
 
 
-async def _api_models_menu(
-    provider_id: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies
-):
+async def _api_models_menu(provider_id: str, *, services: FrontendServices, shell: "Shell", ui: UiDependencies):
     """Manage configured models for one provider"""
 
     while True:
@@ -1731,9 +1673,7 @@ async def _api_models_menu(
         )
 
         if a == 0:
-            await _api_model_edit(
-                provider_id=provider_id, model=model, services=services, shell=shell, ui=ui
-            )
+            await _api_model_edit(provider_id=provider_id, model=model, services=services, shell=shell, ui=ui)
         elif a == 1 and await confirm_delete(
             question=_(key="api.delete_model_q", name=model.display_name),
             shell=shell,

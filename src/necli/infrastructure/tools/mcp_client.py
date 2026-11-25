@@ -3,9 +3,8 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Callable
-from concurrent.futures import Future
-from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import AsyncExitStack
+from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,12 +18,13 @@ except ImportError:
     StdioServerParameters = None
     stdio_client = None
 
+from necli.infrastructure.configuration.logger import logger
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.core.ports.tools import DynamicToolSource
-from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.core.models.tools import ToolCall, ToolResult
 
 MCP_TOOL_PREFIX = "mcp__"
 
@@ -126,6 +126,7 @@ class MCPManager:
             fut.cancel()
             raise
 
+
     def connect_all(self, configs: list[dict]) -> None:
         for cfg in configs:
             if not cfg.get("enabled", True):
@@ -185,7 +186,9 @@ class MCPManager:
         cfg = server.config
         transport = cfg.get("transport", "stdio")
         if transport != "stdio":
-            raise NotImplementedError(f"transport '{transport}' not supported yet (only stdio)")
+            raise NotImplementedError(
+                f"transport '{transport}' not supported yet (only stdio)"
+            )
         if not cfg.get("command"):
             raise ValueError("server config missing 'command'")
 
@@ -200,7 +203,9 @@ class MCPManager:
         """Единственный владелец ClientSession: вход, обработка команд, aclose."""
         if ClientSession is None or StdioServerParameters is None or stdio_client is None:
             if not ready.done():
-                ready.set_exception(RuntimeError("mcp package not installed. Run: uv add mcp"))
+                ready.set_exception(
+                    RuntimeError("mcp package not installed. Run: uv add mcp")
+                )
             return
 
         cfg = server.config
@@ -234,7 +239,9 @@ class MCPManager:
             try:
                 await stack.aclose()
             except Exception:
-                logger.debug("mcp stack aclose after connect failure failed", exc_info=True)
+                logger.debug(
+                    "mcp stack aclose after connect failure failed", exc_info=True
+                )
             if not ready.done():
                 ready.set_exception(e)
             return
@@ -280,15 +287,11 @@ class MCPManager:
             # Wake up callers waiting on commands that can no longer execute.
             # A cancelled owner task must not strand its in-flight caller either.
             if active_future is not None and not active_future.done():
-                active_future.set_exception(
-                    RuntimeError("MCP server disconnected during tool call")
-                )
+                active_future.set_exception(RuntimeError("MCP server disconnected during tool call"))
             while server._cmd_queue is not None and not server._cmd_queue.empty():
                 _, _, pending_future = server._cmd_queue.get_nowait()
                 if not pending_future.done():
-                    pending_future.set_exception(
-                        RuntimeError("MCP server disconnected before tool call")
-                    )
+                    pending_future.set_exception(RuntimeError("MCP server disconnected before tool call"))
             # aclose() ВНУТРИ той же задачи, что вошла в контекст.
             try:
                 await stack.aclose()
@@ -339,7 +342,10 @@ class MCPManager:
         self._thread = None
         self._loop = None
 
-    def call_tool(self, full_name: str, args: dict, timeout: float = 120.0) -> ToolResult:
+
+    def call_tool(
+        self, full_name: str, args: dict, timeout: float = 120.0
+    ) -> ToolResult:
         parsed = _parse_tool_name(full_name)
         if not parsed:
             return ToolResult(
@@ -416,6 +422,7 @@ class MCPManager:
             return f"[MCP tool error]\n{text}", True
         return text or "[empty result]", False
 
+
     def list_tools(self) -> list[MCPTool]:
         out: list[MCPTool] = []
         for s in self.servers.values():
@@ -437,6 +444,8 @@ class MCPManager:
         ]
 
 
+
+
 def init_mcp_from_config(*, manager: MCPManager, configs: list[dict]) -> int:
     """Connect supplied MCP configurations through the owned manager"""
     manager.connect_all(configs=configs)
@@ -452,28 +461,16 @@ def register_mcp_tools(*, manager: MCPManager, registry: DynamicToolSource[Regis
             tool=RegisteredTool(
                 descriptor=ToolDescriptor(
                     name=tool.full_name,
-                    description=tool.description
-                    or f"MCP tool '{tool.name}' from server '{tool.server_id}'",
+                    description=tool.description or f"MCP tool '{tool.name}' from server '{tool.server_id}'",
                     input_schema=tool.input_schema or {"type": "object", "properties": {}},
-                    policy=ToolPolicy(
-                        allowed_modes=frozenset({AgentMode.AGENT}),
-                        scheduling="serial",
-                        stream_phase="inline",
-                        allowed_roles=frozenset({"implementer"}),
-                    ),
+                    policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implementer"})),
                     category="mcp",
                 ),
                 handler=_make_handler(manager=manager, full_name=tool.full_name),
-                permission_assessor=lambda *, call: PermissionRequest(
-                    risk=RiskAssessment(level="unknown"),
-                    operation=call.tool_name,
-                    parameters=call.args,
-                ),
+                permission_assessor=lambda *, call: PermissionRequest(risk=RiskAssessment(level="unknown"), operation=call.tool_name, parameters=call.args),
                 strict_schema=False,
             )
         )
-
-
 def _make_handler(*, manager: MCPManager, full_name: str) -> Callable[[ToolCall], ToolResult]:
     """Bind a tool name to the supplied MCP manager"""
 
@@ -494,9 +491,7 @@ def list_mcp_servers(*, manager: MCPManager) -> list[dict]:
     return manager.list_servers_info()
 
 
-def reconnect_mcp(
-    *, manager: MCPManager, registry: DynamicToolSource[RegisteredTool], configs: list[dict]
-) -> int:
+def reconnect_mcp(*, manager: MCPManager, registry: DynamicToolSource[RegisteredTool], configs: list[dict]) -> int:
     """Reconnect servers and refresh tools in the same owned registry"""
     for name in registry.names():
         if name.startswith(MCP_TOOL_PREFIX):
@@ -517,7 +512,9 @@ def get_mcp_tool_schemas(*, manager: MCPManager) -> list[dict]:
     """OpenAI-совместимые JSON-схемы для всех подключённых MCP-инструментов."""
     schemas = []
     for tool in manager.list_tools():
-        desc = tool.description or f"MCP tool '{tool.name}' from server '{tool.server_id}'"
+        desc = (
+            tool.description or f"MCP tool '{tool.name}' from server '{tool.server_id}'"
+        )
         # Префикс описания подсказывает модели источник
         desc = f"[MCP/{tool.server_id}] {desc}"
         schemas.append(
@@ -526,7 +523,8 @@ def get_mcp_tool_schemas(*, manager: MCPManager) -> list[dict]:
                 "function": {
                     "name": tool.full_name,
                     "description": desc,
-                    "parameters": tool.input_schema or {"type": "object", "properties": {}},
+                    "parameters": tool.input_schema
+                    or {"type": "object", "properties": {}},
                 },
             }
         )

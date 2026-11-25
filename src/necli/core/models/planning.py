@@ -85,9 +85,7 @@ class Plan:
 
     def ensure_progress(self, preferred_start: int = 0) -> int | None:
         """Select one active step"""
-        active_indices = [
-            index for index, step in enumerate(self.steps) if step.status == StepStatus.IN_PROGRESS
-        ]
+        active_indices = [index for index, step in enumerate(self.steps) if step.status == StepStatus.IN_PROGRESS]
 
         if active_indices:
             active_index = active_indices[0]
@@ -126,9 +124,7 @@ class Plan:
         if status in (StepStatus.DONE, StepStatus.SKIPPED):
             self.ensure_progress(preferred_start=index + 1)
 
-    def add_step(
-        self, title: str, *, index: int | None = None, status: StepStatus = StepStatus.PENDING
-    ) -> None:
+    def add_step(self, title: str, *, index: int | None = None, status: StepStatus = StepStatus.PENDING) -> None:
         """Insert a step"""
         step = PlanStep(title=title, status=status)
 
@@ -217,12 +213,7 @@ class Plan:
 
             return ""
 
-        status_icons = {
-            StepStatus.PENDING: "[ ]",
-            StepStatus.IN_PROGRESS: "[•]",
-            StepStatus.DONE: "[✓]",
-            StepStatus.SKIPPED: "[–]",
-        }
+        status_icons = {StepStatus.PENDING: "[ ]", StepStatus.IN_PROGRESS: "[•]", StepStatus.DONE: "[✓]", StepStatus.SKIPPED: "[–]"}
         lines = [f"Plan [{self.progress_str}]"]
 
         for index in range(max(0, current_index - 1), min(len(self.steps), current_index + 2)):

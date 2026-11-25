@@ -21,25 +21,17 @@ class SkillTool:
         if skill is None:
             available = [skill.name for skill in self.skill_service.list()]
             return ToolResult(
-                name=call.tool_name,
-                status="error",
-                command=call.command,
-                output=f"Skill '{name}' not found",
-                exit_code=1,
+                name=call.tool_name, status="error", command=call.command,
+                output=f"Skill '{name}' not found", exit_code=1,
                 data={"code": "skill.not_found", "name": name, "available": available},
             )
 
+        self.skill_service.mark_loaded(name=skill.name)
         return ToolResult(
-            name=call.tool_name,
-            status="ok",
-            command=call.command,
-            output=skill.body,
-            exit_code=0,
-            result_kind="instructions",
+            name=call.tool_name, status="ok", command=call.command,
+            output=skill.body, exit_code=0, result_kind="instructions",
             data={"code": "skill.loaded", "name": skill.name},
-            effects=(
-                ResourceEffect(kind="read", resource=name, metadata={"resource_type": "skill"}),
-            ),
+            effects=(ResourceEffect(kind="read", resource=name, metadata={"resource_type": "skill"}),),
         )
 
 
@@ -51,9 +43,7 @@ def execute_unbound_skill(*, call: ToolCall) -> ToolResult:
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Describe the requested skill lookup for permission review"""
     return PermissionRequest(
-        risk=RiskAssessment(
-            level="read_only", facts=("Loads instructions from the skill catalog",)
-        ),
+        risk=RiskAssessment(level="read_only", facts=("Loads instructions from the skill catalog",)),
         operation="skill",
         resources=(call.args["name"],),
     )
@@ -68,12 +58,7 @@ TOOL = RegisteredTool(
             "properties": {"name": {"type": "string", "minLength": 1, "pattern": r"^\S(?:.*\S)?$"}},
             "required": ["name"],
         },
-        policy=ToolPolicy(
-            allowed_modes=frozenset(AgentMode),
-            scheduling="serial",
-            stream_phase="after_stream",
-            context_retention=ContextRetention.EPHEMERAL,
-        ),
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="serial", stream_phase="after_stream", context_retention=ContextRetention.EPHEMERAL),
         category="context",
         result_kind="instructions",
     ),

@@ -2,14 +2,16 @@ import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
-from necli.core.models.workspace import AgentPreset
-from necli.core.ports.workspace import AgentPresetRepository
+from necli.infrastructure.persistence.atomic import atomic_write_text
 from necli.infrastructure.configuration.frontmatter import parse_frontmatter
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import BASE_DIR, safe_child_path
-from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.core.models.workspace import AgentPreset
+from necli.core.ports.workspace import AgentPresetRepository
 
 PRESET_FILENAME = "AGENT.md"
+RESERVED_ROLE_NAMES = frozenset({"scout", "implement", "verify", "merge"})
+VALID_BASES = frozenset({"scout", "implement", "verify"})
 
 
 class FilesystemAgentPresetRepository(AgentPresetRepository):
@@ -19,8 +21,10 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
         """Store the preset directory"""
         if directory is None:
             self._directory = BASE_DIR / "agents"
+            self._bundled = Path(__file__).resolve().parents[2] / "resources" / "bundle" / "agents"
         else:
             self._directory = directory
+            self._bundled = None
 
     @property
     def directory(self) -> Path:
@@ -29,18 +33,16 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
 
     def list(self) -> Sequence[AgentPreset]:
         """List all readable preset directories ordered by name"""
-        if not self._directory.exists():
-            return []
-
         presets = []
-
-        for preset_dir in sorted(self._directory.iterdir()):
-            if preset_dir.is_dir():
-                preset = self._load_info(preset_dir=preset_dir)
-
-                if preset is not None:
-                    presets.append(preset)
-
+        for location in (self._directory, self._bundled):
+            if location is None or not location.is_dir():
+                continue
+            for preset_dir in sorted(location.iterdir()):
+                if preset_dir.is_dir():
+                    preset = self._load_info(preset_dir=preset_dir)
+                    if preset is not None and preset.name not in RESERVED_ROLE_NAMES:
+                        if not any(current.name == preset.name for current in presets):
+                            presets.append(preset)
         return presets
 
     def load(self, name: str) -> AgentPreset | None:
@@ -61,16 +63,20 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
 
         return None
 
-    def create(
-        self, *, name: str, description: str, body: str, model: str | None = None
-    ) -> AgentPreset:
+    def create(self, *, name: str, description: str, body: str, model: str | None = None, base: str = "implement") -> AgentPreset:
         """Write a normalized preset file and return its metadata"""
         self._directory.mkdir(parents=True, exist_ok=True)
         preset_dir = safe_child_path(base=self._directory, name=name)
 
         if preset_dir is None:
             raise ValueError(f"Invalid agent preset name: {name!r}")
+        if name in RESERVED_ROLE_NAMES:
+            raise ValueError(f"Reserved agent role name: {name}")
+        if self._bundled is not None and (self._bundled / name / PRESET_FILENAME).is_file():
+            raise ValueError(f"Bundled agent role already exists: {name}")
 
+        if base not in VALID_BASES:
+            raise ValueError(f"Invalid agent base role: {base!r}")
         preset_dir.mkdir(parents=True, exist_ok=True)
         normalized_description = " ".join(description.splitlines()).strip()
         normalized_model = None
@@ -86,6 +92,8 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
             f"description: {normalized_description}",
         ]
 
+        if base != "implement":
+            frontmatter.append(f"base: {base}")
         if normalized_model:
             frontmatter.append(f"model: {normalized_model}")
 
@@ -102,6 +110,7 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
             path=preset_dir,
             model=normalized_model,
             body=normalized_body,
+            base=base,
         )
 
     def remove(self, *, name: str) -> bool:
@@ -113,6 +122,8 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
 
             return False
 
+        if preset.path is None or preset.path.resolve().parent != self._directory.resolve():
+            return False
         shutil.rmtree(path=preset.path)
         logger.info(f"agent_preset remove: {name}")
 
@@ -143,4 +154,5 @@ class FilesystemAgentPresetRepository(AgentPresetRepository):
             path=preset_dir,
             model=model,
             body=normalized_body,
+            base=metadata.get("base", "implement").strip().lower(),
         )

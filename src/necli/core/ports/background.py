@@ -50,17 +50,7 @@ class BackgroundManager(Protocol):
 class BackgroundProcessControl(Protocol):
     """Control managed shell processes without exposing process objects"""
 
-    def start_background(
-        self,
-        *,
-        command: str,
-        cwd: str,
-        env: dict[str, str],
-        source_tool_call_id: str = "",
-        visible: bool = True,
-        deliver_result: bool = True,
-        timeout: float = 3600,
-    ) -> str:
+    def start_background(self, *, command: str, cwd: str, env: dict[str, str], source_tool_call_id: str = "", visible: bool = True, deliver_result: bool = True, timeout: float = 3600) -> str:
         """Start a managed shell command and return its job identifier"""
 
     def wait_background_result(self, *, job_id: str) -> ToolResult:
@@ -75,7 +65,5 @@ class BackgroundProcessControl(Protocol):
     def snapshot_job_output(self, *, job_id: str, max_chars: int | None = None) -> str:
         """Read retained output for one managed job"""
 
-    def add_job_observer(
-        self, *, callback: Callable[[BackgroundJobSnapshot, Literal["started", "finished"]], None]
-    ) -> None:
+    def add_job_observer(self, *, callback: Callable[[BackgroundJobSnapshot, Literal["started", "finished"]], None]) -> None:
         """Register a callback receiving immutable lifecycle snapshots"""

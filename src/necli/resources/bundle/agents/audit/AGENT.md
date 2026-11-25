@@ -1,5 +1,6 @@
 ---
 name: audit
+base: verify
 description: Audits code for bugs, style, and security with file:line references
 ---
 

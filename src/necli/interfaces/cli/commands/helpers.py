@@ -6,18 +6,15 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable
+from typing import Any
 from functools import partial
 from traceback import format_exception
-from typing import Any
-
 from necli.core.ports.settings import SettingsPort
 
 try:
     import termios as _termios
 except ImportError:
     _termios = None
-
-from typing import TYPE_CHECKING
 
 from rich.align import Align
 from rich.console import Console, Group
@@ -27,13 +24,14 @@ from rich.table import Table
 from rich.text import Text
 
 from necli.application.agent.context import AgentContext, get_current_context
-from necli.application.frontend.session_service import FrontendSessionService
-from necli.application.sessions.session import Session
-from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.configuration.themes import ansi_24bit
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
-from necli.interfaces.cli.ui.formatting import format_tokens
+from necli.application.frontend.session_service import FrontendSessionService
+from necli.application.sessions.session import Session
 from necli.interfaces.shared.localization import Localization
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.interfaces.cli.ui.formatting import format_tokens
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -43,13 +41,10 @@ _saved_termios: list[Any] | None = None
 _console = Console()
 
 
-def _diagnose(
-    *, diagnostics: DiagnosticSink, event_name: str, error: Exception, level: str = "debug"
-) -> None:
+def _diagnose(*, diagnostics: DiagnosticSink, event_name: str, error: Exception, level: str = "debug") -> None:
     """Record a helper failure in the current run, without process-global logging."""
     diagnostics.record(
-        level=level,
-        event_name=event_name,
+        level=level, event_name=event_name,
         message=str(error),
         values={"error_type": type(error).__name__, "traceback": "".join(format_exception(error))},
     )
@@ -85,9 +80,7 @@ def _restore_termios(*, diagnostics: DiagnosticSink) -> None:
             _termios.tcsetattr(descriptor, _termios.TCSADRAIN, terminal_state)
             return
         except (OSError, ValueError) as exc:
-            _diagnose(
-                diagnostics=diagnostics, event_name="terminal.termios_restore_failed", error=exc
-            )
+            _diagnose(diagnostics=diagnostics, event_name="terminal.termios_restore_failed", error=exc)
 
     try:
         subprocess.run(
@@ -175,11 +168,7 @@ class InterruptController:
             redirected = open(os.devnull, "w")
         except OSError as exc:
             if self._diagnostics is not None:
-                _diagnose(
-                    diagnostics=self._diagnostics,
-                    event_name="terminal.stderr_redirect_failed",
-                    error=exc,
-                )
+                _diagnose(diagnostics=self._diagnostics, event_name="terminal.stderr_redirect_failed", error=exc)
             return
 
         self._saved_stderr = sys.stderr
@@ -199,11 +188,7 @@ class InterruptController:
                 sys.stderr.close()
             except OSError as exc:
                 if self._diagnostics is not None:
-                    _diagnose(
-                        diagnostics=self._diagnostics,
-                        event_name="terminal.stderr_close_failed",
-                        error=exc,
-                    )
+                    _diagnose(diagnostics=self._diagnostics, event_name="terminal.stderr_close_failed", error=exc)
 
         sys.stderr = saved
 
@@ -240,8 +225,7 @@ class InterruptController:
                 text=(
                     f"\r\033[K  \033[{ansi_24bit(color=(self._colors or (lambda *, role: '#ff5555'))(role='error'))}m■■■\033[0m "
                     "\033[2mForce exit\033[0m\n"
-                ),
-                diagnostics=self._diagnostics,
+                ), diagnostics=self._diagnostics,
             )
             os._exit(130)
 
@@ -271,32 +255,19 @@ def _write_now(text: str, *, diagnostics: DiagnosticSink | None) -> None:
         sys.__stdout__.flush()
     except OSError as exc:
         if diagnostics is not None:
-            _diagnose(
-                diagnostics=diagnostics, event_name="terminal.emergency_write_failed", error=exc
-            )
+            _diagnose(diagnostics=diagnostics, event_name="terminal.emergency_write_failed", error=exc)
 
 
 async def _run_with_interrupt(
     coroutine: Awaitable[Any],
     session: Session,
     agent_context: AgentContext | None = None,
-    *,
-    session_service: FrontendSessionService,
-    shell: Shell | None,
-    colors: Callable[..., str],
-    controller: InterruptController,
-    diagnostics: DiagnosticSink,
+    *, session_service: FrontendSessionService, shell: Shell | None, colors: Callable[..., str], controller: InterruptController, diagnostics: DiagnosticSink,
 ) -> tuple[float, bool]:
     """Run one agent task with Ctrl+C escalation and session persistence"""
     started = time.monotonic()
     task = asyncio.ensure_future(coroutine)
-    controller.begin(
-        task=task,
-        context=agent_context,
-        invalidate=shell.invalidate if shell is not None else None,
-        colors=colors,
-        diagnostics=diagnostics,
-    )
+    controller.begin(task=task, context=agent_context, invalidate=shell.invalidate if shell is not None else None, colors=colors, diagnostics=diagnostics)
 
     async def cancel_watchdog() -> None:
         """Force process exit when hard cancellation cannot stop the active task"""
@@ -321,8 +292,7 @@ async def _run_with_interrupt(
                     text=(
                         f"\r\033[K  \033[{ansi_24bit(color=colors(role='error'))}m■■\033[0m "
                         "\033[2mTask did not cancel in time — force exit\033[0m\n"
-                    ),
-                    diagnostics=diagnostics,
+                    ), diagnostics=diagnostics,
                 )
                 os._exit(130)
 
@@ -357,29 +327,24 @@ async def _run_with_interrupt(
 
         if not cancelled:
             _notice(
-                shell=shell,
-                markup=(
-                    f"\n  [{colors(role='error')}]✗ API connection error[/{colors(role='error')}]"
-                ),
+                shell=shell, markup=(
+                    f"\n  [{colors(role='error')}]✗ API connection error"
+                    f"[/{colors(role='error')}]"
+                )
             )
 
         await asyncio.to_thread(session_service.save, session=session)
         raise
     except Exception as exc:
         controller.end(task=task)
-        _diagnose(
-            diagnostics=diagnostics,
-            event_name="terminal.agent_run_failed",
-            error=exc,
-            level="error",
-        )
+        _diagnose(diagnostics=diagnostics, event_name="terminal.agent_run_failed", error=exc, level="error")
 
         if not cancelled:
             _notice(
-                shell=shell,
-                markup=(
-                    f"\n  [{colors(role='error')}]✗ {escape(str(exc))}[/{colors(role='error')}]"
-                ),
+                shell=shell, markup=(
+                    f"\n  [{colors(role='error')}]✗ {escape(str(exc))}"
+                    f"[/{colors(role='error')}]"
+                )
             )
 
         await asyncio.to_thread(session_service.save, session=session)
@@ -387,9 +352,7 @@ async def _run_with_interrupt(
 
 
 def _resolve_or_exit(
-    name: str,
-    *,
-    settings: SettingsPort,
+    name: str, *, settings: SettingsPort,
     resolve_model: Callable[[str], str | None],
     list_models: Callable[[], list[str]],
 ) -> str:
@@ -401,7 +364,8 @@ def _resolve_or_exit(
         return resolved
 
     _console.print(
-        f"[{colors(role='error')}]Model not found: {escape(name)}[/{colors(role='error')}]"
+        f"[{colors(role='error')}]Model not found: {escape(name)}"
+        f"[/{colors(role='error')}]"
     )
 
     for model in list_models():
@@ -444,10 +408,7 @@ def _build_left_content(
     n_mcp: int = 0,
     mcp_tools: int = 0,
     telegram_info: str = "",
-    *,
-    localize: Callable[..., str],
-    active_api: str,
-    colors: Callable[..., str],
+    *, localize: Callable[..., str], active_api: str, colors: Callable[..., str],
 ) -> Group:
     """Build model, workspace, integration, and session welcome metadata"""
     heading = Text()
@@ -500,13 +461,7 @@ def _build_left_content(
     return Group(Align.center(heading), metadata)
 
 
-def _build_right_content(
-    *,
-    sessions: FrontendSessionService,
-    localize: Callable[..., str],
-    colors: Callable[..., str],
-    diagnostics: DiagnosticSink,
-) -> Group:
+def _build_right_content(*, sessions: FrontendSessionService, localize: Callable[..., str], colors: Callable[..., str], diagnostics: DiagnosticSink) -> Group:
     """Build welcome tips and recent-session information"""
     tips = Text()
     tips.append(localize(key="welcome.tips_title") + "\n", style=f"bold {colors(role='accent')}")
@@ -557,12 +512,7 @@ def _build_welcome_panel(
     n_mcp: int = 0,
     mcp_tools: int = 0,
     tg_info: str = "",
-    *,
-    sessions: FrontendSessionService,
-    localize: Callable[..., str],
-    active_api: str,
-    colors: Callable[..., str],
-    diagnostics: DiagnosticSink,
+    *, sessions: FrontendSessionService, localize: Callable[..., str], active_api: str, colors: Callable[..., str], diagnostics: DiagnosticSink,
 ) -> Panel:
     """Build the startup welcome panel without printing it"""
     home = os.path.expanduser("~")
@@ -586,9 +536,7 @@ def _build_welcome_panel(
         active_api=active_api,
         colors=colors,
     )
-    right = _build_right_content(
-        sessions=sessions, localize=localize, colors=colors, diagnostics=diagnostics
-    )
+    right = _build_right_content(sessions=sessions, localize=localize, colors=colors, diagnostics=diagnostics)
 
     if _console.size.width >= 118:
         divider = Text("\n".join(["│"] * 10), style=f"dim {colors(role='accent')}")
@@ -619,12 +567,7 @@ def _print_welcome(
     n_mcp: int = 0,
     mcp_tools: int = 0,
     tg_info: str = "",
-    *,
-    sessions: FrontendSessionService,
-    localization: Localization,
-    active_api: str,
-    diagnostics: DiagnosticSink,
-    colors: Callable[..., str],
+    *, sessions: FrontendSessionService, localization: Localization, active_api: str, diagnostics: DiagnosticSink, colors: Callable[..., str],
 ) -> None:
     """Render the startup welcome panel"""
     set_session_terminal_title(session=session, localization=localization, diagnostics=diagnostics)

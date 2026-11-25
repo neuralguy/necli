@@ -3,8 +3,8 @@ from __future__ import annotations
 import math
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.providers import ProviderCommand
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT, PAGINATED_PAGE_SIZE
@@ -48,24 +48,13 @@ def _parse_model_values(
     return parsed_context, parsed_input_price, parsed_output_price
 
 
-async def show_provider_models(
-    cb,
-    provider_id: str,
-    page: int = 0,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def show_provider_models(cb, provider_id: str, page: int = 0, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Display models configured for a provider"""
     _ = localization.t
     defn = services.providers.get_provider(provider_id=provider_id)
 
     if defn is None:
-        await show_providers(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_providers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     total_pages = max(1, math.ceil(len(defn.models) / PAGINATED_PAGE_SIZE))
@@ -107,29 +96,13 @@ async def show_provider_models(
     )
 
 
-async def show_provider_model_actions(
-    cb,
-    provider_id: str,
-    index: int,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def show_provider_model_actions(cb, provider_id: str, index: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Display actions for one provider model"""
     _ = localization.t
     defn = services.providers.get_provider(provider_id=provider_id)
 
     if defn is None or not 0 <= index < len(defn.models):
-        await show_provider_models(
-            cb=cb,
-            provider_id=provider_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     model = defn.models[index]
@@ -150,16 +123,7 @@ async def show_provider_model_actions(
     )
 
 
-async def delete_provider_model(
-    cb,
-    provider_id: str,
-    index: int,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def delete_provider_model(cb, provider_id: str, index: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Delete one model from a provider"""
     defn = services.providers.get_provider(provider_id=provider_id)
 
@@ -173,25 +137,10 @@ async def delete_provider_model(
         )
         await refresh_active_session(services=services)
 
-    await show_provider_models(
-        cb=cb,
-        provider_id=provider_id,
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def add_provider_model_flow(
-    cb,
-    provider_id: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def add_provider_model_flow(cb, provider_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Read and add a provider model"""
     _ = localization.t
     answers = await input_sequence(
@@ -208,27 +157,13 @@ async def add_provider_model_flow(
     )
 
     if answers is None:
-        await show_provider_models(
-            cb=cb,
-            provider_id=provider_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     model_id, display, ctx_raw, price_in, price_out = answers
 
     if not model_id:
-        await show_provider_models(
-            cb=cb,
-            provider_id=provider_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     try:
@@ -246,14 +181,7 @@ async def add_provider_model_flow(
             text=_(key="params.invalid_number"),
             show_alert=True,
         )
-        await show_provider_models(
-            cb=cb,
-            provider_id=provider_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     model_name = model_id
@@ -275,39 +203,16 @@ async def add_provider_model_flow(
         )
     )
     await refresh_active_session(services=services)
-    await show_provider_models(
-        cb=cb,
-        provider_id=provider_id,
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def edit_provider_model_flow(
-    cb,
-    provider_id: str,
-    index: int,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def edit_provider_model_flow(cb, provider_id: str, index: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Read and update one provider model"""
     _ = localization.t
     defn = services.providers.get_provider(provider_id=provider_id)
 
     if defn is None or not 0 <= index < len(defn.models):
-        await show_provider_models(
-            cb=cb,
-            provider_id=provider_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     model = defn.models[index]
@@ -324,15 +229,7 @@ async def edit_provider_model_flow(
         localization=localization,
     )
     if answers is None:
-        await show_provider_model_actions(
-            cb=cb,
-            provider_id=provider_id,
-            index=index,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_provider_model_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     display, ctx_raw, price_in, price_out = answers
@@ -352,15 +249,7 @@ async def edit_provider_model_flow(
             text=_(key="params.invalid_number"),
             show_alert=True,
         )
-        await show_provider_model_actions(
-            cb=cb,
-            provider_id=provider_id,
-            index=index,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_provider_model_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     model_name = model.display_name
@@ -381,12 +270,4 @@ async def edit_provider_model_flow(
         )
     )
     await refresh_active_session(services=services)
-    await show_provider_model_actions(
-        cb=cb,
-        provider_id=provider_id,
-        index=index,
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await show_provider_model_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)

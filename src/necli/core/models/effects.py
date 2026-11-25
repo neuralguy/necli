@@ -1,7 +1,6 @@
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Literal
+from typing import Literal, Mapping
 
 from necli.core.models.primitives import JsonValue
 
@@ -10,9 +9,7 @@ from necli.core.models.primitives import JsonValue
 class ResourceEffect:
     """Records a resource operation and optional range"""
 
-    kind: Literal[
-        "read", "create", "modify", "delete", "network_read", "external_write", "process", "unknown"
-    ]
+    kind: Literal["read", "create", "modify", "delete", "network_read", "external_write", "process", "unknown"]
     resource: str = ""
     start: int | None = None
     end: int | None = None

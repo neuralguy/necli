@@ -9,11 +9,7 @@ from necli.core.ports.desktop import DesktopControl
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.input import ask_value
-from necli.interfaces.telegram.keyboards import (
-    build_control_keyboard,
-    build_reply_keyboard,
-    control_aliases,
-)
+from necli.interfaces.telegram.keyboards import build_control_keyboard, build_reply_keyboard, control_aliases
 from necli.interfaces.telegram.view_helpers import escape_html
 
 _KEY_ALIASES = {
@@ -134,15 +130,7 @@ def _is_key_combination(text: str) -> bool:
 class TelegramRemoteControl:
     """Own Telegram remote-control handlers and pending mark state"""
 
-    def __init__(
-        self,
-        *,
-        bridge: TelegramBridge,
-        state,
-        localization,
-        desktop: DesktopControl,
-        diagnostics: DiagnosticSink,
-    ) -> None:
+    def __init__(self, *, bridge: TelegramBridge, state, localization, desktop: DesktopControl, diagnostics: DiagnosticSink) -> None:
         """Bind remote-control behavior to its frontend dependencies"""
         self.bridge = bridge
         self.state = state
@@ -186,13 +174,10 @@ class TelegramRemoteControl:
         """Send a screenshot for marking and arm the pending click"""
         screenshot = await asyncio.to_thread(self.desktop.capture)
         self._pending = PendingMark(button=button, screenshot=screenshot, armed_at=time.monotonic())
-        await self.bridge.send_photo(
-            image=screenshot.png, caption=self.localization.t(key="tgm.rc_mark_point")
-        )
+        await self.bridge.send_photo(image=screenshot.png, caption=self.localization.t(key="tgm.rc_mark_point"))
 
     def _click_command(self, *, button: int):
         """Build one Telegram click command handler for a mouse button"""
-
         async def handler(arg, message) -> None:
             """Handle one Telegram click command"""
             self._clear_pending()
@@ -227,9 +212,7 @@ class TelegramRemoteControl:
         if not text:
             text = await ask_value(
                 hint_html=self.localization.t(key="tgm.rc_type_prompt"),
-                bridge=self.bridge,
-                state=self.state,
-                localization=self.localization,
+                bridge=self.bridge, state=self.state, localization=self.localization,
             )
 
             if text is None:
@@ -270,25 +253,19 @@ class TelegramRemoteControl:
                 return True
 
             if time.monotonic() - pending.armed_at > _MARK_STALE_SECONDS:
-                await self.bridge.send_immediate(
-                    text=f"<i>{self.localization.t(key='tgm.rc_stale')}</i>"
-                )
+                await self.bridge.send_immediate(text=f"<i>{self.localization.t(key='tgm.rc_stale')}</i>")
                 return True
 
             data = await self.bridge.download_photo(message=message)
 
             try:
-                point = await asyncio.to_thread(
-                    self.desktop.locate_mark, original=pending.screenshot, marked_png=data
-                )
+                point = await asyncio.to_thread(self.desktop.locate_mark, original=pending.screenshot, marked_png=data)
             except Exception as error:
                 await self._send_error(error=error)
                 return True
 
             if point is None:
-                await self.bridge.send_immediate(
-                    text=f"<i>{self.localization.t(key='tgm.rc_point_not_found')}</i>"
-                )
+                await self.bridge.send_immediate(text=f"<i>{self.localization.t(key='tgm.rc_point_not_found')}</i>")
                 return True
 
             x, y = point

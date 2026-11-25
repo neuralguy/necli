@@ -3,7 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-ElementType = Literal["text", "shape", "picture", "group", "table", "chart", "passthrough"]
+ElementType = Literal[
+    "text", "shape", "picture", "group", "table", "chart", "passthrough"
+]
 Fill = dict[str, Any]
 
 

@@ -221,7 +221,9 @@ def _num_cache_xml(values, f):
             points.append(f'<c:pt idx="{i}"><c:v>{escape_xml_text(text)}</c:v></c:pt>')
     return (
         f"<c:numRef><c:f>{escape_xml_text(f)}</c:f><c:numCache><c:formatCode>General</c:formatCode>"
-        f'<c:ptCount val="{len(values)}"/>' + "".join(points) + "</c:numCache></c:numRef>"
+        f'<c:ptCount val="{len(values)}"/>'
+        + "".join(points)
+        + "</c:numCache></c:numRef>"
     )
 
 
@@ -256,9 +258,7 @@ def build_chart_part_xml(chart: dict, external_data_r_id=None) -> str:
         )
     sers_xml = "".join(sers)
     if kind == "pie":
-        plot = (
-            f'<c:pieChart><c:varyColors val="1"/>{sers_xml}<c:firstSliceAng val="0"/></c:pieChart>'
-        )
+        plot = f'<c:pieChart><c:varyColors val="1"/>{sers_xml}<c:firstSliceAng val="0"/></c:pieChart>'
     else:
         axes = (
             '<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
@@ -292,7 +292,8 @@ def build_chart_part_xml(chart: dict, external_data_r_id=None) -> str:
         else ""
     )
     return (
-        XML_DECL + '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+        XML_DECL
+        + '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
         f"<c:chart>{title}<c:plotArea><c:layout/>{plot}</c:plotArea>"
@@ -336,20 +337,25 @@ def build_chart_workbook_xlsx(categories, series) -> str:
             v = values[i] if i < len(values) else None
             text = _num_text(v)
             if text is not None:
-                cells.append(f'<c r="{_xlsx_col(j + 1)}{rn}"><v>{escape_xml_text(text)}</v></c>')
+                cells.append(
+                    f'<c r="{_xlsx_col(j + 1)}{rn}"><v>{escape_xml_text(text)}</v></c>'
+                )
         data_rows.append(f'<row r="{rn}">{"".join(cells)}</row>')
     sheet = (
-        XML_DECL + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        XML_DECL
+        + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         f'<sheetData><row r="1">{"".join(header)}</row>{"".join(data_rows)}</sheetData></worksheet>'
     )
     sst = (
-        XML_DECL + f'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        XML_DECL
+        + f'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
         f'count="{len(strings)}" uniqueCount="{len(strings)}">'
         + "".join(f"<si><t>{escape_xml_text(s)}</t></si>" for s in strings)
         + "</sst>"
     )
     wb = (
-        XML_DECL + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        XML_DECL
+        + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
         '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>'
     )
@@ -367,7 +373,8 @@ def build_chart_workbook_xlsx(categories, series) -> str:
         "</Relationships>"
     )
     ct = (
-        XML_DECL + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        XML_DECL
+        + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         '<Default Extension="xml" ContentType="application/xml"/>'
         '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
@@ -458,7 +465,9 @@ def patch_chart_part_xml(xml: str, patch: dict) -> str:
         if patch.get("categories"):
             cat = tag_range("c:cat", ser_rng[0], ser_rng[1])
             if cat:
-                _push_point_edits(xml, cat, patch["categories"], edits, inner_text_ranges, "c:v")
+                _push_point_edits(
+                    xml, cat, patch["categories"], edits, inner_text_ranges, "c:v"
+                )
     if not edits:
         return xml
     out = xml

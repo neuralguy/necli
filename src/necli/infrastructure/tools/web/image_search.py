@@ -21,9 +21,10 @@ from necli.application.workspace_context import resolve_path
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
-from necli.infrastructure.configuration.logger import logger
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.infrastructure.configuration.logger import logger
+from necli.core.models.tools import ToolCall, ToolResult
 
 _MAX_DOWNLOAD_MBYTES = 25
 
@@ -403,9 +404,7 @@ def execute_image_search(call: ToolCall) -> ToolResult:
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Describe image search and file creation for permission review"""
     return PermissionRequest(
-        risk=RiskAssessment(
-            level="tool", facts=("Searches public image indexes and may save an image",)
-        ),
+        risk=RiskAssessment(level="tool", facts=("Searches public image indexes and may save an image",)),
         operation="image_search",
         resources=(call.args["query"], "assets/images"),
         parameters={"skip": call.args["skip"]},
@@ -420,34 +419,14 @@ TOOL = RegisteredTool(
             "type": "object",
             "properties": {
                 "query": {"type": "string", "minLength": 1, "description": "Search query"},
-                "skip": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 49,
-                    "description": "Zero-based index of the search result to download, default 0",
-                    "default": 0,
-                },
-                "size": {
-                    "type": "string",
-                    "enum": ["Small", "Medium", "Large", "Wallpaper"],
-                    "description": "DuckDuckGo image size filter",
-                },
-                "type": {
-                    "type": "string",
-                    "enum": ["photo", "clipart", "gif", "transparent", "line"],
-                    "description": "DuckDuckGo image type filter",
-                },
+                "skip": {"type": "integer", "minimum": 0, "maximum": 49, "description": "Zero-based index of the search result to download, default 0", "default": 0},
+                "size": {"type": "string", "enum": ["Small", "Medium", "Large", "Wallpaper"], "description": "DuckDuckGo image size filter"},
+                "type": {"type": "string", "enum": ["photo", "clipart", "gif", "transparent", "line"], "description": "DuckDuckGo image type filter"},
             },
             "required": ["query"],
             "additionalProperties": False,
         },
-        policy=ToolPolicy(
-            allowed_modes=frozenset({AgentMode.AGENT}),
-            scheduling="serial",
-            stream_phase="inline",
-            streamed_write_capable=True,
-            allowed_roles=frozenset({"implementer"}),
-        ),
+        policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="serial", stream_phase="inline", streamed_write_capable=True, allowed_roles=frozenset({"implementer"})),
         category="network",
         result_kind="file_change",
     ),

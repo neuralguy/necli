@@ -1,14 +1,7 @@
 from __future__ import annotations
 
-from necli.interfaces.shared.localization import Localization
-
 try:
-    from aiogram.types import (
-        InlineKeyboardButton,
-        InlineKeyboardMarkup,
-        KeyboardButton,
-        ReplyKeyboardMarkup,
-    )
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 except ModuleNotFoundError as exc:
     if exc.name != "aiogram" and not (exc.name or "").startswith("aiogram."):
         raise
@@ -19,6 +12,7 @@ def _require_aiogram() -> None:
     if InlineKeyboardMarkup is None:
         raise RuntimeError("Telegram keyboards require the optional aiogram package")
 
+from necli.interfaces.shared.localization import Localization
 
 _REPLY_BUTTONS = (
     (("tgm.btn_silent", "/silent"),),

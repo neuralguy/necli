@@ -4,13 +4,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from necli.core.models.events import AgentEvent
-from necli.core.models.events import BackgroundJobEvent as BackgroundJobEvent
-from necli.core.models.planning import Plan
-from necli.core.models.primitives import JsonValue
+from necli.core.models.events import AgentEvent, BackgroundJobEvent
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.core.models.primitives import JsonValue
 from necli.core.ports.cancellation import SubagentControlPort
+from necli.core.models.planning import Plan
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,21 +110,7 @@ class ToolBatchFinished(AgentEvent):
 class RoundProgressEvent(AgentEvent):
     """Describe a factual change in agent round progress"""
 
-    kind: Literal[
-        "start",
-        "continue",
-        "finish",
-        "waiting",
-        "stream",
-        "usage",
-        "calls",
-        "call_started",
-        "call_finished",
-        "retry",
-        "retry_cleared",
-        "subagent_usage",
-        "invalidate",
-    ]
+    kind: Literal["start", "continue", "finish", "waiting", "stream", "usage", "calls", "call_started", "call_finished", "retry", "retry_cleared", "subagent_usage", "invalidate"]
     model: str = ""
     index: int = 1
     text: str = ""
@@ -199,22 +184,26 @@ class SubagentRunStarted(AgentEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class SubagentWorkerRegistered(AgentEvent):
+    """Register an orchestrator-created worker in the active subagent run."""
+
+    run_id: str
+    index: int
+    label: str
+    role: str
+    phase: str
+    model_label: str
+    prompt: str
+    control: SubagentControlPort
+
+
+@dataclass(frozen=True, slots=True)
 class SubagentProgressEvent(AgentEvent):
     """Describe factual progress within a subagent run"""
 
     run_id: str
     index: int
-    kind: Literal[
-        "queued",
-        "started",
-        "chunk",
-        "iteration",
-        "usage",
-        "tool_started",
-        "tool_finished",
-        "done",
-        "error",
-    ]
+    kind: Literal["queued", "started", "chunk", "iteration", "usage", "tool_started", "tool_finished", "done", "error"]
     text: str = ""
     iteration: int = 0
     usage: dict | None = None

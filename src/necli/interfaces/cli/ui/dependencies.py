@@ -1,5 +1,5 @@
-from collections.abc import Callable
 from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 
 from necli.core.ports.frontend_settings import DisplaySettings

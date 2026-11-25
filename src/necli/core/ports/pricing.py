@@ -8,7 +8,6 @@ class PricingCatalog(Protocol):
         """Return input and output prices per million tokens"""
         ...
 
-
 class ModelStatisticsCatalog(PricingCatalog, Protocol):
     """Provide pricing and context metadata from the selected frontend's providers."""
 

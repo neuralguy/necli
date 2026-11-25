@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 from typing import Any, cast
 
+from pathlib import Path
+
+from necli.core.ports.memory import MemoryRepository
+from necli.infrastructure.configuration.logger import logger
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
-from necli.core.ports.memory import MemoryRepository
-from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 
@@ -55,11 +56,7 @@ def _write(*, call: ToolCall, repository: MemoryRepository, working_dir: str) ->
         command=call.command,
         result_kind="text",
         data={"path": mf.path.name},
-        effects=(
-            ResourceEffect(
-                kind=effect_kind, resource=mf.path.name, metadata={"resource_type": "memory"}
-            ),
-        ),
+        effects=(ResourceEffect(kind=effect_kind, resource=mf.path.name, metadata={"resource_type": "memory"}),),
     )
 
 
@@ -73,11 +70,7 @@ def _list(*, call: ToolCall, repository: MemoryRepository, working_dir: str) -> 
             status="ok",
             output="No memories saved yet (project or global)",
             command=call.command,
-            effects=(
-                ResourceEffect(
-                    kind="read", resource="memory collection", metadata={"resource_type": "memory"}
-                ),
-            ),
+            effects=(ResourceEffect(kind="read", resource="memory collection", metadata={"resource_type": "memory"}),),
         )
 
     lines: list[str] = []
@@ -97,11 +90,7 @@ def _list(*, call: ToolCall, repository: MemoryRepository, working_dir: str) -> 
         status="ok",
         output="\n".join(lines),
         command=call.command,
-        effects=(
-            ResourceEffect(
-                kind="read", resource="memory collection", metadata={"resource_type": "memory"}
-            ),
-        ),
+        effects=(ResourceEffect(kind="read", resource="memory collection", metadata={"resource_type": "memory"}),),
     )
 
 
@@ -136,11 +125,7 @@ def _read(*, call: ToolCall, repository: MemoryRepository, working_dir: str) -> 
                 command=call.command,
                 result_kind="text",
                 data={"path": path.name},
-                effects=(
-                    ResourceEffect(
-                        kind="read", resource=path.name, metadata={"resource_type": "memory"}
-                    ),
-                ),
+                effects=(ResourceEffect(kind="read", resource=path.name, metadata={"resource_type": "memory"}),),
             )
 
     return ToolResult(
@@ -194,13 +179,7 @@ def _delete(*, call: ToolCall, repository: MemoryRepository, working_dir: str) -
                 command=call.command,
                 result_kind="text",
                 data={"path": memory_file.path.name},
-                effects=(
-                    ResourceEffect(
-                        kind="delete",
-                        resource=memory_file.path.name,
-                        metadata={"resource_type": "memory"},
-                    ),
-                ),
+                effects=(ResourceEffect(kind="delete", resource=memory_file.path.name, metadata={"resource_type": "memory"}),),
             )
 
     if name.endswith(".md"):
@@ -231,9 +210,7 @@ class MemoryTool:
             "list": _list,
             "read": _read,
             "delete": _delete,
-        }[call.args["action"]](
-            call=call, repository=self.repository, working_dir=str(working_directory)
-        )
+        }[call.args["action"]](call=call, repository=self.repository, working_dir=str(working_directory))
 
 
 def execute_unbound_memory(*, call: ToolCall) -> ToolResult:
@@ -264,35 +241,19 @@ def _memory_schema(*, mode: str) -> dict[str, Any]:
             "action": {"type": "string", "enum": ["write", "list", "read", "delete"]},
             "name": {"type": "string", "minLength": 1, "description": "Short memory file name"},
             "body": {"type": "string", "minLength": 1, "description": "The fact content"},
-            "type": {
-                "type": "string",
-                "enum": ["user", "feedback", "project", "reference"],
-                "description": "Memory type",
-            },
-            "scope": {
-                "type": "string",
-                "enum": ["project", "global"],
-                "description": "project (default) — memory of the current project. global — cross-project fact (about the user/general preferences), visible in all projects",
-            },
+            "type": {"type": "string", "enum": ["user", "feedback", "project", "reference"], "description": "Memory type"},
+            "scope": {"type": "string", "enum": ["project", "global"], "description": "project (default) — memory of the current project. global — cross-project fact (about the user/general preferences), visible in all projects"},
         },
         "required": ["action"],
         "allOf": [
-            {
-                "if": {"properties": {"action": {"const": "write"}}},
-                "then": {"required": ["name", "body", "type"]},
-            },
-            {
-                "if": {"properties": {"action": {"enum": ["read", "delete"]}}},
-                "then": {"required": ["name"]},
-            },
+            {"if": {"properties": {"action": {"const": "write"}}}, "then": {"required": ["name", "body", "type"]}},
+            {"if": {"properties": {"action": {"enum": ["read", "delete"]}}}, "then": {"required": ["name"]}},
         ],
     }
 
     if mode in {"planning", "swarm"}:
         cast(dict[str, Any], schema["properties"]["action"])["enum"] = ["list", "read"]
-        schema["allOf"] = [
-            {"if": {"properties": {"action": {"const": "read"}}}, "then": {"required": ["name"]}}
-        ]
+        schema["allOf"] = [{"if": {"properties": {"action": {"const": "read"}}}, "then": {"required": ["name"]}}]
 
     return schema
 
@@ -302,12 +263,7 @@ TOOL = RegisteredTool(
         name="memory",
         description="Manage persistent memory. For write, name, body, and type are required. For read and delete, name is required",
         input_schema=_memory_schema(mode="agent"),
-        policy=ToolPolicy(
-            allowed_modes=frozenset(AgentMode),
-            scheduling="serial",
-            stream_phase="inline",
-            allowed_roles=frozenset({"scout", "verifier"}),
-        ),
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"scout", "verifier"})),
         category="memory",
     ),
     handler=execute_unbound_memory,

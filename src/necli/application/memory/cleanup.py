@@ -1,11 +1,11 @@
 import json
 from collections.abc import Awaitable, Callable
 
-from necli.application.diagnostics import emit
 from necli.application.memory.extract import apply_memory_decisions, parse_items
 from necli.application.memory.service import is_pinned
-from necli.core.ports.diagnostics import DiagnosticSink
+from necli.application.diagnostics import emit
 from necli.core.ports.memory import MemoryRepository
+from necli.core.ports.diagnostics import DiagnosticSink
 
 
 class MemoryCleanupService:
@@ -55,19 +55,11 @@ class MemoryCleanupService:
             working_dir=working_dir,
         )
         self.mark()
-        emit(
-            sink=self.diagnostics,
-            level="info",
-            event_name="memory.cleanup",
-            message=f"memory.cleanup: applied {changed} change(s)",
-            values={"changed": changed},
-        )
+        emit(sink=self.diagnostics, level="info", event_name="memory.cleanup", message=f"memory.cleanup: applied {changed} change(s)", values={"changed": changed})
         return changed
 
 
-def _catalog_records(
-    *, repository: MemoryRepository, working_dir: str | None
-) -> list[dict[str, object]]:
+def _catalog_records(*, repository: MemoryRepository, working_dir: str | None) -> list[dict[str, object]]:
     """Build serializable records for all persistent memories consumed by the audit prompt"""
     records: list[dict[str, object]] = []
 

@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
+from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line
 from necli.core.models.prompts import UserPrompt
 from necli.core.ports.user_prompts import UserPromptRepository
-from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlays import ask_text
 from necli.interfaces.cli.ui.text_layout import clip_visible
@@ -14,9 +14,7 @@ if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 
 
-def _prompt_name_error(
-    name: str, *, user_prompts: UserPromptRepository, ui: UiDependencies
-) -> str | None:
+def _prompt_name_error(name: str, *, user_prompts: UserPromptRepository, ui: UiDependencies) -> str | None:
     """Validate a new prompt name for inline input feedback"""
     normalized = name.strip()
 
@@ -61,15 +59,7 @@ def _prompt_item(prompt: UserPrompt, active_name: str, *, ui: UiDependencies) ->
     }
 
 
-async def _prompt_action(
-    prompt: UserPrompt,
-    active_name: str,
-    *,
-    services: FrontendServices,
-    ui: UiDependencies,
-    shell: Shell,
-    user_prompts: UserPromptRepository,
-) -> None:
+async def _prompt_action(prompt: UserPrompt, active_name: str, *, services: FrontendServices, ui: UiDependencies, shell: Shell, user_prompts: UserPromptRepository) -> None:
     """Open selection, editing, and deletion actions for one prompt"""
     preview = prompt.text.splitlines()[:5]
 
@@ -130,12 +120,7 @@ async def _prompt_action(
             offset = 1
 
         if choice == offset:
-            text = await ask_text(
-                label=f"{ui.localization.t(key='prompt.edit')}:",
-                default=prompt.text,
-                shell=shell,
-                ui=ui,
-            )
+            text = await ask_text(label=f"{ui.localization.t(key='prompt.edit')}:", default=prompt.text, shell=shell, ui=ui)
 
             if text is not None:
                 user_prompts.update_user_prompt(name=prompt.name, text=text)
@@ -150,13 +135,7 @@ async def _prompt_action(
     return None
 
 
-async def _create_prompt_interactive(
-    *,
-    services: FrontendServices,
-    ui: UiDependencies,
-    shell: Shell,
-    user_prompts: UserPromptRepository,
-) -> None:
+async def _create_prompt_interactive(*, services: FrontendServices, ui: UiDependencies, shell: Shell, user_prompts: UserPromptRepository) -> None:
     """Create and open a named prompt"""
     name = await ask_text(
         label=f"{ui.localization.t(key='prompt.name')}:",
@@ -177,13 +156,7 @@ async def _create_prompt_interactive(
     return None
 
 
-async def prompt_interactive(
-    *,
-    services: FrontendServices,
-    ui: UiDependencies,
-    shell: Shell,
-    user_prompts: UserPromptRepository,
-) -> None:
+async def prompt_interactive(*, services: FrontendServices, ui: UiDependencies, shell: Shell, user_prompts: UserPromptRepository) -> None:
     """Open prompt enablement and saved prompt management"""
 
     while True:
@@ -242,16 +215,7 @@ async def prompt_interactive(
             continue
 
         if choice == len(prompts) + 1:
-            await _create_prompt_interactive(
-                services=services, ui=ui, shell=shell, user_prompts=user_prompts
-            )
+            await _create_prompt_interactive(services=services, ui=ui, shell=shell, user_prompts=user_prompts)
             continue
 
-        await _prompt_action(
-            prompt=prompts[choice - 1],
-            active_name=active_name,
-            services=services,
-            ui=ui,
-            shell=shell,
-            user_prompts=user_prompts,
-        )
+        await _prompt_action(prompt=prompts[choice - 1], active_name=active_name, services=services, ui=ui, shell=shell, user_prompts=user_prompts)

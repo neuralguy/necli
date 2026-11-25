@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
+
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
@@ -17,6 +18,7 @@ def _buffer_response(buffer) -> str:
         return buffer.streaming_text
 
     for text in reversed(buffer.response_history.values()):
+
         if text.strip():
             return text
 
@@ -101,7 +103,9 @@ class _SubsView:
         self.agent_index = agent_index
         buffer = buffers[agent_index]
 
-        header = f"🤖 <b>{self.owner.localization.t(key='tgm.sub_pinned')}</b> · {escape_html(value=tracker.name)} · {done}/{total}"
+        header = (
+            f"🤖 <b>{self.owner.localization.t(key='tgm.sub_pinned')}</b> · {escape_html(value=tracker.name)} · {done}/{total}"
+        )
 
         if failed:
             header += f" · ✗{failed}"
@@ -303,9 +307,7 @@ class _SubsView:
 class TelegramSubagentViews:
     """Own navigation and refresh tasks for Telegram subagent cards"""
 
-    def __init__(
-        self, *, bridge: TelegramBridge, localization: Localization, diagnostics: DiagnosticSink
-    ) -> None:
+    def __init__(self, *, bridge: TelegramBridge, localization: Localization, diagnostics: DiagnosticSink) -> None:
         """Initialize injected dependencies and empty instance-owned state"""
         self.bridge = bridge
         self.localization = localization
@@ -338,12 +340,7 @@ class TelegramSubagentViews:
 
             for result in results:
                 if isinstance(result, Exception):
-                    self.diagnostics.record(
-                        level="ERROR",
-                        event_name="telegram_subagent_view",
-                        message=str(result),
-                        values={},
-                    )
+                    self.diagnostics.record(level="ERROR", event_name="telegram_subagent_view", message=str(result), values={})
 
     def on_subagent_run(self, *, tracker) -> None:
         """Handle a newly started subagent run"""
@@ -356,9 +353,7 @@ class TelegramSubagentViews:
     async def handle_callback(self, *, data: str, callback_query) -> None:
         """Handle navigation callbacks for this instance's active card"""
         if self._view is None:
-            await self.bridge.answer_callback(
-                callback_query=callback_query, text=self.localization.t(key="tgm.sub_none")
-            )
+            await self.bridge.answer_callback(callback_query=callback_query, text=self.localization.t(key="tgm.sub_none"))
             return
 
         await self._view.navigate(action=data.split(":", 1)[1])

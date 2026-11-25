@@ -39,6 +39,15 @@ class WorkspaceOutcome:
 
 
 @dataclass(frozen=True, slots=True)
+class MergeConflict:
+    """An in-progress Git merge whose conflicting paths need human/model edits."""
+
+    directory: Path
+    branch: str
+    paths: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class AgentPreset:
     """Describe a reusable agent preset"""
 
@@ -47,3 +56,13 @@ class AgentPreset:
     body: str = ""
     model: str | None = None
     path: Path | None = None
+    base: str = "implement"
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceHandoff:
+    """Snapshot of a project's integration pointer at the start of a swarm run."""
+
+    base_sha: str
+    previous_sha: str | None
+    checkout_sha: str
+    ref: str

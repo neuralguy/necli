@@ -3,8 +3,8 @@ from io import StringIO
 from rich.console import Console, Group
 from rich.text import Text
 
-from necli.interfaces.cli.ui.configuration.i18n import t as _i18n
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.configuration.i18n import t as _i18n
 from necli.interfaces.cli.ui.configuration.themes import BUILTIN_THEMES, DEFAULT_THEME
 from necli.interfaces.cli.ui.text_layout import visible_width
 

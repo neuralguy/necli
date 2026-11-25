@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import ast
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
-
 try:
     import tomllib  # Python 3.11+
 except ModuleNotFoundError:
     import tomli as tomllib  # Python 3.10 test dependency
 
-import ownership
 from packaging.requirements import Requirement
+
+import ownership
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
@@ -27,10 +27,9 @@ def test_packaging_metadata_points_at_canonical_cli_and_packages():
 
 def test_bundled_files_live_with_canonical_package():
     from necli.infrastructure.configuration.paths import resource_path
-
     bundle = SRC / "necli/resources/bundle"
     assert resource_path("_bundle") == bundle
-    assert resource_path("_bundle", "agents", "implement", "AGENT.md").is_file()
+    assert resource_path("_bundle", "agents", "builder", "AGENT.md").is_file()
     assert resource_path("_bundle", "skills", "default", "docx-mastery", "SKILL.md").is_file()
     assert resource_path("_bundle", "locales", "ru.py").is_file()
     report = SRC / "necli/interfaces/shared/insights"
@@ -50,10 +49,8 @@ def test_legacy_entrypoint_and_locales_imports_are_not_left_behind():
                     modules = [node.module or ""]
                 else:
                     continue
-                assert all(
-                    x not in {"main", "main_runtime", "_bundle"} and not x.startswith("_bundle.")
-                    for x in modules
-                ), path
+                assert all(x not in {"main", "main_runtime", "_bundle"}
+                           and not x.startswith("_bundle.") for x in modules), path
 
 
 def test_entrypoint_and_resource_boundaries_in_architecture():
@@ -72,7 +69,7 @@ def test_entrypoint_and_resource_boundaries_in_architecture():
 
 
 def test_installed_layout_uses_user_writable_state_and_log_paths(tmp_path):
-    script = """
+    script = '''
 from pathlib import Path
 import os
 from necli.infrastructure.persistence import settings_store
@@ -81,7 +78,7 @@ assert settings_store.resolve_base_dir() == Path.home() / ".necli"
 assert logger._resolve_log_dir() == Path.home() / ".necli" / "logs"
 assert paths.resource_path("_bundle", "locales", "en.py").is_file()
 assert not (Path.home() / ".necli").exists()
-"""
+'''
     # Override __file__ only in a separate process. The unpacked module still
     # behaves as an installed wheel if its source parent has no checkout marker.
     script = script.replace(
@@ -91,18 +88,9 @@ assert not (Path.home() / ".necli").exists()
         'assert settings_store.resolve_base_dir() == Path.home() / ".necli"',
     )
     result = subprocess.run(
-        [sys.executable, "-c", script],
-        cwd=tmp_path,
-        env={
-            "PATH": str(Path(sys.executable).parent),
-            "HOME": str(tmp_path),
-            "PYTHONPATH": str(SRC),
-            "LOGURU_AUTOINIT": "0",
-            "PYTHONDONTWRITEBYTECODE": "1",
-        },
-        capture_output=True,
-        text=True,
-        timeout=20,
+        [sys.executable, "-c", script], cwd=tmp_path,
+        env={"PATH": str(Path(sys.executable).parent), "HOME": str(tmp_path), "PYTHONPATH": str(SRC), "LOGURU_AUTOINIT": "0", "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True, text=True, timeout=20,
     )
     assert result.returncode == 0, result.stderr
 
@@ -110,18 +98,8 @@ assert not (Path.home() / ".necli").exists()
 def test_package_declares_required_document_and_telegram_parsers():
     """Check mandatory frontend and document imports have declared dependencies"""
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    dependencies = {
-        Requirement(requirement_string=dependency).name
-        for dependency in metadata["project"]["dependencies"]
-    }
-    assert {
-        "aiogram",
-        "chatgpt-md-converter",
-        "openpyxl",
-        "pymupdf",
-        "pdfplumber",
-        "pylatexenc",
-    } <= dependencies
+    dependencies = {Requirement(requirement_string=dependency).name for dependency in metadata["project"]["dependencies"]}
+    assert {"aiogram", "chatgpt-md-converter", "openpyxl", "pymupdf", "pdfplumber", "pylatexenc"} <= dependencies
 
 
 def test_python310_floor_matches_all_source_syntax():

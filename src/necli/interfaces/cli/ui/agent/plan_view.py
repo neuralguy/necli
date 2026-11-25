@@ -2,25 +2,15 @@ from __future__ import annotations
 
 import asyncio
 
+from necli.core.models.planning import Plan, StepStatus, plan_to_snapshot
 from rich.console import Console, Group
 from rich.text import Text
-
-from necli.core.models.planning import Plan, StepStatus, plan_to_snapshot
 from necli.interfaces.cli.ui.agent.projection_context import CliAgentProjection
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.shell import Shell
 
-
-def render_plan_panel(
-    plan: Plan,
-    *,
-    focus_index: int | None = None,
-    full: bool = True,
-    collapsed: bool = False,
-    hint: str = "Ctrl+O",
-    ui,
-) -> Group:
+def render_plan_panel(plan: Plan, *, focus_index: int | None = None, full: bool = True, collapsed: bool = False, hint: str = "Ctrl+O", ui) -> Group:
     """Render the CLI projection of a neutral plan"""
     indices = list(range(len(plan.steps)))
 
@@ -38,12 +28,7 @@ def render_plan_panel(
         else:
             indices = list(range(max(0, focus_index - 1), min(len(plan.steps), focus_index + 2)))
 
-    status_styles = {
-        StepStatus.PENDING: ("[ ]", "dim"),
-        StepStatus.IN_PROGRESS: ("[•]", f"bold {t(role='info', settings=ui.settings)}"),
-        StepStatus.DONE: ("[✓]", t(role="success", settings=ui.settings)),
-        StepStatus.SKIPPED: ("[–]", f"dim {t(role='warning', settings=ui.settings)}"),
-    }
+    status_styles = {StepStatus.PENDING: ("[ ]", "dim"), StepStatus.IN_PROGRESS: ("[•]", f"bold {t(role='info', settings=ui.settings)}"), StepStatus.DONE: ("[✓]", t(role="success", settings=ui.settings)), StepStatus.SKIPPED: ("[–]", f"dim {t(role='warning', settings=ui.settings)}")}
     lines = Text()
 
     for position, index in enumerate(indices):
@@ -129,15 +114,7 @@ def render_store_for_output(*, projection: CliAgentProjection):
     return projection.render_store
 
 
-def show_plan_update(
-    *,
-    plan: Plan | None,
-    action: str = "",
-    focus_index: int | None = None,
-    shell: Shell | None,
-    projection: CliAgentProjection,
-    ui,
-) -> None:
+def show_plan_update(*, plan: Plan | None, action: str = "", focus_index: int | None = None, shell: Shell | None, projection: CliAgentProjection, ui) -> None:
     """Render and store one plan update"""
     if plan is None or not plan.steps:
         return
@@ -148,17 +125,13 @@ def show_plan_update(
     if focus_index is None:
         focus_index = 0
 
-    print_block(
-        shell=shell,
-        projection=projection,
-        renderable=render_plan_panel(plan=plan, focus_index=focus_index, ui=ui),
-    )
+    print_block(shell=shell, projection=projection, renderable=render_plan_panel(plan=plan, focus_index=focus_index, ui=ui))
     store = render_store_for_output(projection=projection)
 
     if store is not None:
-        store.add_plan(
-            plan_snapshot=plan_to_snapshot(plan=plan), action=action, focus_index=focus_index
-        )
+        store.add_plan(plan_snapshot=plan_to_snapshot(plan=plan), action=action, focus_index=focus_index)
+
+
 
 
 class PlanPanel:
@@ -253,15 +226,7 @@ class PlanPanel:
         )
 
 
-def handle_plan_update(
-    *,
-    plan,
-    action: str = "",
-    focus_index: int | None = None,
-    shell: Shell | None,
-    projection: CliAgentProjection,
-    ui,
-) -> bool:
+def handle_plan_update(*, plan, action: str = "", focus_index: int | None = None, shell: Shell | None, projection: CliAgentProjection, ui) -> bool:
     """Route one plan update through the live panel when available"""
     if projection.plan_panel is None:
         projection.plan_panel = PlanPanel()

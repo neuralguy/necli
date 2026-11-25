@@ -1,66 +1,54 @@
 import asyncio
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
 from traceback import format_exception
+from contextlib import contextmanager, suppress
 
 from rich.console import Console
 from rich.markup import escape
 from rich.spinner import Spinner
 
+from necli.application.agent.lifecycle_operations import stop_background_subagent_tasks
+from necli.core.models.agent import UserRequest
+from necli.application.agent.requests import AgentRunRequest
 from necli.application.agent.interactive_lifecycle import LiveDelivery
 from necli.application.agent.interactive_services import recorded_continuation
-from necli.application.agent.lifecycle_operations import stop_background_subagent_tasks
 from necli.application.agent.main_lifecycle import start_working_round
-from necli.application.agent.requests import AgentRunRequest
 from necli.application.history_mapper import restore_api_session_history
-from necli.application.sessions.compression import CompressionService
-from necli.core.models.agent import UserRequest
-from necli.interfaces.cli.commands.agent_presentation import create_run_presenter
-from necli.interfaces.cli.commands.definitions.contracts import SlashResult
 from necli.interfaces.cli.commands.helpers import (
     _build_welcome_panel,
     _print_response_separator,
     _run_with_interrupt,
 )
-from necli.interfaces.cli.commands.mentor_review import _clear_mentor
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
+from necli.interfaces.cli.commands.mentor_review import _clear_mentor
+from necli.interfaces.cli.commands.definitions.contracts import SlashResult
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.resources.prompts.session import REFLECT_PROMPT
+from necli.application.sessions.compression import CompressionService
 from necli.interfaces.cli.ui.agent.mentor_view import MentorView
 from necli.interfaces.cli.ui.agent.plan_view import reset_plan_panel
+from necli.interfaces.cli.commands.agent_presentation import create_run_presenter
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.agent.replay import (
     clear_terminal,
     print_compressed_marker,
     print_session_history,
 )
-from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.shell import Shell
 from necli.interfaces.cli.ui.task_indicator import TaskIndicator
-from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
 from necli.interfaces.shared.localization import Localization
-from necli.resources.prompts.session import REFLECT_PROMPT
+from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
 
 
 def _diagnose(
-    *,
-    state: InteractiveState,
-    level: str,
-    event_name: str,
-    message: str,
-    error: Exception | None = None,
-    **values: object,
+    *, state: InteractiveState, level: str, event_name: str,
+    message: str, error: Exception | None = None, **values: object,
 ) -> None:
     """Emit slash diagnostics through the terminal run that owns the action."""
     if error is not None:
-        values.update(
-            error=str(error),
-            error_type=type(error).__name__,
-            traceback="".join(format_exception(error)),
-        )
+        values.update(error=str(error), error_type=type(error).__name__, traceback="".join(format_exception(error)))
     state.frontend_services.diagnostics.record(
-        level=level,
-        event_name=event_name,
-        message=message,
-        values=values,
+        level=level, event_name=event_name, message=message, values=values,
     )
 
 
@@ -176,14 +164,10 @@ async def handle_slash_result(act: SlashResult, state: InteractiveState) -> bool
         elif act.mentor_action == "disable":
             _clear_mentor(state=state)
         elif act.mentor_action == "instructions":
-            state.frontend_services.settings.set_value(
-                key="mentor_instructions", value=act.mentor_text.strip()
-            )
+            state.frontend_services.settings.set_value(key="mentor_instructions", value=act.mentor_text.strip())
         elif act.mentor_action == "toggle":
             settings = state.frontend_services.settings
-            settings.set_value(
-                key="mentor_enabled", value=not settings.get(key="mentor_enabled", default=False)
-            )
+            settings.set_value(key="mentor_enabled", value=not settings.get(key="mentor_enabled", default=False))
         return True
 
     if act.mentor is not None:
@@ -201,8 +185,7 @@ async def handle_slash_result(act: SlashResult, state: InteractiveState) -> bool
         state.mentor_view = MentorView(
             text=act.mentor.model_label,
             model_label=act.mentor.model_label,
-            shell=state.shell,
-            control_factory=state.mentor_control_factory,
+            shell=state.shell, control_factory=state.mentor_control_factory,
         )
         shell = state.shell
 
@@ -226,9 +209,7 @@ async def handle_slash_result(act: SlashResult, state: InteractiveState) -> bool
     return True
 
 
-async def _run_poke(
-    state: InteractiveState, shell: Shell, question: str, context_block: str
-) -> None:
+async def _run_poke(state: InteractiveState, shell: Shell, question: str, context_block: str) -> None:
     """Fetch and reveal one mascot response independently from command dispatch"""
     phrase = shell.mascot_talk.pick(event="poke_thinking", force=True)
     assert phrase is not None
@@ -239,9 +220,7 @@ async def _run_poke(
 
     try:
         try:
-            _emotion, answer = await state.poke_answer(
-                question=question, context_block=context_block
-            )
+            _emotion, answer = await state.poke_answer(question=question, context_block=context_block)
         finally:
             thinking_task.cancel()
 
@@ -257,13 +236,7 @@ async def _run_poke(
         if shell._mascot_question != question:
             return
 
-        _diagnose(
-            state=state,
-            level="error",
-            event_name="terminal.poke_failed",
-            message="Mascot request failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="error", event_name="terminal.poke_failed", message="Mascot request failed", error=exc)
         shell._mascot_answer = _tr(state, key="poke.failed", error=str(exc)[:120])
         shell._mascot_complete = True
         shell.invalidate()
@@ -274,10 +247,7 @@ def _handle_poke(state: InteractiveState, question: str) -> None:
     shell = state.shell
 
     if shell is None or shell.mascot_talk is None or state.poke_answer is None:
-        _print(
-            state,
-            renderable=f"  [{t(role='warning')}]Mascot helper is not available[/{t(role='warning')}]",
-        )
+        _print(state, renderable=f"  [{t(role='warning')}]Mascot helper is not available[/{t(role='warning')}]")
 
         return
 
@@ -286,15 +256,10 @@ def _handle_poke(state: InteractiveState, question: str) -> None:
 
         return
 
-    user_memories = (
-        [
-            memory
-            for memory in state.memory_repository.scan(working_dir=state.workdir, scope="global")
-            if memory.type == "user"
-        ]
-        if state.memory_repository is not None
-        else []
-    )
+    user_memories = [
+        memory for memory in state.memory_repository.scan(working_dir=state.workdir, scope="global")
+        if memory.type == "user"
+    ] if state.memory_repository is not None else []
     user_memories.sort(key=lambda memory: memory.updated or "", reverse=True)
     facts: list[str] = []
 
@@ -372,12 +337,7 @@ async def _handle_tg_toggle(enable: bool, state: InteractiveState) -> None:
     bridge = state.telegram_bridge
     if bridge is None:
         if enable:
-            _diagnose(
-                state=state,
-                level="warning",
-                event_name="terminal.telegram_unavailable",
-                message="Telegram integration is not composed for this run",
-            )
+            _diagnose(state=state, level="warning", event_name="terminal.telegram_unavailable", message="Telegram integration is not composed for this run")
         return
 
     if enable:
@@ -393,13 +353,7 @@ async def _handle_tg_toggle(enable: bool, state: InteractiveState) -> None:
         try:
             started = await bridge.start(token=token, chat_id=int(chat_id))
         except Exception as exc:
-            _diagnose(
-                state=state,
-                level="warning",
-                event_name="terminal.telegram_start_failed",
-                message="Telegram bridge start failed",
-                error=exc,
-            )
+            _diagnose(state=state, level="warning", event_name="terminal.telegram_start_failed", message="Telegram bridge start failed", error=exc)
 
             return
 
@@ -416,13 +370,7 @@ async def _handle_tg_toggle(enable: bool, state: InteractiveState) -> None:
         bridge.send(text="🔴 <b>Bridge disabled</b>")
         await bridge.stop()
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="warning",
-            event_name="terminal.telegram_stop_failed",
-            message="Telegram bridge stop failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="warning", event_name="terminal.telegram_stop_failed", message="Telegram bridge stop failed", error=exc)
 
 
 async def _detach_previous_session_background(state: InteractiveState) -> None:
@@ -443,13 +391,7 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
     if session_id is None:
         return
 
-    _diagnose(
-        state=state,
-        level="info",
-        event_name="terminal.switch_session_start",
-        message="Switching terminal session",
-        session_id=session_id[:16],
-    )
+    _diagnose(state=state, level="info", event_name="terminal.switch_session_start", message="Switching terminal session", session_id=session_id[:16])
     state.save_session()
     agent_run = state.agent_run
     if agent_run is not None:
@@ -466,9 +408,7 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
 
     if agent_run is None:
         raise RuntimeError("Cannot switch sessions without an owned agent run")
-    new_session = await state.frontend_sessions.switch_session(
-        agent_run=agent_run, session_id=session_id
-    )
+    new_session = await state.frontend_sessions.switch_session(agent_run=agent_run, session_id=session_id)
 
     state._last_compress_round = new_session.compression_round_count
     state._auto_compress_last_msg = -1
@@ -502,25 +442,12 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
     else:
         print_session_history(session=new_session, projection=state.projection)
 
-    _diagnose(
-        state=state,
-        level="info",
-        event_name="terminal.switch_session_complete",
-        message="Terminal session switched",
-        session_id=session_id[:16],
-    )
+    _diagnose(state=state, level="info", event_name="terminal.switch_session_complete", message="Terminal session switched", session_id=session_id[:16])
 
 
 async def _handle_compress(state: InteractiveState) -> str | None:
     """Record a full compression summary and return its text, or None when nothing was compressed"""
-    _diagnose(
-        state=state,
-        level="info",
-        event_name="terminal.compress_start",
-        message="Manual compression started",
-        session_id=state.session.id[:16],
-        messages=state.session.message_count,
-    )
+    _diagnose(state=state, level="info", event_name="terminal.compress_start", message="Manual compression started", session_id=state.session.id[:16], messages=state.session.message_count)
 
     if state.session.latest_compression is not None and not state.session.active_messages:
         _print(state, renderable=f"  {_tr(state, key='slash.nothing_to_compress')}")
@@ -537,17 +464,10 @@ async def _handle_compress(state: InteractiveState) -> str | None:
     try:
         with _busy(state=state, label=_tr(state, key="sh.compressing")):
             compressed, compression_model = await state.frontend_maintenance.generate_compression(
-                history_text=history_text,
-                action="compress",
+                history_text=history_text, action="compress",
             )
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="warning",
-            event_name="terminal.compress_failed",
-            message="Manual compression failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="warning", event_name="terminal.compress_failed", message="Manual compression failed", error=exc)
         _print(state, renderable=f"  [{t(role='error')}]{escape(str(exc))}[/{t(role='error')}]")
         return
 
@@ -563,13 +483,7 @@ async def _handle_compress(state: InteractiveState) -> str | None:
             model=compression_model,
         )
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="warning",
-            event_name="terminal.compress_persist_failed",
-            message="Compression was not saved; history retained",
-            error=exc,
-        )
+        _diagnose(state=state, level="warning", event_name="terminal.compress_persist_failed", message="Compression was not saved; history retained", error=exc)
         _print(state, renderable=f"  [{t(role='error')}]{escape(str(exc))}[/{t(role='error')}]")
         return
 
@@ -578,13 +492,7 @@ async def _handle_compress(state: InteractiveState) -> str | None:
     state._last_compress_round = state.session.compression_round_count
     state._round_compress_rounds = state.session.compression_round_count
     state.compressed_at = print_compressed_marker(summary=compressed)
-    _diagnose(
-        state=state,
-        level="info",
-        event_name="terminal.compress_complete",
-        message="Manual compression completed",
-        session_id=state.session.id[:16],
-    )
+    _diagnose(state=state, level="info", event_name="terminal.compress_complete", message="Manual compression completed", session_id=state.session.id[:16])
 
     return compressed
 
@@ -609,18 +517,12 @@ def _handle_commit(act: SlashResult, state: InteractiveState) -> None:
 
     # Background commits also run in headless/test sessions with no shell.
     shell = getattr(state, "shell", None)
-    indicator = (
-        TaskIndicator(key="commit", title="/commit", shell=shell, ui=shell.ui)
-        if shell is not None
-        else None
-    )
+    indicator = TaskIndicator(key="commit", title="/commit", shell=shell, ui=shell.ui) if shell is not None else None
 
     async def runner() -> str:
         return await state.commit_agent(
             hint=act.commit_hint,
-            on_status=(lambda iteration: indicator.update(f"Step {iteration}"))
-            if indicator is not None
-            else lambda iteration: None,
+            on_status=(lambda iteration: indicator.update(f"Step {iteration}")) if indicator is not None else lambda iteration: None,
         )
 
     def done(task: asyncio.Task) -> None:
@@ -632,22 +534,10 @@ def _handle_commit(act: SlashResult, state: InteractiveState) -> None:
         except asyncio.CancelledError:
             return
         except Exception as exc:
-            _diagnose(
-                state=state,
-                level="warning",
-                event_name="terminal.commit_failed",
-                message="Background commit failed",
-                error=exc,
-            )
+            _diagnose(state=state, level="warning", event_name="terminal.commit_failed", message="Background commit failed", error=exc)
             _print(state, renderable=f"✗ commit: {escape(str(exc))}")
             return
-        _diagnose(
-            state=state,
-            level="info",
-            event_name="terminal.commit_complete",
-            message="Background commit completed",
-            result=result.replace(chr(10), " ")[:200],
-        )
+        _diagnose(state=state, level="info", event_name="terminal.commit_complete", message="Background commit completed", result=result.replace(chr(10), " ")[:200])
 
     task = asyncio.create_task(runner(), name="terminal-commit")
     state.commit_tasks.add(task)
@@ -658,9 +548,7 @@ def _handle_commit(act: SlashResult, state: InteractiveState) -> None:
 
 async def _handle_new_chat(state: InteractiveState) -> None:
     """Replace the current conversation with a new empty session"""
-    _diagnose(
-        state=state, level="info", event_name="terminal.new_chat_start", message="New chat started"
-    )
+    _diagnose(state=state, level="info", event_name="terminal.new_chat_start", message="New chat started")
     state.projection.render_store.clear()
     agent_run = state.agent_run
 
@@ -678,9 +566,7 @@ async def _handle_new_chat(state: InteractiveState) -> None:
         raise RuntimeError("Permission settings are not composed for this terminal run")
     state.permissions.reset_session()
 
-    state.session = await state.frontend_sessions.new_chat(
-        agent_run=agent_run, working_dir=state.workdir
-    )
+    state.session = await state.frontend_sessions.new_chat(agent_run=agent_run, working_dir=state.workdir)
 
     task = getattr(state, "_round_compress_task", None)
 
@@ -735,9 +621,7 @@ async def _handle_new_chat(state: InteractiveState) -> None:
         shell.print_block(renderable=panel)
         shell.ensure_static_blank()
 
-    _diagnose(
-        state=state, level="info", event_name="terminal.new_chat_complete", message="New chat ready"
-    )
+    _diagnose(state=state, level="info", event_name="terminal.new_chat_complete", message="New chat ready")
 
 
 async def _handle_branch(state: InteractiveState) -> None:
@@ -745,14 +629,7 @@ async def _handle_branch(state: InteractiveState) -> None:
     old_session = state.session
     await _detach_previous_session_background(state=state)
     state.save_session()
-    _diagnose(
-        state=state,
-        level="info",
-        event_name="terminal.branch_start",
-        message="Branching session",
-        session_id=old_session.id[:16],
-        messages=len(old_session.messages),
-    )
+    _diagnose(state=state, level="info", event_name="terminal.branch_start", message="Branching session", session_id=old_session.id[:16], messages=len(old_session.messages))
     state.projection.render_store.clear()
     agent_run = state.agent_run
 
@@ -791,13 +668,7 @@ async def _handle_branch(state: InteractiveState) -> None:
 
     _title(state)
 
-    _diagnose(
-        state=state,
-        level="info",
-        event_name="terminal.branch_complete",
-        message="Session branched",
-        session_id=new_session.id[:16],
-    )
+    _diagnose(state=state, level="info", event_name="terminal.branch_complete", message="Session branched", session_id=new_session.id[:16])
 
 
 async def _handle_reflect(state: InteractiveState) -> None:
@@ -822,8 +693,7 @@ async def _handle_reflect(state: InteractiveState) -> None:
             if state.make_api_session is None:
                 raise RuntimeError("Model session factory is not composed for /reflect")
             helper_session = state.make_api_session(
-                provider_id=route.provider_id,
-                model_id=route.model_id,
+                provider_id=route.provider_id, model_id=route.model_id,
             )
             helper_run = state.frontend_services.create_agent_run(
                 provider_id=route.provider_id,
@@ -840,9 +710,7 @@ async def _handle_reflect(state: InteractiveState) -> None:
                 event_sink=presenter,
                 permission_policy=state.permission_policy,
                 interaction_port=state.interaction_port,
-                subagent_max_concurrency=state.frontend_services.settings.get(
-                    key="subagent.max_concurrency", default=12
-                ),
+                subagent_max_concurrency=state.frontend_services.settings.get(key="subagent.max_concurrency", default=12),
             )
 
             with helper_run.conversation.activate():
@@ -877,22 +745,14 @@ async def _handle_reflect(state: InteractiveState) -> None:
                 colors=lambda *, role: t(role=role, settings=state.frontend_services.settings),
             )
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="error",
-            event_name="terminal.reflect_failed",
-            message="Reflection failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="error", event_name="terminal.reflect_failed", message="Reflection failed", error=exc)
         _print(state, renderable=f"  [{t(role='error')}]{escape(str(exc))}[/{t(role='error')}]")
     finally:
         if helper_run is not None:
             await helper_run.close()
 
             with agent_run.conversation.activate():
-                restore_api_session_history(
-                    session=state.session, api_session=agent_run.conversation.session
-                )
+                restore_api_session_history(session=state.session, api_session=agent_run.conversation.session)
 
     _print_response_separator(shell=state.shell)
 
@@ -905,14 +765,7 @@ async def _handle_switch_api(act: SlashResult, state: InteractiveState) -> None:
         return
 
     model_id = act.switch_api_model or ""
-    _diagnose(
-        state=state,
-        level="info",
-        event_name="terminal.switch_api_start",
-        message="Switching model",
-        provider=provider_id,
-        model=model_id,
-    )
+    _diagnose(state=state, level="info", event_name="terminal.switch_api_start", message="Switching model", provider=provider_id, model=model_id)
     agent_run = state.agent_run
 
     if agent_run is not None:
@@ -925,16 +778,12 @@ async def _handle_switch_api(act: SlashResult, state: InteractiveState) -> None:
         display_name = model_id
 
         if provider is not None:
-            selected = next(
-                (model for model in provider.models if model.model_id == model_id), None
-            )
+            selected = next((model for model in provider.models if model.model_id == model_id), None)
 
             if selected is not None:
                 display_name = selected.display_name
 
-        await runtime.activate_model(
-            provider_id=provider_id, model_id=model_id, display_name=display_name
-        )
+        await runtime.activate_model(provider_id=provider_id, model_id=model_id, display_name=display_name)
     if model_id:
         provider = state.frontend_services.providers.get_provider(provider_id=provider_id)
         model_info = None
@@ -962,11 +811,4 @@ async def _handle_switch_api(act: SlashResult, state: InteractiveState) -> None:
     state._round_compress_pending = None
     state.pending_context = None
     state.msg_num = state.session.message_count
-    _diagnose(
-        state=state,
-        level="info",
-        event_name="terminal.switch_api_complete",
-        message="Model switched",
-        provider=provider_id,
-        model=model_id,
-    )
+    _diagnose(state=state, level="info", event_name="terminal.switch_api_complete", message="Model switched", provider=provider_id, model=model_id)

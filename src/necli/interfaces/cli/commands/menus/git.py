@@ -10,9 +10,9 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 from necli.core.models.git import GitCommit, GitError, GitFile, GitSnapshot, LineStats
-from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.git import GitRepository
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import (
@@ -215,17 +215,14 @@ def _highlight_code(code: str, lexer: str, *, diagnostics: DiagnosticSink) -> Te
         return rendered
     except Exception as exc:
         diagnostics.record(
-            level="debug",
-            event_name="cli.git.highlight_failed",
+            level="debug", event_name="cli.git.highlight_failed",
             message="Git syntax highlighting failed",
             values={"lexer": lexer, "error": str(exc), "error_type": type(exc).__name__},
         )
         return Text(code)
 
 
-def _render_diff(
-    raw: str, path: str, bridge: RichBridge, width: int, *, diagnostics: DiagnosticSink
-) -> list[str]:
+def _render_diff(raw: str, path: str, bridge: RichBridge, width: int, *, diagnostics: DiagnosticSink) -> list[str]:
     """Render a unified diff into terminal rows"""
     lines = raw.splitlines()
     numbered: list[tuple[str, int | None, int | None, str]] = []
@@ -603,11 +600,7 @@ class GitOverlay(Overlay):
 
         if key not in self._diff_cache:
             self._diff_cache[key] = _render_diff(
-                raw=raw,
-                path=file.path,
-                bridge=self._bridge,
-                width=width,
-                diagnostics=self.diagnostics,
+                raw=raw, path=file.path, bridge=self._bridge, width=width, diagnostics=self.diagnostics
             )
 
         return self._diff_cache[key]
@@ -703,7 +696,11 @@ class GitOverlay(Overlay):
         diff = self._diff_lines(width=right_width)
         file = self._row_file(node=self._current_node())
 
-        if self.diffs is None and self.diff_top + self._body_rows >= len(diff) and file is not None:
+        if (
+            self.diffs is None
+            and self.diff_top + self._body_rows >= len(diff)
+            and file is not None
+        ):
             self._load_diff_page(file=file)
             diff = self._diff_lines(width=right_width)
 
@@ -1263,15 +1260,12 @@ async def _open_commit(
         commits=commits,
         diffs=diffs,
         commit=chosen,
-        git=git,
-        diagnostics=diagnostics,
+        git=git, diagnostics=diagnostics,
     )
     return await shell.run_overlay(overlay=overlay)
 
 
-async def git_interactive(
-    *, workdir: str, git: GitRepository, shell: Shell | None, diagnostics: DiagnosticSink
-) -> None:
+async def git_interactive(*, workdir: str, git: GitRepository, shell: Shell | None, diagnostics: DiagnosticSink) -> None:
     """Run the interactive Git workflow"""
     notice = ""
     error = ""
@@ -1291,8 +1285,7 @@ async def git_interactive(
                 overlay=GitOverlay(
                     snapshot=empty,
                     commits=[],
-                    git=git,
-                    diagnostics=diagnostics,
+                    git=git, diagnostics=diagnostics,
                     error=str(exc),
                 )
             )
@@ -1331,8 +1324,7 @@ async def git_interactive(
         overlay = GitOverlay(
             snapshot=snapshot,
             commits=commits,
-            git=git,
-            diagnostics=diagnostics,
+            git=git, diagnostics=diagnostics,
             notice=notice,
             error=error,
         )
@@ -1376,8 +1368,7 @@ async def git_interactive(
 
                 followup = await _open_commit(
                     shell=shell,
-                    git=git,
-                    diagnostics=diagnostics,
+                    git=git, diagnostics=diagnostics,
                     root=snapshot.root,
                     chosen=chosen,
                     commits=commits,
@@ -1395,9 +1386,7 @@ async def git_interactive(
                 if chosen is None:
                     raise GitError(tr(key="git.error.commit_missing"))
 
-                picker = GitOverlay(
-                    snapshot=snapshot, commits=commits, git=git, diagnostics=diagnostics
-                )
+                picker = GitOverlay(snapshot=snapshot, commits=commits, git=git, diagnostics=diagnostics)
                 picker.reset_sha = action.sha
                 picker.reset_method = 0
                 picker.mode = "reset_method"
@@ -1417,9 +1406,7 @@ async def git_interactive(
 
                 approved = await confirm(
                     question=tr(key=f"git.reset_confirm.{action.reset_mode}", sha=label),
-                    danger=True,
-                    shell=shell,
-                    ui=shell.ui,
+                    danger=True, shell=shell, ui=shell.ui,
                 )
 
                 if not approved:

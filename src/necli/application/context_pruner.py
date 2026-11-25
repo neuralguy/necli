@@ -4,11 +4,11 @@ import re
 from html import unescape
 from typing import Any
 
-from necli.application.diagnostics import emit, span
-from necli.core.models.effects import ContextRetention
 from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
-from necli.core.models.tools import ToolExecutionRecord
+from necli.application.diagnostics import emit, span
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.models.effects import ContextRetention
+from necli.core.models.tools import ToolExecutionRecord
 
 
 def _is_real_user(msg) -> bool:
@@ -21,6 +21,7 @@ def _is_real_user(msg) -> bool:
     if not isinstance(msg, HumanMessage):
         return False
     return not (getattr(msg, "additional_kwargs", None) or {}).get("synthetic")
+
 
 
 _MIN_EVICT_CHARS = 2000
@@ -474,9 +475,7 @@ def _prune_native(
             )
 
             if reason is not None:
-                new_content = (
-                    f"{_EVICT_MARKER} — {reason}. Re-run the tool if you need this output.]"
-                )
+                new_content = f"{_EVICT_MARKER} — {reason}. Re-run the tool if you need this output.]"
                 saved_chars = len(content) - len(new_content)
                 saved += saved_chars
                 pruned += 1
@@ -560,9 +559,7 @@ def _prune_native(
         if feature == "tool_folding":
             new_content = f"{_EVICT_MARKER} — {reason}. (tool output folded, tool call kept)]"
         elif reads:
-            new_content = (
-                f"{_EVICT_MARKER} — {reason}. Re-read with read if needed: {', '.join(paths)}]"
-            )
+            new_content = f"{_EVICT_MARKER} — {reason}. Re-read with read if needed: {', '.join(paths)}]"
         else:
             new_content = f"{_EVICT_MARKER} — {reason}. Re-run the tool if you need this output.]"
 
@@ -602,9 +599,7 @@ def prune_messages(
       frozen_until — индекс ПОСЛЕ последнего «замороженного» (уже вытесненного)
       сообщения; используется провайдером для стабильного cache breakpoint (Fix 3).
     """
-    with span(
-        sink=diagnostics, event_name="context.prune", values={"message_count": len(messages)}
-    ):
+    with span(sink=diagnostics, event_name="context.prune", values={"message_count": len(messages)}):
         if not messages:
             return messages, {
                 "pruned_blocks": 0,
@@ -629,17 +624,7 @@ def prune_messages(
             collapse_all = total_chars > 0 and (old_chars / total_chars) >= share_threshold
 
             if collapse_all:
-                emit(
-                    sink=diagnostics,
-                    level="info",
-                    event_name="context.compaction",
-                    message=f"context.compaction: collapsing all old tool outputs (share={old_chars / total_chars:.0%}, threshold={share_threshold:.0%}, est_tokens={est_tokens})",
-                    values={
-                        "share": old_chars / total_chars,
-                        "threshold": share_threshold,
-                        "est_tokens": est_tokens,
-                    },
-                )
+                emit(sink=diagnostics, level="info", event_name="context.compaction", message=f"context.compaction: collapsing all old tool outputs (share={old_chars / total_chars:.0%}, threshold={share_threshold:.0%}, est_tokens={est_tokens})", values={"share": old_chars / total_chars, "threshold": share_threshold, "est_tokens": est_tokens})
 
         if scan.current_round <= 1:
             if compaction_on:
@@ -689,12 +674,7 @@ def prune_messages(
 
         feature_stats = {name: values for name, values in feature_stats.items() if values["blocks"]}
 
-        emit(
-            sink=diagnostics,
-            level="info",
-            event_name="context.prune.complete",
-            values={"pruned_blocks": pruned_blocks, "saved_chars": saved},
-        )
+        emit(sink=diagnostics, level="info", event_name="context.prune.complete", values={"pruned_blocks": pruned_blocks, "saved_chars": saved})
         return result, {
             "pruned_blocks": pruned_blocks,
             "saved_chars": saved,

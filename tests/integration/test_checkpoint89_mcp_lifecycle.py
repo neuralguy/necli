@@ -45,19 +45,12 @@ def fake_mcp_transport(monkeypatch):
             assert asyncio.current_task() is self.task
 
         async def list_tools(self):
-            return SimpleNamespace(
-                tools=[
-                    SimpleNamespace(
-                        name="lookup",
-                        description="Lookup fixture",
-                        input_schema={
-                            "type": "object",
-                            "properties": {"query": {"type": "string"}},
-                            "required": ["query"],
-                        },
-                    )
-                ]
-            )
+            return SimpleNamespace(tools=[SimpleNamespace(
+                name="lookup", description="Lookup fixture", input_schema={
+                    "type": "object", "properties": {"query": {"type": "string"}},
+                    "required": ["query"],
+                },
+            )])
 
         async def call_tool(self, name, arguments):
             assert asyncio.current_task() is self.task, "Call switched out of the owning MCP task"
@@ -67,12 +60,7 @@ def fake_mcp_transport(monkeypatch):
             is_error = arguments.get("query") == "FAIL"
             return SimpleNamespace(
                 is_error=is_error,
-                content=[
-                    SimpleNamespace(
-                        type="text",
-                        text=("tool failed" if is_error else "RESULT:" + arguments["query"]),
-                    )
-                ],
+                content=[SimpleNamespace(type="text", text=("tool failed" if is_error else "RESULT:" + arguments["query"]))],
             )
 
     monkeypatch.setattr(mcp_client, "StdioServerParameters", Parameters)
@@ -85,12 +73,8 @@ def _configured_runtime(monkeypatch, fake_mcp_transport):
     registry = ToolRegistry()
     runtime = IntegrationRuntime(registry=registry)
     configs = [{"id": "fixture", "transport": "stdio", "command": "fake-server", "enabled": True}]
-    monkeypatch.setattr(
-        "necli.infrastructure.integrations.runtime.mcp_config.list_servers", lambda: configs
-    )
-    monkeypatch.setattr(
-        "necli.infrastructure.integrations.runtime.lsp_config.list_servers", lambda: []
-    )
+    monkeypatch.setattr("necli.infrastructure.integrations.runtime.mcp_config.list_servers", lambda: configs)
+    monkeypatch.setattr("necli.infrastructure.integrations.runtime.lsp_config.list_servers", lambda: [])
     return runtime, registry
 
 
@@ -124,14 +108,8 @@ def test_mcp_tool_error_propagates_to_agent_result(fake_mcp_transport, monkeypat
     try:
         assert runtime.start() == (0, 1)
         handler = registry.get(name="mcp__fixture__lookup").handler
-        result = handler(
-            call=ToolCall(
-                command="lookup", tool_name="mcp__fixture__lookup", args={"query": "FAIL"}
-            )
-        )
-        assert result.status == "error", (
-            "An MCP CallToolResult(isError=True) must not be reported as success"
-        )
+        result = handler(call=ToolCall(command="lookup", tool_name="mcp__fixture__lookup", args={"query": "FAIL"}))
+        assert result.status == "error", "An MCP CallToolResult(isError=True) must not be reported as success"
         assert "tool failed" in result.output
     finally:
         runtime.close()
@@ -145,13 +123,9 @@ def test_mcp_concurrent_calls_and_server_exception(fake_mcp_transport, monkeypat
         handler = registry.get(name="mcp__fixture__lookup").handler
 
         def execute(n):
-            return handler(
-                call=ToolCall(
-                    command="lookup",
-                    tool_name="mcp__fixture__lookup",
-                    args={"query": str(n)},
-                )
-            )
+            return handler(call=ToolCall(
+                command="lookup", tool_name="mcp__fixture__lookup", args={"query": str(n)},
+            ))
 
         # Different callers use the one session-owning event-loop task, not
         # new asyncio loops or cross-task anyio context manager exits.
@@ -161,13 +135,9 @@ def test_mcp_concurrent_calls_and_server_exception(fake_mcp_transport, monkeypat
         assert all(r.status == "ok" for r in results)
         assert len(calls) == 12
 
-        failure = handler(
-            call=ToolCall(
-                command="lookup",
-                tool_name="mcp__fixture__lookup",
-                args={"query": "BOOM"},
-            )
-        )
+        failure = handler(call=ToolCall(
+            command="lookup", tool_name="mcp__fixture__lookup", args={"query": "BOOM"},
+        ))
         assert failure.status == "error" and "fixture server rejected call" in failure.output
         # An exception in one tool call does not destroy the server session.
         assert execute("after").output == "RESULT:after"

@@ -1,6 +1,5 @@
-import time
-
 from necli.core.models.session import CompressionBoundary
+import time
 
 
 class CompressionService:
@@ -53,12 +52,7 @@ class CompressionService:
         if not self.session.messages:
             raise ValueError("cannot compress an empty session")
 
-        self._record(
-            compressed_text=compressed_text,
-            tail_index=len(self.session.messages),
-            model=model,
-            compression_type="full",
-        )
+        self._record(compressed_text=compressed_text, tail_index=len(self.session.messages), model=model, compression_type="full")
 
     def compress_reset_partial(self, compressed_text: str, tail_index: int, model: str = "") -> int:
         """Record a partial compression boundary"""
@@ -66,16 +60,9 @@ class CompressionService:
             self.compress_reset(compressed_text=compressed_text, model=model)
             return 0
 
-        return self._record(
-            compressed_text=compressed_text,
-            tail_index=tail_index,
-            model=model,
-            compression_type="partial",
-        )
+        return self._record(compressed_text=compressed_text, tail_index=tail_index, model=model, compression_type="partial")
 
-    def _record(
-        self, *, compressed_text: str, tail_index: int, model: str, compression_type: str
-    ) -> int:
+    def _record(self, *, compressed_text: str, tail_index: int, model: str, compression_type: str) -> int:
         """Validate and append one compression record"""
         session = self.session
         start = session.active_start_index
@@ -88,23 +75,13 @@ class CompressionService:
         through_message_id = session.messages[tail_index - 1].id
         latest = session.latest_compression
 
-        if (
-            latest is not None
-            and latest.through_message_id == through_message_id
-            and latest.round_count == session.message_count
-        ):
+        if latest is not None and latest.through_message_id == through_message_id and latest.round_count == session.message_count:
             raise ValueError("no new messages to compress")
 
         if tail_index <= start:
             raise ValueError(f"partial compression boundary out of active range: {tail_index}")
 
-        record = CompressionBoundary(
-            summary=compressed_text,
-            through_message_id=through_message_id,
-            compression_type=compression_type,
-            round_count=session.message_count,
-            model=model,
-        )
+        record = CompressionBoundary(summary=compressed_text, through_message_id=through_message_id, compression_type=compression_type, round_count=session.message_count, model=model)
         session.compressions.append(record)
 
         try:

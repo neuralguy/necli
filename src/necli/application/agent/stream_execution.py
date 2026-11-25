@@ -1,9 +1,9 @@
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Awaitable, Callable
 
-from necli.application.tools.tool_calls import tool_call_identity
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.application.tools.tool_calls import tool_call_identity
 
 
 @dataclass
@@ -46,13 +46,9 @@ class StreamAwareExecutor:
             bucket = available.get(tool_call_identity(call=call), [])
             match = None
             if call.id:
-                match = next(
-                    (i for i, result in enumerate(bucket) if result.source_call_id == call.id), None
-                )
+                match = next((i for i, result in enumerate(bucket) if result.source_call_id == call.id), None)
                 if match is None:
-                    match = next(
-                        (i for i, result in enumerate(bucket) if not result.source_call_id), None
-                    )
+                    match = next((i for i, result in enumerate(bucket) if not result.source_call_id), None)
             elif bucket:
                 match = 0
 

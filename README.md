@@ -12,7 +12,7 @@
 - **A companion that talks back.** necli doesn't stay silent: short first-person phrases in the empty input field, reactions to long idle periods, and `/poke` — a question outside the dialogue history. One toggle turns it off if you prefer quiet.
 - **Native `.docx` and `.pptx` engines.** Create, edit, and analyze real Word and PowerPoint documents: styles and tables, headers and footers, footnotes, formulas, slide rendering.
 - **Image search.** The `image_search` tool finds images on the web and downloads them into the project's `assets/images/`.
-- **Agent plumbing.** Cost-aware swarm with helper-model investigation/implementation and independent main-model verification, parallel subagents (up to 100 tasks with optional git-worktree isolation), long-term project and global memory, custom skills, MCP and LSP, background tasks.
+- **Agent plumbing** — bounded delegation in agent mode and phased swarm workflows with explicit dependencies and acceptance criteria. Scout and verify use the helper route by default, while implement and automatic merge use the main model. Up to 100 tasks, optional Git-worktree isolation, independent integration review, long-term memory, custom skills, MCP and LSP
 - **Remote control from Telegram.** The `control` button in the Telegram chat turns the bridge into a remote desktop for an X11 machine: full screenshots, left/right clicks on a point you mark right on the screenshot photo, and typing text or key combinations like `ctrl+alt+t`. Everything runs over in-memory buffers, so no screenshots or photos are written to disk.
 - **Headless mode.** `run` reads a prompt from stdin and writes the answer to stdout — ready for pipes, cron, and CI.
 - **Localization and themes.** The interface is available in English and Russian and ships 8 themes.
@@ -91,7 +91,7 @@ Reading is token-efficient too: `read` returns a compact representation (DOCX bl
 
 ## Headless Mode and CI
 
-The `run` command reads a prompt from stdin, writes the result to stdout, and returns an exit code. This makes it suitable for pipes, cron jobs, and CI.
+The `run` command reads a prompt from stdin, writes the result to stdout, and returns an exit code. Use `--mode agent` (default) for bounded delegation or `--mode swarm` for phased workflows. Isolated swarm results are integrated and reviewed on a separate branch without changing your checkout. Git command filtering is a workflow restriction, not a sandbox against arbitrary shell scripts
 
 ```bash
 printf 'Count the lines in the project Python files' \

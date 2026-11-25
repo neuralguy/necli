@@ -4,6 +4,7 @@ import asyncio
 import textwrap
 import time
 from collections.abc import Callable, Sequence
+
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -13,23 +14,8 @@ from rich.text import Text
 
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.menu import (
-    Palette,
-    cell,
-    columns,
-    overlay_rows,
-    row_avail,
-    search_line,
-)
-from necli.interfaces.cli.ui.overlays import (
-    DIM,
-    RESET,
-    cell_width,
-    clip,
-    fg,
-    more_note,
-    scroll_window,
-)
+from necli.interfaces.cli.ui.menu import Palette, cell, columns, overlay_rows, row_avail, search_line
+from necli.interfaces.cli.ui.overlays import DIM, RESET, cell_width, clip, fg, more_note, scroll_window
 
 _SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
@@ -106,7 +92,9 @@ class CardMenu(overlays.SelectOverlay):
         self.ui = ui
         self._all_items = list(items)
         self._visible_indices = list(range(len(items)))
-        super().__init__(list(items), current=current, title="", allow_back=allow_back, ui=ui)
+        super().__init__(
+            list(items), current=current, title="", allow_back=allow_back, ui=ui
+        )
         self.card_title = title
         self.status = status
         self.status_style = status_style
@@ -123,7 +111,8 @@ class CardMenu(overlays.SelectOverlay):
         self._widths: dict[int, tuple] = {}
         self._show_search = (
             split_focus
-            or sum(not self._is_original_skipped(item=item) for item in self._all_items) >= 10
+            or sum(not self._is_original_skipped(item=item) for item in self._all_items)
+            >= 10
         )
 
     def hint(self) -> str:
@@ -312,7 +301,11 @@ class CardMenu(overlays.SelectOverlay):
         n_cols = max((len(it.get("cols", ())) for it in live), default=0)
         col_w = [
             max(
-                (cell_width(s=it.get("cols", ())[i]) for it in live if len(it.get("cols", ())) > i),
+                (
+                    cell_width(s=it.get("cols", ())[i])
+                    for it in live
+                    if len(it.get("cols", ())) > i
+                ),
                 default=0,
             )
             for i in range(n_cols)
@@ -360,7 +353,9 @@ class CardMenu(overlays.SelectOverlay):
         self._widths[width] = res
         return res
 
-    def _head(self, width: int, pal, counter: str, facts: Sequence[str]) -> list[str]:
+    def _head(
+        self, width: int, pal, counter: str, facts: Sequence[str]
+    ) -> list[str]:
         """Render the card header and fact rows"""
         lines: list[str] = []
 
@@ -439,9 +434,7 @@ class CardMenu(overlays.SelectOverlay):
 
         facts = self.facts
         search_visible = self._show_search or bool(self.text)
-        head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + int(
-            search_visible
-        )
+        head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + int(search_visible)
         min_rows = min(total, 3)
         rows_room = budget - head_len - len(footer_lines)
 
@@ -457,16 +450,12 @@ class CardMenu(overlays.SelectOverlay):
 
         if rows_room < min(total, 5) and facts:
             facts = facts[: max(0, len(facts) - (min(total, 5) - rows_room))]
-            head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + int(
-                search_visible
-            )
+            head_len = len(self._head(width=width, pal=pal, counter="", facts=facts)) + int(search_visible)
             rows_room = budget - head_len - len(footer_lines)
 
         rows_room = max(1, rows_room)
 
-        start, end, above, below = scroll_window(
-            total=total, selected=self.selected, budget=rows_room
-        )
+        start, end, above, below = scroll_window(total=total, selected=self.selected, budget=rows_room)
         pickable = sum(1 for i in range(total) if not self._is_skipped(i))
         position = sum(1 for i in range(self.selected + 1) if not self._is_skipped(i))
 
@@ -505,16 +494,16 @@ class CardMenu(overlays.SelectOverlay):
                 label = str(item.get("label", ""))
 
                 if label and not overlays.is_divider(label):
-                    rendered_label = overlays.section(
-                        title=clip(s=label, width=width - 5), width=width
-                    )
+                    rendered_label = overlays.section(title=clip(s=label, width=width - 5), width=width)
                 else:
                     rendered_label = overlays.spacer()
 
                 lines.append(rendered_label)
                 continue
 
-            selected = i == self.selected and not (self.split_focus and self.search_focused)
+            selected = i == self.selected and not (
+                self.split_focus and self.search_focused
+            )
 
             if self.multi:
                 checked = self._original_index(visible_index=i) in self.checked

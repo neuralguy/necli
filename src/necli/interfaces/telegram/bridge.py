@@ -4,9 +4,8 @@ import asyncio
 import concurrent.futures
 import html
 import io
-from typing import cast
-
 from necli.core.models.telegram import IncomingMessage
+from typing import cast
 
 try:
     from aiogram import Bot, Dispatcher, F
@@ -22,16 +21,14 @@ except ModuleNotFoundError as exc:
 try:
     from chatgpt_md_converter.html_splitter import split_html_for_telegram
 except ModuleNotFoundError as exc:
-    if exc.name != "chatgpt_md_converter" and not (exc.name or "").startswith(
-        "chatgpt_md_converter."
-    ):
+    if exc.name != "chatgpt_md_converter" and not (exc.name or "").startswith("chatgpt_md_converter."):
         raise
     split_html_for_telegram = None
 
 from necli.application.frontend.dependencies import FrontendServices
+from necli.interfaces.shared.formatting import format_tokens
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.shared.formatting import format_tokens
 from necli.interfaces.shared.localization import Localization
 
 _SEND_INTERVAL = 0.2
@@ -124,9 +121,7 @@ def _trunc(text: str, limit: int) -> str:
 class TelegramBridge:
     """Own the Telegram bot, dispatcher, queues, and background tasks"""
 
-    def __init__(
-        self, *, services: FrontendServices, localization: Localization, diagnostics: DiagnosticSink
-    ) -> None:
+    def __init__(self, *, services: FrontendServices, localization: Localization, diagnostics: DiagnosticSink) -> None:
         """Initialize inactive transport state with injected dependencies"""
         self.services = services
         self.localization = localization
@@ -232,7 +227,10 @@ class TelegramBridge:
                             values={"exception": error},
                         )
                         await self.send_immediate(
-                            text=(f"❌ <i>photo: {html.escape(s=str(error), quote=False)}</i>")
+                            text=(
+                                f"❌ <i>photo: "
+                                f"{html.escape(s=str(error), quote=False)}</i>"
+                            )
                         )
                         return
 
@@ -426,9 +424,7 @@ class TelegramBridge:
     @property
     def is_silent_turn(self) -> bool:
         """Report whether the active turn is buffering outbound messages"""
-        return self._turn_active and bool(
-            self.services.settings.get(key="telegram_silent_mode", default=False)
-        )
+        return self._turn_active and bool(self.services.settings.get(key="telegram_silent_mode", default=False))
 
     def begin_turn(self) -> None:
         """Mark the start of a turn that may buffer outbound messages"""

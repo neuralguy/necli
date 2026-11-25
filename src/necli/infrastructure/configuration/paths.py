@@ -1,9 +1,10 @@
 import hashlib
+import os
 import shutil
 import sys
-import warnings
-from collections.abc import Callable
 from pathlib import Path
+from collections.abc import Callable
+import warnings
 
 from necli.infrastructure.persistence.settings_store import resolve_base_dir
 
@@ -11,7 +12,6 @@ from necli.infrastructure.persistence.settings_store import resolve_base_dir
 def _resolve_base_dir() -> Path:
     """Share source/frozen/overridden data-root resolution with the settings store."""
     return resolve_base_dir()
-
 
 def resource_path(*parts: str) -> Path:
     """Return the filesystem path of a bundled resource in source, wheel or frozen mode.
@@ -52,7 +52,7 @@ SUBAGENTS_DIR = BASE_DIR / "subagents"
 CONFIG_FILE = BASE_DIR / "config.json"
 APIS_FILE = BASE_DIR / "apis.json"
 CHATGPT_AUTH_FILE = BASE_DIR / "chatgpt_auth.json"
-UI_FILE = BASE_DIR / "ui.json"
+UI_FILE = BASE_DIR / 'ui.json'
 HOOKS_FILE = BASE_DIR / "hooks.json"
 USER_PROMPT_FILE = BASE_DIR / "user_prompt.md"
 USER_PROMPTS_DIR = BASE_DIR / "prompts"

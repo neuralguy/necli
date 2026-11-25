@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from necli.interfaces.cli.commands.menus._editor import open_in_editor
+from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line
 from necli.core.models.memory import MemoryFile
 from necli.core.ports.memory import MemoryRepository
 from necli.core.ports.settings import SettingsPort
-from necli.interfaces.cli.commands.menus._editor import open_in_editor
-from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.text_layout import clip_visible
 
@@ -137,7 +137,10 @@ async def memory_interactive(
                 "action": True,
             }
         ]
-        items.extend(_record_item(scope=scope, record=record, ui=ui) for scope, record in records)
+        items.extend(
+            _record_item(scope=scope, record=record, ui=ui)
+            for scope, record in records
+        )
         choice = await card_menu(
             items=items,
             title=ui.localization.t(key="memory.title"),

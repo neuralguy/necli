@@ -7,7 +7,6 @@ from typing import cast
 
 from necli.core.models.git import GitCommit, GitError, GitFile, GitSnapshot, LineStats
 
-
 def _run(
     *args: str,
     workdir: str,
@@ -317,9 +316,7 @@ def file_diff(
         stderr = process.communicate()[1]
 
         if process.returncode not in (0, 1):
-            raise GitError(
-                stderr.strip() or f"Git command failed with exit code {process.returncode}"
-            )
+            raise GitError(stderr.strip() or f"Git command failed with exit code {process.returncode}")
 
     return "".join(lines)
 

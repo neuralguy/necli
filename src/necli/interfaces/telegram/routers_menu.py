@@ -34,9 +34,7 @@ def _router_label(router: dict) -> str:
     if router.get("enabled", True):
         mark = "● "
 
-    return mark + clip(
-        text=f"{router['name']} ({len(router['routes'])})", limit=BUTTON_LABEL_LIMIT - 2
-    )
+    return mark + clip(text=f"{router['name']} ({len(router['routes'])})", limit=BUTTON_LABEL_LIMIT - 2)
 
 
 def _route_title(*, route: dict, services: FrontendServices) -> str:
@@ -53,21 +51,9 @@ def _route_title(*, route: dict, services: FrontendServices) -> str:
     return f"{route['provider_id']}:{name}"
 
 
-async def show_routers(
-    cb,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-    page: int = 0,
-) -> None:
+async def show_routers(cb, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization, page: int = 0) -> None:
     """Display a paginated router list"""
-    routers = filter_entries(
-        entries=list(services.providers.routers()),
-        query=state.router_filter,
-        haystack_of=_routers_haystack,
-    )
+    routers = filter_entries(entries=list(services.providers.routers()), query=state.router_filter, haystack_of=_routers_haystack)
     total_pages = max(1, math.ceil(len(routers) / MODEL_PAGE_SIZE))
     page = clamp_page(page=page, total_pages=total_pages)
     chunk = routers[page * MODEL_PAGE_SIZE : (page + 1) * MODEL_PAGE_SIZE]
@@ -102,32 +88,18 @@ async def show_routers(
     if state.router_filter:
         text += f"\n<i>{localization.t(key='tgm.filter_active', query=escape_html(value=state.router_filter))}</i>"
 
-    await bridge.edit_inline_message(
-        callback_query=cb, text=text, reply_markup=build_inline_keyboard(rows=rows)
-    )
+    await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
 
 
-async def show_router_detail(
-    cb,
-    router_id: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def show_router_detail(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Display router details and available actions"""
     router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
 
     if router is None:
-        await show_routers(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
-    balance = services.providers.execute(
-        command=ProviderCommand(provider_id=router_id, action="router_balance")
-    )
+    balance = services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_balance"))
     enabled = router.get("enabled", True)
     marker = "●"
 
@@ -138,10 +110,7 @@ async def show_router_detail(
 
     if balance:
         balance_text = f" · {balance:g}$"
-    lines = [
-        f"🔀 <b>{escape_html(value=router['name'])}</b> {marker}",
-        f"<code>{escape_html(value=router_id)}</code>{balance_text}",
-    ]
+    lines = [f"🔀 <b>{escape_html(value=router['name'])}</b> {marker}", f"<code>{escape_html(value=router_id)}</code>{balance_text}"]
 
     for route in router["routes"]:
         lines.append(f"  • {escape_html(value=_route_title(route=route, services=services))}")
@@ -161,43 +130,19 @@ async def show_router_detail(
     if router.get("timeout_seconds") is not None:
         timeout_label = f"{router['timeout_seconds']:g} s"
 
-    rows = [
-        [
-            (localization.t(key=toggle_key), f"rttgl:{router_id}"),
-            (localization.t(key="tgm.rename_btn"), f"rtren:{router_id}"),
-        ],
-        [(clip(text=routes_label, limit=BUTTON_LABEL_LIMIT), f"rtroutes:{router_id}")],
-        [(f"{localization.t(key='routers.timeout')}: {timeout_label}", f"rtrtime:{router_id}")],
-        [(localization.t(key=mode_key), f"rtrmode:{router_id}")],
-        [(localization.t(key="tgm.delete_btn"), f"rtrdel:{router_id}")],
-        back_row(target="menu:routers", localization=localization),
-    ]
-    await bridge.edit_inline_message(
-        callback_query=cb, text="\n".join(lines), reply_markup=build_inline_keyboard(rows=rows)
-    )
+    rows = [[(localization.t(key=toggle_key), f"rttgl:{router_id}"), (localization.t(key="tgm.rename_btn"), f"rtren:{router_id}")], [(clip(text=routes_label, limit=BUTTON_LABEL_LIMIT), f"rtroutes:{router_id}")], [(f"{localization.t(key='routers.timeout')}: {timeout_label}", f"rtrtime:{router_id}")], [(localization.t(key=mode_key), f"rtrmode:{router_id}")], [(localization.t(key="tgm.delete_btn"), f"rtrdel:{router_id}")], back_row(target="menu:routers", localization=localization)]
+    await bridge.edit_inline_message(callback_query=cb, text="\n".join(lines), reply_markup=build_inline_keyboard(rows=rows))
 
 
-async def show_routes(
-    cb,
-    router_id: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def show_routes(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Display and manage routes belonging to a router"""
     router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
 
     if router is None:
-        await show_routers(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
-    lines = [
-        f"🔀 <b>{localization.t(key='tgm.routes_title', name=escape_html(value=router['name']))}</b>"
-    ]
+    lines = [f"🔀 <b>{localization.t(key='tgm.routes_title', name=escape_html(value=router['name']))}</b>"]
 
     if len(router["routes"]) < 2:
         lines.append(f"<i>{localization.t(key='tgm.needs_two_routes')}</i>")
@@ -209,106 +154,40 @@ async def show_routes(
         lines.append(f"  {index + 1}. {escape_html(value=title)}")
 
         if len(router["routes"]) > 1:
-            rows.append(
-                [
-                    (
-                        f"✕ {clip(text=title, limit=BUTTON_LABEL_LIMIT - 2)}",
-                        f"rtrm:{router_id}:{index}",
-                    )
-                ]
-            )
+            rows.append([(f"✕ {clip(text=title, limit=BUTTON_LABEL_LIMIT - 2)}", f"rtrm:{router_id}:{index}")])
 
     rows.append([(localization.t(key="tgm.add_btn"), f"rtadd:{router_id}")])
     rows.append(back_row(target=f"rtrsel:{router_id}", localization=localization))
-    await bridge.edit_inline_message(
-        callback_query=cb, text="\n".join(lines), reply_markup=build_inline_keyboard(rows=rows)
-    )
+    await bridge.edit_inline_message(callback_query=cb, text="\n".join(lines), reply_markup=build_inline_keyboard(rows=rows))
 
 
-async def toggle_router(
-    cb,
-    router_id: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def toggle_router(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Toggle router availability and refresh provider state"""
     router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
 
     if router is not None:
-        services.providers.execute(
-            command=ProviderCommand(
-                provider_id=router_id,
-                action="router_enabled",
-                values={"enabled": not router.get("enabled", True)},
-            )
-        )
+        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_enabled", values={"enabled": not router.get("enabled", True)}))
         _refresh_router_runtime(services=services)
 
-    await show_router_detail(
-        cb=cb,
-        router_id=router_id,
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await show_router_detail(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def rename_router_flow(
-    cb,
-    router_id: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def rename_router_flow(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Read and apply a new router name"""
-    raw = await ask_value(
-        hint_html=f"✏️ <b>{localization.t(key='tgm.rename_btn')}</b>\n{localization.t(key='tgm.rename_hint')}",
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    raw = await ask_value(hint_html=f"✏️ <b>{localization.t(key='tgm.rename_btn')}</b>\n{localization.t(key='tgm.rename_hint')}", bridge=bridge, state=state, localization=localization)
 
     if raw is not None:
         value = raw.strip()
-        router = next(
-            (item for item in services.providers.routers() if item["id"] == router_id), None
-        )
+        router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
 
         if router is not None and value and value != "-":
-            services.providers.execute(
-                command=ProviderCommand(
-                    provider_id=router_id,
-                    action="router_save",
-                    values={"name": value, "routes": router["routes"]},
-                )
-            )
+            services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_save", values={"name": value, "routes": router["routes"]}))
             _refresh_router_runtime(services=services)
 
-    await show_router_detail(
-        cb=cb,
-        router_id=router_id,
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await show_router_detail(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def delete_router(
-    cb,
-    router_id: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def delete_router(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Delete a router and return to the router list"""
     active_provider = services.runtime.agent_run.model.provider_id
     active_model = services.runtime.agent_run.model.model_id
@@ -316,14 +195,9 @@ async def delete_router(
     active_router = None
 
     if active_capabilities is not None and active_capabilities.composite:
-        active_router = next(
-            (router for router in services.providers.routers() if router["id"] == active_model),
-            None,
-        )
+        active_router = next((router for router in services.providers.routers() if router["id"] == active_model), None)
 
-    services.providers.execute(
-        command=ProviderCommand(provider_id=router_id, action="router_remove")
-    )
+    services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_remove"))
 
     if active_router is not None and active_router["id"] == router_id and active_router["routes"]:
         route = active_router["routes"][0]
@@ -331,45 +205,26 @@ async def delete_router(
         display_name = route["model_id"]
 
         if provider is not None:
-            model = next(
-                (item for item in provider.models if item.model_id == route["model_id"]), None
-            )
+            model = next((item for item in provider.models if item.model_id == route["model_id"]), None)
 
             if model is not None:
                 display_name = model.display_name
 
-        await activate_model_runtime(
-            provider_id=route["provider_id"],
-            model_id=route["model_id"],
-            display_name=display_name,
-            services=services,
-        )
+        await activate_model_runtime(provider_id=route["provider_id"], model_id=route["model_id"], display_name=display_name, services=services)
 
     _refresh_router_runtime(services=services)
 
     await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.router_deleted"))
-    await show_routers(
-        cb=cb, services=services, bridge=bridge, state=state, localization=localization
-    )
+    await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def router_timeout_flow(
-    cb,
-    router_id: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def router_timeout_flow(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Read and persist a router response deadline in seconds"""
     hint = localization.t(key="routers.timeout_hint")
 
     while True:
         raw = await ask_value(hint_html=hint, bridge=bridge, state=state, localization=localization)
-        router = next(
-            (item for item in services.providers.routers() if item["id"] == router_id), None
-        )
+        router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
 
         if raw is None or router is None:
             break
@@ -383,16 +238,7 @@ async def router_timeout_flow(
             if timeout_seconds == 0:
                 timeout_seconds = None
 
-            services.providers.execute(
-                command=ProviderCommand(
-                    provider_id=router_id,
-                    action="router_settings",
-                    values={
-                        "timeout_seconds": timeout_seconds,
-                        "parallel": router.get("parallel", False),
-                    },
-                )
-            )
+            services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values={"timeout_seconds": timeout_seconds, "parallel": router.get("parallel", False)}))
         except ValueError:
             hint = localization.t(key="routers.timeout_invalid")
             continue
@@ -400,120 +246,45 @@ async def router_timeout_flow(
         _refresh_router_runtime(services=services)
         break
 
-    await show_router_detail(
-        cb=cb,
-        router_id=router_id,
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await show_router_detail(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def toggle_router_parallel(
-    cb,
-    router_id: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def toggle_router_parallel(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Toggle simultaneous requests for a router"""
     router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
 
     if router is not None:
-        services.providers.execute(
-            command=ProviderCommand(
-                provider_id=router_id,
-                action="router_settings",
-                values={
-                    "timeout_seconds": router.get("timeout_seconds"),
-                    "parallel": not router.get("parallel", False),
-                },
-            )
-        )
+        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values={"timeout_seconds": router.get("timeout_seconds"), "parallel": not router.get("parallel", False)}))
         _refresh_router_runtime(services=services)
 
-    await show_router_detail(
-        cb=cb,
-        router_id=router_id,
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await show_router_detail(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def remove_route(
-    cb,
-    router_id: str,
-    index: int,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def remove_route(cb, router_id: str, index: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Remove one route from a router"""
     router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
 
     if router is not None and len(router["routes"]) > 1 and 0 <= index < len(router["routes"]):
-        routes = [
-            route for route_index, route in enumerate(router["routes"]) if route_index != index
-        ]
-        services.providers.execute(
-            command=ProviderCommand(
-                provider_id=router_id,
-                action="router_save",
-                values={"name": router["name"], "routes": routes},
-            )
-        )
+        routes = [route for route_index, route in enumerate(router["routes"]) if route_index != index]
+        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_save", values={"name": router["name"], "routes": routes}))
         _refresh_router_runtime(services=services)
 
-    await show_routes(
-        cb=cb,
-        router_id=router_id,
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await show_routes(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def add_route_pick(
-    cb,
-    target: str | tuple[str, str],
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def add_route_pick(cb, target: str | tuple[str, str], *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Open the model picker for adding a route entry"""
     state.route_pick_for = target
-    await show_models(
-        cb=cb, page=0, services=services, bridge=bridge, state=state, localization=localization
-    )
+    await show_models(cb=cb, page=0, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def append_selected_route(
-    cb,
-    index: int,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def append_selected_route(cb, index: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Append a selected model to a router"""
     target = state.route_pick_for
     state.route_pick_for = None
 
     if not target or not 0 <= index < len(state.model_entries):
-        await show_routers(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     provider_id, model = state.model_entries[index]
@@ -527,103 +298,40 @@ async def append_selected_route(
             sequence += 1
 
         router_id = f"router-{sequence}"
-        services.providers.execute(
-            command=ProviderCommand(
-                provider_id=router_id,
-                action="router_save",
-                values={"name": str(target[1]), "routes": [route]},
-            )
-        )
+        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_save", values={"name": str(target[1]), "routes": [route]}))
         _refresh_router_runtime(services=services)
-        await show_routes(
-            cb=cb,
-            router_id=router_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_routes(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if not isinstance(target, str):
-        await show_routers(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     router = next((item for item in services.providers.routers() if item["id"] == target), None)
 
     if router is not None:
-        services.providers.execute(
-            command=ProviderCommand(
-                provider_id=target,
-                action="router_save",
-                values={"name": router["name"], "routes": router["routes"] + [route]},
-            )
-        )
+        services.providers.execute(command=ProviderCommand(provider_id=target, action="router_save", values={"name": router["name"], "routes": router["routes"] + [route]}))
         _refresh_router_runtime(services=services)
-        await show_routes(
-            cb=cb,
-            router_id=target,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_routes(cb=cb, router_id=target, services=services, bridge=bridge, state=state, localization=localization)
         return
 
-    await show_routers(
-        cb=cb, services=services, bridge=bridge, state=state, localization=localization
-    )
+    await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def create_router_flow(
-    cb,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def create_router_flow(cb, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Read a router name and open route selection"""
-    name = await ask_value(
-        hint_html=f"➕ <b>{localization.t(key='tgm.routers_title')}</b>\n{localization.t(key='tgm.router_name_hint')}",
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    name = await ask_value(hint_html=f"➕ <b>{localization.t(key='tgm.routers_title')}</b>\n{localization.t(key='tgm.router_name_hint')}", bridge=bridge, state=state, localization=localization)
 
     if name is None or not name.strip():
-        await show_routers(
-            cb=cb, services=services, bridge=bridge, state=state, localization=localization
-        )
+        await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
-    await add_route_pick(
-        cb=cb,
-        target=("new", name.strip()),
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await add_route_pick(cb=cb, target=("new", name.strip()), services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def flow_router_filter(
-    cb,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def flow_router_filter(cb, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Read and apply a router filter from Telegram"""
-    query = await ask_value(
-        hint_html=f"🔍 <b>{localization.t(key='tgm.filter_btn')}</b>\n{localization.t(key='tgm.filter_hint')}",
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    query = await ask_value(hint_html=f"🔍 <b>{localization.t(key='tgm.filter_btn')}</b>\n{localization.t(key='tgm.filter_hint')}", bridge=bridge, state=state, localization=localization)
 
     if query is not None:
         normalized_query = query.strip()
@@ -632,6 +340,4 @@ async def flow_router_filter(
         if normalized_query.lower() in ("-", "off"):
             state.router_filter = ""
 
-    await show_routers(
-        cb=cb, services=services, bridge=bridge, state=state, localization=localization, page=0
-    )
+    await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization, page=0)

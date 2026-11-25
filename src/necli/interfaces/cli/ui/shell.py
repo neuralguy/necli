@@ -22,14 +22,11 @@ from prompt_toolkit.input import create_input
 from prompt_toolkit.styles import Style
 from rich.console import Console
 
-from necli.interfaces.cli.ui.completer import make_combined_completer
 from necli.interfaces.cli.ui.configuration.settings import UIConfig
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
+from necli.interfaces.cli.ui.completer import make_combined_completer
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.focus import (
-    bind_focus_reporting_to_raw_mode,
-    wrap_input_for_focus_tracking,
-)
+from necli.interfaces.cli.ui.focus import bind_focus_reporting_to_raw_mode, wrap_input_for_focus_tracking
 from necli.interfaces.cli.ui.mascot_talk import Talker
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.rendering import RichBridge
@@ -65,7 +62,9 @@ def _prune_history_file(
     def finish_record() -> None:
         """Append the current parsed history record when one is active"""
         if timestamp_text:
-            records.append((timestamp_text, timestamp, display_line, entry_lines.copy()))
+            records.append(
+                (timestamp_text, timestamp, display_line, entry_lines.copy())
+            )
 
     for line in lines:
         if line.startswith("# "):
@@ -168,7 +167,9 @@ class _CollapsibleFileHistory(FileHistory):
         history_path = Path(self.filename)
 
         if history_path.exists():
-            with history_path.open(mode="r", encoding="utf-8", errors="replace") as stream:
+            with history_path.open(
+                mode="r", encoding="utf-8", errors="replace"
+            ) as stream:
                 for line in stream:
                     if line.startswith("+"):
                         lines.append(line[1:])
@@ -180,7 +181,9 @@ class _CollapsibleFileHistory(FileHistory):
                             try:
                                 loaded = json.loads(line[4:])
                             except json.JSONDecodeError as exc:
-                                self.log_warning(f"Invalid prompt history display metadata: {exc}")
+                                self.log_warning(
+                                    f"Invalid prompt history display metadata: {exc}"
+                                )
                                 loaded = None
 
                             if isinstance(loaded, dict):
@@ -203,7 +206,9 @@ class _CollapsibleFileHistory(FileHistory):
                 if start >= 0:
                     block_spans[marker] = (start, start + len(block))
 
-        with Path(self.filename).open(mode="a", encoding="utf-8", errors="replace") as stream:
+        with Path(self.filename).open(
+            mode="a", encoding="utf-8", errors="replace"
+        ) as stream:
             stream.write(f"\n# {datetime.now()}\n")
 
             if display != string:
@@ -311,7 +316,9 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self.on_ctrl_o: Callable[[], None] | None = None
         self.on_edit_queued: Callable[[], str | None] | None = None
         self.submission_text_transform: Callable[[str], str] | None = None
-        self.submission_history_transform: Callable[[str], tuple[str, dict[str, str]]] | None = None
+        self.submission_history_transform: (
+            Callable[[str], tuple[str, dict[str, str]]] | None
+        ) = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._mascot_hint = ""
         self._mascot_hint_at = 0.0
@@ -332,7 +339,9 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
 
             if not first_done:
                 ui_config.set(path="mascot.first_run_shown", value=True)
-                self._set_mascot_hint(text=self.mascot_talk.pick(event="first_run", force=True))
+                self._set_mascot_hint(
+                    text=self.mascot_talk.pick(event="first_run", force=True)
+                )
             else:
                 hour = datetime.now().hour
 
@@ -405,7 +414,9 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self._poke_pane.reset()
         self.invalidate()
 
-    def start_mascot_request(self, question: str, request: Coroutine[Any, Any, None]) -> None:
+    def start_mascot_request(
+        self, question: str, request: Coroutine[Any, Any, None]
+    ) -> None:
         """Replace the mascot request without blocking input or command dispatch"""
         self.clear_mascot()
         self._mascot_question = question
@@ -531,6 +542,9 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             self.overlay.on_text_changed(self.overlay_buffer.text)
             self.invalidate()
 
+
+
+
     def _submit_text(self, text: str) -> None:
         """Normalize and queue one prompt submission"""
         cleaned = text.strip()
@@ -566,7 +580,9 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             self._set_mascot_hint(text=None)
 
             try:
-                latest = next(iter(self.input_buffer.history.load_history_strings()), None)
+                latest = next(
+                    iter(self.input_buffer.history.load_history_strings()), None
+                )
 
                 latest_full = self.input_buffer.history.resolve(string=latest or "")
 
@@ -617,7 +633,8 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             ca = [int(a[i : i + 2], 16) for i in (1, 3, 5)]
             cb = [int(b[i : i + 2], 16) for i in (1, 3, 5)]
             return "#" + "".join(
-                f"{round(x + (y - x) * k):02x}" for x, y in zip(ca, cb, strict=True)
+                f"{round(x + (y - x) * k):02x}"
+                for x, y in zip(ca, cb, strict=True)
             )
 
         t = partial(theme_color, settings=self.ui.settings)
@@ -747,10 +764,8 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             color_depth=self.color_depth,
             full_screen=False,
             mouse_support=Condition(
-                func=lambda: (
-                    self._active_layout_container() is self._poke_pane
-                    and self._poke_pane._overflowing
-                )
+                func=lambda: self._active_layout_container() is self._poke_pane
+                and self._poke_pane._overflowing
             ),
             erase_when_done=False,
             refresh_interval=0,
@@ -784,3 +799,4 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
 
         if self.app is not None and self.app.is_running:
             self.app.exit()
+

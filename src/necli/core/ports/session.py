@@ -1,5 +1,5 @@
-from pathlib import Path
 from typing import Protocol
+from pathlib import Path
 
 from necli.core.models.session import SessionSnapshot
 

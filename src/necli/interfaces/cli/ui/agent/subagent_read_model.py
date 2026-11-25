@@ -30,21 +30,23 @@ class ToolEvent:
     arguments: dict | None = None
 
 
+MAX_TOOL_EVENTS = 120
+MAX_TOOL_OUTPUT_CHARS = 8192
+MAX_RESPONSE_HISTORY = 32
+MAX_RESPONSE_CHARS = 12000
+
+
+def _bounded_response(text: str) -> str:
+    """Limit a single recorded response while preserving its most recent content."""
+    if len(text) <= MAX_RESPONSE_CHARS:
+        return text
+    return f"[earlier text truncated]\n{text[-MAX_RESPONSE_CHARS:]}"
+
+
 class SubagentBuffer:
     """Store pure live execution data for one subagent"""
 
-    def __init__(
-        self,
-        index: int,
-        prompt: str,
-        model_label: str = "",
-        preset: str = "",
-        depends_on: list | None = None,
-        phase: str = "",
-        label: str = "",
-        role: str = "",
-        control: SubagentControlProtocol | None = None,
-    ):
+    def __init__(self, index: int, prompt: str, model_label: str = "", preset: str = "", depends_on: list | None = None, phase: str = "", label: str = "", role: str = "", control: SubagentControlProtocol | None = None):
         """Initialize one subagent execution buffer"""
         self.index = index
         self.prompt = prompt
@@ -85,10 +87,7 @@ class SubagentBuffer:
             "role": self.role,
             "streaming_text": self.streaming_text,
             "response_history": self.response_history,
-            "tool_events": [
-                {**event.__dict__, "output": event.full_output or event.output}
-                for event in self.tool_events
-            ],
+            "tool_events": [{**event.__dict__, "output": event.full_output or event.output} for event in self.tool_events[-MAX_TOOL_EVENTS:]],
             "iteration": self.iteration,
             "status": self.status,
             "error": self.error,
@@ -103,21 +102,10 @@ class SubagentBuffer:
     @classmethod
     def from_dict(cls, data: dict) -> "SubagentBuffer":
         """Restore one archived subagent execution state"""
-        buffer = cls(
-            index=int(data["index"]),
-            prompt=str(data["prompt"]),
-            model_label=str(data.get("model_label", "")),
-            preset=str(data.get("preset", "")),
-            depends_on=list(data.get("depends_on", [])),
-            phase=str(data.get("phase", "")),
-            label=str(data.get("label", "")),
-            role=str(data.get("role", "")),
-        )
+        buffer = cls(index=int(data["index"]), prompt=str(data["prompt"]), model_label=str(data.get("model_label", "")), preset=str(data.get("preset", "")), depends_on=list(data.get("depends_on", [])), phase=str(data.get("phase", "")), label=str(data.get("label", "")), role=str(data.get("role", "")))
         buffer.streaming_text = str(data.get("streaming_text", ""))
-        buffer.response_history = {
-            int(key): str(value) for key, value in data.get("response_history", {}).items()
-        }
-        buffer.tool_events = [ToolEvent(**event) for event in data.get("tool_events", [])]
+        buffer.response_history = {int(key): _bounded_response(str(value)) for key, value in list(data.get("response_history", {}).items())[-MAX_RESPONSE_HISTORY:]}
+        buffer.tool_events = [ToolEvent(**{**event, "full_output": str(event.get("full_output", ""))[:MAX_TOOL_OUTPUT_CHARS], "output": str(event.get("output", ""))[:2000]}) for event in data.get("tool_events", [])[-MAX_TOOL_EVENTS:]]
         buffer.iteration = int(data.get("iteration", 0))
         buffer.status = str(data.get("status", "error"))
         buffer.error = data.get("error")
@@ -200,7 +188,7 @@ class SubagentBuffer:
     def on_chunk(self, text: str) -> None:
         """Update the current streamed response text"""
         self._mark_activity()
-        self.streaming_text = text
+        self.streaming_text = _bounded_response(text)
         self.status = "streaming"
         self._changed()
 
@@ -208,11 +196,9 @@ class SubagentBuffer:
         """Record the start of one tool call"""
         self._mark_activity()
         self.status = "tools"
-        self.tool_events.append(
-            ToolEvent(
-                tool_name=tool_name, command=command, iteration=self.iteration, arguments=args
-            )
-        )
+        self.tool_events.append(ToolEvent(tool_name=tool_name, command=command, iteration=self.iteration, arguments=args))
+        if len(self.tool_events) > MAX_TOOL_EVENTS:
+            del self.tool_events[:-MAX_TOOL_EVENTS]
         self._changed()
 
     def on_tool_done(self, elapsed: float = 0.0, error: bool = False, output: str = "") -> None:
@@ -227,14 +213,16 @@ class SubagentBuffer:
                 event.status = "done"
             event.elapsed = elapsed
             event.output = output[:2000]
-            event.full_output = output
+            event.full_output = output[:MAX_TOOL_OUTPUT_CHARS]
 
         self._changed()
 
     def on_iteration(self, n: int) -> None:
         """Advance to a new model iteration and preserve prior streamed text"""
         if self.streaming_text.strip() and n != self.iteration:
-            self.response_history[self.iteration] = self.streaming_text
+            self.response_history[self.iteration] = _bounded_response(self.streaming_text)
+            if len(self.response_history) > MAX_RESPONSE_HISTORY:
+                del self.response_history[min(self.response_history)]
             self.streaming_text = ""
 
         self.iteration = n
@@ -245,17 +233,9 @@ class SubagentBuffer:
         if not usage_metadata:
             return
 
-        input_tokens = int(
-            usage_metadata.get("input_tokens", 0) or usage_metadata.get("prompt_tokens", 0) or 0
-        )
-        output_tokens = int(
-            usage_metadata.get("output_tokens", 0)
-            or usage_metadata.get("completion_tokens", 0)
-            or 0
-        )
-        total_tokens = (
-            int(usage_metadata.get("total_tokens", 0) or 0) or input_tokens + output_tokens
-        )
+        input_tokens = int(usage_metadata.get("input_tokens", 0) or usage_metadata.get("prompt_tokens", 0) or 0)
+        output_tokens = int(usage_metadata.get("output_tokens", 0) or usage_metadata.get("completion_tokens", 0) or 0)
+        total_tokens = int(usage_metadata.get("total_tokens", 0) or 0) or input_tokens + output_tokens
         cache_read_tokens = cache_read_part(usage=usage_metadata)
         self.input_tokens += input_tokens
         self.output_tokens += output_tokens
@@ -272,7 +252,7 @@ class SubagentBuffer:
         self._mark_activity()
 
         if response and not self.streaming_text.strip():
-            self.streaming_text = response
+            self.streaming_text = _bounded_response(response)
 
         self.status = "done"
         self._changed()

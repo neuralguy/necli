@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import TYPE_CHECKING
 
+from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.application.autoprune_policy import AutoprunePolicy
 from necli.core.ports.settings import SettingsPort
-from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -110,9 +110,7 @@ def _format_value(key: str, profile: str, default: int, *, policy: AutoprunePoli
     return str(value)
 
 
-def _validate_positive_int(
-    raw: str, maximum: int | None = None, *, ui: UiDependencies
-) -> str | None:
+def _validate_positive_int(raw: str, maximum: int | None = None, *, ui: UiDependencies) -> str | None:
     """Validate positive integer text with an optional upper bound"""
 
     tr = ui.localization.t
@@ -143,36 +141,23 @@ def _state(active: bool, *, ui: UiDependencies) -> tuple[str, str]:
     return tr(key="autoprune.off"), "muted"
 
 
-def _set_profile_value(
-    profile: str,
-    key: str,
-    value: bool | int,
-    *,
-    settings: SettingsPort,
-    diagnostics: DiagnosticSink,
-) -> None:
+def _set_profile_value(profile: str, key: str, value: bool | int, *, settings: SettingsPort, diagnostics: DiagnosticSink) -> None:
     """Persist one profile-scoped setting"""
     if profile not in AutoprunePolicy.PROFILES:
         raise ValueError(f"unknown autoprune profile: {profile}")
     setting_key = f"autoprune_{profile}_{key.removeprefix('autoprune_')}"
     settings.set_value(key=setting_key, value=value)
     emit(
-        sink=diagnostics,
-        level="info",
-        event_name="cli.autoprune.setting_changed",
+        sink=diagnostics, level="info", event_name="cli.autoprune.setting_changed",
         values={"key": setting_key, "value": value},
     )
 
 
-def _set_feature_profile(
-    key: str, profile: str, *, settings: SettingsPort, diagnostics: DiagnosticSink
-) -> None:
+def _set_feature_profile(key: str, profile: str, *, settings: SettingsPort, diagnostics: DiagnosticSink) -> None:
     """Persist the provider profile for one autoprune feature"""
     settings.set_value(key=f"{key}_mode", value=profile)
     emit(
-        sink=diagnostics,
-        level="info",
-        event_name="cli.autoprune.profile_changed",
+        sink=diagnostics, level="info", event_name="cli.autoprune.profile_changed",
         values={"feature": key, "profile": profile},
     )
 
@@ -198,16 +183,13 @@ async def _edit_parameter(
         label=f"{tr(key='autoprune.enter_value', name=label)}:",
         default=current.replace(" ", "").removesuffix("%"),
         validate=partial(_validate_positive_int, maximum=maximum, ui=ui),
-        shell=shell,
-        ui=ui,
+        shell=shell, ui=ui,
     )
 
     if not raw:
         return
 
-    _set_profile_value(
-        profile=profile, key=key, value=int(raw), settings=settings, diagnostics=diagnostics
-    )
+    _set_profile_value(profile=profile, key=key, value=int(raw), settings=settings, diagnostics=diagnostics)
 
 
 async def _feature_menu(
@@ -273,8 +255,7 @@ async def _feature_menu(
             facts=[tr(key=hint_key)],
             current=cursor,
             wrap_facts=True,
-            shell=shell,
-            ui=ui,
+            shell=shell, ui=ui,
         )
 
         if choice is None:
@@ -283,13 +264,7 @@ async def _feature_menu(
         cursor = choice
 
         if choice == 0:
-            _set_profile_value(
-                profile=profile,
-                key=key,
-                value=not current,
-                settings=settings,
-                diagnostics=diagnostics,
-            )
+            _set_profile_value(profile=profile, key=key, value=not current, settings=settings, diagnostics=diagnostics)
             continue
 
         if choice == 1:
@@ -302,8 +277,7 @@ async def _feature_menu(
                 profile=next_profile,
                 key=key,
                 value=current,
-                settings=settings,
-                diagnostics=diagnostics,
+                settings=settings, diagnostics=diagnostics,
             )
 
             for parameter_key, _label, _hint, default, _maximum in parameters:
@@ -315,33 +289,26 @@ async def _feature_menu(
                         key=parameter_key,
                         default=default,
                     ),
-                    settings=settings,
-                    diagnostics=diagnostics,
+                    settings=settings, diagnostics=diagnostics,
                 )
 
-            _set_feature_profile(
-                key=key, profile=next_profile, settings=settings, diagnostics=diagnostics
-            )
+            _set_feature_profile(key=key, profile=next_profile, settings=settings, diagnostics=diagnostics)
             continue
 
-        parameter_key, parameter_label, _parameter_hint, default, maximum = parameters[choice - 2]
+        parameter_key, parameter_label, _parameter_hint, default, maximum = parameters[
+            choice - 2
+        ]
         await _edit_parameter(
             profile=profile,
             key=parameter_key,
             label_key=parameter_label,
             default=default,
             maximum=maximum,
-            policy=policy,
-            settings=settings,
-            shell=shell,
-            ui=ui,
-            diagnostics=diagnostics,
+            policy=policy, settings=settings, shell=shell, ui=ui, diagnostics=diagnostics,
         )
 
 
-async def autoprune_interactive(
-    *, settings: SettingsPort, shell: Shell, ui: UiDependencies, diagnostics: DiagnosticSink
-) -> None:
+async def autoprune_interactive(*, settings: SettingsPort, shell: Shell, ui: UiDependencies, diagnostics: DiagnosticSink) -> None:
     """Open the autoprune overview and route into each setting"""
     cursor = 0
     policy = AutoprunePolicy(settings=settings)
@@ -384,8 +351,7 @@ async def autoprune_interactive(
             status=status,
             status_style=status_style,
             current=cursor,
-            shell=shell,
-            ui=ui,
+            shell=shell, ui=ui,
         )
 
         if choice is None:
@@ -396,9 +362,7 @@ async def autoprune_interactive(
         if choice == 0:
             settings.set_value(key="autoprune_enabled", value=not master_enabled)
             emit(
-                sink=diagnostics,
-                level="info",
-                event_name="cli.autoprune.master_changed",
+                sink=diagnostics, level="info", event_name="cli.autoprune.master_changed",
                 values={"enabled": not master_enabled},
             )
             continue
@@ -410,9 +374,5 @@ async def autoprune_interactive(
             label_key=label_key,
             hint_key=hint_key,
             parameters=parameters,
-            policy=policy,
-            settings=settings,
-            shell=shell,
-            ui=ui,
-            diagnostics=diagnostics,
+            policy=policy, settings=settings, shell=shell, ui=ui, diagnostics=diagnostics,
         )

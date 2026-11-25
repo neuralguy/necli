@@ -4,10 +4,8 @@ import tempfile
 from pathlib import Path
 from typing import NoReturn
 
-from necli.interfaces.cli.commands.interactive import InteractiveInvocation
-from necli.interfaces.cli.commands.interactive import interactive as interactive
-from necli.interfaces.headless.command import DeferredHeadlessInvocation
-from necli.interfaces.headless.command import run_command as run_command
+from necli.interfaces.headless.command import DeferredHeadlessInvocation, run_command
+from necli.interfaces.cli.commands.interactive import InteractiveInvocation, interactive
 
 
 def _exec_composed_runtime(*, piped_input: str | None = None) -> NoReturn:

@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from necli.core.models.planning import Plan, PlanStep, StepStatus
 from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.core.models.planning import Plan, PlanStep, StepStatus
 
 
 class MarkdownPlanRepository:
@@ -24,12 +24,7 @@ class MarkdownPlanRepository:
 
         goal = ""
         steps = []
-        statuses = {
-            "⧖": StepStatus.PENDING,
-            "↻": StepStatus.IN_PROGRESS,
-            "✓": StepStatus.DONE,
-            "»": StepStatus.SKIPPED,
-        }
+        statuses = {"⧖": StepStatus.PENDING, "↻": StepStatus.IN_PROGRESS, "✓": StepStatus.DONE, "»": StepStatus.SKIPPED}
 
         for line in path.read_text(encoding="utf-8").strip().splitlines():
             if line.startswith("# Plan: "):
@@ -53,12 +48,7 @@ class MarkdownPlanRepository:
 
     def save(self, *, plan: Plan) -> None:
         """Atomically write the checklist"""
-        icons = {
-            StepStatus.PENDING: "⧖",
-            StepStatus.IN_PROGRESS: "↻",
-            StepStatus.DONE: "✓",
-            StepStatus.SKIPPED: "»",
-        }
+        icons = {StepStatus.PENDING: "⧖", StepStatus.IN_PROGRESS: "↻", StepStatus.DONE: "✓", StepStatus.SKIPPED: "»"}
         lines = [f"# Plan: {plan.goal}", "", f"Progress: {plan.done_count}/{plan.total}", ""]
 
         for index, step in enumerate(plan.steps):

@@ -8,9 +8,7 @@ from necli.core.ports.tokens import TokenCounter
 from necli.infrastructure.persistence.sessions import JsonSessionRepository
 
 
-def create_session_service(
-    *, root: Path, pricing: PricingCatalog, token_counter: TokenCounter
-) -> SessionService:
+def create_session_service(*, root: Path, pricing: PricingCatalog, token_counter: TokenCounter) -> SessionService:
     """Build the session boundary for the supplied repository root and collaborators"""
     repository = JsonSessionRepository(
         root=root,

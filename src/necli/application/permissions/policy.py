@@ -14,10 +14,7 @@ class ConfiguredPermissionPolicy:
         decision = self.decision_lookup(tool=request.operation)
 
         if decision == "deny":
-            return PermissionDecision(
-                allowed=False,
-                reason=f"Tool '{request.operation}' is blocked by permission settings (deny). Manage via: /permissions",
-            )
+            return PermissionDecision(allowed=False, reason=f"Tool '{request.operation}' is blocked by permission settings (deny). Manage via: /permissions")
 
         if decision == "allow":
             return PermissionDecision(allowed=True)

@@ -28,22 +28,13 @@ class HeadlessProjection:
             input_tokens, output_tokens = usage_parts(usage=event.usage)
             self.input_tokens += input_tokens
             self.output_tokens += output_tokens
-            self.responses.append(
-                {"text": event.text, "input_tokens": input_tokens, "output_tokens": output_tokens}
-            )
+            self.responses.append({"text": event.text, "input_tokens": input_tokens, "output_tokens": output_tokens})
 
         if isinstance(event, ToolFinished):
             self.tool_calls += 1
-            self.tools.append(
-                {
-                    "name": event.call.tool_name,
-                    "args": dict(event.call.args),
-                    "status": event.result.status,
-                    "exit_code": event.result.exit_code,
-                    "output": event.result.output,
-                    "command": event.result.command,
-                }
-            )
+            self.tools.append({"name": event.call.tool_name, "args": dict(event.call.args),
+                               "status": event.result.status, "exit_code": event.result.exit_code,
+                               "output": event.result.output, "command": event.result.command})
 
     def write(self, *, text: str) -> None:
         """Collect output text"""

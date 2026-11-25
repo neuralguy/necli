@@ -15,7 +15,8 @@ def make_prune_options(*, settings: SettingsPort, session):
         if profile not in ("all", "no_cache"):
             profile = "all"
         eligible = profile == "all" or (
-            capabilities is not None and capabilities.prompt_cache == PromptCacheCapability.NONE
+            capabilities is not None
+            and capabilities.prompt_cache == PromptCacheCapability.NONE
         )
         return eligible, profile
 
@@ -31,31 +32,21 @@ def make_prune_options(*, settings: SettingsPort, session):
         fold_eligible, fold_profile = applies("autoprune_tool_folding", capabilities)
         compact_eligible, compact_profile = applies("autoprune_context_compaction", capabilities)
         dedup = dedup_eligible and bool(profile_value(dedup_profile, "autoprune_file_dedup", True))
-        folding = fold_eligible and bool(
-            profile_value(fold_profile, "autoprune_tool_folding", True)
-        )
-        compaction = compact_eligible and bool(
-            profile_value(compact_profile, "autoprune_context_compaction", True)
-        )
+        folding = fold_eligible and bool(profile_value(fold_profile, "autoprune_tool_folding", True))
+        compaction = compact_eligible and bool(profile_value(compact_profile, "autoprune_context_compaction", True))
 
         if not (dedup or folding or compaction):
             return {}
 
         # Preserve the prompt cache on short conversations. The pruner itself
         # performs its more precise size calculation before mass compaction.
-        minimum = max(
-            1, int(profile_value(compact_profile, "autoprune_min_context_tokens", 100_000))
-        )
+        minimum = max(1, int(profile_value(compact_profile, "autoprune_min_context_tokens", 100_000)))
         estimated_tokens = sum(len(str(message.content)) for message in session.messages) // 4
         age_eviction = compaction and estimated_tokens >= minimum
         recent = max(0, int(profile_value(compact_profile, "autoprune_keep_recent_rounds", 10)))
         return {
             "age_eviction": age_eviction,
-            "tool_fold_rounds": max(
-                1, int(profile_value(fold_profile, "autoprune_tool_fold_rounds", 5))
-            )
-            if folding
-            else 0,
+            "tool_fold_rounds": max(1, int(profile_value(fold_profile, "autoprune_tool_fold_rounds", 5))) if folding else 0,
             "enable_range_dedup": dedup,
             "keep_recent_rounds": recent,
             "min_context_tokens": minimum,

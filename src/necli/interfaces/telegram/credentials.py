@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.core.models.providers import ProviderCommand
 from necli.interfaces.shared.localization import Localization
+from necli.core.models.providers import ProviderCommand
 from necli.interfaces.telegram.bridge import TelegramBridge
+from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT
 from necli.interfaces.telegram.input import ask_value, input_sequence
 from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard
-from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.providers import refresh_active_session
 from necli.interfaces.telegram.view_helpers import clip, escape_html
 
@@ -21,15 +21,7 @@ def _mask_key(key: str) -> str:
     return f"{key[:6]}…{key[-4:]}"
 
 
-async def show_keys(
-    cb,
-    provider_id: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def show_keys(cb, provider_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Display credentials configured for a provider"""
     _ = localization.t
     credentials = services.providers.credentials(provider_id=provider_id)
@@ -56,29 +48,13 @@ async def show_keys(
     )
 
 
-async def _show_key_actions(
-    cb,
-    provider_id: str,
-    index: int,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def _show_key_actions(cb, provider_id: str, index: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Display actions for one provider credential"""
     _ = localization.t
     credentials = services.providers.credentials(provider_id=provider_id)
 
     if not 0 <= index < len(credentials):
-        await show_keys(
-            cb=cb,
-            provider_id=provider_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_keys(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     item = credentials[index]
@@ -120,15 +96,7 @@ async def _show_key_actions(
     )
 
 
-async def add_key_flow(
-    cb,
-    provider_id: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def add_key_flow(cb, provider_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Read and store a new provider credential"""
     _ = localization.t
     answers = await input_sequence(
@@ -139,31 +107,17 @@ async def add_key_flow(
             f"🔑 <b>{_(key='tgm.key_add')}</b>\n{_(key='tgm.key_send_hint')}",
             f"🔑 <b>{_(key='tgm.key_add')}</b>\n{_(key='tgm.key_name_hint')}",
             f"🔑 <b>{_(key='tgm.key_add')}</b>\n{_(key='tgm.key_proxy_hint')}",
-        ],
+        ]
     )
 
     if answers is None:
-        await show_keys(
-            cb=cb,
-            provider_id=provider_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_keys(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     key, clean_name, clean_proxy = answers
 
     if not key:
-        await show_keys(
-            cb=cb,
-            provider_id=provider_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_keys(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if clean_proxy in ("-", "off"):
@@ -180,53 +134,21 @@ async def add_key_flow(
         )
     )
     await refresh_active_session(services=services)
-    await show_keys(
-        cb=cb,
-        provider_id=provider_id,
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await show_keys(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
-async def key_action_flow(
-    cb,
-    provider_id: str,
-    index: int,
-    action: str,
-    *,
-    services: FrontendServices,
-    bridge: TelegramBridge,
-    state: TelegramMenuState,
-    localization: Localization,
-) -> None:
+async def key_action_flow(cb, provider_id: str, index: int, action: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Apply an action to one provider credential"""
-
+    
     if action == "menu":
-        await _show_key_actions(
-            cb=cb,
-            provider_id=provider_id,
-            index=index,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await _show_key_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     _ = localization.t
     credentials = services.providers.credentials(provider_id=provider_id)
 
     if not 0 <= index < len(credentials):
-        await show_keys(
-            cb=cb,
-            provider_id=provider_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_keys(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if action == "main":
@@ -238,15 +160,7 @@ async def key_action_flow(
             )
         )
         await refresh_active_session(services=services)
-        await _show_key_actions(
-            cb=cb,
-            provider_id=provider_id,
-            index=index,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await _show_key_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if action == "show":
@@ -270,14 +184,7 @@ async def key_action_flow(
             callback_query=cb,
             text=_(key="tgm.key_deleted"),
         )
-        await show_keys(
-            cb=cb,
-            provider_id=provider_id,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await show_keys(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     hints = {
@@ -286,23 +193,10 @@ async def key_action_flow(
         "balance": _(key="tgm.balance_hint"),
         "rpm": _(key="tgm.rpm_hint"),
     }
-    raw = await ask_value(
-        bridge=bridge,
-        state=state,
-        localization=localization,
-        hint_html=f"🔑 <b>{hints[action]}</b>",
-    )
+    raw = await ask_value(bridge=bridge, state=state, localization=localization, hint_html=f"🔑 <b>{hints[action]}</b>")
 
     if raw is None:
-        await _show_key_actions(
-            cb=cb,
-            provider_id=provider_id,
-            index=index,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await _show_key_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     value = raw.strip()
@@ -340,15 +234,7 @@ async def key_action_flow(
             text=_(key="params.invalid_number"),
             show_alert=True,
         )
-        await _show_key_actions(
-            cb=cb,
-            provider_id=provider_id,
-            index=index,
-            services=services,
-            bridge=bridge,
-            state=state,
-            localization=localization,
-        )
+        await _show_key_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     services.providers.execute(
@@ -359,12 +245,4 @@ async def key_action_flow(
         )
     )
     await refresh_active_session(services=services)
-    await _show_key_actions(
-        cb=cb,
-        provider_id=provider_id,
-        index=index,
-        services=services,
-        bridge=bridge,
-        state=state,
-        localization=localization,
-    )
+    await _show_key_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)

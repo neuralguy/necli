@@ -1,5 +1,5 @@
-from necli.core.ports.frontend_settings import PermissionDecisionValue, PermissionScope
 from necli.infrastructure.configuration import display, permissions, pinned
+from necli.core.ports.frontend_settings import PermissionDecisionValue, PermissionScope
 
 
 class PermissionSettingsAdapter:
@@ -13,9 +13,7 @@ class PermissionSettingsAdapter:
         """Read the effective decision scope"""
         return permissions.get_scope(tool=tool)
 
-    def set_decision(
-        self, *, tool: str, decision: PermissionDecisionValue, scope: PermissionScope
-    ) -> None:
+    def set_decision(self, *, tool: str, decision: PermissionDecisionValue, scope: PermissionScope) -> None:
         """Persist a scoped tool decision"""
         permissions.set_decision(tool=tool, decision=decision, scope=scope)
 

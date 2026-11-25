@@ -1,10 +1,10 @@
 from copy import deepcopy
 
-from necli.application.sessions.session import Session
 from necli.core.models.session import SessionSnapshot
-from necli.core.ports.pricing import PricingCatalog
 from necli.core.ports.session import SessionRepository
+from necli.core.ports.pricing import PricingCatalog
 from necli.core.ports.tokens import TokenCounter
+from necli.application.sessions.session import Session
 
 
 def snapshot_session(*, session: Session) -> SessionSnapshot:
@@ -15,16 +15,10 @@ def snapshot_session(*, session: Session) -> SessionSnapshot:
     metadata.pop("accounting")
     metadata.pop("token_counter")
     metadata.pop("_cost_cache")
-    return SessionSnapshot(
-        session_id=session.id,
-        messages=tuple(deepcopy(x=session.messages)),
-        metadata=deepcopy(x=metadata),
-    )
+    return SessionSnapshot(session_id=session.id, messages=tuple(deepcopy(x=session.messages)), metadata=deepcopy(x=metadata))
 
 
-def restore_session(
-    *, snapshot: SessionSnapshot, pricing: PricingCatalog, token_counter: TokenCounter
-) -> Session:
+def restore_session(*, snapshot: SessionSnapshot, pricing: PricingCatalog, token_counter: TokenCounter) -> Session:
     """Restore aggregate state from a snapshot"""
     session = Session(session_id=snapshot.session_id, pricing=pricing, token_counter=token_counter)
     vars(session).update(deepcopy(x=snapshot.metadata))
@@ -37,9 +31,7 @@ def restore_session(
 class SessionService:
     """Own aggregate persistence and repository locations"""
 
-    def __init__(
-        self, *, repository: SessionRepository, pricing: PricingCatalog, token_counter: TokenCounter
-    ):
+    def __init__(self, *, repository: SessionRepository, pricing: PricingCatalog, token_counter: TokenCounter):
         """Store repository, pricing, and token-counting dependencies"""
         self.repository = repository
         self.pricing = pricing
@@ -47,9 +39,7 @@ class SessionService:
 
     def create(self, *, working_dir: str = "") -> Session:
         """Create a new aggregate"""
-        return Session(
-            working_dir=working_dir, pricing=self.pricing, token_counter=self.token_counter
-        )
+        return Session(working_dir=working_dir, pricing=self.pricing, token_counter=self.token_counter)
 
     def load(self, *, session_id: str) -> Session | None:
         """Restore an aggregate"""
@@ -58,9 +48,7 @@ class SessionService:
         if snapshot is None:
             return None
 
-        return restore_session(
-            snapshot=snapshot, pricing=self.pricing, token_counter=self.token_counter
-        )
+        return restore_session(snapshot=snapshot, pricing=self.pricing, token_counter=self.token_counter)
 
     def save(self, *, session: Session) -> None:
         """Persist an aggregate"""

@@ -1,6 +1,6 @@
 from necli.application.model_access import ApplicationModelAccess
-from necli.application.tools.model_schemas import get_tool_schemas
 from necli.infrastructure.providers.model_gateway import ProviderModelGateway
+from necli.application.tools.model_schemas import get_tool_schemas
 
 
 def get_model_access() -> ApplicationModelAccess:

@@ -2,8 +2,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from necli.core.models.agent import UserRequest
-from necli.core.models.background import BackgroundTaskNotification
 from necli.core.ports.events import EventSink
+from necli.core.models.background import BackgroundTaskNotification
 
 
 @dataclass(frozen=True)

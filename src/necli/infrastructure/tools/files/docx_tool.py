@@ -5,18 +5,14 @@ import copy
 import json
 import math
 import mimetypes
-import os
 from dataclasses import asdict
+import os
 from pathlib import Path
 from typing import Any
 
 from PIL import Image
 
 from necli.application.workspace_context import get_working_dir, resolve_path
-from necli.core.models.effects import ArtifactRef, ResourceEffect
-from necli.core.models.mode import AgentMode
-from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.documents.docx.api import (
     BLANK_BULLET_NUM_ID,
@@ -32,7 +28,12 @@ from necli.infrastructure.documents.docx.api import (
 )
 from necli.infrastructure.documents.docx.mathml import math_paragraph_xml
 from necli.infrastructure.documents.docx.text_patch import patch_paragraph_texts
+from necli.core.models.effects import ArtifactRef, ResourceEffect
+from necli.core.models.mode import AgentMode
+from necli.core.models.permission import PermissionRequest, RiskAssessment
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.core.models.tools import ToolCall, ToolResult
 
 
 def _one_line(value: Any | None, limit: int = 2000) -> str:
@@ -1070,9 +1071,7 @@ def _merge_options(base: dict | None) -> dict:
     return copy.deepcopy(base)
 
 
-def _write_result(
-    path: Path, data: bytes, command: str, *, changed: str, resource: str
-) -> ToolResult:
+def _write_result(path: Path, data: bytes, command: str, *, changed: str, resource: str) -> ToolResult:
     """Write a DOCX and return a result with a fresh block summary"""
     existed = path.exists()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1092,11 +1091,7 @@ def _write_result(
         output=f"DOCX {changed}: {path} · {len(data)} bytes · {len(visible)} blocks. Re-read only if you need current block ids/content",
         result_kind="office",
         data={"path": str(path)},
-        effects=(
-            ResourceEffect(
-                kind=effect_kind, resource=resource, metadata={"resource_type": "filesystem"}
-            ),
-        ),
+        effects=(ResourceEffect(kind=effect_kind, resource=resource, metadata={"resource_type": "filesystem"}),),
         artifacts=(ArtifactRef(kind="office", path=str(path)),),
     )
 
@@ -1161,26 +1156,7 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
         working_dir = os.path.realpath(get_working_dir())
         full_path = os.path.realpath(str(resolve_path(path=paths[0])))
 
-        if (
-            any(
-                full_path == directory or full_path.startswith(f"{directory}{os.sep}")
-                for directory in (
-                    "/etc",
-                    "/usr",
-                    "/bin",
-                    "/sbin",
-                    "/boot",
-                    "/lib",
-                    "/var/lib",
-                    "/System",
-                    "/Library",
-                    "/Windows",
-                )
-            )
-            or (full_path != working_dir and not full_path.startswith(f"{working_dir}{os.sep}"))
-            or f"{os.sep}.ssh{os.sep}" in full_path
-            or full_path.endswith("/.env")
-        ):
+        if any(full_path == directory or full_path.startswith(f"{directory}{os.sep}") for directory in ("/etc", "/usr", "/bin", "/sbin", "/boot", "/lib", "/var/lib", "/System", "/Library", "/Windows")) or (full_path != working_dir and not full_path.startswith(f"{working_dir}{os.sep}")) or f"{os.sep}.ssh{os.sep}" in full_path or full_path.endswith("/.env"):
             risk = "destructive"
 
     return PermissionRequest(
@@ -1237,9 +1213,7 @@ def docx(call: ToolCall) -> ToolResult:
                 blocks = [{"kind": "original", "docxIndex": 0}]
 
             data = save_docx(parsed=parsed, final_blocks=blocks, options=options)
-            return _write_result(
-                path=path, data=data, command=call.command, changed="created", resource=path_str
-            )
+            return _write_result(path=path, data=data, command=call.command, changed="created", resource=path_str)
 
         if not path.is_file():
             raise ValueError(f"DOCX file not found: {path_str}")
@@ -1305,11 +1279,7 @@ def docx(call: ToolCall) -> ToolResult:
                 command=call.command,
                 result_kind="office",
                 data={"path": str(path)},
-                effects=(
-                    ResourceEffect(
-                        kind="read", resource=str(path), metadata={"resource_type": "filesystem"}
-                    ),
-                ),
+                effects=(ResourceEffect(kind="read", resource=str(path), metadata={"resource_type": "filesystem"}),),
             )
 
         if action == "edit":
@@ -1317,9 +1287,7 @@ def docx(call: ToolCall) -> ToolResult:
             options = _merge_options(base=args.get("options"))
             final_blocks = _apply_edit_ops(parsed=parsed, ops=ops, options=options)
             data = save_docx(parsed=parsed, final_blocks=final_blocks, options=options)
-            return _write_result(
-                path=path, data=data, command=call.command, changed="updated", resource=path_str
-            )
+            return _write_result(path=path, data=data, command=call.command, changed="updated", resource=path_str)
 
         raise ValueError("action must be create, edit, inspect, or help")
     except Exception as exc:
@@ -1343,47 +1311,20 @@ TOOL = RegisteredTool(
             "properties": {
                 "action": {"type": "string", "enum": ["create", "edit", "inspect", "help"]},
                 "path": {"type": "string", "minLength": 1, "pattern": r"\S"},
-                "topic": {
-                    "type": "string",
-                    "enum": ["blocks", "runs", "edit", "options"],
-                    "description": "help only.",
-                    "default": "blocks",
-                },
-                "blocks": {
-                    "type": "array",
-                    "items": {"anyOf": [{"type": "object"}, {"type": "string"}]},
-                    "description": "Strings are paragraphs",
-                },
-                "ops": {
-                    "type": "array",
-                    "items": {"type": "object"},
-                    "description": "Targets use current bN ids.",
-                },
+                "topic": {"type": "string", "enum": ["blocks", "runs", "edit", "options"], "description": "help only.", "default": "blocks"},
+                "blocks": {"type": "array", "items": {"anyOf": [{"type": "object"}, {"type": "string"}]}, "description": "Strings are paragraphs"},
+                "ops": {"type": "array", "items": {"type": "object"}, "description": "Targets use current bN ids."},
                 "target": {"description": "Block id/index or array; omit for metadata"},
                 "options": {"type": "object", "description": "Document options"},
-                "includeRaw": {
-                    "type": "boolean",
-                    "description": "Expensive raw OOXML inspection",
-                    "default": False,
-                },
-                "includeMedia": {
-                    "type": "boolean",
-                    "description": "Expensive media inspection",
-                    "default": False,
-                },
+                "includeRaw": {"type": "boolean", "description": "Expensive raw OOXML inspection", "default": False},
+                "includeMedia": {"type": "boolean", "description": "Expensive media inspection", "default": False},
                 "includeMeta": {"type": "boolean", "description": "Include metadata"},
                 "overwrite": {"type": "boolean", "default": True},
                 "eastAsiaFont": {"type": "string"},
             },
             "required": ["action"],
         },
-        policy=ToolPolicy(
-            allowed_modes=frozenset({AgentMode.AGENT}),
-            scheduling="serial",
-            stream_phase="inline",
-            allowed_roles=frozenset({"implementer"}),
-            streamed_write_capable=True,
-        ),
+        policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implementer"}), streamed_write_capable=True),
         category="files",
         result_kind="office",
     ),

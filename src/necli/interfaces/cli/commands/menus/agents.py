@@ -1,21 +1,18 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from necli.application.presets.service import AgentPresetService
-from necli.core.models.workspace import AgentPreset
 from necli.interfaces.cli.commands.menus._editor import editor_command, open_in_editor
 from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete
+from necli.core.models.workspace import AgentPreset
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 
 
-async def agents_interactive(
-    *, service: AgentPresetService, shell: Shell, ui: UiDependencies
-) -> None:
+async def agents_interactive(*, service: AgentPresetService, shell: Shell, ui: UiDependencies) -> None:
     """Open the preset list and dispatch preset actions"""
 
     while True:
@@ -26,8 +23,7 @@ async def agents_interactive(
                 items=[{"label": "Create preset…", "action": True}],
                 title="Agent presets",
                 facts=[f"No agent presets yet · {service.repository.directory}"],
-                shell=shell,
-                ui=ui,
+                shell=shell, ui=ui,
             )
 
             if choice == 0:
@@ -54,11 +50,7 @@ async def agents_interactive(
         )
 
         choice = await card_menu(
-            items=items,
-            title="Agent presets",
-            facts=[f"{len(presets)} preset(s)"],
-            shell=shell,
-            ui=ui,
+            items=items, title="Agent presets", facts=[f"{len(presets)} preset(s)"], shell=shell, ui=ui
         )
 
         if choice is None:
@@ -104,8 +96,7 @@ async def _preset_detail_menu(
                 str(preset.path / "AGENT.md"),
                 *body_lines,
             ],
-            shell=shell,
-            ui=ui,
+            shell=shell, ui=ui,
         )
 
         if choice is None:
@@ -130,9 +121,7 @@ async def _preset_detail_menu(
             continue
 
 
-async def _preset_create_interactive(
-    *, service: AgentPresetService, shell: Shell, ui: UiDependencies
-) -> None:
+async def _preset_create_interactive(*, service: AgentPresetService, shell: Shell, ui: UiDependencies) -> None:
     """Collect fields for a new preset and open it for editing"""
     name = await overlays.ask_text(label="Name:", shell=shell, ui=ui)
 
@@ -142,6 +131,13 @@ async def _preset_create_interactive(
     desc = await overlays.ask_text(label="Description:", shell=shell, ui=ui)
 
     if desc is None:
+        return
+
+    base = await overlays.ask_text(label="Base role (scout/implement/verify, default implement):", shell=shell, ui=ui)
+    if base is None:
+        return
+    base = base.strip().lower() or "implement"
+    if base not in {"scout", "implement", "verify"}:
         return
 
     model = await overlays.ask_text(label="Model (optional):", shell=shell, ui=ui)
@@ -166,5 +162,6 @@ async def _preset_create_interactive(
         description=description,
         body=body,
         model=model_name,
+        **({"base": base} if base != "implement" else {}),
     )
     await open_in_editor(path=str(preset.path / "AGENT.md"))

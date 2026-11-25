@@ -1,23 +1,29 @@
 from __future__ import annotations
 
+import asyncio
+import json
+import shlex
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from necli.application.agent.subagent_api import run_api_subagents
+from necli.application.agent.subagent_api import _ApiSubagentRunner, run_api_subagents, resolve_subagent_task_model
 from necli.application.agent.subagents.scheduler import SubagentScheduler
+from necli.application.agent.subagents.integration_review import assess_integration_review
+from necli.application.agent.subagents.changes import TaskChanges
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.presets.service import AgentPresetService
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import ModelSelection
-from necli.core.models.agent_events import SubagentProgressEvent
+from necli.core.models.provider_messages import HumanMessage
+from necli.core.models.agent_events import SubagentProgressEvent, SubagentWorkerRegistered
 from necli.core.models.subagents import SubagentResult, SubagentTask
-from necli.core.models.workspace import WorkspaceLease, WorkspaceSetupError
+from necli.core.models.workspace import MergeConflict, WorkspaceHandoff, WorkspaceLease, WorkspaceSetupError
 from necli.core.ports.cancellation import SubagentControlPort
-from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.events import EventSink
+from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.model_access import ModelAccess
 from necli.core.ports.subagents import SubagentStoreFactory
 from necli.core.ports.tools import ToolCatalog, ToolExecutor
@@ -28,29 +34,16 @@ class SubagentOrchestrator:
     """Coordinate auxiliary model loops with optional isolated workspaces"""
 
     def __init__(
-        self,
-        *,
-        model: ModelSelection,
-        working_dir: str,
-        event_sink: EventSink,
-        run_id: str,
-        controls: list[SubagentControlPort],
-        max_concurrency: int,
-        provisioner: WorkspaceProvisioner,
-        preset_service: AgentPresetService,
-        scheduler: SubagentScheduler,
-        store_factory: SubagentStoreFactory,
-        model_access: ModelAccess,
-        routes: ModelRouteResolver,
-        providers: ProviderService,
+        self, *, model: ModelSelection, working_dir: str, event_sink: EventSink,
+        run_id: str, controls: list[SubagentControlPort], max_concurrency: int,
+        provisioner: WorkspaceProvisioner, preset_service: AgentPresetService,
+        scheduler: SubagentScheduler, store_factory: SubagentStoreFactory,
+        model_access: ModelAccess, routes: ModelRouteResolver, providers: ProviderService,
         prompt_assembler_factory: Callable[..., PromptContextAssembler],
-        prompt_builder: PromptBuilder,
-        build_system_extension: Callable[..., str],
-        catalog: ToolCatalog,
-        executor_factory: Callable[..., ToolExecutor],
-        foreground_timeout_seconds: float,
-        diagnostics: DiagnosticSink,
-        isolate: bool = False,
+        prompt_builder: PromptBuilder, build_system_extension: Callable[..., str],
+        catalog: ToolCatalog, executor_factory: Callable[..., ToolExecutor],
+        foreground_timeout_seconds: float, diagnostics: DiagnosticSink, isolate: bool = False,
+        start_from: str = "latest", aux_control_factory: Callable[[], SubagentControlPort] | None = None,
     ) -> None:
         """Store required prompt, execution, and run state collaborators"""
         self._model = model
@@ -58,6 +51,7 @@ class SubagentOrchestrator:
         self._event_sink = event_sink
         self._run_id = run_id
         self._controls = controls
+        self._aux_control_factory = aux_control_factory or (lambda: controls[0])
         self._max_concurrency = max_concurrency
         self._provisioner = provisioner
         self._preset_service = preset_service
@@ -74,45 +68,441 @@ class SubagentOrchestrator:
         self._executor_factory = executor_factory
         self._foreground_timeout_seconds = foreground_timeout_seconds
         self._isolate = isolate
+        self._start_from = start_from
+        self._handoff: WorkspaceHandoff | None = None
+        self._base_sha: str | None = None
         self.run_dir: str | None = None
+        self.merge_status: str = ""
+        self._merge_worker: _ApiSubagentRunner | None = None
+        self._merge_transcripts: list[str] = []
+        self._integration_leases: list[WorkspaceLease] = []
+        self.integration_branch: str = ""
+        self.integration_worktree: str = ""
+        self.integration_review: str = ""
+        self._integration_slot = 1000
+        self._next_worker_index = 0
+        self._retained_worktrees: dict[str, dict[str, str]] = {}
+
+    def _register_worker(self, *, worker: _ApiSubagentRunner, label: str, phase: str) -> None:
+        """Give an automatic worker a unique visible slot before any model request."""
+        self._event_sink.emit(event=SubagentWorkerRegistered(
+            run_id=self._run_id, index=worker.index, label=label, role=worker.role,
+            phase=phase, model_label=worker.model_id, prompt=worker.prompt[:12000],
+            control=worker.control,
+        ))
+        self._event_sink.emit(event=SubagentProgressEvent(
+            run_id=self._run_id, index=worker.index, kind="started", model_label=worker.model_id,
+        ))
+
+    def _finish_worker(self, *, worker: _ApiSubagentRunner, response: str = "", error: str = "") -> None:
+        """Publish a terminal event after Git or review validation, not model text alone."""
+        self._event_sink.emit(event=SubagentProgressEvent(
+            run_id=self._run_id, index=worker.index, kind="error" if error else "done",
+            text=error or response, model_label=worker.model_id,
+        ))
+
+    def _new_integration(self) -> WorkspaceLease:
+        """Allocate a fresh integration branch, separate from all task and user branches."""
+        self._integration_slot += 1
+        lease = self._provisioner.create_integration(
+            working_directory=Path(self._working_dir), run_id=self._run_id,
+            slot=self._integration_slot, base_sha=self._base_sha,
+        )
+        self._integration_leases.append(lease)
+        return lease
+
+    async def _merge_branches(
+        self, *, target: WorkspaceLease, sources: list[WorkspaceLease],
+        results: list[SubagentResult], store, proof: str, phase: str = "Merge",
+    ) -> None:
+        """Let the merge worker run Git, then independently verify the resulting DAG."""
+        if not sources:
+            raise WorkspaceSetupError("No branches supplied to integration")
+        worker = self._make_merge_runner(store=store, proof=proof)
+        worker.working_dir = str(target.path.resolve())
+        worker.lease = target
+        worker.changes = TaskChanges(root=target.path)
+        worker.prompt = self._merge_context(target=target, sources=sources, results=results)
+        self._register_worker(worker=worker, label="Merge branches", phase=phase)
+        try:
+            last_error = "No integrated commits"
+            for attempt in range(4):
+                if attempt == 0:
+                    response, _iterations, error = await worker.run()
+                else:
+                    worker.messages.append(HumanMessage(content=(
+                        "Integration validation failed. Complete the pending merge in YOUR integration "
+                        "worktree, using Git as needed. Do not touch the user checkout. "
+                        f"Attempt {attempt}/3. Last error: {last_error}"
+                    )))
+                    response, _iterations, error = await worker._run_kernel()
+                self._merge_transcripts.append(
+                    f"Integration branch {target.branch}, source branches "
+                    f"{', '.join(source.branch for source in sources)}, attempt {attempt + 1}: "
+                    f"{error or response or 'no response'}"
+                )
+                if error:
+                    last_error = error
+                    continue
+                try:
+                    self._provisioner.validate_integration(lease=target, predecessors=sources)
+                    self._finish_worker(worker=worker, response=response)
+                    return
+                except WorkspaceSetupError as exc:
+                    last_error = str(exc)
+            self._finish_worker(worker=worker, error=f"merge agent failed: {last_error}")
+            raise WorkspaceSetupError(f"merge agent failed after 3 nudges: {last_error}")
+        except asyncio.CancelledError:
+            self._finish_worker(worker=worker, error="Merge was interrupted")
+            raise
+
+    async def _review_integration(
+        self, *, target: WorkspaceLease, tasks: list[SubagentTask],
+        results: list[SubagentResult], store, proof: str,
+    ) -> tuple[bool, str]:
+        """Review the merged *code* on a disposable branch, before handoff publication.
+
+        This is a distinct final integration check, not the per-implementer verify
+        layer. No changes made by this worker can enter the published branch.
+        """
+        self._integration_slot += 1
+        review_lease = self._provisioner.create_integration_review(
+            source=target, slot=self._integration_slot,
+        )
+        self._integration_leases.append(review_lease)
+        criteria = tuple(
+            (f"{index + 1}.{number}", criterion)
+            for index, task in enumerate(tasks)
+            if task.role in {"implement", "verify"}
+            for number, criterion in enumerate(task.acceptance, start=1)
+        )
+        details = "\n".join(
+            f"Task {index + 1} ({task.label or task.role}), acceptance: "
+            + "; ".join(task.acceptance)
+            + "\nChanged files: "
+            + ", ".join(sorted(result.changed_ranges))
+            for index, (task, result) in enumerate(zip(tasks, results))
+            if task.role == "implement"
+        )
+        provider_id, model_id = resolve_subagent_task_model(
+            requested_model=None, requested_provider=None, preset_model=None,
+            role="verify", model_route=None,
+            default_provider_id=self._model.provider_id, default_model_id=self._model.model_id,
+            routes=self._routes, providers=self._providers,
+        )
+        selection = ModelSelection(provider_id=provider_id, model_id=model_id)
+        control = self._aux_control_factory()
+        index = self._next_worker_index
+        self._next_worker_index += 1
+        worker = _ApiSubagentRunner(
+            index=index, role="verify", lease=review_lease,
+            prompt=(
+                "INTEGRATION REVIEW. Independently test the FINAL combined code in your "
+                "assigned worktree. Focus on cross-component behavior and regressions "
+                "introduced by integration, not the history of how branches were merged. "
+                "Read the relevant changed files and run targeted integration/regression "
+                "checks. Mark any untested criterion ❌. Do not modify code. "
+                "Report evidence in CHECKED, GOAL, OUTSTANDING.\n" + details
+            ),
+            goal_items=criteria, provider_id=provider_id, model_id=model_id,
+            proof=proof, event_sink=self._event_sink, run_id=self._run_id,
+            control=control, project_root=self._working_dir,
+            model_access=self._model_access,
+            prompt_assembler=self._prompt_assembler_factory(model=selection),
+            prompt_builder=self._prompt_builder,
+            build_system_extension=self._build_system_extension,
+            catalog=self._catalog,
+            executor=self._executor_factory(control=control, role="verify"),
+            store=store, foreground_timeout_seconds=self._foreground_timeout_seconds,
+            diagnostics=self._diagnostics, max_context_tokens=500_000,
+            max_wall_sec=3600, wave_size=1,
+        )
+        worker.emit_terminal_event = False
+        self._register_worker(worker=worker, label="Integration verify", phase="Integration verify")
+        report = ""
+        try:
+            response, iterations, error = await worker.run()
+            if error:
+                report = f"review execution failed: {error}"
+                passed = False
+            else:
+                passed, report = assess_integration_review(
+                    response=response, criteria=criteria,
+                    observed_checks=worker.observed_checks,
+                )
+            # The verifier may run commands, but cannot write to a branch which
+            # will be handed to any other worker. Reject accidental writes even
+            # when the LLM reports a successful check.
+            if self._provisioner.has_uncommitted_changes(lease=review_lease):
+                passed = False
+                report += "; review worktree was modified"
+            self.integration_review = "ok" if passed else "failed"
+            self._finish_worker(worker=worker, response=response, error="" if passed else report)
+            self._write_integration_review(
+                store=store, text=f"status: {self.integration_review}\nreason: {report}\n"
+                f"model: {provider_id}/{model_id}\niterations: {iterations}\n"
+                f"observed checks: {worker.observed_checks}\n\n{response}",
+            )
+            return passed, report
+        except BaseException as exc:
+            self.integration_review = "error"
+            self._finish_worker(worker=worker, error=f"{type(exc).__name__}: {exc}")
+            self._write_integration_review(
+                store=store, text=f"status: error\nerror: {type(exc).__name__}: {exc}",
+            )
+            raise
+
+    @staticmethod
+    def _write_integration_review(*, store, text: str) -> None:
+        directory = Path(store.run_directory) / "results"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "integration_verify.md").write_text(text, encoding="utf-8")
+
+    async def _merge_final(
+        self, *, eligible: list[WorkspaceLease], results: list[SubagentResult], store,
+        proof: str, tasks: list[SubagentTask] | None = None,
+    ) -> str:
+        """Produce a clean integration branch without altering the user checkout."""
+        if not eligible:
+            return "merge: no committed implementation changes"
+        if self._handoff is None:
+            # Allow direct integration operations outside run() as well.
+            self._handoff = self._provisioner.resolve_handoff(
+                working_directory=Path(self._working_dir), start_from=self._start_from,
+            )
+            self._base_sha = self._handoff.base_sha
+        target = self._new_integration()
+        try:
+            await self._merge_branches(
+                target=target, sources=eligible, results=results, store=store, proof=proof,
+                phase="Final merge",
+            )
+        except BaseException as exc:
+            self._write_merge_log(store=store, lines=self._merge_transcripts)
+            if not isinstance(exc, Exception):
+                raise
+            return (f"merge: failed in integration branch {target.branch}: {exc}; "
+                    "user checkout unchanged; source branches retained")
+        self.integration_branch = target.branch
+        self.integration_worktree = str(target.path)
+        if tasks is not None:
+            try:
+                approved, reason = await self._review_integration(
+                    target=target, tasks=tasks, results=results, store=store, proof=proof,
+                )
+            except BaseException as exc:
+                if not isinstance(exc, Exception):
+                    raise
+                return (f"merge: not published; integration review error: {exc}; "
+                        f"integration branch: {target.branch}; user checkout unchanged")
+            if not approved:
+                return (f"merge: not published; integration review failed: {reason}; "
+                        f"integration branch: {target.branch}; "
+                        f"review: {Path(store.run_directory) / 'results' / 'integration_verify.md'}; "
+                        "user checkout unchanged")
+        try:
+            published = self._provisioner.publish_handoff(
+                working_directory=Path(self._working_dir), lease=target,
+                handoff=self._handoff,
+            )
+        except WorkspaceSetupError as exc:
+            self._write_merge_log(store=store, lines=self._merge_transcripts)
+            return (f"merge: not published; integration branch: {target.branch}; "
+                    f"integration worktree: {target.path}; reason: {exc}")
+        self._write_merge_log(store=store, lines=self._merge_transcripts)
+        return (f"merge: ok; published revision: {published[:12]}; "
+                f"integration branch: {target.branch}; "
+                f"integration worktree: {target.path}; "
+                f"sources: {', '.join(lease.branch for lease in eligible)}; "
+                + (f"integration review: {self.integration_review}; "
+                   f"report: {Path(store.run_directory) / 'results' / 'integration_verify.md'}; "
+                   if tasks is not None else "")
+                + "user checkout unchanged")
+
+    async def _merge_dependencies(
+        self, *, sources: list[WorkspaceLease], results: list[SubagentResult], store,
+        proof: str,
+    ) -> WorkspaceLease:
+        """Integrate explicit predecessors into a NEW branch for downstream work."""
+        target = self._new_integration()
+        await self._merge_branches(
+            target=target, sources=sources, results=results, store=store, proof=proof,
+            phase="Dependency merge",
+        )
+        return target
+
+    def _make_merge_runner(self, *, store, proof: str) -> _ApiSubagentRunner:
+        """Run a merge worker with restricted Git access in its integration tree."""
+        model = self._model
+        control = self._aux_control_factory()
+        index = self._next_worker_index
+        self._next_worker_index += 1
+        worker = _ApiSubagentRunner(
+            index=index, prompt="", provider_id=model.provider_id,
+            model_id=model.model_id, proof=proof, event_sink=self._event_sink,
+            run_id=self._run_id, control=control, lease=None, role="merge",
+            project_root=self._working_dir, model_access=self._model_access,
+            prompt_assembler=self._prompt_assembler_factory(model=model),
+            prompt_builder=self._prompt_builder,
+            build_system_extension=self._build_system_extension,
+            catalog=self._catalog, executor=self._executor_factory(control=control, role="merge"),
+            store=store, foreground_timeout_seconds=self._foreground_timeout_seconds,
+            diagnostics=self._diagnostics, max_context_tokens=500_000,
+            max_wall_sec=3600, wave_size=1,
+        )
+        worker.emit_terminal_event = False
+        return worker
+
+    @staticmethod
+    def _merge_context(
+        *, target: WorkspaceLease, sources: list[WorkspaceLease], results: list[SubagentResult],
+    ) -> str:
+        """Supply explicit branch references and implementation reports to the merge agent."""
+        reports = "\n".join(
+            f"Task {result.task_index + 1} ({result.branch}): {result.response}\n"
+            + "\n".join(f"{path}: {', '.join(ranges)}"
+                        for path, ranges in result.changed_ranges.items())
+            for result in results
+        )
+        branches = "\n".join(f"- {lease.branch}" for lease in sources)
+        return (
+            "Integrate ALL source branches into the NEW integration branch below. "
+            "You own Git operations in this worktree, including merge and conflict resolution.\n"
+            f"Integration branch: {target.branch}\n"
+            f"Working directory: {target.path}\n"
+            f"Source branches, in order:\n{branches}\n"
+            "For each source run git merge --no-ff --no-edit <branch>. "
+            "Resolve conflicts with patch_file; stage and commit using git add and git commit. "
+            "Use Git only in this integration worktree. Never push, reset, checkout, rebase, "
+            "delete branches or touch the user's workspace. At the end, every source "
+            "must be an ancestor of HEAD, with no pending merge or working changes.\n"
+            f"Implementation reports:\n{reports or 'Not available'}"
+        )
+
+    @staticmethod
+    def _write_merge_log(*, store, lines: list[str]) -> None:
+        """Keep merge transcripts outside the user's project directory."""
+        if lines:
+            directory = Path(store.run_directory) / "results"
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "merge.md").write_text("\n\n".join(lines), encoding="utf-8")
+
+    def _retain_workspace(self, *, lease: WorkspaceLease, kind: str, reason: str) -> None:
+        """Record a recoverable checkout without touching its files or Git state."""
+        self._retained_worktrees[str(lease.path)] = {
+            "kind": kind, "path": str(lease.path), "branch": lease.branch,
+            "reason": reason,
+        }
+
+    def _write_recovery_report(self) -> None:
+        """Persist interrupted checkouts even when cancellation prevented task results."""
+        if not self._retained_worktrees or self.run_dir is None:
+            return
+        try:
+            directory = Path(self.run_dir)
+            directory.mkdir(parents=True, exist_ok=True)
+            checkouts = list(self._retained_worktrees.values())
+            report = directory / "recovery.json"
+            payload = {"run_id": self._run_id, "project": self._working_dir,
+                       "retained_worktrees": checkouts}
+            temporary = report.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            temporary.replace(report)
+            lines = ["# Subagent recovery", "", "Some isolated worktrees were retained to avoid losing changes.",
+                     "Inspect and copy or commit needed changes before removing a worktree.",
+                     "Do not run `git worktree remove --force` until you have recovered its files.", ""]
+            for item in checkouts:
+                lines.extend([f"## {item['kind']}: {item['branch']}",
+                              f"- Path: `{item['path']}`", f"- Reason: {item['reason']}",
+                              f"- Inspect: `git -C {shlex.quote(item['path'])} status --short`", ""])
+            (directory / "RECOVERY.md").write_text("\n".join(lines), encoding="utf-8")
+            self._diagnostics.record(
+                level="warning", event_name="subagents.workspace.recovery_report",
+                message="Subagent worktrees retained for manual recovery",
+                values={"report": str(report), "count": len(checkouts)},
+            )
+        except Exception as error:
+            # This is called from a cancellation cleanup path. Never replace
+            # the original cancellation/error with a reporting failure.
+            self._diagnostics.record(
+                level="warning", event_name="subagents.workspace.recovery_report_failed",
+                message="Could not write worktree recovery report",
+                values={"error": str(error)},
+            )
+
+    def _release_if_clean(self, *, lease: WorkspaceLease, kind: str) -> None:
+        """Never destroy uncommitted edits during cancellation or partial failure.
+
+        Git branches preserve commits, but `worktree remove --force` discards
+        unstaged, staged and untracked work. A cancelled workflow may have no
+        results at all, so result.status is not a reliable cleanup signal.
+        """
+        try:
+            if self._provisioner.has_uncommitted_changes(lease=lease):
+                self._retain_workspace(lease=lease, kind=kind, reason="uncommitted changes")
+                self._diagnostics.record(
+                    level="warning", event_name="subagents.workspace.retained",
+                    message="Preserving worktree with unfinished changes",
+                    values={"kind": kind, "branch": lease.branch, "worktree": str(lease.path)},
+                )
+                return
+        except Exception as error:
+            self._retain_workspace(lease=lease, kind=kind, reason=f"inspection failed: {error}")
+            # Inspection failure must not become irreversible data loss.
+            self._diagnostics.record(
+                level="warning", event_name="subagents.workspace.inspection_failed",
+                message="Keeping worktree because clean state cannot be confirmed",
+                values={"kind": kind, "branch": lease.branch, "error": str(error)},
+            )
+            return
+        try:
+            self._provisioner.release(lease=lease)
+        except Exception as error:
+            self._retain_workspace(lease=lease, kind=kind, reason=f"cleanup failed: {error}")
+            self._diagnostics.record(
+                level="warning", event_name="subagents.workspace.cleanup",
+                message="Worktree cleanup failed",
+                values={"kind": kind, "branch": lease.branch, "error": str(error)},
+            )
 
     async def run(self, tasks: list[SubagentTask]) -> list[SubagentResult]:
         """Prepare scratch persistence and workspaces before executing task waves"""
         tasks = tasks[:100]
+        self._next_worker_index = len(tasks)
 
         if not tasks:
             return []
 
         store = self._store_factory(run_id=self._run_id)
         store.initialize(total=len(tasks))
+        briefs = {}
+        for task in tasks:
+            if task.brief:
+                briefs.setdefault(task.phase_index, task.brief)
+        if briefs:
+            directory = Path(store.run_directory) / "briefs"
+            directory.mkdir(parents=True, exist_ok=True)
+            for index, brief in briefs.items():
+                (directory / f"phase-{index}.md").write_text(brief, encoding="utf-8")
         self.run_dir = str(store.run_directory)
         leases: list[WorkspaceLease | None] = [None] * len(tasks)
 
         if self._isolate:
             try:
-                leases = list(
-                    self._provisioner.prepare(
-                        working_directory=Path(self._working_dir),
-                        run_id=self._run_id,
-                        count=len(tasks),
-                    )
+                self._handoff = self._provisioner.resolve_handoff(
+                    working_directory=Path(self._working_dir), start_from=self._start_from,
                 )
+                self._base_sha = self._handoff.base_sha
+                leases = list(self._provisioner.prepare(
+                    working_directory=Path(self._working_dir), run_id=self._run_id,
+                    count=len(tasks), base_sha=self._base_sha,
+                ))
             except WorkspaceSetupError as error:
                 results = []
 
                 for index, task in enumerate(tasks):
-                    result = SubagentResult(
-                        task_index=index,
-                        response="",
-                        error=str(error),
-                        phase=task.phase or "",
-                        label=task.label or "",
-                    )
-                    self._event_sink.emit(
-                        event=SubagentProgressEvent(
-                            run_id=self._run_id, index=index, kind="error", text=result.error
-                        )
-                    )
+                    result = SubagentResult(task_index=index, response="", error=str(error), status="error", phase=task.phase or "", label=task.label or "")
+                    self._event_sink.emit(event=SubagentProgressEvent(run_id=self._run_id, index=index, kind="error", text=result.error))
                     await store.append(result=result, total=len(tasks))
                     results.append(result)
 
@@ -122,29 +512,54 @@ class SubagentOrchestrator:
             f"Working directory: {Path(self._working_dir).absolute()}\n"
             f"Today's date: {datetime.now().strftime('%a %b %d %H:%M:%S %Y')}"
         )
-        return await run_api_subagents(
-            tasks=tasks,
-            proof=proof,
-            default_provider_id=self._model.provider_id,
-            default_model_id=self._model.model_id,
-            event_sink=self._event_sink,
-            run_id=self._run_id,
-            controls=self._controls,
-            max_concurrency=self._max_concurrency,
-            leases=leases,
-            project_root=self._working_dir,
-            provisioner=self._provisioner,
-            preset_service=self._preset_service,
-            scheduler=self._scheduler,
-            store=store,
-            model_access=self._model_access,
-            routes=self._routes,
-            providers=self._providers,
-            prompt_assembler_factory=self._prompt_assembler_factory,
-            prompt_builder=self._prompt_builder,
-            build_system_extension=self._build_system_extension,
-            catalog=self._catalog,
-            executor_factory=self._executor_factory,
-            foreground_timeout_seconds=self._foreground_timeout_seconds,
-            diagnostics=self._diagnostics,
-        )
+        results: list[SubagentResult] = []
+        try:
+            results = await run_api_subagents(
+                tasks=tasks, proof=proof, default_provider_id=self._model.provider_id,
+                default_model_id=self._model.model_id, event_sink=self._event_sink,
+                run_id=self._run_id, controls=self._controls, max_concurrency=self._max_concurrency,
+                leases=leases, project_root=self._working_dir, provisioner=self._provisioner,
+                preset_service=self._preset_service, scheduler=self._scheduler, store=store,
+                model_access=self._model_access, routes=self._routes, providers=self._providers,
+                prompt_assembler_factory=self._prompt_assembler_factory, prompt_builder=self._prompt_builder,
+                build_system_extension=self._build_system_extension, catalog=self._catalog,
+                executor_factory=self._executor_factory,
+                foreground_timeout_seconds=self._foreground_timeout_seconds, diagnostics=self._diagnostics,
+                merge_dependencies=(
+                    lambda sources, completed: self._merge_dependencies(
+                        sources=sources, results=completed, store=store, proof=proof,
+                    )
+                ) if self._isolate else None,
+            )
+            if self._isolate:
+                eligible = [
+                    leases[index] for index, result in enumerate(results)
+                    if tasks[index].role == "implement"
+                    and result.status in {"ok", "failed"} and result.has_changes
+                    and result.commits_count > 0 and leases[index] is not None
+                ]
+                self.merge_status = await self._merge_final(
+                    eligible=eligible, results=results, store=store, proof=proof, tasks=tasks,
+                )
+            return results
+        finally:
+            if self._merge_transcripts:
+                self._write_merge_log(store=store, lines=self._merge_transcripts)
+            if self._isolate:
+                for integration in self._integration_leases:
+                    if integration.branch == self.integration_branch:
+                        # A clean final branch is intentionally retained; a dirty
+                        # final branch also needs an explicit recovery record.
+                        try:
+                            if self._provisioner.has_uncommitted_changes(lease=integration):
+                                self._retain_workspace(lease=integration, kind="final-integration",
+                                                       reason="unfinished integration changes")
+                        except Exception as error:
+                            self._retain_workspace(lease=integration, kind="final-integration",
+                                                   reason=f"inspection failed: {error}")
+                        continue
+                    self._release_if_clean(lease=integration, kind="integration")
+                for lease in leases:
+                    if lease is not None:
+                        self._release_if_clean(lease=lease, kind="task")
+                self._write_recovery_report()

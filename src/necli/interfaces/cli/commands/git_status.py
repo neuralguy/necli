@@ -8,8 +8,9 @@ import threading
 import time
 from collections.abc import Callable
 
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.providers import ProviderCommand
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 from necli.interfaces.cli.ui.formatting import (
     BAR_EMPTY_END,
     BAR_EMPTY_START,
@@ -19,7 +20,6 @@ from necli.interfaces.cli.ui.formatting import (
     format_tokens,
     progress_bar,
 )
-from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 from necli.interfaces.cli.ui.text_layout import visible_width
 
 _git_cache: dict[str, tuple[float, str]] = {}
@@ -43,9 +43,7 @@ def _visible_len(value: str) -> int:
     return visible_width(s=clean)
 
 
-def _refresh_git_cache(
-    key: str, workdir: str, on_error: Callable[[str, Exception], None] | None = None
-) -> None:
+def _refresh_git_cache(key: str, workdir: str, on_error: Callable[[str, Exception], None] | None = None) -> None:
     """Refresh cached Git status for one working directory"""
 
     try:
@@ -70,9 +68,7 @@ def _refresh_git_cache(
             _git_refreshing.discard(key)
 
 
-def _git_section(
-    workdir: str | None, *, on_error: Callable[[str, Exception], None] | None = None
-) -> str:
+def _git_section(workdir: str | None, *, on_error: Callable[[str, Exception], None] | None = None) -> str:
     """Return cached Git status and schedule at most one stale-cache refresh"""
     key = os.path.abspath(workdir or os.getcwd())
     now = time.monotonic()
@@ -102,12 +98,7 @@ def _git_section(
     return stale
 
 
-def _numstat(
-    workdir: str | None,
-    extra: list[str],
-    *,
-    on_error: Callable[[str, Exception], None] | None = None,
-) -> list[tuple[int, int]]:
+def _numstat(workdir: str | None, extra: list[str], *, on_error: Callable[[str, Exception], None] | None = None) -> list[tuple[int, int]]:
     """Return added and deleted line counts from one Git numstat view"""
 
     try:
@@ -142,9 +133,7 @@ def _numstat(
     return pairs
 
 
-def _count_file_lines(
-    workdir: str, path: str, *, on_error: Callable[[str, Exception], None] | None = None
-) -> int:
+def _count_file_lines(workdir: str, path: str, *, on_error: Callable[[str, Exception], None] | None = None) -> int:
     """Return the number of text lines in one untracked file"""
 
     try:
@@ -160,9 +149,7 @@ def _count_file_lines(
         return 0
 
 
-def _query_git(
-    workdir: str | None, *, on_error: Callable[[str, Exception], None] | None = None
-) -> str:
+def _query_git(workdir: str | None, *, on_error: Callable[[str, Exception], None] | None = None) -> str:
     """Return a compact Git branch and changed-line summary"""
 
     try:
@@ -215,6 +202,7 @@ def _query_git(
     if deleted:
         parts.append(f"-{deleted}")
 
+
     if parts:
         return f"{branch} {' '.join(parts)}"
 
@@ -240,8 +228,7 @@ def build_status_line(state, extra: str = "") -> str:
     provider = service.get_provider(provider_id=api_id) if api_id else None
     selected = (
         next((model for model in provider.models if model.model_id == api_model), None)
-        if provider is not None
-        else None
+        if provider is not None else None
     )
     context_limit = max(1, int(getattr(selected, "context_window", 0) or DEFAULT_CONTEXT_LIMIT))
     context_bar = progress_bar(current=context_tokens, total=context_limit, width=10)
@@ -254,11 +241,8 @@ def build_status_line(state, extra: str = "") -> str:
     provider_balance = ""
 
     if api_id:
-        if (
-            provider is not None
-            and provider.descriptor.capabilities.usage_reporting
-            and provider.authenticated
-        ):
+
+        if provider is not None and provider.descriptor.capabilities.usage_reporting and provider.authenticated:
             usage = service.usage(provider_id=api_id).values
             provider_balance = f" · {format_provider_usage(usage=usage)}"
         elif provider is not None and provider.descriptor.capabilities.composite:
@@ -276,7 +260,9 @@ def build_status_line(state, extra: str = "") -> str:
         provider_prefix = f"⌁ {api_id} · "
 
     provider_section = f"{provider_prefix}{state.cur_model}{provider_balance}"
-    context = f"{context_bar} {format_tokens(context_tokens)}/{format_tokens(context_limit)}"
+    context = (
+        f"{context_bar} {format_tokens(context_tokens)}/{format_tokens(context_limit)}"
+    )
     message_text = ""
     io_text = ""
     cost_text = ""
@@ -320,14 +306,9 @@ def build_status_line(state, extra: str = "") -> str:
 
     def git_error(operation: str, error: Exception) -> None:
         diagnostics.record(
-            level="debug",
-            event_name="terminal.git_status_failed",
+            level="debug", event_name="terminal.git_status_failed",
             message=f"Git status {operation} failed",
-            values={
-                "operation": operation,
-                "error": str(error),
-                "error_type": type(error).__name__,
-            },
+            values={"operation": operation, "error": str(error), "error_type": type(error).__name__},
         )
 
     git = _git_section(workdir=getattr(state, "workdir", None), on_error=git_error)

@@ -1,10 +1,23 @@
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+"""Manage terminal themes, custom palette roles, and live previews through command menus
+
+Objects:
+    _preview_cache: Caches rendered theme previews by palette identity and width
+
+Functions:
+    _preview: Returns an indented cached preview for one palette and width
+    _preview_width: Returns the bounded terminal width used for theme previews
+    _validate_hex: Validates optional six-digit hexadecimal color input
+    _theme_customize: Opens custom color editing for semantic palette roles
+    themes_interactive: Opens theme selection, reset, and customization actions
+"""
+
 import re
 
 from necli.application.frontend.dependencies import FrontendServices
 from necli.interfaces.cli.commands.menus._style import card_menu
-from necli.interfaces.cli.ui import overlays
-from necli.interfaces.cli.ui.agent.theme_preview import render_theme_preview
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.shell import Shell
 from necli.interfaces.cli.ui.configuration.themes import (
     BUILTIN_THEMES,
     FALLBACK,
@@ -18,9 +31,9 @@ from necli.interfaces.cli.ui.configuration.themes import (
     set_custom_color,
     set_theme,
 )
-from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui import overlays
+from necli.interfaces.cli.ui.agent.theme_preview import render_theme_preview
 from necli.interfaces.cli.ui.menu import render_width
-from necli.interfaces.cli.ui.shell import Shell
 
 _preview_cache: dict[tuple[str, int], str] = {}
 
@@ -114,7 +127,10 @@ async def _theme_customize(*, services: FrontendServices, ui: UiDependencies, sh
         role_label = ROLE_LABELS.get(role, role)
         current_value = current_colors.get(role, FALLBACK)
         new_value = await overlays.ask_text(
-            label=(f"{role_label} · {tr(key='themes.cust_new_color')} ({current_value}):"),
+            label=(
+                f"{role_label} · {tr(key='themes.cust_new_color')} "
+                f"({current_value}):"
+            ),
             validate=lambda raw: _validate_hex(raw=raw, ui=ui),
             shell=shell,
             ui=ui,
@@ -127,9 +143,7 @@ async def _theme_customize(*, services: FrontendServices, ui: UiDependencies, sh
         _preview_cache.clear()
 
 
-async def themes_interactive(
-    *, services: FrontendServices, ui: UiDependencies, shell: Shell
-) -> None:
+async def themes_interactive(*, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Open theme selection, reset, and customization actions"""
 
     while True:

@@ -2,19 +2,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from wcwidth import clip as clip_cells
 from wcwidth import width as terminal_width
 
 from necli.core.ports.settings import SettingsPort
+from necli.interfaces.shared.localization import Localization
+from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, t
 from necli.interfaces.cli.ui.configuration.i18n import t as translate
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, t
 from necli.interfaces.cli.ui.constants import BOLD, DIM, RESET
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlay import Overlay
-from necli.interfaces.shared.localization import Localization
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -61,14 +61,7 @@ def role_bg(role: str, *, settings: SettingsPort | None = None) -> str:
     return bg(hex_color=t(role=role, settings=settings))
 
 
-def paint(
-    text: str,
-    role: str = "",
-    *,
-    settings: SettingsPort | None = None,
-    bold: bool = False,
-    dim: bool = False,
-) -> str:
+def paint(text: str, role: str = "", *, settings: SettingsPort | None = None, bold: bool = False, dim: bool = False) -> str:
     """Wrap text in semantic ANSI styling"""
     if settings is None:
         settings = current_ui_settings()
@@ -195,7 +188,8 @@ def is_divider(label: str) -> bool:
     """Report whether a label consists only of divider glyphs"""
     plain = strip_ansi(s=label).strip()
     return bool(plain) and all(
-        ch in "─━═╌╍┄┅┈┉—–-_=│┃║╎╏┆┇┊┋┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬▁▔" or ch.isspace() for ch in plain
+        ch in "─━═╌╍┄┅┈┉—–-_=│┃║╎╏┆┇┊┋┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬▁▔" or ch.isspace()
+        for ch in plain
     )
 
 
@@ -341,9 +335,7 @@ def input_line(
     )
 
 
-def more_note(
-    n: int, *, localization: Localization | None = None, up: bool = True, indent: int = 4
-) -> str:
+def more_note(n: int, *, localization: Localization | None = None, up: bool = True, indent: int = 4) -> str:
     """Render a hidden-row count above or below a scroll window"""
     if n <= 0:
         return ""
@@ -948,14 +940,10 @@ class TextOverlay(Overlay):
         ]
 
         if self.default and not self.text:
-            out.append(
-                f"    {DIM}{self.ui.localization.t(key='menu.default_hint', value=self.default)}{RESET}"
-            )
+            out.append(f"    {DIM}{self.ui.localization.t(key='menu.default_hint', value=self.default)}{RESET}")
 
         if self.error:
-            out.append(
-                "    " + paint(text=f"✗ {self.error}", role="error", settings=self.ui.settings)
-            )
+            out.append("    " + paint(text=f"✗ {self.error}", role="error", settings=self.ui.settings))
 
         return "\n".join(out)
 

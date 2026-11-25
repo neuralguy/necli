@@ -6,15 +6,12 @@ from typing import Any
 
 from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.ui.configuration.i18n import t as _
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui.configuration.settings import DEFAULTS, UIConfig
 from necli.interfaces.cli.ui.configuration.themes import ROLE_LABELS, ROLES
-from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.configuration.settings import DEFAULTS, UIConfig
 from necli.interfaces.cli.ui.overlays import (
     DIM,
     RESET,
     Overlay,
-    ask_text,
     clip,
     input_line,
     key_hints,
@@ -24,13 +21,15 @@ from necli.interfaces.cli.ui.overlays import (
     row,
     scroll_window,
 )
+from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.overlays import ask_text
 from necli.interfaces.cli.ui.shell import Shell
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 
 
 @dataclass(frozen=True)
 class UIGroup:
     """Describe one UI customization group"""
-
     key: str
     label: str
     hint: str
@@ -116,7 +115,10 @@ def _settings(group: UIGroup | str | None = None) -> list[tuple[str, Any]]:
         if not isinstance(defaults, dict):
             continue
 
-        rows.extend((f"{root}.{path}", default) for path, default in _flatten(value=defaults))
+        rows.extend(
+            (f"{root}.{path}", default)
+            for path, default in _flatten(value=defaults)
+        )
 
     selected = _resolve_group(group=group)
 
@@ -126,7 +128,11 @@ def _settings(group: UIGroup | str | None = None) -> list[tuple[str, Any]]:
     if selected is None:
         return rows
 
-    return [(path, default) for path, default in rows if path.startswith(selected.prefixes)]
+    return [
+        (path, default)
+        for path, default in rows
+        if path.startswith(selected.prefixes)
+    ]
 
 
 def _short(value: Any, limit: int = 34) -> str:
@@ -151,111 +157,35 @@ def _short(value: Any, limit: int = 34) -> str:
 
 
 _INFO: dict[str, tuple[str, str]] = {
-    "limits.max_width": (
-        "panel width",
-        "Limits panels to the terminal width or the configured character count",
-    ),
-    "limits.compact_preview_lines": (
-        "compact tool preview lines",
-        "Sets the tool-result lines visible before the full output is opened",
-    ),
-    "limits.compact_preview_lines_shell": (
-        "compact shell preview lines",
-        "Sets the shell-output lines visible before the full output is opened",
-    ),
-    "limits.compact_head_lines": (
-        "compact block head",
-        "Keeps the configured number of leading lines when a compact block is shortened",
-    ),
-    "limits.compact_tail_lines": (
-        "compact block tail",
-        "Keeps the configured number of trailing lines when a compact block is shortened",
-    ),
-    "limits.partial_lang_bypass_threshold": (
-        "stream highlighting threshold",
-        "Disables expensive syntax highlighting after the configured response length",
-    ),
-    "paddings.subagent_panel": (
-        "subagent panel padding",
-        "Sets vertical and horizontal padding for the multiline subagent block",
-    ),
-    "symbols.tree_branch": (
-        "tree branch",
-        "Changes the prefix for a tree item followed by siblings",
-    ),
-    "symbols.tree_last": (
-        "last tree branch",
-        "Changes the prefix for the last item at a tree level",
-    ),
-    "symbols.summary_prefix": (
-        "summary prefix",
-        "Changes the symbol before a compact tool-result summary",
-    ),
-    "symbols.diff_separator": (
-        "diff column separator",
-        "Changes the separator between before and after columns in side-by-side diffs",
-    ),
-    "symbols.patch_hunk_separator": (
-        "patch hunk separator",
-        "Changes the marker between independent patch hunks",
-    ),
+    "limits.max_width": ("panel width", "Limits panels to the terminal width or the configured character count"),
+    "limits.compact_preview_lines": ("compact tool preview lines", "Sets the tool-result lines visible before the full output is opened"),
+    "limits.compact_preview_lines_shell": ("compact shell preview lines", "Sets the shell-output lines visible before the full output is opened"),
+    "limits.compact_head_lines": ("compact block head", "Keeps the configured number of leading lines when a compact block is shortened"),
+    "limits.compact_tail_lines": ("compact block tail", "Keeps the configured number of trailing lines when a compact block is shortened"),
+    "limits.partial_lang_bypass_threshold": ("stream highlighting threshold", "Disables expensive syntax highlighting after the configured response length"),
+    "paddings.subagent_panel": ("subagent panel padding", "Sets vertical and horizontal padding for the multiline subagent block"),
+    "symbols.tree_branch": ("tree branch", "Changes the prefix for a tree item followed by siblings"),
+    "symbols.tree_last": ("last tree branch", "Changes the prefix for the last item at a tree level"),
+    "symbols.summary_prefix": ("summary prefix", "Changes the symbol before a compact tool-result summary"),
+    "symbols.diff_separator": ("diff column separator", "Changes the separator between before and after columns in side-by-side diffs"),
+    "symbols.patch_hunk_separator": ("patch hunk separator", "Changes the marker between independent patch hunks"),
     "symbols.ellipsis": ("ellipsis marker", "Changes the marker appended to shortened text"),
-    "symbols.thinking_emoji": (
-        "reasoning symbol",
-        "Changes the symbol displayed beside reasoning blocks",
-    ),
-    "spinner.frames": (
-        "spinner frames",
-        "Sets the animation frames displayed while waiting for a response",
-    ),
+    "symbols.thinking_emoji": ("reasoning symbol", "Changes the symbol displayed beside reasoning blocks"),
+    "spinner.frames": ("spinner frames", "Sets the animation frames displayed while waiting for a response"),
     "diff.mode": ("diff layout", "Chooses inline rows or side-by-side before and after columns"),
-    "diff_colors.prefix_delete": (
-        "deleted-line prefix",
-        "Changes the text before each deleted diff row",
-    ),
+    "diff_colors.prefix_delete": ("deleted-line prefix", "Changes the text before each deleted diff row"),
     "diff_colors.prefix_add": ("added-line prefix", "Changes the text before each added diff row"),
-    "live_stream.refresh_per_second": (
-        "response refresh rate",
-        "Sets active-response redraws per second",
-    ),
-    "live_stream.reserved_lines": (
-        "reserved terminal lines",
-        "Reserves lines for input, status, and service areas",
-    ),
-    "live_stream.min_visible_lines": (
-        "minimum live height",
-        "Prevents the active-response area from becoming shorter than this line count",
-    ),
-    "live_stream.compact_active_live": (
-        "compact active response",
-        "Removes extra framing and padding while a response is streaming",
-    ),
-    "subagent.max_width": (
-        "subagent panel width",
-        "Limits the subagent panel width, with zero using the full terminal width",
-    ),
-    "subagent.header_emoji": (
-        "subagent header symbol",
-        "Changes the symbol before an active subagent or group name",
-    ),
-    "subagent.done_emoji": (
-        "subagent completion symbol",
-        "Changes the symbol for successful subagent completion",
-    ),
-    "subagent.error_emoji": (
-        "subagent error symbol",
-        "Changes the symbol for failed subagent completion",
-    ),
-    "subagent.max_concurrency": (
-        "subagent concurrency",
-        "Limits the number of subagents running at the same time",
-    ),
-    "subagent.prompt_lines": (
-        "subagent prompt lines",
-        "Limits source-task lines shown in the multiline subagent block",
-    ),
+    "live_stream.refresh_per_second": ("response refresh rate", "Sets active-response redraws per second"),
+    "live_stream.reserved_lines": ("reserved terminal lines", "Reserves lines for input, status, and service areas"),
+    "live_stream.min_visible_lines": ("minimum live height", "Prevents the active-response area from becoming shorter than this line count"),
+    "live_stream.compact_active_live": ("compact active response", "Removes extra framing and padding while a response is streaming"),
+    "subagent.max_width": ("subagent panel width", "Limits the subagent panel width, with zero using the full terminal width"),
+    "subagent.header_emoji": ("subagent header symbol", "Changes the symbol before an active subagent or group name"),
+    "subagent.done_emoji": ("subagent completion symbol", "Changes the symbol for successful subagent completion"),
+    "subagent.error_emoji": ("subagent error symbol", "Changes the symbol for failed subagent completion"),
+    "subagent.max_concurrency": ("subagent concurrency", "Limits the number of subagents running at the same time"),
+    "subagent.prompt_lines": ("subagent prompt lines", "Limits source-task lines shown in the multiline subagent block"),
 }
-
 
 def _visible(value: Any) -> str:
     """Make whitespace visible in preview text"""
@@ -573,10 +503,7 @@ def _subagent_preview(path: str) -> list[str]:
         if value == 0:
             width = "full terminal width"
 
-        return [
-            paint(text=f"{header} Subagent panel", role="magenta", bold=True),
-            f"Width: {width}",
-        ]
+        return [paint(text=f"{header} Subagent panel", role="magenta", bold=True), f"Width: {width}"]
 
     if path == "subagent.max_concurrency":
         total = max(20, int(value) + 8)
@@ -665,7 +592,9 @@ def _limit_preview(path: str) -> list[str]:
 
 def _padding_preview(path: str) -> list[str]:
     """Build a padding-setting preview"""
-    vertical, horizontal = ui_for_render().get(path, DEFAULTS["paddings"][path.rsplit(".", 1)[-1]])
+    vertical, horizontal = ui_for_render().get(
+        path, DEFAULTS["paddings"][path.rsplit(".", 1)[-1]]
+    )
     element = _setting_name(path=path).removeprefix("padding ")
     side = "·" * int(horizontal)
     return [
@@ -1066,9 +995,7 @@ async def _edit(path: str, default: Any, *, shell: Shell, ui: UiDependencies) ->
         return
 
 
-async def ui_customization_interactive(
-    *, ui: UiDependencies, shell: Shell, initial_group: str | None = None
-) -> None:
+async def ui_customization_interactive(*, ui: UiDependencies, shell: Shell, initial_group: str | None = None) -> None:
     """Run the UI customization workflow"""
     groups = _groups()
     group_current = 0

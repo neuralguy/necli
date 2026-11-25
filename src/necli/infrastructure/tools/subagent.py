@@ -3,69 +3,55 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from collections.abc import Callable
 from pathlib import Path
+from collections.abc import Callable
 
-from necli.application.agent.subagent_api import resolve_subagent_task_model
+from necli.core.models.agent_events import SubagentProgressEvent, SubagentRunFinished, SubagentRunStarted
 from necli.application.agent.subagents.control import SubagentControl
 from necli.application.agent.subagents.format import format_subagent_results
+from necli.core.models.subagents import SubagentTask
 from necli.application.agent.subagents.orchestrator import SubagentOrchestrator
+from necli.application.agent.subagent_api import resolve_subagent_task_model
 from necli.application.agent.subagents.scheduler import SubagentScheduler
-from necli.application.agent.subagents.specs import build_subagent_task_specs
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.presets.service import AgentPresetService
+from necli.application.skills.service import SkillService
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import ModelSelection
-from necli.core.models.agent_events import (
-    SubagentProgressEvent,
-    SubagentRunFinished,
-    SubagentRunStarted,
-)
-from necli.core.models.mode import AgentMode
-from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.subagents import SubagentResult, SubagentTask
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
+from necli.core.models.subagents import SubagentResult
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.cancellation import CancellationSourceFactory
 from necli.core.ports.diagnostics import DiagnosticSink
-from necli.core.ports.events import EventSink
 from necli.core.ports.model_access import ModelAccess
 from necli.core.ports.subagents import SubagentStoreFactory
 from necli.core.ports.tools import ToolCatalog, ToolExecutor
 from necli.core.ports.workspace import WorkspaceProvisioner
+from necli.core.models.mode import AgentMode
+from necli.core.models.permission import PermissionRequest, RiskAssessment
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
+from necli.core.ports.events import EventSink
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.application.agent.subagents.specs import build_subagent_task_specs
+from necli.application.presets.roles import selectable_presets
 
 
 class SubagentTool:
     """Orchestrate subagent tasks and publish their lifecycle events"""
 
     def __init__(
-        self,
-        *,
-        model: ModelSelection,
-        working_directory: Path,
-        event_sink: EventSink,
-        max_concurrency: int,
-        background_tasks: set[asyncio.Task],
-        background: bool,
-        background_supervisor: BackgroundManager,
-        cancellation_factory: CancellationSourceFactory,
-        provisioner: WorkspaceProvisioner,
-        preset_service: AgentPresetService,
-        scheduler: SubagentScheduler,
-        store_factory: SubagentStoreFactory,
-        model_access: ModelAccess,
-        routes: ModelRouteResolver,
-        providers: ProviderService,
+        self, *, model: ModelSelection, working_directory: Path, event_sink: EventSink,
+        max_concurrency: int, background_tasks: set[asyncio.Task], background: bool,
+        background_supervisor: BackgroundManager, cancellation_factory: CancellationSourceFactory,
+        provisioner: WorkspaceProvisioner, preset_service: AgentPresetService,
+        scheduler: SubagentScheduler, store_factory: SubagentStoreFactory,
+        model_access: ModelAccess, routes: ModelRouteResolver, providers: ProviderService,
         prompt_assembler_factory: Callable[..., PromptContextAssembler],
-        prompt_builder: PromptBuilder,
-        build_system_extension: Callable[..., str],
-        catalog: ToolCatalog,
-        executor_factory: Callable[..., ToolExecutor],
-        foreground_timeout_seconds: float,
-        diagnostics: DiagnosticSink,
+        prompt_builder: PromptBuilder, build_system_extension: Callable[..., str],
+        catalog: ToolCatalog, executor_factory: Callable[..., ToolExecutor],
+        foreground_timeout_seconds: float, diagnostics: DiagnosticSink,
+        mode: str = "swarm", skill_service: SkillService | None = None,
     ) -> None:
         """Store run-scoped orchestration, prompt, and task dependencies"""
         self.model = model
@@ -86,6 +72,8 @@ class SubagentTool:
         self.executor_factory = executor_factory
         self.foreground_timeout_seconds = foreground_timeout_seconds
         self.diagnostics = diagnostics
+        self.mode = mode
+        self.skill_service = skill_service
         self.max_concurrency = max_concurrency
         self.background_tasks = background_tasks
         self.background = background
@@ -93,22 +81,38 @@ class SubagentTool:
 
     async def execute(self, *, call: ToolCall) -> ToolResult:
         """Execute or schedule one subagent request"""
-        task_specs, summary = build_subagent_task_specs(args=call.args)
-        tasks = [
-            SubagentTask(
-                prompt=spec["prompt"],
-                role=spec["role"],
-                model=spec.get("model"),
-                provider=spec.get("provider"),
-                preset=spec.get("preset"),
-                depends_on=list(spec.get("depends_on") or []),
-                phase=spec.get("phase"),
-                label=spec.get("label"),
-                model_route=spec.get("model_route"),
-                include_dependency_context=spec.get("include_dependency_context", False),
+        if self.skill_service is not None and not self.skill_service.subagents_ready(mode=self.mode):
+            return ToolResult(
+                name="subagent", status="error", exit_code=1, command=call.command,
+                output=f"Load the subagents skill for {self.mode} mode before delegation; "
+                       "reload it after switching agent/swarm modes.",
             )
-            for spec in task_specs
-        ]
+        if self.mode == "agent" and any(
+            not job.done() and job.get_name().startswith("subagent-run-")
+            for job in self.background_tasks
+        ):
+            return ToolResult(name="subagent", status="error", exit_code=1, command=call.command,
+                              output="Agent mode allows only one active subagent")
+        try:
+            tasks, summary = build_subagent_task_specs(
+                args=call.args, mode=self.mode,
+                presets=selectable_presets(self.preset_service.list()),
+            )
+            for index, task in enumerate(tasks, start=1):
+                if task.model and task.model != "main":
+                    found = self.providers.resolve_model(query=task.model)
+                    if found is None:
+                        raise ValueError(f"task {index}: unknown model {task.model!r}")
+                if task.preset:
+                    selected = task.preset_snapshot
+                    if selected is None or selected.base != task.role:
+                        raise ValueError(f"task {index}: invalid preset snapshot {task.preset!r}")
+                    if selected.model and selected.model != "main":
+                        if self.providers.resolve_model(query=selected.model) is None:
+                            raise ValueError(f"task {index}: unknown preset model {selected.model!r}")
+        except ValueError as error:
+            return ToolResult(name="subagent", status="error", exit_code=1, command=call.command,
+                              output=f"Invalid subagent request: {error}")
 
         task_models = []
 
@@ -116,59 +120,34 @@ class SubagentTool:
             preset_model = None
 
             if task.preset:
-                preset = self.preset_service.load(name=task.preset)
+                preset = task.preset_snapshot
 
                 if preset is not None:
                     preset_model = preset.model
 
             _, task_model = resolve_subagent_task_model(
-                requested_model=task.model,
-                requested_provider=task.provider,
-                preset_model=preset_model,
-                role=task.role,
-                model_route=task.model_route,
-                default_provider_id=self.model.provider_id,
-                default_model_id=self.model.model_id,
-                routes=self.routes,
-                providers=self.providers,
+                requested_model=task.model, requested_provider=task.provider, preset_model=preset_model,
+                role=task.role, model_route=task.model_route, default_provider_id=self.model.provider_id,
+                default_model_id=self.model.model_id, routes=self.routes, providers=self.providers,
             )
             task_models.append(task_model)
 
         run_id = gen_run_id()
         controls = [SubagentControl(cancellation_factory=self.cancellation_factory) for _ in tasks]
         raw_args = call.args
-        self.event_sink.emit(
-            event=SubagentRunStarted(
-                run_id=run_id,
-                tasks=tuple(tasks),
-                model_labels=tuple(task_models),
-                controls=tuple(controls),
-                name=str(raw_args.get("name") or raw_args.get("goal") or ""),
-                phased=isinstance(raw_args.get("phases"), list),
-            )
-        )
+        self.event_sink.emit(event=SubagentRunStarted(run_id=run_id, tasks=tuple(tasks), model_labels=tuple(task_models), controls=tuple(controls), name=str(raw_args.get("name") or raw_args.get("goal") or ""), phased=isinstance(raw_args.get("phases"), list)))
         orchestrator = SubagentOrchestrator(
-            model=self.model,
-            working_dir=str(self.working_directory),
-            event_sink=self.event_sink,
-            run_id=run_id,
-            controls=controls,
-            max_concurrency=self.max_concurrency,
-            provisioner=self.provisioner,
-            preset_service=self.preset_service,
-            scheduler=self.scheduler,
-            store_factory=self.store_factory,
-            model_access=self.model_access,
-            routes=self.routes,
-            providers=self.providers,
-            prompt_assembler_factory=self.prompt_assembler_factory,
-            prompt_builder=self.prompt_builder,
-            build_system_extension=self.build_system_extension,
-            catalog=self.catalog,
-            executor_factory=self.executor_factory,
-            foreground_timeout_seconds=self.foreground_timeout_seconds,
-            diagnostics=self.diagnostics,
+            model=self.model, working_dir=str(self.working_directory), event_sink=self.event_sink,
+            run_id=run_id, controls=controls, max_concurrency=self.max_concurrency,
+            provisioner=self.provisioner, preset_service=self.preset_service, scheduler=self.scheduler,
+            store_factory=self.store_factory, model_access=self.model_access, routes=self.routes,
+            providers=self.providers, prompt_assembler_factory=self.prompt_assembler_factory,
+            prompt_builder=self.prompt_builder, build_system_extension=self.build_system_extension,
+            catalog=self.catalog, executor_factory=self.executor_factory,
+            foreground_timeout_seconds=self.foreground_timeout_seconds, diagnostics=self.diagnostics,
             isolate=raw_args.get("isolate", False),
+            start_from=raw_args.get("start_from", "latest"),
+            aux_control_factory=lambda: SubagentControl(cancellation_factory=self.cancellation_factory),
         )
 
         async def run_and_emit() -> list[SubagentResult]:
@@ -183,14 +162,9 @@ class SubagentTool:
                 raise
             except Exception as error:
                 for index, _task in enumerate(tasks):
-                    self.event_sink.emit(
-                        event=SubagentProgressEvent(
-                            run_id=run_id,
-                            index=index,
-                            kind="error",
-                            text=f"{type(error).__name__}: {error}",
-                        )
-                    )
+                    self.event_sink.emit(event=SubagentProgressEvent(
+                        run_id=run_id, index=index, kind="error", text=f"{type(error).__name__}: {error}",
+                    ))
 
                 self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=()))
                 raise
@@ -202,17 +176,11 @@ class SubagentTool:
             results = await run_and_emit()
             status = "ok"
 
-            if any(result.error for result in results):
+            if any(result.error for result in results) or orchestrator.merge_status.startswith("merge: failed") or orchestrator.merge_status.startswith("merge: not "):
                 status = "error"
 
-            return ToolResult(
-                name="subagent",
-                status=status,
-                output=f"Subagent run {summary}\n\n{format_subagent_results(results=results, run_dir=orchestrator.run_dir)}",
-                exit_code=int(status == "error"),
-                command=call.command,
-                result_kind="subagent",
-            )
+            merge_report = f"\n\n{orchestrator.merge_status}" if orchestrator.merge_status else ""
+            return ToolResult(name="subagent", status=status, output=f"Subagent run {summary}\n\n{format_subagent_results(results=results, run_dir=orchestrator.run_dir, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, result_kind="subagent")
 
         background_started = False
 
@@ -222,17 +190,11 @@ class SubagentTool:
             Merely decrementing the supervisor's running counter strands the
             parent turn in its waiting state without a result to consume.
             """
-            self.background_supervisor.publish_external_result(
-                result=ToolResult(
-                    name="subagent",
-                    status="error",
-                    exit_code=1,
-                    command=call.command,
-                    output="[background subagents cancelled]",
-                    source_call_id=call.id,
-                    result_kind="subagent",
-                )
-            )
+            self.background_supervisor.publish_external_result(result=ToolResult(
+                name="subagent", status="error", exit_code=1, command=call.command,
+                output="[background subagents cancelled]", source_call_id=call.id,
+                result_kind="subagent",
+            ))
 
         async def finish_in_background() -> None:
             """Publish one scheduled run's completion result"""
@@ -245,35 +207,16 @@ class SubagentTool:
                 publish_cancellation()
                 raise
             except Exception as error:
-                self.background_supervisor.publish_external_result(
-                    result=ToolResult(
-                        name="subagent",
-                        status="error",
-                        output=f"[background subagents failed] {type(error).__name__}: {error}",
-                        exit_code=1,
-                        command=call.command,
-                        source_call_id=call.id,
-                        result_kind="subagent",
-                    )
-                )
+                self.background_supervisor.publish_external_result(result=ToolResult(name="subagent", status="error", output=f"[background subagents failed] {type(error).__name__}: {error}", exit_code=1, command=call.command, source_call_id=call.id, result_kind="subagent"))
                 return
 
             status = "ok"
 
-            if any(result.error for result in results):
+            if any(result.error for result in results) or orchestrator.merge_status.startswith("merge: failed") or orchestrator.merge_status.startswith("merge: not "):
                 status = "error"
 
-            self.background_supervisor.publish_external_result(
-                result=ToolResult(
-                    name="subagent",
-                    status=status,
-                    output=f"[background subagents finished] Subagent run {summary}\n\n{format_subagent_results(results=results, run_dir=orchestrator.run_dir)}",
-                    exit_code=int(status == "error"),
-                    command=call.command,
-                    source_call_id=call.id,
-                    result_kind="subagent",
-                )
-            )
+            merge_report = f"\n\n{orchestrator.merge_status}" if orchestrator.merge_status else ""
+            self.background_supervisor.publish_external_result(result=ToolResult(name="subagent", status=status, output=f"[background subagents finished] Subagent run {summary}\n\n{format_subagent_results(results=results, run_dir=orchestrator.run_dir, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, source_call_id=call.id, result_kind="subagent"))
 
         self.background_supervisor.register_external_work()
 
@@ -305,11 +248,7 @@ class SubagentTool:
         # Binding every control to the parent run would cancel *all* subagents
         # when the user stops only one queued task in a later phase.
         return ToolResult(
-            name="subagent",
-            status="ok",
-            exit_code=0,
-            command=call.command,
-            result_kind="subagent",
+            name="subagent", status="ok", exit_code=0, command=call.command, result_kind="subagent",
             output=(
                 f"Started subagent run {summary} in background. "
                 "The delegated scope is now off-limits for your own tool calls until "
@@ -330,73 +269,66 @@ def gen_run_id() -> str:
 
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Describe the requested delegation"""
-    return PermissionRequest(
-        risk=RiskAssessment(level="tool", facts=("Delegates work to subagents",)),
-        operation="subagent",
-        parameters=call.args,
-    )
+    return PermissionRequest(risk=RiskAssessment(level="tool", facts=("Delegates work to subagents",)), operation="subagent", parameters=call.args)
 
 
-def _subagent_task_schema() -> dict:
-    """Describe one executable task and its routing and dependency constraints"""
-    return {
-        "type": "object",
-        "properties": {
-            "prompt": {"type": "string", "minLength": 1},
-            "model": {"type": "string", "minLength": 1},
-            "provider": {"type": "string", "minLength": 1},
-            "preset": {"type": "string", "minLength": 1},
-            "role": {
-                "type": "string",
-                "enum": ["scout", "implementer", "verifier"],
-                "description": "Controls subagent behavior and automatic model routing",
-            },
-            "model_route": {
-                "type": "string",
-                "enum": ["auto", "helper", "main"],
-                "description": "Selects main/helper without naming a concrete model",
-            },
-            "label": {"type": "string", "minLength": 1},
-            "phase": {"type": "string", "minLength": 1},
-            "include_dependency_context": {
-                "type": "boolean",
-                "default": False,
-                "description": "Inject completed dependency results into this task prompt instead of only waiting for them",
-            },
-            "depends_on": {
-                "type": "array",
-                "items": {"type": "integer", "minimum": 1},
-                "uniqueItems": True,
-            },
-        },
-        "required": ["prompt", "role"],
-        "allOf": [{"if": {"required": ["model"]}, "then": {"required": ["provider"]}}],
-        "additionalProperties": False,
+def _subagent_task_schema(*, phased: bool) -> dict:
+    """Expose only the public task contract for the current invocation mode."""
+    properties = {
+        "label": {"type": "string", "minLength": 1, "pattern": r"\S"},
+        "role": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Built-in role or user-defined /agents role"},
+        "prompt": {"type": "string", "minLength": 1, "pattern": r"\S"},
+        "acceptance": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": r"\S"}},
+        "model": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Model ID or main; role defaults apply"},
     }
+    if phased:
+        properties["depends_on"] = {
+            "type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": True,
+            "description": "Global 1-based task indices from earlier phases only",
+        }
+    return {"type": "object", "properties": properties,
+            "required": ["label", "prompt"], "additionalProperties": False}
 
 
 def _subagent_phase_schema() -> dict:
-    """Describe one dependency-ordered phase of executable tasks"""
+    """Require a shared brief for phases with more than three tasks"""
     return {
         "type": "object",
         "properties": {
-            "name": {"type": "string", "minLength": 1},
-            "title": {"type": "string", "minLength": 1},
-            "depends_on": {
-                "type": "array",
-                "items": {"type": "integer", "minimum": 1},
-                "uniqueItems": True,
-            },
-            "tasks": {
-                "type": "array",
-                "items": _subagent_task_schema(),
-                "minItems": 1,
-                "maxItems": 100,
-            },
+            "name": {"type": "string", "minLength": 1, "pattern": r"\S"},
+            "brief": {"type": "string", "minLength": 1, "maxLength": 12000, "pattern": r"\S"},
+            "tasks": {"type": "array", "items": _subagent_task_schema(phased=True),
+                      "minItems": 1, "maxItems": 100},
         },
-        "required": ["tasks"],
-        "additionalProperties": False,
+        "required": ["tasks"], "additionalProperties": False,
+        "allOf": [{
+            "if": {"properties": {"tasks": {"minItems": 4}}, "required": ["tasks"]},
+            "then": {"required": ["brief"]},
+        }],
     }
+
+
+def subagent_mode_schema(*, mode: str) -> dict:
+    """Provide physically distinct agent and swarm tool schemas."""
+    if mode == AgentMode.AGENT.value:
+        return _subagent_task_schema(phased=False)
+    if mode == AgentMode.SWARM.value:
+        return {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "minLength": 1, "pattern": r"\S"},
+                "isolate": {"type": "boolean", "default": False},
+                "start_from": {"type": "string", "enum": ["latest", "working"],
+                               "description": "With isolate=true, resume the last integrated checkpoint or start from the checkout HEAD"},
+                "phases": {"type": "array", "items": _subagent_phase_schema(), "minItems": 1},
+            },
+            "required": ["phases"], "additionalProperties": False,
+            "allOf": [{
+                "if": {"required": ["start_from"]},
+                "then": {"properties": {"isolate": {"const": True}}, "required": ["isolate"]},
+            }],
+        }
+    raise ValueError(f"subagent has no schema in mode {mode!r}")
 
 
 async def execute_unbound_subagent(*, call: ToolCall) -> ToolResult:
@@ -409,95 +341,18 @@ TOOL = RegisteredTool(
         name="subagent",
         description=(
             "Delegate work to subagents with separate context. "
-            "One subagent (`prompt`): sizable recon (not 1-2 files) or a "
-            "plan-ready simple task for a cheaper model. "
-            "Big splittable work (`phases`): independent slices in each phase's `tasks[]`, "
-            "ordered with `depends_on`. Send all known stages in one call. "
-            "A scout-only call is allowed when findings determine decomposition. "
-            "Give every task a `phase` (stage name) and a `label` (1-2 words). "
-            "Load the `subagents` skill before delegating"
+            "Agent mode: one bounded task. Swarm mode: phased tasks with explicit "
+            "depends_on, acceptance criteria, and an obligatory final verify layer. "
+            "Load the subagents skill for the current mode before delegating."
         ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "description": "Run label shown in the final result"},
-                "goal": {"type": "string", "description": "Alias for name / high-level goal"},
-                "isolate": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": (
-                        "Environment isolation for ALL subagents in this run. Default false: "
-                        "subagents write DIRECTLY into the shared working directory — so you MUST "
-                        "split the work into INDEPENDENT slices (each subagent owns distinct "
-                        "files; no two touch the same path). Set true to give each subagent an "
-                        "isolated git worktree on its own branch (you merge results manually) — "
-                        "use this when tasks would otherwise conflict on the same files"
-                    ),
-                },
-                "prompt": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Single-subagent task prompt",
-                },
-                "model": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Model override (display_name or model_id)",
-                },
-                "provider": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Provider override for the model",
-                },
-                "preset": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Preset name from .data/agents/ (manage via /agents)",
-                },
-                "role": _subagent_task_schema()["properties"]["role"],
-                "model_route": _subagent_task_schema()["properties"]["model_route"],
-                "label": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Short task name shown in the subagent panel",
-                },
-                "phase": {"type": "string", "minLength": 1, "description": "Display phase name"},
-                "include_dependency_context": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Inject completed dependency results into this task prompt instead of only waiting for them",
-                },
-                "depends_on": {
-                    "type": "array",
-                    "items": {"type": "integer", "minimum": 1},
-                    "uniqueItems": True,
-                    "description": "1-based task indices that must finish before this task",
-                },
-                "phases": {
-                    "type": "array",
-                    "items": _subagent_phase_schema(),
-                    "minItems": 1,
-                    "description": "Dependency-ordered phases run sequentially in one call. Each phase contains parallel tasks",
-                },
-            },
-            "oneOf": [
-                {"required": ["prompt", "role"], "not": {"required": ["phases"]}},
-                {"required": ["phases"], "not": {"required": ["prompt"]}},
-            ],
-            "allOf": [{"if": {"required": ["model"]}, "then": {"required": ["provider"]}}],
-            "additionalProperties": False,
-        },
+        input_schema=subagent_mode_schema(mode=AgentMode.SWARM.value),
         policy=ToolPolicy(
             allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}),
-            scheduling="serial",
-            stream_phase="after_stream",
-            background_capable=True,
+            scheduling="serial", stream_phase="after_stream", background_capable=True,
         ),
-        category="agent",
-        result_kind="subagent",
+        category="agent", result_kind="subagent",
     ),
-    handler=execute_unbound_subagent,
-    permission_assessor=assess_permission,
-    permission_required=False,
-    strict_schema=False,
+    handler=execute_unbound_subagent, permission_assessor=assess_permission,
+    mode_schema=subagent_mode_schema,
+    permission_required=False, strict_schema=False,
 )

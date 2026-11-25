@@ -2,28 +2,18 @@ from __future__ import annotations
 
 import os
 import sys
-from traceback import format_exception
 from typing import Any
 
-from necli.core.models.permission import PermissionDecision, PermissionRequest
-from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.models.permission import PermissionRequest, PermissionDecision
 from necli.core.ports.frontend_settings import PermissionSettings
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell, print_static
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from traceback import format_exception
+from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.menu import run_ui_sync
 from necli.interfaces.cli.ui.overlay import Overlay
-from necli.interfaces.cli.ui.overlays import (
-    DIM,
-    RESET,
-    cell_width,
-    clip,
-    more_note,
-    paint,
-    row,
-    scroll_window,
-    spacer,
-)
+from necli.interfaces.cli.ui.overlays import DIM, RESET, cell_width, clip, more_note, paint, row, scroll_window, spacer
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell, print_static
 
 _GROUP_BREAK = 4
 
@@ -123,9 +113,7 @@ def _reach_meter(level: int, role: str) -> str:
     if level >= steps:
         filled_role = "warning"
 
-    return paint(text="●" * level, role=filled_role) + paint(
-        text="○" * (steps - level), role="muted"
-    )
+    return paint(text="●" * level, role=filled_role) + paint(text="○" * (steps - level), role="muted")
 
 
 class PermissionOverlay(Overlay):
@@ -184,9 +172,7 @@ class PermissionOverlay(Overlay):
             above = 0
             below = 0
         else:
-            start, end, above, below = scroll_window(
-                total=total, selected=self.selected, budget=budget
-            )
+            start, end, above, below = scroll_window(total=total, selected=self.selected, budget=budget)
 
         output: list[str] = []
 
@@ -305,10 +291,7 @@ async def _ask_menu(
 
 
 def confirm_tool_call_sync(
-    request: PermissionRequest,
-    *,
-    permissions: PermissionSettings,
-    diagnostics: DiagnosticSink,
+    request: PermissionRequest, *, permissions: PermissionSettings, diagnostics: DiagnosticSink,
 ) -> bool:
     """Resolve a permission request for the synchronous tool executor"""
     emoji, label, color_role = _tool_display(request=request)
@@ -337,18 +320,12 @@ def confirm_tool_call_sync(
         )
     except Exception as exc:
         diagnostics.record(
-            level="warning",
-            event_name="cli.permission.menu_failed",
+            level="warning", event_name="cli.permission.menu_failed",
             message="Permission menu failed; tool execution denied",
-            values={
-                "operation": request.operation,
-                "error": str(exc),
-                "error_type": type(exc).__name__,
-                "traceback": "".join(format_exception(exc)),
-            },
+            values={"operation": request.operation, "error": str(exc),
+                    "error_type": type(exc).__name__, "traceback": "".join(format_exception(exc))},
         )
         return False
-
 
 class TerminalPermissionConfirmation:
     """Request interactive approval through an owned, fail-closed permission port."""
@@ -359,32 +336,19 @@ class TerminalPermissionConfirmation:
 
     async def decide(self, *, request: PermissionRequest) -> PermissionDecision:
         if _is_headless():
-            return PermissionDecision(
-                allowed=False, reason="Terminal confirmation requires an interactive TTY"
-            )
+            return PermissionDecision(allowed=False, reason="Terminal confirmation requires an interactive TTY")
         emoji, label, color_role = _tool_display(request=request)
         try:
             approved = await _ask_menu(
-                request=request,
-                emoji=emoji,
-                label=label,
-                color_role=color_role,
-                preview=_preview(request=request),
-                permissions=self._permissions,
+                request=request, emoji=emoji, label=label, color_role=color_role,
+                preview=_preview(request=request), permissions=self._permissions,
             )
         except Exception as exc:
             self._diagnostics.record(
-                level="warning",
-                event_name="cli.permission.confirmation_failed",
+                level="warning", event_name="cli.permission.confirmation_failed",
                 message="Permission confirmation failed; tool execution denied",
-                values={
-                    "operation": request.operation,
-                    "error": str(exc),
-                    "error_type": type(exc).__name__,
-                    "traceback": "".join(format_exception(exc)),
-                },
+                values={"operation": request.operation, "error": str(exc),
+                        "error_type": type(exc).__name__, "traceback": "".join(format_exception(exc))},
             )
             return PermissionDecision(allowed=False, reason="Permission confirmation failed")
-        return PermissionDecision(
-            allowed=approved, reason="" if approved else "User denied permission"
-        )
+        return PermissionDecision(allowed=approved, reason="" if approved else "User denied permission")

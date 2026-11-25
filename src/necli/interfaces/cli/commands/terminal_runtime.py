@@ -1,33 +1,31 @@
 import asyncio
-from collections.abc import Callable
+from traceback import format_exception
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
-from traceback import format_exception
+from typing import Callable
 
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.markup import escape
 from rich.text import Text
 
-from necli.core.ports.update import UpdateService
 from necli.interfaces.cli.commands.agent_queue import AgentQueue
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.commands.helpers import _print_welcome, _save_termios
+from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
 from necli.interfaces.cli.commands.mentor import Mentor, _resolve_saved_model
 from necli.interfaces.cli.commands.slash_handler import stop_background_commit_tasks
-from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
+from necli.core.ports.update import UpdateService
 from necli.interfaces.cli.commands.update_ui import startup_check
-from necli.interfaces.cli.ui.agent.mentor_view import MentorView
-from necli.interfaces.cli.ui.agent.replay import (
-    clear_terminal,
-    print_session_history,
-    set_welcome_capture,
-)
-from necli.interfaces.cli.ui.agent.shell_scope import bind_shell, reset_shell
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.agent.mentor_view import MentorView
 from necli.interfaces.cli.ui.mascot_hooks import MascotHooks
+from necli.interfaces.cli.ui.agent.shell_scope import bind_shell, reset_shell
+from necli.interfaces.cli.ui.agent.replay import clear_terminal, print_session_history, set_welcome_capture
 from necli.interfaces.cli.ui.overlays import paint
 from necli.interfaces.cli.ui.prompt import InputPrompt
-from necli.interfaces.shared.localization import Localization
+
+
 
 
 @dataclass(frozen=True)
@@ -50,20 +48,7 @@ class TerminalCallbacks:
     cleanup_images: Callable | None = None
 
 
-async def run_terminal(
-    *,
-    model,
-    workdir,
-    resume,
-    console,
-    callbacks,
-    background_command,
-    resume_command,
-    lifecycle,
-    initialize_state: Callable,
-    make_shell: Callable,
-    updates: UpdateService,
-):
+async def run_terminal(*, model, workdir, resume, console, callbacks, background_command, resume_command, lifecycle, initialize_state: Callable, make_shell: Callable, updates: UpdateService):
     """Run a composed terminal session and release its owned resources"""
     initialized = None
     state = None
@@ -75,9 +60,7 @@ async def run_terminal(
         cleanup_images = getattr(callbacks, "cleanup_images", None)
         if cleanup_images is not None:
             cleanup_images()
-        initialized = initialize_state(
-            model=model, workdir=workdir, resume=resume, console=console, lifecycle=lifecycle
-        )
+        initialized = initialize_state(model=model, workdir=workdir, resume=resume, console=console, lifecycle=lifecycle)
 
         if initialized is None:
             return
@@ -87,24 +70,11 @@ async def run_terminal(
         bridge = state.telegram_bridge
         shell = None
         lsp_count, mcp_count = await lifecycle.start()
-        tool_count = sum(
-            server["tool_count"]
-            for server in lifecycle.integrations.mcp_status()
-            if server["status"] == "connected"
-        )
+        tool_count = sum(server["tool_count"] for server in lifecycle.integrations.mcp_status() if server["status"] == "connected")
 
         providers = state.frontend_services.providers
-        usage_providers = tuple(
-            provider.descriptor.id
-            for provider in providers.list_providers()
-            if provider.descriptor.capabilities.usage_reporting and provider.authenticated
-        )
-        lifecycle.start_maintenance(
-            working_directory=workdir,
-            provider_service=providers,
-            provider_ids=usage_providers,
-            update_check=updates.check,
-        )
+        usage_providers = tuple(provider.descriptor.id for provider in providers.list_providers() if provider.descriptor.capabilities.usage_reporting and provider.authenticated)
+        lifecycle.start_maintenance(working_directory=workdir, provider_service=providers, provider_ids=usage_providers, update_check=updates.check)
         update_task = lifecycle.maintenance.task(name="update-check")
         telegram_info = ""
 
@@ -113,22 +83,15 @@ async def run_terminal(
             chat = state.frontend_services.settings.get(key="telegram_chat_id", default="")
 
             if token and chat and bridge is None:
-                console.print(
-                    "[yellow]Telegram integration is not composed for this terminal run[/yellow]"
-                )
+                console.print("[yellow]Telegram integration is not composed for this terminal run[/yellow]")
             elif token and chat:
                 try:
                     started, telegram_info = await bridge.start(token=token, chat_id=int(chat))
                 except Exception as error:
                     state.frontend_services.diagnostics.record(
-                        level="error",
-                        event_name="terminal.telegram_start_failed",
+                        level="error", event_name="terminal.telegram_start_failed",
                         message="Telegram startup failed",
-                        values={
-                            "error": str(error),
-                            "error_type": type(error).__name__,
-                            "traceback": "".join(format_exception(error)),
-                        },
+                        values={"error": str(error), "error_type": type(error).__name__, "traceback": "".join(format_exception(error))},
                     )
                     started = False
                     telegram_info = str(error)
@@ -137,27 +100,12 @@ async def run_terminal(
                     if state.telegram_on_connected is not None:
                         await state.telegram_on_connected()
                 else:
-                    console.print(
-                        f"[{t(role='warning', settings=state.frontend_services.settings)}]Telegram: {escape(telegram_info)}[/{t(role='warning', settings=state.frontend_services.settings)}]"
-                    )
+                    console.print(f"[{t(role='warning', settings=state.frontend_services.settings)}]Telegram: {escape(telegram_info)}[/{t(role='warning', settings=state.frontend_services.settings)}]")
             else:
                 console.print(localization.t(key="boot.telegram_enabled_not_configured"))
 
         with console.capture() as captured:
-            _print_welcome(
-                model=state.cur_model,
-                session=state.session,
-                workdir=workdir,
-                n_lsp=lsp_count,
-                n_mcp=mcp_count,
-                mcp_tools=tool_count,
-                tg_info=telegram_info,
-                sessions=state.frontend_services.sessions,
-                localization=localization,
-                diagnostics=state.agent_run.runtime.diagnostics,
-                colors=partial(t, settings=state.frontend_services.settings),
-                active_api=state.frontend_services.settings.get(key="active_api", default=""),
-            )
+            _print_welcome(model=state.cur_model, session=state.session, workdir=workdir, n_lsp=lsp_count, n_mcp=mcp_count, mcp_tools=tool_count, tg_info=telegram_info, sessions=state.frontend_services.sessions, localization=localization, diagnostics=state.agent_run.runtime.diagnostics, colors=partial(t, settings=state.frontend_services.settings), active_api=state.frontend_services.settings.get(key="active_api", default=""))
 
         welcome = captured.get()
 
@@ -165,12 +113,7 @@ async def run_terminal(
             console.print(welcome, end="", highlight=False, markup=False)
 
         set_welcome_capture(capture=welcome, projection=state.projection)
-        state.welcome_meta = {
-            "n_lsp": lsp_count,
-            "n_mcp": mcp_count,
-            "mcp_tools": tool_count,
-            "tg_info": telegram_info,
-        }
+        state.welcome_meta = {"n_lsp": lsp_count, "n_mcp": mcp_count, "mcp_tools": tool_count, "tg_info": telegram_info}
         shell = make_shell(working_dir=workdir)
         shell_scope = bind_shell(shell=shell)
         state.shell = shell
@@ -191,35 +134,17 @@ async def run_terminal(
                 provider_id, model_id, label = mentor
                 state.mentor = Mentor(provider_id=provider_id, model_id=model_id, model_label=label)
                 state.mentor_view = MentorView(
-                    text=label,
-                    model_label=label,
-                    shell=shell,
+                    text=label, model_label=label, shell=shell,
                     control_factory=state.mentor_control_factory,
                 )
-                shell.set_mentor(
-                    text=label, open_fn=state.mentor_view.open, status=state.mentor_view.status
-                )
+                shell.set_mentor(text=label, open_fn=state.mentor_view.open, status=state.mentor_view.status)
 
         state.prompt_input = InputPrompt(
-            shell=shell,
-            ui=shell.ui,
-            diagnostics=state.agent_run.runtime.diagnostics,
+            shell=shell, ui=shell.ui, diagnostics=state.agent_run.runtime.diagnostics,
         )
         state.prompt_input.session = state.session
         callbacks.activity(state=state, status="idle")
-        queue = AgentQueue(
-            run_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge),
-            run_telegram_turn=lambda texts: callbacks.turn(
-                state=state, texts=texts, tg_bridge=bridge, input_prefix="📱 "
-            ),
-            run_slash=lambda text: callbacks.slash(state=state, text=text),
-            on_change=lambda: callbacks.refresh_status(state=state),
-            localization=localization,
-            diagnostics=state.agent_run.runtime.diagnostics,
-            on_error=lambda exc: shell.print_block(
-                renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style="red")
-            ),
-        )
+        queue = AgentQueue(run_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge), run_telegram_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge, input_prefix="📱 "), run_slash=lambda text: callbacks.slash(state=state, text=text), on_change=lambda: callbacks.refresh_status(state=state), localization=localization, diagnostics=state.agent_run.runtime.diagnostics, on_error=lambda exc: shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style="red")))
         state.agent_queue = queue
         shell.on_edit_queued = queue.pop_next_message_for_edit
         _save_termios(diagnostics=state.agent_run.runtime.diagnostics)
@@ -234,43 +159,24 @@ async def run_terminal(
             try:
                 if resume and restored:
                     clear_terminal()
-                    print_session_history(
-                        session=state.session,
-                        store=state.projection.render_store,
-                        projection=state.projection,
-                    )
+                    print_session_history(session=state.session, store=state.projection.render_store, projection=state.projection)
 
                 callbacks.refresh_status(state=state)
                 providers = state.frontend_services.providers
 
                 for provider_id in usage_providers:
-                    unsubscribers.append(
-                        providers.subscribe_usage(
-                            provider_id=provider_id,
-                            listener=lambda snapshot: callbacks.refresh_status(state=state),
-                        )
-                    )
+                    unsubscribers.append(providers.subscribe_usage(provider_id=provider_id, listener=lambda snapshot: callbacks.refresh_status(state=state)))
 
                 offer = asyncio.create_task(
                     coro=startup_check(
-                        fetch_task=update_task,
-                        shell=shell,
-                        ui=shell.ui,
-                        updates=updates,
+                        fetch_task=update_task, shell=shell, ui=shell.ui, updates=updates,
                         diagnostics=state.agent_run.runtime.diagnostics,
                     ),
                     name="update-offer",
                 )
-                pumps = [
-                    asyncio.create_task(coro=callbacks.background_pump(state=state), name="bg-pump")
-                ]
+                pumps = [asyncio.create_task(coro=callbacks.background_pump(state=state), name="bg-pump")]
                 if bridge is not None:
-                    pumps.append(
-                        asyncio.create_task(
-                            coro=callbacks.telegram_pump(state=state, tg_bridge=bridge),
-                            name="tg-pump",
-                        )
-                    )
+                    pumps.append(asyncio.create_task(coro=callbacks.telegram_pump(state=state, tg_bridge=bridge), name="tg-pump"))
                 queue.start()
                 slash_lock = asyncio.Lock()
 
@@ -282,18 +188,7 @@ async def run_terminal(
                     if bridge is not None:
                         callbacks.mirror_user(text=text, tg_bridge=bridge, state=state)
 
-                adapter = InteractiveAdapter(
-                    shell=shell,
-                    queue=queue,
-                    background_command=background_command,
-                    run_immediate=lambda *, text: callbacks.immediate_slash(
-                        state=state, text=text, slash_lock=slash_lock
-                    ),
-                    interrupt=state.interrupt_controller.escalate,
-                    mirror_user=mirror_submission,
-                    mark_working=lambda: callbacks.activity(state=state, status="working"),
-                    on_task_done=lambda task: callbacks.task_done(task, state=state),
-                )
+                adapter = InteractiveAdapter(shell=shell, queue=queue, background_command=background_command, run_immediate=lambda *, text: callbacks.immediate_slash(state=state, text=text, slash_lock=slash_lock), interrupt=state.interrupt_controller.escalate, mirror_user=mirror_submission, mark_working=lambda: callbacks.activity(state=state, status="working"), on_task_done=lambda task: callbacks.task_done(task, state=state))
                 await adapter.run()
             finally:
                 for unsubscribe in unsubscribers:
@@ -325,23 +220,12 @@ async def run_terminal(
                     await asyncio.wait_for(fut=app_task, timeout=3)
                 except TimeoutError:
                     state.frontend_services.diagnostics.record(
-                        level="warning",
-                        event_name="terminal.shell_stop_timeout",
+                        level="warning", event_name="terminal.shell_stop_timeout",
                         message="Shell application did not stop before timeout",
                         values={"timeout_seconds": 3},
                     )
 
-                shell.print_exit_notice(
-                    text=localization.t(
-                        key="common.resume_hint",
-                        cmd=paint(
-                            text=f"{resume_command} {state.session.id}",
-                            role="accent",
-                            bold=True,
-                            settings=state.frontend_services.settings,
-                        ),
-                    )
-                )
+                shell.print_exit_notice(text=localization.t(key="common.resume_hint", cmd=paint(text=f"{resume_command} {state.session.id}", role="accent", bold=True, settings=state.frontend_services.settings)))
     finally:
         if shell_scope is not None:
             reset_shell(token=shell_scope)

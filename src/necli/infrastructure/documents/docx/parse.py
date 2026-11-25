@@ -446,7 +446,13 @@ def _extract_runs(p_node, ctx, math_frags=None, ruby_frags=None) -> list[Run]:
         runs.append(run)
 
     def handle_run(node, link, rev):
-        nonlocal field_depth, field_instr, field_cached, field_separated, math_index, ruby_index
+        nonlocal \
+            field_depth, \
+            field_instr, \
+            field_cached, \
+            field_separated, \
+            math_index, \
+            ruby_index
         fld = find_child(node, "w:fldChar")
         if fld:
             t = attrs_of(fld).get("w:fldCharType")
@@ -502,9 +508,13 @@ def _extract_runs(p_node, ctx, math_frags=None, ruby_frags=None) -> list[Run]:
                     rev,
                 )
             return
-        note_ref = find_child(node, "w:footnoteReference") or find_child(node, "w:endnoteReference")
+        note_ref = find_child(node, "w:footnoteReference") or find_child(
+            node, "w:endnoteReference"
+        )
         if note_ref:
-            kind = "footnote" if name_of(note_ref) == "w:footnoteReference" else "endnote"
+            kind = (
+                "footnote" if name_of(note_ref) == "w:footnoteReference" else "endnote"
+            )
             nid = attrs_of(note_ref).get("w:id")
             if nid:
                 num = ctx["noteNumbers"].get(f"{kind}:{nid}")
@@ -669,7 +679,9 @@ def _extract_image_sync(xml, ctx):
     rel = ctx["rels"].get(m.group(1))
     if not rel:
         return None
-    if rel.get("targetMode") == "External" or re.match(r"^https?://", rel["target"], re.IGNORECASE):
+    if rel.get("targetMode") == "External" or re.match(
+        r"^https?://", rel["target"], re.IGNORECASE
+    ):
         return rel["target"]
     path = _resolve_part_target("word", rel["target"])
     try:
@@ -763,7 +775,9 @@ def _extract_cell(tc, ctx):
     tc_pr = find_child(tc, "w:tcPr")
     if tc_pr:
         try:
-            span = int(attrs_of(find_child(tc_pr, "w:gridSpan") or {}).get("w:val", "1"))
+            span = int(
+                attrs_of(find_child(tc_pr, "w:gridSpan") or {}).get("w:val", "1")
+            )
             if span > 1:
                 cell["colSpan"] = span
         except ValueError:
@@ -787,7 +801,9 @@ def _extract_cell(tc, ctx):
     for p in children_through_sdt(tc, "w:p"):
         cell["paras"].append(text_of(p))
         if "align" not in cell:
-            jc = attrs_of(find_child(find_child(p, "w:pPr") or {}, "w:jc") or {}).get("w:val")
+            jc = attrs_of(find_child(find_child(p, "w:pPr") or {}, "w:jc") or {}).get(
+                "w:val"
+            )
             if jc in ("center", "right", "left"):
                 cell["align"] = jc
             elif jc == "both":
@@ -812,7 +828,10 @@ def _extract_table(xml, ctx):
     grid = find_child(tbl, "w:tblGrid")
     col_pct = None
     if grid:
-        widths = [float(attrs_of(c).get("w:w", 0) or 0) for c in find_children(grid, "w:gridCol")]
+        widths = [
+            float(attrs_of(c).get("w:w", 0) or 0)
+            for c in find_children(grid, "w:gridCol")
+        ]
         total = sum(widths)
         if total > 0:
             col_pct = [w / total * 100 for w in widths]
@@ -823,7 +842,9 @@ def _extract_table(xml, ctx):
             cell = _extract_cell(tc, ctx)
             prev = cells[-1] if cells else None
             if cell.get("hMerge") == "continue" and prev:
-                prev["colSpan"] = (prev.get("colSpan") or 1) + (cell.get("colSpan") or 1)
+                prev["colSpan"] = (prev.get("colSpan") or 1) + (
+                    cell.get("colSpan") or 1
+                )
                 continue
             cells.append(cell)
         if cells:
@@ -914,7 +935,9 @@ def _build_block(el, index, xml, ctx) -> Block:
                     inner_block.original_xml = xml
                     inner_block.sdt_shell = shell
                     if not inner_block.label:
-                        inner_block.label = shell["alias"] or shell["tag"] or "Content control"
+                        inner_block.label = (
+                            shell["alias"] or shell["tag"] or "Content control"
+                        )
                     return inner_block
         return Block(
             id=base["id"],
@@ -934,7 +957,9 @@ def _build_block(el, index, xml, ctx) -> Block:
             preview_text="",
         )
     detect = strip_ink_runs(
-        re.sub(r"<mc:Fallback>[\s\S]*?</mc:Fallback>", "", xml) if "<mc:Fallback" in xml else xml
+        re.sub(r"<mc:Fallback>[\s\S]*?</mc:Fallback>", "", xml)
+        if "<mc:Fallback" in xml
+        else xml
     )
     if "<w:sectPr" in detect:
         return Block(
@@ -995,7 +1020,9 @@ def _build_block(el, index, xml, ctx) -> Block:
             label="Revised paragraph",
             preview_text=_plain_text(detect),
         )
-    if "<m:oMath" in detect and ("<m:oMathPara" in detect or _plain_text(detect).strip() == ""):
+    if "<m:oMath" in detect and (
+        "<m:oMathPara" in detect or _plain_text(detect).strip() == ""
+    ):
         tokens = re.findall(r"<m:t(?:\s[^>]*)?>([\s\S]*?)</m:t>", detect)
         tokens = [_dec(t) for t in tokens]
         omml = "".join(omml_fragments_of(detect))
@@ -1132,11 +1159,15 @@ def _build_text_paragraph(base, xml, ctx) -> Block:
             preview_text=_plain_text(xml),
         )
     p_pr = find_child(p_node, "w:pPr")
-    style_id = attrs_of(find_child(p_pr, "w:pStyle") or {}).get("w:val") if p_pr else None
+    style_id = (
+        attrs_of(find_child(p_pr, "w:pStyle") or {}).get("w:val") if p_pr else None
+    )
     fmt = _extract_para_format(p_pr) if p_pr else None
     raw_p_pr = _raw_p_pr_of(xml)
     math_xml = _strip_textboxes(
-        re.sub(r"<mc:Fallback>[\s\S]*?</mc:Fallback>", "", xml) if "<mc:Fallback" in xml else xml
+        re.sub(r"<mc:Fallback>[\s\S]*?</mc:Fallback>", "", xml)
+        if "<mc:Fallback" in xml
+        else xml
     )
     runs = _extract_runs(p_node, ctx, omml_fragments_of(math_xml))
     bookmarks, hidden_bookmarks = _bookmark_names(_strip_textboxes(xml))
@@ -1194,7 +1225,9 @@ def _hf_content(xml, kind, theme=None):
         "<w:t>\ue000</w:t>",
         cleaned,
     )
-    cleaned = re.sub(r"<w:instrText[^>]*>[^<]*\bPAGE\b[^<]*</w:instrText>", "<w:t>#</w:t>", cleaned)
+    cleaned = re.sub(
+        r"<w:instrText[^>]*>[^<]*\bPAGE\b[^<]*</w:instrText>", "<w:t>#</w:t>", cleaned
+    )
     return {
         "text": _plain_text(cleaned),
         "hasPageNumber": has_page,
@@ -1271,7 +1304,9 @@ def _parse_styles(zf, theme):
             else:
                 pp = find_child(style_node, "w:pPr")
                 outline = (
-                    attrs_of(find_child(pp, "w:outlineLvl") or {}).get("w:val") if pp else None
+                    attrs_of(find_child(pp, "w:outlineLvl") or {}).get("w:val")
+                    if pp
+                    else None
                 )
                 if outline is not None:
                     try:
@@ -1341,10 +1376,16 @@ def _parse_numbering(zf):
                 continue
             start = 1
             with contextlib.suppress(ValueError):
-                start = int(attrs_of(find_child(lvl, "w:start") or {}).get("w:val", "1"))
+                start = int(
+                    attrs_of(find_child(lvl, "w:start") or {}).get("w:val", "1")
+                )
             levels[ilvl] = {
-                "numFmt": attrs_of(find_child(lvl, "w:numFmt") or {}).get("w:val", "decimal"),
-                "lvlText": attrs_of(find_child(lvl, "w:lvlText") or {}).get("w:val", ""),
+                "numFmt": attrs_of(find_child(lvl, "w:numFmt") or {}).get(
+                    "w:val", "decimal"
+                ),
+                "lvlText": attrs_of(find_child(lvl, "w:lvlText") or {}).get(
+                    "w:val", ""
+                ),
                 "start": start,
             }
         abs_levels[abs_id] = levels
@@ -1367,12 +1408,18 @@ def _parse_numbering(zf):
             lvl = find_child(over, "w:lvl")
             if lvl:
                 try:
-                    start = int(attrs_of(find_child(lvl, "w:start") or {}).get("w:val", "1"))
+                    start = int(
+                        attrs_of(find_child(lvl, "w:start") or {}).get("w:val", "1")
+                    )
                 except ValueError:
                     start = 1
                 levels[ilvl] = {
-                    "numFmt": attrs_of(find_child(lvl, "w:numFmt") or {}).get("w:val", "decimal"),
-                    "lvlText": attrs_of(find_child(lvl, "w:lvlText") or {}).get("w:val", ""),
+                    "numFmt": attrs_of(find_child(lvl, "w:numFmt") or {}).get(
+                        "w:val", "decimal"
+                    ),
+                    "lvlText": attrs_of(find_child(lvl, "w:lvlText") or {}).get(
+                        "w:val", ""
+                    ),
                     "start": start,
                 }
         defs[num_id] = {
@@ -1381,7 +1428,9 @@ def _parse_numbering(zf):
             "levels": levels,
             "startOverrides": overrides,
         }
-        formats[num_id] = "bullet" if levels.get(0, {}).get("numFmt") == "bullet" else "ordered"
+        formats[num_id] = (
+            "bullet" if levels.get(0, {}).get("numFmt") == "bullet" else "ordered"
+        )
     return formats, defs
 
 
@@ -1569,7 +1618,9 @@ def parse_docx(data: bytes) -> ParsedDoc:
                         if m.group(1) == "/":
                             depth -= 1
                             if depth == 0:
-                                children.append({"name": name, "start": start, "end": m.end()})
+                                children.append(
+                                    {"name": name, "start": start, "end": m.end()}
+                                )
                         elif m.group(3).endswith("/"):
                             if depth == 0:
                                 children.append(
@@ -1592,9 +1643,12 @@ def parse_docx(data: bytes) -> ParsedDoc:
                             i = len(elements)
                             p_start = el["start"] + content_open.end() + c["start"]
                             p_end = el["start"] + content_open.end() + c["end"]
-                            elements.append({"name": c["name"], "start": p_start, "end": p_end})
+                            elements.append(
+                                {"name": c["name"], "start": p_start, "end": p_end}
+                            )
                             child_xml = xml[
-                                content_open.end() + c["start"] : content_open.end() + c["end"]
+                                content_open.end() + c["start"] : content_open.end()
+                                + c["end"]
                             ]
                             block = _build_block(
                                 {"name": c["name"], "start": 0, "end": len(child_xml)},
@@ -1607,10 +1661,14 @@ def parse_docx(data: bytes) -> ParsedDoc:
                                 **meta,
                                 "group": group,
                                 "openXml": xml[: content_open.end()] if k == 0 else "",
-                                "closeXml": xml[close_idx:] if k == len(parts) - 1 else "",
+                                "closeXml": xml[close_idx:]
+                                if k == len(parts) - 1
+                                else "",
                             }
                             if not block.label:
-                                block.label = meta["alias"] or meta["tag"] or "Content control"
+                                block.label = (
+                                    meta["alias"] or meta["tag"] or "Content control"
+                                )
                             blocks.append(block)
                         continue
         i = len(elements)

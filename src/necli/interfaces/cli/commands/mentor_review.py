@@ -5,10 +5,10 @@ from collections.abc import Awaitable, Callable
 
 from necli.interfaces.cli.commands.activity_display import _refresh_status, _set_activity_status
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
-from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank
-from necli.interfaces.cli.ui.agent.shell_scope import print_static as _static
+from necli.interfaces.cli.commands.mentor import MentorSession
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank, print_static as _static
 
 
 def _mentor_changed_files(*, working_dir: str) -> str:
@@ -89,11 +89,8 @@ async def _evaluate_completed_mentor(
 
     try:
         for _round in range(max_rounds):
-            if (
-                not state.frontend_services.settings.get(key="mentor_enabled", default=False)
-                or state.mentor is None
-                or state.agent_run.context.waiting_for_background
-            ):
+            if (not state.frontend_services.settings.get(key="mentor_enabled", default=False)
+                    or state.mentor is None or state.agent_run.context.waiting_for_background):
                 return
 
             assistant_result = ""
@@ -113,8 +110,7 @@ async def _evaluate_completed_mentor(
                 if state.mentor_session_factory is None:
                     raise RuntimeError("Mentor session factory is not composed")
                 state.mentor_session = state.mentor_session_factory(
-                    mentor=state.mentor,
-                    working_dir=state.workdir,
+                    mentor=state.mentor, working_dir=state.workdir,
                     compress_history=state.frontend_maintenance.generate_compression,
                     context=state.agent_run.context,
                 )
@@ -132,28 +128,21 @@ async def _evaluate_completed_mentor(
                 return
             except Exception as exc:
                 state.frontend_services.diagnostics.record(
-                    level="error",
-                    event_name="mentor.review_failed",
-                    message="Mentor review failed",
-                    values={"error": str(exc)},
+                    level="error", event_name="mentor.review_failed",
+                    message="Mentor review failed", values={"error": str(exc)},
                 )
 
                 if state.mentor_view is not None:
                     state.mentor_view.set_error(error=str(exc))
 
                 ensure_static_blank()
-                _static(
-                    renderable=f"[{t(role='error')}]✗ {tr(key='mentor.review_failed', error=str(exc))}[/{t(role='error')}]"
-                )
+                _static(renderable=f"[{t(role='error')}]✗ {tr(key='mentor.review_failed', error=str(exc))}[/{t(role='error')}]" )
                 ensure_static_blank()
                 return
 
             # The user may disable mentoring while a review awaits its model
             # or external tool. Never apply a stale verdict to the main agent.
-            if (
-                not state.frontend_services.settings.get(key="mentor_enabled", default=False)
-                or state.mentor is None
-            ):
+            if not state.frontend_services.settings.get(key="mentor_enabled", default=False) or state.mentor is None:
                 return
 
             if state.mentor_view is not None:
@@ -179,8 +168,7 @@ async def _evaluate_completed_mentor(
                 return
 
         state.frontend_services.diagnostics.record(
-            level="warning",
-            event_name="mentor.max_rounds",
+            level="warning", event_name="mentor.max_rounds",
             message="Mentor returned control after reaching the review limit",
             values={"max_rounds": max_rounds},
         )

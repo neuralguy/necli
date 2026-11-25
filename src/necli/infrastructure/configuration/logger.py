@@ -332,11 +332,7 @@ def payload_preview(text: Any, max_chars: int = 200) -> str:
     if text is None:
         return ""
     redacted = _redact_sensitive_text(str(text))
-    return (
-        redacted
-        if len(redacted) <= max_chars
-        else f"{redacted[:max_chars]}...({len(redacted) - max_chars} more)"
-    )
+    return redacted if len(redacted) <= max_chars else f"{redacted[:max_chars]}...({len(redacted) - max_chars} more)"
 
 
 def log_api_user(full_text: Any, request_id: int | None = None) -> None:
@@ -419,9 +415,7 @@ def log_span(name: str, slow_threshold: float | None = None, **fields: Any) -> I
                 "api.request": 60.0,
             }.get(name)
         if threshold is not None and duration > threshold:
-            warning(
-                event_name=f"perf.{name}.slow", duration=duration, threshold=threshold, **fields
-            )
+            warning(event_name=f"perf.{name}.slow", duration=duration, threshold=threshold, **fields)
 
 
 _stall_task: asyncio.Task[Any] | None = None
@@ -442,9 +436,7 @@ def start_stall_monitor() -> None:
     with _stall_lock:
         if _stall_task is not None:
             return
-        _stall_task = asyncio.get_running_loop().create_task(
-            _stall_monitor(), name="log-stall-monitor"
-        )
+        _stall_task = asyncio.get_running_loop().create_task(_stall_monitor(), name="log-stall-monitor")
 
 
 def _cancel_stall_monitor() -> asyncio.Task[Any] | None:
@@ -786,9 +778,7 @@ def setup_logging() -> None:
     packages.append("root")
 
     for package in packages:
-        package_dir = (
-            _LOG_DIR / Path(*package.split(".")) if package != "root" else _LOG_DIR / "root"
-        )
+        package_dir = _LOG_DIR / Path(*package.split(".")) if package != "root" else _LOG_DIR / "root"
         _add_rotating_sink(
             package_dir / "errors.log",
             fmt=_diagnostic_format,
@@ -804,9 +794,7 @@ def setup_logging() -> None:
         _add_rotating_sink(
             package_dir / "debug.log",
             fmt=_diagnostic_format,
-            filter_fn=_diagnostic_filter(
-                package, {"TRACE", "DEBUG", "INFO", "SUCCESS"}, debug_only=True
-            ),
+            filter_fn=_diagnostic_filter(package, {"TRACE", "DEBUG", "INFO", "SUCCESS"}, debug_only=True),
             level="TRACE",
         )
 

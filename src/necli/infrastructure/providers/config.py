@@ -8,10 +8,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
-from necli.infrastructure.configuration.logger import logger
-from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.providers.model_catalog import normalize_model_name
+from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.configuration.logger import logger
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 
 
 def normalize_base_url(base_url: str) -> str:
@@ -19,7 +19,7 @@ def normalize_base_url(base_url: str) -> str:
     value = base_url.strip().rstrip("/")
 
     if value.lower().endswith("/chat/completions"):
-        value = value[: -len("/chat/completions")].rstrip("/")
+        value = value[:-len("/chat/completions")].rstrip("/")
 
     return value
 
@@ -51,14 +51,7 @@ def _parse_api_key_entry(entry: Any) -> dict[str, Any] | None:
     if not key:
         return None
 
-    return {
-        "key": key,
-        "proxy": str(entry.get("proxy") or "").strip(),
-        "main": bool(entry.get("main")),
-        "name": str(entry.get("name") or "").strip(),
-        "balance": _parse_balance(value=entry.get("balance")),
-        "rpm": _parse_rpm(value=entry.get("rpm")),
-    }
+    return {"key": key, "proxy": str(entry.get("proxy") or "").strip(), "main": bool(entry.get("main")), "name": str(entry.get("name") or "").strip(), "balance": _parse_balance(value=entry.get("balance")), "rpm": _parse_rpm(value=entry.get("rpm"))}
 
 
 def _parse_api_key_entries(value: str) -> list[dict[str, Any]]:
@@ -167,9 +160,7 @@ class ApiConfiguration:
                 except (json.JSONDecodeError, OSError, ValueError) as error:
                     self._load_failed = True
                     data = {"providers": [], "keys": {}}
-                    logger.warning(
-                        f"Failed to load APIs config {self.file}: {error}. Saving is disabled until the file is fixed"
-                    )
+                    logger.warning(f"Failed to load APIs config {self.file}: {error}. Saving is disabled until the file is fixed")
 
             changed = False
 
@@ -184,11 +175,7 @@ class ApiConfiguration:
                     model_id = str(model.get("id") or "").strip()
                     display_name = str(model.get("display_name") or "").strip()
 
-                    if (
-                        model_id
-                        and (not display_name or display_name == model_id)
-                        and model.get("context_window") in (128_000, "128000")
-                    ):
+                    if model_id and (not display_name or display_name == model_id) and model.get("context_window") in (128_000, "128000"):
                         model["context_window"] = DEFAULT_CONTEXT_LIMIT
                         changed = True
 
@@ -250,16 +237,7 @@ class ApiConfiguration:
                     if normalized is not None:
                         routes.append(normalized)
 
-            routers.append(
-                {
-                    "id": router_id,
-                    "name": str(item.get("name") or router_id).strip() or router_id,
-                    "routes": routes,
-                    "enabled": bool(item.get("enabled", True)),
-                    "timeout_seconds": item.get("timeout_seconds"),
-                    "parallel": bool(item.get("parallel", False)),
-                }
-            )
+            routers.append({"id": router_id, "name": str(item.get("name") or router_id).strip() or router_id, "routes": routes, "enabled": bool(item.get("enabled", True)), "timeout_seconds": item.get("timeout_seconds"), "parallel": bool(item.get("parallel", False))})
 
         return routers
 
@@ -292,23 +270,11 @@ class ApiConfiguration:
                 routers = []
                 data["routers"] = routers
 
-            entry = {
-                "id": router_id,
-                "name": name.strip() or router_id,
-                "routes": normalized,
-                "enabled": True,
-                "timeout_seconds": None,
-                "parallel": False,
-            }
+            entry = {"id": router_id, "name": name.strip() or router_id, "routes": normalized, "enabled": True, "timeout_seconds": None, "parallel": False}
 
             for index, router in enumerate(routers):
                 if isinstance(router, dict) and router.get("id") == router_id:
-                    entry.update(
-                        {
-                            key: router.get(key, entry[key])
-                            for key in ("enabled", "timeout_seconds", "parallel")
-                        }
-                    )
+                    entry.update({key: router.get(key, entry[key]) for key in ("enabled", "timeout_seconds", "parallel")})
                     routers[index] = entry
                     break
             else:
@@ -317,13 +283,9 @@ class ApiConfiguration:
             self._save_apis(data=data)
             return copy.deepcopy(entry)
 
-    def set_router_settings(
-        self, *, router_id: str, timeout_seconds: float | None, parallel: bool
-    ) -> bool:
+    def set_router_settings(self, *, router_id: str, timeout_seconds: float | None, parallel: bool) -> bool:
         """Update request timing and concurrency settings"""
-        if timeout_seconds is not None and (
-            not math.isfinite(timeout_seconds) or timeout_seconds <= 0
-        ):
+        if timeout_seconds is not None and (not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
             raise ValueError("Timeout must be a positive finite number of seconds")
 
         with self._lock:
@@ -355,11 +317,7 @@ class ApiConfiguration:
         with self._lock:
             data = self._load_apis()
             routers = data.get("routers", [])
-            filtered = [
-                item
-                for item in routers
-                if not isinstance(item, dict) or item.get("id") != router_id
-            ]
+            filtered = [item for item in routers if not isinstance(item, dict) or item.get("id") != router_id]
 
             if len(filtered) == len(routers):
                 return False
@@ -378,18 +336,10 @@ class ApiConfiguration:
 
             target = index + offset
 
-            if (
-                index < 0
-                or index >= len(router["routes"])
-                or target < 0
-                or target >= len(router["routes"])
-            ):
+            if index < 0 or index >= len(router["routes"]) or target < 0 or target >= len(router["routes"]):
                 return False
 
-            router["routes"][index], router["routes"][target] = (
-                router["routes"][target],
-                router["routes"][index],
-            )
+            router["routes"][index], router["routes"][target] = router["routes"][target], router["routes"][index]
             self.save_router(router_id=router_id, name=router["name"], routes=router["routes"])
             return True
 
@@ -400,25 +350,9 @@ class ApiConfiguration:
         if router is None:
             return 0.0
 
-        return sum(
-            self.get_provider_balance(provider_id=provider_id)
-            for provider_id in {route["provider_id"] for route in router["routes"]}
-        )
+        return sum(self.get_provider_balance(provider_id=provider_id) for provider_id in {route["provider_id"] for route in router["routes"]})
 
-    def add_api_config(
-        self,
-        *,
-        provider_id: str,
-        name: str,
-        base_url: str,
-        api_key: str = "",
-        provider_type: str = "openai_compatible",
-        api_format: str = "openai",
-        models: list[dict] | None = None,
-        default_model: str = "",
-        streaming: bool | None = None,
-        **extra: Any,
-    ) -> dict:
+    def add_api_config(self, *, provider_id: str, name: str, base_url: str, api_key: str = "", provider_type: str = "openai_compatible", api_format: str = "openai", models: list[dict] | None = None, default_model: str = "", streaming: bool | None = None, **extra: Any) -> dict:
         """Persist a provider and optional credentials atomically"""
         with self._lock:
             data = self._load_apis()
@@ -428,14 +362,7 @@ class ApiConfiguration:
                 store = []
                 data["providers"] = store
 
-            existing = next(
-                (
-                    item
-                    for item in store
-                    if isinstance(item, dict) and item.get("id") == provider_id
-                ),
-                {},
-            )
+            existing = next((item for item in store if isinstance(item, dict) and item.get("id") == provider_id), {})
 
             if streaming is None:
                 streaming = existing.get("streaming", True)
@@ -448,18 +375,7 @@ class ApiConfiguration:
             if isinstance(models, list):
                 model_records = copy.deepcopy(models)
 
-            entry = {
-                "id": provider_id,
-                "name": name,
-                "type": provider_type,
-                "base_url": normalize_base_url(base_url=base_url),
-                "api_format": api_format,
-                "models": model_records,
-                "default_model": default_model,
-                "enabled": True,
-                "streaming": streaming,
-                **copy.deepcopy(extra),
-            }
+            entry = {"id": provider_id, "name": name, "type": provider_type, "base_url": normalize_base_url(base_url=base_url), "api_format": api_format, "models": model_records, "default_model": default_model, "enabled": True, "streaming": streaming, **copy.deepcopy(extra)}
 
             for index, item in enumerate(store):
                 if isinstance(item, dict) and item.get("id") == provider_id:
@@ -485,11 +401,7 @@ class ApiConfiguration:
         with self._lock:
             data = self._load_apis()
             store = data.get("providers", [])
-            filtered = [
-                item
-                for item in store
-                if not isinstance(item, dict) or item.get("id") != provider_id
-            ]
+            filtered = [item for item in store if not isinstance(item, dict) or item.get("id") != provider_id]
 
             if len(filtered) == len(store):
                 return False
@@ -539,9 +451,7 @@ class ApiConfiguration:
 
             self._save_apis(data=data)
 
-    def add_api_credential(
-        self, *, provider_id: str, api_key: str, proxy: str = "", name: str = ""
-    ) -> None:
+    def add_api_credential(self, *, provider_id: str, api_key: str, proxy: str = "", name: str = "") -> None:
         """Append one credential record"""
         with self._lock:
             entries = self.get_api_credentials(provider_id=provider_id)
@@ -646,15 +556,10 @@ class ApiConfiguration:
     def get_provider_balance(self, *, provider_id: str) -> float:
         """Total all credential balances or all distinct router children"""
         if provider_id == "routers":
-            providers = {
-                route["provider_id"] for router in self.list_routers() for route in router["routes"]
-            }
+            providers = {route["provider_id"] for router in self.list_routers() for route in router["routes"]}
             return sum(self.get_provider_balance(provider_id=item) for item in providers)
 
-        return sum(
-            _parse_balance(value=entry.get("balance"))
-            for entry in self.get_api_credentials(provider_id=provider_id)
-        )
+        return sum(_parse_balance(value=entry.get("balance")) for entry in self.get_api_credentials(provider_id=provider_id))
 
     def remove_api_credential(self, *, provider_id: str, index: int) -> None:
         """Remove one credential by index"""
@@ -722,26 +627,11 @@ class ApiConfiguration:
 
         return ""
 
-    def add_model_to_provider(
-        self,
-        *,
-        provider_id: str,
-        model_id: str,
-        display_name: str = "",
-        context_window: int = DEFAULT_CONTEXT_LIMIT,
-        input_price: float = 0.0,
-        output_price: float = 0.0,
-    ) -> bool:
+    def add_model_to_provider(self, *, provider_id: str, model_id: str, display_name: str = "", context_window: int = DEFAULT_CONTEXT_LIMIT, input_price: float = 0.0, output_price: float = 0.0) -> bool:
         """Add or replace a configured model"""
         with self._lock:
             data = self._load_apis()
-            entry = {
-                "id": model_id,
-                "display_name": display_name or normalize_model_name(model_id=model_id),
-                "context_window": context_window,
-                "input_price": input_price,
-                "output_price": output_price,
-            }
+            entry = {"id": model_id, "display_name": display_name or normalize_model_name(model_id=model_id), "context_window": context_window, "input_price": input_price, "output_price": output_price}
 
             for provider in data.get("providers", []):
                 if provider.get("id") != provider_id:
@@ -781,3 +671,6 @@ class ApiConfiguration:
                 return True
 
             return False
+
+
+

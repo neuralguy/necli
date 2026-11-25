@@ -1,5 +1,5 @@
 ---
-name: implement
+name: builder
 description: Implements scoped code changes precisely and verifies them
 ---
 

@@ -56,7 +56,9 @@ def inline_md(text: str) -> str:
 class ResponseTable(TableElement):
     """Compact, high-contrast table used in AI responses"""
 
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
         """Produce the compact Rich table representation"""
         table = Table(
             box=box.SQUARE,
@@ -104,7 +106,9 @@ class ThoughtMarkdown(ResponseMarkdown):
                 if child.type == "softbreak":
                     child.type = "hardbreak"
 
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
         """Apply muted reasoning styles to rendered segments"""
         muted = console.get_style(self._muted_style)
         pale = Style(dim=True)

@@ -5,7 +5,9 @@ import re
 from .xml_utils import escape_xml_attr, unescape_xml_text
 
 THEME_PART_PATH = "word/theme/theme1.xml"
-THEME_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme"
+THEME_REL_TYPE = (
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme"
+)
 THEME_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.theme+xml"
 
 COLOR_TAGS = [
@@ -83,7 +85,9 @@ def apply_theme_fonts(xml: str, fonts: dict) -> str:
             continue
         nxt = re.sub(
             r'(<a:latin typeface=")[^"]*(")',
-            lambda m, _key=key: m.group(1) + escape_xml_attr(fonts.get(_key, "")) + m.group(2),
+            lambda m, _key=key: (
+                m.group(1) + escape_xml_attr(fonts.get(_key, "")) + m.group(2)
+            ),
             sec,
         )
         if fonts.get("eastAsia") is not None:

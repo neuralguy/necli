@@ -2,19 +2,18 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
 
 from rich.console import Console
 from rich.text import Text
 
-from necli.application.frontend.session_service import FrontendSessionService
-from necli.application.sessions.session import Session
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.usage import input_cost_with_cache
-from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.pricing import ModelStatisticsCatalog
+from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.application.frontend.session_service import FrontendSessionService
+from necli.application.sessions.session import Session
 from necli.interfaces.cli.ui.formatting import format_cost, format_tokens
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import (
@@ -35,6 +34,7 @@ from necli.interfaces.cli.ui.overlays import (
     spacer,
     strip_ansi,
 )
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -295,9 +295,7 @@ def _collect_turns(session: Session, *, catalog: ModelStatisticsCatalog) -> list
     return turns
 
 
-def collect(
-    session: Session, active_model: str = "", *, catalog: ModelStatisticsCatalog
-) -> Snapshot:
+def collect(session: Session, active_model: str = "", *, catalog: ModelStatisticsCatalog) -> Snapshot:
     """Build a statistics snapshot for a session"""
     snap = Snapshot()
     snap.title = session.title or session.id
@@ -311,7 +309,9 @@ def collect(
     snap.billed_input = session.input_tokens + int(
         getattr(session, "subagent_input_tokens", 0) or 0
     )
-    snap.output = session.output_tokens + int(getattr(session, "subagent_output_tokens", 0) or 0)
+    snap.output = session.output_tokens + int(
+        getattr(session, "subagent_output_tokens", 0) or 0
+    )
     snap.reasoning = sum(turn.reasoning for turn in snap.turns)
     snap.cache_read = session.cache_read_tokens + int(
         getattr(session, "subagent_cache_read_tokens", 0) or 0
@@ -657,10 +657,7 @@ class StatsOverlay(Overlay):
         session: Session,
         period: int | None = None,
         active_model: str = "",
-        *,
-        sessions: FrontendSessionService,
-        catalog: ModelStatisticsCatalog,
-        diagnostics: DiagnosticSink,
+        *, sessions: FrontendSessionService, catalog: ModelStatisticsCatalog, diagnostics: DiagnosticSink,
     ) -> None:
         """Initialize the statistics overlay snapshot and navigation state"""
         super().__init__()
@@ -687,12 +684,7 @@ class StatsOverlay(Overlay):
             try:
                 self._stats_cache[self.period] = self._sessions.get_statistics(days=self.period)
             except Exception:
-                self._diagnostics.record(
-                    level="warning",
-                    event_name="stats_query_failed",
-                    message="Statistics query failed",
-                    values={},
-                )
+                self._diagnostics.record(level="warning", event_name="stats_query_failed", message="Statistics query failed", values={})
                 self._stats_cache[self.period] = {}
 
         return self._stats_cache[self.period]
@@ -758,12 +750,7 @@ class StatsOverlay(Overlay):
             try:
                 budget = self.shell.overlay_budget()
             except Exception:
-                self._diagnostics.record(
-                    level="debug",
-                    event_name="stats_overlay_budget_failed",
-                    message="Statistics overlay budget unavailable",
-                    values={},
-                )
+                self._diagnostics.record(level="debug", event_name="stats_overlay_budget_failed", message="Statistics overlay budget unavailable", values={})
 
         body = self._body(width=width)
         name = SECTIONS[self.section]
@@ -886,10 +873,7 @@ def _static_summary(
     session: Session,
     period: int | None,
     active_model: str = "",
-    *,
-    sessions: FrontendSessionService,
-    catalog: ModelStatisticsCatalog,
-    diagnostics: DiagnosticSink,
+    *, sessions: FrontendSessionService, catalog: ModelStatisticsCatalog, diagnostics: DiagnosticSink,
 ) -> str:
     """Build the headless statistics summary"""
     snap = collect(session=session, active_model=active_model, catalog=catalog)
@@ -898,12 +882,7 @@ def _static_summary(
     try:
         stats = sessions.get_statistics(days=period)
     except Exception:
-        diagnostics.record(
-            level="warning",
-            event_name="stats_query_failed",
-            message="Statistics query failed",
-            values={},
-        )
+        diagnostics.record(level="warning", event_name="stats_query_failed", message="Statistics query failed", values={})
         stats = {}
 
     lines: list[str] = []
@@ -929,11 +908,7 @@ async def stats_interactive(
     session: Session,
     period: int | None = None,
     active_model: str = "",
-    *,
-    sessions: FrontendSessionService,
-    catalog: ModelStatisticsCatalog,
-    diagnostics: DiagnosticSink,
-    shell: Shell | None,
+    *, sessions: FrontendSessionService, catalog: ModelStatisticsCatalog, diagnostics: DiagnosticSink, shell: Shell | None,
 ) -> None:
     """Open the statistics overlay or print the headless summary"""
     if shell is None:
@@ -943,9 +918,7 @@ async def stats_interactive(
                     session=session,
                     period=period,
                     active_model=active_model,
-                    sessions=sessions,
-                    catalog=catalog,
-                    diagnostics=diagnostics,
+                    sessions=sessions, catalog=catalog, diagnostics=diagnostics,
                 )
             )
         )
@@ -956,8 +929,6 @@ async def stats_interactive(
             session=session,
             period=period,
             active_model=active_model,
-            sessions=sessions,
-            catalog=catalog,
-            diagnostics=diagnostics,
+            sessions=sessions, catalog=catalog, diagnostics=diagnostics,
         )
     )

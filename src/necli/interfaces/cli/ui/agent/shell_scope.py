@@ -8,7 +8,7 @@ from rich.console import Console
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 
-_active_shell: ContextVar[Shell | None] = ContextVar("terminal_presentation_shell", default=None)
+_active_shell: ContextVar["Shell | None"] = ContextVar("terminal_presentation_shell", default=None)
 
 
 def get_shell() -> Shell | None:

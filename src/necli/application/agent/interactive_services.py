@@ -1,42 +1,26 @@
-from collections.abc import Callable
 from dataclasses import dataclass, replace
+from typing import Callable
 
-from necli.application.agent import lifecycle_operations
-from necli.application.agent.lifecycle_operations import handle_hard_interrupt
-from necli.application.agent.loop_kernel import LoopStop, RunProfile
-from necli.application.agent.messages import (
-    MAX_PROXY_ERROR_RETRIES,
-    MAX_TRUNCATION_RETRIES,
-    _build_result_extras,
-    build_structured_tool_results,
-    is_api_proxy_error,
-    is_likely_truncated,
-)
+from necli.core.models.agent_events import AgentNotice, RoundProgressEvent, StreamChunkReceived, ToolCommandReceived
+from necli.application.agent.messages import _build_result_extras, build_structured_tool_results, is_api_proxy_error, is_likely_truncated, MAX_PROXY_ERROR_RETRIES, MAX_TRUNCATION_RETRIES
 from necli.application.agent.stream_execution import StreamAwareExecutor
 from necli.application.agent.stream_request import StreamRequestAdapter
 from necli.application.agent.turn import mark_tool_execution
+from necli.core.models.agent import TurnResult, TurnState
+from necli.application.agent.lifecycle_operations import handle_hard_interrupt
+from necli.application.agent import lifecycle_operations
 from necli.application.agent.working import finish_working_round
-from necli.application.prompts.context import (
-    INCOMPLETE_RESPONSE_CONTINUATION,
-    TOKEN_LIMIT_CONTINUATION,
-)
-from necli.application.tools.tool_calls import build_repeat_tool_notice, tool_call_identity
-from necli.core.models.agent import AgentMode, TurnResult, TurnState
-from necli.core.models.agent_events import (
-    AgentNotice,
-    RoundProgressEvent,
-    StreamChunkReceived,
-    ToolCommandReceived,
-)
+from necli.application.agent.loop_kernel import LoopStop, RunProfile
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput
+from necli.application.prompts.context import INCOMPLETE_RESPONSE_CONTINUATION, TOKEN_LIMIT_CONTINUATION
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.hooks import HookPort
+from necli.core.models.agent import AgentMode
+from necli.application.tools.tool_calls import build_repeat_tool_notice, tool_call_identity
 
 
-def recorded_continuation(
-    *, adapter, context, conversation, execute_batch, hooks: HookPort, background: BackgroundManager
-):
+def recorded_continuation(*, adapter, context, conversation, execute_batch, hooks: HookPort, background: BackgroundManager):
     """Create fresh recorded continuation operations for the acquired live adapter"""
     return InteractiveServices(
         adapter=adapter,
@@ -80,16 +64,7 @@ class InteractiveServices:
 
     def profile(self) -> RunProfile:
         """Bind each round operation to the canonical shared-loop ports"""
-        return RunProfile(
-            name="interactive",
-            model=self.adapter,
-            executor=StreamAwareExecutor(
-                current_state=self.current_state, execute_batch=self.execute
-            ),
-            policy=self,
-            conversation=self,
-            has_tool_results=self.has_tool_results,
-        )
+        return RunProfile(name="interactive", model=self.adapter, executor=StreamAwareExecutor(current_state=self.current_state, execute_batch=self.execute), policy=self, conversation=self, has_tool_results=self.has_tool_results)
 
     def current_state(self):
         """Read the latest speculative execution state from its owner"""
@@ -101,9 +76,7 @@ class InteractiveServices:
 
     def get_schemas(self):
         """Read the current context's tool catalog for each request"""
-        return self.adapter.ctx.tool_catalog.descriptors(
-            mode=AgentMode(value=self.adapter.ctx.mode)
-        )
+        return self.adapter.ctx.tool_catalog.descriptors(mode=AgentMode(value=self.adapter.ctx.mode))
 
     def before_request(self, *, iteration):
         """Record the round number before its canonical model request"""
@@ -121,33 +94,16 @@ class InteractiveServices:
         if session is None:
             return None
 
-        return session.add_assistant_message(
-            content=text,
-            model=self.adapter.model or "",
-            usage=self.response.usage_metadata,
-            reasoning=self.response.response_metadata.get("reasoning_content", ""),
-        )
+        return session.add_assistant_message(content=text, model=self.adapter.model or "", usage=self.response.usage_metadata, reasoning=self.response.response_metadata.get("reasoning_content", ""))
 
-    def next_request(
-        self, *, text, images=(), tool_results=(), extras=None, background_notifications=()
-    ):
+    def next_request(self, *, text, images=(), tool_results=(), extras=None, background_notifications=()):
         """Replace follow-up fields on the adapter's single canonical request source"""
-        self.adapter.canonical_request = replace(
-            self.adapter.canonical_request,
-            messages=(ModelMessage(role="user", content=text),),
-            images=tuple(ImageInput(path=str(image)) for image in images),
-            tool_results=tuple(tool_results),
-            extras=extras or {},
-            background_notifications=tuple(background_notifications),
-            persist_text=None,
-        )
+        self.adapter.canonical_request = replace(self.adapter.canonical_request, messages=(ModelMessage(role="user", content=text),), images=tuple(ImageInput(path=str(image)) for image in images), tool_results=tuple(tool_results), extras=extras or {}, background_notifications=tuple(background_notifications), persist_text=None)
 
     def retry(self, *, text, detail, save_text, system=False):
         """Record a continuation and prepare its request without sending it"""
         if detail:
-            self.adapter.ctx.event_handler.emit(
-                event=RoundProgressEvent(kind="retry", detail=detail)
-            )
+            self.adapter.ctx.event_handler.emit(event=RoundProgressEvent(kind="retry", detail=detail))
 
         self.save_assistant(text=save_text)
 
@@ -173,13 +129,9 @@ class InteractiveServices:
         else:
             self.proxy_error_retries = 0
 
-        if ctx.interrupted and not any(
-            result.fatal for result in self.current_state().inline_results
-        ):
+        if ctx.interrupted and not any(result.fatal for result in self.current_state().inline_results):
             for call in calls:
-                ctx.event_handler.emit(
-                    event=ToolCommandReceived(call=call, outcome="skipped_interrupted")
-                )
+                ctx.event_handler.emit(event=ToolCommandReceived(call=call, outcome="skipped_interrupted"))
 
             ctx.event_handler.emit(event=AgentNotice(code="agent.interrupted", parameters={}))
             ctx.conversation.close_pending_calls(reason="interrupted")
@@ -203,78 +155,45 @@ class InteractiveServices:
             self.auto_continue_count = 0
             self.stop_hook_count = 0
 
-        self.repeat_tool_notice = build_repeat_tool_notice(
-            previous_executed=self.previous_executed, calls=calls
-        )
+        self.repeat_tool_notice = build_repeat_tool_notice(previous_executed=self.previous_executed, calls=calls)
         self.previous_executed = []
 
         if calls or self.has_tool_results():
             return True
 
-        hit_limit = str(metadata.get("finish_reason") or "").lower() in {
-            "length",
-            "max_tokens",
-            "max_output_tokens",
-        }
-        reasoning_only = bool(
-            metadata.get("reasoning_content", "").strip() and not self.clean(text=text).strip()
-        )
+        hit_limit = str(metadata.get("finish_reason") or "").lower() in {"length", "max_tokens", "max_output_tokens"}
+        reasoning_only = bool(metadata.get("reasoning_content", "").strip() and not self.clean(text=text).strip())
 
-        if (
-            metadata.get("stream_incomplete", False) or hit_limit or reasoning_only
-        ) and self.auto_continue_count < 3:
+        if (metadata.get("stream_incomplete", False) or hit_limit or reasoning_only) and self.auto_continue_count < 3:
             self.auto_continue_count += 1
             detail = ""
 
             if metadata.get("stream_incomplete", False):
                 detail = "stream_incomplete"
 
-            return self.retry(
-                text=INCOMPLETE_RESPONSE_CONTINUATION,
-                detail=detail,
-                save_text=self.clean(text=text).strip(),
-                system=True,
-            )
+            return self.retry(text=INCOMPLETE_RESPONSE_CONTINUATION, detail=detail, save_text=self.clean(text=text).strip(), system=True)
 
         if is_likely_truncated(text=text) and self.truncated_retries < MAX_TRUNCATION_RETRIES:
             self.truncated_retries += 1
-            return self.retry(
-                text=TOKEN_LIMIT_CONTINUATION,
-                detail="response_truncated",
-                save_text=text,
-                system=True,
-            )
+            return self.retry(text=TOKEN_LIMIT_CONTINUATION, detail="response_truncated", save_text=text, system=True)
 
-        notice, notifications = self.partition_background(
-            results=self.background.drain(), context=ctx
-        )
+        notice, notifications = self.partition_background(results=self.background.drain(), context=ctx)
 
         if notice or notifications:
             self.save_assistant(text=self.clean(text=text).strip())
             ctx.step_tracker.reset()
-            self.next_request(
-                text="", tool_results=(), extras=notice, background_notifications=notifications
-            )
+            self.next_request(text="", tool_results=(), extras=notice, background_notifications=notifications)
             return True
 
         self.final_text = self.clean(text=text).strip()
-        blocked, continuation = self.stop_hooks(
-            final_text=self.final_text,
-            ctx=ctx,
-            hooks=self.hooks,
-            stop_hook_count=self.stop_hook_count,
-        )
+        blocked, continuation = self.stop_hooks(final_text=self.final_text, ctx=ctx, hooks=self.hooks, stop_hook_count=self.stop_hook_count)
 
         if blocked and self.stop_hook_count < self.stop_hook_limit:
             self.stop_hook_count += 1
-            return self.retry(
-                text=continuation, detail="stop_hook", save_text=self.final_text, system=True
-            )
+            return self.retry(text=continuation, detail="stop_hook", save_text=self.final_text, system=True)
 
         if blocked:
-            ctx.event_handler.emit(
-                event=RoundProgressEvent(kind="finish", detail="stop_hook_limit")
-            )
+            ctx.event_handler.emit(event=RoundProgressEvent(kind="finish", detail="stop_hook_limit"))
 
         finish_working_round(ctx=ctx)
         self.save_assistant(text=self.final_text)
@@ -288,9 +207,7 @@ class InteractiveServices:
 
         if calls:
             mark_tool_execution()
-            results = await self.execute_batch(
-                calls=calls, event_handler=ctx.event_handler, context=ctx
-            )
+            results = await self.execute_batch(calls=calls, event_handler=ctx.event_handler, context=ctx)
             executed_pairs = list(zip(calls, results, strict=False))
 
         self.previous_executed = [(call, result.status == "ok") for call, result in executed_pairs]
@@ -301,23 +218,17 @@ class InteractiveServices:
         ctx = self.adapter.ctx
         response = self.response
         saved = self.save_assistant(text=response.content)
-        structured = build_structured_tool_results(
-            results=results, calls=calls, round_index=self.iteration, context=ctx
-        )
+        structured = build_structured_tool_results(results=results, calls=calls, round_index=self.iteration, context=ctx)
         session = self.adapter.session
 
         if session is not None:
             recorded_calls = native_calls
 
             if not recorded_calls:
-                recorded_calls = [
-                    {"id": call.id, "name": call.tool_name, "args": call.args} for call in calls
-                ]
+                recorded_calls = [{"id": call.id, "name": call.tool_name, "args": call.args} for call in calls]
 
             session.add_tool_call_message(tool_calls=recorded_calls, model=self.adapter.model or "")
-            session.add_tool_result(
-                content="", model=self.adapter.model or "", tool_results=structured
-            )
+            session.add_tool_result(content="", model=self.adapter.model or "", tool_results=structured)
 
         if any(result.fatal for result in results):
             return
@@ -333,22 +244,12 @@ class InteractiveServices:
                 if saved is not None:
                     message_id = saved.id
 
-                ctx.event_handler.emit(
-                    event=StreamChunkReceived(
-                        text=visible, kind="tool_prefix", message_id=message_id
-                    )
-                )
+                ctx.event_handler.emit(event=StreamChunkReceived(text=visible, kind="tool_prefix", message_id=message_id))
         except Exception as error:
-            ctx.diagnostics.record(
-                level="ERROR", event_name="stream.tool_prefix.error", message=str(error), values={}
-            )
+            ctx.diagnostics.record(level="ERROR", event_name="stream.tool_prefix.error", message=str(error), values={})
 
-        extras = _build_result_extras(
-            working_dir=ctx.working_dir, step_tracker=ctx.step_tracker, ctx=ctx
-        )
-        notice, notifications = self.partition_background(
-            results=self.background.drain(), context=ctx
-        )
+        extras = _build_result_extras(working_dir=ctx.working_dir, step_tracker=ctx.step_tracker, ctx=ctx)
+        notice, notifications = self.partition_background(results=self.background.drain(), context=ctx)
 
         for addition in (notice, self.repeat_tool_notice):
             if addition:
@@ -358,13 +259,7 @@ class InteractiveServices:
                     extras = addition
 
         ctx.step_tracker.reset()
-        self.next_request(
-            text="",
-            images=self.collect_images(results=results),
-            tool_results=structured,
-            extras=extras,
-            background_notifications=notifications,
-        )
+        self.next_request(text="", images=self.collect_images(results=results), tool_results=structured, extras=extras, background_notifications=notifications)
 
     def after_tools(self, *, response, calls, results):
         """Stop on a fatal tool result only after the full session round is recorded"""
@@ -384,20 +279,12 @@ class InteractiveServices:
     def cancel(self) -> TurnResult:
         """Record an unsaved partial response and close interrupted calls"""
         if not self.adapter.cancelled and self.response is not None:
-            text = handle_hard_interrupt(
-                session=self.adapter.session,
-                full_response=self.response.content,
-                model=self.adapter.model,
-                last_usage=self.response.usage_metadata,
-                ctx=self.adapter.ctx,
-            )
+            text = handle_hard_interrupt(session=self.adapter.session, full_response=self.response.content, model=self.adapter.model, last_usage=self.response.usage_metadata, ctx=self.adapter.ctx)
         else:
             self.adapter.ctx.tool_cancel_scope = None
             self.adapter.conversation.close_pending_calls(reason="hard interrupt")
             finish_working_round(ctx=self.adapter.ctx, force=True)
-            self.adapter.ctx.event_handler.emit(
-                event=AgentNotice(code="agent.interrupted", parameters={})
-            )
+            self.adapter.ctx.event_handler.emit(event=AgentNotice(code="agent.interrupted", parameters={}))
             text = "[Interrupted]"
 
         self.adapter.ctx.interrupted = True

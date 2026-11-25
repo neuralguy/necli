@@ -22,12 +22,7 @@ def _read_file_content(path, *, diagnostics, max_size=_MAX_FILE_SIZE):
         with open(path, encoding="utf-8", errors="replace") as f:
             return f.read(), False
     except (OSError, UnicodeDecodeError):
-        diagnostics.record(
-            level="debug",
-            event_name="ui.file_read_failed",
-            message=f"Referenced file read failed for {path}",
-            values={},
-        )
+        diagnostics.record(level="debug", event_name='ui.file_read_failed', message=f"Referenced file read failed for {path}", values={})
         return None, False
 
 
@@ -55,12 +50,7 @@ def _collect_dir_files(dir_path, *, diagnostics, max_files=30):
                 if len(files) >= max_files:
                     return files
     except (PermissionError, OSError):
-        diagnostics.record(
-            level="debug",
-            event_name="ui.directory_reference_scan_failed",
-            message=f"Directory reference scan failed for {dir_path}",
-            values={},
-        )
+        diagnostics.record(level="debug", event_name='ui.directory_reference_scan_failed', message=f"Directory reference scan failed for {dir_path}", values={})
 
     return files
 
@@ -76,14 +66,11 @@ def _build_tree(dir_path, *, diagnostics, max_depth=3):
             return
 
         try:
-            entries = sorted(path.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
-        except (PermissionError, OSError):
-            diagnostics.record(
-                level="debug",
-                event_name="ui.directory_tree_scan_failed",
-                message=f"Directory tree scan failed for {path}",
-                values={},
+            entries = sorted(
+                path.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower())
             )
+        except (PermissionError, OSError):
+            diagnostics.record(level="debug", event_name='ui.directory_tree_scan_failed', message=f"Directory tree scan failed for {path}", values={})
             return
 
         filtered = [e for e in entries if not _should_ignore(name=e.name, is_dir=e.is_dir())]
@@ -180,9 +167,7 @@ def parse_at_references(text, working_dir):
                 resolved = alt
                 is_dir = alt.is_dir()
             else:
-                ref = FileReference(
-                    raw=raw, path_str=path_str, resolved_path=resolved, is_dir=False
-                )
+                ref = FileReference(raw=raw, path_str=path_str, resolved_path=resolved, is_dir=False)
                 ref.error = f"not found: {path_str}"
                 refs.append(ref)
                 continue
@@ -219,12 +204,12 @@ def expand_at_references(text, working_dir, *, diagnostics):
             for rel_name, fpath in dir_files:
                 # Maximum combined directory-reference context size in bytes
                 if total_size >= 300 * 1024:
-                    parts.append(f"… [context size limit reached, {total_size} bytes] …")
+                    parts.append(
+                        f"… [context size limit reached, {total_size} bytes] …"
+                    )
                     break
 
-                content, _ = _read_file_content(
-                    path=fpath, diagnostics=diagnostics, max_size=_MAX_FILE_SIZE
-                )
+                content, _ = _read_file_content(path=fpath, diagnostics=diagnostics, max_size=_MAX_FILE_SIZE)
 
                 if content is not None:
                     parts.append(f"--- {ref.path_str}/{rel_name} ---")
@@ -236,12 +221,12 @@ def expand_at_references(text, working_dir, *, diagnostics):
             ref.content = "\n".join(parts)
             context_parts.append(ref.content)
         else:
-            content, _truncated = _read_file_content(
-                path=ref.resolved_path, diagnostics=diagnostics
-            )
+            content, _truncated = _read_file_content(path=ref.resolved_path, diagnostics=diagnostics)
 
             if content is not None:
-                block = f"--- @{ref.path_str} ---\n{content}\n--- end @{ref.path_str} ---"
+                block = (
+                    f"--- @{ref.path_str} ---\n{content}\n--- end @{ref.path_str} ---"
+                )
                 ref.content = block
                 context_parts.append(block)
                 total_size += len(content)

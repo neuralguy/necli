@@ -8,9 +8,7 @@ from necli.infrastructure.hooks.runner import run_hooks
 class RuntimeHooks:
     """Execute configured hooks and return neutral outcome mappings"""
 
-    def run(
-        self, *, event: str, payload: Mapping[str, JsonValue], working_directory: Path
-    ) -> Mapping[str, JsonValue]:
+    def run(self, *, event: str, payload: Mapping[str, JsonValue], working_directory: Path) -> Mapping[str, JsonValue]:
         """Map the concrete hook outcome to JSON-compatible fields"""
         outcome = run_hooks(event=event, payload=dict(payload), working_dir=str(working_directory))
         return {

@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Awaitable, Callable
 
 if TYPE_CHECKING:
-    from necli.application.frontend.dependencies import FrontendServices
     from necli.application.sessions.session import Session
     from necli.application.skills.service import SkillService
-    from necli.interfaces.cli.commands.menus.insights import InsightsTasks
-    from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
+    from necli.application.frontend.dependencies import FrontendServices
     from necli.interfaces.cli.ui.shell import Shell
+    from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
+    from necli.interfaces.cli.commands.menus.insights import InsightsTasks
 
 
 @dataclass

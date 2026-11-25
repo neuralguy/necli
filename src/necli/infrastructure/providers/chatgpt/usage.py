@@ -10,8 +10,8 @@ from typing import Any, Protocol
 import httpx
 
 from necli.core.models.provider_definitions import ApiProviderDefinition
-from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.providers.chatgpt.auth import chatgpt_auth_status, get_chatgpt_access
+from necli.infrastructure.configuration.logger import logger
 
 CHATGPT_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 _CACHE_TTL = 30.0
@@ -50,13 +50,17 @@ def parse_chatgpt_weekly_usage(data: Any) -> dict[str, Any] | None:
             five_hour_reset_after_seconds = _reset_after_seconds(window=window)
 
         if seconds >= 7 * 24 * 60 * 60 * 6 / 7:
-            windows.append({**window, "limit_window_seconds": seconds, "used_percent": used})
+            windows.append(
+                {**window, "limit_window_seconds": seconds, "used_percent": used}
+            )
 
     if not windows:
         secondary = rate_limit.get("secondary_window")
         if isinstance(secondary, dict) and not secondary.get("limit_window_seconds"):
             try:
-                windows.append({**secondary, "used_percent": float(secondary["used_percent"])})
+                windows.append(
+                    {**secondary, "used_percent": float(secondary["used_percent"])}
+                )
             except (KeyError, TypeError, ValueError):
                 pass
     if not windows:
@@ -179,7 +183,9 @@ def _notify_listeners(snapshot: dict[str, Any]) -> None:
             logger.debug("ChatGPT usage listener failed: {}", exc)
 
 
-async def refresh_chatgpt_usage(*, force: bool = False, proxy: str = "") -> dict[str, Any] | None:
+async def refresh_chatgpt_usage(
+    *, force: bool = False, proxy: str = ""
+) -> dict[str, Any] | None:
     """Refresh usage best-effort; failures never break provider requests or menus."""
     global _fetched_at, _snapshot
 
@@ -201,7 +207,9 @@ async def refresh_chatgpt_usage(*, force: bool = False, proxy: str = "") -> dict
             async with httpx.AsyncClient(**kwargs) as client:
                 response: httpx.Response | None = None
                 for refresh_token in (False, True):
-                    token, account_id = await get_chatgpt_access(force_refresh=refresh_token)
+                    token, account_id = await get_chatgpt_access(
+                        force_refresh=refresh_token
+                    )
                     headers = {
                         "Authorization": f"Bearer {token}",
                         "Accept": "application/json",

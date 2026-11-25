@@ -1,14 +1,15 @@
+from collections.abc import Callable
+
 import os
 import time
-from collections.abc import Callable
 from datetime import datetime
-from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pathlib import Path
 from necli.application.agent.file_changes import diff_file_states, format_changes_block
+from necli.core.ports.result_cache import ResultCachePort
 from necli.core.models.effects import ContextRetention
 from necli.core.models.tools import ToolCall, ToolExecutionRecord, ToolResult
-from necli.core.ports.result_cache import ResultCachePort
 
 if TYPE_CHECKING:
     from necli.application.agent.context import AgentContext
@@ -118,9 +119,7 @@ async def build_first_message(
 ) -> str:
     """Record a span while building the initial-turn message"""
 
-    with context.diagnostics.span(
-        event_name="context.build", values={"message_type": "first_message"}
-    ):
+    with context.diagnostics.span(event_name="context.build", values={"message_type": "first_message"}):
         return await _build_first_message_impl(
             user_text=user_text,
             history=history,
@@ -255,18 +254,11 @@ def _build_result_extras(
             step_tracker.file_states.update(current_states)
             file_system_duration = time.monotonic() - file_system_started_at
         except Exception as error:
-            ctx.diagnostics.record(
-                level="DEBUG", event_name="workspace.capture.error", message=str(error), values={}
-            )
+            ctx.diagnostics.record(level="DEBUG", event_name="workspace.capture.error", message=str(error), values={})
 
     total_duration = time.monotonic() - extras_started_at
 
     if total_duration >= 0.25:
-        ctx.diagnostics.record(
-            level="WARNING",
-            event_name="context.extras.slow",
-            message="Slow result extras",
-            values={"duration": total_duration, "file_system_duration": file_system_duration},
-        )
+        ctx.diagnostics.record(level="WARNING", event_name="context.extras.slow", message="Slow result extras", values={"duration": total_duration, "file_system_duration": file_system_duration})
 
     return "\n\n".join(parts)

@@ -5,12 +5,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from necli.application.integrations.service import IntegrationService
-from necli.interfaces.cli.commands.menus._style import (
-    card_menu,
-    confirm_delete,
-    facts_line,
-    with_spinner,
-)
+from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line, with_spinner
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 
@@ -26,25 +21,15 @@ def _status_of(cfg: dict, info: dict, *, ui: UiDependencies) -> tuple[str, str, 
     status = str(info.get("status", "disconnected"))
 
     if status == "connected":
-        return (
-            "●",
-            "success",
-            ui.localization.t(key="mcp.status_tools", n=info.get("tool_count", 0)),
-        )
+        return "●", "success", ui.localization.t(key="mcp.status_tools", n=info.get("tool_count", 0))
 
     if status == "error":
-        return (
-            "✗",
-            "error",
-            ui.localization.t(key="mcp.status_error", msg=str(info.get("error", ""))[:40]),
-        )
+        return "✗", "error", ui.localization.t(key="mcp.status_error", msg=str(info.get("error", ""))[:40])
 
     return "·", "dim", status
 
 
-async def _reconnect_one(
-    *, service: IntegrationService, server_id: str, shell: Shell, ui: UiDependencies
-) -> None:
+async def _reconnect_one(*, service: IntegrationService, server_id: str, shell: Shell, ui: UiDependencies) -> None:
     """Reconnect one configured server"""
     await with_spinner(
         ui.localization.t(key="mcp.connecting_one", name=server_id),
@@ -54,53 +39,33 @@ async def _reconnect_one(
     )
 
 
-async def _reconnect_all(
-    *, service: IntegrationService, shell: Shell, ui: UiDependencies, silent: bool = False
-) -> None:
+async def _reconnect_all(*, service: IntegrationService, shell: Shell, ui: UiDependencies, silent: bool = False) -> None:
     """Reconnect configured MCP servers"""
     if silent:
         await asyncio.to_thread(service.reconnect_mcp)
         return
 
-    await with_spinner(
-        ui.localization.t(key="mcp.reconnecting"), service.reconnect_mcp, shell=shell, ui=ui
-    )
+    await with_spinner(ui.localization.t(key="mcp.reconnecting"), service.reconnect_mcp, shell=shell, ui=ui)
 
 
-async def _add_interactive(
-    *, service: IntegrationService, shell: Shell, ui: UiDependencies
-) -> None:
+async def _add_interactive(*, service: IntegrationService, shell: Shell, ui: UiDependencies) -> None:
     """Collect and persist one new stdio MCP server configuration"""
-    server_id = await overlays.ask_text(
-        label=f"{ui.localization.t(key='mcp.field_server_id')} ({ui.localization.t(key='mcp.add_example')}):",
-        shell=shell,
-        ui=ui,
-    )
+    server_id = await overlays.ask_text(label=f"{ui.localization.t(key='mcp.field_server_id')} ({ui.localization.t(key='mcp.add_example')}):", shell=shell, ui=ui)
 
     if not server_id or service.mcp_config(server_id=server_id) is not None:
         return
 
-    command = await overlays.ask_text(
-        label=f"{ui.localization.t(key='mcp.field_command')}:", shell=shell, ui=ui
-    )
+    command = await overlays.ask_text(label=f"{ui.localization.t(key='mcp.field_command')}:", shell=shell, ui=ui)
 
     if not command:
         return
 
-    args_raw = await overlays.ask_text(
-        label=f"{ui.localization.t(key='mcp.field_args')} ({ui.localization.t(key='mcp.field_args_hint')}):",
-        shell=shell,
-        ui=ui,
-    )
+    args_raw = await overlays.ask_text(label=f"{ui.localization.t(key='mcp.field_args')} ({ui.localization.t(key='mcp.field_args_hint')}):", shell=shell, ui=ui)
 
     if args_raw is None:
         return
 
-    env_raw = await overlays.ask_text(
-        label=f"{ui.localization.t(key='mcp.field_env')} ({ui.localization.t(key='mcp.field_env_hint')}):",
-        shell=shell,
-        ui=ui,
-    )
+    env_raw = await overlays.ask_text(label=f"{ui.localization.t(key='mcp.field_env')} ({ui.localization.t(key='mcp.field_env_hint')}):", shell=shell, ui=ui)
 
     if env_raw is None:
         return
@@ -112,22 +77,11 @@ async def _add_interactive(
             key, value = token.split("=", 1)
             env[key] = value
 
-    service.add_mcp_config(
-        cfg={
-            "id": server_id,
-            "command": command,
-            "args": args_raw.split(),
-            "env": env,
-            "transport": "stdio",
-            "enabled": True,
-        }
-    )
+    service.add_mcp_config(cfg={"id": server_id, "command": command, "args": args_raw.split(), "env": env, "transport": "stdio", "enabled": True})
     await _reconnect_all(service=service, shell=shell, ui=ui, silent=True)
 
 
-async def _detail(
-    *, service: IntegrationService, server_id: str, shell: Shell, ui: UiDependencies
-) -> None:
+async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, ui: UiDependencies) -> None:
     """Open actions and runtime details for one configured server"""
     while True:
         cfg = service.mcp_config(server_id=server_id)
@@ -140,18 +94,10 @@ async def _detail(
 
         if enabled:
             status = str(info.get("status", "disconnected"))
-            toggle_label, toggle_icon, toggle_style = (
-                ui.localization.t(key="mcp.disable"),
-                "○",
-                "warning",
-            )
+            toggle_label, toggle_icon, toggle_style = ui.localization.t(key="mcp.disable"), "○", "warning"
         else:
             status = "off"
-            toggle_label, toggle_icon, toggle_style = (
-                ui.localization.t(key="mcp.enable"),
-                "●",
-                "success",
-            )
+            toggle_label, toggle_icon, toggle_style = ui.localization.t(key="mcp.enable"), "●", "success"
 
         if status == "connected":
             status_style = "success"
@@ -174,32 +120,13 @@ async def _detail(
             if len(tools) > 12:
                 suffix = " …"
 
-            facts.append(
-                f"{ui.localization.t(key='mcp.tools_label')} ({len(tools)}): {', '.join(tools[:12])}{suffix}"
-            )
+            facts.append(f"{ui.localization.t(key='mcp.tools_label')} ({len(tools)}): {', '.join(tools[:12])}{suffix}")
 
         choice = await card_menu(
             items=[
-                {
-                    "label": ui.localization.t(key="mcp.reconnect"),
-                    "hint": ui.localization.t(key="mcp.reconnect_hint"),
-                    "icon": "↻",
-                    "icon_style": "accent",
-                    "action": True,
-                },
-                {
-                    "label": toggle_label,
-                    "icon": toggle_icon,
-                    "icon_style": toggle_style,
-                    "action": True,
-                },
-                {
-                    "label": ui.localization.t(key="api.delete"),
-                    "hint": ui.localization.t(key="api.delete_permanent"),
-                    "icon": "✗",
-                    "icon_style": "error",
-                    "action": True,
-                },
+                {"label": ui.localization.t(key="mcp.reconnect"), "hint": ui.localization.t(key="mcp.reconnect_hint"), "icon": "↻", "icon_style": "accent", "action": True},
+                {"label": toggle_label, "icon": toggle_icon, "icon_style": toggle_style, "action": True},
+                {"label": ui.localization.t(key="api.delete"), "hint": ui.localization.t(key="api.delete_permanent"), "icon": "✗", "icon_style": "error", "action": True},
             ],
             title=server_id,
             status=status,
@@ -221,9 +148,7 @@ async def _detail(
             await _reconnect_all(service=service, shell=shell, ui=ui, silent=True)
             continue
 
-        if choice == 2 and await confirm_delete(
-            question=ui.localization.t(key="mcp.delete_q", name=server_id), shell=shell, ui=ui
-        ):
+        if choice == 2 and await confirm_delete(question=ui.localization.t(key="mcp.delete_q", name=server_id), shell=shell, ui=ui):
             service.disconnect_mcp(server_id=server_id)
             service.remove_mcp_config(server_id=server_id)
             return
@@ -239,36 +164,16 @@ async def mcp_interactive(*, service: IntegrationService, shell: Shell, ui: UiDe
         for cfg in servers:
             server_id = str(cfg["id"])
             icon, role, status = _status_of(cfg=cfg, info=live.get(server_id, {}), ui=ui)
-            items.append(
-                {
-                    "icon": icon,
-                    "icon_style": role,
-                    "label": server_id,
-                    "hint": f"{cfg.get('command', '')} {' '.join(cfg.get('args', []))}".strip(),
-                    "badge": status,
-                    "badge_style": role,
-                }
-            )
+            items.append({"icon": icon, "icon_style": role, "label": server_id, "hint": f"{cfg.get('command', '')} {' '.join(cfg.get('args', []))}".strip(), "badge": status, "badge_style": role})
 
-        items.extend(
-            [
-                {
-                    "label": ui.localization.t(key="mcp.add_server"),
-                    "hint": ui.localization.t(key="mcp.add_hint"),
-                    "action": True,
-                },
-                {"label": ui.localization.t(key="mcp.reconnect_all"), "hint": "", "action": True},
-            ]
-        )
+        items.extend([{"label": ui.localization.t(key="mcp.add_server"), "hint": ui.localization.t(key="mcp.add_hint"), "action": True}, {"label": ui.localization.t(key="mcp.reconnect_all"), "hint": "", "action": True}])
 
         if servers:
             facts = [f"{len(servers)} server(s)"]
         else:
             facts = [ui.localization.t(key="mcp.no_servers"), ui.localization.t(key="mcp.examples")]
 
-        choice = await card_menu(
-            items=items, shell=shell, ui=ui, title=ui.localization.t(key="mcp.title"), facts=facts
-        )
+        choice = await card_menu(items=items, shell=shell, ui=ui, title=ui.localization.t(key="mcp.title"), facts=facts)
 
         if choice is None:
             return

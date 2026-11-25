@@ -1,10 +1,10 @@
 import json
 import uuid
 
-from necli.application.conversation import ApiSession
-from necli.application.model_images import _build_multimodal_content
-from necli.application.sessions.session import Session
 from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from necli.application.conversation import ApiSession
+from necli.application.sessions.session import Session
+from necli.application.model_images import _build_multimodal_content
 
 
 def _ensure_tool_call_ids(tool_calls):
@@ -45,9 +45,7 @@ def _pending_native_tool_calls(messages: list) -> list[dict]:
     return []
 
 
-def close_pending_native_tool_calls(
-    *, api_session: ApiSession, reason: str = "interrupted by user"
-) -> int:
+def close_pending_native_tool_calls(*, api_session: ApiSession, reason: str = "interrupted by user") -> int:
     """Close pending native tool calls in the supplied model session"""
     pending = _pending_native_tool_calls(messages=api_session.messages)
 
@@ -129,10 +127,7 @@ def build_native_tool_messages(
             )
         )
 
-    leftovers = [
-        *results_by_id.values(),
-        *[item for bucket in results_by_name.values() for item in bucket],
-    ]
+    leftovers = [*results_by_id.values(), *[item for bucket in results_by_name.values() for item in bucket]]
 
     if leftovers and output:
         extra = "\n\n".join(_structured_result_content(result=item) for item in leftovers)
@@ -288,11 +283,7 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
 
             if descriptions:
                 unique_descriptions = list(dict.fromkeys(descriptions))
-                full += (
-                    "\n\n<image_descriptions>\n"
-                    + "\n\n".join(unique_descriptions)
-                    + "\n</image_descriptions>"
-                )
+                full += "\n\n<image_descriptions>\n" + "\n\n".join(unique_descriptions) + "\n</image_descriptions>"
 
             image_paths = [
                 item.get("path")
@@ -308,9 +299,7 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
                 if api_session.read_images is not None:
                     try:
                         multimodal = _build_multimodal_content(
-                            text=full,
-                            image_paths=image_paths,
-                            read_images=api_session.read_images,
+                            text=full, image_paths=image_paths, read_images=api_session.read_images,
                         )
                     except (OSError, ValueError):
                         # A historical attachment may have been removed or become
@@ -321,12 +310,8 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
                 else:
                     # Preserve the historical message without pretending that a
                     # missing image was successfully loaded.
-                    notices = "\n".join(
-                        f"[Previous image attachment unavailable: {path}]" for path in image_paths
-                    )
-                    api_session.messages.append(
-                        HumanMessage(content=f"{full}\n\n{notices}".strip())
-                    )
+                    notices = "\n".join(f"[Previous image attachment unavailable: {path}]" for path in image_paths)
+                    api_session.messages.append(HumanMessage(content=f"{full}\n\n{notices}".strip()))
             else:
                 api_session.messages.append(HumanMessage(content=full))
 
@@ -347,9 +332,7 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
                         )
                     )
                 else:
-                    segments = _split_tool_result_segments(
-                        content=content, count=len(pending_restore_calls)
-                    )
+                    segments = _split_tool_result_segments(content=content, count=len(pending_restore_calls))
 
                     for tool_call, segment in zip(pending_restore_calls, segments, strict=False):
                         api_session.messages.append(

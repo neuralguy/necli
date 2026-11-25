@@ -24,8 +24,8 @@ class Message:
         "role",
         "timestamp",
         "tokens",
-        "tool_calls",
         "tool_results",
+        "tool_calls",
         "usage",
     )
 
@@ -139,10 +139,7 @@ class Message:
 
         tool_calls = d.get("tool_calls")
 
-        if tool_calls is not None and (
-            not isinstance(tool_calls, list)
-            or not all(isinstance(call, dict) for call in tool_calls)
-        ):
+        if tool_calls is not None and (not isinstance(tool_calls, list) or not all(isinstance(call, dict) for call in tool_calls)):
             raise ValueError("message tool_calls must be a list of objects")
 
         tool_results = d.get("tool_results")
@@ -183,26 +180,9 @@ class Message:
 class CompressionBoundary:
     """Store a compression summary and its archived message boundary"""
 
-    __slots__ = (
-        "compression_type",
-        "id",
-        "model",
-        "round_count",
-        "summary",
-        "through_message_id",
-        "timestamp",
-    )
+    __slots__ = ("compression_type", "id", "model", "round_count", "summary", "through_message_id", "timestamp")
 
-    def __init__(
-        self,
-        summary: str,
-        through_message_id: str,
-        compression_type: str,
-        round_count: int,
-        model: str = "",
-        timestamp: float | None = None,
-        id: str | None = None,
-    ):
+    def __init__(self, summary: str, through_message_id: str, compression_type: str, round_count: int, model: str = "", timestamp: float | None = None, id: str | None = None):
         """Initialize a validated compression boundary"""
         if compression_type not in {"full", "partial"}:
             raise ValueError(f"invalid compression type: {compression_type!r}")
@@ -234,15 +214,7 @@ class CompressionBoundary:
 
     def to_dict(self) -> dict:
         """Serialize the boundary for persisted history"""
-        return {
-            "id": self.id,
-            "timestamp": self.timestamp,
-            "model": self.model,
-            "summary": self.summary,
-            "type": self.compression_type,
-            "through_message_id": self.through_message_id,
-            "round_count": self.round_count,
-        }
+        return {"id": self.id, "timestamp": self.timestamp, "model": self.model, "summary": self.summary, "type": self.compression_type, "through_message_id": self.through_message_id, "round_count": self.round_count}
 
     @classmethod
     def from_dict(cls, data: dict) -> "CompressionBoundary":
@@ -260,15 +232,7 @@ class CompressionBoundary:
         except (TypeError, ValueError) as error:
             raise ValueError(f"invalid compression timestamp: {error}") from error
 
-        return cls(
-            id=record_id,
-            timestamp=timestamp,
-            model=str(data.get("model") or ""),
-            summary=data.get("summary"),
-            compression_type=data.get("type"),
-            through_message_id=data.get("through_message_id"),
-            round_count=data.get("round_count"),
-        )
+        return cls(id=record_id, timestamp=timestamp, model=str(data.get("model") or ""), summary=data.get("summary"), compression_type=data.get("type"), through_message_id=data.get("through_message_id"), round_count=data.get("round_count"))
 
 
 @dataclass(frozen=True, slots=True)

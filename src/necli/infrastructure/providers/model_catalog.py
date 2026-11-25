@@ -2,7 +2,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
-from necli.core.models.usage import input_cost_with_cache as input_cost_with_cache
+from necli.core.models.usage import input_cost_with_cache
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,9 +172,7 @@ MODEL_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
-def _configured_models(
-    *, providers: tuple[Mapping[str, object], ...] = ()
-) -> Iterator[Mapping[str, object]]:
+def _configured_models(*, providers: tuple[Mapping[str, object], ...] = ()) -> Iterator[Mapping[str, object]]:
     """Iterate over models from provider configuration"""
     for provider in providers:
         yield from provider.get("models") or []
@@ -200,9 +198,7 @@ def _numeric_config_value(
     raise TypeError(f"Configuration field {key!r} must contain a number")
 
 
-def _find_configured_model(
-    name: str, *, providers: tuple[Mapping[str, object], ...] = ()
-) -> Mapping[str, object] | None:
+def _find_configured_model(name: str, *, providers: tuple[Mapping[str, object], ...] = ()) -> Mapping[str, object] | None:
     """Find a configured model by identifier or display name"""
     target = name.strip().casefold()
 
@@ -388,9 +384,7 @@ def list_models(*, providers: tuple[Mapping[str, object], ...] = ()) -> list[str
     return sorted(names, key=str.casefold)
 
 
-def get_pricing(
-    model: str, *, providers: tuple[Mapping[str, object], ...] = ()
-) -> tuple[float, float]:
+def get_pricing(model: str, *, providers: tuple[Mapping[str, object], ...] = ()) -> tuple[float, float]:
     """Return configured or fallback token prices for a model"""
     configured_model = _find_configured_model(name=model)
 

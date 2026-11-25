@@ -3,11 +3,11 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+
+import pytest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-
-import pytest
 
 from necli.infrastructure.tools import mcp_client
 
@@ -39,20 +39,14 @@ def test_expired_queued_tool_call_is_never_executed(monkeypatch, scenario):
             pass
 
         async def list_tools(self):
-            return SimpleNamespace(
-                tools=[
-                    SimpleNamespace(name="effect", description="", input_schema={"type": "object"})
-                ]
-            )
+            return SimpleNamespace(tools=[SimpleNamespace(name="effect", description="", input_schema={"type": "object"})])
 
         async def call_tool(self, name, arguments):
             seen.append(arguments["id"])
             if arguments["id"] == "blocking":
                 entered.set()
                 await asyncio.sleep(0.3)
-            return SimpleNamespace(
-                is_error=False, content=[SimpleNamespace(type="text", text="ok")]
-            )
+            return SimpleNamespace(is_error=False, content=[SimpleNamespace(type="text", text="ok")])
 
     monkeypatch.setattr(mcp_client, "StdioServerParameters", Params)
     monkeypatch.setattr(mcp_client, "stdio_client", transport)
@@ -64,14 +58,10 @@ def test_expired_queued_tool_call_is_never_executed(monkeypatch, scenario):
             running = pool.submit(manager.call_tool, "mcp__fixture__effect", {"id": "blocking"}, 2)
             assert entered.wait(2)
             if scenario == "timeout":
-                timed_out = manager.call_tool(
-                    "mcp__fixture__effect", {"id": "must_not_run"}, timeout=0.02
-                )
+                timed_out = manager.call_tool("mcp__fixture__effect", {"id": "must_not_run"}, timeout=0.02)
                 assert timed_out.status == "error" and "TimeoutError" in timed_out.output
             else:
-                waiting = pool.submit(
-                    manager.call_tool, "mcp__fixture__effect", {"id": "must_not_run"}, 2
-                )
+                waiting = pool.submit(manager.call_tool, "mcp__fixture__effect", {"id": "must_not_run"}, 2)
                 time.sleep(0.05)
                 manager.disconnect("fixture")
                 timed_out = waiting.result(timeout=2)
@@ -82,9 +72,7 @@ def test_expired_queued_tool_call_is_never_executed(monkeypatch, scenario):
             manager._submit(asyncio.sleep(0.1), timeout=2)
         assert seen == ["blocking"], seen
         if scenario == "timeout":
-            assert (
-                manager.call_tool("mcp__fixture__effect", {"id": "later"}, timeout=2).status == "ok"
-            )
+            assert manager.call_tool("mcp__fixture__effect", {"id": "later"}, timeout=2).status == "ok"
             assert seen == ["blocking", "later"]
     finally:
         manager.shutdown()

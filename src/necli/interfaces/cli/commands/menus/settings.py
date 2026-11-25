@@ -1,31 +1,29 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-
-from necli.application.frontend.dependencies import FrontendServices
-from necli.core.ports.frontend_settings import PermissionSettings
-from necli.core.ports.user_prompts import UserPromptRepository
-from necli.interfaces.cli.commands.menus.display import (
-    full_blocks_interactive,
-    patch_diff_interactive,
-)
+from necli.interfaces.cli.commands.menus.display import full_blocks_interactive, patch_diff_interactive
 from necli.interfaces.cli.commands.menus.helpers import helpers_interactive
 from necli.interfaces.cli.commands.menus.lang import lang_interactive
 from necli.interfaces.cli.commands.menus.lsp import lsp_interactive
 from necli.interfaces.cli.commands.menus.mcp import mcp_interactive
+from necli.interfaces.cli.commands.menus.memory import memory_interactive
 from necli.interfaces.cli.commands.menus.notifications import notifications_interactive
 from necli.interfaces.cli.commands.menus.params import params_interactive
 from necli.interfaces.cli.commands.menus.prompt import prompt_interactive
 from necli.interfaces.cli.commands.menus.ui_customization import ui_customization_interactive
+from necli.application.frontend.dependencies import FrontendServices
+from necli.core.ports.frontend_settings import PermissionSettings
+from necli.core.ports.user_prompts import UserPromptRepository
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.notifications import DesktopNotifications
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import clip, key_hints, paint, row, spacer
 from necli.interfaces.cli.ui.shell import Shell
-from necli.interfaces.shared.localization import Localization
+from necli.interfaces.cli.ui.notifications import DesktopNotifications
 
 
-def _item_text(label_key: str, hint_key: str, *, localization: Localization) -> tuple[str, str]:
+def _item_text(
+    label_key: str, hint_key: str, *, localization: Localization
+) -> tuple[str, str]:
     """Normalize settings rows and avoid label/hint duplication"""
     label = localization.t(key=label_key).strip()
     hint = localization.t(key=hint_key).strip().rstrip(".。!;").strip()
@@ -123,14 +121,7 @@ class SettingsOverlay(Overlay):
 
     def render(self, width: int) -> str:
         """Render settings sections and entries"""
-        lines = [
-            paint(
-                text=f"⚙︎ {self.ui.localization.t(key='settings.title')}",
-                role="accent",
-                bold=True,
-                settings=self.ui.settings,
-            )
-        ]
+        lines = [paint(text=f"⚙︎ {self.ui.localization.t(key='settings.title')}", role="accent", bold=True, settings=self.ui.settings)]
 
         tabs: list[str] = []
 
@@ -156,9 +147,7 @@ class SettingsOverlay(Overlay):
         lines.append(spacer())
 
         for i, (_action, label_key, hint_key) in enumerate(self._items()):
-            label, hint = _item_text(
-                label_key=label_key, hint_key=hint_key, localization=self.ui.localization
-            )
+            label, hint = _item_text(label_key=label_key, hint_key=hint_key, localization=self.ui.localization)
             lines.append(
                 row(
                     label=label,
@@ -258,9 +247,7 @@ async def _open_action(
     elif action == "lang":
         await lang_interactive(services=services, ui=ui, shell=shell)
     elif action == "notifications":
-        await notifications_interactive(
-            services=services, ui=ui, shell=shell, notifications=notifications
-        )
+        await notifications_interactive(services=services, ui=ui, shell=shell, notifications=notifications)
     elif action == "display_blocks":
         await full_blocks_interactive(services=services, ui=ui, shell=shell)
     elif action == "patch_diff":

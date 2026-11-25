@@ -12,18 +12,18 @@ from typing import Any
 import httpx
 
 from necli.core.json_parser import loads_lenient
+from necli.infrastructure.providers.config import ApiConfiguration
 from necli.core.models.provider_messages import (
     AIMessage,
     AIMessageChunk,
     BaseMessage,
     ToolMessage,
 )
-from necli.core.models.providers import ModelCapabilities, PromptCacheCapability
-from necli.infrastructure.configuration.logger import log_api_raw, logger
-from necli.infrastructure.providers._retry import PermanentAPIError, StreamIncompleteError
-from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.model_catalog import get_pricing
 from necli.infrastructure.providers.stream_response import finalize_openai_chat_stream
+from necli.infrastructure.providers._retry import PermanentAPIError, StreamIncompleteError
+from necli.infrastructure.configuration.logger import log_api_raw, logger
+from necli.core.models.providers import ModelCapabilities, PromptCacheCapability
 
 _SUPPORTED_PROXY_SCHEMES: tuple[str, ...] = ("http://", "https://", "socks5://", "socks5h://")
 
@@ -175,9 +175,7 @@ class BaseProvider:
         if self._credentials_pinned:
             return
 
-        self._api_credentials = self.configuration.get_api_credentials(
-            provider_id=self._provider_id
-        )
+        self._api_credentials = self.configuration.get_api_credentials(provider_id=self._provider_id)
 
     def _get_api_key(self) -> str:
         if not self._api_credentials:
@@ -352,9 +350,7 @@ class BaseProvider:
         if self.configuration is None:
             return
 
-        new_balance = self.configuration.spend_api_credential(
-            provider_id=self._provider_id, key=cred["key"], amount=cost
-        )
+        new_balance = self.configuration.spend_api_credential(provider_id=self._provider_id, key=cred["key"], amount=cost)
 
         if new_balance is not None:
             cred["balance"] = new_balance
@@ -672,9 +668,7 @@ class BaseProvider:
                         continue
                     raw_events.append(chunk)
 
-                    if (
-                        "error" in chunk and isinstance(chunk["error"], dict | str)
-                    ) or sse_event_type == "error":
+                    if ("error" in chunk and isinstance(chunk["error"], dict | str)) or sse_event_type == "error":
                         # Some compatible gateways send `event: error` with a
                         # bare {message, status} object rather than an `error`
                         # wrapper. Without honoring the event name, this would
@@ -703,7 +697,9 @@ class BaseProvider:
                         # The gateway reported a non-retryable model error inside
                         # an HTTP 200 SSE body. Treat it like a non-2xx permanent
                         # error so the outer retry wrapper does not replay it.
-                        raise PermanentAPIError(f"{self._provider_name} stream error: {msg}")
+                        raise PermanentAPIError(
+                            f"{self._provider_name} stream error: {msg}"
+                        )
 
                     choices = chunk.get("choices") or []
                     if not choices:

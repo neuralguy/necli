@@ -1,13 +1,13 @@
-from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
-from typing import Protocol
+from typing import Protocol, Callable, Awaitable
 
-from necli.application.tools.tool_calls import native_tool_calls_to_calls
-from necli.core.models.provider_messages import AIMessage
 from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import Completed, Failed, ModelEvent
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolResult
 from necli.core.ports.model import ModelConversation
+
+from necli.core.models.provider_messages import AIMessage, BaseMessage
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolResult
+from necli.application.tools.tool_calls import native_tool_calls_to_calls
 
 
 @dataclass(frozen=True)
@@ -20,9 +20,7 @@ class LoopStop:
 class ModelRequestPort(Protocol):
     """Request one normalized assistant response"""
 
-    async def request(
-        self, *, schemas: list[ToolDescriptor], iteration: int
-    ) -> AIMessage | LoopStop:
+    async def request(self, *, schemas: list[ToolDescriptor], iteration: int) -> AIMessage | LoopStop:
         """Request a response using the supplied schemas for the current iteration"""
         ...
 
@@ -158,14 +156,10 @@ async def request_stream(
                     consumed = await consumed
 
                 if consumed is False:
-                    return StreamRequestOutcome(
-                        response=None, stop=StreamStop(reason="consumer_stopped")
-                    )
+                    return StreamRequestOutcome(response=None, stop=StreamStop(reason="consumer_stopped"))
 
             if isinstance(event, Failed):
-                return StreamRequestOutcome(
-                    response=None, stop=StreamStop(reason="failed", error=event.error)
-                )
+                return StreamRequestOutcome(response=None, stop=StreamStop(reason="failed", error=event.error))
 
             if isinstance(event, Completed):
                 completed = event
@@ -178,10 +172,7 @@ async def request_stream(
     return StreamRequestOutcome(
         response=AIMessage(
             content=completed.message.content,
-            tool_calls=[
-                {"id": call.id, "name": call.tool_name, "args": call.args}
-                for call in completed.message.tool_calls
-            ],
+            tool_calls=[{"id": call.id, "name": call.tool_name, "args": call.args} for call in completed.message.tool_calls],
             usage_metadata=asdict(completed.usage),
             response_metadata=dict(completed.metadata),
         ),
@@ -209,14 +200,10 @@ class ModelToolLoop:
             if stop is not None:
                 return LoopOutcome(response=response, iterations=iteration, stop_reason=stop.reason)
 
-            request = await profile.model.request(
-                schemas=catalog.get_schemas(), iteration=iteration
-            )
+            request = await profile.model.request(schemas=catalog.get_schemas(), iteration=iteration)
 
             if isinstance(request, LoopStop):
-                return LoopOutcome(
-                    response=response, iterations=iteration, stop_reason=request.reason
-                )
+                return LoopOutcome(response=response, iterations=iteration, stop_reason=request.reason)
 
             response = request
             profile.conversation.append_assistant(response=response)
@@ -240,11 +227,10 @@ class ModelToolLoop:
                 stop = profile.policy.after_tools(response=response, calls=calls, results=results)
 
                 if stop is not None:
-                    return LoopOutcome(
-                        response=response, iterations=iteration, stop_reason=stop.reason
-                    )
+                    return LoopOutcome(response=response, iterations=iteration, stop_reason=stop.reason)
 
             else:
                 profile.conversation.append_assistant_only(response=response)
+
 
         return LoopOutcome(response=response, iterations=iteration, stop_reason="budget")

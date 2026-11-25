@@ -33,11 +33,12 @@ from necli.application.workspace_context import resolve_path
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
+from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.tools.files.docx_tool import read_docx_compact
 from necli.infrastructure.tools.files.pptx_tool import read_pptx_compact
-from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.core.models.tools import ToolCall, ToolResult
 
 _TABLE_HEAD_ROWS = 100
 _TABLE_TAIL_ROWS = 50
@@ -308,12 +309,7 @@ def _read_file_content(
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Assess a read-only filesystem operation"""
     path = call.args["path"]
-    return PermissionRequest(
-        risk=RiskAssessment(level="read_only", facts=("Reads filesystem content",)),
-        operation="read",
-        resources=(path,),
-        parameters={"path": path},
-    )
+    return PermissionRequest(risk=RiskAssessment(level="read_only", facts=("Reads filesystem content",)), operation="read", resources=(path,), parameters={"path": path})
 
 
 def read(call: ToolCall) -> ToolResult:
@@ -362,11 +358,7 @@ def read(call: ToolCall) -> ToolResult:
             full_content=True,
             result_kind="file_content",
             data={"path": path_str},
-            effects=(
-                ResourceEffect(
-                    kind="read", resource=path_str, metadata={"resource_type": "filesystem"}
-                ),
-            ),
+            effects=(ResourceEffect(kind="read", resource=path_str, metadata={"resource_type": "filesystem"}),),
         )
 
     suffix = path.suffix.lower()
@@ -392,11 +384,7 @@ def read(call: ToolCall) -> ToolResult:
             full_content=True,
             result_kind="file_content",
             data={"path": path_str},
-            effects=(
-                ResourceEffect(
-                    kind="read", resource=path_str, metadata={"resource_type": "filesystem"}
-                ),
-            ),
+            effects=(ResourceEffect(kind="read", resource=path_str, metadata={"resource_type": "filesystem"}),),
         )
 
     result = _read_file_content(
@@ -427,35 +415,14 @@ TOOL = RegisteredTool(
         input_schema={
             "type": "object",
             "properties": {
-                "path": {
-                    "type": "string",
-                    "minLength": 1,
-                    "pattern": r"\S",
-                    "description": "Absolute or working-directory-relative file or directory path",
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Maximum lines to read with a default of 1000",
-                    "default": 1000,
-                },
-                "offset": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "One-based starting line with a default of 1",
-                    "default": 1,
-                },
+                "path": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Absolute or working-directory-relative file or directory path"},
+                "limit": {"type": "integer", "minimum": 1, "description": "Maximum lines to read with a default of 1000", "default": 1000},
+                "offset": {"type": "integer", "minimum": 1, "description": "One-based starting line with a default of 1", "default": 1},
             },
             "required": ["path"],
             "additionalProperties": False,
         },
-        policy=ToolPolicy(
-            allowed_modes=frozenset(AgentMode),
-            scheduling="parallel_safe",
-            stream_phase="inline",
-            read_only=True,
-            allowed_roles=frozenset({"implementer", "scout", "verifier", "mentor"}),
-        ),
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implementer", "scout", "verifier", "mentor"})),
         category="files",
         result_kind="file_content",
     ),

@@ -12,16 +12,12 @@ import websockets
 from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import InvalidStatus
 
-from necli.core.models.provider_definitions import ApiProviderDefinition
-from necli.core.models.provider_messages import AIMessage, AIMessageChunk, BaseMessage
-from necli.infrastructure.configuration.logger import log_api_raw, logger
-from necli.infrastructure.providers.base import (
-    BaseProvider,
-    _format_api_error,
-    _RetryableStreamError,
-)
+from necli.infrastructure.providers.base import BaseProvider, _format_api_error, _RetryableStreamError
 from necli.infrastructure.providers.chatgpt.auth import CHATGPT_RESPONSES_URL, get_chatgpt_access
+from necli.core.models.provider_messages import AIMessage, AIMessageChunk, BaseMessage
+from necli.core.models.provider_definitions import ApiProviderDefinition
 from necli.infrastructure.providers.chatgpt.usage import schedule_chatgpt_usage_refresh
+from necli.infrastructure.configuration.logger import log_api_raw, logger
 
 
 class _ResponsesWebSocket:

@@ -3,36 +3,22 @@ from dataclasses import asdict
 from types import MappingProxyType
 from typing import Any
 
-from necli.core.models.provider_definitions import ApiModelInfo, ApiProviderDefinition
-from necli.core.models.providers import (
-    AuthFlow,
-    ModelConfigurationView,
-    PromptCacheCapability,
-    ProviderAction,
-    ProviderCapabilities,
-    ProviderCommand,
-    ProviderDescriptor,
-    ProviderTemplate,
-    ProviderView,
-    UsageSnapshot,
-)
 from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.model_discovery import ModelDiscoveryService
-from necli.infrastructure.providers.provider_plugins import ProviderPluginRegistry
+from necli.core.models.provider_definitions import ApiModelInfo, ApiProviderDefinition
 from necli.infrastructure.providers.registry import ProviderRegistry
+from necli.infrastructure.providers.provider_plugins import ProviderPluginRegistry
+from necli.core.models.providers import (
+    AuthFlow, ModelConfigurationView, ProviderAction, ProviderCapabilities,
+    ProviderCommand, ProviderDescriptor, ProviderTemplate, ProviderView,
+    PromptCacheCapability, UsageSnapshot,
+)
 
 
 class ProviderAdminAdapter:
     """Adapt configuration and plugin operations to neutral management data"""
 
-    def __init__(
-        self,
-        *,
-        configuration: ApiConfiguration,
-        registry: ProviderRegistry,
-        plugins: ProviderPluginRegistry,
-        discovery: ModelDiscoveryService,
-    ) -> None:
+    def __init__(self, *, configuration: ApiConfiguration, registry: ProviderRegistry, plugins: ProviderPluginRegistry, discovery: ModelDiscoveryService) -> None:
         """Store the configuration, provider registry, plugin registry, and catalog synchronization service"""
         self._configuration = configuration
         self._registry = registry
@@ -74,12 +60,7 @@ class ProviderAdminAdapter:
         elif definition.requires_auth and plugin.auth_kind != "none":
             status = "authentication_required"
 
-        return AuthFlow(
-            provider_id=provider_id,
-            authenticated=authenticated,
-            status=status,
-            details=MappingProxyType(details),
-        )
+        return AuthFlow(provider_id=provider_id, authenticated=authenticated, status=status, details=MappingProxyType(details))
 
     def get_provider(self, provider_id: str) -> ProviderView | None:
         """Build a configured view using the owning plugin capabilities"""
@@ -113,67 +94,28 @@ class ProviderAdminAdapter:
             auth_kind = plugin.auth_kind
 
         capabilities = ProviderCapabilities(
-            auth_kind=auth_kind,
-            model_discovery=plugin.supports_discovery(definition=definition),
-            usage_reporting=plugin.usage is not None,
-            configurable=plugin.configurable,
-            composite=plugin.composite,
-            prompt_cache=PromptCacheCapability.EXPLICIT,
-            streaming=definition.streaming,
-            native_tools=True,
+            auth_kind=auth_kind, model_discovery=plugin.supports_discovery(definition=definition),
+            usage_reporting=plugin.usage is not None, configurable=plugin.configurable,
+            composite=plugin.composite, prompt_cache=PromptCacheCapability.EXPLICIT,
+            streaming=definition.streaming, native_tools=True,
         )
-        actions = [
-            ProviderAction(id="models", label="Models"),
-            ProviderAction(id="streaming", label="Streaming"),
-        ]
+        actions = [ProviderAction(id="models", label="Models"), ProviderAction(id="streaming", label="Streaming")]
 
         if plugin.configurable:
-            actions.extend(
-                (
-                    ProviderAction(id="edit", label="Edit"),
-                    ProviderAction(id="remove", label="Remove"),
-                )
-            )
+            actions.extend((ProviderAction(id="edit", label="Edit"), ProviderAction(id="remove", label="Remove")))
 
         if plugin.auth_kind == "api_key":
-            actions.extend(
-                (
-                    ProviderAction(id="credentials", label="Credentials"),
-                    ProviderAction(id="prompt_cache", label="Prompt cache"),
-                )
-            )
+            actions.extend((ProviderAction(id="credentials", label="Credentials"), ProviderAction(id="prompt_cache", label="Prompt cache")))
         elif plugin.auth_kind == "oauth":
-            actions.extend(
-                (
-                    ProviderAction(id="authenticate", label="Connect"),
-                    ProviderAction(id="disconnect", label="Disconnect", enabled=auth.authenticated),
-                )
-            )
+            actions.extend((ProviderAction(id="authenticate", label="Connect"), ProviderAction(id="disconnect", label="Disconnect", enabled=auth.authenticated)))
 
         return ProviderView(
-            descriptor=ProviderDescriptor(
-                id=definition.id, name=definition.name, capabilities=capabilities
-            ),
-            enabled=definition.enabled,
-            base_url=definition.base_url,
-            models=tuple(
-                ModelConfigurationView(
-                    provider_id=provider_id,
-                    model_id=model.id,
-                    display_name=model.display_name,
-                    context_window=model.context_window,
-                    input_price=model.input_price,
-                    output_price=model.output_price,
-                )
-                for model in definition.models
-            ),
-            default_model=definition.default_model,
-            streaming=definition.streaming,
-            prompt_cache=prompt_cache,
-            prompt_cache_default=plugin.prompt_cache_default,
-            authenticated=auth.authenticated,
-            status=auth.status,
-            actions=tuple(actions),
+            descriptor=ProviderDescriptor(id=definition.id, name=definition.name, capabilities=capabilities),
+            enabled=definition.enabled, base_url=definition.base_url,
+            models=tuple(ModelConfigurationView(provider_id=provider_id, model_id=model.id, display_name=model.display_name, context_window=model.context_window, input_price=model.input_price, output_price=model.output_price) for model in definition.models),
+            default_model=definition.default_model, streaming=definition.streaming,
+            prompt_cache=prompt_cache, prompt_cache_default=plugin.prompt_cache_default,
+            authenticated=auth.authenticated, status=auth.status, actions=tuple(actions),
             configuration=MappingProxyType(asdict(obj=definition)),
         )
 
@@ -182,12 +124,7 @@ class ProviderAdminAdapter:
         current = self._registry.get_definition(provider_id=command.provider_id)
 
         if current is None:
-            current = ApiProviderDefinition(
-                id=command.provider_id,
-                name=command.provider_id,
-                type="openai_compatible",
-                base_url="",
-            )
+            current = ApiProviderDefinition(id=command.provider_id, name=command.provider_id, type="openai_compatible", base_url="")
 
         values = asdict(obj=current)
         values.pop("id")
@@ -217,17 +154,7 @@ class ProviderAdminAdapter:
 
     def discover_models(self, provider_id: str) -> tuple[ModelConfigurationView, ...]:
         """Retrieve neutral model information from the provider catalog"""
-        return tuple(
-            ModelConfigurationView(
-                provider_id=provider_id,
-                model_id=model["id"],
-                display_name=model["display_name"],
-                context_window=model["context_window"],
-                input_price=model["input_price"],
-                output_price=model["output_price"],
-            )
-            for model in self._discovery.discover_models(provider_id=provider_id)
-        )
+        return tuple(ModelConfigurationView(provider_id=provider_id, model_id=model["id"], display_name=model["display_name"], context_window=model["context_window"], input_price=model["input_price"], output_price=model["output_price"]) for model in self._discovery.discover_models(provider_id=provider_id))
 
     def get_usage(self, provider_id: str) -> UsageSnapshot:
         """Return cached plugin usage or configured credential balances"""
@@ -247,17 +174,13 @@ class ProviderAdminAdapter:
 
     def set_prompt_cache(self, provider_id: str, enabled: bool) -> bool:
         """Update configured prompt caching"""
-        changed = self._configuration.set_provider_prompt_cache(
-            provider_id=provider_id, enabled=enabled
-        )
+        changed = self._configuration.set_provider_prompt_cache(provider_id=provider_id, enabled=enabled)
         self._registry.reload_providers()
         return changed
 
     def set_streaming(self, provider_id: str, enabled: bool) -> bool:
         """Update configured streaming"""
-        changed = self._configuration.set_provider_streaming(
-            provider_id=provider_id, enabled=enabled
-        )
+        changed = self._configuration.set_provider_streaming(provider_id=provider_id, enabled=enabled)
         self._registry.reload_providers()
         return changed
 
@@ -318,9 +241,7 @@ class ProviderAdminAdapter:
 
         return self.get_usage(provider_id=provider_id)
 
-    def subscribe_usage(
-        self, provider_id: str, listener: Callable[[UsageSnapshot], None]
-    ) -> Callable[[], None]:
+    def subscribe_usage(self, provider_id: str, listener: Callable[[UsageSnapshot], None]) -> Callable[[], None]:
         """Subscribe to plugin usage using neutral snapshots"""
         definition = self._registry.get_definition(provider_id=provider_id)
 
@@ -382,21 +303,12 @@ class ProviderAdminAdapter:
         elif command.action == "credential_add":
             self._configuration.add_api_credential(provider_id=provider_id, **values)
         elif command.action == "credential_remove":
-            self._configuration.remove_api_credential(
-                provider_id=provider_id, index=values["index"]
-            )
+            self._configuration.remove_api_credential(provider_id=provider_id, index=values["index"])
         elif command.action == "credential_main":
-            self._configuration.set_main_api_credential(
-                provider_id=provider_id, index=values["index"]
-            )
+            self._configuration.set_main_api_credential(provider_id=provider_id, index=values["index"])
         elif command.action == "credential_update":
             index = values.pop("index")
-            setters = {
-                "name": self._configuration.set_api_credential_name,
-                "proxy": self._configuration.update_api_credential_proxy,
-                "balance": self._configuration.set_api_credential_balance,
-                "rpm": self._configuration.set_api_credential_rpm,
-            }
+            setters = {"name": self._configuration.set_api_credential_name, "proxy": self._configuration.update_api_credential_proxy, "balance": self._configuration.set_api_credential_balance, "rpm": self._configuration.set_api_credential_rpm}
 
             for name, value in values.items():
                 setters[name](provider_id=provider_id, index=index, **{name: value})
@@ -404,9 +316,7 @@ class ProviderAdminAdapter:
         elif command.action == "model_add":
             self._configuration.add_model_to_provider(provider_id=provider_id, **values)
         elif command.action == "model_remove":
-            self._configuration.remove_model_from_provider(
-                provider_id=provider_id, model_id=values["model_id"]
-            )
+            self._configuration.remove_model_from_provider(provider_id=provider_id, model_id=values["model_id"])
         elif command.action == "template_create":
             template_id = values.pop("template_id")
             template = next(template for template in self.templates() if template.id == template_id)
@@ -416,9 +326,7 @@ class ProviderAdminAdapter:
             defaults.setdefault("base_url", template.base_url)
             defaults.setdefault("provider_type", template.provider_type)
             defaults.setdefault("api_format", template.api_format)
-            return self.update_provider(
-                command=ProviderCommand(provider_id=provider_id, values=defaults)
-            )
+            return self.update_provider(command=ProviderCommand(provider_id=provider_id, values=defaults))
         elif command.action == "ephemeral":
             api_key = values.pop("api_key", "")
             values["type"] = values.pop("provider_type", "openai_compatible")

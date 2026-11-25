@@ -1,14 +1,7 @@
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from necli.core.models.providers import (
-    AuthFlow,
-    ModelConfigurationView,
-    ProviderCommand,
-    ProviderTemplate,
-    ProviderView,
-    UsageSnapshot,
-)
+from necli.core.models.providers import AuthFlow, ModelConfigurationView, ProviderCommand, ProviderTemplate, ProviderView, UsageSnapshot
 
 
 class ProviderAdminPort(Protocol):
@@ -65,9 +58,7 @@ class ProviderAdminPort(Protocol):
     async def refresh_usage(self, provider_id: str, force: bool = False) -> UsageSnapshot:
         """Refresh provider usage information"""
 
-    def subscribe_usage(
-        self, provider_id: str, listener: Callable[[UsageSnapshot], None]
-    ) -> Callable[[], None]:
+    def subscribe_usage(self, provider_id: str, listener: Callable[[UsageSnapshot], None]) -> Callable[[], None]:
         """Subscribe to provider usage updates"""
 
     def schedule_usage_refresh(self, provider_id: str, force: bool = False) -> None:

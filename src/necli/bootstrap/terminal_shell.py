@@ -4,12 +4,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from necli.core.ports.frontend_settings import DisplaySettings
-from necli.core.ports.settings import SettingsPort
 from necli.infrastructure.clipboard import read_pillow_clipboard_image
 from necli.infrastructure.latex import convert_latex_fragment
+from necli.core.ports.settings import SettingsPort
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.shell import Shell
-from necli.interfaces.shared.localization import Localization
 
 
 def bind_terminal_shell(

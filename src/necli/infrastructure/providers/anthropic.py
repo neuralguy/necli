@@ -15,7 +15,8 @@ try:
 except ImportError:
     aiohttp = None
 
-from necli.core.models.provider_definitions import ApiProviderDefinition
+from necli.infrastructure.providers.base import BaseProvider, _RetryableStreamError
+from necli.infrastructure.providers.config import ApiConfiguration
 from necli.core.models.provider_messages import (
     AIMessage,
     AIMessageChunk,
@@ -24,10 +25,9 @@ from necli.core.models.provider_messages import (
     SystemMessage,
     ToolMessage,
 )
-from necli.infrastructure.configuration.logger import log_api_raw, logger
-from necli.infrastructure.providers.base import BaseProvider, _RetryableStreamError
-from necli.infrastructure.providers.config import ApiConfiguration
+from necli.core.models.provider_definitions import ApiProviderDefinition
 from necli.infrastructure.providers.stream_response import finalize_anthropic_stream
+from necli.infrastructure.configuration.logger import log_api_raw, logger
 
 _AIOHTTP_AVAILABLE = aiohttp is not None
 
@@ -1030,8 +1030,7 @@ class AnthropicProvider(BaseProvider):
 def create_anthropic_provider(
     definition: ApiProviderDefinition,
     model_id: str,
-    *,
-    configuration: ApiConfiguration,
+    *, configuration: ApiConfiguration,
     **kwargs: Any,
 ) -> AnthropicProvider:
     api_key = configuration.get_api_key(provider_id=definition.id)

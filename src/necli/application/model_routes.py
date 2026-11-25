@@ -30,11 +30,7 @@ class ModelRouteResolver:
 
         provider = self._providers.get_provider(provider_id=provider_id)
 
-        if (
-            provider is None
-            or not provider.enabled
-            or not any(model.model_id == model_id for model in provider.models)
-        ):
+        if provider is None or not provider.enabled or not any(model.model_id == model_id for model in provider.models):
             return None
 
         return ModelRoute(provider_id=provider_id, model_id=model_id)
@@ -52,14 +48,10 @@ class ModelRouteResolver:
         """Report whether an action uses the helper model"""
         return bool(self._settings.get(key=f"helper_{action}", default=False))
 
-    def effective_action_route(
-        self, action: str, main_provider: str, main_model: str
-    ) -> ModelRoute:
+    def effective_action_route(self, action: str, main_provider: str, main_model: str) -> ModelRoute:
         """Resolve the selected model route for an action"""
         if self.action_uses_helper(action=action):
-            return self.effective_route(
-                kind="helper", main_provider=main_provider, main_model=main_model
-            )
+            return self.effective_route(kind="helper", main_provider=main_provider, main_model=main_model)
 
         return ModelRoute(provider_id=main_provider, model_id=main_model)
 

@@ -2,19 +2,14 @@ from __future__ import annotations
 
 import json
 
-from necli.application.sessions.session import Session
-from necli.application.sessions.transcript import (
-    deserialize_tool_result,
-    message_tool_calls,
-    pair_tool_results,
-    parse_tool_results,
-)
+from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.core.models.session import Message
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.tokens import TokenCounter
-from necli.interfaces.cli.ui.configuration.i18n import format_duration
-from necli.interfaces.cli.ui.formatting import format_tokens
+from necli.application.sessions.session import Session
 from necli.interfaces.shared.time import format_local
+from necli.application.sessions.transcript import deserialize_tool_result, message_tool_calls, parse_tool_results, pair_tool_results
+from necli.interfaces.cli.ui.formatting import format_tokens
 
 
 def _fence(text: str, language: str = "") -> str:
@@ -48,8 +43,11 @@ def _assistant_meta(message: Message) -> str:
     token_parts: list[str] = []
 
     if input_tokens:
+
         if cache_tokens:
-            token_parts.append(f"↑c{format_tokens(n=cache_tokens)}/{format_tokens(n=input_tokens)}")
+            token_parts.append(
+                f"↑c{format_tokens(n=cache_tokens)}/{format_tokens(n=input_tokens)}"
+            )
         else:
             token_parts.append(f"↑{format_tokens(n=input_tokens)}")
 
@@ -117,6 +115,7 @@ def build_export_markdown(session: Session) -> str:
 
     for message in session.messages:
         if message.role == "user":
+
             if message.content.startswith("[BACKGROUND WORK FINISHED]"):
                 continue
 
@@ -136,7 +135,9 @@ def build_export_markdown(session: Session) -> str:
             continue
 
         if message.tool_results:
-            results = [deserialize_tool_result(d=result) for result in message.tool_results]
+            results = [
+                deserialize_tool_result(d=result) for result in message.tool_results
+            ]
         else:
             results = parse_tool_results(text=message.content)
 

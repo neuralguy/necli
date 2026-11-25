@@ -14,6 +14,8 @@ _SESSION: dict[str, Decision] = {}
 _LOCK = threading.RLock()
 
 
+
+
 @synchronized(_LOCK)
 def _forever_all() -> dict[str, Decision]:
     """Read valid permanent permission decisions"""
@@ -32,6 +34,8 @@ def _set_forever(tool: str, decision: Decision) -> None:
     else:
         all_[tool] = decision
     config.set_value(key="tool_permissions", value=all_)
+
+
 
 
 @synchronized(_LOCK)

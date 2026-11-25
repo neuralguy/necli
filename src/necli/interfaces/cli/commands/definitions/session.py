@@ -1,14 +1,13 @@
 import asyncio
 
-from rich.markup import escape
-
 from necli.interfaces.cli.commands.definitions.contracts import CommandContext, SlashResult
 from necli.interfaces.cli.commands.export import build_export_markdown
-from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank, print_static
 from necli.interfaces.cli.ui.clipboard_copy import copy_to_clipboard
+from necli.interfaces.cli.ui.menu import select_session_menu
+from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank, print_static
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
-from necli.interfaces.cli.ui.menu import select_session_menu
+from rich.markup import escape
 
 
 async def new(context: CommandContext) -> SlashResult:
@@ -44,11 +43,8 @@ async def sessions(context: CommandContext) -> SlashResult:
         return SlashResult()
 
     choice = await select_session_menu(
-        sessions=saved,
-        current_id=context.session.id,
-        shell=context.shell,
-        ui=context.shell.ui,
-        pinned=context.services.pinned,
+        sessions=saved, current_id=context.session.id, shell=context.shell,
+        ui=context.shell.ui, pinned=context.services.pinned,
     )
 
     if choice is None or saved[choice]["id"] == context.session.id:
@@ -66,16 +62,12 @@ async def export(context: CommandContext) -> SlashResult:
 
     if error:
         ensure_static_blank()
-        print_static(
-            renderable=f"[{theme_color(role='error')}]✗ {escape(tr(key='export.failed', err=error))}[/{theme_color(role='error')}]"
-        )
+        print_static(renderable=f"[{theme_color(role='error')}]✗ {escape(tr(key='export.failed', err=error))}[/{theme_color(role='error')}]")
         ensure_static_blank()
         return SlashResult()
 
     ensure_static_blank()
-    print_static(
-        renderable=f"[{theme_color(role='success')}]✓ {escape(tr(key='export.saved'))}[/{theme_color(role='success')}]"
-    )
+    print_static(renderable=f"[{theme_color(role='success')}]✓ {escape(tr(key='export.saved'))}[/{theme_color(role='success')}]")
     ensure_static_blank()
     return SlashResult()
 

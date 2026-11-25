@@ -17,24 +17,11 @@ from necli.infrastructure.tools.web.image_search import TOOL as IMAGE_SEARCH
 from necli.infrastructure.tools.web.web_fetch import TOOL as WEB_FETCH
 from necli.infrastructure.tools.web.web_search import TOOL as WEB_SEARCH
 
+
 _BUILTINS = (
-    SHELL,
-    READ,
-    GREP,
-    CREATE_FILE,
-    PATCH_FILE,
-    WEB_SEARCH,
-    WEB_FETCH,
-    IMAGE_SEARCH,
-    SUBAGENT,
-    POLL,
-    PLAN,
-    SKILL,
-    MEMORY,
-    DOCX,
-    PPTX,
-    LSP_REFERENCES,
-    EXPAND_TOOL_RESULT,
+    SHELL, READ, GREP, CREATE_FILE, PATCH_FILE, WEB_SEARCH, WEB_FETCH,
+    IMAGE_SEARCH, SUBAGENT, POLL, PLAN, SKILL, MEMORY, DOCX, PPTX,
+    LSP_REFERENCES, EXPAND_TOOL_RESULT,
 )
 
 

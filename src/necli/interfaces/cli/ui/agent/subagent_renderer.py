@@ -1,12 +1,12 @@
 from rich.text import Text
 
-from necli.interfaces.cli.ui.agent.tool_read_model import tool_title_arg
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.text_layout import clip_visible, visible_width
 from necli.interfaces.shared.formatting import format_tokens
+from necli.interfaces.cli.ui.agent.tool_read_model import tool_title_arg
 
 
 def tool_activity(*, call):
@@ -51,16 +51,11 @@ def tool_activity(*, call):
     return hint, emoji
 
 
-def execution_lines(
-    *, buffer, width: int, full: bool = False, wrap_text, scan_group, argument_lines
-):
+def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_group, argument_lines):
     """Build compact or full execution history from a subagent read model"""
     width = max(20, width)
     out = [Text("Task", style=f"bold {t(role='accent')}")]
-    out.extend(
-        Text(f"  {line}", style=t(role="fg_primary"))
-        for line in wrap_text(text=buffer.prompt.strip() or "(empty)", width=width)
-    )
+    out.extend(Text(f"  {line}", style=t(role="fg_primary")) for line in wrap_text(text=buffer.prompt.strip() or "(empty)", width=width))
     responses = dict(buffer.response_history)
 
     if buffer.streaming_text.strip():
@@ -81,10 +76,7 @@ def execution_lines(
             else:
                 response_style = t(role="dim_text")
 
-            out.extend(
-                Text(f"  {line}", style=response_style)
-                for line in wrap_text(text=response, width=max(12, width - 2))
-            )
+            out.extend(Text(f"  {line}", style=response_style) for line in wrap_text(text=response, width=max(12, width - 2)))
 
         index = 0
 
@@ -92,11 +84,7 @@ def execution_lines(
             group_end = index
 
             if not full:
-                while (
-                    group_end < len(events)
-                    and events[group_end].tool_name in ("read", "grep")
-                    and events[group_end].status == "done"
-                ):
+                while group_end < len(events) and events[group_end].tool_name in ("read", "grep") and events[group_end].status == "done":
                     group_end += 1
 
             if group_end - index >= 2:
@@ -124,10 +112,7 @@ def execution_lines(
                 out.append(Text(f"  {mark} {event.emoji} {label}", style=style))
 
                 if event.command:
-                    out.extend(
-                        Text(f"    {line}", style=t(role="dim_text"))
-                        for line in wrap_text(text=event.command, width=max(12, width - 4))
-                    )
+                    out.extend(Text(f"    {line}", style=t(role="dim_text")) for line in wrap_text(text=event.command, width=max(12, width - 4)))
 
                 arguments = []
 
@@ -136,24 +121,14 @@ def execution_lines(
 
                 if arguments:
                     out.append(Text("    Arguments", style=f"bold {t(role='accent')}"))
-                    out.extend(
-                        Text(f"      {line}", style=t(role="dim_text")) for line in arguments
-                    )
+                    out.extend(Text(f"      {line}", style=t(role="dim_text")) for line in arguments)
 
                 if event.full_output:
                     out.append(Text("    Output", style=f"bold {t(role='accent')}"))
-                    out.extend(
-                        Text(f"      {line}", style=t(role="fg_primary"))
-                        for line in wrap_text(text=event.full_output, width=max(12, width - 6))
-                    )
+                    out.extend(Text(f"      {line}", style=t(role="fg_primary")) for line in wrap_text(text=event.full_output, width=max(12, width - 6)))
 
                 if event.status != "running":
-                    out.append(
-                        Text(
-                            f"    {format_duration(seconds=event.elapsed, decimal_seconds=True)}",
-                            style="dim",
-                        )
-                    )
+                    out.append(Text(f"    {format_duration(seconds=event.elapsed, decimal_seconds=True)}", style="dim"))
 
                 continue
 
@@ -187,10 +162,7 @@ def execution_lines(
 
     if buffer.error:
         out.append(Text(""))
-        out.extend(
-            Text(f"Error: {line}", style=t(role="error"))
-            for line in wrap_text(text=buffer.error, width=width)
-        )
+        out.extend(Text(f"Error: {line}", style=t(role="error")) for line in wrap_text(text=buffer.error, width=width))
 
     if len(out) <= 2:
         out.append(Text(f"  {tr(key='subagent.no_output')}", style="dim"))
@@ -250,25 +222,17 @@ class SubagentRenderer:
             return Text(text=text, style="dim")
 
         if buffer.status == "error":
-            return Text(
-                text=f"error — {clip_visible(s=buffer.error or 'unknown', width=80)}",
-                style=t(role="error"),
-            )
+            return Text(text=f"error — {clip_visible(s=buffer.error or 'unknown', width=80)}", style=t(role="error"))
 
         if buffer.status == "streaming":
             lines = buffer.streaming_text.count("\n") + 1
-            return Text(
-                text=f"iter {buffer.iteration + 1} — streaming ({lines} lines)", style="dim"
-            )
+            return Text(text=f"iter {buffer.iteration + 1} — streaming ({lines} lines)", style="dim")
 
         if buffer.status == "tools" and buffer.tool_events:
             event = buffer.tool_events[-1]
 
             if event.status == "running":
-                return Text(
-                    text=f"iter {buffer.iteration + 1} — {event.emoji} {event.tool_name} {clip_visible(s=event.command, width=48)}",
-                    style=t(role="magenta"),
-                )
+                return Text(text=f"iter {buffer.iteration + 1} — {event.emoji} {event.tool_name} {clip_visible(s=event.command, width=48)}", style=t(role="magenta"))
 
         if buffer.status == "queued":
             return Text(text=tr(key="subagent.queued"), style="dim")
@@ -315,19 +279,14 @@ class SubagentRenderer:
         wrapped = wrap_words(text=buffer.prompt.strip(), width=width - 2)
 
         for line in wrapped[:prompt_lines]:
-            lines.append(
-                Text(text=f"  {clip_visible(s=line, width=max(0, width - 2))}", style="dim")
-            )
+            lines.append(Text(text=f"  {clip_visible(s=line, width=max(0, width - 2))}", style="dim"))
 
         action = Text(text="  ")
         action.append_text(text=self.action_line())
         trail = self.emoji_trail(budget=width - visible_width(s=action.plain) - 1)
 
         if trail.plain:
-            action.append(
-                text=" "
-                * max(1, width - visible_width(s=action.plain) - visible_width(s=trail.plain))
-            )
+            action.append(text=" " * max(1, width - visible_width(s=action.plain) - visible_width(s=trail.plain)))
             action.append_text(text=trail)
 
         lines.append(action)

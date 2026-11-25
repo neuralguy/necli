@@ -5,8 +5,8 @@ from traceback import format_exception
 from typing import TYPE_CHECKING
 
 from necli.core.models.update import UpdateInfo
-from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.update import UpdateService
+from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlays import select_menu
 
@@ -14,9 +14,7 @@ if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 
 
-async def offer_update(
-    info: UpdateInfo, *, updates: UpdateService, shell: Shell, ui: UiDependencies
-) -> None:
+async def offer_update(info: UpdateInfo, *, updates: UpdateService, shell: Shell, ui: UiDependencies) -> None:
     """Present and handle the update choices"""
     for line in info.commits:
         shell.print_static(renderable=f"  · {line}")
@@ -40,9 +38,7 @@ async def offer_update(
 
     ok, detail = await asyncio.to_thread(updates.apply_update, branch=info.branch)
     if ok and not detail:
-        shell.print_static(
-            renderable=ui.localization.t(key="update.updated", short=info.remote_sha[:7])
-        )
+        shell.print_static(renderable=ui.localization.t(key="update.updated", short=info.remote_sha[:7]))
         return
 
     if ok and detail == "sync_failed":
@@ -77,14 +73,9 @@ async def startup_check(
         return
     except Exception as error:
         diagnostics.record(
-            level="warning",
-            event_name="cli.update.check_failed",
+            level="warning", event_name="cli.update.check_failed",
             message="Update check failed",
-            values={
-                "error": str(error),
-                "error_type": type(error).__name__,
-                "traceback": "".join(format_exception(error)),
-            },
+            values={"error": str(error), "error_type": type(error).__name__, "traceback": "".join(format_exception(error))},
         )
         return
 
@@ -95,12 +86,7 @@ async def startup_check(
         await offer_update(info=info, updates=updates, shell=shell, ui=ui)
     except Exception as error:
         diagnostics.record(
-            level="warning",
-            event_name="cli.update.offer_failed",
+            level="warning", event_name="cli.update.offer_failed",
             message="Update offer failed",
-            values={
-                "error": str(error),
-                "error_type": type(error).__name__,
-                "traceback": "".join(format_exception(error)),
-            },
+            values={"error": str(error), "error_type": type(error).__name__, "traceback": "".join(format_exception(error))},
         )

@@ -35,18 +35,12 @@ def _status_of(cfg: dict, live_for_cfg: list[dict], *, ui: UiDependencies) -> tu
         return "●", "success", facts_line(text, rss)
 
     if errored:
-        return (
-            "✗",
-            "error",
-            ui.localization.t(key="lsp.status_error", msg=str(errored[0].get("error", ""))[:40]),
-        )
+        return "✗", "error", ui.localization.t(key="lsp.status_error", msg=str(errored[0].get("error", ""))[:40])
 
     return "·", "dim", ui.localization.t(key="lsp.status_lazy")
 
 
-async def _detail(
-    *, service: IntegrationService, server_id: str, shell: Shell, ui: UiDependencies
-) -> None:
+async def _detail(*, service: IntegrationService, server_id: str, shell: Shell, ui: UiDependencies) -> None:
     """Open actions and runtime details for one configured server"""
     while True:
         cfg = next((item for item in service.lsp_configs() if item.get("id") == server_id), None)
@@ -56,64 +50,29 @@ async def _detail(
         live = [value for value in service.lsp_status() if value["id"].startswith(f"{server_id}@")]
         enabled = bool(cfg.get("enabled", True))
         facts = [
-            facts_line(
-                f"{ui.localization.t(key='lsp.label_command')} {cfg.get('command', '')}",
-                " ".join(cfg.get("args", [])),
-            ),
+            facts_line(f"{ui.localization.t(key='lsp.label_command')} {cfg.get('command', '')}", " ".join(cfg.get("args", []))),
             f"{ui.localization.t(key='lsp.label_extensions')} {', '.join(cfg.get('extensions', []))}",
         ]
         if live:
             facts.extend(
-                facts_line(
-                    str(value["id"]),
-                    f"pid={value.get('pid')}",
-                    f"rss={_fmt_rss(kb=value.get('rss_kb'))}",
-                    f"status={value['status']}",
-                    str(value.get("error") or ""),
-                )
+                facts_line(str(value["id"]), f"pid={value.get('pid')}", f"rss={_fmt_rss(kb=value.get('rss_kb'))}", f"status={value['status']}", str(value.get("error") or ""))
                 for value in live
             )
         else:
             facts.append(ui.localization.t(key="lsp.not_running_lazy"))
 
         if enabled:
-            toggle_label, toggle_icon, toggle_style = (
-                ui.localization.t(key="mcp.disable"),
-                "○",
-                "warning",
-            )
+            toggle_label, toggle_icon, toggle_style = ui.localization.t(key="mcp.disable"), "○", "warning"
             status, status_style = ui.localization.t(key="lsp.status_on"), "success"
         else:
-            toggle_label, toggle_icon, toggle_style = (
-                ui.localization.t(key="mcp.enable"),
-                "●",
-                "success",
-            )
+            toggle_label, toggle_icon, toggle_style = ui.localization.t(key="mcp.enable"), "●", "success"
             status, status_style = ui.localization.t(key="lsp.status_off"), "muted"
 
         choice = await card_menu(
             items=[
-                {
-                    "label": toggle_label,
-                    "hint": ui.localization.t(key="lsp.enable_hint"),
-                    "icon": toggle_icon,
-                    "icon_style": toggle_style,
-                    "action": True,
-                },
-                {
-                    "label": ui.localization.t(key="lsp.restart"),
-                    "hint": ui.localization.t(key="lsp.restart_hint"),
-                    "icon": "↻",
-                    "icon_style": "accent",
-                    "action": True,
-                },
-                {
-                    "label": ui.localization.t(key="api.delete"),
-                    "hint": ui.localization.t(key="lsp.delete_from_config"),
-                    "icon": "✗",
-                    "icon_style": "error",
-                    "action": True,
-                },
+                {"label": toggle_label, "hint": ui.localization.t(key="lsp.enable_hint"), "icon": toggle_icon, "icon_style": toggle_style, "action": True},
+                {"label": ui.localization.t(key="lsp.restart"), "hint": ui.localization.t(key="lsp.restart_hint"), "icon": "↻", "icon_style": "accent", "action": True},
+                {"label": ui.localization.t(key="api.delete"), "hint": ui.localization.t(key="lsp.delete_from_config"), "icon": "✗", "icon_style": "error", "action": True},
             ],
             title=server_id,
             status=status,
@@ -134,18 +93,14 @@ async def _detail(
             service.restart_lsp(server_id=server_id)
             continue
 
-        if choice == 2 and await confirm_delete(
-            question=ui.localization.t(key="lsp.delete_q", name=server_id), shell=shell, ui=ui
-        ):
+        if choice == 2 and await confirm_delete(question=ui.localization.t(key="lsp.delete_q", name=server_id), shell=shell, ui=ui):
             service.remove_lsp_config(server_id=server_id)
             service.stop_lsp(server_id=server_id)
             service.restart_lsp()
             return
 
 
-async def lsp_interactive(
-    *, service: IntegrationService, services: FrontendServices, shell: Shell, ui: UiDependencies
-) -> None:
+async def lsp_interactive(*, service: IntegrationService, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:
     """Open the language-server list and global actions"""
     while True:
         servers = service.lsp_configs()
@@ -156,47 +111,21 @@ async def lsp_interactive(
             server_id = str(cfg.get("id", "?"))
             server_live = [value for value in live if value["id"].startswith(f"{server_id}@")]
             icon, role, status = _status_of(cfg=cfg, live_for_cfg=server_live, ui=ui)
-            items.append(
-                {
-                    "icon": icon,
-                    "icon_style": role,
-                    "label": server_id,
-                    "hint": facts_line(
-                        str(cfg.get("command", "")), " ".join(cfg.get("extensions", []))
-                    ),
-                    "badge": status,
-                    "badge_style": role,
-                }
-            )
+            items.append({"icon": icon, "icon_style": role, "label": server_id, "hint": facts_line(str(cfg.get("command", "")), " ".join(cfg.get("extensions", []))), "badge": status, "badge_style": role})
 
         if auto_diagnostics:
             auto_icon, auto_style = "☑", "success"
         else:
             auto_icon, auto_style = "☐", "dim"
-        items.extend(
-            [
-                {
-                    "icon": auto_icon,
-                    "icon_style": auto_style,
-                    "label": ui.localization.t(key="lsp.auto_diag"),
-                    "hint": ui.localization.t(key="lsp.auto_diag_hint"),
-                    "action": True,
-                },
-                {
-                    "icon": " ",
-                    "label": ui.localization.t(key="lsp.stop_all"),
-                    "hint": ui.localization.t(key="lsp.stop_all_hint"),
-                    "action": True,
-                },
-            ]
-        )
+        items.extend([
+            {"icon": auto_icon, "icon_style": auto_style, "label": ui.localization.t(key="lsp.auto_diag"), "hint": ui.localization.t(key="lsp.auto_diag_hint"), "action": True},
+            {"icon": " ", "label": ui.localization.t(key="lsp.stop_all"), "hint": ui.localization.t(key="lsp.stop_all_hint"), "action": True},
+        ])
         if servers:
             facts = [f"{len(servers)} server(s)"]
         else:
             facts = [ui.localization.t(key="lsp.no_servers")]
-        choice = await card_menu(
-            items=items, shell=shell, ui=ui, title=ui.localization.t(key="lsp.title"), facts=facts
-        )
+        choice = await card_menu(items=items, shell=shell, ui=ui, title=ui.localization.t(key="lsp.title"), facts=facts)
         if choice is None:
             return
 

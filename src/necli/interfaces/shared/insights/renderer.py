@@ -3,9 +3,10 @@ from __future__ import annotations
 import datetime
 import html
 import json
-from collections.abc import Callable
 from pathlib import Path
 from string import Template
+
+from collections.abc import Callable
 
 
 def _esc(value, /) -> str:

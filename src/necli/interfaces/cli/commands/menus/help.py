@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+
 import textwrap
 from dataclasses import dataclass
 
 from necli.interfaces.cli.commands.registry import by_category, command_label, lookup
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import key_hints, paint, row, scroll_window, spacer
-from necli.interfaces.cli.ui.shell import Shell
-from necli.interfaces.shared.localization import Localization
 
 
 @dataclass(frozen=True)
@@ -534,41 +534,17 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Messages and files",
-                    _item(
-                        "Send or add a line",
-                        "Enter sends the message. Esc+Enter or a trailing backslash inserts a newline without sending",
-                    ),
-                    _item(
-                        "Keep typing during a run",
-                        "New messages and slash commands enter a queue and execute in order while the current response continues",
-                    ),
-                    _item(
-                        "Edit a queued message",
-                        "Press Up on an empty input field to bring the newest waiting message back into the editor",
-                    ),
-                    _item(
-                        "Attach project context",
-                        "Use @path for a file or directory. File references include the complete file, so describe the relevant lines in your message. Ctrl+Space opens completion",
-                    ),
+                    _item("Send or add a line", "Enter sends the message. Esc+Enter or a trailing backslash inserts a newline without sending"),
+                    _item("Keep typing during a run", "New messages and slash commands enter a queue and execute in order while the current response continues"),
+                    _item("Edit a queued message", "Press Up on an empty input field to bring the newest waiting message back into the editor"),
+                    _item("Attach project context", "Use @path for a file or directory. File references include the complete file, so describe the relevant lines in your message. Ctrl+Space opens completion"),
                 ),
                 _page(
                     "Clipboard and output",
-                    _item(
-                        "Paste text",
-                        "Ctrl+V reads text from the system clipboard. Pastes above 5,000 characters stay compact in recalled history and history suggestions after restart but are expanded when sent",
-                    ),
-                    _item(
-                        "Paste an image",
-                        "Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model",
-                    ),
-                    _item(
-                        "Image fallback",
-                        "Configure an image model when the main model cannot process images, or when every image should be described first",
-                    ),
-                    _item(
-                        "Compact or full output",
-                        "Ctrl+O redraws the session with shortened or expanded tool-result blocks",
-                    ),
+                    _item("Paste text", "Ctrl+V reads text from the system clipboard. Pastes above 5,000 characters stay compact in recalled history and history suggestions after restart but are expanded when sent"),
+                    _item("Paste an image", "Ctrl+P stores the clipboard image and inserts an [imageN] marker that sends the actual image to the model"),
+                    _item("Image fallback", "Configure an image model when the main model cannot process images, or when every image should be described first"),
+                    _item("Compact or full output", "Ctrl+O redraws the session with shortened or expanded tool-result blocks"),
                 ),
             ),
         ),
@@ -579,29 +555,14 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Modes",
-                    _item(
-                        "Agent",
-                        "The default mode for inspecting the project, changing files, running commands, and checking the result",
-                    ),
-                    _item(
-                        "Planning",
-                        "A read-only mode for investigation and planning before any project changes are made",
-                    ),
-                    _item(
-                        "Swarm",
-                        "Uses helper for optional scouting and implementation, then a fresh main-model verifier. Without helper, all roles use main. The coordinator accepts PASS without repeating review",
-                    ),
-                    _item(
-                        "Switch modes",
-                        "Tab cycles through modes and applies the selected mode to the next submitted message",
-                    ),
+                    _item("Agent", "The default mode for inspecting the project, changing files, running commands, and checking the result"),
+                    _item("Planning", "A read-only mode for investigation and planning before any project changes are made"),
+                    _item("Swarm", "Uses helper for optional scouting and implementation, then a fresh main-model verifier. Without helper, all roles use main. The coordinator accepts PASS without repeating review"),
+                    _item("Switch modes", "Tab cycles through modes and applies the selected mode to the next submitted message"),
                 ),
                 _page(
                     "Task plans",
-                    _item(
-                        "Task plan",
-                        "Multi-step work can maintain a checklist with statuses. /plan only expands or collapses its live panel",
-                    ),
+                    _item("Task plan", "Multi-step work can maintain a checklist with statuses. /plan only expands or collapses its live panel"),
                 ),
             ),
         ),
@@ -612,41 +573,17 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Project tools",
-                    _item(
-                        "read and grep",
-                        "Read supported files and directories or search project text and paths without scanning dependencies and caches",
-                    ),
-                    _item(
-                        "patch_file and create_file",
-                        "Apply exact edits to an existing file or create and fully overwrite a file",
-                    ),
-                    _item(
-                        "shell",
-                        "Run commands in the working directory, with background execution for long builds and test suites",
-                    ),
-                    _item(
-                        "expand_tool_result",
-                        "Retrieve the complete text of a result that was shortened to protect the active context",
-                    ),
+                    _item("read and grep", "Read supported files and directories or search project text and paths without scanning dependencies and caches"),
+                    _item("patch_file and create_file", "Apply exact edits to an existing file or create and fully overwrite a file"),
+                    _item("shell", "Run commands in the working directory, with background execution for long builds and test suites"),
+                    _item("expand_tool_result", "Retrieve the complete text of a result that was shortened to protect the active context"),
                 ),
                 _page(
                     "Web, office, and access",
-                    _item(
-                        "Web",
-                        "Search for current sources, fetch specific pages, or find and download images into assets/images",
-                    ),
-                    _item(
-                        "DOCX and PPTX",
-                        "Create and edit real Word documents and PowerPoint presentations, then inspect or render them for verification",
-                    ),
-                    _item(
-                        "/tools",
-                        "Enable or disable registered tools. A disabled tool cannot be called by the model",
-                    ),
-                    _item(
-                        "/permissions",
-                        "Choose which tools run automatically, are denied, or require confirmation for the session, process, or permanently",
-                    ),
+                    _item("Web", "Search for current sources, fetch specific pages, or find and download images into assets/images"),
+                    _item("DOCX and PPTX", "Create and edit real Word documents and PowerPoint presentations, then inspect or render them for verification"),
+                    _item("/tools", "Enable or disable registered tools. A disabled tool cannot be called by the model"),
+                    _item("/permissions", "Choose which tools run automatically, are denied, or require confirmation for the session, process, or permanently"),
                 ),
             ),
         ),
@@ -657,37 +594,16 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Delegation",
-                    _item(
-                        "Use them for large scopes",
-                        "Delegate a broad investigation or independent areas of work, not a small edit in one place",
-                    ),
-                    _item(
-                        "Parallel tasks",
-                        "Tasks in the same wave must own different files because they write directly to the shared working directory by default",
-                    ),
-                    _item(
-                        "Phases and dependencies",
-                        "Phases run in order, tasks inside a phase run in parallel, and depends_on waits for earlier tasks. Set include_dependency_context=true to pass their complete results forward",
-                    ),
-                    _item(
-                        "Presets",
-                        "/agents manages reusable roles, instructions, and optional model choices for specialized workers",
-                    ),
+                    _item("Use them for large scopes", "Delegate a broad investigation or independent areas of work, not a small edit in one place"),
+                    _item("Parallel tasks", "Tasks in the same wave must own different files because they write directly to the shared working directory by default"),
+                    _item("Phases and dependencies", "Phases run in order, tasks inside a phase run in parallel, and depends_on waits for earlier tasks. Set include_dependency_context=true to pass their complete results forward"),
+                    _item("Presets", "/agents manages reusable roles, instructions, and optional model choices for specialized workers"),
                 ),
                 _page(
                     "Isolation and progress",
-                    _item(
-                        "isolate=true",
-                        "Give every task a separate git worktree and branch when their changes could overlap",
-                    ),
-                    _item(
-                        "Shared mode",
-                        "Without isolation, completed edits already exist in the current working directory and must not overlap",
-                    ),
-                    _item(
-                        "Live panel",
-                        "Phase and label names identify each task and let you inspect waiting, active, and completed work",
-                    ),
+                    _item("isolate=true", "Give every task a separate git worktree and branch when their changes could overlap"),
+                    _item("Shared mode", "Without isolation, completed edits already exist in the current working directory and must not overlap"),
+                    _item("Live panel", "Phase and label names identify each task and let you inspect waiting, active, and completed work"),
                 ),
             ),
         ),
@@ -698,22 +614,10 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Memory",
-                    _item(
-                        "Project scope",
-                        "Facts and external constraints that apply only to the current project",
-                    ),
-                    _item(
-                        "Global scope",
-                        "Stable user preferences and working rules that apply across projects",
-                    ),
-                    _item(
-                        "What belongs here",
-                        "Store facts that cannot be derived from code, documentation, or git. Do not store secrets or temporary step details",
-                    ),
-                    _item(
-                        "Management",
-                        "Settings → Other → Memory enables, edits, and deletes records. Planning mode can only list and read them",
-                    ),
+                    _item("Project scope", "Facts and external constraints that apply only to the current project"),
+                    _item("Global scope", "Stable user preferences and working rules that apply across projects"),
+                    _item("What belongs here", "Store facts that cannot be derived from code, documentation, or git. Do not store secrets or temporary step details"),
+                    _item("Management", "Settings → Other → Memory enables, edits, and deletes records. Planning mode can only list and read them"),
                 ),
             ),
         ),
@@ -724,40 +628,17 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Sessions",
-                    _item(
-                        "/new",
-                        "Start a clean conversation while preserving the current session on disk",
-                    ),
-                    _item(
-                        "/sessions",
-                        "Search, pin, and reopen saved conversations with their messages and usage information",
-                    ),
-                    _item(
-                        "/branch",
-                        "Create an independent copy of the current conversation before exploring another direction",
-                    ),
-                    _item(
-                        "/compress",
-                        "Replace old active model context with a summary while preserving the complete stored history",
-                    ),
+                    _item("/new", "Start a clean conversation while preserving the current session on disk"),
+                    _item("/sessions", "Search, pin, and reopen saved conversations with their messages and usage information"),
+                    _item("/branch", "Create an independent copy of the current conversation before exploring another direction"),
+                    _item("/compress", "Replace old active model context with a summary while preserving the complete stored history"),
                 ),
                 _page(
                     "Context and reports",
-                    _item(
-                        "/autoprune",
-                        "Configure repeated-read deduplication, old tool-result folding, context compaction, and model-based history compression",
-                    ),
-                    _item(
-                        "/stats",
-                        "Inspect tokens and cost by period, session, model, tool, and history",
-                    ),
-                    _item(
-                        "/insights",
-                        "Analyze stored conversations and generate a standalone HTML report",
-                    ),
-                    _item(
-                        "/copy [N]", "Copy the latest N assistant responses to the system clipboard"
-                    ),
+                    _item("/autoprune", "Configure repeated-read deduplication, old tool-result folding, context compaction, and model-based history compression"),
+                    _item("/stats", "Inspect tokens and cost by period, session, model, tool, and history"),
+                    _item("/insights", "Analyze stored conversations and generate a standalone HTML report"),
+                    _item("/copy [N]", "Copy the latest N assistant responses to the system clipboard"),
                 ),
             ),
         ),
@@ -768,38 +649,17 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Providers and models",
-                    _item(
-                        "/api",
-                        "Manage provider endpoints, API formats, credentials, models, streaming, prompt caching, and ChatGPT OAuth",
-                    ),
-                    _item(
-                        "Multiple credentials",
-                        "Give each credential a name, proxy, balance, and RPM limit, then choose the primary credential",
-                    ),
-                    _item(
-                        "/models",
-                        "Select the active model, refresh API catalogs, and configure routers with response timers and sequential or simultaneous requests",
-                    ),
+                    _item("/api", "Manage provider endpoints, API formats, credentials, models, streaming, prompt caching, and ChatGPT OAuth"),
+                    _item("Multiple credentials", "Give each credential a name, proxy, balance, and RPM limit, then choose the primary credential"),
+                    _item("/models", "Select the active model, refresh API catalogs, and configure routers with response timers and sequential or simultaneous requests"),
                     _item("/proxy", "Set the global HTTP or SOCKS proxy used for API traffic"),
                 ),
                 _page(
                     "Interface and integrations",
-                    _item(
-                        "/settings",
-                        "Configure helper models, generation parameters, user role, LSP, MCP, language, notifications, memory, and display behavior",
-                    ),
-                    _item(
-                        "/themes",
-                        "Choose a built-in theme and override individual semantic color roles with immediate preview",
-                    ),
-                    _item(
-                        "/tg",
-                        "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking",
-                    ),
-                    _item(
-                        "Runtime data",
-                        "Configuration, sessions, memory, skills, agent presets, and other persistent state live under .data",
-                    ),
+                    _item("/settings", "Configure helper models, generation parameters, user role, LSP, MCP, language, notifications, memory, and display behavior"),
+                    _item("/themes", "Choose a built-in theme and override individual semantic color roles with immediate preview"),
+                    _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking"),
+                    _item("Runtime data", "Configuration, sessions, memory, skills, agent presets, and other persistent state live under .data"),
                 ),
             ),
         ),
@@ -963,7 +823,9 @@ class HelpPagesOverlay(Overlay):
             else:
                 dots.append(paint(text="○", role="dim_text"))
 
-        return "\n".join((heading, page_number, spacer(), body, spacer(), f"  {' '.join(dots)}"))
+        return "\n".join(
+            (heading, page_number, spacer(), body, spacer(), f"  {' '.join(dots)}")
+        )
 
     def hint(self) -> str:
         """Return page navigation hints"""

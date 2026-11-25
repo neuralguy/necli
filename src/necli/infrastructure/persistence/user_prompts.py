@@ -1,10 +1,10 @@
 from pathlib import Path
 from typing import cast
 
+from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.infrastructure.configuration.paths import safe_child_path
 from necli.core.models.prompts import UserPrompt
 from necli.core.ports.settings import SettingsPort
-from necli.infrastructure.configuration.paths import safe_child_path
-from necli.infrastructure.persistence.atomic import atomic_write_text
 
 
 class FileUserPromptRepository:
@@ -56,9 +56,7 @@ class FileUserPromptRepository:
         prompts = []
 
         for path in sorted(self.directory.glob("*.md"), key=lambda item: item.name.casefold()):
-            prompts.append(
-                UserPrompt(name=path.stem, path=path, text=path.read_text(encoding="utf-8").strip())
-            )
+            prompts.append(UserPrompt(name=path.stem, path=path, text=path.read_text(encoding="utf-8").strip()))
 
         return prompts
 

@@ -2,19 +2,17 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Protocol
-
 from necli.application.agent.context import AgentContext
-from necli.application.agent.main_policies import ContinuationFactory, ModelDelivery
 from necli.application.agent.requests import AgentRunRequest
+from necli.application.agent.main_policies import ContinuationFactory, ModelDelivery
 from necli.application.conversation import ApiSession
 from necli.application.sessions.session import Session
 from necli.core.models.agent import ModelSelection, TurnResult
 from necli.core.models.mode import AgentMode
+from necli.core.ports.model import ModelConversation, ModelGateway
 from necli.core.ports.events import EventSink
 from necli.core.ports.interaction import UserInteractionPort
-from necli.core.ports.model import ModelConversation, ModelGateway
 from necli.core.ports.permission import PermissionPolicy
-
 
 class WorkingRoundCallback(Protocol):
     """Publish the beginning or continuation of a working round"""
@@ -90,3 +88,5 @@ class AgentRunFactory(Protocol):
         background: bool = False,
     ) -> FrontendAgentRun:
         """Create a run from frontend-owned selection and interaction choices"""
+
+

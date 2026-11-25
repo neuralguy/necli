@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import httpx
 
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.infrastructure.providers.config import ApiConfiguration
 from necli.core.models.provider_definitions import ApiProviderDefinition
 from necli.infrastructure.providers.chatgpt.auth import get_chatgpt_access
-from necli.infrastructure.providers.config import ApiConfiguration
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 
 
 async def _fetch_chatgpt(*, base_url: str, timeout: int, proxy: str) -> list[dict]:
@@ -64,24 +64,16 @@ async def _fetch_chatgpt(*, base_url: str, timeout: int, proxy: str) -> list[dic
 
 async def discover_models(*, definition: ApiProviderDefinition) -> list[dict]:
     """Retrieve the catalog using the configured subscription endpoint and proxy"""
-    return await _fetch_chatgpt(
-        base_url=definition.base_url, timeout=definition.timeout or 30, proxy=definition.proxy
-    )
+    return await _fetch_chatgpt(base_url=definition.base_url, timeout=definition.timeout or 30, proxy=definition.proxy)
 
 
-def repair_default_model(
-    *, definition: ApiProviderDefinition, configuration: ApiConfiguration, discovered: list[dict]
-) -> None:
+def repair_default_model(*, definition: ApiProviderDefinition, configuration: ApiConfiguration, discovered: list[dict]) -> None:
     """Repair the subscription default when it is absent from the synchronized catalog"""
-    provider = next(
-        item for item in configuration.list_api_configs() if item["id"] == definition.id
-    )
+    provider = next(item for item in configuration.list_api_configs() if item["id"] == definition.id)
     model_ids = {item["id"] for item in provider["models"]}
 
     if provider.get("default_model") not in model_ids:
         provider["default_model"] = discovered[0]["id"]
         provider.pop("id")
         provider_type = provider.pop("type")
-        configuration.add_api_config(
-            provider_id=definition.id, provider_type=provider_type, **provider
-        )
+        configuration.add_api_config(provider_id=definition.id, provider_type=provider_type, **provider)

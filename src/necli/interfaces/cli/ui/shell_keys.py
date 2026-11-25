@@ -95,12 +95,7 @@ class ShellKeyBindings:
                     buf.cursor_position = len(text)
                     shell._changing_queue_input = False
             else:
-                position = wrapped_cursor_position(
-                    text=buf.text,
-                    cursor_position=buf.cursor_position,
-                    width=max(1, shell._width() - shell._prompt_width()),
-                    direction=-1,
-                )
+                position = wrapped_cursor_position(text=buf.text, cursor_position=buf.cursor_position, width=max(1, shell._width() - shell._prompt_width()), direction=-1)
 
                 if position is None:
                     buf.auto_up()
@@ -132,12 +127,7 @@ class ShellKeyBindings:
             if groups and not buf.text.strip():
                 shell._row_focus = 0
             else:
-                position = wrapped_cursor_position(
-                    text=buf.text,
-                    cursor_position=buf.cursor_position,
-                    width=max(1, shell._width() - shell._prompt_width()),
-                    direction=1,
-                )
+                position = wrapped_cursor_position(text=buf.text, cursor_position=buf.cursor_position, width=max(1, shell._width() - shell._prompt_width()), direction=1)
 
                 if position is None:
                     buf.auto_down()
@@ -322,26 +312,17 @@ class ShellKeyBindings:
 
         def navigation_handler(*, key):
             """Create a delegated input and overlay navigation handler"""
-
             def handle(event) -> None:
                 """Delegate navigation to an overlay, scroll pane, or input buffer"""
                 if overlay_takes(key=key, event=event):
                     shell.invalidate()
                     return
 
-                if (
-                    key == "pageup"
-                    and shell._poke_pane._overflowing
-                    and not shell.input_buffer.text
-                ):
+                if key == "pageup" and shell._poke_pane._overflowing and not shell.input_buffer.text:
                     shell._poke_pane.scroll_page(backward=True)
                     return
 
-                if (
-                    key == "pagedown"
-                    and shell._poke_pane._overflowing
-                    and not shell.input_buffer.text
-                ):
+                if key == "pagedown" and shell._poke_pane._overflowing and not shell.input_buffer.text:
                     shell._poke_pane.scroll_page(backward=False)
                     return
 
@@ -354,29 +335,7 @@ class ShellKeyBindings:
 
             return handle
 
-        for key in (
-            "left",
-            "right",
-            "home",
-            "end",
-            "c-left",
-            "c-right",
-            "c-a",
-            "c-e",
-            "c-w",
-            "c-u",
-            "c-k",
-            "pageup",
-            "pagedown",
-            "backspace",
-            "delete",
-            "c-delete",
-            "c-p",
-            "c-n",
-            "c-s",
-            "space",
-            "f5",
-        ):
+        for key in ("left", "right", "home", "end", "c-left", "c-right", "c-a", "c-e", "c-w", "c-u", "c-k", "pageup", "pagedown", "backspace", "delete", "c-delete", "c-p", "c-n", "c-s", "space", "f5"):
             kb.add(key, eager=True)(navigation_handler(key=key))
 
         @kb.add("<any>")

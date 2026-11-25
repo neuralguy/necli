@@ -12,9 +12,7 @@ class MemoryService:
         """Store the memory repository"""
         self.repository = repository
 
-    def similar(
-        self, *, query: str, working_dir: str | None = None, limit: int = 8
-    ) -> list[MemoryFile]:
+    def similar(self, *, query: str, working_dir: str | None = None, limit: int = 8) -> list[MemoryFile]:
         """Rank memories by lexical similarity to a query across both scopes"""
         memories = self.repository.scan(working_dir=working_dir, scope="all")
 
@@ -88,9 +86,7 @@ def find_similar_memories(
         if not overlap:
             continue
 
-        score = sum(
-            math.log((total + 1) / (document_frequency[token] + 1)) + 1 for token in overlap
-        )
+        score = sum(math.log((total + 1) / (document_frequency[token] + 1)) + 1 for token in overlap)
         score /= math.sqrt(len(tokens))
         ranked.append((score, memory))
 

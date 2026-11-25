@@ -11,9 +11,10 @@ except ImportError:  # Optional search backend.
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
-from necli.infrastructure.configuration.logger import logger
+from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.infrastructure.configuration.logger import logger
+from necli.core.models.tools import ToolCall, ToolResult
 
 _MAX_RETRIES = 2
 
@@ -62,9 +63,7 @@ def execute_web_search(call: ToolCall) -> ToolResult:
                 all_lines.append(f"  [{i}] {title}")
                 all_lines.append(f"      {result_url}")
                 all_lines.append(f"      {snippet}")
-                structured_results.append(
-                    {"query": query, "title": title, "url": result_url, "snippet": snippet}
-                )
+                structured_results.append({"query": query, "title": title, "url": result_url, "snippet": snippet})
         all_lines.append("")
 
     return ToolResult(
@@ -95,30 +94,12 @@ TOOL = RegisteredTool(
         input_schema={
             "type": "object",
             "properties": {
-                "queries": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "minItems": 1,
-                    "maxItems": 5,
-                    "description": "Search queries",
-                },
-                "max_results": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 20,
-                    "description": "Max results per query, default 5",
-                    "default": 5,
-                },
+                "queries": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "Search queries"},
+                "max_results": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Max results per query, default 5", "default": 5},
             },
             "required": ["queries"],
         },
-        policy=ToolPolicy(
-            allowed_modes=frozenset(AgentMode),
-            scheduling="parallel_safe",
-            stream_phase="inline",
-            read_only=True,
-            allowed_roles=frozenset({"implementer", "mentor"}),
-        ),
+        policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implementer", "mentor"})),
         category="network",
         result_kind="search_results",
     ),

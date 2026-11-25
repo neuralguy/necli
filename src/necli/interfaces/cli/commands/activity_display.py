@@ -3,44 +3,31 @@ from __future__ import annotations
 import asyncio
 import html
 import time
-from collections.abc import Callable
 from traceback import format_exception
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from necli.application.agent.context import get_current_context
-
 if TYPE_CHECKING:
     from necli.interfaces.cli.commands.terminal_state import InteractiveState
-from rich.text import Text
-
 from necli.interfaces.cli.commands.git_status import build_status_line
-from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.agent.replay import clear_terminal, replay
 from necli.interfaces.cli.ui.agent.tool_view import is_expanded_preview
-from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
-from necli.interfaces.shared.localization import Localization
+from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
+from rich.text import Text
 
 
-def _diagnose(
-    *,
-    state: InteractiveState,
-    level: str,
-    event_name: str,
-    message: str,
-    error: Exception | None = None,
-    **values: object,
-) -> None:
+def _diagnose(*, state: InteractiveState, level: str, event_name: str, message: str, error: Exception | None = None, **values: object) -> None:
     """Record terminal events against the services of the active run."""
     if error is not None:
         values["error"] = str(error)
         values["error_type"] = type(error).__name__
         values["traceback"] = "".join(format_exception(error))
     state.frontend_services.diagnostics.record(
-        level=level,
-        event_name=event_name,
-        message=message,
-        values=values,
+        level=level, event_name=event_name, message=message, values=values,
     )
 
 
@@ -53,18 +40,9 @@ def _log_task_error(task: asyncio.Task, *, state: InteractiveState) -> None:
     exc = task.exception()
 
     if exc is not None:
-        _diagnose(
-            state=state,
-            level="warning",
-            event_name="terminal.task_failed",
-            message="Detached terminal task failed",
-            error=exc,
-            task_name=task.get_name(),
-        )
+        _diagnose(state=state, level="warning", event_name="terminal.task_failed", message="Detached terminal task failed", error=exc, task_name=task.get_name())
         if state.shell is not None:
-            state.shell.print_block(
-                renderable=Text(f"Task {task.get_name()} failed: {exc}", style="red")
-            )
+            state.shell.print_block(renderable=Text(f"Task {task.get_name()} failed: {exc}", style="red"))
 
 
 def _set_activity_status(state: InteractiveState, status: str) -> None:
@@ -76,24 +54,15 @@ def _set_activity_status(state: InteractiveState, status: str) -> None:
 
     try:
         set_session_terminal_title(
-            session=state.session,
-            status=status,
+            session=state.session, status=status,
             localization=Localization(settings=state.frontend_services.settings),
             diagnostics=state.agent_run.runtime.diagnostics,
         )
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="error",
-            event_name="terminal.activity_failed",
-            message="Terminal activity status update failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="error", event_name="terminal.activity_failed", message="Terminal activity status update failed", error=exc)
 
 
-def _notify_turn_done(
-    elapsed: float | None, *, state: InteractiveState, cancelled: bool = False
-) -> None:
+def _notify_turn_done(elapsed: float | None, *, state: InteractiveState, cancelled: bool = False) -> None:
     """Dispatch through the notifications instance owned by this terminal run."""
     notifications = getattr(state, "notifications", None)
     if notifications is None:
@@ -102,19 +71,10 @@ def _notify_turn_done(
     focused = shell is not None and getattr(shell, "focused", False)
     try:
         notifications.notify_turn_finished(
-            elapsed=elapsed,
-            focused=bool(focused),
-            now=time.monotonic(),
-            cancelled=cancelled,
+            elapsed=elapsed, focused=bool(focused), now=time.monotonic(), cancelled=cancelled,
         )
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="error",
-            event_name="terminal.notification_failed",
-            message="Turn-finish notification failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="error", event_name="terminal.notification_failed", message="Turn-finish notification failed", error=exc)
 
 
 def _set_memory_cleanup_indicator(*, state: InteractiveState, active: bool) -> None:
@@ -167,13 +127,7 @@ def _make_status_refresher(state: InteractiveState) -> Callable[[], None]:
             try:
                 loop.call_soon_threadsafe(_refresh_status, state)
             except RuntimeError as exc:
-                _diagnose(
-                    state=state,
-                    level="error",
-                    event_name="terminal.status_schedule_failed",
-                    message="Status refresh reschedule failed",
-                    error=exc,
-                )
+                _diagnose(state=state, level="error", event_name="terminal.status_schedule_failed", message="Status refresh reschedule failed", error=exc)
 
             return
 
@@ -213,9 +167,7 @@ def _refresh_status(state: InteractiveState) -> None:
         state.projection.context = get_current_context()
     state.projection.session = state.session
     state.projection.refresh_status = _make_status_refresher(state=state)
-    state.projection.refresh_activity = lambda *, activity: _set_activity_status(
-        state=state, status=activity
-    )
+    state.projection.refresh_activity = lambda *, activity: _set_activity_status(state=state, status=activity)
 
 
 def _ctrl_o_replay(state: InteractiveState) -> None:
@@ -234,26 +186,13 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
 
         with use_cli_projection(projection=state.projection):
             next_expanded = not is_expanded_preview()
-        _diagnose(
-            state=state,
-            level="debug",
-            event_name="terminal.replay_toggle",
-            message="Tool preview toggled",
-            expanded=next_expanded,
-            item_count=len(store),
-        )
+        _diagnose(state=state, level="debug", event_name="terminal.replay_toggle", message="Tool preview toggled", expanded=next_expanded, item_count=len(store))
         clear_terminal()
         with use_cli_projection(projection=state.projection):
             replay(store=store, expand=next_expanded)
         _refresh_status(state=state)
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="error",
-            event_name="terminal.replay_failed",
-            message="Tool preview replay failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="error", event_name="terminal.replay_failed", message="Tool preview replay failed", error=exc)
 
 
 def _mirror_user_to_tg(text: str, tg_bridge, *, state: InteractiveState) -> None:
@@ -266,13 +205,7 @@ def _mirror_user_to_tg(text: str, tg_bridge, *, state: InteractiveState) -> None
                 text = f"{text[:750]}\n…(truncated {len(text) - 1500} chars)…\n{text[-tail:]}"
             tg_bridge.send(text=f"👤 <b>User</b>\n{html.escape(text, quote=False)}")
     except Exception as exc:
-        _diagnose(
-            state=state,
-            level="error",
-            event_name="terminal.telegram_mirror_failed",
-            message="Mirroring user submission failed",
-            error=exc,
-        )
+        _diagnose(state=state, level="error", event_name="terminal.telegram_mirror_failed", message="Mirroring user submission failed", error=exc)
 
 
 def _turn_paused_for_background(agent_run: object | None, *, cancelled: bool) -> bool:

@@ -1,37 +1,37 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from necli.application.agent import lifecycle_operations
 from necli.application.agent.context import AgentContext
-from necli.application.agent.dependencies import RunToolServicesFactory
-from necli.application.agent.engine import AgentEngine, AgentEngineServices
-from necli.application.agent.executor import execute_and_show_async
-from necli.application.agent.loop_kernel import ModelToolLoop
-from necli.application.agent.main_lifecycle import MainLifecycle
-from necli.application.agent.main_policies import ContinuationFactory, ModelDelivery
-from necli.application.agent.requests import AgentRunRequest
+from necli.core.ports.model import ModelConversation
+from necli.core.models.agent import AgentMode, ModelSelection, TurnResult
 from necli.application.agent.runtime import AgentRuntime
 from necli.application.agent.turn import AgentTurn, use_agent_turn
-from necli.application.planning.service import PlanService
+from necli.core.ports.events import EventSink
+from necli.core.ports.permission import PermissionPolicy
+from necli.core.ports.hooks import HookPort
+from necli.application.agent.dependencies import RunToolServicesFactory
+from necli.core.ports.result_cache import ResultCachePort
+from necli.core.ports.tokens import TokenCounter
+from necli.core.ports.session_notes import SessionNotesRepository
+from necli.core.ports.workspace import FileStateReader
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
+from necli.application.planning.service import PlanService
 from necli.application.sessions.service import SessionService
 from necli.application.sessions.session import Session
 from necli.application.skills.service import SkillService
-from necli.core.models.agent import AgentMode, ModelSelection, TurnResult
-from necli.core.ports.events import EventSink
-from necli.core.ports.hooks import HookPort
 from necli.core.ports.interaction import UserInteractionPort
-from necli.core.ports.model import ModelConversation
-from necli.core.ports.permission import PermissionPolicy
-from necli.core.ports.result_cache import ResultCachePort
-from necli.core.ports.session_notes import SessionNotesRepository
-from necli.core.ports.tokens import TokenCounter
-from necli.core.ports.workspace import FileStateReader
+from necli.application.agent.requests import AgentRunRequest
+from necli.application.agent.engine import AgentEngine, AgentEngineServices
+from necli.application.agent.loop_kernel import ModelToolLoop
+from necli.application.agent.executor import execute_and_show_async
+from necli.application.agent.main_policies import ModelDelivery, ContinuationFactory
+from necli.application.agent.main_lifecycle import MainLifecycle
+from necli.application.agent import lifecycle_operations
 
 
 class AgentRun:
@@ -149,24 +149,14 @@ class AgentRun:
             engine_result = await self.engine.execute(request=request)
             return engine_result.text
 
-        result = await self._execute_turn(
-            operation=operation, background=self.background, event_sink=request.event_sink
-        )
+        result = await self._execute_turn(operation=operation, background=self.background, event_sink=request.event_sink)
 
         if engine_result is not None:
-            return replace(
-                result, usage=engine_result.usage, tool_results=engine_result.tool_results
-            )
+            return replace(result, usage=engine_result.usage, tool_results=engine_result.tool_results)
 
         return result
 
-    async def _execute_turn(
-        self,
-        operation: Callable[[], Awaitable[str]],
-        *,
-        background: bool,
-        event_sink: EventSink | None = None,
-    ) -> TurnResult:
+    async def _execute_turn(self, operation: Callable[[], Awaitable[str]], *, background: bool, event_sink: EventSink | None = None) -> TurnResult:
         """Serialize and execute an operation as one agent turn"""
         if self._closed:
             raise RuntimeError("agent run is closed")
@@ -184,12 +174,7 @@ class AgentRun:
                 operation=operation,
                 is_interrupted=lambda: self.context.interrupted,
             )
-            services = self.run_tools(
-                context=self.context,
-                model=self.model,
-                interaction=self.interaction_port,
-                background=background,
-            )
+            services = self.run_tools(context=self.context, model=self.model, interaction=self.interaction_port, background=background)
             self.context.tool_catalog = services.catalog
             self.context.tool_executor = services.executor
 

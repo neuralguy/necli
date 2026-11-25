@@ -5,9 +5,9 @@ from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
 from necli.interfaces.cli.commands.menus._style import card_menu, facts_line
-from necli.interfaces.cli.ui import overlays
-from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.shared.localization import Localization
+from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui import overlays
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -110,9 +110,7 @@ def _validate_timeout(raw: str, *, localization: Localization) -> str | None:
     return None
 
 
-async def params_interactive(
-    *, services: FrontendServices, ui: UiDependencies, shell: Shell
-) -> None:
+async def params_interactive(*, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Open generation parameter controls and persist selected changes"""
 
     localization = ui.localization

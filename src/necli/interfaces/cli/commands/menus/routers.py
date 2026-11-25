@@ -14,13 +14,13 @@ if TYPE_CHECKING:
 
 def _reload_routes(*, services: FrontendServices) -> None:
     """Reload provider definitions after router configuration changes"""
-    services.providers.execute(ProviderCommand(provider_id="", action="reload"))
+    services.providers.execute(
+        ProviderCommand(provider_id="", action="reload")
+    )
     services.runtime.invalidate_model()
 
 
-def _available_routes(
-    *, services: FrontendServices
-) -> list[tuple[dict, ModelConfigurationView, str]]:
+def _available_routes(*, services: FrontendServices) -> list[tuple[dict, ModelConfigurationView, str]]:
     """Return selectable enabled provider models for router membership"""
     rows: list[tuple[dict, ModelConfigurationView, str]] = []
 
@@ -40,13 +40,7 @@ def _available_routes(
     return rows
 
 
-async def _pick_routes(
-    *,
-    services: FrontendServices,
-    ui: UiDependencies,
-    shell: Shell,
-    selected: list[dict] | None = None,
-) -> list[dict] | None:
+async def _pick_routes(*, services: FrontendServices, ui: UiDependencies, shell: Shell, selected: list[dict] | None = None) -> list[dict] | None:
     """Open the multi-select model picker for router membership"""
     translate = ui.localization.t
     available = _available_routes(services=services)
@@ -54,7 +48,9 @@ async def _pick_routes(
     if selected is None:
         selected = []
 
-    selected_keys = {(route["provider_id"], route["model_id"]) for route in selected}
+    selected_keys = {
+        (route["provider_id"], route["model_id"]) for route in selected
+    }
     result = await card_menu(
         items=[
             {
@@ -87,7 +83,9 @@ async def _pick_routes(
         return None
 
     routes = [
-        route for index, (route, _model, _provider) in enumerate(available) if index in checked
+        route
+        for index, (route, _model, _provider) in enumerate(available)
+        if index in checked
     ]
 
     if len(routes) < 2:
@@ -129,9 +127,7 @@ def _route_title(*, route: dict, services: FrontendServices) -> tuple[str, str]:
 
 async def _create_router(*, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Collect a new router name and selected routes"""
-    name = await overlays.ask_text(
-        label=f"{ui.localization.t(key='routers.field_name')}:", shell=shell, ui=ui
-    )
+    name = await overlays.ask_text(label=f"{ui.localization.t(key='routers.field_name')}:", shell=shell, ui=ui)
 
     if not name or not name.strip():
         return
@@ -152,9 +148,7 @@ async def _create_router(*, services: FrontendServices, ui: UiDependencies, shel
     _reload_routes(services=services)
 
 
-async def _router_detail(
-    *, router_id: str, services: FrontendServices, ui: UiDependencies, shell: Shell
-) -> None:
+async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Open route ordering and deletion actions for one router"""
     translate = ui.localization.t
 
@@ -194,11 +188,7 @@ async def _router_detail(
                     "hint": translate(key="routers.change_models_hint"),
                 },
                 {"label": translate(key="routers.timeout"), "hint": timeout_label, "action": True},
-                {
-                    "label": translate(key="routers.mode"),
-                    "hint": translate(key=mode_key),
-                    "action": True,
-                },
+                {"label": translate(key="routers.mode"), "hint": translate(key=mode_key), "action": True},
                 {
                     "icon": "×",
                     "icon_style": "error",
@@ -228,9 +218,7 @@ async def _router_detail(
         route_count = len(router["routes"])
 
         if choice == route_count:
-            routes = await _pick_routes(
-                services=services, ui=ui, shell=shell, selected=router["routes"]
-            )
+            routes = await _pick_routes(services=services, ui=ui, shell=shell, selected=router["routes"])
 
             if routes:
                 existing_order = {
@@ -268,12 +256,8 @@ async def _router_detail(
                     services.settings.get(key="active_api", default="") == "routers"
                     and services.settings.get(key="active_api_model", default="") == router_id
                 ):
-                    services.settings.set_value(
-                        key="active_api", value=router["routes"][0]["provider_id"]
-                    )
-                    services.settings.set_value(
-                        key="active_api_model", value=router["routes"][0]["model_id"]
-                    )
+                    services.settings.set_value(key="active_api", value=router["routes"][0]["provider_id"])
+                    services.settings.set_value(key="active_api_model", value=router["routes"][0]["model_id"])
 
                 _reload_routes(services=services)
                 return
@@ -301,10 +285,7 @@ async def _router_detail(
                     services.providers.execute(
                         ProviderCommand(
                             provider_id=router_id,
-                            values={
-                                "timeout_seconds": timeout_seconds,
-                                "parallel": router["parallel"],
-                            },
+                            values={"timeout_seconds": timeout_seconds, "parallel": router["parallel"]},
                             action="router_settings",
                         )
                     )
@@ -321,10 +302,7 @@ async def _router_detail(
             services.providers.execute(
                 ProviderCommand(
                     provider_id=router_id,
-                    values={
-                        "timeout_seconds": router["timeout_seconds"],
-                        "parallel": not router["parallel"],
-                    },
+                    values={"timeout_seconds": router["timeout_seconds"], "parallel": not router["parallel"]},
                     action="router_settings",
                 )
             )
@@ -354,20 +332,12 @@ async def _router_detail(
 
         if action == 0:
             services.providers.execute(
-                ProviderCommand(
-                    provider_id=router_id,
-                    values={"index": choice, "offset": -1},
-                    action="router_move",
-                )
+                ProviderCommand(provider_id=router_id, values={"index": choice, "offset": -1}, action="router_move")
             )
             _reload_routes(services=services)
         elif action == 1:
             services.providers.execute(
-                ProviderCommand(
-                    provider_id=router_id,
-                    values={"index": choice, "offset": 1},
-                    action="router_move",
-                )
+                ProviderCommand(provider_id=router_id, values={"index": choice, "offset": 1}, action="router_move")
             )
             _reload_routes(services=services)
         elif action == 2 and route_count > 2:
@@ -383,9 +353,7 @@ async def _router_detail(
             _reload_routes(services=services)
 
 
-async def routers_interactive(
-    *, services: FrontendServices, ui: UiDependencies, shell: Shell
-) -> None:
+async def routers_interactive(*, services: FrontendServices, ui: UiDependencies, shell: Shell) -> None:
     """Open the router list and create action"""
     translate = ui.localization.t
 
@@ -414,9 +382,7 @@ async def routers_interactive(
                 "hint": translate(key="routers.create_hint"),
             }
         )
-        choice = await card_menu(
-            items=items, title=translate(key="routers.title"), shell=shell, ui=ui
-        )
+        choice = await card_menu(items=items, title=translate(key="routers.title"), shell=shell, ui=ui)
 
         if choice is None:
             return
@@ -424,6 +390,4 @@ async def routers_interactive(
         if choice == len(routers):
             await _create_router(services=services, shell=shell, ui=ui)
         else:
-            await _router_detail(
-                services=services, router_id=routers[choice]["id"], shell=shell, ui=ui
-            )
+            await _router_detail(services=services, router_id=routers[choice]["id"], shell=shell, ui=ui)

@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable
+from typing import Callable
 
 from necli.core.ports.cancellation import CancellationSourceFactory
 

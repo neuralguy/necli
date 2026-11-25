@@ -4,13 +4,13 @@ import json
 import math
 import re
 from collections.abc import Awaitable
-from typing import cast
+from typing import Protocol, cast
 
 from necli.core.json_parser import fix_invalid_json_escapes, loads_lenient
-from necli.core.models.provider_messages import AIMessageChunk, _tc_chunks_to_tool_calls
-from necli.core.models.streaming import ModelRetryAttempted, ModelRetryScheduled
 from necli.infrastructure.configuration.logger import error, logger, warning
 from necli.infrastructure.persistence.settings_store import get
+from necli.core.models.provider_messages import AIMessageChunk, _tc_chunks_to_tool_calls
+from necli.core.models.streaming import ModelRetryAttempted, ModelRetryScheduled
 
 _RETRY_DELAYS = (2.0, 3.0, 5.0, 10.0, 15.0)
 _MAX_RETRIES = len(_RETRY_DELAYS) + 1
@@ -77,9 +77,7 @@ def _backoff_delay(attempt: int, exc: Exception) -> float:
     return max(_RETRY_DELAYS[idx], _MIN_RETRY_DELAY)
 
 
-async def with_throttle_retry(
-    coro_factory, on_retry=None, on_retry_attempt=None, *, event_sink=None
-):
+async def with_throttle_retry(coro_factory, on_retry=None, on_retry_attempt=None, *, event_sink=None):
     for attempt in range(_MAX_RETRIES):
         try:
             return await coro_factory()
@@ -97,9 +95,7 @@ async def with_throttle_retry(
                 f"(attempt {attempt + 1}/{_MAX_RETRIES}): {e}"
             )
 
-            retry_event = ModelRetryScheduled(
-                attempt=attempt + 1, total=_MAX_RETRIES, error=e, delay=delay
-            )
+            retry_event = ModelRetryScheduled(attempt=attempt + 1, total=_MAX_RETRIES, error=e, delay=delay)
             sink = event_sink
 
             if sink is not None:
@@ -114,9 +110,7 @@ async def with_throttle_retry(
             await asyncio.sleep(delay)
 
             if sink is not None:
-                sink.emit(
-                    event=ModelRetryAttempted(attempt=attempt + 1, total=_MAX_RETRIES, error=e)
-                )
+                sink.emit(event=ModelRetryAttempted(attempt=attempt + 1, total=_MAX_RETRIES, error=e))
 
     raise RuntimeError("with_throttle_retry: retries exhausted without result")
 
@@ -156,7 +150,6 @@ async def stream_with_throttle_retry(
     patch_file/create_file вызовах. Здесь храним args как список delta-fragments
     и материализуем JSON ровно один раз в конце стрима.
     """
-
     def _accumulate_tool_chunks(
         acc: dict[int, dict],
         order: list[int],
@@ -185,6 +178,7 @@ async def stream_with_throttle_retry(
 
             args_piece = ch.get("args")
             if isinstance(args_piece, dict):
+
                 args_piece = json.dumps(args_piece, ensure_ascii=False)
             if not isinstance(args_piece, str) or not args_piece:
                 continue
@@ -290,11 +284,7 @@ async def stream_with_throttle_retry(
         sink = event_sink
 
         if sink is not None:
-            sink.emit(
-                event=ModelRetryScheduled(
-                    attempt=current_attempt + 1, total=_MAX_RETRIES, error=exc, delay=delay
-                )
-            )
+            sink.emit(event=ModelRetryScheduled(attempt=current_attempt + 1, total=_MAX_RETRIES, error=exc, delay=delay))
 
         if on_retry_attempt:
             on_retry_attempt(current_attempt + 1, _MAX_RETRIES, exc)
@@ -305,11 +295,7 @@ async def stream_with_throttle_retry(
         await asyncio.sleep(delay)
 
         if sink is not None:
-            sink.emit(
-                event=ModelRetryAttempted(
-                    attempt=current_attempt + 1, total=_MAX_RETRIES, error=exc
-                )
-            )
+            sink.emit(event=ModelRetryAttempted(attempt=current_attempt + 1, total=_MAX_RETRIES, error=exc))
 
     # Native tool fragments must not reach the execution pipeline until the
     # provider attempt is accepted. Otherwise a syntactically complete JSON
@@ -328,14 +314,10 @@ async def stream_with_throttle_retry(
             args = call.get("args")
             if not isinstance(args, str):
                 args = json.dumps(args if isinstance(args, dict) else {}, ensure_ascii=False)
-            accepted.append(
-                {
-                    "index": index,
-                    "id": call.get("id"),
-                    "name": call.get("name"),
-                    "args": args,
-                }
-            )
+            accepted.append({
+                "index": index, "id": call.get("id"), "name": call.get("name"),
+                "args": args,
+            })
         if accepted:
             on_tool_chunk(accepted)
 
@@ -466,7 +448,9 @@ async def stream_with_throttle_retry(
             if result.tool_calls or result.tool_call_chunks:
                 logger.warning("Discarding unconfirmed streamed tool calls")
                 if attempt >= _MAX_RETRIES - 1:
-                    raise StreamIncompleteError("API stream ended without confirming tool calls")
+                    raise StreamIncompleteError(
+                        "API stream ended without confirming tool calls"
+                    )
                 await _notify_retry(
                     StreamIncompleteError("API stream ended before tool confirmation"), attempt
                 )

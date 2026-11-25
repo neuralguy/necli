@@ -2,21 +2,24 @@ from __future__ import annotations
 
 import time
 
-from rich.panel import Panel
-from rich.text import Text
-
+from necli.core.models.events import ContextPruned
+from necli.core.models.streaming import ModelRetryScheduled
 from necli.core.models.agent_events import (
     ActivityChanged,
     AgentEvent,
     AgentNotice,
     BackgroundJobEvent,
+    ModelResponseReceived,
+    NativeToolProgress,
     PlanUpdated,
     RoundProgressEvent,
     StatusChanged,
     StatusRefreshRequested,
     StreamChunkReceived,
+    StreamLifecycleEvent,
     SubagentFinished,
     SubagentProgressEvent,
+    SubagentWorkerRegistered,
     SubagentRunFinished,
     SubagentRunStarted,
     SubagentStarted,
@@ -27,13 +30,9 @@ from necli.core.models.agent_events import (
     ToolFinished,
     ToolStarted,
 )
-from necli.core.models.events import ContextPruned
-from necli.core.models.streaming import ModelRetryScheduled
-from necli.interfaces.cli.ui.agent.background_view import (
-    attach_background_job,
-    detach_background_job,
-    update_background_job,
-)
+from necli.interfaces.cli.ui.configuration.i18n import format_duration, t as tr
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.agent.background_view import attach_background_job, detach_background_job, update_background_job
 from necli.interfaces.cli.ui.agent.plan_view import handle_plan_update
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.subagent_display import (
@@ -41,27 +40,16 @@ from necli.interfaces.cli.ui.agent.subagent_display import (
     show_subagent_start,
     show_subagent_status,
 )
-from necli.interfaces.cli.ui.agent.tool_view import (
-    _w,
-    print_block,
-    print_static,
-    show_command,
-    show_plan_update,
-    show_scan_combined,
-    show_tool_combined,
-)
-from necli.interfaces.cli.ui.configuration.i18n import format_duration
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.agent.tool_view import print_block, print_static, show_command, show_plan_update, show_scan_combined, show_tool_combined, _w
 from necli.interfaces.cli.ui.shell import Shell
+from rich.panel import Panel
+from rich.text import Text
 
 
 class RichAgentPresenter:
     """Render typed agent events through the CLI projection"""
 
-    def __init__(
-        self, *, projection: CliAgentProjection, shell: Shell, ui, processes, mascot_hooks=None
-    ) -> None:
+    def __init__(self, *, projection: CliAgentProjection, shell: Shell, ui, processes, mascot_hooks=None) -> None:
         """Initialize presentation dependencies and pending scan results"""
         self.projection = projection
         self.shell = shell
@@ -89,27 +77,13 @@ class RichAgentPresenter:
         elif isinstance(event, ModelRetryScheduled):
             if self.mascot_hooks is not None:
                 self.mascot_hooks.notify_retry()
-            self.projection.emit(
-                event=RoundProgressEvent(
-                    kind="retry", attempt=event.attempt, total=event.total, error=str(event.error)
-                )
-            )
+            self.projection.emit(event=RoundProgressEvent(kind="retry", attempt=event.attempt, total=event.total, error=str(event.error)))
         elif isinstance(event, RoundProgressEvent):
             self.projection.emit(event=event)
-        elif isinstance(event, (SubagentRunStarted, SubagentProgressEvent, SubagentRunFinished)):
+        elif isinstance(event, (SubagentRunStarted, SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished)):
             self.projection.emit(event=event)
         elif isinstance(event, ContextPruned):
-            self._render_status(
-                event=StatusChanged(
-                    message=tr(
-                        key=f"autoprune.applied_{event.feature}",
-                        blocks=event.blocks,
-                        saved=event.saved_chars,
-                    ),
-                    level="success",
-                    indent=0,
-                )
-            )
+            self._render_status(event=StatusChanged(message=tr(key=f"autoprune.applied_{event.feature}", blocks=event.blocks, saved=event.saved_chars), level="success", indent=0))
         elif isinstance(event, ToolBatchStarted):
             self._scan_batch = sum(call.tool_name in {"read", "grep"} for call in event.calls) >= 2
             self._scan_pairs = []
@@ -123,11 +97,7 @@ class RichAgentPresenter:
                 self._render_poll_answer(result=event.result)
             elif self._scan_batch and event.call.tool_name in {"read", "grep"}:
                 self._scan_pairs.append((event.call, event.result, event.subtitle))
-            elif (
-                event.call.tool_name == "shell"
-                and event.call.args.get("background") is True
-                and event.result.status == "ok"
-            ):
+            elif event.call.tool_name == "shell" and event.call.args.get("background") is True and event.result.status == "ok":
                 pass
             else:
                 self._render_tool_result(event=event)
@@ -135,20 +105,11 @@ class RichAgentPresenter:
             self._clear_tool_zone()
         elif isinstance(event, ToolStarted):
             if event.call.tool_name not in {"poll", "shell", "subagent"}:
-                self._tool_shell = self._raise_tool_zone(
-                    call=event.call, detail=self._working_detail(call=event.call)
-                )
+                self._tool_shell = self._raise_tool_zone(call=event.call, detail=self._working_detail(call=event.call))
         elif isinstance(event, ToolCommandReceived):
-            show_command(
-                cmd=event.call.command,
-                tool_name=event.call.tool_name,
-                args=event.call.args,
-                subtitle=event.subtitle,
-            )
+            show_command(cmd=event.call.command, tool_name=event.call.tool_name, args=event.call.args, subtitle=event.subtitle)
         elif isinstance(event, PlanUpdated):
-            self._on_plan_update(
-                plan=event.plan, action=event.action, focus_index=event.focus_index
-            )
+            self._on_plan_update(plan=event.plan, action=event.action, focus_index=event.focus_index)
         elif isinstance(event, StatusChanged):
             self._render_status(event=event)
         elif isinstance(event, AgentNotice):
@@ -157,11 +118,7 @@ class RichAgentPresenter:
             if event.kind == "started":
                 manager = getattr(self.projection.context, "background_manager", None)
                 cancel_job = getattr(manager, "cancel_background", None)
-                attach_background_job(
-                    job=event.job,
-                    cancel_job=cancel_job,
-                    snapshot_output=getattr(manager, "snapshot_job_output", None),
-                )
+                attach_background_job(job=event.job, cancel_job=cancel_job, snapshot_output=getattr(manager, "snapshot_job_output", None))
             elif event.kind == "updated":
                 update_background_job(job=event.job)
             elif event.kind == "detached":
@@ -173,12 +130,7 @@ class RichAgentPresenter:
             if self.projection.refresh_activity is not None:
                 self.projection.refresh_activity(activity=event.activity)
         elif isinstance(event, SubagentStarted):
-            show_subagent_start(
-                index=event.index,
-                total=event.total,
-                prompt=event.prompt,
-                model_label=event.model_label,
-            )
+            show_subagent_start(index=event.index, total=event.total, prompt=event.prompt, model_label=event.model_label)
             if event.total >= 2:
                 if self.mascot_hooks is not None:
                     self.mascot_hooks.notify_subagents(total=event.total)
@@ -208,9 +160,7 @@ class RichAgentPresenter:
             if detail:
                 indicator.append(f" · {detail}", style=self._color("dim_text"))
 
-            indicator.append(
-                f" {format_duration(seconds=elapsed, decimal_seconds=True)}", style="dim"
-            )
+            indicator.append(f" {format_duration(seconds=elapsed, decimal_seconds=True)}", style="dim")
             return indicator
 
         shell.set_dynamic(key="tool", renderable=frame)
@@ -240,17 +190,13 @@ class RichAgentPresenter:
                 text.append(line[3:], style=f"bold {self._color('success')}")
                 text.append("\n")
         if text.plain.strip():
-            print_block(
-                renderable=Panel(
-                    text, border_style=self._color("accent"), padding=(0, 1), width=_w()
-                )
-            )
+            print_block(renderable=Panel(text, border_style=self._color("accent"), padding=(0, 1), width=_w()))
 
     def _render_scan_batch(self) -> None:
         """Render and persist queued scan completions"""
         pairs = [(call, result) for call, result, _ in self._scan_pairs]
         show_scan_combined(pairs=pairs)
-        for _call, result, _subtitle in self._scan_pairs:
+        for call, result, subtitle in self._scan_pairs:
             if self.mascot_hooks is not None:
                 self.mascot_hooks.notify_tool_result(result=result)
         self._scan_pairs.clear()
@@ -262,9 +208,7 @@ class RichAgentPresenter:
         if event.code == "agent.interrupted":
             return
         message = tr(key=event.code, **event.parameters)
-        self._render_status(
-            event=StatusChanged(message=message, level=event.level, indent=event.indent)
-        )
+        self._render_status(event=StatusChanged(message=message, level=event.level, indent=event.indent))
 
     def _render_tool_result(self, event: ToolFinished) -> None:
         """Render a complete tool event and update mascot state"""

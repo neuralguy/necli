@@ -1,87 +1,87 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Mapping
+
+from necli.application.presets.roles import validate_preset
+from necli.core.models.subagents import SubagentTask
+from necli.core.models.workspace import AgentPreset
 
 
-def _normalize_task(
-    raw: dict[str, Any],
-    *,
-    phase: str = "",
-    dependencies: list[int] | None = None,
-) -> dict[str, Any]:
-    """Normalize one validated task and merge inherited dependencies into it"""
-    task: dict[str, Any] = {
-        "prompt": raw["prompt"].strip(),
-        "role": raw["role"].strip(),
-    }
-    for key in ("model", "provider", "preset", "label", "model_route"):
-        if key in raw:
-            task[key] = raw[key].strip()
+def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
+          presets: Mapping[str, AgentPreset] | None) -> SubagentTask:
+    """Resolve a schema-validated task and its runtime role contract"""
+    role = raw.get("role", "implement").strip()
 
-    if "include_dependency_context" in raw:
-        task["include_dependency_context"] = raw["include_dependency_context"]
+    if role == "merge":
+        raise ValueError(f"{location}: merge is reserved for automatic orchestration")
 
-    if "phase" in raw:
-        task_phase = raw["phase"].strip()
-    else:
-        task_phase = phase
+    preset = None
+    preset_name = None
 
-    if task_phase:
-        task["phase"] = task_phase
+    if role not in {"scout", "implement", "verify"}:
+        if presets is not None:
+            preset = presets.get(role)
 
-    task_dependencies = list(raw.get("depends_on", []))
-    if dependencies:
-        task_dependencies.extend(dependencies)
+        if preset is None:
+            raise ValueError(f"{location}: unknown role {role!r}")
 
-    if task_dependencies:
-        task["depends_on"] = sorted(set(task_dependencies))
+        validate_preset(preset=preset)
+        role = preset.base
+        preset_name = preset.name
 
-    return task
+    acceptance = [item.strip() for item in raw.get("acceptance", [])]
 
+    if role == "implement" and not acceptance:
+        raise ValueError(f"{location}: implement requires acceptance criteria")
 
-def _fill_default_phase(tasks: list[dict[str, Any]], default_phase: str) -> None:
-    """Set the run name as the display phase for tasks without an explicit phase"""
-    for task in tasks:
-        if "phase" not in task:
-            task["phase"] = default_phase
+    model = raw.get("model")
+
+    if model is not None:
+        model = model.strip()
+
+    return SubagentTask(
+        prompt=raw["prompt"].strip(), label=raw["label"].strip(),
+        role=role, model=model, preset=preset_name, preset_snapshot=preset,
+        depends_on=list(raw.get("depends_on", [])), acceptance=acceptance,
+        phase=phase, phase_index=phase_index, brief=brief,
+    )
 
 
-def build_subagent_task_specs(args: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
-    """Build task specifications and a summary for one validated orchestration shape"""
-    name = (args.get("name") or args.get("goal") or "subagents").strip()
+def build_subagent_task_specs(args: dict[str, Any], *, mode: str = "swarm",
+                              presets: Mapping[str, AgentPreset] | None = None) -> tuple[list[SubagentTask], str]:
+    """Build validated requests and check runtime roles and dependency coverage"""
+    if mode == "agent":
+        tasks = [_task(raw=args, location="task 1", phase="", phase_index=0, brief="", presets=presets)]
+        return tasks, "agent · 1 task"
 
-    if "prompt" in args:
-        tasks = [_normalize_task(raw=args)]
-        orchestration = "single"
-    else:
-        tasks = []
-        previous_phase: list[int] = []
-        for phase_index, phase_raw in enumerate(args["phases"], start=1):
-            phase_name = (
-                phase_raw.get("name") or phase_raw.get("title") or f"Phase {phase_index}"
-            ).strip()
-            if "depends_on" in phase_raw:
-                phase_dependencies = phase_raw["depends_on"]
-            else:
-                phase_dependencies = previous_phase
+    if mode != "swarm":
+        raise ValueError(f"subagent is unavailable in mode {mode!r}")
 
-            phase_start = len(tasks)
-            for raw_task in phase_raw["tasks"]:
-                tasks.append(
-                    _normalize_task(
-                        raw=raw_task,
-                        phase=phase_name,
-                        dependencies=phase_dependencies,
-                    )
-                )
-                if len(tasks) == 100:
-                    break
+    tasks: list[SubagentTask] = []
 
-            previous_phase = list(range(phase_start + 1, len(tasks) + 1))
-            if len(tasks) == 100:
-                break
+    for phase_index, phase in enumerate(iterable=args["phases"], start=1):
+        title = phase.get("name", f"Phase {phase_index}").strip()
+        brief = phase.get("brief", "")
 
-        orchestration = "phases"
+        if len(tasks) + len(phase["tasks"]) > 100:
+            raise ValueError("swarm supports at most 100 tasks per invocation")
 
-    _fill_default_phase(tasks=tasks, default_phase=name)
-    return tasks, f"{name} · {orchestration} · {len(tasks)} task(s)"
+        for raw_task in phase["tasks"]:
+            tasks.append(_task(raw=raw_task, location=f"task {len(tasks) + 1}", phase=title,
+                               phase_index=phase_index, brief=brief, presets=presets))
+
+    for index, task in enumerate(iterable=tasks, start=1):
+        for dependency in task.depends_on:
+            if dependency > len(tasks):
+                raise ValueError(f"task {index}: depends_on references missing task {dependency}")
+
+            if tasks[dependency - 1].phase_index >= task.phase_index:
+                raise ValueError(f"task {index}: dependency {dependency} must belong to an earlier phase")
+
+    for index, task in enumerate(iterable=tasks, start=1):
+        if task.role == "implement" and not any(
+            later.role == "verify" and index in later.depends_on for later in tasks
+        ):
+            raise ValueError(f"task {index}: implement requires a directly dependent verify task")
+
+    return tasks, f"{args.get('name', 'subagents').strip()} · phases · {len(tasks)} task(s)"

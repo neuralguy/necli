@@ -223,7 +223,6 @@ DEFAULT_THEME = "dracula"
 
 FALLBACK = "#E8E8E8"
 
-
 def _resolved_palette(*, settings: SettingsPort) -> dict[str, str]:
     """Resolve the configured built-in theme overlaid by persisted custom colors"""
     name = settings.get(key="theme", default=DEFAULT_THEME)
@@ -249,9 +248,7 @@ def get_theme(*, settings: SettingsPort) -> dict[str, str]:
 
 def t(*, role: str, settings: SettingsPort | None = None) -> str:
     """Return a color from explicit or context-owned settings (legacy callers)."""
-    return _resolved_palette(
-        settings=settings if settings is not None else current_ui_settings()
-    ).get(role, FALLBACK)
+    return _resolved_palette(settings=settings if settings is not None else current_ui_settings()).get(role, FALLBACK)
 
 
 def ansi_24bit(*, color: str) -> str:

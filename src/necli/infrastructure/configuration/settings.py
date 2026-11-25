@@ -1,5 +1,5 @@
-from necli.core.ports.settings import SettingsPort
 from necli.infrastructure.persistence import settings_store as settings
+from necli.core.ports.settings import SettingsPort
 
 
 class SettingsAdapter(SettingsPort):

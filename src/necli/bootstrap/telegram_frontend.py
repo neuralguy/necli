@@ -74,44 +74,24 @@ def create_telegram_frontend(
     bridge = TelegramBridge(services=services, localization=localization, diagnostics=diagnostics)
     projection = TelegramProjection()
     menu = TelegramMenuState(
-        runtime=services.runtime,
-        projection=projection,
-        diagnostics=diagnostics,
+        runtime=services.runtime, projection=projection, diagnostics=diagnostics,
     )
     poll = TelegramPollInteraction(
-        bridge=bridge,
-        state=menu,
-        localization=localization,
-        diagnostics=diagnostics,
+        bridge=bridge, state=menu, localization=localization, diagnostics=diagnostics,
     )
     remote = TelegramRemoteControl(
-        bridge=bridge,
-        state=menu,
-        localization=localization,
-        desktop=DesktopAdapter(),
-        diagnostics=diagnostics,
+        bridge=bridge, state=menu, localization=localization,
+        desktop=DesktopAdapter(), diagnostics=diagnostics,
     )
     subagents = TelegramSubagentViews(
-        bridge=bridge,
-        localization=localization,
-        diagnostics=diagnostics,
+        bridge=bridge, localization=localization, diagnostics=diagnostics,
     )
     presenter = TelegramEventHandler(
-        bridge=bridge,
-        projection=projection,
-        settings=services.settings,
-        localization=localization,
-        on_subagent_run=subagents.on_subagent_run,
+        bridge=bridge, projection=projection, settings=services.settings,
+        localization=localization, on_subagent_run=subagents.on_subagent_run,
     )
     return TelegramFrontend(
-        bridge=bridge,
-        menu=menu,
-        poll=poll,
-        remote=remote,
-        subagents=subagents,
-        presenter=presenter,
-        services=services,
-        localization=localization,
-        user_prompts=user_prompts,
-        diagnostics=diagnostics,
+        bridge=bridge, menu=menu, poll=poll, remote=remote,
+        subagents=subagents, presenter=presenter, services=services,
+        localization=localization, user_prompts=user_prompts, diagnostics=diagnostics,
     )

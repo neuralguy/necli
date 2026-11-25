@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -8,14 +9,17 @@ import tempfile
 import time
 from pathlib import Path
 
+from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.workspace.ranges import git_changed_ranges
 from necli.core.models.workspace import (
+    MergeConflict,
+    WorkspaceHandoff,
     WorkspaceLease,
     WorkspaceOutcome,
     WorkspaceRequest,
     WorkspaceSetupError,
 )
 from necli.core.ports.workspace import WorkspaceProvisioner
-from necli.infrastructure.configuration.logger import logger
 
 _RUNTIME_LINK_NAMES = (".venv", "venv", "node_modules")
 _RUNTIME_LINK_MARKER = ".necli_symlinks"
@@ -43,7 +47,99 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
             base_sha=base_sha,
         )
 
-    def prepare(self, *, working_directory: Path, run_id: str, count: int) -> list[WorkspaceLease]:
+    @staticmethod
+    def _handoff_ref(root: Path) -> str:
+        """Scope the handoff to the checkout branch and physical project directory."""
+        code, branch, error = _run_git(
+            args=["symbolic-ref", "--quiet", "HEAD"], cwd=str(root), check=False,
+        )
+        if code or not branch:
+            code, sha, error = _run_git(
+                args=["rev-parse", "--verify", "HEAD"], cwd=str(root), check=False,
+            )
+            if code:
+                raise WorkspaceSetupError("Cannot identify checkout revision: " + error)
+            # Detached HEAD has no moving branch identity. Scope the chain to
+            # the exact checkout commit, so switching HEAD never inherits it.
+            branch = "detached:" + sha.strip()
+        key = hashlib.sha256(f"{root.resolve()}:{branch}".encode("utf-8")).hexdigest()[:24]
+        return f"refs/necli/subagents/handoff/{key}"
+
+    def resolve_handoff(self, *, working_directory: Path,
+                        start_from: str = "latest") -> WorkspaceHandoff:
+        """Resume the last integrated checkpoint without changing the user's HEAD."""
+        if start_from not in {"latest", "working"}:
+            raise WorkspaceSetupError("start_from must be 'latest' or 'working'")
+        root = working_directory.resolve()
+        head = self._ensure_git_repo(root=root)
+        ref = self._handoff_ref(root)
+        code, previous, error = _run_git(
+            args=["rev-parse", "--verify", ref + "^{commit}"], cwd=str(root), check=False,
+        )
+        if code:
+            # Missing handoff is valid. A broken ref isn't.
+            code, _raw, _ = _run_git(args=["show-ref", "--verify", ref], cwd=str(root), check=False)
+            if code == 0:
+                raise WorkspaceSetupError("Stored swarm handoff points to an invalid commit")
+            previous = None
+        else:
+            previous = previous.strip()
+        if start_from == "working" or previous is None:
+            return WorkspaceHandoff(
+                base_sha=head, previous_sha=previous, checkout_sha=head, ref=ref,
+            )
+        code, _, _ = _run_git(
+            args=["merge-base", "--is-ancestor", head, previous],
+            cwd=str(root), check=False,
+        )
+        if code:
+            raise WorkspaceSetupError(
+                "Working branch diverged from its saved swarm integration. "
+                "Use start_from='working' to explicitly begin a new chain; "
+                "the old integration commit will remain reachable until replaced."
+            )
+        return WorkspaceHandoff(
+            base_sha=previous, previous_sha=previous, checkout_sha=head, ref=ref,
+        )
+
+    def publish_handoff(self, *, working_directory: Path, lease: WorkspaceLease,
+                        handoff: WorkspaceHandoff) -> str:
+        """Publish only a complete descendant of this run's initial integration base."""
+        root = working_directory.resolve()
+        ref = self._handoff_ref(root)
+        current_checkout = self._ensure_git_repo(root=root)
+        if ref != handoff.ref or current_checkout != handoff.checkout_sha:
+            raise WorkspaceSetupError(
+                "Checkout branch or HEAD changed during the swarm run; "
+                "the integration branch is preserved, but the handoff was not published"
+            )
+        code, sha, error = _run_git(
+            args=["rev-parse", "--verify", "HEAD"], cwd=str(lease.path), check=False,
+        )
+        if code:
+            raise WorkspaceSetupError("Cannot publish swarm integration: " + error)
+        sha = sha.strip()
+        code, _, _ = _run_git(
+            args=["merge-base", "--is-ancestor", lease.base_sha, sha],
+            cwd=str(lease.path), check=False,
+        )
+        if code:
+            raise WorkspaceSetupError("Integration does not contain the original execution base")
+        if self.has_uncommitted_changes(lease=lease):
+            raise WorkspaceSetupError("Cannot publish a dirty integration worktree")
+        old = handoff.previous_sha or "0" * len(sha)
+        code, _, error = _run_git(
+            args=["update-ref", ref, sha, old], cwd=str(root), check=False,
+        )
+        if code:
+            raise WorkspaceSetupError(
+                "Another swarm run advanced the integration handoff while this run was executing; "
+                "your integration branch is preserved for recovery. " + error
+            )
+        return sha
+
+    def prepare(self, *, working_directory: Path, run_id: str, count: int,
+                base_sha: str | None = None) -> list[WorkspaceLease]:
         """Prepare one lease per task index and roll back partial setup on failure"""
         if count <= 0:
             return []
@@ -52,10 +148,17 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
         self._project_roots[run_id] = root_path
 
         try:
-            base_sha = self._ensure_git_repo(root=root_path)
+            checkout_sha = self._ensure_git_repo(root=root_path)
         except WorkspaceSetupError as error:
             raise WorkspaceSetupError(f"Git setup failed: {error}") from error
 
+        base_sha = base_sha or checkout_sha
+        if base_sha is not None:
+            code, _, error = _run_git(
+                args=["cat-file", "-e", base_sha + "^{commit}"], cwd=str(root_path), check=False,
+            )
+            if code:
+                raise WorkspaceSetupError("Unknown swarm execution base: " + error)
         self._cleanup_stale_branches(root=root_path, current_run_id=run_id)
         leases: list[WorkspaceLease] = []
 
@@ -81,6 +184,217 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
             raise WorkspaceSetupError(f"Worktree setup failed: {error}") from error
 
         return leases
+
+    def create_integration(self, *, working_directory: Path, run_id: str, slot: int,
+                           base_sha: str | None = None) -> WorkspaceLease:
+        """Create a distinct integration branch from this run's inherited base."""
+        root = working_directory.resolve()
+        base = base_sha or self._ensure_git_repo(root=root)
+        self._project_roots[run_id] = root
+        return self._create_worktree(root=root, index=slot, run_id=run_id, base_sha=base)
+
+    def create_integration_review(self, *, source: WorkspaceLease, slot: int) -> WorkspaceLease:
+        """Create a disposable, independent worktree at the merged commit."""
+        if self.has_uncommitted_changes(lease=source):
+            raise WorkspaceSetupError("Cannot review a dirty integration worktree")
+        revision = _get_head_sha(root=str(source.path))
+        if not revision:
+            raise WorkspaceSetupError("Cannot resolve integrated revision for review")
+        return self.create_integration(
+            working_directory=self._run_root(lease=source), run_id=source.run_id,
+            slot=slot, base_sha=revision,
+        )
+
+    def validate_integration(self, *, lease: WorkspaceLease, predecessors: list[WorkspaceLease] | tuple[WorkspaceLease, ...]) -> None:
+        """Prove the merge worker integrated every required commit on a clean branch."""
+        cwd = str(lease.path)
+        if not predecessors:
+            raise WorkspaceSetupError("Integration requires at least one predecessor")
+        code, _, _ = _run_git(args=["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=cwd, check=False)
+        if code == 0:
+            raise WorkspaceSetupError("Integration has an unfinished Git merge")
+        code, unresolved, error = _run_git(args=["diff", "--name-only", "--diff-filter=U"], cwd=cwd, check=False)
+        if code or unresolved:
+            raise WorkspaceSetupError("Integration has unresolved index entries: " + (unresolved or error))
+        code, dirty, error = _run_git(args=["status", "--porcelain", "--untracked-files=no"], cwd=cwd, check=False)
+        if code or dirty:
+            raise WorkspaceSetupError("Integration worktree has uncommitted tracked changes: " + (dirty or error))
+        for source in predecessors:
+            if source.run_id != lease.run_id:
+                raise WorkspaceSetupError("Integration cannot mix workspaces from different runs")
+            sha = _get_head_sha(root=str(source.path))
+            if sha is None:
+                raise WorkspaceSetupError("Missing predecessor commit: " + source.branch)
+            code, _, _ = _run_git(args=["merge-base", "--is-ancestor", sha, "HEAD"], cwd=cwd, check=False)
+            if code:
+                raise WorkspaceSetupError("Integration is missing predecessor: " + source.branch)
+        code, paths, error = _run_git(args=["diff", "--name-only", f"{lease.base_sha}..HEAD"], cwd=cwd, check=False)
+        if code:
+            raise WorkspaceSetupError("Cannot inspect integrated files: " + error)
+        for name in filter(None, paths.splitlines()):
+            file = lease.path / name
+            if file.is_file():
+                for line in file.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.startswith(("<<<<<<< ", "=======", ">>>>>>> ", "||||||| ")):
+                        raise WorkspaceSetupError("Conflict markers remain in " + name)
+
+    def inherit(self, *, lease: WorkspaceLease, predecessors: list[WorkspaceLease] | tuple[WorkspaceLease, ...]) -> WorkspaceLease:
+        """Start an untouched task branch from its explicit implementation dependencies.
+
+        No inherited changes count toward the new worker's diff. A conflicting
+        dependency merge is aborted; the caller must not start that worker.
+        """
+        if not predecessors:
+            return lease
+        worktree = str(lease.path)
+        clean = _run_git(args=["status", "--porcelain", "--untracked-files=no"], cwd=worktree)[1]
+        if clean:
+            raise WorkspaceSetupError(f"Task {lease.index + 1} worktree is not clean")
+        heads = []
+        for predecessor in predecessors:
+            if predecessor.run_id != lease.run_id:
+                raise WorkspaceSetupError("Cross-run dependency worktree rejected")
+            head = _get_head_sha(root=str(predecessor.path))
+            if head is None:
+                raise WorkspaceSetupError(f"Dependency {predecessor.index + 1} has no commit")
+            heads.append(head)
+        _run_git(args=["reset", "--hard", heads[0]], cwd=worktree)
+        for head in heads[1:]:
+            code, _output, error = _run_git(
+                args=["-c", "user.name=subagent", "-c", "user.email=subagent@local",
+                      "merge", "--no-ff", "--no-edit", head],
+                cwd=worktree, check=False,
+            )
+            if code:
+                _run_git(args=["merge", "--abort"], cwd=worktree, check=False)
+                _run_git(args=["reset", "--hard", heads[0]], cwd=worktree)
+                raise WorkspaceSetupError(
+                    f"Task {lease.index + 1}: conflicting predecessor branches: {error}"
+                )
+        base = _get_head_sha(root=worktree)
+        if not base:
+            raise WorkspaceSetupError("Cannot resolve merged dependency revision")
+        return WorkspaceLease(path=lease.path, branch=lease.branch, run_id=lease.run_id,
+                              index=lease.index, base_sha=base)
+
+    def refresh_base(self, *, lease: WorkspaceLease) -> WorkspaceLease:
+        """Exclude every inherited merge from the dependent worker's own changes."""
+        head = _get_head_sha(root=str(lease.path))
+        if not head:
+            raise WorkspaceSetupError("Cannot resolve integrated dependency revision")
+        return WorkspaceLease(path=lease.path, branch=lease.branch, run_id=lease.run_id,
+                              index=lease.index, base_sha=head)
+
+    def has_uncommitted_changes(self, *, lease: WorkspaceLease) -> bool:
+        """Detect verifier writes even when they created only untracked files."""
+        ignored = {*_read_runtime_link_names(worktree=lease.path), _RUNTIME_LINK_MARKER}
+        code, output, error = _run_git(
+            args=["status", "--porcelain", "--untracked-files=all"],
+            cwd=str(lease.path), check=False,
+        )
+        if code:
+            raise WorkspaceSetupError(f"Cannot inspect dependency worktree: {error}")
+        return any(line[3:] not in ignored for line in output.splitlines() if len(line) >= 4)
+
+    def checkpoint(self, *, lease: WorkspaceLease, prompt: str, failed: bool) -> WorkspaceOutcome:
+        """Finish worker edits while preserving its tree for later verification."""
+        if failed:
+            return self._summarize_uncommitted(lease=lease)
+        self._commit_worktree(lease=lease, prompt=prompt)
+        return self._summarize_committed(lease=lease)
+
+    def begin_merge(self, *, directory: Path, branch: str) -> MergeConflict | None:
+        """Begin a merge without allowing Git failures to masquerade as conflicts."""
+        root = directory.resolve()
+        code, dirty, error = _run_git(
+            args=["status", "--porcelain", "--untracked-files=no"], cwd=str(root), check=False,
+        )
+        if code or dirty:
+            raise WorkspaceSetupError("Merge target has uncommitted tracked changes")
+        code, output, error = _run_git(
+            args=["-c", "user.name=subagent", "-c", "user.email=subagent@local",
+                  "merge", "--no-ff", "--no-edit", branch], cwd=str(root), check=False,
+        )
+        if code == 0:
+            return None
+        code_paths, raw_paths, paths_error = _run_git(
+            args=["diff", "--name-only", "--diff-filter=U", "-z"],
+            cwd=str(root), check=False,
+        )
+        code_head, merge_head, _ = _run_git(
+            args=["rev-parse", "-q", "--verify", "MERGE_HEAD"],
+            cwd=str(root), check=False,
+        )
+        paths = tuple(sorted(filter(None, raw_paths.split("\0"))))
+        if code_paths or code_head or not paths or not merge_head:
+            _run_git(args=["merge", "--abort"], cwd=str(root), check=False)
+            raise WorkspaceSetupError(
+                "Git merge failed without resolvable file conflicts: "
+                + (error or paths_error or output)[:500]
+            )
+        return MergeConflict(directory=root, branch=branch, paths=paths)
+
+    def complete_merge(self, *, conflict: MergeConflict) -> None:
+        """Accept only resolved conflict files; keep Git commits in the infrastructure."""
+        root = conflict.directory.resolve()
+        code, _head, _ = _run_git(
+            args=["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=str(root), check=False,
+        )
+        if code:
+            raise WorkspaceSetupError("No merge in progress")
+        for path in conflict.paths:
+            file = root / path
+            if file.is_file():
+                # A remaining conflict marker means the model did not resolve the file.
+                for line in file.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.startswith(("<<<<<<< ", "=======", ">>>>>>> ", "||||||| ")):
+                        raise WorkspaceSetupError(f"Unresolved conflict markers in {path}")
+        code, unstaged, error = _run_git(
+            args=["diff", "--name-only", "-z"], cwd=str(root), check=False,
+        )
+        if code:
+            raise WorkspaceSetupError(error or "Cannot inspect merge changes")
+        unrelated = set(filter(None, unstaged.split("\0"))) - set(conflict.paths)
+        if unrelated:
+            raise WorkspaceSetupError("Merge agent modified unrelated files: " + ", ".join(sorted(unrelated)))
+        _run_git(args=["add", "-A", "--", *conflict.paths], cwd=str(root))
+        code, unresolved, error = _run_git(
+            args=["diff", "--name-only", "--diff-filter=U"], cwd=str(root), check=False,
+        )
+        if code or unresolved:
+            raise WorkspaceSetupError("Unresolved Git index entries: " + (unresolved or error))
+        _run_git(args=["-c", "user.name=subagent", "-c", "user.email=subagent@local",
+                       "commit", "--no-edit"], cwd=str(root))
+
+    def abort_merge(self, *, conflict: MergeConflict) -> None:
+        """Abort only the pending merge; never rewind commits merged earlier."""
+        root = conflict.directory.resolve()
+        code, _head, _ = _run_git(
+            args=["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=str(root), check=False,
+        )
+        if not code:
+            _run_git(args=["merge", "--abort"], cwd=str(root))
+
+    def merge_into_working_branch(self, *, working_directory: Path, leases: list[WorkspaceLease] | tuple[WorkspaceLease, ...]) -> str:
+        """Compatibility API for unattended merges: roll back any conflict."""
+        if not leases:
+            return "merge: no implementation changes"
+        completed: list[str] = []
+        for lease in leases:
+            try:
+                conflict = self.begin_merge(directory=working_directory, branch=lease.branch)
+            except WorkspaceSetupError as exc:
+                return "merge: not performed (" + str(exc) + "); merged: " + (", ".join(completed) or "none")
+            if conflict is not None:
+                self.abort_merge(conflict=conflict)
+                return ("merge: failed on " + lease.branch + "; merged: "
+                        + (", ".join(completed) or "none") + "; remaining branches retained")
+            completed.append(lease.branch)
+        return "merge: ok; branches: " + ", ".join(completed)
+
+    def changed_ranges(self, *, lease: WorkspaceLease) -> dict[str, tuple[str, ...]]:
+        """Compute authoritative Git diff spans before finalization removes the worktree."""
+        return git_changed_ranges(lease=lease)
 
     def finalize(self, *, lease: WorkspaceLease, prompt: str, failed: bool) -> WorkspaceOutcome:
         """Commit or summarize workspace changes and clean up the lease"""
@@ -113,9 +427,7 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
         """Release a workspace lease while retaining its branch"""
         self._cleanup_worktree(root=self._run_root(lease=lease), lease=lease)
 
-    def cleanup_stale_branches(
-        self, *, working_directory: Path, current_run_id: str | None = None
-    ) -> int:
+    def cleanup_stale_branches(self, *, working_directory: Path, current_run_id: str | None = None) -> int:
         """Remove old inactive subagent branches"""
         return self._cleanup_stale_branches(
             root=working_directory.resolve(),
@@ -162,18 +474,24 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
         worktree_path = self.scratch_root / run_id / f"sub-{index + _SUBAGENT_INDEX_OFFSET}"
         worktree_path.parent.mkdir(parents=True, exist_ok=True)
 
+        # A cancelled run may have preserved this directory with uncommitted
+        # edits. Never force-delete a colliding run-id/slot to make room.
         if worktree_path.exists():
-            _run_git(
-                args=["worktree", "remove", "--force", str(worktree_path)],
-                cwd=str(root),
-                check=False,
+            raise WorkspaceSetupError(
+                f"Subagent worktree already exists: {worktree_path}. "
+                "Recover its files before reusing this run identifier."
             )
 
-            if worktree_path.exists():
-                shutil.rmtree(worktree_path)
-
         branch = f"subagent/{run_id}-{index + _SUBAGENT_INDEX_OFFSET}"
-        _run_git(args=["branch", "-D", branch], cwd=str(root), check=False)
+        exists, _, _ = _run_git(
+            args=["show-ref", "--verify", f"refs/heads/{branch}"],
+            cwd=str(root), check=False,
+        )
+        if exists == 0:
+            raise WorkspaceSetupError(
+                f"Subagent branch already exists: {branch}. "
+                "Use a different run identifier; existing commits are preserved."
+            )
         _run_git(
             args=["worktree", "add", "-b", branch, str(worktree_path), base_sha],
             cwd=str(root),
@@ -392,7 +710,7 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
                 continue
 
             return_code, _, error = _run_git(
-                args=["branch", "-D", branch], cwd=str(root), check=False
+                args=["branch", "-d", branch], cwd=str(root), check=False
             )
 
             if return_code == 0:
@@ -542,7 +860,9 @@ def _read_runtime_link_names(worktree: Path) -> list[str]:
 
     try:
         return [
-            name.strip() for name in marker.read_text(encoding="utf-8").splitlines() if name.strip()
+            name.strip()
+            for name in marker.read_text(encoding="utf-8").splitlines()
+            if name.strip()
         ]
     except OSError as error:
         raise WorkspaceSetupError(
@@ -616,7 +936,9 @@ def _remove_windows_junctions(path: Path) -> None:
 
             if result.returncode != 0:
                 detail = result.stderr.strip() or result.stdout.strip()
-                raise WorkspaceSetupError(f"Failed to remove runtime junction {target}: {detail}")
+                raise WorkspaceSetupError(
+                    f"Failed to remove runtime junction {target}: {detail}"
+                )
 
 
 def _split_lines(text: str) -> list[str]:

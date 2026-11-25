@@ -3,12 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 import urllib.request
-from typing import TYPE_CHECKING
 
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.core.ports.settings import SettingsPort
 from necli.interfaces.cli.commands.menus._style import card_menu, facts_line
+from necli.core.ports.settings import SettingsPort
+from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -36,9 +36,7 @@ def _flag(value: bool, *, ui: UiDependencies) -> str:
     return ui.localization.t(key="tg.off")
 
 
-async def _discover_chat_id(
-    token: str, *, settings: SettingsPort, shell: Shell, ui: UiDependencies
-) -> None:
+async def _discover_chat_id(token: str, *, settings: SettingsPort, shell: Shell, ui: UiDependencies) -> None:
     """Fetch recent bot updates and offer discovered chats for selection"""
     url = f"https://api.telegram.org/bot{token}/getUpdates"
 
@@ -64,7 +62,9 @@ async def _discover_chat_id(
 
     for update in updates:
         message = (
-            update.get("message") or update.get("edited_message") or update.get("channel_post")
+            update.get("message")
+            or update.get("edited_message")
+            or update.get("channel_post")
         )
 
         if not message:
@@ -72,7 +72,12 @@ async def _discover_chat_id(
 
         chat = message.get("chat") or {}
         chat_id = chat.get("id")
-        title = chat.get("title") or chat.get("username") or chat.get("first_name") or ""
+        title = (
+            chat.get("title")
+            or chat.get("username")
+            or chat.get("first_name")
+            or ""
+        )
 
         if chat_id and chat_id not in seen:
             seen[int(chat_id)] = (str(chat.get("type", "?")), str(title))
@@ -82,8 +87,7 @@ async def _discover_chat_id(
 
     tr = ui.localization.t
     choice = await card_menu(
-        shell=shell,
-        ui=ui,
+        shell=shell, ui=ui,
         items=[
             {
                 "label": str(chat_id),
@@ -108,12 +112,7 @@ async def _test_send(token: str, chat_id: str, *, bridge, diagnostics: Diagnosti
     try:
         parsed_chat_id = int(chat_id)
     except ValueError:
-        diagnostics.record(
-            level="warning",
-            event_name="telegram.invalid_chat_id",
-            message="Invalid Telegram chat id",
-            values={"chat_id": chat_id},
-        )
+        diagnostics.record(level="warning", event_name="telegram.invalid_chat_id", message="Invalid Telegram chat id", values={"chat_id": chat_id})
         return
 
     if bridge is None:
@@ -125,9 +124,7 @@ async def _test_send(token: str, chat_id: str, *, bridge, diagnostics: Diagnosti
     )
 
 
-async def telegram_interactive(
-    *, bridge, settings: SettingsPort, shell: Shell, ui: UiDependencies, diagnostics: DiagnosticSink
-) -> bool | None:
+async def telegram_interactive(*, bridge, settings: SettingsPort, shell: Shell, ui: UiDependencies, diagnostics: DiagnosticSink) -> bool | None:
     """Open Telegram bridge configuration and return an enablement change"""
     toggled: bool | None = None
     tr = ui.localization.t
@@ -250,8 +247,7 @@ async def telegram_interactive(
             },
         ]
         choice = await card_menu(
-            shell=shell,
-            ui=ui,
+            shell=shell, ui=ui,
             items=items,
             title=tr(key="tg.title"),
             status=status,
@@ -276,8 +272,7 @@ async def telegram_interactive(
 
         if choice == 1:
             new_token = await overlays.ask_text(
-                shell=shell,
-                ui=ui,
+                shell=shell, ui=ui,
                 label=f"{tr(key='tg.field_token')}:",
                 password=True,
             )
@@ -289,9 +284,11 @@ async def telegram_interactive(
 
         if choice == 2:
             new_chat = await overlays.ask_text(
-                shell=shell,
-                ui=ui,
-                label=(f"{tr(key='tg.field_chat')} ({tr(key='tg.field_chat_hint')}):"),
+                shell=shell, ui=ui,
+                label=(
+                    f"{tr(key='tg.field_chat')} "
+                    f"({tr(key='tg.field_chat_hint')}):"
+                )
             )
 
             if new_chat:
@@ -307,9 +304,7 @@ async def telegram_interactive(
 
         if choice == 4:
             if token and chat_id:
-                await _test_send(
-                    token=token, chat_id=chat_id, bridge=bridge, diagnostics=diagnostics
-                )
+                await _test_send(token=token, chat_id=chat_id, bridge=bridge, diagnostics=diagnostics)
 
             continue
 

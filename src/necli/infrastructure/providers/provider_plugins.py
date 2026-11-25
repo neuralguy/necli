@@ -8,29 +8,7 @@ from necli.core.models.providers import ProviderTemplate
 class ProviderPlugin:
     """Associate provider type and API format with a factory"""
 
-    def __init__(
-        self,
-        provider_types: tuple[str, ...],
-        api_formats: tuple[str, ...],
-        factory: Callable[..., Any],
-        *,
-        auth_kind: str = "api_key",
-        authenticated: Callable[..., dict[str, Any]] | None = None,
-        usage: Callable[..., dict[str, Any]] | None = None,
-        prompt_cache_default: bool = False,
-        authenticate: Callable[..., Any] | None = None,
-        disconnect: Callable[..., Any] | None = None,
-        refresh_usage: Callable[..., Any] | None = None,
-        subscribe_usage: Callable[..., Any] | None = None,
-        schedule_usage_refresh: Callable[..., Any] | None = None,
-        configurable: bool = True,
-        composite: bool = False,
-        templates: tuple[ProviderTemplate, ...] = (),
-        discovery: Callable[..., Any] | None = None,
-        discovery_available: Callable[..., bool] | None = None,
-        sync_prices: Callable[..., tuple[float, float]] | None = None,
-        after_sync: Callable[..., None] | None = None,
-    ) -> None:
+    def __init__(self, provider_types: tuple[str, ...], api_formats: tuple[str, ...], factory: Callable[..., Any], *, auth_kind: str = "api_key", authenticated: Callable[..., dict[str, Any]] | None = None, usage: Callable[..., dict[str, Any]] | None = None, prompt_cache_default: bool = False, authenticate: Callable[..., Any] | None = None, disconnect: Callable[..., Any] | None = None, refresh_usage: Callable[..., Any] | None = None, subscribe_usage: Callable[..., Any] | None = None, schedule_usage_refresh: Callable[..., Any] | None = None, configurable: bool = True, composite: bool = False, templates: tuple[ProviderTemplate, ...] = (), discovery: Callable[..., Any] | None = None, discovery_available: Callable[..., bool] | None = None, sync_prices: Callable[..., tuple[float, float]] | None = None, after_sync: Callable[..., None] | None = None) -> None:
         """Create a provider plugin"""
         self.provider_types = provider_types
         self.api_formats = api_formats
