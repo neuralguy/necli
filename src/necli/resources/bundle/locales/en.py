@@ -182,7 +182,7 @@ EN: dict[str, str] = {
     "help.guide.stats": "@why\nReview token use and cost per model across saved sessions.\n@usage\n/stats [N]\nWithout N shows all time; N limits the report to the last N days.\n@examples\n/stats\n/stats 7\n@tip\nUse /models to compare prices before switching models.",
     "help.guide.insights": "@why\nGenerate a standalone HTML dashboard across saved sessions: UTC activity, directories, models, tokens and data coverage. Includes period filters, CSV, light/dark themes and print/PDF. Analysis by the selected model is in a separate expandable section\n@usage\n/insights\nThe report is written to .data/insights/ while the terminal stays usable.\n@examples\n/insights — understand patterns across your work",
     "help.guide.copy": "@why\nCopy recent assistant replies to the system clipboard.\n@usage\n/copy [N]\nN defaults to 1; several replies are joined by separators.\n@examples\n/copy\n/copy 3\n@tip\nClipboard support can be unavailable on headless servers.",
-    "help.guide.tg": "@why\nMirror session events to Telegram with an exclusive bot for each running instance\n@usage\n/tg\nAdd bots with tokens and authorized chat IDs. The live pool shows free bots and their owning instances. Connect a free bot or switch while idle\n@examples\n/tg — inspect the pool, add a bot or change this instance's connection\n@tip\nInstances on the same machine must share NECLI_HOME. Startup claims a free configured bot when Telegram is enabled. If none is free, the terminal continues without a bot. Use necli tg --workdir PATH to run only the bot with the saved provider and model. In Telegram, /start opens controls and /plan shows the plan. Photos and text are supported, but other attachments are rejected",
+    "help.guide.tg": "@why\nMirror session events to Telegram with an exclusive bot for each running instance\n@usage\n/tg\nAdd bots with tokens and authorized chat IDs. The live pool shows free bots and their owning instances. Connect a free bot or switch while idle\n@examples\n/tg — inspect the pool, add a bot or change this instance's connection\n@tip\nInstances on the same machine must share NECLI_HOME. Startup claims a free configured bot when Telegram is enabled. If none is free, the terminal continues without a bot. Use necli tg --workdir PATH to run only the bot with the saved provider and model. In Telegram, /start opens controls and /plan shows the plan. Photos and text are supported, but other attachments are rejected. Tasks started in Telegram show polls and requested tool approvals in the chat",
     "tgm.turn_failed": "The operation failed. See the service logs for details",
     # slash help descriptions
     "help.api": "Manage API providers.",
@@ -1559,7 +1559,7 @@ EN: dict[str, str] = {
     "tgm.mode_switched": "Mode: {mode}",
     "tgm.stop_soft": "⏹ Soft stop activated — the answer will finish,\nbut tools will no longer run.",
     "tgm.stop_interrupt": "🛑 interrupt",
-    "tgm.stop_hard": "■ Interrupted",
+    "tgm.stop_hard": "Interrupted",
     "tgm.stop_none": "No active turn",
     "tgm.compress_running": "🗜 Compressing…",
     "tgm.compress_failed": "🗜 Compression failed",

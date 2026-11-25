@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from necli.application.frontend.dependencies import FrontendServices
+from necli.application.permissions.policy import ConfiguredPermissionPolicy
 from necli.application.telegram_pool import TelegramPoolService
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.settings import SettingsPort
@@ -16,6 +17,7 @@ from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.commands import register_tg_menu
 from necli.interfaces.telegram.menu_state import TelegramMenuState
+from necli.interfaces.telegram.permissions import TelegramPermissionBroker
 from necli.interfaces.telegram.poll import TelegramPollInteraction
 from necli.interfaces.telegram.presenter import TelegramEventHandler
 from necli.interfaces.telegram.projection import TelegramProjection
@@ -33,10 +35,15 @@ class TelegramFrontend:
     remote: TelegramRemoteControl | None
     subagents: TelegramSubagentViews
     presenter: TelegramEventHandler
+    permission_policy: ConfiguredPermissionPolicy
     services: FrontendServices
     localization: Localization
     user_prompts: UserPromptRepository
     diagnostics: DiagnosticSink
+
+    def interactions(self) -> tuple[TelegramPollInteraction, ConfiguredPermissionPolicy]:
+        """Return the current chat-owned poll and permission policy"""
+        return self.poll, self.permission_policy
 
     async def connected(self) -> None:
         """Bind handlers only after transport polling has actually started."""
@@ -160,9 +167,13 @@ def create_telegram_frontend(
         bridge=bridge, projection=projection, settings=services.settings,
         localization=localization, on_subagent_run=subagents.on_subagent_run,
     )
+    permission_policy = ConfiguredPermissionPolicy(
+        decision_lookup=services.permissions.get_decision,
+        confirmation_policy=TelegramPermissionBroker(bridge=bridge),
+    )
     frontend = TelegramFrontend(
         bridge=bridge, menu=menu, poll=poll, remote=remote,
-        subagents=subagents, presenter=presenter, services=services,
+        subagents=subagents, presenter=presenter, permission_policy=permission_policy, services=services,
         localization=localization, user_prompts=user_prompts, diagnostics=diagnostics,
     )
     if desktop_control:

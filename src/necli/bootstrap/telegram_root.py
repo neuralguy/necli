@@ -75,7 +75,7 @@ async def _serve_telegram(*, workdir: Path) -> None:
         await lifecycle.start()
         session = TelegramSession(
             run=run, services=services, maintenance=maintenance, bridge=frontend.bridge,
-            presenter=frontend.presenter, poll=frontend.poll,
+            presenter=frontend.presenter, poll=frontend.poll, permission_policy=frontend.permission_policy,
         )
         await session.serve()
 

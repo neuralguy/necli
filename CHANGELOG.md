@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.37.1] — 2026-11-23
+
+Version 3.37.1 fixes Telegram interruption and delivery behavior
+
+### Fixed
+
+- Fixed duplicated messages when a turn is interrupted from Telegram
+- Fixed message delivery and interaction handling
+
 ## [3.37.0] — 2026-11-23
 
 Version 3.37 ships a standalone Telegram frontend with session browsing, task previews, and its own settings surface

@@ -348,25 +348,27 @@ def format_assistant(
     """Format an assistant response for Telegram"""
     body = text.strip()
 
+    if cancelled and body == "[Interrupted]":
+        body = ""
+
     if not body and not cancelled:
         return None
 
-    prefix = ""
-
-    if cancelled:
-        prefix = "⏹ <i>[Interrupted]</i>\n"
+    rendered = ""
 
     if body:
-        # Markdown conversion is optional; when unavailable, escape all HTML
-        # instead of leaking untrusted model text into Telegram parse mode.
-        rendered = telegram_format(text=body) if telegram_format is not None else html_escape(text=body)
-    else:
-        rendered = "[Interrupted]"
+        if telegram_format is not None:
+            rendered = telegram_format(text=body)
+        else:
+            rendered = html_escape(text=body)
+
+    if cancelled:
+        rendered = f"⏹ <i>[Interrupted]</i>\n{rendered}".rstrip()
 
     if settings.get(key="telegram_assistant_header", default=False):
-        return f"🤖 <b>Assistant</b>\n{prefix}{rendered}"
+        return f"🤖 <b>Assistant</b>\n{rendered}"
 
-    return f"{prefix}{rendered}"
+    return rendered
 
 
 def format_reasoning(text: str) -> str | None:

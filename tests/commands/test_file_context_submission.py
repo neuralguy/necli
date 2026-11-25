@@ -15,6 +15,7 @@ async def test_file_references_reach_model_without_static_context_notice(monkeyp
     state.workdir = str(tmp_path)
     state.msg_num = 0
     state.mascot_hooks = None
+    state.telegram_interactions = None
     state.pending_context = None
     state.mode_state = {"mode": "agent"}
     state.cur_model = "test"

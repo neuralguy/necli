@@ -147,7 +147,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
         if bridge is not None:
             telegram_start = bridge.clear_queued_message
 
-        queue = AgentQueue(on_telegram_start=telegram_start, run_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge), run_telegram_turn=lambda texts, images=None: callbacks.turn(state=state, texts=texts, tg_bridge=bridge, input_prefix="📱 ", images=images), run_slash=lambda text: callbacks.slash(state=state, text=text), on_change=lambda: callbacks.refresh_status(state=state), localization=localization, diagnostics=state.agent_run.runtime.diagnostics, is_waiting=lambda: state.agent_run.context.waiting_for_background and not state.background_resume_blocked, on_error=lambda exc: shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=t(role="error", settings=state.frontend_services.settings))))
+        queue = AgentQueue(on_telegram_start=telegram_start, run_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge), run_telegram_turn=lambda texts, images=None: callbacks.turn(state=state, texts=texts, tg_bridge=bridge, from_telegram=True, images=images), run_slash=lambda text: callbacks.slash(state=state, text=text), on_change=lambda: callbacks.refresh_status(state=state), localization=localization, diagnostics=state.agent_run.runtime.diagnostics, is_waiting=lambda: state.agent_run.context.waiting_for_background and not state.background_resume_blocked, on_error=lambda exc: shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=t(role="error", settings=state.frontend_services.settings))))
         state.agent_queue = queue
 
         if bridge is not None:

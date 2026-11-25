@@ -411,7 +411,10 @@ async def test_frontend_switch_resets_owned_tasks_and_registers_handlers(tmp_pat
     settings = Settings()
     background = BackgroundSupervisor(event_sink=NullEventSink())
     frontend = create_telegram_frontend(
-        pool=service, services=SimpleNamespace(settings=settings, runtime=object(), background=background),
+        pool=service, services=SimpleNamespace(
+            settings=settings, runtime=object(), background=background,
+            permissions=SimpleNamespace(get_decision=lambda *, tool: "ask"),
+        ),
         diagnostics=Diagnostics(), user_prompts=object(),
     )
 
@@ -448,7 +451,7 @@ async def test_frontend_switch_resets_owned_tasks_and_registers_handlers(tmp_pat
         assert old_poll._closed
         assert frontend.menu is not old_menu
         assert not frontend.menu._closing
-        assert frontend.poll is not old_poll
+        assert frontend.interactions()[0] is not old_poll
         assert frontend.poll._state is frontend.menu
         assert frontend.presenter.on_subagent_run.__self__ is frontend.subagents
         assert "/start" in frontend.bridge._command_handlers

@@ -631,6 +631,7 @@ async def _handle_reflect(state: InteractiveState) -> None:
     agent_run = state.agent_run
     agent_context = agent_run.context
     helper_run = None
+    previous_interactions = None
 
     try:
         routes = state.model_routes
@@ -677,6 +678,11 @@ async def _handle_reflect(state: InteractiveState) -> None:
                 )
             )
         else:
+            if state.telegram_interactions is not None:
+                previous_interactions = agent_run.interaction_port, agent_context.permission_policy
+                agent_run.interaction_port = state.interaction_port
+                agent_context.permission_policy = state.permission_policy
+
             coroutine = agent_run.execute(
                 request=AgentRunRequest(
                     request=UserRequest(text=reflect_event),
@@ -700,6 +706,9 @@ async def _handle_reflect(state: InteractiveState) -> None:
         _diagnose(state=state, level="error", event_name="terminal.reflect_failed", message="Reflection failed", error=exc)
         _print(state, renderable=f"  [{t(role='error')}]{escape(str(exc))}[/{t(role='error')}]")
     finally:
+        if previous_interactions is not None:
+            agent_run.interaction_port, agent_context.permission_policy = previous_interactions
+
         if helper_run is not None:
             await helper_run.close()
 

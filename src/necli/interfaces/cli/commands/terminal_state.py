@@ -5,6 +5,9 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from necli.core.ports.interaction import UserInteractionPort
+from necli.core.ports.permission import PermissionPolicy
+
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
     from necli.interfaces.cli.commands.mentor import Mentor, MentorSession
@@ -38,6 +41,7 @@ class InteractiveState:
     telegram_bridge: object | None = None
     telegram_frontend: object | None = None
     telegram_events: Callable[[], object] | None = None
+    telegram_interactions: Callable[[], tuple[UserInteractionPort, PermissionPolicy]] | None = None
     notifications: object | None = None
     projection: CliAgentProjection = field(default_factory=CliAgentProjection)
     msg_num: int = 0

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter, TelegramServerError
 from aiogram.methods import SendMessage
 
 from necli.application.agent.stream import LiveStream
@@ -148,6 +148,80 @@ async def test_sender_retries_rate_limited_answer_before_following_messages(monk
     assert attempts == [expected[0], expected[0], *expected, "following message"]
     assert delays.count(3) == 2
     assert not any(event["event_name"] == "telegram.send.direct_failed" for event in bridge.diagnostics.events)
+
+
+@pytest.mark.parametrize("error_type", [TelegramNetworkError, TelegramServerError])
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_sender_retries_middle_chunk_after_transient_failure(monkeypatch, streamed, error_type):
+    """Retry only the failed chunk and keep the following message behind the full answer"""
+    bridge, _ = await start_with_handler(monkeypatch=monkeypatch)
+    bot = FakeBot()
+    bridge._bot = bot
+    text = "".join(f"Line {index} of the complete answer\n" for index in range(600))
+    chunks = split_html_for_telegram(text=text)
+    attempts = []
+
+    async def send(*, text, **kwargs):
+        """Fail once on the second chunk of the final answer"""
+        attempts.append(text)
+
+        if text == chunks[1] and attempts.count(text) == 1:
+            raise error_type(method=SendMessage(chat_id=1, text=text), message="Temporary failure")
+
+        return await original_send(text=text, **kwargs)
+
+    original_send = bot.send_message
+
+    try:
+        if streamed:
+            bridge.stream_text(text="preview")
+            await wait_for(bot=bot, predicate=lambda: bool(bot.sends))
+
+        bot.send_message = send
+
+        if streamed:
+            assert bridge.finish_stream(text=text)
+        else:
+            bridge.send(text=text)
+
+        bridge.send(text="next")
+        await wait_for(bot=bot, predicate=lambda: bot.sends[-1:] == ["next"])
+        final = list(bot.messages.values())
+        assert final == [*chunks, "next"]
+        expected_attempts = chunks.copy()
+
+        if streamed:
+            expected_attempts.pop(0)
+
+        expected_attempts.insert(expected_attempts.index(chunks[1]), chunks[1])
+        assert attempts == [*expected_attempts, "next"]
+    finally:
+        await bridge.stop()
+
+
+async def test_unformattable_stream_does_not_stop_sender(monkeypatch):
+    """Permit later messages after a stream preview cannot be formatted"""
+    bridge, _ = await start_with_handler(monkeypatch=monkeypatch)
+    bot = FakeBot()
+    bridge._bot = bot
+
+    def split(*, text):
+        """Reject only the preview"""
+        if text == "unformattable":
+            raise ValueError("Malformed preview")
+
+        return split_html_for_telegram(text=text)
+
+    monkeypatch.setattr("necli.interfaces.telegram.bridge.split_html_for_telegram", split)
+
+    try:
+        bridge.stream_text(text="unformattable")
+        bridge.send(text="next")
+        await wait_for(bot=bot, predicate=lambda: bool(bot.sends))
+        assert bot.sends == ["next"]
+        assert any(event["event_name"] == "telegram.send.item_failed" for event in bridge.diagnostics.events)
+    finally:
+        await bridge.stop()
 
 
 @pytest.mark.asyncio

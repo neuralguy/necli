@@ -61,7 +61,7 @@ async def _run_turn(
     state: InteractiveState,
     texts: list[str],
     tg_bridge,
-    input_prefix: str = "",
+    from_telegram: bool = False,
     images: list[bytes] | None = None,
 ) -> None:
     """Execute one queued user turn and present its output through active sinks"""
@@ -75,6 +75,11 @@ async def _run_turn(
 
     status = build_status_line(state=state)
     submitted_at = datetime.now().strftime("%H:%M:%S")
+
+    input_prefix = ""
+
+    if from_telegram:
+        input_prefix = "📱 "
 
     for text in texts:
         state.prompt_input.echo_submitted(text=text, time_str=submitted_at, prefix=input_prefix)
@@ -198,6 +203,14 @@ async def _run_turn(
 
     event_sink = CompositeEventSink(sinks=sinks)
     agent_run = state.agent_run
+
+    if state.telegram_interactions is not None:
+        if from_telegram:
+            agent_run.interaction_port, agent_run.context.permission_policy = state.telegram_interactions()
+        else:
+            agent_run.interaction_port = state.interaction_port
+            agent_run.context.permission_policy = state.permission_policy
+
     agent_run.replace_session(session=state.session)
     agent_run.mode = AgentMode(state.mode_state["mode"])
     agent_run.model = agent_run.model.__class__(

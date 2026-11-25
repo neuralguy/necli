@@ -238,13 +238,14 @@ def test_permission_broker_returns_approval_decision(answer, allowed) -> None:
 
 
 def test_permission_broker_reports_unavailable_bridge_and_timeout() -> None:
-    """Verify unavailable approval paths raise instead of inventing a decision"""
+    """Verify an unavailable approval does not grant permission"""
     request = PermissionRequest(risk=RiskAssessment(level="low"), operation="read")
 
     async def decide(transport) -> None:
         """Verify each unavailable approval state"""
-        with pytest.raises(RuntimeError, match="unavailable"):
-            await TelegramPermissionBroker(bridge=transport).decide(request=request)
+        decision = await TelegramPermissionBroker(bridge=transport).decide(request=request)
+        assert not decision.allowed
+        assert decision.reason == "Telegram approval is unavailable"
 
     for transport in (
         SimpleNamespace(is_running=False),

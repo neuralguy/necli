@@ -80,6 +80,8 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
     state.shell = SimpleNamespace(submissions=asyncio.Queue())
     state.msg_num = 0
     state.mascot_hooks = None
+    telegram_poll, telegram_permissions = object(), object()
+    state.telegram_interactions.return_value = (telegram_poll, telegram_permissions)
     state.mentor_task = ""
     state.pending_context = None
     state.mode_state = {"mode": next(iter(AgentMode)).value, "changed": False}
@@ -136,6 +138,14 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
         async def execute_agent(*, request):
             """Keep the turn active while inspecting real transport queues and status ownership"""
             assert request.request.text
+
+            if source == "cli":
+                assert state.agent_run.interaction_port is state.interaction_port
+                assert state.agent_run.context.permission_policy is state.permission_policy
+            else:
+                assert state.agent_run.interaction_port is telegram_poll
+                assert state.agent_run.context.permission_policy is telegram_permissions
+
             assert bridge._task_status_message_id == 42
             expected = " ".join(request.request.text[:200].split()).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             assert bridge._task_status_text == f"📨 <i>task — {expected}</i>"
@@ -152,7 +162,7 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
         async def run_turn(texts, *, images=None):
             """Forward either frontend through the same production turn"""
             await turn_execution._run_turn(
-                state=state, texts=texts, tg_bridge=bridge, images=images
+                state=state, texts=texts, tg_bridge=bridge, images=images, from_telegram=source != "cli"
             )
 
         queue = AgentQueue(

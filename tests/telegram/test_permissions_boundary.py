@@ -2,14 +2,12 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-
 from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.interfaces.telegram.permissions import TelegramPermissionBroker
 
 
 async def test_permission_brokers_isolate_decisions_and_report_unavailable() -> None:
-    """Check isolated approval outcomes and unavailable transport errors"""
+    """Keep approval decisions independent and deny unavailable approvals"""
     request = PermissionRequest(risk=RiskAssessment(level="low"), operation="read")
     allowed = TelegramPermissionBroker(
         bridge=SimpleNamespace(is_running=True, request_approval=AsyncMock(return_value=True))
@@ -26,8 +24,7 @@ async def test_permission_brokers_isolate_decisions_and_report_unavailable() -> 
     assert decisions[0].allowed is True
     assert decisions[1].allowed is False
 
-    with pytest.raises(RuntimeError, match="unavailable"):
-        await unavailable.decide(request=request)
-
-    with pytest.raises(RuntimeError, match="unavailable"):
-        await timed_out.decide(request=request)
+    for broker in (unavailable, timed_out):
+        decision = await broker.decide(request=request)
+        assert decision.allowed is False
+        assert decision.reason == "Telegram approval is unavailable"

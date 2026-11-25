@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from necli.core.models.planning import Plan, PlanStep, StepStatus
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.telegram.event_mirror import (
@@ -81,11 +83,13 @@ def test_format_assistant_empty_text_returns_none() -> None:
     assert format_assistant(text="   ", cancelled=False, settings=_settings()) is None
 
 
-def test_format_assistant_cancelled_marks_interrupted() -> None:
-    text = format_assistant(text="", cancelled=True, settings=_settings())
+@pytest.mark.parametrize("body", ["", "[Interrupted]"])
+def test_format_assistant_reports_interruption_once_without_partial_text(body: str) -> None:
+    """Send one interruption marker when no assistant text is available"""
+    text = format_assistant(text=body, cancelled=True, settings=_settings())
 
     assert text is not None
-    assert "[Interrupted]" in text
+    assert text.split(maxsplit=1)[1] == "<i>[Interrupted]</i>"
 
 
 def test_format_status_escapes_html() -> None:

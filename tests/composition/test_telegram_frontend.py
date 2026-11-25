@@ -18,7 +18,10 @@ class Diagnostics:
 
 
 def make_frontend():
-    services = SimpleNamespace(settings=Settings(), runtime=object())
+    services = SimpleNamespace(
+        settings=Settings(), runtime=object(),
+        permissions=SimpleNamespace(get_decision=lambda *, tool: "ask"),
+    )
     diagnostics = Diagnostics()
     frontend = composition.create_telegram_frontend(
         services=services,
@@ -42,6 +45,7 @@ def test_frontends_have_isolated_transports_and_shared_per_frontend_collaborator
     assert second.presenter.bridge is second.bridge
     assert first.poll._bridge is first.bridge
     assert second.poll._bridge is second.bridge
+    assert first.permission_policy is not second.permission_policy
     assert first.remote.bridge is first.bridge
     assert second.remote.bridge is second.bridge
     assert first.subagents.bridge is first.bridge

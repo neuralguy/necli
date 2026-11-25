@@ -12,7 +12,7 @@ try:
     from aiogram import Bot, Dispatcher, F
     from aiogram.client.default import DefaultBotProperties
     from aiogram.enums import ParseMode
-    from aiogram.exceptions import TelegramRetryAfter
+    from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter, TelegramServerError
     from aiogram.types import BotCommand, BufferedInputFile, ReplyParameters
 except ModuleNotFoundError as exc:
     if exc.name != "aiogram" and not (exc.name or "").startswith("aiogram."):
@@ -458,34 +458,30 @@ class TelegramBridge:
 
     async def _run_sender(self) -> None:
         """Deliver messages from the outbound queue"""
-        try:
-            while self._running:
-                queue = self._send_queue
+        while self._running:
+            queue = self._send_queue
 
-                if queue is None:
-                    break
+            if queue is None:
+                break
 
-                item = await queue.get()
+            item = await queue.get()
 
-                if item is None:
-                    break
+            if item is None or not self._running or self._bot is None:
+                break
 
-                if not self._running or self._bot is None:
-                    break
-
+            try:
                 if isinstance(item, dict):
-                    await self._deliver_stream(item)
-                    continue
-
-                if isinstance(item, tuple):
-                    text, reply_markup = item
+                    await self._deliver_stream(item=item)
                 else:
-                    text = item
-                    reply_markup = None
-
-                await self._bot_send(text=text, reply_markup=reply_markup)
-        except asyncio.CancelledError:
-            raise
+                    text, reply_markup = item
+                    await self._bot_send(text=text, reply_markup=reply_markup)
+            except Exception as error:
+                self.diagnostics.record(
+                    level="warning",
+                    event_name="telegram.send.item_failed",
+                    message="Telegram queued item could not be delivered",
+                    values={"exception": error},
+                )
 
     @property
     def is_silent_turn(self) -> bool:
@@ -1091,38 +1087,7 @@ class TelegramBridge:
         """Send an approval request with inline controls"""
         markup = build_inline_keyboard(rows=[[("✅ Allow", f"approve:{approval_id}"), ("❌ Deny", f"deny:{approval_id}")]])
 
-        try:
-            chunks = split_html_for_telegram(text=text)
-            message = None
-
-            for index, chunk in enumerate(chunks):
-                if index == len(chunks) - 1:
-                    reply_markup = markup
-                else:
-                    reply_markup = None
-
-                message = await cast(Bot, self._bot).send_message(
-                    chat_id=cast(int, self._chat_id),
-                    text=chunk,
-                    disable_web_page_preview=True,
-                    reply_markup=reply_markup,
-                )
-
-                if index < len(chunks) - 1:
-                    await asyncio.sleep(delay=_SEND_INTERVAL)
-
-            if message is not None:
-                return message.message_id
-
-            return None
-        except Exception as error:
-            self.diagnostics.record(
-                level="warning",
-                event_name="telegram.approval.send_failed",
-                message=f"Telegram approval send failed: {error}",
-                values={"exception": error},
-            )
-            return None
+        return await self._bot_send(text=text, reply_markup=markup)
 
     async def request_approval(self, text: str, timeout: float = 300.0) -> bool | None:
         """Wait asynchronously for a Telegram approval decision"""
@@ -1163,19 +1128,24 @@ class TelegramBridge:
         if not self._running or bot is None or self._chat_id is None:
             return None
 
-        chunks = split_html_for_telegram(text=text)
         last_id: int | None = None
+        chat_id = self._chat_id
 
-        for index, chunk in enumerate(chunks):
-            if index == len(chunks) - 1:
-                markup = reply_markup
-            else:
+        try:
+            chunks = split_html_for_telegram(text=text)
+
+            for index, chunk in enumerate(chunks):
                 markup = None
-            try:
+
+                if index == len(chunks) - 1:
+                    markup = reply_markup
+
+                retry_delays = iter((0.5, 1.0))
+
                 while True:
                     try:
                         message = await bot.send_message(
-                            chat_id=self._chat_id,
+                            chat_id=chat_id,
                             text=chunk,
                             disable_web_page_preview=True,
                             reply_markup=markup,
@@ -1189,18 +1159,30 @@ class TelegramBridge:
                             values={"retry_after": error.retry_after},
                         )
                         await asyncio.sleep(delay=error.retry_after)
+                    except (TelegramNetworkError, TelegramServerError) as error:
+                        delay = next(retry_delays, None)
+
+                        if delay is None:
+                            raise
+
+                        self.diagnostics.record(
+                            level="info",
+                            event_name="telegram.send.retrying",
+                            message="Retrying a Telegram message chunk after a temporary failure",
+                            values={"exception": error},
+                        )
+                        await asyncio.sleep(delay=delay)
 
                 last_id = message.message_id
-            except Exception as error:
-                self.diagnostics.record(
-                    level="warning",
-                    event_name="telegram.send.direct_failed",
-                    message=f"Telegram direct send failed: {error}",
-                    values={"exception": error},
-                )
-                return last_id
-
-            await asyncio.sleep(delay=_SEND_INTERVAL)
+                await asyncio.sleep(delay=_SEND_INTERVAL)
+        except Exception as error:
+            self.diagnostics.record(
+                level="warning",
+                event_name="telegram.send.direct_failed",
+                message="Telegram message could not be fully delivered",
+                values={"exception": error},
+            )
+            return None
 
         return last_id
 
@@ -1212,28 +1194,55 @@ class TelegramBridge:
         """Reply to a waiting input with an inline cancellation control"""
 
         async with self._queue_controls_lock:
-            if self.is_message_pending is None or not self.is_message_pending(message_id=message_id):
+            bot = self._bot
+
+            if bot is None or self.is_message_pending is None or not self.is_message_pending(message_id=message_id):
                 return
 
-            notice = await self._bot.send_message(
-                chat_id=self._chat_id,
-                text=self.localization.t(key="tgm.message_queued"),
-                reply_parameters=ReplyParameters(message_id=message_id),
-                reply_markup=build_inline_keyboard(rows=[[(self.localization.t(key="tgm.queue_cancel"), f"queue:cancel:{message_id}")]]),
-            )
-            self._queue_notices[message_id] = notice.message_id
+            try:
+                notice = await asyncio.wait_for(
+                    fut=bot.send_message(
+                        chat_id=self._chat_id,
+                        text=self.localization.t(key="tgm.message_queued"),
+                        reply_parameters=ReplyParameters(message_id=message_id),
+                        reply_markup=build_inline_keyboard(rows=[[(self.localization.t(key="tgm.queue_cancel"), f"queue:cancel:{message_id}")]]),
+                    ),
+                    timeout=2.0,
+                )
+            except Exception as error:
+                self.diagnostics.record(
+                    level="warning",
+                    event_name="telegram.queue.notice_failed",
+                    message="Could not show the Telegram queue control",
+                    values={"exception": error, "message_id": message_id},
+                )
+                return
+
+            if self._bot is bot:
+                self._queue_notices[message_id] = notice.message_id
 
     async def clear_queued_message(self, *, message_id: int) -> None:
         """Remove the cancellation control when a queued input begins execution"""
 
         async with self._queue_controls_lock:
-            notice_id = self._queue_notices.get(message_id)
+            notice_id = self._queue_notices.pop(message_id, None)
+            bot = self._bot
 
-            if notice_id is None:
+            if bot is None or notice_id is None:
                 return
 
-            await self._bot.edit_message_reply_markup(chat_id=self._chat_id, message_id=notice_id, reply_markup=None)
-            del self._queue_notices[message_id]
+            try:
+                await asyncio.wait_for(
+                    fut=bot.edit_message_reply_markup(chat_id=self._chat_id, message_id=notice_id, reply_markup=None),
+                    timeout=2.0,
+                )
+            except Exception as error:
+                self.diagnostics.record(
+                    level="warning",
+                    event_name="telegram.queue.clear_failed",
+                    message="Could not remove the Telegram queue control",
+                    values={"exception": error, "message_id": message_id},
+                )
 
     async def cancel_queued_message(self, *, callback_query) -> None:
         """Cancel the exact waiting input represented by a live queue notice"""
@@ -1328,7 +1337,8 @@ class TelegramBridge:
             remainder = chunks
 
         for chunk in remainder:
-            await self.send_immediate(text=chunk)
+            if await self.send_immediate(text=chunk) is None:
+                break
 
     async def pin_message_by_id(self, message_id: int) -> bool:
         """Pin one sent message"""

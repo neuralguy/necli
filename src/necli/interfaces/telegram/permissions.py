@@ -20,7 +20,7 @@ class TelegramPermissionBroker:
         """Await approval without blocking the bridge event loop"""
 
         if not self._bridge.is_running:
-            raise RuntimeError("Telegram approval is unavailable")
+            return PermissionDecision(allowed=False, reason="Telegram approval is unavailable")
 
         resources = ", ".join(request.resources)
         answer = await self._bridge.request_approval(
@@ -28,6 +28,6 @@ class TelegramPermissionBroker:
         )
 
         if answer is None:
-            raise RuntimeError("Telegram approval is unavailable")
+            return PermissionDecision(allowed=False, reason="Telegram approval is unavailable")
 
         return PermissionDecision(allowed=answer, reason="telegram approval")

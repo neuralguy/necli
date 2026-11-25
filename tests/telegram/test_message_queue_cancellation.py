@@ -4,12 +4,17 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiogram import Bot
+from aiogram.exceptions import TelegramRetryAfter
+from aiogram.methods import EditMessageReplyMarkup, SendMessage
+from necli.core.models.telegram import IncomingMessage
 from aiogram.types import Message
 
 from necli.interfaces.shared.agent_queue import AgentQueue
 from necli.interfaces.cli.commands.event_queue import _tg_pump
 from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
-from necli.interfaces.cli.ui.submissions import SUBMIT_EOF
+from necli.interfaces.cli.ui.submissions import SUBMIT_EOF, SUBMIT_TG
+from necli.interfaces.telegram.session import TelegramSession
+from tests.telegram.test_transport_output import make_bridge
 from necli.interfaces.telegram.bridge import TelegramBridge
 
 
@@ -122,3 +127,83 @@ def test_cancel_waiting_message_preserves_neighbors_and_clears_controls(*, monke
             await bridge.stop()
 
     asyncio.run(main=scenario())
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+async def test_queue_notices_cannot_break_input_or_skip_turns(standalone):
+    """Run queued messages even when posting or clearing a cancel button fails"""
+    bridge, _ = make_bridge()
+    bridge._bot.send_message.side_effect = [
+        TelegramRetryAfter(method=SendMessage(chat_id=1, text="Queued"), message="Rate limited", retry_after=60),
+        SimpleNamespace(message_id=30),
+    ]
+    bridge._bot.edit_message_reply_markup = AsyncMock(side_effect=TelegramRetryAfter(
+        method=EditMessageReplyMarkup(chat_id=1, message_id=30), message="Rate limited", retry_after=60,
+    ))
+    received = []
+    done = asyncio.Event()
+
+    async def run_turn(texts):
+        """Collect every scheduled turn"""
+        received.extend(texts)
+
+        if len(received) == 3:
+            done.set()
+
+    queue = AgentQueue(
+        run_turn=run_turn, run_slash=AsyncMock(), localization=bridge.localization,
+        diagnostics=bridge.diagnostics, is_waiting=lambda: False,
+        on_telegram_start=bridge.clear_queued_message,
+    )
+    bridge.is_message_pending = queue.is_telegram_pending
+    submissions = asyncio.Queue()
+    incoming = asyncio.Queue()
+
+    for identifier in range(1, 4):
+        message = IncomingMessage(text=f"task {identifier}", chat_id=1, user_id=1, username="user", message_id=identifier)
+        incoming.put_nowait(item=message)
+        submissions.put_nowait(item=(SUBMIT_TG, message))
+
+    reader = None
+
+    try:
+        if standalone:
+            sent = asyncio.Event()
+
+            async def show_notice(*, message_id):
+                """Observe when standalone has handled the last inbound message"""
+                await show(message_id=message_id)
+
+                if message_id == 3:
+                    sent.set()
+
+            show = bridge.show_queued_message
+            bridge.show_queued_message = show_notice
+            reader = asyncio.create_task(coro=TelegramSession._read_messages(
+                self=SimpleNamespace(queue=queue, bridge=bridge), incoming=incoming,
+            ))
+            await asyncio.wait_for(fut=sent.wait(), timeout=1)
+        else:
+            submissions.put_nowait(item=(SUBMIT_EOF, None))
+            adapter = InteractiveAdapter(
+                shell=SimpleNamespace(submissions=submissions), queue=queue, background_command="background",
+                run_immediate=AsyncMock(), interrupt=MagicMock(), mirror_user=MagicMock(), mark_working=MagicMock(),
+                on_task_done=MagicMock(), refresh_appearance=MagicMock(), on_telegram_queued=bridge.show_queued_message,
+            )
+            await adapter.run()
+
+        queue.start()
+        await asyncio.wait_for(fut=done.wait(), timeout=1)
+        assert received == ["task 1", "task 2", "task 3"]
+        bridge._bot.edit_message_reply_markup.assert_awaited_once_with(chat_id=1, message_id=30, reply_markup=None)
+        assert [event["event_name"] for event in bridge.diagnostics.events] == [
+            "telegram.queue.notice_failed", "telegram.queue.clear_failed",
+        ]
+    finally:
+        if reader is not None:
+            reader.cancel()
+
+            with pytest.raises(asyncio.CancelledError):
+                await reader
+
+        await queue.stop()

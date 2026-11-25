@@ -12,12 +12,11 @@ from necli.application.agent.runner import AgentRun
 from necli.application.agent.working import finish_working_round
 from necli.application.frontend.dependencies import FrontendServices
 from necli.application.frontend.maintenance import FrontendMaintenanceService
-from necli.application.permissions.policy import ConfiguredPermissionPolicy
 from necli.core.models.agent import UserRequest
 from necli.core.models.telegram import IncomingMessage
+from necli.core.ports.permission import PermissionPolicy
 from necli.interfaces.shared.agent_queue import AgentQueue
 from necli.interfaces.telegram.bridge import TelegramBridge
-from necli.interfaces.telegram.permissions import TelegramPermissionBroker
 from necli.interfaces.telegram.poll import TelegramPollInteraction
 from necli.interfaces.telegram.presenter import TelegramEventHandler
 from necli.interfaces.telegram.view_helpers import escape_html
@@ -29,6 +28,7 @@ class TelegramSession:
     def __init__(
         self, *, run: AgentRun, services: FrontendServices, maintenance: FrontendMaintenanceService,
         bridge: TelegramBridge, presenter: TelegramEventHandler, poll: TelegramPollInteraction,
+        permission_policy: PermissionPolicy,
     ) -> None:
         """Bind the bot controls to the same queue and agent context"""
         self.run = run
@@ -49,10 +49,7 @@ class TelegramSession:
         bridge.cancel_pending_message = self.queue.cancel_telegram
         bridge.cancel_active_turn = self._cancel_active_turn
         run.interaction_port = poll
-        run.context.permission_policy = ConfiguredPermissionPolicy(
-            decision_lookup=services.permissions.get_decision,
-            confirmation_policy=TelegramPermissionBroker(bridge=bridge),
-        )
+        run.context.permission_policy = permission_policy
         run.context.history_compressor = self._compress_in_flight
 
     def _is_waiting(self) -> bool:

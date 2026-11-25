@@ -90,7 +90,10 @@ def frontend(*, directory, silent=False):
     )
     service.save(token="123:secret", name="Test bot", chat_id="9")
     return create_telegram_frontend(
-        services=SimpleNamespace(settings=settings, runtime=SimpleNamespace(session=None), background=SimpleNamespace(running=lambda: False)),
+        services=SimpleNamespace(
+            settings=settings, runtime=SimpleNamespace(session=None), background=SimpleNamespace(running=lambda: False),
+            permissions=SimpleNamespace(get_decision=lambda *, tool: "ask"),
+        ),
         diagnostics=diagnostics, user_prompts=object(), pool=service,
     )
 

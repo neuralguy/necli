@@ -8,6 +8,11 @@ from types import SimpleNamespace
 import pytest
 from aiohttp import web
 
+try:
+    import pty
+except ImportError:
+    pty = None
+
 from necli.application.telegram_pool import TelegramPoolService
 from necli.bootstrap.session import create_session_service
 from necli.infrastructure.persistence.telegram_pool import SqliteTelegramPool
@@ -309,6 +314,92 @@ main()
     assert "Live preview and final" in original
     assert "Continuing Violet" not in original
     assert not (home / "ui.toml").exists()
+
+
+@pytest.mark.skipif(condition=pty is None, reason="Terminal bridge requires a PTY")
+async def test_terminal_bridge_routes_tool_interactions_to_telegram(tmp_path, telegram_service_api):
+    """Answer an approval and a poll from a chat connected to a real terminal process"""
+    state = telegram_service_api
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "sample.txt").write_text(data="local fixture content\n", encoding="utf-8")
+    service_config(home=home, base_url=state.url)
+    config_file = home / "config.json"
+    config = json.loads(config_file.read_text(encoding="utf-8"))
+    config.update(onboarded=True, telegram_enabled=True, update_check_enabled=False, telegram_silent_mode=True)
+    config_file.write_text(data=json.dumps(config), encoding="utf-8")
+    master, slave = pty.openpty()
+    loop = asyncio.get_running_loop()
+    output = bytearray()
+
+    def drain_terminal():
+        """Keep the terminal writable and retain output for failure diagnostics"""
+        try:
+            output.extend(os.read(master, 65536))
+        except OSError:
+            loop.remove_reader(master)
+
+    loop.add_reader(master, drain_terminal)
+    process = None
+
+    try:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-c",
+            """
+import os
+from aiogram import Bot
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
+from necli.interfaces.telegram import bridge
+from necli.runtime import main
+api = TelegramAPIServer.from_base(base=os.environ['FIXTURE_BOT_API'])
+bridge.Bot = lambda **kwargs: Bot(session=AiohttpSession(api=api), **kwargs)
+bridge._SEND_INTERVAL = 0
+main()
+""",
+            "cli", "--workdir", str(workspace), stdin=slave, stdout=slave, stderr=slave,
+            env={**os.environ, "NECLI_HOME": str(home), "NECLI_LOG_DIR": str(tmp_path / "logs"), "FIXTURE_BOT_API": state.url, "TERM": "xterm-256color"},
+        )
+        await asyncio.wait_for(fut=state.polling.wait(), timeout=15)
+        user_update(state=state, identifier=1, text="Read the fixture and ask me a question")
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["content"] == "Read the fixture and ask me a question"
+        respond.set_result((tool_delta(name="read", identifier="read-fixture", arguments={"path": "sample.txt"}), False))
+        message_id, approval = await output_matching(state=state, match=lambda method, fields: fields["text"] == "Allow read on sample.txt? Risk: read_only")
+        allow, deny = json.loads(approval["reply_markup"])["inline_keyboard"][0]
+        assert allow["callback_data"].partition(":")[0] == "approve"
+        assert deny["callback_data"].partition(":")[0] == "deny"
+        assert len(state.seen) == 1
+        click_button(state=state, identifier=2, message_id=message_id, callback=deny["callback_data"])
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["tool_call_id"] == "read-fixture"
+        assert request["messages"][-1]["content"] == "[permission denied] telegram approval\n[exit 1]"
+        respond.set_result((tool_delta(name="poll", identifier="poll-fixture", arguments={"steps": [{"question": "Which color?", "options": ["Red", "Blue"]}]}), False))
+        message_id, question = await output_matching(state=state, match=lambda method, fields: fields["text"].startswith("📊 <b>Which color?</b>"))
+        option = json.loads(question["reply_markup"])["inline_keyboard"][1][0]["callback_data"]
+        click_button(state=state, identifier=3, message_id=message_id, callback=option)
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["tool_call_id"] == "poll-fixture"
+        assert request["messages"][-1]["content"] == "Q: Which color?\nA: Blue"
+        respond.set_result((tool_delta(name="finish", identifier="finish-fixture", arguments={"text": "Telegram interaction done"}), False))
+        await output_matching(state=state, match=lambda method, fields: fields["text"] == "Telegram interaction done")
+    except (AssertionError, TimeoutError, asyncio.TimeoutError) as error:
+        pytest.fail(f"{error!r}\n{output.decode(errors='replace')[-3000:]}", pytrace=False)
+    finally:
+        try:
+            if process is not None and process.returncode is None:
+                process.terminate()
+
+                try:
+                    await asyncio.wait_for(fut=process.wait(), timeout=10)
+                except asyncio.TimeoutError:
+                    process.kill()
+                    await process.wait()
+        finally:
+            loop.remove_reader(master)
+            os.close(master)
+            os.close(slave)
 
 
 @pytest.mark.skipif(condition=os.name != "posix", reason="Signal delivery requires POSIX")

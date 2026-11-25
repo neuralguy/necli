@@ -271,6 +271,7 @@ def initialize_state(*, model, workdir, resume, console, lifecycle, bootstrap: T
 
         frontend.bridge.can_switch = can_switch_telegram
         state.telegram_events = lambda: frontend.presenter
+        state.telegram_interactions = frontend.interactions
     if bootstrap.make_model_helpers is not None:
         helpers = bootstrap.make_model_helpers(session=api_session)
         state.poke_answer = create_active_poke_runner(state=state, bootstrap=bootstrap, initial_session=api_session)
