@@ -15,7 +15,7 @@ from necli.interfaces.telegram.providers import activate_model_runtime
 from necli.interfaces.telegram.view_helpers import clip, escape_html
 
 
-def _collect_models(*, services: FrontendServices):
+def collect_models(*, services: FrontendServices):
     """Collect enabled models in active-provider-first order"""
     active = services.settings.get(key="active_api")
     providers = services.providers.list_providers()
@@ -38,7 +38,7 @@ def _is_active_model(provider_id: str, model_id: str, *, services: FrontendServi
 def _models_view(page: int, *, services: FrontendServices, state: TelegramMenuState):
     """Refresh filtered model entries and return the valid page and page count"""
     entries = filter_entries(
-        entries=_collect_models(services=services),
+        entries=collect_models(services=services),
         query=state.model_filter,
         haystack_of=lambda item: f"{item[0]} {item[1].model_id} {item[1].display_name}",
     )
@@ -66,6 +66,12 @@ def _models_text(page: int, total_pages: int, count: int, *, state: TelegramMenu
             f"<i>{_(key='tgm.filter_active', query=escape_html(value=state.model_filter))}</i>"
         )
 
+    guide = "tgm.models_guide"
+
+    if state.route_pick_for is not None:
+        guide = "tgm.route_model_guide"
+
+    lines.extend(["", escape_html(value=_(key=guide))])
     return "\n".join(lines)
 
 

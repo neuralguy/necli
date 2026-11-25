@@ -34,13 +34,22 @@ async def simulate_terminal_startup(*, language, telegram_enabled, monkeypatch):
         active_api="provider",
     )
     events = []
+
     async def set_enabled(*, enabled):
         """Record pooled startup without reading legacy token settings"""
         assert enabled
         events.append("telegram_pool_connected")
+        bridge.is_running = True
         return True, "@test"
 
-    bridge = SimpleNamespace(is_running=False, set_enabled=set_enabled)
+    async def stop_bridge():
+        """Record when the transport stops accepting messages"""
+        events.append("telegram_closed")
+
+    bridge = SimpleNamespace(
+        is_running=False, set_enabled=set_enabled, stop=stop_bridge,
+        send=lambda *, text, bypass_silent: events.append((text.split(maxsplit=1)[1], bypass_silent)),
+    )
     runtime = SimpleNamespace(diagnostics=object())
 
     async def close_run():
@@ -138,8 +147,13 @@ def test_shell_prompt_receives_exact_ui_dependencies_and_closes_on_failure(monke
         assert "active_api" in reads
 
 
-def test_telegram_startup_uses_run_settings_not_global_config(monkeypatch):
-    events, reads = asyncio.run(simulate_terminal_startup(language="ru", telegram_enabled=True, monkeypatch=monkeypatch))
-    assert "telegram_pool_connected" in events
+@pytest.mark.parametrize(
+    ("language", "started", "stopped"),
+    [("ru", "Агент запущен", "Агент остановлен"), ("en", "Agent started", "Agent stopped")],
+)
+def test_telegram_announces_terminal_lifecycle_in_run_language(*, monkeypatch, language, started, stopped):
+    """Send both notices with the run locale while the transport is connected"""
+    events, reads = asyncio.run(simulate_terminal_startup(language=language, telegram_enabled=True, monkeypatch=monkeypatch))
+    assert events[:2] == ["telegram_pool_connected", (started, True)]
     assert "telegram_bot_token" not in reads and "telegram_chat_id" not in reads
-    assert events[-3:] == ["session_saved", "run_closed", "lifecycle_closed"]
+    assert events[-5:] == ["session_saved", "run_closed", (stopped, True), "telegram_closed", "lifecycle_closed"]

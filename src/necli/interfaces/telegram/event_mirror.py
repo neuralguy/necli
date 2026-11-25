@@ -9,9 +9,13 @@ except ModuleNotFoundError as error:
         raise
     telegram_format = None
 
+from necli.application.providers.service import ProviderService
+from necli.core.models.agent import ModelSelection
 from necli.core.models.planning import Plan, StepStatus
+from necli.core.models.providers import ProviderCommand, ProviderView
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.settings import SettingsPort
+from necli.interfaces.shared.formatting import format_tokens
 from necli.interfaces.shared.localization import Localization
 
 _MAX_OUTPUT = 1500
@@ -30,7 +34,7 @@ _TG_EMOJI_OVERRIDES = {
     "skill": "✨",
     "docx": "📝",
     "pptx": "📽️",
-    "expand_tool_result": "🔎",
+    "expand_tool_result": "⤢",
 }
 
 
@@ -95,6 +99,132 @@ def trunc(text: str, limit: int) -> str:
 def html_escape(text: str) -> str:
     """Escape text for Telegram HTML while preserving quote characters"""
     return html.escape(s=text, quote=False)
+
+
+def task_status_header(*, text: str) -> str:
+    """Format the original task excerpt for a status preview"""
+    title = html_escape(text=" ".join(text[:200].split()))
+    return f"📨 <i>task — {title}</i>"
+
+
+def _summarize_call_args(call: ToolCall) -> str:
+    """Return a compact single-line summary of a tool invocation context"""
+    args = call.args
+
+    match call.tool_name:
+        case "read" | "patch_file":
+            return str(args.get("path", "")).split("\n", 1)[0]
+        case "shell":
+            return str(args.get("command", "")).split("\n", 1)[0]
+        case "grep":
+            pattern = args.get("pattern")
+            path = str(args.get("path", ".")).split("\n", 1)[0]
+
+            if pattern:
+                pattern = str(pattern).split("\n", 1)[0]
+                return f"{pattern} ➡️ {path}"
+
+            return path
+
+    parts = []
+
+    for key in ("path", "command", "pattern", "query", "name", "goal", "label"):
+        value = args.get(key)
+
+        if value in (None, "", []):
+            continue
+
+        if isinstance(value, (list, tuple)):
+            value_text = f"{len(value)} items"
+        else:
+            value_text = str(value).split("\n", 1)[0]
+
+        parts.append(f"{key}={value_text}")
+
+        if len(parts) >= 2:
+            break
+
+    return ", ".join(parts)
+
+
+def task_tool_entry(*, call: ToolCall | None, result: ToolResult) -> str:
+    """Render one completed tool invocation for the task preview"""
+    emoji = tool_emoji(tool_name=result.name, call=call)
+    details = ""
+
+    if call is not None:
+        details = _summarize_call_args(call=call)
+
+    if result.status == "ok":
+        stats = line_stats(result=result)
+    else:
+        stats = " ✗"
+
+    if details:
+        return f"{emoji} {trunc(text=f'{details}{stats}', limit=120)}"
+
+    if stats:
+        return f"{emoji} {trunc(text=stats.strip(), limit=120)}"
+
+    return emoji
+
+
+def format_task_provider_status(*, providers: ProviderService, provider: ProviderView | None, model: ModelSelection, localization: Localization) -> str:
+    """Render a task's current subscription quota or configured monetary balance"""
+    if provider is None:
+        return ""
+
+    if provider.descriptor.capabilities.usage_reporting:
+        usage = providers.usage(provider_id=model.provider_id).values
+        windows = []
+
+        for field, label_key in (
+            ("five_hour_remaining_percent", "tgm.task_quota_5h"),
+            ("remaining_percent", "tgm.task_quota_week"),
+        ):
+            remaining = usage.get(field)
+
+            if remaining is not None:
+                windows.append(f"{localization.t(key=label_key)}: {remaining:g}%")
+
+        return f"<b>{localization.t(key='tgm.task_quota')}:</b> " + (" · ".join(windows) or "—")
+
+    if provider.descriptor.capabilities.composite:
+        balance = providers.execute(command=ProviderCommand(provider_id=model.model_id, action="router_balance"))
+    else:
+        balance = providers.usage(provider_id=model.provider_id).values["balance"]
+
+    return f"<b>{localization.t(key='tgm.task_balance')}:</b> {balance:g}$"
+
+
+def format_task_status(*, header: str, requests: int, input_tokens: int, cache_tokens: int, output_tokens: int, history: list[str], localization: Localization, provider_status: str = "") -> str:
+    """Format active and archived task previews with identical numbering and limits"""
+    tokens = " · ".join(
+        f"{icon}{format_tokens(tokens=count).replace('.0K', 'K').replace('.00M', 'M')}"
+        for icon, count in (("♻️", cache_tokens), ("⬆️", input_tokens - cache_tokens), ("⬇️", output_tokens))
+    )
+    if provider_status:
+        header = f"{header}\n{provider_status}"
+
+    summary = f"{header}\n\n<b>Requests:</b> {requests}\n<b>Tokens:</b> {tokens}"
+
+    if not history:
+        return summary
+
+    items = history[-20:]
+    start = len(history) - len(items)
+    lines = []
+
+    if start > 0:
+        if localization.get_lang() == "ru":
+            lines.append(f"<i>… ещё {start}</i>")
+        else:
+            lines.append(f"<i>… {start} more</i>")
+
+    for number, entry in enumerate(items, start=start + 1):
+        lines.append(f"{number}. {html_escape(text=entry)}")
+
+    return f"{summary}\n\n" + "\n".join(lines)
 
 
 def format_invocation(call: ToolCall) -> str:

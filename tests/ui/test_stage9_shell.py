@@ -6,7 +6,7 @@ from prompt_toolkit.buffer import Buffer, CompletionState
 from prompt_toolkit.completion import Completion
 from prompt_toolkit.keys import Keys
 
-from necli.interfaces.cli.commands.agent_queue import AgentQueue
+from necli.interfaces.shared.agent_queue import AgentQueue
 from necli.interfaces.cli.ui import shell_keys
 from necli.interfaces.cli.ui.shell_keys import ShellKeyBindings
 from necli.interfaces.cli.ui.submissions import SUBMIT_EOF, SUBMIT_INTERRUPT

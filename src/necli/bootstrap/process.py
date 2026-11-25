@@ -34,7 +34,7 @@ def _ignore_proxy_environment() -> None:
         os.environ.pop(name, None)
 
 
-def initialize_process() -> None:
+def initialize_process(*, cleanup_terminal: bool = True) -> None:
     """Apply process startup configuration and register terminal cleanup"""
     _ignore_proxy_environment()
     logging_service.setup_logging()
@@ -53,4 +53,5 @@ def initialize_process() -> None:
                 error=str(exc),
             )
 
-    atexit.register(reset_terminal_title, diagnostics=NullDiagnosticSink())
+    if cleanup_terminal:
+        atexit.register(reset_terminal_title, diagnostics=NullDiagnosticSink())

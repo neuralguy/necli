@@ -3,14 +3,24 @@ import html
 
 from rich.text import Text
 
-from necli.interfaces.cli.commands.helpers import _print_response_separator
 from necli.interfaces.cli.commands.activity_display import _diagnose, _refresh_status
+from necli.interfaces.cli.commands.definitions.contracts import SlashResult
+from necli.interfaces.cli.commands.event_queue import (
+    BACKGROUND_COMMAND,
+    TELEGRAM_ACTION_PREFIX,
+    _queue_background_resume,
+)
+from necli.interfaces.cli.commands.helpers import _print_response_separator
 from necli.interfaces.cli.commands.maintenance_tasks import _schedule_recap_output
-from necli.interfaces.cli.commands.event_queue import BACKGROUND_COMMAND, TELEGRAM_ACTION_PREFIX, _queue_background_resume
+from necli.interfaces.cli.commands.slash import _handle_slash
+from necli.interfaces.cli.commands.slash_handler import (
+    _handle_compress,
+    _handle_new_chat,
+    _handle_switch_session,
+    handle_slash_result,
+)
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.commands.turn_execution import _resume_agent_for_background
-from necli.interfaces.cli.commands.slash import _handle_slash
-from necli.interfaces.cli.commands.slash_handler import _handle_compress, _handle_new_chat, handle_slash_result
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
 
@@ -90,6 +100,12 @@ async def _apply_tg_action(*, state: InteractiveState, action: str) -> None:
 
             if bridge is not None and bridge.is_running:
                 bridge.send(f"<b>{tr(key='tgm.new_chat_done')}</b>")
+        elif name == "switch_session":
+            if placeholder != state.session.id:
+                await _handle_switch_session(act=SlashResult(switch_session=placeholder), state=state, history="tail")
+
+            if bridge is not None and bridge.is_running:
+                bridge.send_session_history(session=state.session)
         elif name == "compress":
             summary = await _handle_compress(state=state)
 
@@ -111,4 +127,7 @@ async def _apply_tg_action(*, state: InteractiveState, action: str) -> None:
         _diagnose(state=state, level="warning", event_name="terminal.telegram_action_failed", message="Telegram action failed", error=exc, action=name)
 
         if bridge is not None and bridge.is_running:
-            bridge.send(f"❌ <i>tg action {name}: {exc}</i>")
+            if name == "switch_session":
+                bridge.send(text=bridge.localization.t(key="tgm.session_switch_failed"), bypass_silent=True)
+            else:
+                bridge.send(f"❌ <i>tg action {name}: {exc}</i>")

@@ -7,7 +7,7 @@ import pytest
 from rich.console import Console
 
 from necli.interfaces.cli.commands import command_dispatch
-from necli.interfaces.cli.commands.agent_queue import AgentQueue
+from necli.interfaces.shared.agent_queue import AgentQueue
 from necli.interfaces.cli.commands.definitions.contracts import SlashResult
 from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
 from necli.interfaces.cli.ui.submissions import SUBMIT_EOF, SUBMIT_SLASH

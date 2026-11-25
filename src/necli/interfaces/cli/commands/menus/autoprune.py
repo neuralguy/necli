@@ -1,90 +1,19 @@
 from __future__ import annotations
 
 from functools import partial
-
-from necli.interfaces.cli.commands.menus._style import card_menu
-from necli.application.autoprune_policy import AutoprunePolicy
-from necli.core.ports.settings import SettingsPort
-from necli.interfaces.cli.ui.dependencies import UiDependencies
 from typing import TYPE_CHECKING
+
+from necli.application.autoprune_policy import AutoprunePolicy
+from necli.application.diagnostics import emit
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.settings import SettingsPort
+from necli.interfaces.cli.commands.menus._style import card_menu
+from necli.interfaces.cli.ui import overlays
+from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.shared.settings_catalog import AUTOPRUNE_FEATURES
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
-from necli.application.diagnostics import emit
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui import overlays
-
-_FEATURES = (
-    (
-        "autoprune_file_dedup",
-        "autoprune.file_dedup",
-        "autoprune.file_dedup_hint",
-        (),
-    ),
-    (
-        "autoprune_tool_folding",
-        "autoprune.tool_folding",
-        "autoprune.tool_folding_hint",
-        (
-            (
-                "autoprune_tool_fold_rounds",
-                "autoprune.tool_fold_rounds",
-                "autoprune.tool_fold_rounds_hint",
-                5,
-                None,
-            ),
-        ),
-    ),
-    (
-        "autoprune_context_compaction",
-        "autoprune.context_compaction",
-        "autoprune.context_compaction_hint",
-        (
-            (
-                "autoprune_keep_recent_rounds",
-                "autoprune.keep_recent_rounds",
-                "autoprune.keep_recent_rounds_hint",
-                10,
-                None,
-            ),
-            (
-                "autoprune_min_context_tokens",
-                "autoprune.min_context_tokens",
-                "autoprune.min_context_tokens_hint",
-                100_000,
-                None,
-            ),
-        ),
-    ),
-    (
-        "autoprune_safety_compress",
-        "autoprune.safety_compress",
-        "autoprune.safety_compress_hint",
-        (
-            (
-                "autoprune_compress_every_rounds",
-                "autoprune.compress_every_rounds",
-                "autoprune.compress_every_rounds_hint",
-                10,
-                None,
-            ),
-            (
-                "autoprune_compress_at_tokens",
-                "autoprune.compress_at_tokens",
-                "autoprune.compress_at_tokens_hint",
-                200_000,
-                None,
-            ),
-            (
-                "autoprune_safety_percent",
-                "autoprune.safety_percent",
-                "autoprune.safety_percent_hint",
-                90,
-                100,
-            ),
-        ),
-    ),
-)
 
 
 def _profile_label(profile: str, *, ui: UiDependencies) -> str:
@@ -327,7 +256,7 @@ async def autoprune_interactive(*, settings: SettingsPort, shell: Shell, ui: UiD
             },
         ]
 
-        for feature_key, label_key, hint_key, _parameters in _FEATURES:
+        for feature_key, label_key, hint_key, _parameters in AUTOPRUNE_FEATURES:
             profile = policy.feature_profile(feature_key)
             feature_enabled = bool(
                 policy.profile_get(profile=profile, key=feature_key, default=True)
@@ -368,7 +297,7 @@ async def autoprune_interactive(*, settings: SettingsPort, shell: Shell, ui: UiD
             )
             continue
 
-        feature_key, label_key, hint_key, parameters = _FEATURES[choice - 1]
+        feature_key, label_key, hint_key, parameters = AUTOPRUNE_FEATURES[choice - 1]
 
         await _feature_menu(
             key=feature_key,

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from necli.interfaces.cli.commands.agent_queue import AgentQueue
+from necli.interfaces.shared.agent_queue import AgentQueue
 from necli.interfaces.shared.localization import Localization
 
 

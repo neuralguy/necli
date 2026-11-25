@@ -137,10 +137,11 @@ def test_telegram_pump_delivers_messages_and_slash_to_current_queue(monkeypatch)
     async def run():
         for text in ("  hello  ", "__tg_action__:new_chat", "/help"):
             bridge.incoming_queue.put_nowait(IncomingMessage(text=text, chat_id=1, user_id=2, username="user"))
+        bridge.incoming_queue.put_nowait(item=IncomingMessage(text="__tg_action__:switch_session:saved", chat_id=1, user_id=2, username="user", message_id=3))
         task = asyncio.create_task(functions["_tg_pump"](state, bridge))
         try:
             await asyncio.wait_for(
-                _until(lambda: len(state.shell.messages) == 2 and bool(slash_calls)), timeout=1
+                _until(lambda: len(state.shell.messages) == 3 and bool(slash_calls)), timeout=1
             )
         finally:
             task.cancel()
@@ -151,6 +152,7 @@ def test_telegram_pump_delivers_messages_and_slash_to_current_queue(monkeypatch)
     assert state.shell.messages == [
         ("telegram", IncomingMessage(text="hello", chat_id=1, user_id=2, username="user")),
         ("telegram", IncomingMessage(text="/help", chat_id=1, user_id=2, username="user")),
+        ("telegram", IncomingMessage(text="__tg_action__:switch_session:saved", chat_id=1, user_id=2, username="user", message_id=3)),
     ]
     assert slash_calls == [{"text": "\x00tg-action:new_chat"}]
 

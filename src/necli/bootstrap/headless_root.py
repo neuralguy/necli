@@ -30,18 +30,17 @@ from necli.core.models.agent import ModelSelection
 from necli.core.models.mode import AgentMode
 from necli.core.models.prompts import PromptTemplates
 from necli.core.ports.events import NullEventSink
+from necli.core.ports.settings import SettingsPort
 from necli.infrastructure.configuration.frontend import PermissionSettingsAdapter
 from necli.infrastructure.configuration.paths import (
     APIS_FILE,
     BASE_DIR,
     SESSIONS_DIR,
-    UI_FILE,
     USER_PROMPT_FILE,
     USER_PROMPTS_DIR,
     resource_path,
 )
 from necli.infrastructure.configuration.settings import SettingsAdapter
-from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.infrastructure.filesystem.images import read_images
 from necli.infrastructure.filesystem.watcher import WorkspaceFileStateReader
 from necli.infrastructure.hooks.runtime import RuntimeHooks
@@ -69,8 +68,7 @@ class RuntimeComposition:
 
     container: ApplicationContainer
     lifecycle: ApplicationLifecycle
-    settings: UiSettingsAdapter
-    settings_overrides: dict[str, object]
+    settings: SettingsPort
     provider_bundle: ProviderServices
     permissions: PermissionSettingsAdapter
     user_prompts: FileUserPromptRepository
@@ -80,10 +78,8 @@ class RuntimeComposition:
     subagent_dependencies: dict
 
 
-def create_runtime_composition() -> RuntimeComposition:
-    """Assemble shared adapters without importing the interactive frontend"""
-    settings_overrides: dict[str, object] = {}
-    settings = UiSettingsAdapter(general=SettingsAdapter(overrides=settings_overrides), file=UI_FILE)
+def create_runtime_composition(*, settings: SettingsPort) -> RuntimeComposition:
+    """Assemble shared adapters using the selected frontend's settings"""
     registry = create_builtin_tool_registry()
     catalog = RegistryToolCatalog(registry=registry, settings=settings)
     lifecycle = ApplicationLifecycle(registry=registry)
@@ -183,7 +179,7 @@ def create_runtime_composition() -> RuntimeComposition:
         file_state=WorkspaceFileStateReader(),
     )
     return RuntimeComposition(
-        container=container, lifecycle=lifecycle, settings=settings, settings_overrides=settings_overrides,
+        container=container, lifecycle=lifecycle, settings=settings,
         provider_bundle=provider_bundle, permissions=permissions, user_prompts=user_prompts,
         routes=routes, make_api_session=make_api_session, make_helpers=make_helpers,
         subagent_dependencies=subagent_dependencies,
@@ -192,12 +188,13 @@ def create_runtime_composition() -> RuntimeComposition:
 
 def build_headless_invocation() -> HeadlessInvocation:
     """Construct a headless run with production adapters and no terminal frontend"""
-    composition = create_runtime_composition()
+    settings_overrides: dict[str, object] = {}
+    composition = create_runtime_composition(settings=SettingsAdapter(overrides=settings_overrides))
     composition.lifecycle.initialize_data()
     return HeadlessInvocation(
         services=HeadlessRunDependencies(
             providers=composition.provider_bundle.providers, settings=composition.settings,
-            settings_overrides=composition.settings_overrides, create_agent_run=composition.container.create_agent_run,
+            settings_overrides=settings_overrides, create_agent_run=composition.container.create_agent_run,
         ),
         selection=ModelSelection(
             provider_id=composition.settings.get(key="active_api", default=""),

@@ -239,7 +239,7 @@ def test_cli_reconfigures_its_own_streams_as_utf8(monkeypatch):
             """Record the application stream encoding contract"""
             configured.append((encoding, errors))
 
-    monkeypatch.setattr(entry, "initialize_process", lambda: None)
+    monkeypatch.setattr(entry, "initialize_process", lambda **kwargs: None)
     monkeypatch.setattr(entry, "sys", SimpleNamespace(stdin=Stream(), stdout=Stream(), stderr=Stream()))
     result = CliRunner().invoke(cli=entry.cli, args=["run", "--help"])
     assert result.exit_code == 0

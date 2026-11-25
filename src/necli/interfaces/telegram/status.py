@@ -123,7 +123,6 @@ def mode_view(*, runtime: FrontendRuntimeService, localization: Localization) ->
         lines.append(f"{emoji} <b>{mode_id}</b> — {escape_html(value=localization.t(key=desc_key))}")
         rows.append([(f"{emoji} {mark}{mode_id}", f"modeset:{mode_id}")])
 
-    rows.append([(localization.t(key="tgm.close"), "menu:close")])
     return "\n".join(lines), rows
 
 
@@ -145,9 +144,17 @@ async def apply_mode(cb, new_mode: str, *, runtime: FrontendRuntimeService, brid
     await show_mode(cb=cb, runtime=runtime, bridge=bridge, localization=localization)
 
 
+def _interrupt_run(*, runtime: FrontendRuntimeService, bridge: TelegramBridge) -> None:
+    """Set interruption flags and cancel active Telegram-owned execution"""
+    runtime.hard_stop()
+
+    if bridge.cancel_active_turn is not None:
+        bridge.cancel_active_turn()
+
+
 async def hard_stop(cb, *, runtime: FrontendRuntimeService, bridge: TelegramBridge, localization: Localization) -> None:
     """Escalate an active interruption to a hard stop"""
-    runtime.hard_stop()
+    _interrupt_run(runtime=runtime, bridge=bridge)
     await bridge.edit_inline_message(callback_query=cb, text=f"■ <b>{localization.t(key='tgm.stop_hard')}</b>", reply_markup=None)
 
 
@@ -172,5 +179,5 @@ def queue_telegram_action(action: str, placeholder_id: int | None = None, *, bri
 
 def start_new_chat(*, runtime: FrontendRuntimeService, bridge: TelegramBridge) -> None:
     """Interrupt the active run and request a new chat through the turn queue"""
-    runtime.hard_stop()
+    _interrupt_run(runtime=runtime, bridge=bridge)
     queue_telegram_action(action="new_chat", bridge=bridge)

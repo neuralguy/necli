@@ -15,6 +15,7 @@ from necli.core.models.agent_events import (
     SubagentRunStarted,
     StreamChunkReceived,
     ToolFinished,
+    TurnCompleted,
 )
 from necli.core.models.planning import Plan
 from necli.core.models.usage import cache_read_part, usage_parts
@@ -56,7 +57,9 @@ class TelegramEventHandler:
         self.projection.emit(event=event)
 
         if isinstance(event, SubagentRunStarted):
-            self.on_subagent_run(tracker=self.projection.active_subagent_run)
+            if not self.bridge.is_silent_turn:
+                self.on_subagent_run(tracker=self.projection.active_subagent_run)
+
             return
 
         if isinstance(event, (SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished, RoundProgressEvent)):
@@ -82,6 +85,14 @@ class TelegramEventHandler:
             )
             self.bridge.stop_typing()
 
+            if self.bridge.is_silent_turn:
+                self.bridge.finish_stream(text=None)
+
+                if event.cancelled:
+                    self.bridge.buffer_silent_answer(text=event.text, cancelled=True)
+
+                return
+
             if event.reasoning and self.settings.get(key="telegram_show_thinking", default=True):
                 self.mirror_reasoning(text=event.reasoning)
 
@@ -89,6 +100,12 @@ class TelegramEventHandler:
 
             if not self.bridge.finish_stream(text=message) and message is not None:
                 self.bridge.send(text=message)
+
+            return
+
+        if isinstance(event, TurnCompleted):
+            if self.bridge.is_silent_turn:
+                self.bridge.buffer_silent_answer(text=event.text, cancelled=event.interrupted)
 
             return
 
@@ -100,7 +117,8 @@ class TelegramEventHandler:
                     result=event.result,
                     settings=self.settings,
                     localization=self.localization,
-                )
+                ),
+                tool_result=True,
             )
             return
 

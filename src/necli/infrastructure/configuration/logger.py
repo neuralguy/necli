@@ -392,7 +392,7 @@ def api_raw_enabled() -> bool:
     """Resolve raw response logging without retaining headless stream events by default"""
     default = "1"
 
-    if len(sys.argv) > 1 and sys.argv[1] in {"run", "serve"}:
+    if len(sys.argv) > 1 and sys.argv[1] in {"run", "serve", "tg"}:
         default = "0"
 
     return os.environ.get("NECLI_LOG_API_RAW", default).strip().lower() in {"1", "true", "yes", "on"}

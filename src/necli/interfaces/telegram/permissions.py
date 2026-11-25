@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING
 
 from necli.core.models.permission import PermissionDecision, PermissionRequest
+from necli.interfaces.telegram.view_helpers import escape_html
 
 if TYPE_CHECKING:
     from necli.interfaces.telegram.bridge import TelegramBridge
@@ -23,9 +23,8 @@ class TelegramPermissionBroker:
             raise RuntimeError("Telegram approval is unavailable")
 
         resources = ", ".join(request.resources)
-        answer = await asyncio.to_thread(
-            self._bridge.request_approval,
-            text=f"Allow {request.operation} on {resources}? Risk: {request.risk.level}",
+        answer = await self._bridge.request_approval(
+            text=escape_html(value=f"Allow {request.operation} on {resources}? Risk: {request.risk.level}"),
         )
 
         if answer is None:

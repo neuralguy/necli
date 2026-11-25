@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from necli.application.frontend.runtime import FrontendRuntimeService
@@ -16,6 +17,7 @@ class PendingInput:
 
     future: asyncio.Future
     hint_message_id: int | None = None
+    token: str = ""
 
 
 @dataclass
@@ -29,7 +31,14 @@ class TelegramMenuState:
     model_entries: list = field(default_factory=list)
     model_generation: str = ""
     model_purpose: str = ""
+    session_entries: list[dict] = field(default_factory=list)
+    session_generation: str = ""
+    session_page: int = 0
+    session_title_query: str = ""
+    session_date: date | None = None
     confirmation: tuple | None = None
+    settings_actions: dict[str, Callable[[], Awaitable[None]]] = field(default_factory=dict)
+    settings_busy: bool = False
     router_filter: str = ""
     route_pick_for: str | tuple[str, str] | None = None
     pending: PendingInput | None = None

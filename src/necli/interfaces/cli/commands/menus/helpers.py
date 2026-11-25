@@ -1,18 +1,18 @@
 from __future__ import annotations
 
-from necli.application.model_routes import ModelRouteResolver
+from typing import TYPE_CHECKING
+
 from necli.application.frontend.dependencies import FrontendServices
+from necli.application.model_routes import ModelRouteResolver
 from necli.core.models.providers import ModelConfigurationView
 from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.cli.ui.menu import select_api_model_menu
 from necli.interfaces.cli.ui.provider_usage import format_provider_usage
-from typing import TYPE_CHECKING
+from necli.interfaces.shared.settings_catalog import HELPER_ACTIONS
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
-from necli.interfaces.cli.ui.menu import select_api_model_menu
-
-_HELPER_ACTIONS = ("compress", "autoprune", "recap", "poke", "reflect", "insights")
 
 
 def _available_models(*, services: FrontendServices, ui: UiDependencies) -> tuple[list[ModelConfigurationView], list[str], list[str]]:
@@ -177,7 +177,7 @@ async def helpers_interactive(*, services: FrontendServices, ui: UiDependencies,
             },
         ]
 
-        for action in _HELPER_ACTIONS:
+        for action in HELPER_ACTIONS:
             uses_helper = resolver.action_uses_helper(action=action)
 
             if uses_helper:
@@ -218,4 +218,4 @@ async def helpers_interactive(*, services: FrontendServices, ui: UiDependencies,
         elif choice == 2:
             await _choose_image_mode(services=services, ui=ui, shell=shell)
         else:
-            await _choose_action_route(services=services, action=_HELPER_ACTIONS[choice - 3], ui=ui, shell=shell)
+            await _choose_action_route(services=services, action=HELPER_ACTIONS[choice - 3], ui=ui, shell=shell)

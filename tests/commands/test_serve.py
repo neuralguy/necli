@@ -23,7 +23,7 @@ from necli.interfaces.headless.server import ServeInvocation, serve_command
 )
 def test_serve_rejects_invalid_configuration_before_composition(monkeypatch, arguments):
     """Reject invalid server settings before entering the composed runtime"""
-    monkeypatch.setattr(target=main, name="initialize_process", value=lambda: None)
+    monkeypatch.setattr(target=main, name="initialize_process", value=lambda **kwargs: None)
     monkeypatch.delenv(name="NECLI_SERVE_TOKEN", raising=False)
     launch = Mock(side_effect=AssertionError("Unexpected runtime construction"))
     monkeypatch.setattr(target=terminal_entry, name="_exec_composed_runtime", value=launch)

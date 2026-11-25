@@ -6,7 +6,7 @@ def test_cli_initializes_process(monkeypatch):
     import necli.cli as main
 
     calls = []
-    monkeypatch.setattr(main, "initialize_process", lambda: calls.append("initialize"))
+    monkeypatch.setattr(main, "initialize_process", lambda **kwargs: calls.append("initialize"))
     runner = CliRunner()
     result = runner.invoke(main.cli, ["cli", "--help"])
     assert result.exit_code == 0

@@ -8,6 +8,7 @@ from pathlib import Path
 from necli.interfaces.headless.command import DeferredHeadlessInvocation, run_command
 from necli.interfaces.headless.server import DeferredServeInvocation, serve_command
 from necli.interfaces.cli.commands.interactive import InteractiveInvocation, interactive
+from necli.interfaces.telegram.command import DeferredTelegramInvocation
 
 
 def _exec_composed_runtime(*, piped_input: str | None = None) -> None:
@@ -72,6 +73,11 @@ def deferred_headless_invocation() -> DeferredHeadlessInvocation:
 def deferred_serve_invocation() -> DeferredServeInvocation:
     """Enter the composed server process only after command validation"""
     return DeferredServeInvocation(resolve=_exec_composed_runtime)
+
+
+def deferred_telegram_invocation() -> DeferredTelegramInvocation:
+    """Enter the composed Telegram process after Click validates the workspace"""
+    return DeferredTelegramInvocation(resolve=_exec_composed_runtime)
 
 
 def deferred_terminal_invocation() -> InteractiveInvocation:

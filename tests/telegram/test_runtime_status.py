@@ -90,7 +90,7 @@ async def test_requested_status_tracks_turn_lifecycle_independently_of_typing(*,
 
 @pytest.mark.parametrize("silent", [False, True])
 async def test_requested_status_bypasses_silent_buffer(*, silent):
-    """Deliver requested status while retaining buffered assistant output"""
+    """Deliver requested status while retaining buffered tool output"""
     values = {"telegram_silent_mode": silent}
     settings = SimpleNamespace(get=lambda *, key, default=None: values.get(key, default))
     services = SimpleNamespace(settings=settings, runtime=SimpleNamespace(session=None))
@@ -99,18 +99,18 @@ async def test_requested_status_bypasses_silent_buffer(*, silent):
     bridge._running = True
     bridge._send_queue = asyncio.Queue()
     bridge.begin_turn()
-    bridge.send(text="assistant reply")
+    bridge.send(text="tool output", tool_result=True)
     state = SimpleNamespace(projection=SimpleNamespace(working=None))
 
     await cmd_status(arg="", message=None, bridge=bridge, services=services, state=state, localization=localization)
 
     if not silent:
-        assert bridge._send_queue.get_nowait() == ("assistant reply", None)
+        assert bridge._send_queue.get_nowait() == ("tool output", None)
 
     assert bridge._send_queue.get_nowait() == ("tgm.stop_none", None)
     assert bridge._send_queue.empty()
 
     if silent:
-        assert bridge._silent_buffer == [("assistant reply", None)]
+        assert bridge._silent_buffer == [("tool output", None)]
     else:
         assert bridge._silent_buffer == []

@@ -55,6 +55,7 @@ _DEFAULT_CONFIG: dict[str, object] = {
     "telegram_chat_id": "",
     "telegram_enabled": False,
     "telegram_silent_mode": False,
+    "telegram_silent_tool_dump": True,
     # Desktop notifications report long completed turns while the terminal is unfocused
     "notifications_enabled": True,
     # Background update check against the default remote branch and startup offer

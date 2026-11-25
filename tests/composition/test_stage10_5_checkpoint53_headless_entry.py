@@ -31,7 +31,7 @@ def test_root_group_resolves_headless_only_after_click_validation(monkeypatch):
     import necli.cli as main
     from necli.bootstrap import terminal_entry
 
-    monkeypatch.setattr(main, "initialize_process", lambda: None)
+    monkeypatch.setattr(main, "initialize_process", lambda **kwargs: None)
     never = Mock(side_effect=AssertionError("runtime constructed before execution"))
     monkeypatch.setattr(terminal_entry, "_exec_composed_runtime", never)
     for args, expected_exit_code in ((["run", "--help"], 0), (["run", "--json", "--full-json", "hi"], 2)):
@@ -46,7 +46,7 @@ def test_headless_cli_executes_and_closes_composed_agent(monkeypatch):
     import necli.cli as main
     from necli.bootstrap.headless_root import build_headless_invocation
 
-    monkeypatch.setattr(main, "initialize_process", lambda: None)
+    monkeypatch.setattr(main, "initialize_process", lambda **kwargs: None)
     monkeypatch.setattr(
         necli.bootstrap.lifecycle.ApplicationLifecycle, "initialize_data", lambda self: None
     )

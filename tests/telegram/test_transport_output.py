@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from necli.core.models.agent_events import ModelResponseReceived, StreamChunkReceived
+from necli.core.models.agent_events import ModelResponseReceived, StreamChunkReceived, TurnCompleted
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.presenter import TelegramEventHandler
 from necli.interfaces.telegram.projection import TelegramProjection
@@ -13,9 +13,16 @@ from necli.interfaces.telegram.projection import TelegramProjection
 class Settings:
     def __init__(self, silent=False):
         self.silent = silent
+        self.tool_dump = True
 
     def get(self, *, key, default=None):
-        return self.silent if key == 'telegram_silent_mode' else default
+        """Return the transport settings used by the scenario"""
+        if key == "telegram_silent_mode":
+            return self.silent
+        elif key == "telegram_silent_tool_dump":
+            return self.tool_dump
+
+        return default
 
 
 class Diagnostics:
@@ -49,7 +56,10 @@ async def test_stream_final_updates_message_or_buffers_in_silent_mode(cancelled,
     handler.emit(ModelResponseReceived(text='complete', cancelled=cancelled))
     if silent:
         assert bridge._bot.send_message.await_count == 0
-        assert 'complete' in bridge._silent_buffer[0][0]
+        assert bridge._send_queue.empty()
+        handler.emit(event=TurnCompleted(text="complete", interrupted=False))
+        await bridge.end_turn()
+        assert bridge._send_queue.get_nowait() == ("complete", None)
     else:
         await bridge._deliver_stream(bridge._send_queue.get_nowait())
         assert 'complete' in bridge._bot.edit_message_text.await_args.kwargs['text']

@@ -3,9 +3,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from necli.core.models.agent_events import ModelResponseReceived, StreamChunkReceived
-from necli.interfaces.cli.commands.agent_queue import AgentQueue
-from necli.interfaces.telegram.event_mirror import format_assistant
+from necli.core.models.agent_events import ModelResponseReceived, StatusChanged, StreamChunkReceived, ToolFinished, TurnCompleted
+from necli.core.models.tools import ToolCall, ToolResult
+from necli.interfaces.shared.agent_queue import AgentQueue
+from necli.interfaces.telegram.event_mirror import format_assistant, format_tool_result
 from tests.telegram.test_sender_runtime import FakeBot, handler_for, wait_for
 from tests.telegram.test_transport_output import start_with_handler
 
@@ -65,25 +66,49 @@ async def test_terminal_queue_streams_next_completion_before_turn_finishes(*, mo
         await bridge.stop()
 
 
-@pytest.mark.asyncio
-async def test_completion_preview_remains_buffered_in_silent_mode(*, monkeypatch):
-    """Keep completion previews private while releasing the final answer after a silent turn"""
+@pytest.mark.parametrize("tool_dump", [False, True])
+async def test_silent_turn_delivers_tools_by_preference_and_only_the_final_answer(*, monkeypatch, tool_dump):
+    """Check real sender output, including the final task card update before delivery"""
     bridge, _ = await start_with_handler(monkeypatch=monkeypatch)
     bot = FakeBot()
     bridge._bot = bot
-    bridge.services.settings.silent = True
-    handler = handler_for(bridge=bridge, settings=bridge.services.settings)
+    bridge.pin_message_by_id = AsyncMock(return_value=True)
+    settings = bridge.services.settings
+    settings.silent = True
+    settings.tool_dump = tool_dump
+    handler = handler_for(bridge=bridge, settings=settings)
+    call = ToolCall(command="read", tool_name="read", args={"path": "a.txt"})
+    result = ToolResult(name="read", status="ok", output="contents")
+    second_call = ToolCall(command="read", tool_name="read", args={"path": "b.txt"})
+    second_result = ToolResult(name="read", status="error", output="missing", exit_code=1)
 
     try:
         bridge.begin_turn()
+        await bridge.begin_task_status(text="Task card")
         handler.emit(event=StreamChunkReceived(text="private preview", kind="finish"))
-        handler.emit(event=ModelResponseReceived(text="final answer"))
+        handler.emit(event=ModelResponseReceived(text="intermediate reply", reasoning="private reasoning"))
+        handler.emit(event=ToolFinished(call=call, result=result))
+        await bridge.end_turn(waiting=True)
+        handler.emit(event=StatusChanged(message="background progress"))
+        handler.emit(event=ToolFinished(call=second_call, result=second_result))
         assert bridge._send_queue.empty()
-        assert bot.sends == []
+        assert bot.sends == ["Task card"]
         assert bot.edits == []
+
+        bridge.begin_turn()
+        handler.emit(event=ModelResponseReceived(text="another intermediate reply"))
+        handler.emit(event=TurnCompleted(text="final answer", interrupted=False))
         await bridge.end_turn()
-        expected = format_assistant(text="final answer", cancelled=False, settings=bridge.services.settings)
-        await wait_for(bot=bot, predicate=lambda: bot.sends == [expected])
-        assert bot.messages == {1: expected}
+        assert len(bot.edits) == 1
+        expected = ["Task card"]
+
+        if tool_dump:
+            for tool_call, outcome in ((call, result), (second_call, second_result)):
+                expected.append(format_tool_result(call=tool_call, result=outcome, settings=settings, localization=bridge.localization))
+
+        answer = format_assistant(text="final answer", cancelled=False, settings=settings)
+        expected.append(answer)
+        await wait_for(bot=bot, predicate=lambda: answer in bot.sends)
+        assert bot.sends == expected
     finally:
         await bridge.stop()

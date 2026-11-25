@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.37.0] — 2026-11-23
+
+Version 3.37 ships a standalone Telegram frontend with session browsing, task previews, and its own settings surface
+
+### Added
+
+- **Telegram can run standalone without the terminal interface**
+- **Saved-session selection, search, and continuation** directly from Telegram
+- **Task previews with limit and balance, plus session statistics**, kept as live previews in chat history
+- **Silent-mode settings, a control menu, and hints** inside Telegram settings
+- **Notifications when the agent starts and stops**
+- A userbot session creation script
+
+### Changed
+
+- **Settings buttons were renamed** and skill-loading conditions clarified in the prompt
+
+### Removed
+
+- Removed the close button from the Telegram menu
+- Removed the separate sessions command in favor of the session picker
+
 ## [3.36.1] — 2026-11-19
 
 Version 3.36.1 strips redundant decoration from Telegram previews and patch results

@@ -119,7 +119,8 @@ async def show_providers(
     text = (
         f"🛰 <b>{_(key='tgm.providers_title')}</b>\n"
         f"<i>{_(key='tgm.page', i=page + 1, n=total_pages)} · "
-        f"{len(providers)}</i>"
+        f"{len(providers)}</i>\n\n"
+        f"{escape_html(value=_(key='tgm.providers_guide'))}"
     )
     await bridge.edit_inline_message(
         callback_query=cb,

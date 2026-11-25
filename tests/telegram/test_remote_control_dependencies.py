@@ -42,9 +42,6 @@ class FakeBridge:
         """Return marked photo bytes"""
         return b"marked"
 
-    def send(self, *, text, reply_markup=None):
-        """Accept queued Telegram content"""
-
 
 class FakeDesktop:
     """Record desktop operations without controlling a real display"""
@@ -148,10 +145,9 @@ async def test_double_left_click_button_clicks_the_mark_twice_before_refresh(mon
     monkeypatch.setattr(asyncio, "sleep", record_delay)
     remote.register()
     await bridge.commands["/control"](arg="", message=None)
-    row = next(row for row in bridge.reply_markup.keyboard if any(button.text == "tgm.btn_type" for button in row))
-    assert [button.text for button in row] == ["tgm.btn_lclick2", "tgm.btn_type"]
+    row = next(row for row in bridge.reply_markup.keyboard if any(bridge.aliases[button.text] == "/type" for button in row))
+    assert [bridge.aliases[button.text] for button in row] == ["/lclick2", "/type"]
     command = bridge.aliases[row[0].text]
-    assert command == "/lclick2"
     await bridge.commands[command](arg="", message=None)
     assert desktop.clicks == []
     assert bridge.photos == [(b"original", "tgm.rc_mark_point")]
@@ -214,11 +210,7 @@ def test_remote_control_passes_its_localization_to_keyboard_factories(monkeypatc
         async def send_immediate(*, text, reply_markup=None):
             sent.append(reply_markup)
 
-        def send(*, text, reply_markup=None):
-            sent.append(reply_markup)
-
         bridge.send_immediate = send_immediate
-        bridge.send = send
         await remote.cmd_control("", None)
         await remote.cmd_control_back("", None)
         assert sent == ["control_keyboard", "reply_keyboard"]

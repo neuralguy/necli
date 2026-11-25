@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -229,7 +230,7 @@ def test_permission_broker_returns_approval_decision(answer, allowed) -> None:
     async def verify() -> None:
         """Resolve the request through the approval bridge"""
         decision = await TelegramPermissionBroker(
-            bridge=SimpleNamespace(is_running=True, request_approval=lambda **kwargs: answer)
+            bridge=SimpleNamespace(is_running=True, request_approval=AsyncMock(return_value=answer))
         ).decide(request=request)
         assert decision.allowed is allowed
 
@@ -247,7 +248,7 @@ def test_permission_broker_reports_unavailable_bridge_and_timeout() -> None:
 
     for transport in (
         SimpleNamespace(is_running=False),
-        SimpleNamespace(is_running=True, request_approval=lambda **kwargs: None),
+        SimpleNamespace(is_running=True, request_approval=AsyncMock(return_value=None)),
     ):
         asyncio.run(decide(transport))
 

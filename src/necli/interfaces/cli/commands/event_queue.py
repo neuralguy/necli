@@ -53,7 +53,7 @@ async def _tg_pump(state: InteractiveState, tg_bridge) -> None:
         if not text:
             continue
 
-        if text.startswith("__tg_action__:"):
+        if msg.message_id is None and text.startswith("__tg_action__:"):
             queue_obj = getattr(state, "agent_queue", None)
 
             if queue_obj is not None:

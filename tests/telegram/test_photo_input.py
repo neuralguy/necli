@@ -11,10 +11,12 @@ from aiogram.types import Message
 from PIL import Image
 
 from necli.core.models.agent import AgentMode, ModelSelection
+from necli.core.models.providers import ProviderCapabilities, UsageSnapshot
 from necli.core.models.telegram import IncomingMessage
 from necli.interfaces.cli.commands import turn_execution
 from necli.interfaces.cli.commands.activity_display import _mirror_user_to_tg
-from necli.interfaces.cli.commands.agent_queue import AgentQueue
+from necli.interfaces.shared.agent_queue import AgentQueue
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.commands.event_queue import _tg_pump
 from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
 from necli.interfaces.cli.ui.submissions import SUBMIT_EOF, SUBMIT_USER
@@ -117,11 +119,17 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
     async def scenario():
         """Deliver the photo while preserving per-message queue ownership"""
         bridge = await start_bridge(monkeypatch=monkeypatch, payload=payload)
-        bridge.services.settings.get.return_value = silent
+        values = {"telegram_silent_mode": silent}
+        bridge.services.settings.get.side_effect = lambda *, key, default=None: values.get(key, default)
         bridge.services.background.running.return_value = False
+        provider = bridge.services.providers.get_provider.return_value
+        provider.descriptor.capabilities = ProviderCapabilities()
+        provider.can_refresh_authenticated_usage = False
+        bridge.services.providers.usage.return_value = UsageSnapshot(provider_id="test", values={"balance": 4.25})
         monkeypatch.setattr(target=bridge, name="_bot_send", value=AsyncMock(return_value=42))
         monkeypatch.setattr(target=bridge, name="pin_message_by_id", value=AsyncMock())
         monkeypatch.setattr(target=bridge, name="edit_message_text_by_id", value=AsyncMock(return_value=True))
+        bridge.localization.t.side_effect = Localization(settings=bridge.services.settings).t
         agent_started = asyncio.Event()
         finish_agent = asyncio.Event()
 
@@ -131,9 +139,11 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
             assert bridge._task_status_message_id == 42
             expected = " ".join(request.request.text[:200].split()).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             assert bridge._task_status_text == f"📨 <i>task — {expected}</i>"
+            bridge.services.providers.usage.assert_called_once_with(provider_id="test")
+            assert bridge._bot_send.await_args.kwargs["text"].splitlines()[1:] == ["<b>Balance:</b> 4.25$"]
             assert bridge._task_status_task is not None
             assert not bridge._task_status_task.done()
-            bridge.send(text="assistant reply")
+            bridge.send(text="tool output", tool_result=True)
             agent_started.set()
             await finish_agent.wait()
 
@@ -186,9 +196,9 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
 
             if silent:
                 assert bridge._send_queue.empty()
-                assert bridge._silent_buffer == [("assistant reply", None)]
+                assert bridge._silent_buffer == [("tool output", None)]
             else:
-                assert bridge._send_queue.get_nowait() == ("assistant reply", None)
+                assert bridge._send_queue.get_nowait() == ("tool output", None)
                 assert bridge._silent_buffer == []
 
             finish_agent.set()
@@ -205,7 +215,7 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
             assert bridge._silent_buffer == []
 
             if silent:
-                assert bridge._send_queue.get_nowait() == ("assistant reply", None)
+                assert bridge._send_queue.get_nowait() == ("tool output", None)
 
             assert bridge._send_queue.empty()
             queue._diagnostics.record.assert_not_called()

@@ -3,20 +3,29 @@ import sys
 import click
 
 from necli.bootstrap.process import initialize_process
-from necli.bootstrap.terminal_entry import deferred_headless_invocation, deferred_serve_invocation, deferred_terminal_invocation, interactive, run_command, serve_command
+from necli.bootstrap.terminal_entry import (
+    deferred_headless_invocation,
+    deferred_serve_invocation,
+    deferred_telegram_invocation,
+    deferred_terminal_invocation,
+    interactive,
+    run_command,
+    serve_command,
+)
+from necli.interfaces.telegram.command import telegram_command
 
 
 @click.group()
 @click.pass_context
 def cli(ctx: click.Context) -> None:
-    """Run the AI coding agent for the terminal"""
+    """Run the AI coding agent"""
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
 
         if reconfigure is not None:
             reconfigure(encoding="utf-8", errors="replace")
 
-    initialize_process()
+    initialize_process(cleanup_terminal=ctx.invoked_subcommand != "tg")
 
     if ctx.obj is None:
         if ctx.invoked_subcommand == "cli":
@@ -25,11 +34,14 @@ def cli(ctx: click.Context) -> None:
             ctx.obj = deferred_headless_invocation()
         elif ctx.invoked_subcommand == "serve":
             ctx.obj = deferred_serve_invocation()
+        elif ctx.invoked_subcommand == "tg":
+            ctx.obj = deferred_telegram_invocation()
 
 
 cli.add_command(interactive)
 cli.add_command(run_command)
 cli.add_command(serve_command)
+cli.add_command(telegram_command)
 
 
 if __name__ == "__main__":

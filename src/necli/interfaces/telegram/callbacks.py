@@ -6,10 +6,13 @@ from copy import deepcopy
 from necli.application.frontend.dependencies import FrontendServices
 from necli.core.ports.user_prompts import UserPromptRepository
 from necli.interfaces.shared.localization import Localization
+from necli.interfaces.telegram.agent_settings import show_agents
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.credentials import add_key_flow, key_action_flow, show_keys
+from necli.interfaces.telegram.integration_settings import show_integrations
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
 from necli.interfaces.telegram.menu_state import TelegramMenuState
+from necli.interfaces.telegram.model_settings import show_autoprune, show_helpers
 from necli.interfaces.telegram.models_menu import flow_model_filter, select_model, show_models
 from necli.interfaces.telegram.parameters import (
     create_role_flow,
@@ -23,8 +26,10 @@ from necli.interfaces.telegram.parameters import (
     show_role,
     show_role_prompt,
     show_settings,
+    show_silent_settings,
     toggle_role,
 )
+from necli.interfaces.telegram.plugin_settings import show_plugins
 from necli.interfaces.telegram.poll import TelegramPollInteraction
 from necli.interfaces.telegram.provider_models import (
     add_provider_model_flow,
@@ -61,8 +66,12 @@ from necli.interfaces.telegram.routers_menu import (
     show_routes,
     toggle_router,
 )
+from necli.interfaces.telegram.sessions_menu import handle_session_callback
+from necli.interfaces.telegram.settings_panel import SettingsPanel, run_settings_action
+from necli.interfaces.telegram.skill_settings import show_skills
 from necli.interfaces.telegram.status import apply_mode, hard_stop, show_mode
 from necli.interfaces.telegram.subagent_views import TelegramSubagentViews
+from necli.interfaces.telegram.tool_settings import show_permissions, show_tools
 
 
 async def _confirm_removal(*, cb, kind, target, identity, bridge, state, localization):
@@ -141,23 +150,69 @@ async def route_callback(
 
     state.confirmation = None
 
-    if data == "menu:close":
-        await cb.message.delete()
-        return
-
     if data.startswith("poll:"):
         state.spawn(coro=poll.handle_callback(data=data, callback_query=cb))
         return
 
+    if data.startswith("sessions:"):
+        await handle_session_callback(data=data, cb=cb, bridge=bridge, state=state, services=services, localization=localization)
+        return
+
     runtime = services.runtime
+
+    if data.startswith("cfginput:"):
+        pending = state.pending
+
+        if pending is not None and pending.token and not pending.future.done():
+            if data == f"cfginput:{pending.token}:back":
+                pending.future.set_result(None)
+            elif data == f"cfginput:{pending.token}:skip":
+                pending.future.set_result("")
+
+        return
+
+    if data.startswith("cfg:"):
+        if state.settings_busy:
+            return
+
+        action = state.settings_actions.get(data)
+
+        if action is not None:
+            state.settings_busy = True
+            state.spawn(coro=run_settings_action(action=action, bridge=bridge, localization=localization, state=state))
+
+        return
+
+    if state.settings_busy and data.startswith("menu:"):
+        return
+
+    section = data.removeprefix("menu:")
+    panels = {
+        "helpers": show_helpers, "autoprune": show_autoprune, "tools": show_tools,
+        "permissions": show_permissions, "skills": show_skills, "plugins": show_plugins, "agents": show_agents,
+    }
+
+    if data.startswith("menu:") and (section in panels or section in ("mcp", "lsp")):
+        panel = SettingsPanel(cb=cb, bridge=bridge, state=state, localization=localization)
+
+        if section in ("mcp", "lsp"):
+            await show_integrations(panel=panel, services=services, kind=section)
+        else:
+            await panels[section](panel=panel, services=services)
+
+        return
 
     if data in ("menu:settings", "menu:main"):
         await show_settings(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
-    if data == "settings:silent":
-        await bridge.set_silent_mode(enabled=not services.settings.get(key="telegram_silent_mode", default=False))
-        await show_settings(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+    if data in ("settings:silent", "silent:toggle", "silent:tools", "silent:answer"):
+        if data == "silent:toggle":
+            await bridge.set_silent_mode(enabled=not services.settings.get(key="telegram_silent_mode", default=False))
+        elif data in ("silent:tools", "silent:answer"):
+            bridge.set_silent_tool_dump(enabled=data == "silent:tools")
+
+        await show_silent_settings(cb=cb, bridge=bridge, localization=localization)
         return
 
     if data == "menu:models":
@@ -416,6 +471,14 @@ async def route_callback(
         return
 
     if data in ("menu:params", "menu:params_back"):
+        await show_params(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+        return
+
+    if data in ("par:pro", "par:fast"):
+        mode = data.removeprefix("par:")
+        services.settings.set_value(key=mode, value=not services.settings.get(key=mode, default=False))
+        runtime.invalidate_model()
+
         await show_params(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 

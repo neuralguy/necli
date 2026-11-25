@@ -157,13 +157,11 @@ def test_bridge_state_is_per_instance():
     first.agent_busy = True
     first._silent_buffer.append(("buffered", None))
     first._command_handlers["/status"] = lambda argument, message: None
-    first._approval_seq = 5
 
     assert second.is_silent_turn is False
     assert second.agent_busy is False
     assert second._silent_buffer == []
     assert second._command_handlers == {}
-    assert second._approval_seq == 0
 
 
 def test_silent_turn_reads_injected_settings():
@@ -182,12 +180,12 @@ def test_silent_turn_reads_injected_settings():
 @pytest.mark.parametrize("running", [False, True])
 @pytest.mark.parametrize("silent", [False, True])
 def test_terminal_submission_bypasses_silent_buffer_during_active_turn(*, running, silent):
-    """Deliver terminal input immediately without releasing buffered assistant output"""
+    """Deliver terminal input immediately without releasing buffered tool output"""
     instance = bridge(settings=FakeSettings(values={"telegram_silent_mode": silent}))
     instance._running = running
     instance._send_queue = asyncio.Queue()
     instance.begin_turn()
-    instance.send(text="assistant reply")
+    instance.send(text="tool output", tool_result=True)
 
     _mirror_user_to_tg(text="<terminal input>", tg_bridge=instance, state=None)
 
@@ -197,9 +195,9 @@ def test_terminal_submission_bypasses_silent_buffer_during_active_turn(*, runnin
         return
 
     if silent:
-        assert instance._silent_buffer == [("assistant reply", None)]
+        assert instance._silent_buffer == [("tool output", None)]
     else:
-        assert instance._send_queue.get_nowait() == ("assistant reply", None)
+        assert instance._send_queue.get_nowait() == ("tool output", None)
 
     mirrored, markup = instance._send_queue.get_nowait()
     assert mirrored.endswith("&lt;terminal input&gt;")
@@ -346,23 +344,17 @@ async def test_new_task_replaces_waiting_status_without_leaking_updates():
     )
 
 
-def test_end_turn_flushes_only_when_background_idle():
-    """Check buffered delivery defers to still-running background work"""
-    background = FakeBackground(running=True)
-    instance = bridge(background=background)
+async def test_finished_turn_delivers_even_with_unrelated_background_work():
+    """Do not hold a completed task's output behind a different background job"""
+    instance = bridge(background=FakeBackground(running=True), settings=FakeSettings(values={"telegram_silent_mode": True}))
+    instance._running = True
     instance._send_queue = asyncio.Queue()
-    instance._silent_buffer.append(("pending", None))
+    instance.begin_turn()
+    instance.send(text="pending tool", tool_result=True)
 
-    asyncio.run(main=instance.end_turn(waiting=False))
+    await instance.end_turn()
 
-    assert instance._silent_buffer != []
-
-    background.running_state = False
-
-    asyncio.run(main=instance.end_turn(waiting=False))
-
-    assert instance._silent_buffer == []
-    assert instance._send_queue.get_nowait() == ("pending", None)
+    assert instance._send_queue.get_nowait() == ("pending tool", None)
     assert instance._send_queue.empty()
 
 

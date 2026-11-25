@@ -6,7 +6,7 @@ import pytest
 from aiogram import Bot
 from aiogram.types import Message
 
-from necli.interfaces.cli.commands.agent_queue import AgentQueue
+from necli.interfaces.shared.agent_queue import AgentQueue
 from necli.interfaces.cli.commands.event_queue import _tg_pump
 from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
 from necli.interfaces.cli.ui.submissions import SUBMIT_EOF
@@ -30,7 +30,7 @@ def test_cancel_waiting_message_preserves_neighbors_and_clears_controls(*, monke
         bridge = TelegramBridge(services=MagicMock(), localization=MagicMock(), diagnostics=MagicMock())
         bridge.localization.t.side_effect = lambda *, key: {
             "tgm.message_queued": "Message queued",
-            "tgm.queue_cancel": "Cancel",
+            "tgm.queue_cancel": "cancel",
             "tgm.message_cancelled": "Message removed from the queue",
             "tgm.message_not_pending": "Message is no longer queued",
         }[key]
@@ -88,7 +88,9 @@ def test_cancel_waiting_message_preserves_neighbors_and_clears_controls(*, monke
             for source_id, call in zip((2, 3, 4), send.await_args_list, strict=True):
                 assert call.kwargs["reply_parameters"].message_id == source_id
                 assert call.kwargs["text"] == "Message queued"
-                assert call.kwargs["reply_markup"].inline_keyboard[0][0].callback_data == f"queue:cancel:{source_id}"
+                button = call.kwargs["reply_markup"].inline_keyboard[0][0]
+                assert button.text == "Cancel"
+                assert button.callback_data == f"queue:cancel:{source_id}"
 
             callback = SimpleNamespace(
                 data=f"queue:cancel:{cancel_id}", answer=AsyncMock(),

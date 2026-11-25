@@ -1,6 +1,7 @@
 import asyncio
-from traceback import format_exception
 from contextlib import suppress
+from traceback import format_exception
+from typing import Literal
 
 from rich.console import Console
 from rich.markup import escape
@@ -317,7 +318,7 @@ async def _detach_previous_session_background(state: InteractiveState) -> None:
     finish_working_round(ctx=agent_run.context, force=True, outcome="stopped")
 
 
-async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> None:
+async def _handle_switch_session(act: SlashResult, state: InteractiveState, *, history: Literal["ask", "tail"] = "ask") -> None:
     """Save the current session and activate the requested persisted session"""
     session_id = act.switch_session
 
@@ -327,7 +328,9 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
     shell = state.shell
     start_index = 0
 
-    if shell is not None:
+    if history == "tail":
+        start_index = "tail"
+    elif shell is not None:
         start_index = await choose_history_start(sessions=state.frontend_sessions, session_id=session_id, shell=shell)
 
     _diagnose(state=state, level="info", event_name="terminal.switch_session_start", message="Switching terminal session", session_id=session_id[:16])
@@ -376,7 +379,7 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState) -> N
 
     clear_terminal()
 
-    if shell is None:
+    if shell is None and history == "ask":
         # Headless callers have no event loop-driven terminal to refresh.
         print_session_history(session=new_session, store=state.projection.render_store, projection=state.projection)
     else:

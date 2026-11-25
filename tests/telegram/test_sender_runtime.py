@@ -7,7 +7,7 @@ from aiogram.exceptions import TelegramRetryAfter
 from aiogram.methods import SendMessage
 
 from necli.application.agent.stream import LiveStream
-from necli.core.models.agent_events import ModelResponseReceived, StreamChunkReceived
+from necli.core.models.agent_events import ModelResponseReceived, StreamChunkReceived, TurnCompleted
 from necli.interfaces.telegram.bridge import split_html_for_telegram
 from necli.interfaces.telegram.event_mirror import format_assistant
 from necli.interfaces.telegram.presenter import TelegramEventHandler
@@ -169,11 +169,10 @@ async def test_sender_silent_turn_does_not_leak(monkeypatch):
     bridge.begin_turn()
     handler = handler_for(bridge, bridge.services.settings)
     handler.emit(event=StreamChunkReceived(text='private preview'))
-    handler.emit(event=ModelResponseReceived(text='private final'))
+    handler.emit(event=TurnCompleted(text="private final", interrupted=False))
     await asyncio.sleep(0)
     assert bot.sends == []
     assert bot.edits == []
-    assert 'private final' in bridge._silent_buffer[0][0]
     await bridge.stop()
     assert bot.sends == []
     assert any(event['event_name'] == 'telegram.silent_buffer.discarded' for event in bridge.diagnostics.events)

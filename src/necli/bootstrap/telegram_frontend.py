@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
+from uuid import uuid4
 
 from necli.application.frontend.dependencies import FrontendServices
 from necli.application.telegram_pool import TelegramPoolService
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.settings import SettingsPort
 from necli.core.ports.user_prompts import UserPromptRepository
+from necli.infrastructure.configuration.paths import BASE_DIR
 from necli.infrastructure.desktop import DesktopAdapter
+from necli.infrastructure.persistence.telegram_pool import SqliteTelegramPool
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.commands import register_tg_menu
@@ -25,7 +30,7 @@ class TelegramFrontend:
     bridge: TelegramBridge
     menu: TelegramMenuState
     poll: TelegramPollInteraction
-    remote: TelegramRemoteControl
+    remote: TelegramRemoteControl | None
     subagents: TelegramSubagentViews
     presenter: TelegramEventHandler
     services: FrontendServices
@@ -59,17 +64,23 @@ class TelegramFrontend:
         await self.menu.close()
         await self.poll.close()
         await self.subagents.close()
-        await self.remote.close()
+
+        if self.remote is not None:
+            await self.remote.close()
+
         self.menu = TelegramMenuState(
             runtime=self.services.runtime, projection=self.presenter.projection, diagnostics=self.diagnostics,
         )
         self.poll = TelegramPollInteraction(
             bridge=self.bridge, state=self.menu, localization=self.localization, diagnostics=self.diagnostics,
         )
-        self.remote = TelegramRemoteControl(
-            bridge=self.bridge, state=self.menu, localization=self.localization,
-            desktop=self.remote.desktop, diagnostics=self.diagnostics,
-        )
+
+        if self.remote is not None:
+            self.remote = TelegramRemoteControl(
+                bridge=self.bridge, state=self.menu, localization=self.localization,
+                desktop=self.remote.desktop, diagnostics=self.diagnostics,
+            )
+
         self.subagents = TelegramSubagentViews(
             bridge=self.bridge, localization=self.localization, diagnostics=self.diagnostics,
         )
@@ -89,9 +100,28 @@ class TelegramFrontend:
                     await self.subagents.close()
                 finally:
                     try:
-                        await self.remote.close()
+                        if self.remote is not None:
+                            await self.remote.close()
                     finally:
                         await self.bridge.stop()
+
+
+def create_telegram_pool(*, settings: SettingsPort, diagnostics: DiagnosticSink, workdir: str) -> TelegramPoolService:
+    """Open the shared pool and migrate configured bot credentials"""
+    pool = TelegramPoolService(
+        repository=SqliteTelegramPool(directory=BASE_DIR / "telegram"),
+        instance_id=uuid4().hex[:12], pid=os.getpid(), workdir=workdir,
+    )
+
+    try:
+        pool.migrate(
+            token=settings.get(key="telegram_bot_token", default=""),
+            chat_id=settings.get(key="telegram_chat_id", default=""),
+        )
+    except ValueError as error:
+        diagnostics.record(level="warning", event_name="telegram.pool.migration_failed", message=str(error), values={})
+
+    return pool
 
 
 def create_telegram_frontend(
@@ -100,6 +130,7 @@ def create_telegram_frontend(
     diagnostics: DiagnosticSink,
     user_prompts: UserPromptRepository,
     pool: TelegramPoolService | None = None,
+    desktop_control: bool = True,
 ) -> TelegramFrontend:
     """Create isolated transport, callbacks, event projection and owned tasks."""
     localization = Localization(settings=services.settings)
@@ -114,10 +145,14 @@ def create_telegram_frontend(
     poll = TelegramPollInteraction(
         bridge=bridge, state=menu, localization=localization, diagnostics=diagnostics,
     )
-    remote = TelegramRemoteControl(
-        bridge=bridge, state=menu, localization=localization,
-        desktop=DesktopAdapter(), diagnostics=diagnostics,
-    )
+    remote = None
+
+    if desktop_control:
+        remote = TelegramRemoteControl(
+            bridge=bridge, state=menu, localization=localization,
+            desktop=DesktopAdapter(), diagnostics=diagnostics,
+        )
+
     subagents = TelegramSubagentViews(
         bridge=bridge, localization=localization, diagnostics=diagnostics,
     )
@@ -130,7 +165,10 @@ def create_telegram_frontend(
         subagents=subagents, presenter=presenter, services=services,
         localization=localization, user_prompts=user_prompts, diagnostics=diagnostics,
     )
-    bridge.on_disconnect = frontend.reset
+    if desktop_control:
+        bridge.on_disconnect = frontend.reset
+
+
     bridge.on_connect = frontend.connected
     bridge.can_switch = frontend.can_switch
     return frontend

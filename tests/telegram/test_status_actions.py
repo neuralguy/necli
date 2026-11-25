@@ -79,6 +79,7 @@ class FakeBridge:
         self.incoming_queue = asyncio.Queue()
         self.edits = []
         self.answers = []
+        self.cancel_active_turn = None
 
     async def edit_inline_message(self, **values):
         """Record an inline message edit"""
@@ -116,7 +117,6 @@ def test_mode_controls_and_selection_update_runtime():
         ["modeset:agent"],
         ["modeset:planning"],
         ["modeset:swarm"],
-        ["menu:close"],
     ]
     asyncio.run(
         apply_mode(

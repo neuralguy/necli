@@ -92,8 +92,8 @@ def _build_skills_block(*, skills: tuple) -> str:
     lines = [
         "\n# Skills",
         "Skills are specialized instruction sets that extend your abilities.",
-        "If a task matches one of the skills below, load it FIRST via the `skill` tool — it returns detailed instructions to follow.",
-        "Only load a skill when the task actually needs it.",
+        "Before starting work that needs a skill, use its instructions if they are already in the current conversation context",
+        "Call `skill` only if the task needs the skill and its instructions are missing from the current context. A new user message is not a reason to reload it",
         "Available skills:",
     ]
     lines.extend(entries)

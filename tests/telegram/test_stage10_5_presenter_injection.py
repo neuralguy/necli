@@ -6,6 +6,8 @@ from necli.interfaces.telegram.projection import TelegramProjection
 class _Bridge:
     """Record presenter effects"""
 
+    is_silent_turn = False
+
     def __init__(self):
         """Initialize effects"""
         self.sent = []

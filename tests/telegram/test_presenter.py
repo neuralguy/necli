@@ -22,6 +22,8 @@ from necli.interfaces.telegram.projection import TelegramProjection
 class _FakeBridge:
     """Record Telegram effects without transport"""
 
+    is_silent_turn = False
+
     def __init__(self) -> None:
         self.sent: list[str] = []
         self.streamed: list[str] = []
@@ -31,7 +33,8 @@ class _FakeBridge:
         self.typing_starts = 0
         self.typing_stops = 0
 
-    def send(self, text: str, reply_markup=None) -> None:
+    def send(self, text: str, reply_markup=None, *, tool_result: bool = False) -> None:
+        """Record each projected outgoing message"""
         self.sent.append(text)
 
     def stream_text(self, *, text: str) -> None:

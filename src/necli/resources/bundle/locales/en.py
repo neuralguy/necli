@@ -182,7 +182,8 @@ EN: dict[str, str] = {
     "help.guide.stats": "@why\nReview token use and cost per model across saved sessions.\n@usage\n/stats [N]\nWithout N shows all time; N limits the report to the last N days.\n@examples\n/stats\n/stats 7\n@tip\nUse /models to compare prices before switching models.",
     "help.guide.insights": "@why\nGenerate a standalone HTML dashboard across saved sessions: UTC activity, directories, models, tokens and data coverage. Includes period filters, CSV, light/dark themes and print/PDF. Analysis by the selected model is in a separate expandable section\n@usage\n/insights\nThe report is written to .data/insights/ while the terminal stays usable.\n@examples\n/insights — understand patterns across your work",
     "help.guide.copy": "@why\nCopy recent assistant replies to the system clipboard.\n@usage\n/copy [N]\nN defaults to 1; several replies are joined by separators.\n@examples\n/copy\n/copy 3\n@tip\nClipboard support can be unavailable on headless servers.",
-    "help.guide.tg": "@why\nMirror session events to Telegram with an exclusive bot for each running instance\n@usage\n/tg\nAdd bots with tokens and authorized chat IDs. The live pool shows free bots and their owning instances. Connect a free bot or switch while idle\n@examples\n/tg — inspect the pool, add a bot or change this instance's connection\n@tip\nInstances on the same machine must share NECLI_HOME. Startup claims a free configured bot when Telegram is enabled. If none is free, the terminal continues without a bot. In Telegram, /start opens controls and /plan shows the plan. Photos and text are supported, but other attachments are rejected",
+    "help.guide.tg": "@why\nMirror session events to Telegram with an exclusive bot for each running instance\n@usage\n/tg\nAdd bots with tokens and authorized chat IDs. The live pool shows free bots and their owning instances. Connect a free bot or switch while idle\n@examples\n/tg — inspect the pool, add a bot or change this instance's connection\n@tip\nInstances on the same machine must share NECLI_HOME. Startup claims a free configured bot when Telegram is enabled. If none is free, the terminal continues without a bot. Use necli tg --workdir PATH to run only the bot with the saved provider and model. In Telegram, /start opens controls and /plan shows the plan. Photos and text are supported, but other attachments are rejected",
+    "tgm.turn_failed": "The operation failed. See the service logs for details",
     # slash help descriptions
     "help.api": "Manage API providers.",
     "help.cd": "Change working directory.",
@@ -1235,7 +1236,7 @@ EN: dict[str, str] = {
     "tg.disable": "Disable",
     "tg.enable_hint": "auto-start the bridge on CLI launch",
     "tg.silent_mode": "Silent mode",
-    "tg.silent_mode_hint": "buffer turn messages and deliver them after completion",
+    "tg.silent_mode_hint": "send the final answer after completion, with optional tool results",
     "tg.field_token": "Bot token",
     "tg.field_chat": "Chat ID",
     "tg.field_chat_hint": "number, may be negative",
@@ -1304,6 +1305,9 @@ EN: dict[str, str] = {
     "onboarding.done_hint": "Setup complete. Type /help inside the CLI for commands.",
     # telegram menu (tgm)
     "tgm.stale_menu": "This menu is outdated. Please open it again",
+    "tgm.settings_instructions": "Send the instructions as one message",
+    "tgm.settings_skip": "Skip",
+    "tgm.settings_default_tools": "Restore default tools",
     "tgm.confirm_removal": "Confirm removal?",
     "tgm.confirm_btn": "🗑️ Remove",
     "tgm.cancel_btn": "❌ Cancel",
@@ -1318,26 +1322,43 @@ EN: dict[str, str] = {
     "tgm.photo_download_failed": "Could not download the photo. Please try again",
     "tgm.cmd_start": "Start the bot",
     "tgm.cmd_plan": "Show the current plan",
-    "tgm.btn_new": "💬 new chat",
-    "tgm.btn_settings": "⚙️ settings",
-    "tgm.btn_status": "📊 status",
-    "tgm.btn_mode": "🧩 mode",
-    "tgm.btn_compress": "🗜️ compress",
-    "tgm.btn_silent": "🔕 silent mode",
-    "tgm.btn_stop": "🛑 stop",
-    "tgm.btn_control": "🖥️ control",
-    "tgm.btn_screen": "📸 screen",
-    "tgm.btn_lclick": "🖱️ lmb",
-    "tgm.btn_lclick2": "🖱️ lmb 2",
-    "tgm.btn_rclick": "🖱️ rmb",
-    "tgm.btn_type": "⌨️ input",
+    "tgm.btn_new": "💬 New chat",
+    "tgm.btn_sessions": "🗂 Sessions",
+    "tgm.sessions_page": "<b>Saved sessions</b> · {page}/{pages}",
+    "tgm.sessions_empty": "No saved conversations in this workspace",
+    "tgm.sessions_search_title": "🔎 By title",
+    "tgm.sessions_search_date": "📅 By date",
+    "tgm.sessions_title_prompt": "Enter part of the session title",
+    "tgm.sessions_date_prompt": "Enter the activity date (YYYY-MM-DD)",
+    "tgm.sessions_date_invalid": "Enter a valid date (YYYY-MM-DD)",
+    "tgm.sessions_clear": "✕ Clear filters",
+    "tgm.sessions_no_matches": "No matching sessions",
+    "tgm.session_pin": "📌 Pin",
+    "tgm.session_unpin": "📌 Unpin",
+    "tgm.session_continue": "▶️ Continue",
+    "tgm.session_statistics": "<b>Last activity:</b> {updated}\n<b>Tasks:</b> {turns}\n<b>Total tokens:</b> {tokens}\n<b>Estimated cost:</b> ${cost}",
+    "tgm.session_selected": "Session selection received",
+    "tgm.session_switched": "Opened session: {title}",
+    "tgm.session_switch_failed": "Could not open the selected session",
+    "tgm.btn_settings": "⚙️ Settings",
+    "tgm.btn_status": "📊 Status",
+    "tgm.btn_mode": "🧩 Mode",
+    "tgm.btn_compress": "🗜️ Compress",
+    "tgm.btn_silent": "🔕 Silent mode",
+    "tgm.btn_stop": "🛑 Stop",
+    "tgm.btn_control": "🖥️ Control",
+    "tgm.btn_screen": "📸 Screen",
+    "tgm.btn_lclick": "🖱️ LMB",
+    "tgm.btn_lclick2": "🖱️ LMB 2",
+    "tgm.btn_rclick": "🖱️ RMB",
+    "tgm.btn_type": "⌨️ Input",
     "tgm.ctrl_title": "Computer control",
     "tgm.ctrl_hint": (
-        "screen — full screenshot\n"
-        "lmb/rmb — one click, lmb 2 — two clicks 500 ms apart\n"
-        "to click, mark the point on the screenshot and send the photo back\n"
-        "input — text or a key combination (for example ctrl+alt+t)\n"
-        "back — main menu"
+        "Screen — full screenshot\n"
+        "LMB/RMB — one click, LMB 2 — two clicks 500 ms apart\n"
+        "To click, mark the point on the screenshot and send the photo back\n"
+        "Input — text or a key combination (for example ctrl+alt+t)\n"
+        "Back — main menu"
     ),
     "tgm.rc_mark_point": "Mark the point on the photo and send it back",
     "tgm.rc_type_prompt": "Send the text or key combination to type",
@@ -1345,8 +1366,7 @@ EN: dict[str, str] = {
     "tgm.rc_stale": "Mark expired — request the click again",
     "tgm.rc_error": "Control error",
     "tgm.rc_back": "Main menu",
-    "tgm.back": "⬅️ back",
-    "tgm.close": "❌ close",
+    "tgm.back": "⬅️ Back",
     "tgm.prev": "◀️",
     "tgm.next": "▶️",
     "tgm.page": "{i}/{n}",
@@ -1355,6 +1375,11 @@ EN: dict[str, str] = {
     "tgm.empty": "nothing here yet",
     "tgm.silent_enabled": "Silent mode enabled",
     "tgm.silent_disabled": "Silent mode disabled",
+    "tgm.silent_description": "Turn on Silent mode if the bot sends too many messages. While working, the bot updates one progress message instead of sending separate updates. Choose Answer only to get the final reply without extra details, or Tools and answer to also receive the results of the assistant’s actions. This choice applies only in Silent mode",
+    "tgm.silent_enable_btn": "🔕 Enable",
+    "tgm.silent_disable_btn": "🔔 Disable",
+    "tgm.silent_tools_btn": "🛠 Tools and answer",
+    "tgm.silent_answer_btn": "💬 Answer only",
     "tgm.no_models": "no models",
     "tgm.cancel_input": "input cancelled — command executed",
     "tgm.poll_pick": "choose an answer with the buttons",
@@ -1368,11 +1393,57 @@ EN: dict[str, str] = {
     "tgm.poll_skipped": "⏳ skipped — no answer",
     "tgm.poll_stale": "poll already finished",
     "tgm.waiting_value": "⏳ waiting for the value (any reply button cancels this)",
+    "tgm.agent_started": "▶️ Agent started",
+    "tgm.agent_stopped": "⏹️ Agent stopped",
     "tgm.settings_title": "Settings",
-    "tgm.btn_models": "🤖 models",
-    "tgm.btn_providers": "🛰️ providers",
-    "tgm.btn_params": "🎚️ parameters",
-    "tgm.btn_role": "🎭 role",
+    "tgm.settings_guide": (
+        "The agent is the AI assistant you message in this chat. Tap a section to see what it does and how to use it. To reopen this list, tap Settings or send /settings\n\n"
+        "Models — which AI handles your tasks\n\n"
+        "Providers — which services give you access to it\n\n"
+        "Parameters — how the model prepares a reply\n\n"
+        "Role — standing instructions, such as keeping replies short\n\n"
+        "Helpers — separate models for supporting tasks\n\n"
+        "Compression — how to keep long conversations from overloading the model\n\n"
+        "Tools — what the agent can do, such as reading files\n\n"
+        "Permissions — when it needs to ask you first\n\n"
+        "Skills — ready-made instructions for common tasks\n\n"
+        "Plugins — add-ons that provide new capabilities\n\n"
+        "MCP — extra tools from external programs\n\n"
+        "LSP — code navigation and checks for programming tasks\n\n"
+        "Subagents — assistants the agent can delegate parts of a task to\n\n"
+        "Silent mode — how many messages the bot sends during and after a task\n\n"
+        "If the bot is already answering, you can leave everything as it is. Start with Role to set a reply style or Silent mode if the bot sends too many messages"
+    ),
+    "tgm.models_guide": "A model is the AI that answers you and works on your tasks. Tap a model name to select it. Use Filter to search by model or service name. If you can’t find the model you want, check Providers",
+    "tgm.route_model_guide": "Tap a model to add it to this router’s list of choices. This doesn’t switch the main model in your chat",
+    "tgm.routers_guide": "A router groups several models. For example, it can try a backup if the first model is unavailable. Tap Add, name the router, then open it and add models under Routes",
+    "tgm.providers_guide": "A provider is a service the bot uses to reach AI models. Open a service to see its models and access keys. To connect a new service, tap Add and follow the prompts for its connection details. You don’t need a new provider if the model you want is already listed",
+    "tgm.params_guide": (
+        "Tap a setting to change it. If you’re not sure what to choose, leave the defaults. Support depends on the model and service\n\n"
+        "Reasoning effort controls how much work a model puts into thinking. More effort can help with difficult tasks, but replies may take longer and cost more\n"
+        "Temperature controls how varied replies are. Lower values are more predictable, higher values allow more variation\n"
+        "Reply limit caps how many tokens (pieces of text) the model can generate. A low limit can cut a reply short\n"
+        "Pro is a separate mode for GPT models and doesn’t change reasoning effort. Fast requests priority processing where supported"
+    ),
+    "tgm.role_guide": "A role is a saved instruction for the main assistant, such as ‘Keep replies short and give one example’. Tap Create prompt and follow the prompts to send a name and the instructions. Then open it and tap Make active. The top button lets you stop using the role without deleting it",
+    "tgm.helpers_guide": "A helper is a separate model for supporting work, such as shortening a long conversation. Pick a model, then open an action to tell it to use that model. You can also choose an image model and decide whether it handles every image or only steps in if the request to the main model fails",
+    "tgm.autoprune_guide": "In long chats, old messages and tool results take up room in what the model receives. Automatic compression shortens what gets sent to the model to make room for the next task. Use the top switch to turn it on or off. Open a compression option to see what it shortens and adjust it",
+    "tgm.tools_guide": "A tool is something the assistant can do on its own, such as reading a file or looking up information. Tap a tool to see what it does and turn it on or off. Turning it on doesn’t override any permission rules",
+    "tgm.permissions_guide": "Decide which actions the assistant can take without asking and which are blocked. Pick a tool, such as one that changes files, then choose a rule and how long it applies. Reset the rule when you no longer want it. If you’re unsure, don’t allow all tools at once",
+    "tgm.skills_guide": "A skill is a ready-made set of instructions for a specific task, such as reviewing code changes. Open a skill to read it and activate it for this conversation. You can also create your own. A skill covers one kind of task, while a role guides how the assistant works in general",
+    "tgm.plugins_guide": "A plugin is an add-on that can provide instructions, commands, or connections to other programs. Open an installed plugin to see what it contains or turn it on or off. To install one, use the catalog or supply a source you trust",
+    "tgm.mcp_guide": "MCP connects external programs so the assistant can use them as tools. For example, a connection can give it access to a knowledge base. Tap Add MCP server if you’ve been given the command and settings to start one. Tap an existing connection to turn it on or off",
+    "tgm.lsp_guide": "LSP connects programs that help the assistant work with code, such as finding definitions or spotting errors. Pick a configured server to turn it on or off. Auto diagnostics turns on automatic checks. You can skip this section if you don’t work with code",
+    "tgm.agents_guide": "A subagent is a separate AI assistant the main assistant can ask to do part of a task, such as looking through several files. Choose a built-in or custom subagent role to set its model, reasoning effort, and tools. This doesn’t change the main assistant’s role",
+    "tgm.btn_models": "🤖 Models",
+    "tgm.btn_providers": "🛰️ Providers",
+    "tgm.btn_params": "🎚️ Parameters",
+    "tgm.btn_role": "🎭 Role",
+    "tgm.btn_helpers": "🧠 Helpers",
+    "tgm.btn_autoprune": "✂ Compression",
+    "tgm.btn_permissions": "🔐 Permissions",
+    "tgm.btn_skills": "📚 Skills",
+    "tgm.btn_agents": "🤖 Subagents",
     "tgm.models_title": "Models",
     "tgm.filter_btn": "🔍 filter",
     "tgm.routers_btn": "🔀 routers",
@@ -1437,7 +1508,7 @@ EN: dict[str, str] = {
     "tgm.params_title": "Parameters",
     "tgm.par_effort": "🧠 reasoning effort",
     "tgm.par_temp": "🌡️ temperature",
-    "tgm.par_tokens": "🔢 max tokens",
+    "tgm.par_tokens": "🔢 Reply limit",
     "tgm.current": "current: {value}",
     "tgm.temp_hint": "Send temperature 0.0–2.0, 'off' = don't send.",
     "tgm.tokens_hint": "Send max tokens (0 = provider default).",
@@ -1467,6 +1538,10 @@ EN: dict[str, str] = {
     "tgm.st_context": "context",
     "tgm.st_cost": "cost",
     "tgm.st_balance": "balance",
+    "tgm.task_balance": "Balance",
+    "tgm.task_quota": "Quota remaining",
+    "tgm.task_quota_5h": "5h",
+    "tgm.task_quota_week": "Week",
     "tgm.st_round": "round",
     "tgm.st_requests": "requests",
     "tgm.st_calls": "tool calls",
@@ -1521,5 +1596,5 @@ EN: dict[str, str] = {
     "tgm.sub_finished_fail": "❌ Subagents finished with errors",
     "tgm.sub_none": "no subagent runs yet",
     "tgm.start_title": "🟢 necli connected",
-    "tgm.start_hint": "Type a task — it goes to the agent in the terminal.\nButtons below control the session.",
+    "tgm.start_hint": "Send a task to the agent.\nUse the buttons below to control the session",
 }

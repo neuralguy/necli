@@ -110,8 +110,30 @@ def test_provider_transport_non_streaming_and_billing_toggle():
 
     assert [event.text for event in events if isinstance(event, TextDelta)] == ["answer"]
     assert isinstance(events[-1], Completed)
-    assert provider.calls[0][1] == {}
+    assert provider.calls[0][1] == {"pro": False, "fast": False}
     assert provider.billed == []
+
+
+async def test_generation_modes_can_be_disabled_on_an_open_conversation():
+    """Apply both live preferences per request rather than keeping provider defaults"""
+    values = {"pro": True, "fast": False}
+    provider = FakeProvider()
+    gateway = model_gateway.ProviderModelGateway(
+        provider_factory=lambda **kwargs: provider,
+        settings=SimpleNamespace(get=lambda *, key, default=None: values.get(key, default)),
+    )
+    conversation = gateway.open(selection=ModelSelection(provider_id="sample", model_id="model"))
+    request = ModelRequest(messages=(), system_prompt="", stream=False)
+
+    await _collect(conversation=conversation, request=request)
+    values.update(pro=False, fast=True)
+    await _collect(conversation=conversation, request=request)
+    values.update(fast=False)
+    await _collect(conversation=conversation, request=request)
+
+    assert [options for _, options in provider.calls] == [
+        {"pro": True, "fast": False}, {"pro": False, "fast": True}, {"pro": False, "fast": False},
+    ]
 
 
 def test_provider_transport_cancels_producer_on_consumer_close():

@@ -244,7 +244,7 @@ class TelegramRemoteControl:
     async def cmd_control_back(self, arg, message) -> None:
         """Return to the main reply keyboard"""
         self._clear_pending()
-        self.bridge.send(
+        await self.bridge.send_immediate(
             text=f"<i>{self.localization.t(key='tgm.rc_back')}</i>",
             reply_markup=build_reply_keyboard(localization=self.localization),
         )

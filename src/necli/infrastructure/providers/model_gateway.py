@@ -215,7 +215,12 @@ class ProviderModelConversation:
         if request.native_messages:
             messages = list(request.native_messages)
 
-        options = _provider_defaults(settings=self.settings) | dict(request.generation_options)
+        options = _provider_defaults(settings=self.settings)
+
+        for mode in ("pro", "fast"):
+            options.setdefault(mode, False)
+
+        options.update(request.generation_options)
         parameters = {name: getattr(request.parameters, name) for name in ("temperature", "max_tokens", "top_p") if getattr(request.parameters, name) is not None}
         options.update(parameters)
 

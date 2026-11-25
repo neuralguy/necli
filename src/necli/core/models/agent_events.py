@@ -52,6 +52,14 @@ class ModelResponseReceived(AgentEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class TurnCompleted(AgentEvent):
+    """Report the final outcome rather than an individual model response"""
+
+    text: str
+    interrupted: bool
+
+
+@dataclass(frozen=True, slots=True)
 class HistoryArchived(AgentEvent):
     """Notify presentation owners after durable compression publication"""
 

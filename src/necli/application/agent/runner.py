@@ -7,7 +7,8 @@ from pathlib import Path
 
 from necli.application.agent.context import AgentContext
 from necli.core.ports.model import ModelConversation
-from necli.core.models.agent import AgentMode, ModelSelection, TurnResult
+from necli.core.models.agent import AgentMode, ModelSelection, TurnResult, TurnState
+from necli.core.models.agent_events import TurnCompleted
 from necli.application.agent.runtime import AgentRuntime
 from necli.application.agent.turn import AgentTurn, use_agent_turn
 from necli.core.ports.events import CompositeEventSink, EventSink
@@ -216,6 +217,10 @@ class AgentRun:
                 ):
                     result = await turn.run()
                     status = result.state.name.lower()
+
+                    if result.state is not TurnState.WAITING_BACKGROUND:
+                        self.event_sink.emit(event=TurnCompleted(text=result.text, interrupted=result.interrupted))
+
                     return result
             except asyncio.CancelledError:
                 status = turn.state.name.lower()

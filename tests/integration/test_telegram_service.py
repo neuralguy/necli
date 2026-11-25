@@ -1,0 +1,395 @@
+import asyncio
+import json
+import os
+import signal
+import sys
+from types import SimpleNamespace
+
+import pytest
+from aiohttp import web
+
+from necli.application.telegram_pool import TelegramPoolService
+from necli.bootstrap.session import create_session_service
+from necli.infrastructure.persistence.telegram_pool import SqliteTelegramPool
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
+from necli.infrastructure.session.token_counter import LocalTokenCounter
+
+
+@pytest.fixture
+async def telegram_service_api():
+    """Serve the Bot API and model wire protocol while observing live requests"""
+    state = SimpleNamespace(
+        updates=[], requests=asyncio.Queue(), outgoing=asyncio.Queue(), polling=asyncio.Event(),
+        preview_sent=asyncio.Event(), next_message=100, seen=[],
+    )
+
+    async def telegram(request):
+        """Accept only protocol requests and retain their outgoing messages"""
+        method = request.match_info["method"]
+        body = dict(await request.post())
+
+        if method == "getMe":
+            result = {"id": 123, "is_bot": True, "first_name": "Bot", "username": "fixture_bot"}
+        elif method == "deleteWebhook":
+            assert body == {"drop_pending_updates": "true"}
+            state.updates.clear()
+            result = True
+        elif method == "getUpdates":
+            offset = int(body.get("offset", 0))
+            state.updates[:] = [item for item in state.updates if item["update_id"] >= offset]
+            state.polling.set()
+            await asyncio.sleep(delay=0.01)
+            result = list(state.updates)
+        elif method in {"sendMessage", "editMessageText"}:
+            state.next_message += 1
+            identifier = int(body.get("message_id", state.next_message))
+            result = {"message_id": identifier, "date": 1, "chat": {"id": 9, "type": "private"}, "text": body["text"]}
+            state.outgoing.put_nowait((method, identifier, body))
+
+            if body["text"] == "Live preview":
+                state.preview_sent.set()
+        else:
+            result = True
+
+        return web.json_response(data={"ok": True, "result": result})
+
+    async def model(request):
+        """Deliver one model response chosen by the test"""
+        body = await request.json()
+        answer = asyncio.get_running_loop().create_future()
+        state.seen.append(body)
+        state.requests.put_nowait((body, answer))
+        delta, wait_for_preview = await answer
+        stream = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await stream.prepare(request=request)
+
+        async def send(*, content, reason=None):
+            """Send one structured response chunk"""
+            data = {"id": "service-test", "object": "chat.completion.chunk", "choices": [
+                {"index": 0, "delta": content, "finish_reason": reason},
+            ]}
+            await stream.write(data=f"data: {json.dumps(data)}\n\n".encode())
+
+        await send(content={"role": "assistant", **delta})
+
+        if wait_for_preview:
+            await asyncio.wait_for(fut=state.preview_sent.wait(), timeout=5)
+            await send(content={"content": " and final"})
+
+        reason = "stop"
+
+        if "tool_calls" in delta:
+            reason = "tool_calls"
+
+        await send(content={}, reason=reason)
+        await stream.write(data=b"data: [DONE]\n\n")
+        return stream
+
+    app = web.Application()
+    app.router.add_post(path="/bot{token}/{method}", handler=telegram)
+    app.router.add_post(path="/v1/chat/completions", handler=model)
+    runner = web.AppRunner(app=app)
+    await runner.setup()
+    site = web.TCPSite(runner=runner, host="127.0.0.1", port=0)
+    await site.start()
+    state.url = f"http://127.0.0.1:{runner.addresses[0][1]}"
+
+    try:
+        yield state
+    finally:
+        await runner.cleanup()
+
+
+def service_config(*, home, base_url):
+    """Configure a real provider and bot pool in a test-only runtime home"""
+    home.mkdir()
+    (home / "config.json").write_text(data=json.dumps({
+        "active_api": "fixture", "active_api_model": "fixture-model", "language": "en",
+        "telegram_enabled": False, "tool_permissions": {"read": "ask", "shell": "allow"},
+    }), encoding="utf-8")
+    (home / "apis.json").write_text(data=json.dumps({"providers": [{
+        "id": "fixture", "name": "Fixture", "type": "openai_compatible",
+        "base_url": f"{base_url}/v1", "api_format": "openai", "enabled": True,
+        "streaming": True, "default_model": "fixture-model",
+        "models": [{"id": "fixture-model", "name": "Fixture model"}],
+    }], "keys": {"fixture": ["test-key"]}}), encoding="utf-8")
+    owner = TelegramPoolService(
+        repository=SqliteTelegramPool(directory=home / "telegram"),
+        instance_id="test-observer", pid=os.getpid(), workdir=str(home),
+    )
+    owner.save(token="123:fixture", name="Fixture bot", chat_id="9")
+    return owner
+
+
+def user_update(*, state, identifier, text, chat_id=9):
+    """Submit a user message for polling"""
+    state.updates.append({"update_id": identifier, "message": {
+        "message_id": identifier, "date": 1, "chat": {"id": chat_id, "type": "private"},
+        "from": {"id": 7, "is_bot": False, "first_name": "User"}, "text": text,
+    }})
+
+
+def click_button(*, state, identifier, message_id, callback):
+    """Submit one button click from the authorized chat"""
+    state.updates.append({"update_id": identifier, "callback_query": {
+        "id": str(identifier), "data": callback, "chat_instance": "fixture",
+        "from": {"id": 7, "is_bot": False, "first_name": "User"},
+        "message": {"message_id": message_id, "date": 1, "chat": {"id": 9, "type": "private"}},
+    }})
+
+
+def tool_delta(*, name, identifier, arguments):
+    """Build the provider's native function-call payload"""
+    return {"tool_calls": [{"index": 0, "id": identifier, "type": "function", "function": {
+        "name": name, "arguments": json.dumps(arguments),
+    }}]}
+
+
+async def output_matching(*, state, match):
+    """Wait for an outgoing Telegram request with the desired protocol fields"""
+    async def find():
+        """Consume unrelated transport requests before the expected one"""
+        while True:
+            method, identifier, fields = await state.outgoing.get()
+
+            if match(method, fields):
+                return identifier, fields
+
+    return await asyncio.wait_for(fut=find(), timeout=10)
+
+
+@pytest.mark.skipif(condition=os.name != "posix", reason="Bot reservations and SIGTERM require POSIX")
+async def test_standalone_telegram_streams_requests_and_releases_bot(tmp_path, telegram_service_api):
+    """Exercise the real runtime, workspace, tools, transport and shutdown without a TTY"""
+    state = telegram_service_api
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "sample.txt").write_text(data="workspace fixture content\n", encoding="utf-8")
+    release = workspace / "release-background"
+    pool = service_config(home=home, base_url=state.url)
+    sessions = create_session_service(root=home / "sessions", pricing=ModelPricingCatalog(), token_counter=LocalTokenCounter())
+    saved = sessions.create(working_dir=str(workspace))
+    for index in range(5):
+        saved.add_user_message(content=f"Archived question {index}")
+        saved.add_assistant_message(content=f"Archived answer {index}", usage={"input": 150, "output": 25, "cache_read": 50})
+
+    saved.add_user_message(content="Remember the archived project")
+    saved.add_assistant_message(content="The archived project is Violet", usage={"input": 150, "output": 25, "cache_read": 50})
+    sessions.rename(session=saved, user_text="Remember the archived project")
+    sessions.save(session=saved)
+    env = {**os.environ, "NECLI_HOME": str(home), "NECLI_LOG_DIR": str(tmp_path / "logs")}
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-c",
+        """
+import importlib.abc
+import os
+import sys
+
+class NoTerminal(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path, target=None):
+        if fullname == 'prompt_toolkit' or fullname.startswith(('necli.interfaces.cli.ui.shell', 'necli.interfaces.cli.ui.agent', 'necli.bootstrap.terminal_root')):
+            raise AssertionError(f'Terminal renderer loaded: {fullname}')
+
+sys.meta_path.insert(0, NoTerminal())
+assert not sys.stdin.isatty() and not sys.stdout.isatty()
+from aiogram import Bot
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
+from necli.interfaces.telegram import bridge
+from necli.runtime import main
+api = TelegramAPIServer.from_base(base=os.environ['FIXTURE_BOT_API'])
+bridge.Bot = lambda **kwargs: Bot(session=AiohttpSession(api=api), **kwargs)
+bridge._SEND_INTERVAL = 0
+main()
+""",
+        "tg", "--workdir", str(workspace), env={**env, "FIXTURE_BOT_API": state.url},
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+
+    try:
+        await asyncio.wait_for(fut=state.polling.wait(), timeout=15)
+        entry = pool.list_bots()[0]
+        assert entry.owner.pid == process.pid
+        assert entry.owner.workdir == str(workspace)
+        other = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "necli", "tg", "--workdir", str(workspace), env=env,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        _, busy_error = await asyncio.wait_for(fut=other.communicate(), timeout=15)
+        assert other.returncode == 1, busy_error.decode()
+        assert busy_error.decode().strip() == "Error: Telegram could not connect: No free configured bots"
+
+        user_update(state=state, identifier=1, text="ignore unauthorized", chat_id=55)
+        user_update(state=state, identifier=2, text="Read the workspace fixture")
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["model"] == "fixture-model"
+        assert request["stream"] is True
+        assert request["messages"][-1]["content"].endswith("Read the workspace fixture")
+        respond.set_result((tool_delta(name="read", identifier="read-fixture", arguments={"path": "sample.txt"}), False))
+        message_id, approval = await output_matching(state=state, match=lambda method, fields: fields["text"] == "Allow read on sample.txt? Risk: read_only")
+        callback = json.loads(approval["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
+        assert callback.split(":", 1)[0] == "approve"
+        assert len(state.seen) == 1
+        click_button(state=state, identifier=3, message_id=message_id, callback=callback)
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["tool_call_id"] == "read-fixture"
+        assert "workspace fixture content" in request["messages"][-1]["content"]
+        respond.set_result((tool_delta(name="poll", identifier="poll-fixture", arguments={"steps": [{"question": "Choose a fixture", "options": ["Alpha", "Beta"]}]}), False))
+        message_id, question = await output_matching(state=state, match=lambda method, fields: "<b>Choose a fixture</b>" in fields["text"])
+        option = json.loads(question["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
+        click_button(state=state, identifier=4, message_id=message_id, callback=option)
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["tool_call_id"] == "poll-fixture"
+        assert request["messages"][-1]["content"] == "Q: Choose a fixture\nA: Alpha"
+        respond.set_result((tool_delta(name="finish", identifier="finish-fixture", arguments={"text": "Fixture read and poll completed"}), False))
+        await output_matching(state=state, match=lambda method, fields: fields["text"] == "Fixture read and poll completed")
+
+        user_update(state=state, identifier=5, text="Run the background fixture")
+        _, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        respond.set_result((tool_delta(name="shell", identifier="background-fixture", arguments={
+            "command": "while [ ! -f release-background ]; do sleep 0.05; done; printf background-finished",
+            "background": True,
+        }), False))
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["tool_call_id"] == "background-fixture"
+        assert json.loads(request["messages"][-1]["content"])["status"] == "running"
+        respond.set_result((tool_delta(name="finish", identifier="finish-background", arguments={"text": "Background fixture started"}), False))
+        await output_matching(state=state, match=lambda method, fields: fields["text"] == "Background fixture started")
+        release.touch()
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert any("background-finished" in str(message.get("content", "")) for message in request["messages"])
+        respond.set_result(({"content": "Live preview"}, True))
+        await output_matching(state=state, match=lambda method, fields: fields["text"] == "Live preview and final")
+
+        user_update(state=state, identifier=6, text="/start")
+        _, controls = await output_matching(state=state, match=lambda method, fields: method == "sendMessage" and "keyboard" in json.loads(fields.get("reply_markup", "{}")))
+        keyboard = json.loads(controls["reply_markup"])["keyboard"]
+        button = keyboard[-1][0]["text"]
+        user_update(state=state, identifier=7, text=button)
+        message_id, catalog = await output_matching(state=state, match=lambda method, fields: method == "sendMessage" and fields["text"] == "<b>Saved sessions</b> · 1/1")
+        rows = json.loads(catalog["reply_markup"])["inline_keyboard"]
+        callback, = [button["callback_data"] for row in rows for button in row if button["callback_data"].split(":")[2:3] == ["open"] and "Archived question 0" in button["text"]]
+        click_button(state=state, identifier=8, message_id=message_id, callback=callback)
+        _, details = await output_matching(state=state, match=lambda method, fields: method == "editMessageText" and ":continue:" in fields.get("reply_markup", ""))
+        actions = json.loads(details["reply_markup"])["inline_keyboard"][0]
+        click_button(state=state, identifier=9, message_id=message_id, callback=actions[1]["callback_data"])
+        replay = []
+
+        for _ in range(10):
+            _, message = await output_matching(state=state, match=lambda method, fields: method == "sendMessage")
+            replay.append(message["text"])
+
+        summary = "\n\n<b>Requests:</b> 1\n<b>Tokens:</b> ♻️50 · ⬆️100 · ⬇️25"
+        assert replay == [
+            text for index in range(1, 5) for text in (f"📨 <i>task — Archived question {index}</i>{summary}", f"Archived answer {index}")
+        ] + [f"📨 <i>task — Remember the archived project</i>{summary}", "The archived project is Violet"]
+
+        user_update(state=state, identifier=10, text="Continue the archived project")
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert [(message["role"], message["content"]) for message in request["messages"][-3:]] == [
+            ("user", "Remember the archived project"),
+            ("assistant", "The archived project is Violet"),
+            ("user", "Continue the archived project"),
+        ]
+        respond.set_result(({"content": "Continuing Violet"}, False))
+        await output_matching(state=state, match=lambda method, fields: fields["text"] == "Continuing Violet")
+    finally:
+        if process.returncode is None:
+            process.send_signal(signal.SIGTERM)
+
+        stdout, stderr = await asyncio.wait_for(fut=process.communicate(), timeout=15)
+        if process.returncode != 0:
+            pytest.fail(f"Process exit {process.returncode}\n{stdout.decode()}\n{stderr.decode()}", pytrace=False)
+
+    assert pool.list_bots()[0].occupied is False
+    histories = {path.parent.name: path.read_text(encoding="utf-8") for path in (home / "sessions").rglob("history.json")}
+    assert "Continuing Violet" in histories.pop(saved.id)
+    original, = histories.values()
+    assert "Live preview and final" in original
+    assert "Continuing Violet" not in original
+    assert not (home / "ui.toml").exists()
+
+
+@pytest.mark.skipif(condition=os.name != "posix", reason="Signal delivery requires POSIX")
+async def test_standalone_telegram_saves_silent_settings_and_sends_only_final_answer(tmp_path, telegram_service_api):
+    """Exercise settings callbacks, persisted preferences and completion through both wire protocols"""
+    state = telegram_service_api
+    home = tmp_path / "home"
+    service_config(home=home, base_url=state.url)
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-c",
+        """
+import os
+from aiogram import Bot
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
+from necli.interfaces.telegram import bridge
+from necli.runtime import main
+api = TelegramAPIServer.from_base(base=os.environ['FIXTURE_BOT_API'])
+bridge.Bot = lambda **kwargs: Bot(session=AiohttpSession(api=api), **kwargs)
+bridge._SEND_INTERVAL = 0
+main()
+""",
+        "tg", "--workdir", str(tmp_path),
+        env={**os.environ, "NECLI_HOME": str(home), "NECLI_LOG_DIR": str(tmp_path / "logs"), "FIXTURE_BOT_API": state.url},
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+
+    try:
+        await asyncio.wait_for(fut=state.polling.wait(), timeout=15)
+        method, _, fields = await asyncio.wait_for(fut=state.outgoing.get(), timeout=10)
+        assert (method, fields["text"].split(maxsplit=1)[1]) == ("sendMessage", "Agent started")
+        user_update(state=state, identifier=1, text="/settings")
+        message_id, settings = await output_matching(state=state, match=lambda method, fields: "settings:silent" in fields.get("reply_markup", ""))
+        silent_button = json.loads(settings["reply_markup"])["inline_keyboard"][-1][0]
+        click_button(state=state, identifier=2, message_id=message_id, callback=silent_button["callback_data"])
+        _, silent_menu = await output_matching(state=state, match=lambda method, fields: "silent:toggle" in fields.get("reply_markup", ""))
+        silent_rows = json.loads(silent_menu["reply_markup"])["inline_keyboard"]
+        click_button(state=state, identifier=3, message_id=message_id, callback=silent_rows[1][1]["callback_data"])
+        await output_matching(state=state, match=lambda method, fields: "silent:answer" in fields.get("reply_markup", ""))
+        click_button(state=state, identifier=4, message_id=message_id, callback=silent_rows[0][0]["callback_data"])
+        await output_matching(state=state, match=lambda method, fields: fields["text"].split("\n", 1)[0] == "<b>Silent mode enabled</b>")
+        persisted = json.loads((home / "config.json").read_text(encoding="utf-8"))
+        assert persisted["telegram_silent_mode"] is True
+        assert persisted["telegram_silent_tool_dump"] is False
+
+        user_update(state=state, identifier=5, text="Silent calculation")
+        task_id, _ = await output_matching(
+            state=state,
+            match=lambda method, fields: method == "sendMessage" and fields["text"].splitlines()[0] == "📨 <i>task — Silent calculation</i>",
+        )
+        _, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        respond.set_result(({"content": "Intermediate calculation", **tool_delta(name="shell", identifier="silent-shell", arguments={"command": "printf 42"})}, False))
+        request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
+        assert request["messages"][-1]["tool_call_id"] == "silent-shell"
+        respond.set_result((tool_delta(name="finish", identifier="silent-finish", arguments={"text": "The result is 42"}), False))
+        delivery = []
+
+        while not delivery or delivery[-1][2] != "The result is 42":
+            method, identifier, fields = await asyncio.wait_for(fut=state.outgoing.get(), timeout=10)
+            delivery.append((method, identifier, fields["text"]))
+
+        assert [text for method, _, text in delivery if method == "sendMessage"] == ["The result is 42"]
+        assert delivery[-2][:2] == ("editMessageText", task_id)
+    finally:
+        if process.returncode is None:
+            process.send_signal(signal.SIGTERM)
+
+        stdout, stderr = await asyncio.wait_for(fut=process.communicate(), timeout=15)
+        assert process.returncode == 0, f"{stdout.decode()}\n{stderr.decode()}"
+
+    await output_matching(state=state, match=lambda method, fields: method == "sendMessage" and fields["text"].split(maxsplit=1)[-1] == "Agent stopped")
+
+
+async def test_telegram_rejects_invalid_workspace_before_provider_start(tmp_path):
+    """Validate only the requested workspace option before entering the runtime"""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "necli", "tg", "--workdir", str(tmp_path / "absent"),
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await asyncio.wait_for(fut=process.communicate(), timeout=10)
+    assert process.returncode == 2
+    assert stderr.decode().splitlines()[-1] == (
+        f"Error: Invalid value for '--workdir': Directory '{tmp_path / 'absent'}' does not exist."
+    )

@@ -1,5 +1,4 @@
 import asyncio
-from html import escape
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -191,7 +190,7 @@ async def _run_turn(
 
     if tg_bridge is not None and tg_bridge.is_running:
         tg_bridge.begin_turn()
-        await tg_bridge.begin_task_status(text=f"📨 <i>task — {escape(s=' '.join(user[:200].split()), quote=False)}</i>")
+        await tg_bridge.begin_user_task(text=user, session=state.session, message_id=user_message.id, model=state.agent_run.model)
 
         if state.telegram_events is None:
             raise RuntimeError("Telegram event presenter is not composed for this run")

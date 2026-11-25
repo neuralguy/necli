@@ -124,7 +124,12 @@ def test_builder_renders_skill_data(builder: PromptBuilder) -> None:
         )
     )
 
-    assert "  - runner: runs work" in prompt
+    assert prompt.split("\n# Skills\n", 1)[1].split("\n\n", 1)[0].splitlines()[1:] == [
+        "Before starting work that needs a skill, use its instructions if they are already in the current conversation context",
+        "Call `skill` only if the task needs the skill and its instructions are missing from the current context. A new user message is not a reason to reload it",
+        "Available skills:",
+        "  - runner: runs work",
+    ]
 
 
 def test_builder_mcp_tools_block_renders_tool_data(builder: PromptBuilder) -> None:

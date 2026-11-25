@@ -6,7 +6,11 @@ from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT
 from necli.interfaces.telegram.input import ask_value
-from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard, build_settings_keyboard
+from necli.interfaces.telegram.keyboards import (
+    back_row,
+    build_inline_keyboard,
+    build_settings_keyboard,
+)
 from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.view_helpers import clip, escape_html
 
@@ -45,12 +49,21 @@ async def show_params(
         [(clip(text=f"{localization.t(key='tgm.par_effort')}: {_fmt_effort(v=effort, localization=localization)}", limit=BUTTON_LABEL_LIMIT), "par:effort")],
         [(clip(text=f"{localization.t(key='tgm.par_temp')}: {_fmt_temp(v=temp, localization=localization)}", limit=BUTTON_LABEL_LIMIT), "par:temp")],
         [(clip(text=f"{localization.t(key='tgm.par_tokens')}: {token_value}", limit=BUTTON_LABEL_LIMIT), "par:tokens")],
-        back_row(target="menu:settings", localization=localization),
     ]
+    modes = []
+
+    for mode in ("pro", "fast"):
+        status = "off"
+
+        if services.settings.get(key=mode, default=False):
+            status = "on"
+
+        modes.append((f"⚡ {localization.t(key=f'params.{mode}')}: {localization.t(key=f'params.{mode}_{status}')}", f"par:{mode}"))
+
+    rows.extend([modes, back_row(target="menu:settings", localization=localization)])
     text = (
-        f"🎚 <b>{localization.t(key='tgm.params_title')}</b>\n"
-        f"effort={_fmt_effort(v=effort, localization=localization)} · temp={_fmt_temp(v=temp, localization=localization)} · "
-        f"max_tokens={max_tok or '—'}"
+        f"🎚 <b>{localization.t(key='tgm.params_title')}</b>\n\n"
+        f"{escape_html(value=localization.t(key='tgm.params_guide'))}"
     )
     await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
 
@@ -200,7 +213,12 @@ async def show_role(
 
     rows.append([(localization.t(key="tgm.role_create_btn"), "role:create")])
     rows.append(back_row(target="menu:settings", localization=localization))
-    await bridge.edit_inline_message(callback_query=cb, text=f"🎭 <b>{localization.t(key='tgm.role_title')}</b>\n<i>{localization.t(key='tgm.role_count', n=len(prompts))}</i>", reply_markup=build_inline_keyboard(rows=rows))
+    text = (
+        f"🎭 <b>{localization.t(key='tgm.role_title')}</b>\n"
+        f"<i>{localization.t(key='tgm.role_count', n=len(prompts))}</i>\n\n"
+        f"{escape_html(value=localization.t(key='tgm.role_guide'))}"
+    )
+    await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
 
 
 async def show_role_prompt(
@@ -316,14 +334,50 @@ async def delete_role_flow(
     await show_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
 
 
+async def show_silent_settings(cb, *, bridge: TelegramBridge, localization: Localization) -> None:
+    """Explain silent delivery and show the saved controls"""
+    status = "tgm.silent_disabled"
+    toggle = "tgm.silent_enable_btn"
+
+    if bridge.services.settings.get(key="telegram_silent_mode", default=False):
+        status = "tgm.silent_enabled"
+        toggle = "tgm.silent_disable_btn"
+
+    tools = localization.t(key="tgm.silent_tools_btn")
+    answer = localization.t(key="tgm.silent_answer_btn")
+
+    if bridge.silent_tool_dump:
+        tools = f"✓ {tools}"
+    else:
+        answer = f"✓ {answer}"
+
+    await bridge.edit_inline_message(
+        callback_query=cb,
+        text=f"<b>{localization.t(key=status)}</b>\n\n{localization.t(key='tgm.silent_description')}",
+        reply_markup=build_inline_keyboard(rows=[
+            [(localization.t(key=toggle), "silent:toggle")],
+            [(tools, "silent:tools"), (answer, "silent:answer")],
+            back_row(localization=localization),
+        ]),
+    )
+
+
+def settings_text(*, localization: Localization) -> str:
+    """Render the same settings guide on entry and on returning to the menu"""
+    title = escape_html(value=localization.t(key="tgm.settings_title"))
+    guide = escape_html(value=localization.t(key="tgm.settings_guide"))
+    return f"⚙️ <b>{title}</b>\n\n{guide}"
+
+
 async def show_settings(
     cb, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState,
     localization: Localization,
 ) -> None:
     """Display the root settings menu"""
+    state.settings_actions.clear()
     await bridge.edit_inline_message(
         callback_query=cb,
-        text=f"⚙️ <b>{localization.t(key='tgm.settings_title')}</b>",
+        text=settings_text(localization=localization),
         reply_markup=build_settings_keyboard(
             silent_enabled=bool(services.settings.get(key="telegram_silent_mode", default=False)),
             localization=localization,

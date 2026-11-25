@@ -9,7 +9,7 @@ from prompt_toolkit.patch_stdout import patch_stdout
 from rich.text import Text
 
 from necli.interfaces.cli.commands.agent_presentation import restore_session_plan
-from necli.interfaces.cli.commands.agent_queue import AgentQueue
+from necli.interfaces.shared.agent_queue import AgentQueue
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.commands.helpers import _print_welcome, _save_termios
 from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
@@ -87,6 +87,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
 
                     if started:
                         telegram_info = info
+                        bridge.send(text=localization.t(key="tgm.agent_started"), bypass_silent=True)
                     else:
                         state.frontend_services.diagnostics.record(
                             level="warning", event_name="terminal.telegram_start_failed",
@@ -256,7 +257,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                     finally:
                         try:
                             if bridge is not None and bridge.is_running:
-                                bridge.send(text="Agent stopped")
+                                bridge.send(text=localization.t(key="tgm.agent_stopped"), bypass_silent=True)
                             if getattr(state, "telegram_frontend", None) is not None:
                                 await state.telegram_frontend.close()
                             elif bridge is not None and bridge.is_running:

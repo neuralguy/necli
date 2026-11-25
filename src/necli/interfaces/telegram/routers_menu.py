@@ -88,6 +88,7 @@ async def show_routers(cb, *, services: FrontendServices, bridge: TelegramBridge
     if state.router_filter:
         text += f"\n<i>{localization.t(key='tgm.filter_active', query=escape_html(value=state.router_filter))}</i>"
 
+    text += f"\n\n{escape_html(value=localization.t(key='tgm.routers_guide'))}"
     await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
 
 

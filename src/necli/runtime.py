@@ -32,9 +32,12 @@ def _enable_windows_virtual_terminal() -> None:
 
 def main() -> None:
     """Run an already-selected Click command with production-owned dependencies."""
-    _enable_windows_virtual_terminal()
     arguments = sys.argv[1:]
     sys.argv[0] = os.environ.pop("NECLI_ORIGINAL_ARGV0", sys.argv[0])
+
+    if arguments[:1] != ["tg"]:
+        _enable_windows_virtual_terminal()
+
     if arguments and arguments[0] == "run":
         invocation = build_headless_invocation()
     elif arguments and arguments[0] == "serve":
@@ -43,6 +46,10 @@ def main() -> None:
         from necli.bootstrap.terminal_root import build_terminal_invocation
 
         invocation = build_terminal_invocation()
+    elif arguments and arguments[0] == "tg":
+        from necli.bootstrap.telegram_root import start_telegram
+
+        invocation = start_telegram
     else:
         # Preserve ordinary Click diagnostics for unknown commands and help.
         invocation = None

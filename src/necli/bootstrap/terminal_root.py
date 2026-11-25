@@ -4,13 +4,11 @@ import os
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from uuid import uuid4
 
 from rich.console import Console
 
 import necli.infrastructure.providers.model_catalog as model_catalog
 from necli.application.agent.subagents.control import SubagentControl
-from necli.application.telegram_pool import TelegramPoolService
 from necli.application.tools.service import ToolService
 from necli.bootstrap.headless_root import create_runtime_composition
 from necli.bootstrap.interactive_bootstrap import TerminalBootstrap
@@ -23,9 +21,10 @@ from necli.core.models.mode import AgentMode
 from necli.core.ports.events import NullEventSink
 from necli.infrastructure.configuration.frontend import DisplaySettingsAdapter
 from necli.infrastructure.configuration.logger import logger
-from necli.infrastructure.configuration.paths import BASE_DIR
+from necli.infrastructure.configuration.paths import BASE_DIR, UI_FILE
+from necli.infrastructure.configuration.settings import SettingsAdapter
+from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.infrastructure.persistence.atomic import atomic_write_text
-from necli.infrastructure.persistence.telegram_pool import SqliteTelegramPool
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
 from necli.infrastructure.tools.shell import ShellTool, shell_environment
@@ -54,10 +53,10 @@ from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 
 def build_terminal_invocation():
     """Construct interactive adapters over the shared production runtime"""
-    composition = create_runtime_composition()
+    settings = UiSettingsAdapter(general=SettingsAdapter(), file=UI_FILE)
+    composition = create_runtime_composition(settings=settings)
     container = composition.container
     lifecycle = composition.lifecycle
-    settings = composition.settings
     provider_bundle = composition.provider_bundle
     providers = provider_bundle.providers
     permissions = composition.permissions
@@ -95,20 +94,9 @@ def build_terminal_invocation():
 
     def make_telegram_frontend(*, services, diagnostics):
         """Load and compose Telegram dependencies when the frontend is requested"""
-        from necli.bootstrap.telegram_frontend import create_telegram_frontend
+        from necli.bootstrap.telegram_frontend import create_telegram_frontend, create_telegram_pool
 
-        pool = TelegramPoolService(
-            repository=SqliteTelegramPool(directory=BASE_DIR / "telegram"),
-            instance_id=uuid4().hex[:12], pid=os.getpid(), workdir=os.getcwd(),
-        )
-
-        try:
-            pool.migrate(
-                token=services.settings.get(key="telegram_bot_token", default=""),
-                chat_id=services.settings.get(key="telegram_chat_id", default=""),
-            )
-        except ValueError as error:
-            diagnostics.record(level="warning", event_name="telegram.pool.migration_failed", message=str(error), values={})
+        pool = create_telegram_pool(settings=services.settings, diagnostics=diagnostics, workdir=os.getcwd())
 
         return create_telegram_frontend(
             services=services, diagnostics=diagnostics, user_prompts=user_prompts, pool=pool,
