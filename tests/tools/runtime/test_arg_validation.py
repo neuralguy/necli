@@ -1,3 +1,4 @@
+import copy
 from dataclasses import replace
 
 import pytest
@@ -131,6 +132,86 @@ def test_invalid_schema_returns_error(descriptor):
     normalized, error = validate_and_normalize(tool_name="sample", args={}, descriptor=descriptor)
     assert normalized == {}
     assert "Invalid argument schema" in error
+
+
+@pytest.mark.parametrize(
+    "arguments, expected, expected_error",
+    [
+        ({"choice": "null", "text": "null", "literal": "null"},
+         {"text": "null", "literal": "null"}, None),
+        ({"choice": None}, {}, None),
+        ({"required_choice": "null"}, {"required_choice": "null"}, "not one of"),
+    ],
+)
+def test_string_enum_null_placeholders(descriptor, arguments, expected, expected_error):
+    """Remove only optional enum placeholders while retaining text and literal values"""
+    schema = {
+        "type": "object",
+        "properties": {
+            "choice": {"type": "string", "enum": ["yes", "no"]},
+            "text": {"type": "string"},
+            "literal": {"type": "string", "enum": ["null", "yes"]},
+            "required_choice": {"type": "string", "enum": ["yes"]},
+        },
+    }
+
+    if "required_choice" in arguments:
+        schema["required"] = ["required_choice"]
+
+    descriptor = replace(descriptor, input_schema=schema)
+    original = copy.deepcopy(x=arguments)
+    normalized, error = validate_and_normalize(
+        tool_name="sample", args=arguments, descriptor=descriptor
+    )
+    assert normalized == expected
+    assert arguments == original
+
+    if expected_error is None:
+        assert error is None
+    else:
+        assert expected_error in error
+
+
+@pytest.mark.parametrize(
+    "arguments, expected_error",
+    [
+        ({"mode": "write"},
+         "Invalid arguments for sample at $: 'brief' is a required property Description: Brief details"),
+        ({"items": [{}]},
+         "Invalid arguments for sample at $.items[0]: 'name' is a required property Description: Item name"),
+        ({"mode": "safe", "isolate": False},
+         "Invalid arguments for sample at $.isolate: True was expected Description: Isolation setting"),
+    ],
+)
+def test_error_descriptions_follow_root_schema(descriptor, arguments, expected_error):
+    """Append root property descriptions for conditional and nested validation errors"""
+    schema = {
+        "type": "object",
+        "properties": {
+            "mode": {"type": "string"},
+            "brief": {"type": "string", "description": "Brief details"},
+            "isolate": {"type": "boolean", "description": "Isolation setting"},
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string", "description": "Item name"}},
+                    "required": ["name"],
+                },
+            },
+        },
+        "allOf": [
+            {"if": {"properties": {"mode": {"const": "write"}}, "required": ["mode"]},
+             "then": {"required": ["brief"]}},
+            {"if": {"properties": {"mode": {"const": "safe"}}, "required": ["mode"]},
+             "then": {"properties": {"isolate": {"const": True}}}},
+        ],
+    }
+    descriptor = replace(descriptor, input_schema=schema)
+    original = copy.deepcopy(x=arguments)
+    _, error = validate_and_normalize(tool_name="sample", args=arguments, descriptor=descriptor)
+    assert error == expected_error
+    assert arguments == original
 
 
 def test_nested_defaults_are_isolated(descriptor):

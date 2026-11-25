@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shlex
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -111,6 +111,19 @@ class SubagentOrchestrator:
         self._integration_leases.append(lease)
         return lease
 
+    async def _run_bound_worker(self, *, worker: _ApiSubagentRunner, start: Callable[[], Awaitable[tuple[str, int, str | None]]]) -> tuple[str, int, str | None]:
+        """Run one inline auxiliary worker as a task bound to its control"""
+        job = asyncio.create_task(coro=start())
+        worker.control.bind_task(task=job)
+
+        try:
+            return await job
+        finally:
+            worker.control.bind_task(task=None)
+
+            if not job.done():
+                job.cancel()
+
     async def _merge_branches(
         self, *, target: WorkspaceLease, sources: list[WorkspaceLease],
         results: list[SubagentResult], store, proof: str, phase: str = "Merge",
@@ -127,15 +140,18 @@ class SubagentOrchestrator:
         try:
             last_error = "No integrated commits"
             for attempt in range(4):
+                if worker.control.cancel_requested:
+                    raise asyncio.CancelledError
+
                 if attempt == 0:
-                    response, _iterations, error = await worker.run()
+                    response, _iterations, error = await self._run_bound_worker(worker=worker, start=worker.run)
                 else:
                     worker.messages.append(HumanMessage(content=(
                         "Integration validation failed. Complete the pending merge in YOUR integration "
                         "worktree, using Git as needed. Do not touch the user checkout. "
                         f"Attempt {attempt}/3. Last error: {last_error}"
                     )))
-                    response, _iterations, error = await worker._run_kernel()
+                    response, _iterations, error = await self._run_bound_worker(worker=worker, start=worker._run_kernel)
                 self._merge_transcripts.append(
                     f"Integration branch {target.branch}, source branches "
                     f"{', '.join(source.branch for source in sources)}, attempt {attempt + 1}: "
@@ -232,7 +248,7 @@ class SubagentOrchestrator:
         self._register_worker(worker=worker, label="Integration verify", phase="Integration verify")
         report = ""
         try:
-            response, iterations, error = await worker.run()
+            response, iterations, error = await self._run_bound_worker(worker=worker, start=worker.run)
             if error:
                 report = f"review execution failed: {error}"
                 passed = False

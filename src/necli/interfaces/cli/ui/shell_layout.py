@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import time
+from itertools import groupby
+from operator import itemgetter
 from typing import Any
 
 from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.application.current import get_app_or_none
 from prompt_toolkit.filters import Condition, has_completions, is_done
-from prompt_toolkit.formatted_text import ANSI
+from prompt_toolkit.formatted_text import ANSI, FormattedText, to_formatted_text
 from prompt_toolkit.layout import HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.containers import (
     ConditionalContainer,
@@ -577,6 +579,22 @@ class ShellLayoutMixin:
         self._ovl_cache = (key, body)
         return body
 
+    def _overlay_fragments(self) -> FormattedText:
+        """Reuse parsed overlay text and combine adjacent fragments with equal styles"""
+        body = self._overlay_ansi()
+        cached = getattr(self, "_ovl_fragments_cache", None)
+
+        if cached is not None and cached[0] == body:
+            return cached[1]
+
+        fragments = FormattedText()
+
+        for style, group in groupby(to_formatted_text(value=ANSI(value=body)), key=itemgetter(0)):
+            fragments.append((style, "".join(fragment[1] for fragment in group)))
+
+        self._ovl_fragments_cache = (body, fragments)
+        return fragments
+
     def _overlay_height(self) -> int:
         """Return the rendered overlay height"""
         return ansi_rows(s=self._overlay_ansi())
@@ -817,7 +835,7 @@ class ShellLayoutMixin:
                     wrap_lines=False,
                 ),
                 Window(
-                    FormattedTextControl(lambda: ANSI(self._overlay_ansi())),
+                    FormattedTextControl(self._overlay_fragments),
                     height=self._overlay_height,
                     wrap_lines=False,
                 ),

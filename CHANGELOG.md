@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.25.1] — 2026-11-03
+
+Version 3.25.1 simplifies the subagent panel and makes stopping immediate
+
+### Changed
+
+- **The subagent panel was simplified** with second-based timers, and stopping is now instant
+- Queue rendering, the phase panel, and subagent logs are faster
+
+### Fixed
+
+- Fixed subagent argument handling
+
+### Removed
+
+- Removed the total model-call timeout for subagents
+- Removed the temporary React product-card demo added during this cycle
+
 ## [3.25.0] — 2026-11-02
 
 Version 3.25 adds light theme variants and configurable keybindings

@@ -1,7 +1,9 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from prompt_toolkit.application import Application
+from prompt_toolkit.application.current import set_app
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.layout import Layout, Window
@@ -9,6 +11,7 @@ from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.output import DummyOutput
 
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
+from necli.interfaces.cli.ui import shell_output
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings, use_ui_settings
 from necli.interfaces.cli.ui.shell import Shell
 from necli.interfaces.cli.ui.shell_layout import ShellLayoutMixin
@@ -26,6 +29,10 @@ class Settings:
     def get(self, *, key, default=None):
         """Read a presentation setting"""
         return self.values.get(key, default)
+
+    def set_value(self, *, key, value):
+        """Update an owned runtime setting"""
+        self.values[key] = value
 
 
 @pytest.fixture(autouse=True)
@@ -91,6 +98,91 @@ def test_queue_hidden_without_messages_or_under_overlay(overlay, messages):
     assert shell._queue_edit_hint() == ""
 
 
+def test_unchanged_queue_reuses_previews(monkeypatch):
+    """Avoid clipping unchanged messages across repeated queue renders"""
+    shell = queue_shell(messages=["waiting message " * 100] * 5)
+    clip = Mock(wraps=shell_output.clip_visible)
+    monkeypatch.setattr(shell_output, "clip_visible", clip)
+    expected = shell._queued_fragments()
+    assert clip.call_count > 0
+    clip.reset_mock()
+
+    for _ in range(3):
+        assert shell._queued_fragments() == expected
+
+    clip.assert_not_called()
+    shell.invalidate = Mock()
+    shell.set_queued_messages(messages=list(shell._queued_messages))
+    shell.invalidate.assert_not_called()
+    assert shell._queued_fragments() == expected
+    clip.assert_not_called()
+
+
+@pytest.mark.parametrize("change", [
+    "append", "remove", "edit", "width", "rows", "input_height", "below_height",
+    "vertical", "ellipsis", "language", "overlay", "empty",
+])
+def test_queue_cache_tracks_render_inputs(change, appearance, monkeypatch):
+    """Match a fresh render after changing each queue rendering input"""
+    shell = queue_shell(messages=[f"message {index} " * 20 for index in range(5)])
+    previous = shell._queued_fragments()
+    shell.invalidate = Mock()
+
+    if change == "append":
+        shell.set_queued_messages(messages=[*shell._queued_messages, "new message"])
+    elif change == "remove":
+        shell.set_queued_messages(messages=shell._queued_messages[1:])
+    elif change == "edit":
+        shell._queued_messages[-1] = "edited message"
+    elif change == "width":
+        shell._width = lambda: 20
+    elif change == "rows":
+        shell._term_rows = lambda: 12
+    elif change == "input_height":
+        shell._input_height = lambda: 12
+    elif change == "below_height":
+        shell._below_height = lambda: 12
+    elif change == "vertical":
+        appearance.set_value(key="symbols.vertical", value="!")
+    elif change == "ellipsis":
+        appearance.set_value(key="symbols.ellipsis", value="...")
+    elif change == "language":
+        appearance.set_value(key="language", value="ru")
+    elif change == "overlay":
+        shell.overlay = object()
+    elif change == "empty":
+        shell.set_queued_messages(messages=[])
+
+    reference = queue_shell(
+        messages=list(shell._queued_messages), width=shell._width(), rows=shell._term_rows(),
+    )
+    reference._input_height = shell._input_height
+    reference._below_height = shell._below_height
+    reference.overlay = shell.overlay
+    expected = reference._queued_fragments()
+    assert expected != previous
+    clip = Mock(wraps=shell_output.clip_visible)
+    monkeypatch.setattr(shell_output, "clip_visible", clip)
+    assert shell._queued_fragments() == expected
+    assert shell._queued_height() == reference._queued_height()
+    clip.reset_mock()
+    assert shell._queued_fragments() == expected
+    clip.assert_not_called()
+    shell.overlay = None
+    reference.overlay = None
+    assert shell._queued_fragments() == reference._queued_fragments()
+
+
+@pytest.mark.parametrize("count,height", [(0, 0), (1, 1), (4, 4), (5, 5), (100, 5)])
+def test_queue_height_does_not_prepare_previews(count, height, monkeypatch):
+    """Measure queue height without allocating or translating visible message rows"""
+    shell = queue_shell(messages=["waiting"] * count)
+    visible = Mock(side_effect=AssertionError("Height must not prepare previews"))
+    monkeypatch.setattr(shell, "_visible_queued_messages", visible)
+    assert shell._queued_height() == height
+    visible.assert_not_called()
+
+
 def test_queue_hint_hidden_while_typing():
     """Hide the queue hint while typing"""
     shell = queue_shell(messages=["waiting"])
@@ -139,3 +231,42 @@ def test_queue_renders_through_prompt_toolkit_screen(tmp_path):
 
         assert "first" in rendered[0]
         assert "fourth" in rendered[3]
+
+
+def test_queue_cache_updates_across_toolkit_frames(monkeypatch):
+    """Reuse previews between real frames and display newly queued content"""
+    shell = queue_shell(messages=["first", "second"])
+    shell.invalidate = Mock()
+    clip = Mock(wraps=shell_output.clip_visible)
+    monkeypatch.setattr(shell_output, "clip_visible", clip)
+
+    with create_pipe_input() as terminal_input:
+        app = Application(
+            layout=Layout(container=Window(
+                content=FormattedTextControl(text=shell._queued_fragments),
+                height=shell._queued_height,
+                wrap_lines=False,
+            )),
+            input=terminal_input,
+            output=DummyOutput(),
+        )
+
+        with set_app(app=app):
+            app.render_counter += 1
+            app.renderer.render(app=app, layout=app.layout)
+            assert clip.call_count > 0
+            clip.reset_mock()
+            app.render_counter += 1
+            app.renderer.render(app=app, layout=app.layout)
+            clip.assert_not_called()
+            shell.set_queued_messages(messages=["replacement"])
+            shell.invalidate.assert_called_once_with()
+            app.render_counter += 1
+            app.renderer.render(app=app, layout=app.layout)
+            assert clip.call_count > 0
+            screen = app.renderer.last_rendered_screen
+            assert screen is not None
+            text = "".join(screen.data_buffer[0][column].char for column in range(60))
+            assert "replacement" in text
+            assert "first" not in text
+            assert shell._queued_height() == 1

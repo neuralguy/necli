@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from jsonschema import FormatChecker
-from jsonschema.exceptions import SchemaError, best_match
+from jsonschema.exceptions import SchemaError, ValidationError, best_match
 from jsonschema.validators import validator_for
 
 from necli.core.models.tools import ToolDescriptor
@@ -45,8 +45,14 @@ def _remove_optional_nulls(
             if value is None:
                 continue
 
-            if value == "null" and property_schema.get("type") != "string":
-                continue
+            if value == "null":
+                if property_schema.get("type") != "string":
+                    continue
+
+                enum = property_schema.get("enum")
+
+                if isinstance(enum, list) and "null" not in enum:
+                    continue
 
         if isinstance(value, dict):
             value = _remove_optional_nulls(args=value, schema=property_schema)
@@ -201,6 +207,45 @@ def _apply_defaults(
     return normalized
 
 
+def _error_descriptions(error: ValidationError, schema: dict[str, Any]) -> list[str]:
+    """Find root schema descriptions for properties implicated by a validation error"""
+    property_schema: Any = schema
+
+    for part in error.absolute_path:
+        if not isinstance(property_schema, dict):
+            return []
+
+        if isinstance(part, int):
+            property_schema = property_schema.get("items")
+        else:
+            property_schema = property_schema.get("properties", {}).get(part)
+
+    if not isinstance(property_schema, dict):
+        return []
+
+    if error.validator == "required" and isinstance(error.instance, dict):
+        properties = property_schema.get("properties", {})
+        descriptions = []
+
+        for name in error.validator_value:
+            missing_schema = properties.get(name)
+
+            if name not in error.instance and isinstance(missing_schema, dict):
+                description = missing_schema.get("description")
+
+                if isinstance(description, str) and description:
+                    descriptions.append(description)
+
+        return descriptions
+
+    description = property_schema.get("description")
+
+    if isinstance(description, str) and description:
+        return [description]
+
+    return []
+
+
 def validate_and_normalize(
     tool_name: str,
     args: dict[str, Any],
@@ -239,8 +284,12 @@ def validate_and_normalize(
     ).iter_errors(instance=normalized))
 
     if error is not None:
-        return normalized, (
-            f"Invalid arguments for {tool_name} at {error.json_path}: {error.message}"
-        )
+        message = f"Invalid arguments for {tool_name} at {error.json_path}: {error.message}"
+        descriptions = _error_descriptions(error=error, schema=schema)
+
+        if descriptions:
+            message += f" Description: {'. '.join(descriptions)}"
+
+        return normalized, message
 
     return normalized, None

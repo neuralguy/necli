@@ -35,8 +35,6 @@ from necli.core.ports.subagents import SubagentStore
 from necli.core.ports.tools import ToolCatalog, ToolExecutor
 from necli.core.ports.workspace import WorkspaceProvisioner
 
-MODEL_CALL_TIMEOUT_SEC = 240.0
-
 
 class _TextToolCallError(ValueError):
     """Report a tool-call envelope emitted through the assistant text channel"""
@@ -374,16 +372,16 @@ class _ApiSubagentRunner:
         self._track_usage(usage=response.usage_metadata)
         return response.content, response.tool_calls
 
-    async def _call_model_with_timeout(self) -> tuple[str, list[dict]]:
-        """Bound model requests and correct textual tool calls without executing them"""
+    async def _call_model_with_correction(self) -> tuple[str, list[dict]]:
+        """Correct textual tool calls without executing them"""
         for _ in range(2):
             try:
-                return await asyncio.wait_for(fut=self._call_model(), timeout=MODEL_CALL_TIMEOUT_SEC)
+                return await self._call_model()
             except _TextToolCallError:
                 self.messages.append(HumanMessage(content="Your previous response used a textual tool_uses envelope instead of native tool calls. Call the available functions through the native tool-call channel. Do not print tool JSON or invent a batching wrapper"))
                 self.event_sink.emit(event=SubagentProgressEvent(run_id=self.run_id, index=self.index, kind="chunk", text="", iteration=self.iterations - 1, model_label=self.model_id))
 
-        return await asyncio.wait_for(fut=self._call_model(), timeout=MODEL_CALL_TIMEOUT_SEC)
+        return await self._call_model()
 
     async def _execute_tool_calls(self, *, calls: list[ToolCall]) -> list[ToolResult]:
         """Execute permitted calls through the injected workspace-bound executor"""
@@ -510,7 +508,7 @@ class _ApiSubagentRunner:
                 runner._active_iteration = iteration
 
                 try:
-                    text, native_calls = await runner._call_model_with_timeout()
+                    text, native_calls = await runner._call_model_with_correction()
                 except (asyncio.TimeoutError, TimeoutError):
                     return LoopStop(reason="timeout")
 
@@ -821,7 +819,7 @@ async def run_api_subagents(
                 )
 
             verify_worktrees: tuple[str, ...] = ()
-            if leases[index] is not None:
+            if leases[index] is not None and not controls[index].cancel_requested:
                 implementation_dependencies = [
                     dependency for dependency in sorted(graph.dependencies[index])
                     if tasks[dependency].role == "implement"

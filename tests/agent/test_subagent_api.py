@@ -112,6 +112,24 @@ class FinalizingProvisioner:
         """Release one lease without Git access"""
 
 
+class InheritingProvisioner(FinalizingProvisioner):
+    """Record dependency inheritance without Git access"""
+
+    def __init__(self) -> None:
+        """Start with no inherited leases"""
+        super().__init__()
+        self.inherited: list = []
+
+    def inherit(self, *, lease, predecessors):
+        """Record one inheritance request and keep the lease unchanged"""
+        self.inherited.append((lease, tuple(predecessors)))
+        return lease
+
+    def has_uncommitted_changes(self, *, lease):
+        """Report clean dependency worktrees"""
+        return False
+
+
 class FakePresetService:
     """Serve preset loading without filesystem access"""
 
@@ -457,6 +475,49 @@ def test_run_api_subagents_dependency_failure_skips_dependents(monkeypatch, tmp_
     assert results[1].error == "dependency_failed:1"
     assert results[2].response == "FINDINGS\nresult 2\nIMPORTS\nnone"
     assert [result.task_index for result in repo.appended] == [0, 2, 1]
+
+
+def test_run_api_subagents_skips_dependency_merge_for_cancelled_task(monkeypatch, tmp_path):
+    """Verify a cancelled dependent never triggers workspace inheritance or merges"""
+
+    async def fake_call_model(runner):
+        return f"FINDINGS\nresult {runner.index}\nIMPORTS\nnone", []
+
+    monkeypatch.setattr(_ApiSubagentRunner, "_call_model", fake_call_model)
+    sink = RecordingSink()
+    repo = ScriptedRepo()
+    provisioner = InheritingProvisioner()
+    tasks = [
+        SubagentTask(prompt="implement", role="implement"),
+        SubagentTask(prompt="verify", role="verify", depends_on=[1]),
+    ]
+    controls = [SubagentControl(), SubagentControl()]
+    controls[1].cancel_requested = True
+
+    results = asyncio.run(
+        run_api_subagents(
+            tasks=tasks,
+            proof="x",
+            default_provider_id="prov",
+            default_model_id="dm",
+            event_sink=sink,
+            run_id="run",
+            controls=controls,
+            max_concurrency=1,
+            leases=[Mock(path=tmp_path, branch="impl"), Mock(path=tmp_path, branch="verify")],
+            project_root=str(tmp_path),
+            provisioner=provisioner,
+            preset_service=FakePresetService(),
+            run_dir="",
+            scheduler=SubagentScheduler(),
+            progress_repository=repo,
+        )
+    )
+
+    assert results[0].response == "FINDINGS\nresult 0\nIMPORTS\nnone"
+    assert results[1].error == "interrupted"
+    assert results[1].status == "error"
+    assert provisioner.inherited == []
 
 
 def test_run_api_subagents_dependency_setup_error_fails_all(tmp_path):

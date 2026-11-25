@@ -87,8 +87,7 @@ Match verification depth to risk: use a focused tests for isolated logic and exe
 Claim "verified" only for behavior actually run. Lint, types, builds, mocks, and code inspection are supporting evidence, not proof of runtime behavior
 
 When verification commands fail, do not rerun them with reported errors ignored, excluded, filtered, or suppressed merely to obtain passing results. First determine
-whether each failure was introduced by the current changes. Fix introduced failures, then run only the focused checks needed to verify those fixes rather than\x20\x20\x20\x20\x20\x20
-repeating the full verification suite. For pre-existing unrelated failures, confirm and report them with evidence
+whether each failure was introduced by the current changes. Fix introduced failures, then run only the focused checks needed to verify those fixes rather than repeating the full verification suite. For pre-existing unrelated failures, confirm and report them with evidence
 
 Do NOT run the full test suite after every change. Run only the related tests
 """

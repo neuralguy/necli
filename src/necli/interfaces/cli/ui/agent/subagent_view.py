@@ -50,8 +50,8 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _wrap_words(text: str, width: int) -> list[str]:
-    """Wrap plain text at word boundaries and split overlong words"""
+def _wrap_words(text: str, width: int, limit: int | None = None) -> list[str]:
+    """Wrap words by cell width and stop once the requested rows are ready"""
     if not text:
         return [""]
 
@@ -69,6 +69,10 @@ def _wrap_words(text: str, width: int) -> list[str]:
                 cur = ""
 
             lines.extend(wrapped_word[:-1])
+
+            if limit is not None and len(lines) >= limit:
+                return lines[:limit]
+
             word = wrapped_word[-1]
 
         if not cur:
@@ -77,6 +81,10 @@ def _wrap_words(text: str, width: int) -> list[str]:
             cur += f" {word}"
         else:
             lines.append(cur)
+
+            if limit is not None and len(lines) >= limit:
+                return lines[:limit]
+
             cur = word
 
     if cur:
@@ -501,7 +509,7 @@ class SubagentTracker:
         metrics = (
             f"{SubagentRenderer(buffer=buffer).state_label()}{ui_for_render().get(path='symbols.separator')}"
             f"{SubagentRenderer(buffer=buffer).token_metrics()}"
-            f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.calls_n', n=buffer.tool_calls)}"
+            f"{ui_for_render().get(path='symbols.separator')}{buffer.tool_calls}{ui_for_render().get(path='subagent.tools_emoji')}"
             f"{ui_for_render().get(path='symbols.separator')}{self._fmt_clock(secs=buffer.elapsed)}"
         )
         left = f"{glyph} {ui_for_render().get(path='subagent.header_emoji')} {name}"
@@ -988,7 +996,7 @@ def _detail_tail(
     if b.error:
         return [
             Text(f"  {ln}", style=t(role="error"))
-            for ln in _wrap_words(text=b.error.strip(), width=max(8, inner - 2))[:limit]
+            for ln in _wrap_words(text=b.error.strip(), width=max(8, inner - 2), limit=limit)
         ]
 
     body = [ln for ln in b.streaming_text.splitlines() if ln.strip()]
@@ -1017,9 +1025,10 @@ def _detail_tail(
 
 
 async def _overlay_ticker(sh) -> None:
-    """Invalidate the shell while a subagent overlay remains open"""
+    """Invalidate the shell on wall-clock second boundaries while a subagent overlay remains open"""
     while True:
-        await asyncio.sleep(0.5)
+        # Seconds remaining until the next wall-clock second boundary
+        await asyncio.sleep(1.0 - time.time() % 1.0)
         sh.invalidate()
 
 
@@ -1043,7 +1052,7 @@ class AgentOverlay(Overlay):
     def version(self):
         """Return the render version used by overlay invalidation"""
         if self._tracker.running and self._buffer.status not in ("done", "error"):
-            tick = int(time.monotonic() * 2)
+            tick = int(time.time())
         else:
             tick = 0
 
@@ -1087,7 +1096,7 @@ class AgentOverlay(Overlay):
             s=(
                 f"{SubagentRenderer(buffer=self._buffer).token_metrics()}"
                 f"{ui_for_render().get(path='symbols.separator')}"
-                f"{tr(key='subagent.calls_n', n=self._buffer.tool_calls)}"
+                f"{self._buffer.tool_calls}{ui_for_render().get(path='subagent.tools_emoji')}"
                 f"{ui_for_render().get(path='symbols.separator')}"
                 f"{self._tracker._fmt_clock(secs=self._buffer.elapsed)}"
             ),
@@ -1196,12 +1205,21 @@ class SwarmOverlay(Overlay):
     def version(self):
         """Return the render version used by overlay invalidation"""
         if self._tracker.running:
-            tick = int(time.monotonic() * 2)
+            tick = int(time.time())
         else:
             tick = 0
 
-        revs = tuple(b.revision for b in self._tracker._buffers)
-        return (self._phase_idx, self._sel, self._expanded, self._focus, revs, tick)
+        rows = tuple(
+            (id(buffer), buffer.phase, buffer.status, buffer.total_tokens, buffer.tool_calls)
+            for buffer in self._tracker._buffers
+        )
+        buffers = self._visible()
+        detail_revision = None
+
+        if buffers:
+            detail_revision = buffers[min(self._sel, len(buffers) - 1)].revision
+
+        return (self._phase_idx, self._sel, self._expanded, self._focus, rows, detail_revision, tick)
 
     def _phase(self) -> str:
         """Return the currently selected phase"""

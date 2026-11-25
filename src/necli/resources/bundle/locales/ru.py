@@ -875,8 +875,6 @@ RU: dict[str, str] = {
     "subagent.streaming_state": "итерация {i} — генерация ({n|строка|строки|строк})",
     "subagent.tool_state": "итерация {i} — {icon} {tool} {command}",
     "subagent.starting": "запуск",
-    "subagent.calls_n": "{n|вызов|вызова|вызовов}",
-    "subagent.tools_n": "{n|инструмент|инструмента|инструментов}",
     "subagent.done_n": "выполнено {done}/{total}",
     "subagent.failed_n": "{n|ошибка|ошибки|ошибок}",
     "subagent.agents_count": "{n|агент|агента|агентов}",

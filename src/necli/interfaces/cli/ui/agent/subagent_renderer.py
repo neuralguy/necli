@@ -20,7 +20,7 @@ class ExecutionLineCache:
         self._layout_key = None
         self._snapshot_key = None
         self._lines: list[Text] | None = None
-        self._sections: dict[int, tuple[tuple, list[Text]]] = {}
+        self._sections: dict[int | None, tuple[object, list[Text]]] = {}
 
     def render(self, *, buffer, width: int, full: bool, wrap_text, scan_group, argument_lines) -> list[Text]:
         settings = current_ui_settings()
@@ -133,8 +133,20 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
     indent = config_value("spacing.tool_task_indent")
     section_indent = config_value("spacing.tool_task_section_indent")
     detail_indent = config_value("spacing.tool_task_detail_indent")
-    out = [Text(cached_label("subagent.task_title"), style=f"{config_value('styles.strong')} {color('accent')}")]
-    out.extend(Text(f"{' ' * indent}{line}", style=color("fg_primary")) for line in wrap_text(text=buffer.prompt.strip() or cached_label("subagent.empty_prompt"), width=width))
+    prompt_section = None
+
+    if _sections is not None:
+        prompt_section = _sections.get(None)
+
+    if prompt_section is not None and prompt_section[0] == buffer.prompt:
+        out = list(prompt_section[1])
+    else:
+        out = [Text(cached_label("subagent.task_title"), style=f"{config_value('styles.strong')} {color('accent')}")]
+        out.extend(Text(f"{' ' * indent}{line}", style=color("fg_primary")) for line in wrap_text(text=buffer.prompt.strip() or cached_label("subagent.empty_prompt"), width=width))
+
+        if _sections is not None:
+            _sections[None] = (buffer.prompt, list(out))
+
     responses = dict(buffer.response_history)
 
     if buffer.streaming_text.strip():
@@ -154,9 +166,11 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
             signature = (
                 response, iteration == buffer.iteration,
                 tuple((id(event), event.tool_name, event.status, event.command,
-                       event.elapsed, event.emoji, event.output, event.full_output,
-                       repr(event.arguments)) for event in events),
+                       event.elapsed, event.emoji, event.output) for event in events),
             )
+            if full:
+                signature += (tuple((event.full_output, repr(event.arguments)) for event in events),)
+
             cached = _sections.get(iteration)
             if cached is not None and cached[0] == signature:
                 out.extend(cached[1])
@@ -266,7 +280,7 @@ def execution_lines(*, buffer, width: int, full: bool = False, wrap_text, scan_g
             out.extend(section)
 
     if _sections is not None:
-        for key in set(_sections) - used_iterations:
+        for key in set(_sections) - used_iterations - {None}:
             del _sections[key]
 
     if buffer.error:
@@ -354,7 +368,7 @@ class SubagentRenderer:
         buffer = self.buffer
 
         if buffer.status == "done":
-            text = f"{tr(key='subagent.done_label')}{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.iterations_count', n=buffer.iteration)}"
+            text = tr(key="subagent.iterations_count", n=buffer.iteration)
 
             if buffer.files_changed:
                 text += f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.files_count', n=buffer.files_changed)}"
@@ -440,9 +454,9 @@ class SubagentRenderer:
         head.append(text=right, style=ui_for_render().get(path="styles.secondary"))
         lines = [head]
         prompt_lines = max(1, int(ui_for_render().get(path="subagent.prompt_lines")))
-        wrapped = wrap_words(text=buffer.prompt.strip(), width=width - 2)
+        wrapped = wrap_words(text=buffer.prompt.strip(), width=width - 2, limit=prompt_lines)
 
-        for line in wrapped[:prompt_lines]:
+        for line in wrapped:
             lines.append(Text(text=f"  {clip_visible(s=line, width=max(0, width - 2))}", style=ui_for_render().get(path="styles.secondary")))
 
         action = Text(text="  ")
@@ -469,10 +483,10 @@ class SubagentRenderer:
         if buffer.model_label:
             left.append(text=f"  {buffer.model_label}", style=ui_for_render().get(path="styles.secondary"))
 
-        right = f"{self.state_label()}{ui_for_render().get(path='symbols.separator')}{format_tokens(tokens=buffer.total_tokens)} tok"
+        right = f"{format_tokens(tokens=buffer.total_tokens)} tok"
 
         if buffer.tool_calls:
-            right += f"{ui_for_render().get(path='symbols.separator')}{tr(key='subagent.tools_n', n=buffer.tool_calls)}"
+            right += f"{ui_for_render().get(path='symbols.separator')}{buffer.tool_calls}{ui_for_render().get(path='subagent.tools_emoji')}"
 
         right += f"{ui_for_render().get(path='symbols.separator')}{format_duration(seconds=buffer.elapsed)}"
         left.truncate(max_width=max(4, width - visible_width(s=right) - 1), overflow="ellipsis")

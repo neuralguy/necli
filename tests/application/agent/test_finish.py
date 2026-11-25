@@ -390,7 +390,7 @@ def test_subagent_completes_with_text(monkeypatch, role, text, malformed):
         """Return scripted ordinary answers"""
         return responses.pop(0)
 
-    monkeypatch.setattr(runner, "_call_model_with_timeout", request)
+    monkeypatch.setattr(runner, "_call_model_with_correction", request)
     assert not any(schema["function"]["name"] == "finish" for schema in runner._tools_schema())
     rejected = asyncio.run(runner._execute_tool_calls(calls=[ToolCall(tool_name="finish", command="finish", args={"text": text})]))
     assert rejected[0].status == "error"

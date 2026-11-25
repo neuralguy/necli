@@ -14,6 +14,7 @@ from necli.core.models.streaming import ModelRetryAttempted, ModelRetryScheduled
 
 _RETRY_DELAYS = (2.0, 3.0, 5.0, 10.0, 15.0, 15.0)
 _MAX_RETRIES = len(_RETRY_DELAYS) + 1
+_IDLE_ATTEMPT_LIMIT = 3
 _MAX_DELAY = _RETRY_DELAYS[-1]
 # Пол на паузу между ретраями. Прокси (onlysq) присылает Retry-After: 0 →
 # раньше это давало 8 ретраев за ~2мс (видно в логах "retry in 0.0s attempt 7/8"):
@@ -574,7 +575,12 @@ async def stream_with_throttle_retry(
                     best_partial.content or ""
                 ):
                     best_partial = partial
-            if attempt < _MAX_RETRIES - 1:
+            retry_limit = _MAX_RETRIES
+
+            if isinstance(e, StreamIdleTimeout):
+                retry_limit = _IDLE_ATTEMPT_LIMIT
+
+            if attempt < retry_limit - 1:
                 await _notify_retry(e, attempt)
                 attempt += 1
                 continue

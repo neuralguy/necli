@@ -198,14 +198,16 @@ def test_stream_returns_longest_partial_when_exhausted(zero_backoff):
     assert attempts["count"] == 7
 
 
-def test_stream_idle_timeout_propagates_without_chunks(zero_backoff):
-    """Assert a stream that never produces chunks raises the idle timeout"""
+def test_stream_idle_timeout_propagates_after_two_retries(zero_backoff):
+    """Assert a stream that never produces chunks stops after two idle retries"""
+    attempts = {"count": 0}
 
     def astream_factory():
         """Build one stream that fails before any chunk"""
 
         async def gen():
             """Raise the idle timeout without producing chunks"""
+            attempts["count"] += 1
             raise StreamIdleTimeout("no chunks")
             yield AIMessageChunk(content="never")
 
@@ -213,6 +215,79 @@ def test_stream_idle_timeout_propagates_without_chunks(zero_backoff):
 
     with pytest.raises(StreamIdleTimeout):
         asyncio.run(stream_with_throttle_retry(astream_factory, lambda text: None))
+
+    assert attempts["count"] == 3
+
+
+def test_hanging_stream_stops_after_idle_retry_budget(zero_backoff):
+    """Assert a silent stream stops after the idle attempt budget"""
+    attempts = {"count": 0}
+
+    def astream_factory():
+        """Build one stream that stays silent past the idle interval"""
+
+        async def gen():
+            """Sleep beyond the idle interval before any chunk"""
+            attempts["count"] += 1
+            await asyncio.sleep(5)
+            yield AIMessageChunk(content="never")
+
+        return gen()
+
+    with pytest.raises(StreamIdleTimeout):
+        asyncio.run(
+            stream_with_throttle_retry(astream_factory, lambda text: None, idle_timeout=0.05)
+        )
+
+    assert attempts["count"] == 3
+
+
+def test_stream_with_regular_chunks_completes_beyond_idle_interval():
+    """Assert a stream whose chunk gaps stay under the idle interval is never stopped"""
+
+    def astream_factory():
+        """Build one stream whose total duration exceeds the idle interval"""
+
+        async def gen():
+            """Deliver cumulative chunks with gaps shorter than the idle interval"""
+            for index in range(4):
+                await asyncio.sleep(0.05)
+
+                if index == 3:
+                    yield AIMessageChunk(content="x" * (index + 1), response_metadata={"finish_reason": "stop"})
+                else:
+                    yield AIMessageChunk(content="x" * (index + 1))
+
+        return gen()
+
+    result = asyncio.run(
+        stream_with_throttle_retry(astream_factory, lambda text: None, idle_timeout=0.1)
+    )
+
+    assert result.content == "xxxx"
+
+
+def test_stream_reasoning_chunks_reset_idle_interval():
+    """Assert reasoning-only chunk phases keep an otherwise silent stream alive"""
+
+    def astream_factory():
+        """Build one stream that reasons before its first text chunk"""
+
+        async def gen():
+            """Deliver reasoning chunks with gaps shorter than the idle interval"""
+            for _ in range(3):
+                await asyncio.sleep(0.05)
+                yield AIMessageChunk(content="", additional_kwargs={"reasoning_content": "thinking"})
+
+            yield AIMessageChunk(content="done", response_metadata={"finish_reason": "stop"})
+
+        return gen()
+
+    result = asyncio.run(
+        stream_with_throttle_retry(astream_factory, lambda text: None, idle_timeout=0.1)
+    )
+
+    assert result.content == "done"
 
 
 def test_stream_error_propagates_without_partial(zero_backoff):

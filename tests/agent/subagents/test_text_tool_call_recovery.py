@@ -63,7 +63,7 @@ def test_repeated_text_tool_envelopes_fail_with_bounded_attempts(tmp_path):
     runner = worker(tmp_path=tmp_path, model_access=model)
 
     with pytest.raises(expected_exception=_TextToolCallError):
-        asyncio.run(main=runner._call_model_with_timeout())
+        asyncio.run(main=runner._call_model_with_correction())
 
     assert model.request.await_count == 3
     runner.executor.execute.assert_not_awaited()
@@ -101,7 +101,7 @@ def test_gateway_closes_rejected_stream_without_consuming_runaway_tail(tmp_path)
     runner = worker(tmp_path=tmp_path, model_access=access)
 
     with pytest.raises(expected_exception=_TextToolCallError):
-        asyncio.run(main=runner._call_model_with_timeout())
+        asyncio.run(main=runner._call_model_with_correction())
 
     assert provider.attempts == 3
     assert provider.closed == 3
@@ -119,6 +119,6 @@ def test_ordinary_json_prose_remains_visible(tmp_path):
         return AIMessage(content=content)
 
     runner = worker(tmp_path=tmp_path, model_access=Mock(request=request))
-    assert asyncio.run(main=runner._call_model_with_timeout()) == (content, [])
+    assert asyncio.run(main=runner._call_model_with_correction()) == (content, [])
     events = [call.kwargs["event"] for call in runner.event_sink.emit.call_args_list]
     assert [event.text for event in events if event.kind == "chunk"] == [content]

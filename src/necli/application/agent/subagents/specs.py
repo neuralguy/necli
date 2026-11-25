@@ -79,6 +79,10 @@ def build_subagent_task_specs(args: dict[str, Any], *, mode: str = "swarm",
                 raise ValueError(f"task {index}: depends_on references missing task {dependency}")
 
             if tasks[dependency - 1].phase_index >= task.phase_index:
-                raise ValueError(f"task {index}: dependency {dependency} must belong to an earlier phase")
+                raise ValueError(
+                    f"task {index} (phase {task.phase_index}): dependency {dependency} "
+                    f"(phase {tasks[dependency - 1].phase_index}) must belong to an earlier phase. "
+                    "Move the dependent task to a later phase. depends_on uses global 1-based task indices"
+                )
 
     return tasks, f"{args.get('name', 'subagents').strip()} · phases · {len(tasks)} task(s)"

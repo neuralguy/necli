@@ -197,6 +197,7 @@ async def test_tasks_cancels_owned_subagent_workers_on_their_event_loop(task_run
         assert not any(control.cancel_requested for control in controls)
         result = await runtime.services.executor.execute(call=ToolCall(command="tasks", tool_name="tasks", args=args), working_directory=runtime.directory)
         await asyncio.sleep(delay=0)
+        await asyncio.sleep(delay=0)
         assert result.status == "ok", result.output
         assert result.data["cancellation"] == {"id": "run", "worker_index": worker_index, "requested": True}
         assert workers[1].cancelled()

@@ -20,9 +20,15 @@ class SubagentControl:
             self._cancel_callback = None
             return
 
+        loop = task.get_loop()
+
         def cancel_task(in_tool_thread: bool) -> None:
-            """Cancel the bound task regardless of the reported tool state"""
-            task.cancel()
+            """Cancel the bound task from any thread and wake its loop immediately"""
+            if loop.is_closed():
+                task.cancel()
+                return
+
+            loop.call_soon_threadsafe(task.cancel)
 
         self._cancel_callback = cancel_task
 

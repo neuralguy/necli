@@ -274,7 +274,8 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
 def _subagent_task_schema(*, phased: bool) -> dict:
     """Expose only the public task contract for the current invocation mode."""
     properties = {
-        "label": {"type": "string", "minLength": 1, "pattern": r"\S"},
+        "label": {"type": "string", "minLength": 1, "pattern": r"\S",
+                  "description": "Required short name for this task, not the whole run"},
         "role": {"type": "string", "minLength": 1, "description": "Built-in scout, implement, verify or a user role based on them from /agents"},
         "effort": {"type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"], "default": "default", "description": "Reasoning effort"},
         "prompt": {"type": "string", "minLength": 1, "pattern": r"\S"},
@@ -286,7 +287,7 @@ def _subagent_task_schema(*, phased: bool) -> dict:
     if phased:
         properties["depends_on"] = {
             "type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": True,
-            "description": "Global 1-based task indices from earlier phases only",
+            "description": "Global 1-based task indices across the entire call, not local phase indices. Only tasks from earlier phases, never the same or a later phase",
         }
     return {
         "type": "object", "properties": properties,
@@ -305,7 +306,8 @@ def _subagent_phase_schema() -> dict:
         "type": "object",
         "properties": {
             "name": {"type": "string", "minLength": 1, "pattern": r"\S"},
-            "brief": {"type": "string", "minLength": 1, "maxLength": 12000, "pattern": r"\S"},
+            "brief": {"type": "string", "minLength": 1, "maxLength": 12000, "pattern": r"\S",
+                      "description": "Shared phase context, required for four or more tasks. Include Goal, Shared contracts and numbered Tasks covering ownership, objective, acceptance and dependencies"},
             "tasks": {"type": "array", "items": _subagent_task_schema(phased=True),
                       "minItems": 1, "maxItems": 100},
         },
@@ -326,9 +328,10 @@ def subagent_mode_schema(*, mode: str) -> dict:
             "type": "object",
             "properties": {
                 "name": {"type": "string", "minLength": 1, "pattern": r"\S"},
-                "isolate": {"type": "boolean", "default": False},
+                "isolate": {"type": "boolean", "default": False,
+                            "description": "Use Git worktrees instead of the shared working directory. An explicit start_from requires isolate=true. Otherwise omit start_from"},
                 "start_from": {"type": "string", "enum": ["latest", "working"],
-                               "description": "With isolate=true, resume the last integrated checkpoint or start from the checkout HEAD"},
+                               "description": "Only with isolate=true. Omit otherwise. latest resumes the last integrated checkpoint, working starts from checkout HEAD"},
                 "phases": {"type": "array", "items": _subagent_phase_schema(), "minItems": 1},
             },
             "required": ["phases"], "additionalProperties": False,

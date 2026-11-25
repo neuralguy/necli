@@ -1,9 +1,13 @@
+from io import StringIO
 from types import SimpleNamespace
 
 from rich.console import Console
-from io import StringIO
 
-from necli.core.models.agent_events import SubagentProgressEvent, SubagentRunStarted, SubagentWorkerRegistered
+from necli.core.models.agent_events import (
+    SubagentProgressEvent,
+    SubagentRunStarted,
+    SubagentWorkerRegistered,
+)
 from necli.core.models.subagents import SubagentTask
 from necli.core.models.tools import ToolCall
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
@@ -41,7 +45,9 @@ def test_worker_rows_follow_registration_order(bound_ui_settings, monkeypatch):
     projection.emit(event=SubagentProgressEvent(run_id="ordered", index=4, kind="started"))
     assert SubagentRenderer(buffer=buffers[0]).state_label() != SubagentRenderer(buffer=buffers[4]).state_label()
     assert SubagentRenderer(buffer=buffers[0]).state_label() in tracker.agent_row_label(buffer=buffers[0])
-    assert SubagentRenderer(buffer=buffers[4]).state_label() in SubagentRenderer(buffer=buffers[4]).render_agent_row(width=100).plain
+    row = SubagentRenderer(buffer=buffers[4]).render_agent_row(width=100).plain
+    assert SubagentRenderer(buffer=buffers[4]).state_label() not in row
+    assert "merge-4" in row
     for _ in range(135):
         projection.emit(event=SubagentProgressEvent(
             run_id="ordered", index=2, kind="tool_started",

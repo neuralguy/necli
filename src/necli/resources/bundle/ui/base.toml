@@ -223,6 +223,7 @@ max_width = 0 # Maximum subagent panel width; 0 means no explicit limit.
 header_emoji = "◉" # Icon in the subagent panel header.
 done_emoji = "✓" # Icon for subagent completion.
 error_emoji = "×" # Icon for subagent errors.
+tools_emoji = "⚒︎" # Icon for the subagent tool-call counter.
 prompt_lines = 2 # Number of lines allocated to the subagent prompt.
 
 # Tool labels, symbols and semantic color roles

@@ -894,8 +894,6 @@ EN: dict[str, str] = {
     "subagent.streaming_state": "iter {i} — streaming ({n} lines)",
     "subagent.tool_state": "iter {i} — {icon} {tool} {command}",
     "subagent.starting": "starting",
-    "subagent.calls_n": "{n} calls",
-    "subagent.tools_n": "{n} tools",
     "subagent.done_n": "{done}/{total} done",
     "subagent.failed_n": "{n} failed",
     "subagent.agents_count": "{n} agents",

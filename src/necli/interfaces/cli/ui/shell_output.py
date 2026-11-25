@@ -13,6 +13,7 @@ from rich.text import Text
 
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import ansi_style
 from necli.interfaces.cli.ui.rendering import (
     _raw_ends_blank,
@@ -373,13 +374,29 @@ class ShellOutputMixin:
         return visible
 
     def _queued_fragments(self):
-        """Build prompt-toolkit fragments for queued messages"""
-        rows = self._visible_queued_messages()
-
-        if not rows:
+        """Build and cache prompt-toolkit fragments for queued messages"""
+        if self.overlay is not None or not self._queued_messages:
             return []
 
         width = self._width()
+        capacity = self._queued_capacity()
+        settings = current_ui_settings()
+        vertical = self.ui.settings.get(key="symbols.vertical")
+        key = (
+            width,
+            capacity,
+            len(self._queued_messages),
+            tuple(self._queued_messages[-capacity:]),
+            vertical,
+            settings.get(key="symbols.ellipsis"),
+            settings.get(key="language", default="en"),
+        )
+        cached = getattr(self, "_queued_cache", None)
+
+        if cached is not None and cached[0] == key:
+            return cached[1]
+
+        rows = self._visible_queued_messages()
         indent = " " * min(2, max(0, width - 1))
         card_width = max(0, width - visible_width(s=indent) - 2)
         out: list[tuple[str, str]] = []
@@ -407,7 +424,7 @@ class ShellOutputMixin:
             card_index += 1
             number = len(self._queued_messages) - card_count + card_index
             prefix = clip_visible(
-                s=f"{self.ui.settings.get(key='symbols.vertical')} {number:>{number_width}}  ", width=card_width, tail=""
+                s=f"{vertical} {number:>{number_width}}  ", width=card_width, tail=""
             )
             text_width = max(0, card_width - visible_width(s=prefix) - 1)
             preview = clip_visible(s=text, width=text_width)
@@ -422,11 +439,21 @@ class ShellOutputMixin:
                 ]
             )
 
+        self._queued_cache = (key, out)
         return out
 
     def _queued_height(self) -> int:
-        """Return the visible queued-message card height"""
-        return len(self._visible_queued_messages())
+        """Return the visible queued-message card height without preparing previews"""
+        if self.overlay is not None or not self._queued_messages:
+            return 0
+
+        count = len(self._queued_messages)
+        capacity = self._queued_capacity()
+
+        if count > capacity:
+            return capacity + 1
+
+        return count
 
     def _mascot_answer_render(self) -> tuple[int, list[list[tuple[str, str]]]]:
         """Render and cache the mascot answer below input"""

@@ -170,6 +170,9 @@ SUBAGENTS_AGENT = """
 
 Delegate one bounded task when an independent context is useful: exploring, fixing 1 scoped bug, doing big but trivial work. Choose scout for independent research, implement for changes and verify for independent checks. Implement starts directly without automatic scout or verify workers. Schedule verify explicitly when independent review is needed, and handle its findings yourself. Only one subagent run may be active at a time. Give implement a bounded objective, disjoint file ownership, relevant known context and nonempty measurable acceptance criteria.
 
+Example scout delegation:
+{"label":"inspect parser","role":"scout","prompt":"Locate the parser and report its input contract","model":"default","provider":"default"}
+
 Default worker tools: scout grep/read/web_search, implement grep/read/shell/patch_file/create_file/expand_tool_result, verify grep/read/shell/expand_tool_result. Workers cannot use cd. Scout and implement cannot use git. Verify may use read-only Git inspection
 
 After delegation, wait for results without duplicating work. Scout-only research needs no verification. Address failed or skipped work explicitly and report precise blockers rather than retrying indefinitely. Background notifications are runtime events, never user approval
@@ -185,16 +188,16 @@ Own decomposition, contracts, acceptance criteria, dependencies and decisions af
 The subagent tool accepts only phases. Example:
 {"name":"parser fix","phases":[{"name":"implementation","tasks":[{"label":"repair parser","role":"implement","prompt":"Repair the parser and its related tests","model":"default","provider":"default","acceptance":["Malformed input is rejected"]}]},{"name":"review","tasks":[{"label":"verify parser","role":"verify","prompt":"Check the parser changes against the supplied acceptance criteria","model":"default","provider":"default","depends_on":[1]}]}]}
 
-Always specify each task's label, prompt, model and provider. Optional fields are role, acceptance, effort, code and depends_on. At most 100 public tasks per call. Phases are barriers - only explicit dependencies transfer results, not phase order. Build all known phases in one call unless scout findings are needed to define later tasks. Automatic workers do not change public indexes
+Group independent tasks in one phase. Put consumers of their results in later phases with explicit dependencies. Phase order alone does not transfer results. Build all known phases in one call unless scout findings are needed to define later tasks. Automatic workers do not change public indexes
 
 Public roles are scout, implement and verify, including user roles based on them. Default role is implement
 Choose scout for independent research, implement for changes and verify for independent checks. Implement starts directly without automatic scout or verify workers. Schedule verify explicitly when review is needed, using dependencies to pass implementation results and acceptance criteria. Handle failed reviews by scheduling bounded fixes and follow-up verification
 
 Give implement one coherent objective, owned paths, known interfaces and nonempty observable acceptance criteria. Parallel implementers must not edit the same files, including tests
 
-For phases with more than three tasks supply a shared brief, with Goal, Shared contracts and a numbered Tasks section covering each worker's ownership, objective, acceptance and dependencies. Runtime supplies the complete brief to each worker
+Use the shared phase brief to align workers on contracts and ownership. Runtime supplies the complete brief to each worker
 
-Isolation defaults to false, so concurrent workers write directly to the project and need disjoint ownership. With isolate=true, runtime allocates Git worktrees, merges dependencies and integrates final results without touching the user checkout. start_from=latest resumes the last published integration, start_from=working starts at checkout HEAD and requires isolation. A separate automatic final integration review gates publication of combined code. Failed task execution or final integration review blocks publication. Workers can not use cd or manage integration themselves
+Concurrent workers sharing the project need disjoint ownership. Choose isolated worktrees when separate branches and integration are needed. Runtime merges dependencies and integrates isolated results without touching the user checkout. A separate automatic final integration review gates publication of combined code. Failed task execution or final integration review blocks publication. Workers can not use cd or manage integration themselves
 
 Read final reports rather than redoing checks. Never accept failed or skipped work silently. Use tasks to inspect progress, not poll to wait. Background delegation suspends main until results or new user input. Answer new user messages without duplicating delegated work, then wait. Do not retry indefinitely, report precise unresolved blockers
 """
