@@ -34,14 +34,7 @@ def test_interactive_does_not_retry_proxy_error_text(tmp_path, monkeypatch):
 def test_headless_does_not_retry_proxy_error_text(monkeypatch):
     """Avoid conversation continuations for proxy failures"""
     monkeypatch.setattr(headless_services, "fire_stop_hooks", lambda **kwargs: (False, ""))
-    events = []
-    ctx = SimpleNamespace(
-        event_handler=SimpleNamespace(
-            emit=lambda *args, **kwargs: events.append(
-                kwargs.get("event", args[0] if args else None)
-            )
-        )
-    )
+    ctx = SimpleNamespace(event_handler=SimpleNamespace(emit=lambda *args, **kwargs: None))
     model = SimpleNamespace(
         canonical_request=ModelRequest(
             messages=(ModelMessage(role="user", content="test"),), system_prompt=""
@@ -60,7 +53,6 @@ def test_headless_does_not_retry_proxy_error_text(monkeypatch):
     ]
     assert continues == [False, False, False, False]
     assert policy.finished == ERROR_TEXT
-    assert not any(getattr(event, "detail", None) == "api_error" for event in events)
 
 
 TRUNCATED_TEXT = "x" * 45_000 + ","
@@ -68,17 +60,12 @@ TRUNCATED_TEXT = "x" * 45_000 + ","
 
 def test_interactive_long_truncated_responses_have_retry_limit():
     assert is_likely_truncated(text=TRUNCATED_TEXT)
-    events = []
     manager = SimpleNamespace(running=lambda: False, drain=lambda: [])
     ctx = SimpleNamespace(
         interrupted=False,
         background_manager=manager,
         has_running_subagents=lambda: False,
-        event_handler=SimpleNamespace(
-            emit=lambda *args, **kwargs: events.append(
-                kwargs.get("event", args[0] if args else None)
-            )
-        ),
+        event_handler=SimpleNamespace(emit=lambda *args, **kwargs: None),
     )
     adapter = SimpleNamespace(
         ctx=ctx,

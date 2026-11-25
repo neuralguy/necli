@@ -39,16 +39,3 @@ def test_tasks_render_readable_rows(monkeypatch, expanded):
     assert ("output-marker" in text) == expanded
     assert ("prompt-marker" in text) == expanded
     assert projection.render_store.items[0].payload["result"]["output"] == result.output
-
-
-def test_tasks_empty_render(monkeypatch):
-    """Show an informative empty state instead of an opening JSON brace"""
-    rendered = []
-    monkeypatch.setattr(target=tool_view, name="print_block", value=lambda *, renderable: rendered.append(renderable))
-
-    with use_cli_projection(projection=CliAgentProjection()):
-        tool_view.show_tool_combined(call=ToolCall(command="tasks", tool_name="tasks", args={}), result=ToolResult(name="tasks", status="ok", output="{}", data={"shell_jobs": [], "subagent_runs": []}))
-
-    output = StringIO()
-    Console(file=output, width=80).print(rendered[0])
-    assert "{" not in output.getvalue()

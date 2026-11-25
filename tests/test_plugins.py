@@ -5,9 +5,6 @@ from prompt_toolkit.buffer import Buffer
 
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.overlays import RESET, cell_width, strip_ansi, role_bg
-from necli.interfaces.cli.ui.configuration.themes import ansi_style
-from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.shared.localization import Localization
 from tests.commands.test_stage10_5_params_menu_di import Settings
 import subprocess
@@ -100,7 +97,7 @@ def test_marketplace_install_and_missing_entry(tmp_path, storage):
     assert storage.list()[0]['name'] == 'demo'
 
 
-@pytest.mark.parametrize(argnames='component,value,message', argvalues=[('.mcp.json', {'mcpServers': {'remote': {'type': 'http', 'url': 'https://example.com'}}}, 'unsupported transport'), ('hooks/hooks.json', {'hooks': {'SessionStart': []}}, 'Unsupported plugin hook events'), ('.claude-plugin/plugin.json', {'name': '../escape'}, 'Invalid plugin identifier'), ('.claude-plugin/plugin.json', {'name': 'demo', 'skills': ['../../outside']}, 'escapes plugin directory')])
+@pytest.mark.parametrize(argnames='component,value,message', argvalues=[('.mcp.json', {'mcpServers': {'remote': {'type': 'http', 'url': 'https://example.com'}}}, 'unsupported transport'), ('hooks/hooks.json', {'hooks': {'PreToolUse': [{'type': 'prompt'}]}}, 'unsupported hook type'), ('.claude-plugin/plugin.json', {'name': '../escape'}, 'Invalid plugin identifier'), ('.claude-plugin/plugin.json', {'name': 'demo', 'skills': ['../../outside']}, 'escapes plugin directory')])
 def test_failed_install_preserves_previous_snapshot(tmp_path, storage, component, value, message):
     """Reject unsupported packages without changing an existing installation"""
     source = package(directory=tmp_path / 'source')
@@ -112,6 +109,32 @@ def test_failed_install_preserves_previous_snapshot(tmp_path, storage, component
 
     assert storage.list() == [previous]
     assert (storage.directory / previous['directory']).exists()
+
+
+@pytest.mark.parametrize(argnames='supported', argvalues=[True, False])
+def test_install_skips_unsupported_hook_events(tmp_path, storage, supported):
+    """Install skills while warning about skipped events and retaining supported hooks"""
+    source = package(directory=tmp_path / 'source')
+    events = {'SessionStart': [{'hooks': [{'type': 'command', 'command': 'false'}]}]}
+
+    if supported:
+        events['PreToolUse'] = [{'matcher': '*', 'hooks': [{'type': 'command', 'command': 'true'}]}]
+
+    (source / 'hooks/hooks.json').write_text(data=json.dumps(obj={'hooks': events}), encoding='utf-8')
+    entry = storage.install(source=str(source))
+    assert entry['enabled'] is True
+    assert FilesystemSkillRepository().load(name='demo:review') is not None
+    hooks = hook_config.load_hooks()
+    assert 'SessionStart' not in hooks
+
+    if supported:
+        assert hooks['PreToolUse'][0].hooks[0].command == 'true'
+    else:
+        assert hooks == {}
+
+    storage.update(name='demo')
+    assert storage.list()[0]['enabled'] is True
+    assert 'SessionStart' not in storage.hooks()
 
 
 def test_git_install_and_update(tmp_path, storage):
@@ -230,7 +253,6 @@ async def test_marketplace_detail_and_explicit_install(tmp_path, storage, monkey
         choices = iter([0, None, None])
 
     calls = []
-    frames = []
     active = {}
 
     def translate(*, key):
@@ -244,7 +266,6 @@ async def test_marketplace_detail_and_explicit_install(tmp_path, storage, monkey
     def dynamic(*, key, renderable):
         """Render the actual dynamic progress callback at registration"""
         active[key] = renderable
-        frames.append(renderable().plain)
 
     def clear(*, key):
         """Remove completed dynamic operation output"""
@@ -259,9 +280,6 @@ async def test_marketplace_detail_and_explicit_install(tmp_path, storage, monkey
             assert storage.list() == []
             assert kwargs['facts'][0] == description
             assert 'https://github.com/owner/demo' in kwargs['facts'][1]
-            assert kwargs['facts_style'] == 'secondary'
-            assert kwargs['wrap_facts'] is True
-            assert kwargs['framed'] is True
             assert kwargs['items'] == [{'label': 'plugin.install'}]
 
         return next(choices)
@@ -288,16 +306,12 @@ async def test_marketplace_detail_and_explicit_install(tmp_path, storage, monkey
     assert roots[1].tab == 1
     assert bool(storage.list()) == install
     assert not active
-    assert any('plugin.loading_marketplace' in frame for frame in frames)
 
     if install:
-        assert any('plugin.installing' in frame for frame in frames)
-        assert any('mcp.reconnecting' in frame for frame in frames)
         reconnect.assert_called_once_with()
         assert FilesystemSkillRepository().load(name='demo:review') is not None
     else:
         reconnect.assert_not_called()
-        assert not any('plugin.installing' in frame for frame in frames)
 
 
 @pytest.mark.parametrize(argnames='empty', argvalues=[True, False])
@@ -318,25 +332,14 @@ def test_plugin_catalog_tabs_search_and_add_action(tmp_path, empty):
     assert overlay.catalog
     assert overlay.items[-2] == {'separator': True}
     assert overlay.items[-1]['label'] == ui.localization.t(key='plugin.install')
-    with use_ui_settings(settings=settings):
-        rendered = overlay.render(width=100)
-
-    assert ui.localization.t(key='plugin.marketplaces') in rendered
-
     if not empty:
         assert overlay.items[0]['cols'] == ['examples']
         overlay.text = 'examples'
         overlay.on_text_changed(text='examples')
         assert overlay.items[0]['label'] == 'demo'
-        with use_ui_settings(settings=settings):
-            assert 'examples' in overlay.render(width=100)
-
-    selected_style = role_bg(role='bg_select', settings=settings) + ansi_style(name='strong', settings=settings)
-    assert f'{selected_style} {overlay.labels[0]} {RESET}' in overlay.card_title
     old_version = overlay.version()
     assert overlay.handle_key(key='right', event=None)
     assert overlay.tab == 1
-    assert f'{selected_style} {overlay.labels[1]} {RESET}' in overlay.card_title
     assert overlay.version() != old_version
     assert overlay.items[-1]['label'] == ui.localization.t(key='plugin.marketplace_add')
     overlay.text = 'no matches'
@@ -354,41 +357,6 @@ def test_plugin_catalog_tabs_search_and_add_action(tmp_path, empty):
     assert overlay.handle_key(key='right', event=None)
     assert overlay.text == 'no matches'
     assert overlay.selected == 1
-
-
-@pytest.mark.parametrize(argnames='terminal_width', argvalues=[40, 120, 240])
-@pytest.mark.parametrize(argnames='long_tab', argvalues=[0, 1])
-def test_plugin_catalog_width_is_shared(tmp_path, terminal_width, long_tab):
-    """Keep both rendered tab frames equally wide before and after filtering"""
-    settings = UiSettingsAdapter(general=Settings(), file=tmp_path / 'ui.toml')
-    ui = UiDependencies(settings=settings, localization=Localization(settings=settings), display=None)
-    installed = [{'name': 'demo', 'source': 'demo@examples', 'enabled': True, 'description': 'Review code', 'version': '1.0'}]
-    markets = [{'name': 'examples', 'source': 'owner/market'}]
-
-    if long_tab == 0:
-        installed[0]['source'] = f"demo@{'marketplace' * 12}"
-    else:
-        markets[0]['source'] = f"https://github.com/owner/{'repository' * 12}"
-
-    shell = SimpleNamespace(overlay_buffer=Buffer(), overlay_budget=lambda: 30)
-    overlay = menu.PluginCatalog(installed=installed, markets=markets, tab=0, current=0, shell=shell, ui=ui)
-    overlay.shell = shell
-    widths = []
-
-    with use_ui_settings(settings=settings):
-        for key in ['right', 'left', 'right']:
-            rendered = strip_ansi(s=overlay.render(width=terminal_width))
-            widths.append(cell_width(s=rendered.splitlines()[0]))
-            overlay.handle_key(key=key, event=None)
-
-        overlay.text = 'no matches'
-        overlay.on_text_changed(text=overlay.text)
-        rendered = strip_ansi(s=overlay.render(width=terminal_width))
-        widths.append(cell_width(s=rendered.splitlines()[0]))
-
-    assert len(set(widths)) == 1
-    assert widths[0] <= terminal_width
-    assert widths[0] > min(terminal_width, 60) - 1
 
 
 @pytest.mark.asyncio

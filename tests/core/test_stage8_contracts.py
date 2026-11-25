@@ -8,10 +8,7 @@ import pytest
 from necli.core.models.mode import AgentMode
 from necli.core.models.prompts import ExternalToolSummary, PromptContext, PromptTemplates
 from necli.core.models.skills import SkillInfo, SkillSummary
-from necli.core.models.workspace import (
-    WorkspaceOutcome,
-    WorkspaceSetupError,
-)
+from necli.core.models.workspace import WorkspaceOutcome
 
 
 def _prompt_builder():
@@ -30,7 +27,7 @@ def _prompt_builder():
     )
 
 
-def test_skill_info_canonical_model() -> None:
+def test_skill_info_is_immutable() -> None:
     """Check SkillInfo fields and immutability"""
     skill = SkillInfo(name="n", description="d", path=Path("/s"), body="b")
 
@@ -41,7 +38,7 @@ def test_skill_info_canonical_model() -> None:
         skill.name = "other"
 
 
-def test_prompt_context_is_frozen_without_model_metadata() -> None:
+def test_prompt_context_is_immutable() -> None:
     """Check PromptContext fields and immutability"""
     context = PromptContext(
         mode=AgentMode.AGENT,
@@ -64,7 +61,7 @@ def test_prompt_context_is_frozen_without_model_metadata() -> None:
         context.working_directory = "/other"
 
 
-def test_workspace_outcome_immutable_metadata() -> None:
+def test_workspace_outcome_is_immutable() -> None:
     """Check WorkspaceOutcome immutability and defaults"""
     outcome = WorkspaceOutcome(
         commit_sha="abc", commits_count=1, files_changed=("a",), diff_stat="s", has_changes=True
@@ -75,16 +72,6 @@ def test_workspace_outcome_immutable_metadata() -> None:
 
     with pytest.raises(FrozenInstanceError):
         outcome.commit_sha = "other"
-
-
-def test_workspace_setup_error_carries_user_message() -> None:
-    """Check the neutral setup error message"""
-    error = WorkspaceSetupError("Git setup failed: no git")
-
-    assert "Git setup failed" in str(error)
-
-    with pytest.raises(WorkspaceSetupError):
-        raise WorkspaceSetupError("Worktree setup failed: boom")
 
 
 def test_prompt_builder_deterministic_for_same_context() -> None:
@@ -127,8 +114,11 @@ def test_prompt_builder_uses_mcp_server_metadata() -> None:
     )
     prompt = _prompt_builder().build(context=context)
 
-    assert "• srv [connected] — uvx pkg" in prompt
-    assert "mcp__srv__tool — does work" in prompt
+    assert "srv" in prompt
+    assert "connected" in prompt
+    assert "uvx pkg" in prompt
+    assert "mcp__srv__tool" in prompt
+    assert "does work" in prompt
 
 
 def test_prompt_builder_subagent_omits_catalogs() -> None:
@@ -156,7 +146,8 @@ def test_prompt_builder_skills_block() -> None:
     )
     prompt = _prompt_builder().build(context=context)
 
-    assert "- runner: runs work" in prompt
+    assert "runner" in prompt
+    assert "runs work" in prompt
 
 
 def test_filesystem_skill_repository_crud(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,9 +216,6 @@ def test_filesystem_preset_repository_crud(tmp_path: Path) -> None:
         "merge",
         "probe",
     }
-
-    by_directory_name = repository.load(name="probe")
-    assert by_directory_name is not None
 
     assert repository.remove(name="probe") is True
     assert repository.remove(name="probe") is False

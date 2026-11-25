@@ -8,6 +8,7 @@ from rich.text import Text
 from necli.core.models.agent_events import NativeToolProgress, StreamChunkReceived, StreamLifecycleEvent
 from necli.application.agent.stream_parser import _clean_display_text
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
+from necli.interfaces.cli.ui.agent.render_store import RenderStore
 from necli.interfaces.cli.ui.agent.stream_blocks import BlockStreamer
 from necli.interfaces.cli.ui.agent.stream_view import render_live_group, render_partial_tool, render_reasoning_panel
 from necli.interfaces.cli.ui.agent.tool_view import print_block, spinner_frames
@@ -95,6 +96,24 @@ class StreamProjection:
             else:
                 self.native_tools[event.index] = event
             self._render_live()
+
+    def snapshot_history(self) -> RenderStore:
+        """Snapshot static history without duplicating the active stream areas"""
+        store = RenderStore()
+
+        for item in self.projection.render_store.items:
+            if item is self.reasoning_item and not self.reasoning_printed:
+                continue
+
+            store.items.append(item)
+
+        if self.block_streamer._emitted_blocks:
+            store.add_assistant_block(
+                text="\n\n".join(self.block_streamer._emitted_blocks),
+                message_num=self._message_index,
+            )
+
+        return store
 
     def _start(self, *, preserve_reasoning: bool = False) -> None:
         """Reset response rendering while retaining reasoning on preview resets"""

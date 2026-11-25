@@ -104,7 +104,7 @@ class BackgroundTaskView:
         self.shell = None
         shell.detach_rows(key=f"background-{self.job.id}")
 
-        if finished and self.job.deliver_result:
+        if finished and (self.job.deliver_result or self.job.status == "cancelled"):
             if self.job.status == "done":
                 status = "ok"
             else:

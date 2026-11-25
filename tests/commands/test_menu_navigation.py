@@ -24,7 +24,7 @@ def test_nested_display_menu_restores_each_level_and_resets_on_reopen(bound_ui_s
     async def run_overlay(overlay):
         """Apply keyboard input to the real overlay and capture its starting cursor"""
         assert isinstance(overlay, CardMenu)
-        selected.append((overlay.card_title, overlay.selected))
+        selected.append(overlay.selected)
         overlay.future = asyncio.get_running_loop().create_future()
 
         for key in next(keys):
@@ -43,15 +43,12 @@ def test_nested_display_menu_restores_each_level_and_resets_on_reopen(bound_ui_s
         await display.full_blocks_interactive(services=services, ui=ui, shell=shell)
 
     asyncio.run(main=navigate())
-    assert selected == [
-        ("ui.title", 0), ("display.title", 0), ("display.full", 0),
-        ("display.title", 1), ("ui.title", 2), ("display.title", 0),
-    ]
+    assert selected == [0, 0, 0, 1, 2, 0]
 
 
 @pytest.mark.parametrize("current, expected", [(None, 2), (-1, 0), (2, 3), (3, 4)])
 def test_provider_selector_restores_provider_and_action_rows(monkeypatch, bound_ui_settings, current, expected):
-    """Restore provider indices including separate OAuth account rows"""
+    """Restore provider and action indices with one row per provider"""
     providers = [
         SimpleNamespace(descriptor=SimpleNamespace(
             id="oauth", name="OAuth", capabilities=SimpleNamespace(auth_kind="oauth", usage_reporting=True),
@@ -65,8 +62,9 @@ def test_provider_selector_restores_provider_and_action_rows(monkeypatch, bound_
         ))
 
     services = SimpleNamespace(providers=SimpleNamespace(usage=lambda **kwargs: SimpleNamespace(values={})))
-    ui = Mock(spec=UiDependencies)
-    ui.localization = Localization(settings=SimpleNamespace(get=lambda *, key, default=None: default))
+    ui = UiDependencies(
+        settings=bound_ui_settings, localization=Localization(settings=bound_ui_settings), display=Mock(),
+    )
     positions = []
 
     async def run_panel(**kwargs):
@@ -75,8 +73,9 @@ def test_provider_selector_restores_provider_and_action_rows(monkeypatch, bound_
         return None
 
     monkeypatch.setattr(target=api, name="_run_panel", value=run_panel)
-    asyncio.run(main=api._provider_menu(
+    result = asyncio.run(main=api._provider_menu(
         providers=providers, active_api="first", current=current, services=services,
         shell=Mock(), ui=ui,
     ))
     assert positions == [expected]
+    assert result is None

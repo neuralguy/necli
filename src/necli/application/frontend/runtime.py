@@ -74,7 +74,6 @@ class FrontendRuntimeService:
         conversation = self._agent_run.runtime.model_gateway.open(selection=selection)
         conversation.session.messages = list(api_session.messages)
         conversation.session.request_count = api_session.request_count
-        conversation.session.image_fallback = api_session.image_fallback
         conversation.session.image_description_cache = dict(api_session.image_description_cache)
         self._agent_run.replace_conversation(conversation=conversation)
         self._agent_run.model = selection

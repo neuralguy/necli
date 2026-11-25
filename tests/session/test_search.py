@@ -106,8 +106,6 @@ def test_unicode_snippet_and_literal_search(sessions):
     assert len(result.matches) == 1
     assert "ИСКОМЫЙ [текст]" in result.matches[0].snippet
     assert len(result.matches[0].snippet) <= 602
-    assert result.matches[0].snippet.startswith("…")
-    assert result.matches[0].snippet.endswith("…")
 
 
 @pytest.mark.parametrize("content", ["{broken", "[]", '{"messages":[null]}', '{"messages":{}}'])

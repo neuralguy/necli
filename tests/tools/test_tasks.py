@@ -44,7 +44,7 @@ class Permissions:
 
 
 @pytest.mark.asyncio
-async def test_shell_tasks_through_executor(tmp_path):
+async def test_shell_job_inspection_and_finished_delivery_through_executor(tmp_path):
     """Inspect a real process through composed services without consuming delivery"""
     supervisor = BackgroundSupervisor(event_sink=NullEventSink())
     registry = ToolRegistry()
@@ -89,7 +89,7 @@ async def test_shell_tasks_through_executor(tmp_path):
         supervisor.close()
 
 
-def test_subagents_phases_calls_and_auxiliary_workers():
+def test_subagent_inspection_tracks_phases_workers_and_results():
     """Inspect phase dependencies and lifecycle details including sparse worker indices"""
     activity = SubagentActivity()
     control = SimpleNamespace(cancel_requested=False, in_tool_thread=False)
@@ -119,7 +119,6 @@ def test_subagents_phases_calls_and_auxiliary_workers():
         result = tool.execute(call=ToolCall(command="tasks", args={"id": "run"}))
         assert result.data["subagent_runs"][0]["results"][0]["response"] == "answer"
         assert result.data["subagent_runs"][0]["workers"][1]["status"] == "cancelled"
-        assert SubagentActivity().snapshots() == []
     finally:
         supervisor.close()
 

@@ -251,9 +251,8 @@ def test_after_tools_runs_after_appended_results_and_stops_before_next_request()
     )
 
     _kind, executed_calls = events[1]
-    hook_kind, hook_response, hook_calls, hook_results = events[3]
+    _, hook_response, hook_calls, hook_results = events[3]
     assert [event[0] for event in events] == ["assistant", "execute", "append", "policy"]
-    assert hook_kind == "policy"
     assert hook_response is response
     assert hook_calls is executed_calls
     assert hook_results is events[2][1]
@@ -383,11 +382,6 @@ def test_stream_request_preserves_events_and_tool_identity() -> None:
         "cache_read_tokens": 1,
     }
     assert result.response.response_metadata == {"autoprune": True}
-    assert result.response.usage_metadata == {
-        "input_tokens": 4,
-        "output_tokens": 3,
-        "cache_read_tokens": 1,
-    }
 
 
 def test_stream_request_reports_failed_and_incomplete() -> None:

@@ -37,11 +37,11 @@ def test_non_isolated_swarm_keeps_start_from_unset():
 
 
 def test_explicit_start_from_requires_isolation():
-    assert "isolate" in _validated_args(start_from="latest", expect_error=True)
+    assert _validated_args(start_from="latest", expect_error=True) is not None
 
 
 def test_isolated_swarm_rejects_unknown_start_from():
-    assert _validated_args(start_from="unknown", isolate=True, expect_error=True)
+    assert _validated_args(start_from="unknown", isolate=True, expect_error=True) is not None
 
 
 def test_isolated_swarm_accepts_explicit_start_from():

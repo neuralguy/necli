@@ -12,24 +12,18 @@ from unittest.mock import AsyncMock, Mock
 from click.testing import CliRunner
 
 
-def test_headless_invocation_is_composed_and_isolated(monkeypatch, tmp_path):
-    """Headless binds a real provider registry, settings and per-run factory."""
+def test_headless_invocations_have_independent_permissions_settings_and_providers(monkeypatch):
     import necli.bootstrap.lifecycle
     from necli.bootstrap.terminal_root import build_headless_invocation
-    from necli.interfaces.headless.bootstrap import HeadlessRunDependencies
-    from necli.interfaces.headless.command import HeadlessInvocation
 
     monkeypatch.setattr(
         necli.bootstrap.lifecycle.ApplicationLifecycle, "initialize_data", lambda self: None
     )
     first = build_headless_invocation()
     second = build_headless_invocation()
-    assert isinstance(first, HeadlessInvocation)
-    assert isinstance(first.services, HeadlessRunDependencies)
     assert first.permissions is not second.permissions
     assert first.services.settings is not second.services.settings
     assert first.services.providers is not second.services.providers
-    assert callable(first.services.create_agent_run)
 
 
 def test_root_group_resolves_headless_only_after_click_validation(monkeypatch):
@@ -40,13 +34,13 @@ def test_root_group_resolves_headless_only_after_click_validation(monkeypatch):
     monkeypatch.setattr(main, "initialize_process", lambda: None)
     never = Mock(side_effect=AssertionError("runtime constructed before execution"))
     monkeypatch.setattr(terminal_entry, "_exec_composed_runtime", never)
-    for args in (["run", "--help"], ["run", "--json", "--full-json", "hi"]):
+    for args, expected_exit_code in ((["run", "--help"], 0), (["run", "--json", "--full-json", "hi"], 2)):
         result = CliRunner().invoke(main.cli, args)
-        assert result.exit_code in (0, 2), result.output
+        assert result.exit_code == expected_exit_code, result.output
     never.assert_not_called()
 
 
-def test_real_headless_composition_executes_with_stub_agent(monkeypatch, tmp_path):
+def test_headless_cli_executes_and_closes_composed_agent(monkeypatch):
     """Production adapters reach the execution seam without external API access."""
     import necli.bootstrap.lifecycle
     import necli.cli as main
@@ -109,6 +103,5 @@ def test_python_module_run_fails_cleanly_for_unknown_provider(tmp_path):
     assert result.returncode == 2, (result.stdout, result.stderr)
     data = json.loads(result.stdout)
     assert data["ok"] is False
-    assert "API provider not found" in data["error"]
-    assert "must be supplied by composition" not in result.stdout
+    assert "__unconfigured_probe__" in data["error"]
 

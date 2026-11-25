@@ -43,7 +43,7 @@ from necli.interfaces.cli.ui.agent import tool_view
         ),
     ],
 )
-def test_nearest_structure(source, suffix, before, after):
+def test_patch_context_selects_nearest_enclosing_structure(source, suffix, before, after):
     """Select a compact expression or the nearest enclosing block"""
     changes, changed, added, removed = _build_patch_changes(
         original=source, modified=source.replace("10", "20"), suffix=suffix
@@ -136,6 +136,7 @@ def test_insertion_and_deletion_inside_block(reverse):
 def test_context_free_changes_remain_context_free(original, modified, suffix):
     """Preserve context-free previews for comments, docstrings, declarations and text"""
     changes = _build_patch_changes(original=original, modified=modified, suffix=suffix)[0]
+    assert changes
 
     for change in changes:
         assert change["before_lines"] == []

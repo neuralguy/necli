@@ -86,8 +86,8 @@ def make_context(*, tmp_path):
     return context, events
 
 
-def test_request_preserves_canonical_fields_and_terminal_authority(tmp_path):
-    """Check complete request fidelity and authoritative canonical terminal fields"""
+def test_request_forwards_canonical_fields_and_completed_overrides_stale_metadata(tmp_path):
+    """Check the canonical request passes through unchanged and Completed fields win over stale metadata"""
     context, events = make_context(tmp_path=tmp_path)
     call = ToolCall(
         command="echo done", tool_name="shell", args={"command": "echo done"}, id="native-id"
@@ -159,8 +159,8 @@ def test_request_preserves_canonical_fields_and_terminal_authority(tmp_path):
     assert len([event for event in events if isinstance(event, ModelResponseReceived)]) == 1
 
 
-def test_send_normalizes_missing_finish_reason(tmp_path):
-    """Check the response tuple reports an empty stop reason without metadata"""
+def test_send_reports_empty_finish_reason_when_completion_has_none(tmp_path):
+    """Check the send tuple reports an empty finish reason without an incomplete flag"""
     context, _events = make_context(tmp_path=tmp_path)
     source = ScriptedConversation(
         scripts=[
@@ -178,19 +178,21 @@ def test_send_normalizes_missing_finish_reason(tmp_path):
         model="sample",
         ctx=context,
     )
-    response = asyncio.run(adapter.send())
-    assert response[0] == "done"
-    assert response[6] == ""
-    assert response[7] is False
+    content, _inline_results, _inline_keys, _usage, _calls, _reasoning, finish_reason, incomplete = (
+        asyncio.run(adapter.send())
+    )
+    assert content == "done"
+    assert finish_reason == ""
+    assert incomplete is False
     assert source.closed == [0]
 
 
 @pytest.mark.parametrize("speculative", [False, True])
 @pytest.mark.parametrize("fatal", [False, True])
-def test_kernel_stream_execution_uses_current_round_state(
+def test_kernel_rounds_use_fresh_execution_state_and_stop_on_fatal(
     tmp_path, monkeypatch, speculative, fatal
 ):
-    """Exercise real kernel, live stream, and executor across fresh tool rounds"""
+    """Each tool round reads fresh adapter state and fatal tool results stop the kernel"""
     context, events = make_context(tmp_path=tmp_path)
     first = ToolCall(
         command="echo first", tool_name="shell", args={"command": "echo first"}, id="first"
@@ -301,8 +303,8 @@ def test_kernel_stream_execution_uses_current_round_state(
 
 @pytest.mark.parametrize("failed_event", [False, True])
 @pytest.mark.parametrize("failure", [RuntimeError("transport"), asyncio.CancelledError()])
-def test_adapter_closes_failed_and_cancelled_streams(tmp_path, failure, failed_event):
-    """Check errors and cancellation preserve identity and close the iterator"""
+def test_stream_failures_propagate_unchanged_and_close_iterator(tmp_path, failure, failed_event):
+    """Transport errors and cancellation propagate by identity and close the iterator"""
     context, _events = make_context(tmp_path=tmp_path)
     terminal = failure
 
@@ -328,8 +330,8 @@ def test_adapter_closes_failed_and_cancelled_streams(tmp_path, failure, failed_e
     asyncio.run(scenario())
 
 
-def test_adapter_joins_speculative_tasks_on_failure(tmp_path, monkeypatch):
-    """Check speculative tool tasks are joined before a transport error escapes"""
+def test_stream_failure_cancels_and_drains_active_speculative_tasks(tmp_path, monkeypatch):
+    """A stream failure cancels running speculative tool tasks and awaits their finalizers"""
     context, _events = make_context(tmp_path=tmp_path)
     started = asyncio.Event()
     finalized = []

@@ -3,10 +3,8 @@ from io import StringIO
 
 import pytest
 from rich.console import Console
-from rich.text import Text
 
 from necli.interfaces.cli.ui.agent import stream_view
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 
 
 pytestmark = pytest.mark.usefixtures("bound_ui_settings")
@@ -15,8 +13,7 @@ pytestmark = pytest.mark.usefixtures("bound_ui_settings")
 @pytest.mark.parametrize("live", [False, True])
 @pytest.mark.parametrize("expanded", [False, True])
 @pytest.mark.parametrize("width", [40, 80])
-def test_reasoning_has_only_content(monkeypatch, live, expanded, width):
-    """Render styled compact thoughts or full thoughts without a heading"""
+def test_reasoning_expansion_controls_visible_content(monkeypatch, live, expanded, width):
     monkeypatch.setattr(
         stream_view, "is_block_full", lambda **kwargs: expanded,
     )
@@ -33,32 +30,16 @@ def test_reasoning_has_only_content(monkeypatch, live, expanded, width):
     output = StringIO()
     console = Console(file=output, width=width, height=24, color_system=None)
     console.print(rendered)
-    rows = output.getvalue().strip().splitlines()
+    rows = output.getvalue().rstrip("\n").splitlines()
 
     if expanded or width > 40:
         assert "First thought" in rows[0]
 
-    assert "Thinking" not in output.getvalue()
-    assert "Размышление" not in output.getvalue()
-    assert rows[0].startswith(ui_for_render().get(path="symbols.thinking_emoji") + " ")
-    assert "⎿" not in output.getvalue()
-
     if expanded:
-        assert len(rows) > 1
         assert "Final thought" in output.getvalue()
     else:
         assert len(rows) == 1
         assert "Final thought" not in output.getvalue()
-        assert "ctrl+o" in rows[0].lower()
-
-        if live:
-            rendered = rendered.renderables[0]
-
-        assert isinstance(rendered, Text)
-        assert any(
-            span.style == ui_for_render().get(path="styles.thought")
-            for span in rendered.spans
-        )
 
 
 @pytest.mark.parametrize("text", ["", " \n "])

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
 
 
-def test_ui_defaults_are_not_deep_copied_for_each_color_read(tmp_path: Path, monkeypatch):
+def test_color_reads_reuse_base_configuration_and_defaults_are_isolated(tmp_path: Path, monkeypatch):
     general = SimpleNamespace(get=lambda *, key, default=None: default, set_value=lambda **kw: None)
     settings = UiSettingsAdapter(general=general, file=tmp_path / "ui.toml")
     original = settings._read
@@ -27,13 +27,11 @@ def test_ui_defaults_are_not_deep_copied_for_each_color_read(tmp_path: Path, mon
     assert settings.get(key="ui.defaults")["colors"]["fg_primary"] != "mutated"
 
 
-def test_theme_file_changes_are_visible_on_next_read(tmp_path: Path):
+def test_theme_setting_update_is_visible_on_next_read(tmp_path: Path):
     general = SimpleNamespace(get=lambda *, key, default=None: default, set_value=lambda **kw: None)
     settings = UiSettingsAdapter(general=general, file=tmp_path / "ui.toml")
-    original = settings.get(key="colors.fg_primary")
     settings.set_value(key="colors.fg_primary", value="#123456")
     assert settings.get(key="colors.fg_primary") == "#123456"
-    assert original != "#123456"
 
 
 def test_dynamic_ansi_renders_once_per_frame_and_refreshes_next_frame():
@@ -75,7 +73,7 @@ def test_dynamic_ansi_renders_once_per_frame_and_refreshes_next_frame():
     assert "updated" in instance._dynamic_ansi()
 
 
-def test_streaming_markdown_reuses_closed_prefix_and_keeps_all_blocks(monkeypatch):
+def test_streaming_markdown_preserves_all_blocks_across_partial_updates(monkeypatch):
     from io import StringIO
     from rich.console import Console
     from necli.interfaces.cli.ui.agent import stream_blocks

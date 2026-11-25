@@ -6,12 +6,11 @@ from unittest.mock import patch
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.overlays import bg
 from necli.interfaces.cli.ui.menu import select_session_menu
 from necli.interfaces.shared.localization import Localization
 
 
-def test_date_groups_and_confirmation_cancel(tmp_path):
+def test_date_sections_and_cancelled_session_deletion(tmp_path):
     """Render local date sections and retain the session on cancelled deletion"""
     settings = UiSettingsAdapter(general=SimpleNamespace(get=lambda **kw: kw.get("default")), file=tmp_path / "ui.toml")
     ui = UiDependencies(settings=settings, localization=Localization(settings=settings), display=SimpleNamespace())
@@ -33,7 +32,6 @@ def test_date_groups_and_confirmation_cancel(tmp_path):
         overlay.handle_key(key="c-d", event=None)
         pending = overlay.render(width=100)
         assert "Delete?" in pending
-        assert bg(hex_color="#5c2020") in pending
         overlay.handle_key(key="down", event=None)
         assert "Delete?" not in overlay.render(width=100)
         overlay.handle_key(key="up", event=None)

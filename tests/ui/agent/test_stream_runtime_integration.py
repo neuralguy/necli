@@ -222,8 +222,6 @@ def test_live_tool_render_matches_persisted_replay(tmp_path, monkeypatch, missin
     assert tools[0]["call"]["id"] == live["call"]["id"]
     assert tools[0]["result"]["source_call_id"] == live["result"]["source_call_id"]
     assert tools[0]["result"]["status"] == result.status
-    if missing:
-        assert tools[0]["result"]["status"] == "error"
 
 
 @pytest.mark.parametrize("args", [

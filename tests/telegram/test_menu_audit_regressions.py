@@ -52,7 +52,7 @@ def test_stale_model_callback_cannot_activate_or_add_route():
     asyncio.run(run())
 
 
-def test_confirmation_cancel_and_model_confirm():
+def test_model_removal_cancel_and_confirm():
     async def run():
         model = SimpleNamespace(model_id='a', display_name='A', input_price=0, output_price=0, context_window=1000)
         provider = SimpleNamespace(models=[model], descriptor=SimpleNamespace(name='P'))
@@ -139,7 +139,7 @@ def test_route_picker_back_restores_routes_and_clears_mode(monkeypatch):
 
 
 @pytest.mark.parametrize('kind', ['router', 'credential'])
-def test_other_removals_confirm_and_cancel(kind, monkeypatch):
+def test_router_and_credential_removal_confirm_and_cancel(kind, monkeypatch):
     async def run():
         delete = AsyncMock()
         detail = AsyncMock()
@@ -204,7 +204,7 @@ def test_numeric_correction_retains_other_fields(monkeypatch):
     asyncio.run(run())
 
 
-def test_parameter_reprompts(monkeypatch):
+def test_temperature_reprompts_on_invalid_input(monkeypatch):
     async def run():
         ask = AsyncMock(side_effect=['wrong', '1.5'])
         monkeypatch.setattr('necli.interfaces.telegram.parameters.ask_value', ask)

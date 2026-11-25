@@ -27,7 +27,7 @@ def test_autoprune_events_do_not_render_static_status(feature):
     presenter._render_status.assert_not_called()
 
 
-def test_other_notices_still_render(monkeypatch):
+def test_unrelated_notices_render_status(monkeypatch):
     """Preserve static output for unrelated application notices"""
     monkeypatch.setattr(
         target=presenter_module,
@@ -38,4 +38,3 @@ def test_other_notices_still_render(monkeypatch):
     presenter._render_status = Mock()
     presenter._render_notice(event=AgentNotice(code="help.reflect", parameters={}))
     presenter._render_status.assert_called_once()
-    assert presenter._render_status.call_args.kwargs["event"].message == "help.reflect"

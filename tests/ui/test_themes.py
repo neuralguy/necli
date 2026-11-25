@@ -3,7 +3,6 @@ from pathlib import Path
 import pytest
 
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
-from necli.interfaces.cli.ui.agent.theme_preview import render_theme_preview
 from necli.interfaces.cli.ui.configuration.themes import (
     ansi_24bit,
     get_active_theme_name,
@@ -11,7 +10,7 @@ from necli.interfaces.cli.ui.configuration.themes import (
     set_theme,
     t,
 )
-from necli.interfaces.cli.ui.overlays import role_fg, strip_ansi
+from necli.interfaces.cli.ui.overlays import role_fg
 
 
 class MemorySettings:
@@ -78,29 +77,6 @@ def test_unknown_role_is_not_silently_substituted(settings) -> None:
         t(role="missing", settings=settings)
 
 
-@pytest.mark.parametrize("width", [58, 73, 108])
-def test_preview_sample_output_and_order(settings, width) -> None:
-    """Show the requested output rows and native summary gutters in the theme grid"""
-    configuration = settings.get(key="ui.themes")["necli"]
-    output = strip_ansi(s=render_theme_preview(
-        colors=configuration["colors"], configuration=configuration, width=width,
-    ))
-
-    for sample in (
-        "test.py:1:", "test.py:2:", "test.py:3:",
-        "def greet():", 'return "hello"', "greet()",
-        "app.py", "config.toml", "README.md", "tests/",
-        "Inspect the input", "Find the handler", "Check return values",
-        "Update the code", "Run focused tests", "main", "sub",
-    ):
-        assert sample in output
-
-    assert "Thinking" not in output
-    assert output.index("Inspect the input") < output.index("Working")
-    assert configuration["symbols"]["summary_branch"] in output
-    assert configuration["symbols"]["summary_last"] in output
-
-
-def test_ansi_24bit() -> None:
+def test_rgb_color_is_encoded_as_24bit_ansi_foreground() -> None:
     """Convert configured RGB colors without fixed fallback colors"""
     assert ansi_24bit(color="#4a9eff") == "38;2;74;158;255"

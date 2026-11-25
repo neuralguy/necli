@@ -72,9 +72,7 @@ def test_runtime_worker_binds_production_invocation_with_original_program_name(m
     assert "NECLI_ORIGINAL_ARGV0" not in os.environ
 
 
-
-
-def test_main_run_in_subprocess_returns_stable_json_failure(tmp_path):
+def test_process_boundary_returns_json_error_for_unconfigured_api(tmp_path):
     """Production entry crosses into the worker, preserving stdout and exit code."""
     result = subprocess.run(
         [
@@ -84,7 +82,7 @@ def test_main_run_in_subprocess_returns_stable_json_failure(tmp_path):
             "run",
             "--json",
             "--api",
-            "__checkpoint60_unconfigured__",
+            "__unconfigured_api__",
             "probe",
         ],
         cwd=tmp_path,
@@ -100,5 +98,5 @@ def test_main_run_in_subprocess_returns_stable_json_failure(tmp_path):
         timeout=25,
     )
     assert result.returncode == 2, (result.stdout, result.stderr)
-    assert json.loads(result.stdout)["error"].endswith("__checkpoint60_unconfigured__")
+    assert json.loads(result.stdout)["error"].endswith("__unconfigured_api__")
 

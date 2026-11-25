@@ -15,7 +15,7 @@ from necli.interfaces.cli.ui.submissions import SUBMIT_EOF, SUBMIT_SLASH
 
 @pytest.mark.parametrize(argnames="command", argvalues=["/plugin", "/plugin list"])
 @pytest.mark.asyncio
-async def test_plugin_opens_while_agent_is_busy(command):
+async def test_plugin_commands_dispatch_immediately_without_changing_pending_input(command):
     """Route plugin management immediately without changing pending input"""
     submissions = asyncio.Queue()
     queue = SimpleNamespace(busy=True, pending=["waiting input"], submit_slash=Mock())
@@ -41,7 +41,7 @@ async def test_plugin_opens_while_agent_is_busy(command):
 
 @pytest.mark.parametrize(argnames="busy", argvalues=[False, True])
 @pytest.mark.asyncio
-async def test_plugin_instruction_uses_serial_agent_queue(monkeypatch, busy):
+async def test_plugin_instruction_is_queued_without_running_an_agent_turn(monkeypatch, busy):
     """Queue expanded instructions through the immediate dispatch boundary"""
     run_turn = AsyncMock()
     queue = AgentQueue(

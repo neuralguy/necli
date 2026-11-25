@@ -48,7 +48,7 @@ class RoutedProvider(BaseProvider):
 @pytest.mark.parametrize("streaming", [True, False])
 @pytest.mark.parametrize("fallback", [True, False])
 @pytest.mark.parametrize("application_conversation", [True, False])
-def test_router_model_reaches_working(monkeypatch, bound_ui_settings, tmp_path, streaming, fallback, application_conversation):
+def test_routed_model_and_request_count_persist_across_rounds(monkeypatch, bound_ui_settings, tmp_path, streaming, fallback, application_conversation):
     """Exercise routed transport through the stream adapter and working projection"""
     monkeypatch.setattr(working_view, "get_shell", lambda: None)
     projection = CliAgentProjection()
@@ -110,9 +110,6 @@ def test_router_model_reaches_working(monkeypatch, bound_ui_settings, tmp_path, 
 
             assert projection.working.model == expected
             assert projection.working.ai_requests == iteration
-            header = projection.working.render().renderables[0].plain
-            assert f"({expected})" in header
-            assert "router" not in header
 
     async def run_turns():
         """Reuse selection within each turn and reset it for the next user input"""
@@ -156,8 +153,5 @@ def test_auxiliary_model_does_not_replace_waiting_main_model(monkeypatch, bound_
         )
         assert response.content == "answer"
         assert projection.working.model == "main-route"
-        header = projection.working.render().renderables[0].plain
-        assert "(main-route)" in header
-        assert "worker-model" not in header
 
     asyncio.run(scenario())

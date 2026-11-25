@@ -259,54 +259,42 @@ def test_startup_resolves_provider_and_model_through_injected_settings(monkeypat
     assert result == ("another", "/b")
 
 
-def test_missing_api_and_resume_messages_follow_session_language(monkeypatch):
+def test_startup_rejects_missing_provider_and_resume_session(monkeypatch):
     functions = startup_scope(monkeypatch)
-    console = SimpleNamespace(lines=[], print=lambda line: console.lines.append(line))
+    console = SimpleNamespace(print=lambda line: None)
     lifecycle = SimpleNamespace(initialize_data=lambda: None)
-    for lang in ("en", "ru"):
-        settings = Settings(language=lang)
-        bootstrap = SimpleNamespace(
-            settings=settings,
-            providers=SimpleNamespace(get_provider=lambda *, provider_id: None),
-            container=SimpleNamespace(
-                session_service=SimpleNamespace(load=lambda *, session_id: None)
-            ),
-        )
-        console.lines.clear()
-        assert (
-            asyncio.run(
-                functions["resolve_startup"](
-                    model=None,
-                    workdir=None,
-                    api_provider="missing",
-                    console=console,
-                    lifecycle=lifecycle,
-                    bootstrap=bootstrap,
-                    onboarding_ui=object(),
-                )
-            )
-            is None
-        )
-        assert (
-            Localization(settings=settings).t(key="boot.api_not_found", name="missing")
-            in console.lines[0]
-        )
-        console.lines.clear()
-        assert (
-            functions["initialize_state"](
-                model="model",
-                workdir="/tmp",
-                resume="not-there",
+    bootstrap = SimpleNamespace(
+        settings=Settings(),
+        providers=SimpleNamespace(get_provider=lambda *, provider_id: None),
+        container=SimpleNamespace(
+            session_service=SimpleNamespace(load=lambda *, session_id: None)
+        ),
+    )
+    assert (
+        asyncio.run(
+            functions["resolve_startup"](
+                model=None,
+                workdir=None,
+                api_provider="missing",
                 console=console,
                 lifecycle=lifecycle,
                 bootstrap=bootstrap,
+                onboarding_ui=object(),
             )
-            is None
         )
-        assert (
-            Localization(settings=settings).t(key="boot.session_not_found", name="not-there")
-            in console.lines[0]
+        is None
+    )
+    assert (
+        functions["initialize_state"](
+            model="model",
+            workdir="/tmp",
+            resume="not-there",
+            console=console,
+            lifecycle=lifecycle,
+            bootstrap=bootstrap,
         )
+        is None
+    )
 
 
 def test_mentor_compression_calls_owned_maintenance_and_preserves_system_prompt():

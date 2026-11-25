@@ -19,7 +19,7 @@ class FakeTokenCounter:
         return len(text)
 
 
-def test_session_service_uses_explicit_pricing_and_token_counter(tmp_path: Path) -> None:
+def test_restored_session_uses_supplied_token_counter(tmp_path: Path) -> None:
     """Exercise session save and restore through the JSON repository"""
     pricing = FakePricing()
     token_counter = FakeTokenCounter()

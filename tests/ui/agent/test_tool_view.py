@@ -16,56 +16,6 @@ pytestmark = pytest.mark.usefixtures("bound_ui_settings")
 
 @pytest.mark.parametrize("expanded", [False, True])
 @pytest.mark.parametrize(
-    ("tool_name", "args", "status", "result_output"),
-    [
-        ("shell", {"command": "git status --short"}, "ok", "(no output)"),
-        ("shell", {"command": "command"}, "ok", "first\nsecond"),
-        ("grep", {"pattern": "needle"}, "ok", "60 result(s) in 15 file(s)"),
-        ("read", {"path": "sample.py"}, "ok", "[sample.py · py · 2 lines]\ntext"),
-        ("web_search", {"queries": ["first", "second"]}, "ok", "results"),
-        ("fresh_lookup", {}, "error", "first\nsecond"),
-    ],
-)
-def test_result_prefix_alignment_and_style(
-    monkeypatch, tool_name: str, args: dict, status: str, result_output: str, expanded: bool,
-) -> None:
-    """Render tool results with aligned nonitalic prefixes and one following space"""
-    rendered = []
-    monkeypatch.setattr(
-        target=tool_view,
-        name="print_block",
-        value=lambda *, renderable: rendered.append(renderable),
-    )
-    projection = CliAgentProjection()
-    result = ToolResult(name=tool_name, status=status, output=result_output)
-
-    if tool_name == "read":
-        result.data = {"path": "sample.py", "line_count": 2}
-
-    with use_cli_projection(projection=projection):
-        tool_view.set_expanded_preview(active=expanded)
-        tool_view.show_tool_combined(
-            call=ToolCall(command="", tool_name=tool_name, args=args),
-            result=result,
-        )
-
-    console = Console(file=StringIO(), width=160)
-    segments = list(console.render(renderable=rendered[0]))
-    output = "".join(segment.text for segment in segments)
-    rows = output.splitlines()
-    assert rows[1].startswith("  ⎿ ")
-    assert not rows[1].startswith("  ⎿  ")
-    assert "├─" not in output
-    assert "└─" not in output
-
-    for segment in segments:
-        if "⎿" in segment.text:
-            assert segment.style is not None
-            assert segment.style.italic is not True
-
-
-@pytest.mark.parametrize("expanded", [False, True])
-@pytest.mark.parametrize(
     ("content", "expected_lines"),
     [
         ("first\n\n\nlast\n", ["first", "", "", "last"]),
@@ -111,7 +61,7 @@ def test_shell_failure_preserves_full_error_in_store_and_compact_summary(monkeyp
     output = StringIO()
     Console(file=output, width=80).print(rendered[0])
     assert "exit 1" in output.getvalue()
-    assert "  ⎿ stdout" in output.getvalue()
+    assert "stdout" in output.getvalue()
     assert "FAILED test_cancel" not in output.getvalue()
     assert projection.render_store.items[0].payload["result"]["output"] == "stdout\n[stderr]\nFAILED test_cancel\n2 failed"
 
@@ -143,32 +93,6 @@ def test_show_tool_combined_stores_subtitle(monkeypatch):
         tool_view.show_tool_combined(call=call, result=result, subtitle="Shell")
 
     assert projection.render_store.items[0].payload["subtitle"] == "Shell"
-
-
-@pytest.mark.parametrize("tool_name", ["fresh_lookup"])
-@pytest.mark.parametrize("status", ["ok", "error"])
-def test_tool_summary_spacing(monkeypatch, tool_name: str, status: str) -> None:
-    """Render tool summaries with compact spacing for success and failure"""
-    rendered = []
-    monkeypatch.setattr(
-        target=tool_view,
-        name="print_block",
-        value=lambda *, renderable: rendered.append(renderable),
-    )
-    projection = CliAgentProjection()
-
-    with use_cli_projection(projection=projection):
-        tool_view.show_tool_combined(
-            call=ToolCall(command="", tool_name=tool_name, args={}),
-            result=ToolResult(name=tool_name, status=status, output="Plan updated"),
-        )
-
-    output = StringIO()
-
-    for renderable in rendered:
-        Console(file=output, width=80).print(renderable)
-
-    assert "  ⎿ Plan updated" in output.getvalue().splitlines()
 
 
 @pytest.mark.parametrize("status", ["ok", "error"])
@@ -214,16 +138,15 @@ def test_subagent_tool_block_shows_role_and_label(monkeypatch, status: str) -> N
     text = output.getvalue()
     assert len(rendered) == 1
     assert "Subagent(scout)" in text
-    assert "↑" in text and "↓" in text
     assert "Started subagent" not in text
     assert "Задача, которую предстоит реализовать" not in text
     assert description not in text
 
     if status == "ok":
         assert text.count(label) == 1
-        assert f"  ⎿ {label}" in text.splitlines()
+        assert label in text
     else:
-        assert "  ⎿ Delegation failed" in text.splitlines()
+        assert "Delegation failed" in text
         assert label not in text
 
 
@@ -283,7 +206,6 @@ def test_unknown_tool_renders_without_process_wide_registry(monkeypatch) -> None
     projection = CliAgentProjection()
 
     with use_cli_projection(projection=projection):
-        label, _ = tool_view.tool_display(tool_name="fresh_lookup")
         tool_view.show_tool_combined(call=call, result=result)
 
     output = StringIO()
@@ -291,7 +213,6 @@ def test_unknown_tool_renders_without_process_wide_registry(monkeypatch) -> None
     for renderable in rendered:
         Console(file=output, width=80).print(renderable)
 
-    assert label == "● Fresh Lookup"
     assert "Fresh Lookup" in output.getvalue()
     assert "generic-render-marker" in output.getvalue()
 

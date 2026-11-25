@@ -2,7 +2,7 @@ from necli.infrastructure.filesystem.policy import is_ignored_dir
 from necli.interfaces.cli.ui._filters import should_ignore
 
 
-def test_shared_ignore_directory_policy():
+def test_file_filter_applies_directory_policy_and_file_extensions():
     for name in ("node_modules", "__pycache__", "build", ".data"):
         assert should_ignore(name, is_dir=True)
         assert is_ignored_dir(name)

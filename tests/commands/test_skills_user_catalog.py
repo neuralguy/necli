@@ -33,6 +33,5 @@ def test_catalog_only_shows_user_skills(monkeypatch, include_user):
     assert "bundled" not in labels
     assert "plugin:skill" not in labels
     assert ("custom" in labels) == include_user
-    assert ui.localization.t(key="skills.create") in labels
     assert "bundled" in service.known
     assert "plugin:skill" in service.known

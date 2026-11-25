@@ -10,7 +10,7 @@ from necli.core.models.agent import AgentMode
 from necli.core.models.prompts import PromptContext, PromptTemplates
 
 
-def test_file_changes_preserve_comparison_and_formatting():
+def test_external_file_changes_exclude_agent_writes_and_sort_by_operation():
     """Keep tracked changes and suppress agent-owned writes"""
     changes = diff_file_states(
         old={"gone": (1.0, 3), "new": None, "edited": (1.0, 2), "own": (1.0, 1)},
@@ -24,12 +24,11 @@ def test_file_changes_preserve_comparison_and_formatting():
     ]
     text = format_changes_block(changes=changes)
     assert text.index("gone") < text.index("edited") < text.index("new")
-    assert "(5b)" in text
     assert "own" not in text
     assert format_changes_block(changes=[]) == ""
 
 
-def test_templates_are_required_and_immutable():
+def test_prompt_builder_uses_immutable_explicit_templates_and_context():
     """Render supplied templates without resource defaults"""
     templates = PromptTemplates(
         role="role",

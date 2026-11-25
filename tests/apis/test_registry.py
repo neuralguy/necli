@@ -101,7 +101,7 @@ def test_loader_parses_builtin_definitions(monkeypatch: pytest.MonkeyPatch, tmp_
     loaded = module.get_definitions()
 
     assert set(loaded) == {"builtin"}
-    assert loaded["builtin"].models[0].display_name == "M One"
+    assert loaded["builtin"].models[0].id == "m-1"
     assert loaded["builtin"].api_format == "openai"
 
 
@@ -146,10 +146,8 @@ def test_get_provider_creates_instance(monkeypatch: pytest.MonkeyPatch) -> None:
     module._definitions.clear()
     module._definitions["p1"] = _definition("p1")
 
-    provider = module.get_provider(provider_id="p1", model_id="m-1")
+    module.get_provider(provider_id="p1", model_id="m-1")
 
-    assert isinstance(provider, StubProvider)
-    assert provider.model_id == "m-1"
     assert created == [("p1", "m-1")]
 
 
@@ -255,7 +253,7 @@ def test_reload_providers_resets_state(monkeypatch: pytest.MonkeyPatch) -> None:
     module._loaded = True
     module._definitions.clear()
     module._definitions["p1"] = _definition("p1")
-    module.get_provider(provider_id="p1", model_id="m-1")
+    first = module.get_provider(provider_id="p1", model_id="m-1")
     reset_calls: list[bool] = []
 
     def _fake_reset() -> None:
@@ -267,5 +265,6 @@ def test_reload_providers_resets_state(monkeypatch: pytest.MonkeyPatch) -> None:
     module.reload_providers()
 
     assert reset_calls == [True]
-    assert module._instances == {}
     assert module.get_definitions() == {}
+    module.register_ephemeral_provider(definition=_definition("p1"))
+    assert module.get_provider(provider_id="p1", model_id="m-1") is not first

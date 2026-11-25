@@ -23,7 +23,6 @@ from necli.infrastructure.persistence import settings_store as settings
 from necli.infrastructure.persistence.sessions import JsonSessionRepository, _history_context_tokens
 from necli.infrastructure.persistence.user_prompts import FileUserPromptRepository
 from necli.infrastructure.providers.pricing import ModelPricingCatalog
-from necli.infrastructure.session.notes import FileSessionNotesRepository
 from necli.infrastructure.subagents.progress import ProgressStoreFactory
 
 
@@ -40,8 +39,8 @@ class CountingTokens:
         return len(text)
 
 
-def test_session_repository_roundtrip(tmp_path):
-    """Exercise snapshots, notes, migration and statistics through real storage"""
+def test_session_storage_roundtrip_migrates_tokens_and_reports_statistics(tmp_path):
+    """Exercise snapshots, migration and statistics through real storage"""
     counter = CountingTokens()
     repository = JsonSessionRepository(
         root=tmp_path,
@@ -64,9 +63,6 @@ def test_session_repository_roundtrip(tmp_path):
     restored = service.load(session_id=session.id[:12])
     assert restored.token_counter is counter
     assert [message.content for message in restored.messages] == ["question", "answer"]
-    assert "SESSION NOTES (continuity for long tasks)" in FileSessionNotesRepository().read(
-        session_dir=repository.location(session_id=session.id)
-    )
     assert service.list_sessions()[0]["messages"] == 1
     assert service.get_statistics(days=1)["total_sessions"] == 1
     path = repository.location(session_id=session.id) / "history.json"
@@ -101,7 +97,7 @@ def test_context_summary_uses_injected_counter():
     assert counter.calls == [("summary", "sample")]
 
 
-def test_prompt_repository(tmp_path, monkeypatch):
+def test_prompt_repository_migrates_legacy_and_manages_active_prompt(tmp_path, monkeypatch):
     """Exercise canonical prompt records and migration only after initialization"""
     monkeypatch.setattr(target=settings, name="CONFIG_FILE", value=tmp_path / "settings.json")
     monkeypatch.setattr(target=settings, name="_config_cache", value=None)
@@ -140,7 +136,7 @@ def test_prompt_repository(tmp_path, monkeypatch):
         repository.create_user_prompt(name="../escape")
 
 
-def test_file_state_and_progress(tmp_path):
+def test_workspace_capture_and_progress_store_initialization(tmp_path):
     """Exercise explicit workspace capture and run identifier path resolution"""
     file = tmp_path / "file.txt"
     file.write_text(data="text", encoding="utf-8")
@@ -161,7 +157,7 @@ def test_file_state_and_progress(tmp_path):
         factory(run_id="../escape")
 
 
-def test_frontend_settings(tmp_path, monkeypatch):
+def test_frontend_permission_scopes_pins_and_display_settings(tmp_path, monkeypatch):
     """Exercise real permission scopes, pin toggling and display selections"""
     monkeypatch.setattr(target=settings, name="CONFIG_FILE", value=tmp_path / "settings.json")
     monkeypatch.setattr(target=settings, name="_config_cache", value=None)
@@ -189,7 +185,7 @@ def test_frontend_settings(tmp_path, monkeypatch):
     assert display.is_block_full(block_name="read", compact=True)
 
 
-def test_runtime_hooks(monkeypatch, tmp_path):
+def test_runtime_hooks_forward_arguments_and_map_outcome(monkeypatch, tmp_path):
     """Exercise the configured hook outcome mapping with exact keyword forwarding"""
     execute = Mock(return_value=HookOutcome())
     monkeypatch.setattr(target=runtime, name="run_hooks", value=execute)
@@ -203,7 +199,7 @@ def test_runtime_hooks(monkeypatch, tmp_path):
     assert result["system_messages"] == []
 
 
-def test_git_repository_failure(monkeypatch):
+def test_git_repository_wraps_process_failure_and_rejects_empty_stash(monkeypatch):
     """Check repository process failures produce canonical errors without translation"""
     failure = OSError("process unavailable")
     monkeypatch.setattr(target=subprocess, name="run", value=Mock(side_effect=failure))

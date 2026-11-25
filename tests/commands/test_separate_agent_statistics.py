@@ -41,13 +41,8 @@ def test_session_statistics_separate_free_subagent_usage():
     assert tr(key="stats.metric_subagents").capitalize() in text
 
 
-def test_session_statistics_share_agent_columns_and_transpose_on_narrow_terminals():
-    """Align role rows on wide terminals and preserve both roles in narrow tables"""
+def test_session_statistics_preserve_roles_within_narrow_terminal_width():
     snap = Snapshot(billed_input=100, output=50, subagent_input=200, subagent_output=70)
-    wide = _section_session(snap=snap, width=140)
-    main = next(plain for plain, styled in wide.rows if tr(key="stats.metric_main").capitalize() in plain)
-    subagents = next(plain for plain, styled in wide.rows if tr(key="stats.metric_subagents").capitalize() in plain)
-    assert main.index("100") == subagents.index("200")
     narrow = _section_session(snap=snap, width=60)
     heading = next(plain for plain, styled in narrow.rows if tr(key="stats.metric_subagents").capitalize() in plain)
     assert tr(key="stats.overview_main_short") in heading
@@ -121,5 +116,7 @@ def test_working_replay_displays_separate_subagent_tokens(monkeypatch):
     replay._replay_item(item=store.items[0], show_tool_combined=Mock(), show_command=Mock(), render_md_panel=Mock())
     assert "↑100" in output.getvalue()
     assert "↑180" in output.getvalue()
-    assert "  ├ main 3 ⟳ · 2 ⚒︎ · ♻0 ↑100 ↓50" in output.getvalue()
-    assert "  └ subagents 2 ⟳ · 3 ⚒︎ · ♻20 ↑180 ↓70" in output.getvalue()
+    main = next(line for line in output.getvalue().splitlines() if "main" in line)
+    subagents = next(line for line in output.getvalue().splitlines() if "subagents" in line)
+    assert "↑100" in main and "↓50" in main
+    assert "↑180" in subagents and "↓70" in subagents

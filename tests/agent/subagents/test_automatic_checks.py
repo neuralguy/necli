@@ -76,7 +76,6 @@ def test_implementation_only_runs_explicit_review(monkeypatch, tmp_path, review,
     tasks, _ = build_subagent_task_specs(args={"phases": task_specs}, presets={"verify": profile})
     store = Store(directory=tmp_path)
     orchestration = instance(tmp_path=tmp_path, store=store, provisioner=Provisioner(), count=len(tasks))
-    orchestration._providers.get_provider.return_value = None
     results = asyncio.run(main=orchestration.run(tasks=tasks))
     assert all(result.error is None for result in results)
     expected = ["implement"]
@@ -90,7 +89,6 @@ def test_implementation_only_runs_explicit_review(monkeypatch, tmp_path, review,
     events = [call.kwargs["event"] for call in orchestration._event_sink.emit.call_args_list]
     terminal = [event for event in events if getattr(event, "kind", "") in {"done", "error"} and event.index == 0]
     assert len(terminal) == 1
-    assert not any(getattr(event, "kind", "") == "waiting" for event in events)
 
 
 def test_scout_legacy_helper_runtime(monkeypatch, tmp_path):
@@ -119,6 +117,5 @@ def test_merge_runner_uses_saved_provider(tmp_path):
     profile = AgentPreset(name="merge", description="Merge", base="merge", model="shared", provider="chatgpt-2", path=tmp_path / "agents" / "merge")
     orchestration._preset_service.repository.directory = tmp_path / "agents"
     orchestration._preset_service.load.return_value = profile
-    orchestration._providers.get_provider.return_value = None
     worker = orchestration._make_merge_runner(store=store, proof="proof")
     assert (worker.provider_id, worker.model_id) == ("chatgpt-2", "shared")

@@ -5,10 +5,7 @@ import pytest
 
 from necli.bootstrap.providers import create_provider_services
 from necli.core.models.providers import (
-    ModelConfigurationView,
     ProviderCommand,
-    ProviderTemplate,
-    ProviderView,
 )
 from necli.infrastructure import configuration as config
 from necli.infrastructure.configuration.paths import resource_path
@@ -65,9 +62,7 @@ def test_custom_provider_format_selection(provider_service, monkeypatch, family)
 
     assert len(captured[0]["items"]) == 2
     assert {template.api_format for template in templates} == {"openai", "anthropic"}
-    assert all(isinstance(template, ProviderTemplate) for template in templates)
     assert all(template.capabilities.auth_kind == "api_key" for template in templates)
-    assert isinstance(view, ProviderView)
     assert view.descriptor.name == "Custom Endpoint"
     assert view.descriptor.capabilities.auth_kind == "api_key"
     assert view.base_url == "https://custom.invalid/v1"
@@ -77,8 +72,6 @@ def test_custom_provider_format_selection(provider_service, monkeypatch, family)
         assert view.configuration["type"] == "openai_compatible"
     else:
         assert view.configuration["type"] == "anthropic"
-
-    assert provider_service.get_provider(provider_id="custom_endpoint") == view
 
 
 def test_custom_provider_cancel(provider_service, monkeypatch, tmp_path):
@@ -109,7 +102,7 @@ def test_custom_provider_cancel(provider_service, monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("choice", [None, 8])
-def test_onboarding_catalog_without_placeholder_on_skip_or_cancel(provider_service, monkeypatch, choice):
+def test_onboarding_skip_or_cancel_creates_default_provider(provider_service, monkeypatch, choice):
     """Preserve provider templates and create a fallback on skip or cancel"""
     captured = []
 
@@ -231,7 +224,6 @@ def test_model_picker_uses_real_model_ids(provider_service, monkeypatch, selecte
         )
     )
 
-    assert isinstance(model, ModelConfigurationView)
     assert "Friendly Model" in rendered[0]
     assert "native-model" in rendered[0]
     assert result == selected

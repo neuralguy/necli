@@ -366,6 +366,7 @@ def read(call: ToolCall) -> ToolResult:
         )
 
     suffix = path.suffix.lower()
+
     if suffix in {
         ".png",
         ".jpg",
@@ -376,7 +377,6 @@ def read(call: ToolCall) -> ToolResult:
         ".tiff",
         ".tif",
         ".ico",
-        ".svg",
     }:
         return ToolResult(
             name="read",

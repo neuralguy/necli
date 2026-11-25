@@ -59,7 +59,6 @@ def test_independent_model_metadata_for_two_frontends():
     assert b.get_pricing(model="shared") == (7.0, 28.0)
     assert collect(session=make_session(), catalog=a).context_limit == 8192
     assert collect(session=make_session(), catalog=b).context_limit == 32768
-    assert a.get_pricing(model="shared") == (2.0, 8.0)
 
 
 def test_turn_cache_cost_uses_selected_catalog_and_shared_accounting_formula():

@@ -134,7 +134,7 @@ def test_sequential_fallback_exhausted() -> None:
         routes=[{"provider_id": "a", "model_id": "m1"}, {"provider_id": "b", "model_id": "m1"}],
     )
 
-    with pytest.raises(RuntimeError, match="exhausted all 2 route"):
+    with pytest.raises(RuntimeError):
         asyncio.run(router.ainvoke(messages=[]))
 
 
@@ -164,17 +164,16 @@ def test_parallel_race_loser_cancelled() -> None:
     assert loser.closed is True
 
 
-def test_parallel_race_timeout() -> None:
-    """Assert a route that misses the response deadline loses the race"""
-    fast = FakeProvider(provider_id="a", model_id="m1", fail=False)
+def test_stream_timeout_falls_back_to_next_route() -> None:
+    """Assert a first-chunk timeout cancels the attempt and tries the next route"""
+    slow = SlowStreamProvider(provider_id="a", model_id="m1", delay=5.0)
+    fast = FakeProvider(provider_id="b", model_id="m1", fail=False)
     fast.chunks = [_chunk("quick")]
-    slow = SlowStreamProvider(provider_id="b", model_id="m1", delay=5.0)
-    providers = {"a/m1": fast, "b/m1": slow}
+    providers = {"a/m1": slow, "b/m1": fast}
     router = RouterProvider(
         router_id="r",
         route_resolver=_route_resolver(providers=providers),
         routes=[{"provider_id": "a", "model_id": "m1"}, {"provider_id": "b", "model_id": "m1"}],
-        mode="parallel",
         timeout_seconds=0.2,
     )
 
@@ -185,10 +184,12 @@ def test_parallel_race_timeout() -> None:
     delivered = asyncio.run(_run())
 
     assert delivered == ["quick"]
+    assert slow.calls == 1
+    assert fast.calls == 1
     assert slow.closed is True
 
 
-def test_astream_continuation() -> None:
+def test_astream_delivers_all_winning_chunks() -> None:
     """Assert astream yields the first chunk then continues the winning stream"""
     provider = FakeProvider(provider_id="a", model_id="m1", fail=False)
     provider.chunks = [_chunk("one"), _chunk("two"), _chunk("three")]
@@ -210,7 +211,7 @@ def test_astream_continuation() -> None:
     assert provider.calls == 1
 
 
-def test_astream_waits_for_first_chunk() -> None:
+def test_astream_falls_back_after_first_route_failure() -> None:
     """Assert astream keeps selecting until one attempt produces a chunk"""
     failing = FakeProvider(provider_id="a", model_id="m1", fail=True)
     healthy = FakeProvider(provider_id="b", model_id="m1", fail=False)

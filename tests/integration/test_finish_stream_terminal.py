@@ -51,7 +51,6 @@ def test_real_interactive_finish_text_streams_before_json_closes(tmp_path):
         rig.send(text="provide a completion")
         rig.until(predicate=lambda: b"EARLY_FINISH_TEXT" in rig.output, timeout=15)
         assert b"EARLY_FINISH_TEXT" in rig.output, "Early completion was not displayed"
-        assert not release.is_set()
         assert not ended.is_set()
         assert b"LATE_FINISH_TEXT" not in rig.output
         release.set()

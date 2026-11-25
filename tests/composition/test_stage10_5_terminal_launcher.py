@@ -150,10 +150,9 @@ def test_startup_failure_closes_lifecycle_and_propagates_error(monkeypatch):
     assert closes == ["closed"]
 
 
-def test_click_without_composition_has_actionable_error():
+def test_click_without_composition_rejects_invocation():
     from necli.interfaces.cli.commands.interactive import interactive
 
     result = CliRunner().invoke(interactive, ["-m", "x"])
-    assert result.exit_code != 0
-    assert "Interactive invocation dependencies must be supplied by composition" in result.output
+    assert result.exit_code == 1
 

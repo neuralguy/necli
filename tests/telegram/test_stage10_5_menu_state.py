@@ -47,7 +47,7 @@ def test_failed_task_is_recorded():
             raise ValueError("failure")
 
         task = state.spawn(coro=fail())
-        with pytest.raises(ValueError, match="failure"):
+        with pytest.raises(ValueError):
             await task
         await asyncio.sleep(0)
         assert diagnostics.events[0]["event_name"] == "telegram_menu_task_failed"

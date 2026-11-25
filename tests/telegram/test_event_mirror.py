@@ -10,7 +10,6 @@ from necli.interfaces.telegram.event_mirror import (
     format_status,
     format_tool_result,
     format_user,
-    tool_label_with_emoji,
     trunc,
 )
 
@@ -47,12 +46,11 @@ def _localization():
     return _Localization()
 
 
-def test_format_user_renders_header_and_escapes_html() -> None:
+def test_format_user_escapes_html() -> None:
     escaped_bold = "&" + "lt;" + "b" + "&" + "gt;"
     escaped_close = "&" + "lt;" + "/b" + "&" + "gt;"
     text = format_user(text="<b>bold</b> input")
 
-    assert text.startswith("👤 <b>User</b>\n")
     assert escaped_bold + "bold" + escaped_close + " input" in text
 
 
@@ -88,27 +86,6 @@ def test_format_assistant_cancelled_marks_interrupted() -> None:
 
     assert text is not None
     assert "[Interrupted]" in text
-    assert "⏹" in text
-
-
-def test_format_assistant_header_toggles(monkeypatch) -> None:
-    headered = format_assistant(
-        text="body",
-        cancelled=False,
-        settings=_settings(telegram_assistant_header=True),
-    )
-
-    assert headered is not None
-    assert headered.startswith("🤖 <b>Assistant</b>\n")
-    assert format_assistant(text="body", cancelled=False, settings=_settings()) == "body"
-
-
-def test_format_status_maps_level_emoji() -> None:
-    assert format_status(message="done", level="success").startswith("✅ ")
-    assert format_status(message="careful", level="warning").startswith("⚠️ ")
-    assert format_status(message="failed", level="error").startswith("❌ ")
-    assert format_status(message="note", level="info").startswith("ℹ️ ")
-    assert format_status(message="other", level="custom").startswith("• ")
 
 
 def test_format_status_escapes_html() -> None:
@@ -130,13 +107,13 @@ def test_format_plan_renders_steps_and_progress() -> None:
     )
     text = format_plan(plan=plan)
 
-    assert text.startswith("📋 <b>Plan</b> [1/2]")
+    assert "[1/2]" in text
     assert "<i>Ship it</i>" in text
-    assert "✅ <b>1.</b> First" in text
-    assert "⏳ <b>2.</b> Second" in text
+    assert "<b>1.</b> First" in text
+    assert "<b>2.</b> Second" in text
 
 
-def test_format_tool_result_ok_without_io(monkeypatch) -> None:
+def test_format_tool_result_ok_without_io() -> None:
     text = format_tool_result(
         call=ToolCall(command="ls", tool_name="shell", args={"command": "ls"}),
         result=ToolResult(name="shell", status="ok", output="file.txt", exit_code=0),
@@ -144,7 +121,10 @@ def test_format_tool_result_ok_without_io(monkeypatch) -> None:
         localization=_localization(),
     )
 
-    assert text == "✓ <b>💻 Shell</b>"
+    assert text.startswith("✓ ")
+    assert "<b>" in text and "Shell</b>" in text
+    assert "ls" not in text
+    assert "file.txt" not in text
 
 
 def test_format_tool_result_ok_with_io() -> None:
@@ -155,7 +135,8 @@ def test_format_tool_result_ok_with_io() -> None:
         localization=_localization(),
     )
 
-    assert text == "✓ <b>💻 Shell</b>\n<pre>$ ls</pre>\n<pre>file.txt</pre>"
+    assert "<pre>$ ls</pre>" in text
+    assert "<pre>file.txt</pre>" in text
 
 
 def test_tool_result_error_renders_exit_code() -> None:
@@ -166,11 +147,11 @@ def test_tool_result_error_renders_exit_code() -> None:
         localization=_localization(),
     )
 
-    assert text.startswith("✗ <b>💻 Shell</b> · exit=3")
+    assert "exit=3" in text
     assert "boom" in text
 
 
-def test_tool_result_error_first_error_line_when_io_off(monkeypatch) -> None:
+def test_tool_result_error_first_error_line_when_io_off() -> None:
     text = format_tool_result(
         call=None,
         result=ToolResult(name="shell", status="error", output="first\nsecond", exit_code=1),
@@ -208,7 +189,7 @@ def test_format_tool_result_patch_stats() -> None:
         localization=_localization(),
     )
 
-    assert text.startswith("✓ <b>✏️ Patch</b> · ~3 +5 -2")
+    assert "~3 +5 -2" in text
 
 
 def test_format_tool_result_create_file_stats() -> None:
@@ -225,7 +206,7 @@ def test_format_tool_result_create_file_stats() -> None:
         localization=_localization(),
     )
 
-    assert text.startswith("✓ <b>📄 Create</b> · 42 lines")
+    assert "42 lines" in text
 
 
 def test_format_tool_result_truncates_large_output() -> None:
@@ -248,7 +229,7 @@ def test_format_tool_result_elapsed_suffix() -> None:
         localization=_localization(),
     )
 
-    assert text.startswith("✓ <b>💻 Shell</b> · 1.2s")
+    assert "1.2s" in text
 
 
 def test_format_invocation_lists_arguments() -> None:
@@ -276,15 +257,6 @@ def test_format_invocation_escapes_argument_markup() -> None:
     assert escaped_tag + "alert" in text
 
 
-def test_tool_label_with_emoji_prefers_override() -> None:
-    assert tool_label_with_emoji(tool_name="shell") == "💻 Shell"
-    assert tool_label_with_emoji(tool_name="patch_file") == "✏️ Patch"
-
-
-def test_tool_label_with_emoji_unknown_tool() -> None:
-    assert tool_label_with_emoji(tool_name="no_such_tool") == "● No Such Tool"
-
-
 def test_trunc_short_text_unchanged() -> None:
     assert trunc(text="short", limit=10) == "short"
 
@@ -297,5 +269,5 @@ def test_reasoning_formats_blockquote() -> None:
     text = format_reasoning(text="thinking hard")
 
     assert text is not None
-    assert text.startswith("💭 <i>Thinking</i>\n<blockquote>")
+    assert "<blockquote>thinking hard" in text
     assert text.endswith("</blockquote>")

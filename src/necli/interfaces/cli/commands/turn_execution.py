@@ -242,10 +242,7 @@ async def _run_turn(
         try:
             api_sess = state.agent_run.conversation.session
 
-            if api_sess is not None and getattr(api_sess, "image_fallback", False):
-                user_message.attachments = []
-                _diagnose(state=state, level="info", event_name="terminal.image_fallback", message="Image fallback removed photo from session history")
-            elif api_sess is not None:
+            if api_sess is not None:
                 cache = getattr(api_sess, "image_description_cache", {})
 
                 for attachment in user_message.attachments:

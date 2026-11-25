@@ -55,7 +55,7 @@ def state_for(*, settings, context_window=128_000, capabilities=None, used=950):
     )
 
 
-def test_profile_uses_own_settings_and_preserves_legacy_fallback():
+def test_profile_respects_run_settings_cache_capability_and_legacy_fallback():
     cache_model = ModelCapabilities(prompt_cache=PromptCacheCapability.EXPLICIT)
     a = state_for(
         settings=Settings(autoprune_enabled=True, autoprune_safety_compress_mode="all"),
@@ -164,7 +164,8 @@ def test_menu_edit_uses_explicit_overlay_scope(monkeypatch):
 
     async def ask_text(*, shell: object, ui: object, validate, **kwargs):
         assert shell is expected_shell and ui is expected_ui
-        assert validate("101") == "autoprune.invalid_percent"
+        assert validate("101")
+        assert not validate("85")
         return "85"
 
     expected_shell, expected_ui = shell, ui

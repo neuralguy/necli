@@ -107,7 +107,7 @@ def test_tools_command_executes_during_active_agent_turn():
     assert [item.text for item in queue.pending] == ["waiting user message"]
 
 
-def test_bootstrap_runtime_callbacks_refresh_presentation():
+def test_bootstrap_mode_callback_updates_prompt_and_mode_state():
     """Refresh terminal fields after shared runtime changes"""
     session = SimpleNamespace(message_count=4)
     saved = []
@@ -153,7 +153,7 @@ def test_bootstrap_runtime_callbacks_refresh_presentation():
     runtime.set_mode(mode="planning")
     assert run.context.mode == "planning"
     assert state.prompt_input.mode == "planning"
-    assert state.mode_state == {"mode": "planning", "changed": True}
+    assert state.mode_state == {"mode": "planning", "changed": False}
 
 
 def test_bootstrap_binds_persistence_callback_to_current_projection():

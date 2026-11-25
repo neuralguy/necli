@@ -17,7 +17,6 @@ def send(message):
     sys.stdout.buffer.write(b"Content-Length: " + str(len(payload)).encode() + b"\r\n\r\n" + payload)
     sys.stdout.buffer.flush()
 
-config_ack = False
 while True:
     headers = {}
     while True:
@@ -31,9 +30,7 @@ while True:
     length = int(headers["content-length"])
     incoming = json.loads(sys.stdin.buffer.read(length))
     method = incoming.get("method")
-    if incoming.get("id") == "ask-config" and "result" in incoming:
-        config_ack = True
-    elif method == "initialize":
+    if method == "initialize":
         send({"jsonrpc": "2.0", "id": incoming["id"], "result": {"capabilities": {}}})
         send({"jsonrpc": "2.0", "id": "ask-config", "method": "workspace/configuration", "params": {"items": []}})
     elif method == "textDocument/didOpen":
@@ -47,8 +44,8 @@ while True:
 """
 
 
-def test_lsp_real_process_diagnostics(tmp_path: Path) -> None:
-    """Open a file via stdio and receive diagnostics from the server"""
+def test_diagnostics_round_trip_over_stdio_server(tmp_path: Path) -> None:
+    """Open a file via stdio, receive published diagnostics, then release the server"""
     project = tmp_path / "project"
     project.mkdir()
     (project / "pyproject.toml").write_text("", encoding="utf-8")

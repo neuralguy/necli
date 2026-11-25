@@ -9,7 +9,7 @@ from necli.infrastructure.configuration.settings import SettingsAdapter
 from necli.infrastructure.persistence import settings_store as settings
 
 
-def test_settings_adapter_forwards_at_module_boundary(monkeypatch) -> None:
+def test_settings_adapter_forwards_reads_and_writes(monkeypatch) -> None:
     """Check calls resolve the existing module functions with unchanged arguments"""
     adapter = SettingsAdapter()
     default = object()
@@ -40,7 +40,7 @@ def test_settings_adapter_construction_is_inert(monkeypatch) -> None:
     blocked.assert_not_called()
 
 
-def test_settings_adapter_persists_isolated_values(isolated_necli_home, monkeypatch) -> None:
+def test_settings_adapter_persists_values_without_mutable_aliases(isolated_necli_home, monkeypatch) -> None:
     """Check real configuration persistence stays isolated in the existing test sandbox"""
     config_file = isolated_necli_home / "config.json"
     monkeypatch.setattr(target=settings, name="CONFIG_FILE", value=config_file)

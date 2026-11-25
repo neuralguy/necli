@@ -19,7 +19,6 @@ class ApiSession:
         self.read_images = read_images
         self.messages: list = []
         self.request_count = 0
-        self.image_fallback = False
         self.image_description_cache: dict[str, str] = {}
 
     @property

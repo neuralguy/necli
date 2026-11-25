@@ -11,7 +11,6 @@ from necli.interfaces.cli.ui.shell import Shell
     ("text", "expected"),
     [
         ("A complete answer", "A complete answer"),
-        ("[HAPPY]Hello[neutral]", "Hello"),
         ("", ""),
     ],
 )

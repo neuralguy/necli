@@ -1,8 +1,6 @@
 import asyncio
 from types import SimpleNamespace
 
-import pytest
-
 from necli.core.models.agent import ModelSelection
 from necli.interfaces.cli.commands import activity_display, slash_handler, turn_execution
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
@@ -12,7 +10,7 @@ def _settings(**values):
     return SimpleNamespace(get=lambda *, key, default=None: values.get(key, default))
 
 
-def test_projection_and_activity_callback_survive_multiple_turn_refreshes(monkeypatch):
+def test_activity_refresh_binds_projection_and_reports_previous_activity(monkeypatch):
     context, session = object(), object()
     projection = CliAgentProjection()
     state = SimpleNamespace(
@@ -36,7 +34,7 @@ def test_projection_and_activity_callback_survive_multiple_turn_refreshes(monkey
 
 
 def test_headless_reads_subagent_concurrency_from_application_settings():
-    """Exercise the actual headless composition boundary with a supplied frontend bundle."""
+    """Pass configured subagent concurrency and headless ports to the agent run"""
     from necli.application.permissions.policy import ConfiguredPermissionPolicy
     from necli.interfaces.headless.bootstrap import UnsupportedInteractionPort, create_headless_run
 
@@ -65,7 +63,7 @@ def test_headless_reads_subagent_concurrency_from_application_settings():
     assert isinstance(calls[0]["interaction_port"], UnsupportedInteractionPort)
 
 
-def test_reflect_uses_owned_run(monkeypatch):
+def test_reflect_executes_request_with_state_projection(monkeypatch):
     from necli.application.agent.requests import AgentRunRequest
 
     received = []

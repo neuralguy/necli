@@ -9,7 +9,7 @@ import pytest
 
 
 @pytest.mark.parametrize("chat", [False, True])
-def test_headless_text_requires_finish_over_http(tmp_path, chat):
+def test_headless_completion_and_finish_recovery_over_http(tmp_path, chat):
     """Exercise explicit completion and invalid argument recovery in a real process"""
     requests = []
 

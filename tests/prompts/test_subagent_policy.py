@@ -42,7 +42,6 @@ def test_only_implement_receives_copied_work_rules(role: str) -> None:
 
     assert base.ROLE not in prompt
     assert base.RULES not in prompt
-    assert "finish" not in prompt
 
 
 def test_worker_prompt_includes_supplied_context() -> None:

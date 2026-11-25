@@ -138,7 +138,6 @@ class ScriptedRepo:
         self.appended.append(result)
 
 
-
 def test_scheduler_builds_waves_respecting_dependencies():
     """Verify dependency ordering produces sequential waves"""
     graph = SubagentScheduler().build_graph(
@@ -314,9 +313,7 @@ def test_runner_prompt_is_independent_of_main_instructions(role):
     assert base.ROLE_ENFORCEMENT not in prompt
     assert base.RULES not in prompt
     assert "AGENTS.md contents" not in prompt
-    assert "finish" not in prompt
     assert f"ROLE: {role.upper()}" in prompt
-    assert "test platform" in prompt
     assert f"Working directory: {runner.working_dir}" in prompt
 
     if role == "implement":
@@ -644,7 +641,7 @@ def test_runner_run_propagates_model_cancellation(monkeypatch):
         asyncio.run(runner._run_kernel())
 
 
-def test_runner_tool_restrictions_and_schema_allowlist(monkeypatch):
+def test_runner_tool_restrictions_and_schema_allowlist():
     """Verify scouts cannot run processes and worker shell cannot background"""
 
     runner = make_runner(

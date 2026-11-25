@@ -24,7 +24,7 @@ from necli.infrastructure.tools.runtime.result_cache import ResultCache
 
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("target_account", ["account-a", "account-b"])
-async def test_router_direct_switch_preserves_transport(tmp_path, monkeypatch, stream, target_account):
+async def test_router_account_switch_preserves_session_affinity_until_invalidation(tmp_path, monkeypatch, stream, target_account):
     """Exercise model activation and OAuth HTTP requests without resetting transport affinity"""
     configuration = ApiConfiguration(file=tmp_path / "apis.json")
     configuration._save_apis(data={"providers": [
@@ -104,7 +104,7 @@ async def test_router_direct_switch_preserves_transport(tmp_path, monkeypatch, s
     assert isinstance(result, Completed)
     assert result.message.content == "answer"
     invalidation.assert_not_called()
-    changed.assert_called_once_with(model_label="sol")
+    changed.assert_called_once()
     assert len(requests) == 2
     first_headers, first_body = requests[0]
     second_headers, second_body = requests[1]

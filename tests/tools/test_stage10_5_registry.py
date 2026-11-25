@@ -37,7 +37,7 @@ def registration():
     )
 
 
-def test_registry_copy(registration):
+def test_registry_copy_has_independent_registrations_and_generation(registration):
     """Check per-turn copied registrations cannot replace base registration state"""
     registry = ToolRegistry()
     registry.register(tool=registration)
@@ -55,7 +55,7 @@ def test_registry_copy(registration):
     assert copied.generation == generation
 
 
-def test_descriptor_filters(registration):
+def test_catalog_filters_disabled_unavailable_and_disallowed_tools(registration):
     """Check persisted disabled tools, availability, modes and always-enabled policy"""
     registry = ToolRegistry()
     registry.register(tool=registration)
@@ -84,7 +84,7 @@ def test_descriptor_filters(registration):
 
 
 @pytest.mark.parametrize("view", ["get", "all", "mode"])
-def test_schema_isolation(registration, view):
+def test_catalog_descriptor_views_isolate_nested_schemas(registration, view):
     """Check nested mutation of any descriptor view leaves canonical inputs untouched"""
     registry = ToolRegistry()
     registry.register(tool=registration)
@@ -109,7 +109,7 @@ def test_schema_isolation(registration, view):
     )
 
 
-def test_mode_schema_isolation(registration):
+def test_catalog_isolates_mode_specific_schema(registration):
     """Check effective mode schemas are copied instead of changing registration inputs"""
     mode_schema = {"type": "object", "properties": {"action": {"enum": ["read"]}}}
     projector = Mock(return_value=mode_schema)

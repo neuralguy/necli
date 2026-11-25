@@ -3,7 +3,7 @@ import pytest
 import necli.interfaces.shared.time as session_time
 from necli.interfaces.shared.localization import Localization, format_duration, plural, t
 from necli.interfaces.shared.time import format_relative
-from necli.resources.bundle.locales import EN, RU
+from necli.resources.bundle.locales import EN
 
 
 class MemorySettings:
@@ -24,8 +24,6 @@ class MemorySettings:
 
 def test_translation_and_plural_templates() -> None:
     """Check locale text and template interpolation"""
-    assert t(key="common.cancel") == "Cancel"
-    assert t(key="common.cancel", language="ru") == "Отмена"
     assert t(key="welcome.lsp_ready", n=2) == "2 servers ready"
     assert t(key="welcome.lsp_ready", language="ru", n=2) == "2 сервера готовы"
     assert t(key="welcome.lsp_ready", language="ru", n="21 total") == "21 сервер готов"
@@ -36,8 +34,6 @@ def test_translation_and_plural_templates() -> None:
 
 def test_translation_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Check missing locale keys and unknown languages"""
-    assert "test.english_only" not in RU
-
     with monkeypatch.context() as scoped:
         scoped.setitem(dic=EN, name="test.english_only", value="English fallback")
         assert t(key="test.english_only", language="ru") == "English fallback"

@@ -135,8 +135,8 @@ def test_discovery_from_running_loop_returns_models_and_syncs(tmp_path) -> None:
     ]
 
 
-def test_replacement_sync_is_limited_to_its_configuration(tmp_path) -> None:
-    """Check replacement persistence stays configuration-local"""
+def test_replacement_sync_preserves_unregistered_models_and_other_configuration(tmp_path) -> None:
+    """Check replacement uses registry models and stays configuration-local"""
     first = ApiConfiguration(file=tmp_path / "replace-first.json")
     second = ApiConfiguration(file=tmp_path / "replace-second.json")
     plugins = ProviderPluginRegistry(plugins=[DiscoveryPlugin()])

@@ -188,7 +188,7 @@ def test_native_preview_keeps_reasoning_static_without_live_duplicates(
                 "index": 0, "name": tool_name, "args": "{}", "reset": reset,
             }])
             live = shell._dynamic_ansi()
-            assert live.startswith("\nTool preview marker")
+            assert "Tool preview marker" in live
             assert "Persistent thought marker" not in live
             assert shell.term.export_text(clear=False).count("Persistent thought marker") == 1
 
@@ -198,31 +198,6 @@ def test_native_preview_keeps_reasoning_static_without_live_duplicates(
         assert shell._dynamic_ansi() == ""
         assert shell.term.export_text(clear=False).count("Persistent thought marker") == 1
         assert len(projection.render_store.items) == 1
-
-
-@pytest.mark.parametrize("printed", [False, True])
-def test_live_reasoning_and_tool_preview_spacing(monkeypatch, printed) -> None:
-    """Separate live reasoning from tool previews without replaying static thoughts"""
-    monkeypatch.setattr(
-        target="necli.interfaces.cli.ui.agent.stream_projection.render_live_group",
-        name=lambda **kwargs: Text(text="Thought marker"),
-    )
-    monkeypatch.setattr(
-        target="necli.interfaces.cli.ui.agent.stream_projection.render_partial_tool",
-        name=lambda **kwargs: Text(text="Tool marker"),
-    )
-    stream = StreamProjection(projection=Projection())
-    stream.reasoning = "Thought marker"
-    stream.reasoning_printed = printed
-    stream.native_tools[0] = NativeToolProgress(index=0, name="skill", arguments="{}")
-    captured = Console(record=True, width=80)
-    captured.print(stream._live_renderable())
-    output = captured.export_text()
-
-    if printed:
-        assert output == "\nTool marker\n"
-    else:
-        assert output == "\nThought marker\n\nTool marker\n"
 
 
 @pytest.mark.parametrize("frames", [["a", "b", "c"], ["x"]])
@@ -515,13 +490,11 @@ def test_reasoning_math_redraw_uses_own_projection_converter() -> None:
         renderable=copy_context().run(stream._live_renderable), width=80
     )
     assert "Formula" in rendered
-    assert "Thinking" not in rendered
     assert fragments == [r"\alpha"]
 
     with use_cli_projection(projection=other):
         rendered = RichBridge().to_ansi(renderable=stream._live_renderable(), width=80)
 
     assert "Formula" in rendered
-    assert "Thinking" not in rendered
     assert fragments == [r"\alpha", r"\alpha"]
     assert "other-converter" not in rendered

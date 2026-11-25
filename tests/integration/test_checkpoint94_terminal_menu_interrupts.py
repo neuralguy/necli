@@ -69,7 +69,7 @@ def test_mentor_toggle_and_model_catalog_are_independent(tmp_path):
         rig.close()
 
 
-def test_mentor_panel_edits_rounds_and_opens_instructions(tmp_path):
+def test_mentor_panel_saves_rounds_and_instructions_and_cancels_edits(tmp_path):
     """Exercise setting rows and nested input through the real terminal"""
     rig = TerminalRig(tmp_path, lambda _: ("UNUSED", []))
     rig.start()
@@ -77,8 +77,6 @@ def test_mentor_panel_edits_rounds_and_opens_instructions(tmp_path):
     try:
         rig.send("/mentor")
         _on_menu(rig=rig, marker="Automatic review")
-        _on_menu(rig=rig, marker="Disabled")
-        _on_menu(rig=rig, marker="Reset task")
         _key(rig=rig, text="\x1b[B\x1b[B\r")
         _on_menu(rig=rig, marker="Maximum review rounds")
         _key(rig=rig, text="3\r")
@@ -136,7 +134,7 @@ def test_permissions_allow_all_process_overrides_old_persistent_read_deny(tmp_pa
         rig.close()
 
 
-def test_ctrl_c_interrupt_does_not_leak_duplicate_notice_into_next_turn(tmp_path):
+def test_ctrl_c_interrupt_preserves_next_turn_without_exposing_event_key(tmp_path):
     stalled = threading.Event()
     release = threading.Event()
 
@@ -178,21 +176,22 @@ def test_real_permissions_menu_bulk_override_replaces_session_specific_grant(tmp
     try:
         rig.send("/permissions")
         _on_menu(rig, "Tool permissions")
-        # The fixture registry sorts its tools alphabetically: `read` is #12.
-        _key(rig, "\x1b[B" * 11 + "\r")
+        offset = len(rig.output)
+        _key(rig, "read")
+        rig.until(lambda: b"read" in rig.output[offset:], timeout=8)
+        _key(rig, "\r")
         rig.until(lambda: b"Settings: read" in rig.output, timeout=10)
-        _key(rig, "\r")  # Allow for session.
-        # Verify the actual menu shows the session scope before overriding it.
-        rig.until(lambda: b"read" in rig.output and b"session" in rig.output, timeout=8)
-        time.sleep(0.3)
-        count = re.findall(rb"(\d+) tools", rig.output)
+        offset = len(rig.output)
+        _key(rig, "\r")
+        rig.until(lambda: b"read" in rig.output[offset:] and b"session" in rig.output[offset:], timeout=8)
+        count = re.findall(rb"(\d+) tools", rig.output[offset:])
         assert count
-        _key(rig, "\x1b[B" * int(count[-1]) + "\r")  # Allow all tools.
+        _key(rig, "\x15")
+        _key(rig, "\x1b[6~" * (int(count[-1]) // 5 + 2) + "\x1b[A\r")
         rig.until(lambda: b"This CLI process" in rig.output, timeout=12)
         _key(rig, "\x1b[B\r")
         time.sleep(0.35)
-        _key(rig, "\x1b")
-        time.sleep(0.35)
+        rig.return_to_input()
         rig.send("read the file")
         rig.until(lambda: b"OVERRIDDEN_SCOPE_94" in rig.output, timeout=17)
         tool_messages = [m for m in rig.requests[-1]["messages"] if m.get("role") == "tool"]

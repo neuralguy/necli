@@ -15,7 +15,7 @@ class _Settings:
 
 
 @pytest.mark.parametrize("tool_name", ["plan", "poll", "skill", "shell"])
-def test_explicit_builtin_bindings_keep_run_owned_dependencies(monkeypatch, tmp_path, tool_name):
+def test_builtin_handlers_use_run_dependencies_without_mutating_registry(monkeypatch, tmp_path, tool_name):
     """Every concrete builtin must bind only the collaborators supplied to this run."""
 
     def original_handler(*, call):
@@ -86,12 +86,16 @@ def test_explicit_builtin_bindings_keep_run_owned_dependencies(monkeypatch, tmp_
     )
     run = factory(context=context, model=object(), interaction=interaction, background=False)
     bound = run.executor.registry.get(name=tool_name)
-    assert bound.handler(call=object()) == "bound"
+    call = object()
+    bound.handler(call=call)
     assert registry.get(name=tool_name).handler is original_handler
-    assert len(calls) == 2
 
     constructor_deps = calls[0][2]
     execute_deps = calls[1][2]
+    if tool_name == "plan":
+        assert execute_deps["positional"] == (call,)
+    else:
+        assert execute_deps["call"] is call
     if tool_name == "plan":
         assert constructor_deps == {"service": plan, "event_sink": context.event_handler}
     elif tool_name == "poll":
@@ -104,7 +108,7 @@ def test_explicit_builtin_bindings_keep_run_owned_dependencies(monkeypatch, tmp_
         assert execute_deps["working_directory"] == Path(tmp_path)
 
 
-def test_process_resource_import_remains_safe_when_unavailable(monkeypatch):
+def test_process_initialization_registers_cleanup_without_resource(monkeypatch):
     """Unix-only resource support must not become mandatory for other platforms."""
     from necli.bootstrap import process
 

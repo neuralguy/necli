@@ -24,7 +24,6 @@ def test_prompt_panel_preview_and_separated_creation_in_terminal(tmp_path, popul
         rig.send(text="/prompts")
         rig.until(predicate=lambda: b"Create prompt" in rig.output)
         rendered = strip_ansi(s=rig.output.decode(errors="replace"))
-        assert "Prompts disabled" not in rendered
 
         if populated:
             assert any("alpha" in line and "Check boundaries" in line for line in rendered.splitlines())

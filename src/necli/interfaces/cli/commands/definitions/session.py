@@ -6,7 +6,7 @@ from necli.interfaces.cli.ui.clipboard_copy import copy_to_clipboard
 from necli.interfaces.cli.ui.menu import select_session_menu
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
-from rich.markup import escape
+from rich.text import Text
 
 
 async def new(context: CommandContext) -> SlashResult:
@@ -60,10 +60,16 @@ async def export(context: CommandContext) -> SlashResult:
     error = copy_to_clipboard(text=build_export_markdown(session=context.session))
 
     if error:
-        context.shell.show_notice(renderable=f"[{theme_color(role='error')}]{context.shell.ui.settings.get(key='symbols.error')} {escape(tr(key='export.failed', err=error))}[/{theme_color(role='error')}]")
+        context.shell.show_notice(renderable=Text(
+            text=f"{context.shell.ui.settings.get(key='symbols.error')} {tr(key='export.failed', err=error)}",
+            style=theme_color(role="error"),
+        ))
         return SlashResult()
 
-    context.shell.show_notice(renderable=f"[{theme_color(role='success')}]{context.shell.ui.settings.get(key='symbols.done')} {escape(tr(key='export.saved'))}[/{theme_color(role='success')}]")
+    context.shell.show_notice(renderable=Text(
+        text=f"{context.shell.ui.settings.get(key='symbols.done')} {tr(key='export.saved')}",
+        style=theme_color(role="success"),
+    ))
     return SlashResult()
 
 

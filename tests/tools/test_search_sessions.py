@@ -66,7 +66,7 @@ async def execute(*, runtime, arguments):
 
 
 @pytest.mark.parametrize("mode", ["planning", "agent"])
-async def test_executor_main_path(runtime, mode):
+async def test_search_excludes_current_session_and_matches_case_insensitively(runtime, mode):
     """Exercise the actual archive search in every supported main-agent mode"""
     runtime.context.mode = mode
     result = await execute(runtime=runtime, arguments={
@@ -76,12 +76,10 @@ async def test_executor_main_path(runtime, mode):
     assert result.status == "ok"
     assert result.source_call_id == "search-call"
     assert [match["session_id"] for match in result.data["results"]] == ["old"]
-    assert "2026-10-02 23:59:59" in result.output
     assert "Решение проблемы" in result.output
     assert "history.json" in result.output
     assert not result.data["has_more"]
     assert result.effects[0].kind == "read"
-    assert runtime.registry.get(name="search_sessions").handler is TOOL.handler
 
 
 async def test_swarm_rejects_archive_search_without_accessing_repository(runtime, monkeypatch):
@@ -116,7 +114,7 @@ async def test_executor_rejects_invalid_arguments(runtime, arguments, monkeypatc
     repository_search.assert_not_called()
 
 
-async def test_reversed_dates(runtime):
+async def test_reversed_date_range_is_rejected(runtime):
     """Explain a semantically invalid date interval"""
     result = await execute(runtime=runtime, arguments={
         "query": "x", "date_from": "2026-10-03", "date_to": "2026-10-02",
@@ -126,7 +124,7 @@ async def test_reversed_dates(runtime):
     assert result.output == "date_from must not be later than date_to"
 
 
-async def test_disabled_tool(runtime):
+async def test_disabled_tool_cannot_search(runtime):
     """Honor existing persisted tool disablement"""
     runtime.settings.get.return_value = ["search_sessions"]
     result = await execute(runtime=runtime, arguments={"query": "Решение"})
@@ -135,7 +133,7 @@ async def test_disabled_tool(runtime):
     assert "disabled" in result.output
 
 
-async def test_root_permission_failure(runtime, monkeypatch):
+async def test_archive_permission_failure_returns_error(runtime, monkeypatch):
     """Return an actionable tool error for inaccessible archive storage"""
     monkeypatch.setattr(
         target=runtime.sessions.repository, name="search", value=Mock(side_effect=PermissionError("denied")),
@@ -154,14 +152,15 @@ async def test_empty_search_and_continuation(runtime):
     last = await execute(runtime=runtime, arguments={"query": "Решение", "limit": 1, "offset": 1})
 
     assert empty.status == "ok"
-    assert "Found 0 matching messages" in empty.output
+    assert empty.data["results"] == []
+    assert not empty.data["has_more"]
     assert first.data["has_more"]
     assert "offset=1" in first.output
     assert not last.data["has_more"]
     assert first.data["results"][0]["session_id"] != last.data["results"][0]["session_id"]
 
 
-def test_builtin_registration():
+def test_builtin_search_registration_and_policy():
     """Make search discoverable in the production builtin catalog without subagent exposure"""
     registry = create_builtin_tool_registry()
 

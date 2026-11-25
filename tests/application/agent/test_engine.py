@@ -13,6 +13,8 @@ class Lifecycle:
         """Initialize captured lifecycle operations"""
         self.events = []
         self.prepared = PreparedAgentTurn(profile=object(), catalog=object(), budget=object())
+        self.finished = TurnResult(text="finished", state=TurnState.COMPLETED)
+        self.cancelled = TurnResult(text="interrupted", state=TurnState.INTERRUPTED, interrupted=True)
 
     async def prepare(self, *, request):
         """Record request preparation and supply the exact loop contracts"""
@@ -22,12 +24,12 @@ class Lifecycle:
     def finish(self, *, request, outcome):
         """Record successful finalization and return the public result"""
         self.events.append(("finish", request, outcome))
-        return TurnResult(text="finished", state=TurnState.COMPLETED)
+        return self.finished
 
     def cancel(self):
         """Record interruption cleanup and return the interrupted result"""
         self.events.append(("cancel",))
-        return TurnResult(text="[Interrupted]", state=TurnState.INTERRUPTED, interrupted=True)
+        return self.cancelled
 
 
 class Kernel:
@@ -55,7 +57,7 @@ def test_engine_finishes_shared_kernel_outcome():
     kernel = Kernel(result=outcome)
     request = AgentRunRequest(request=UserRequest(text="hello"))
     result = asyncio.run(AgentEngine(loop=kernel, services=lifecycle).execute(request=request))
-    assert result.text == "finished"
+    assert result is lifecycle.finished
     assert lifecycle.events == [("prepare", request), ("finish", request, outcome)]
     assert kernel.calls == [
         (lifecycle.prepared.profile, lifecycle.prepared.catalog, lifecycle.prepared.budget)
@@ -68,7 +70,6 @@ def test_engine_cancellation_invokes_lifecycle_cleanup():
     kernel = Kernel(result=asyncio.CancelledError())
     request = AgentRunRequest(request=UserRequest(text="hello"))
     result = asyncio.run(AgentEngine(loop=kernel, services=lifecycle).execute(request=request))
-    assert result.text == "[Interrupted]"
-    assert result.interrupted is True
+    assert result is lifecycle.cancelled
     assert lifecycle.events == [("prepare", request), ("cancel",)]
     assert len(kernel.calls) == 1

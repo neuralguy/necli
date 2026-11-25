@@ -14,7 +14,7 @@ def test_chunk_add_merges_text_and_reasoning():
     assert merged.additional_kwargs["reasoning_content"] == "think more"
 
 
-def test_chunk_add_takes_latest_usage():
+def test_chunk_add_takes_latest_nonempty_usage():
     """Assert chunk addition keeps the latest non-empty usage metadata"""
     first = AIMessageChunk(content="a", usage_metadata={"input_tokens": 5})
     second = AIMessageChunk(content="b", usage_metadata={"input_tokens": 9, "output_tokens": 3})
@@ -84,7 +84,7 @@ def test_chunk_add_preserves_invalid_json_marker():
     assert "_parse_error" in args
 
 
-def test_chunk_add_preserves_class_identity():
+def test_chunk_add_returns_assistant_message_chunk():
     """Assert chunk addition returns an AIMessageChunk that is an AIMessage"""
     merged = AIMessageChunk(content="a") + AIMessageChunk(content="b")
 

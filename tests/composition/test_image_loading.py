@@ -1,7 +1,5 @@
 import base64
-from io import BytesIO
 
-import pymupdf
 import pytest
 from PIL import Image
 
@@ -10,32 +8,57 @@ from necli.core.models.tools import ToolCall
 from necli.infrastructure.tools.files.read import read
 
 
-def test_read_svg_produces_png_attachment(tmp_path):
-    """Exercise the read tool and image loader with an SVG attachment"""
-    path = tmp_path / "image.svg"
-    path.write_text(
-        data='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="12">'
-        '<rect width="16" height="12" fill="red"/></svg>',
-        encoding="utf-8",
+@pytest.mark.parametrize(argnames="suffix", argvalues=[".svg", ".SVG"])
+def test_read_svg_returns_source(*, tmp_path, suffix):
+    """Return SVG source text without creating an image attachment"""
+    path = tmp_path / f"image{suffix}"
+    content = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="12">\n'
+        '<rect width="16" height="12" fill="red"/>\n</svg>'
     )
-    result = read(call=ToolCall(command="read", tool_name="read", args={"path": str(object=path), "offset": 1, "limit": 20}))
+    path.write_text(data=content, encoding="utf-8")
+    result = read(call=ToolCall(
+        command="read", tool_name="read",
+        args={"path": str(object=path), "offset": 1, "limit": 20},
+    ))
 
     assert result.status == "ok"
-    assert result.image_path == path
-    images = _read_images(image_paths=[result.image_path])
-    header, encoded = images[0]["image_url"]["url"].split(sep=",", maxsplit=1)
-    assert header == "data:image/png;base64"
+    assert result.output.split(sep="\n", maxsplit=1)[1] == content
+    assert result.full_content
+    assert result.image_path is None
+    assert not result.image_paths
 
-    with Image.open(fp=BytesIO(base64.b64decode(s=encoded))) as image:
-        assert image.size == (16, 12)
-        assert image.convert(mode="RGB").getpixel(xy=(8, 6)) == (255, 0, 0)
+
+def test_read_svg_respects_line_range(*, tmp_path):
+    """Apply ordinary text pagination and filesystem effects to SVG source"""
+    path = tmp_path / "image.svg"
+    path.write_text(data='<svg>\n<text>Привет</text>\n</svg>', encoding="utf-8")
+    result = read(call=ToolCall(
+        command="read", tool_name="read",
+        args={"path": str(object=path), "offset": 2, "limit": 1},
+    ))
+
+    assert result.status == "ok"
+    assert result.output.split(sep="\n", maxsplit=1)[1] == "2: <text>Привет</text>"
+    assert not result.full_content
+    assert result.image_path is None
+    assert not result.image_paths
+    assert result.data["line_count"] == 1
+    assert (result.effects[0].start, result.effects[0].end) == (2, 2)
 
 
 def test_read_images_preserves_png_bytes(tmp_path):
     """Keep supported raster attachments unchanged"""
     path = tmp_path / "image.png"
     Image.new(mode="RGB", size=(2, 2), color="blue").save(fp=path)
-    images = _read_images(image_paths=[path])
+    result = read(call=ToolCall(
+        command="read", tool_name="read",
+        args={"path": str(object=path), "offset": 1, "limit": 20},
+    ))
+
+    assert result.status == "ok"
+    assert result.image_path == path
+    images = _read_images(image_paths=[result.image_path])
     header, encoded = images[0]["image_url"]["url"].split(sep=",", maxsplit=1)
     assert header == "data:image/png;base64"
     assert base64.b64decode(s=encoded) == path.read_bytes()
@@ -47,10 +70,21 @@ def test_read_images_rejects_unsupported_format(tmp_path):
         _read_images(image_paths=[tmp_path / "image.txt"])
 
 
-def test_read_images_reports_invalid_svg(tmp_path):
-    """Propagate SVG parsing failures instead of returning a broken attachment"""
+@pytest.mark.parametrize(
+    argnames="content", argvalues=["not an SVG", "", '<svg xmlns="http://www.w3.org/2000/svg"><'],
+)
+def test_read_returns_invalid_svg_source(*, tmp_path, content):
+    """Expose empty or malformed SVG source so the markup can be edited"""
     path = tmp_path / "invalid.svg"
-    path.write_text(data="not an SVG", encoding="utf-8")
+    path.write_text(data=content, encoding="utf-8")
+    result = read(call=ToolCall(
+        command="read", tool_name="read",
+        args={"path": str(object=path), "offset": 1, "limit": 20},
+    ))
 
-    with pytest.raises(expected_exception=pymupdf.FileDataError):
-        _read_images(image_paths=[path])
+    assert result.status == "ok"
+    assert result.exit_code == 0
+    assert result.output.split(sep="\n", maxsplit=1)[1] == content
+    assert result.full_content
+    assert result.image_path is None
+    assert not result.image_paths

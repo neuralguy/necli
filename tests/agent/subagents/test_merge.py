@@ -20,8 +20,6 @@ from tests.agent.subagents.test_isolated_worktree_dependency_and_merge import gi
 class Store:
     def __init__(self, path):
         self.run_directory = path
-        self.progress_path = path / 'progress.md'
-        self.shared_path = path / 'shared.md'
 
 
 def coordinator(tmp_path, root, provisioner):
@@ -44,7 +42,7 @@ def branches(tmp_path, count=2):
     return root, provisioner, leases
 
 
-def perform_merge(worker, *, resolve=True):
+def perform_merge(worker):
     """Script the same Git actions the merge role must perform through shell."""
     cwd = Path(worker.working_dir)
     assert cwd != Path(worker.project_root)
@@ -55,8 +53,6 @@ def perform_merge(worker, *, resolve=True):
         import subprocess
         result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
         if result.returncode != 0:
-            if not resolve:
-                return
             (cwd / 'base.txt').write_text('change 1\nchange 2\n')
             git(cwd, 'add', 'base.txt')
             git(cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--no-edit')
@@ -68,7 +64,6 @@ def test_merge_agent_fixes_real_conflict_after_verify(monkeypatch, tmp_path):
 
     async def scripted(runner):
         assert runner.role == 'merge'
-        assert 'Source branches' in runner.prompt
         calls.append(runner.role)
         perform_merge(runner)
         assert (root / 'base.txt').read_text() == 'base\n'
@@ -141,9 +136,6 @@ def test_full_workflow_verifies_both_branches_before_conflict_merge(monkeypatch,
     observed = []
 
     async def scripted(runner):
-        if runner.role == "scout":
-            return "FINDINGS\nLocated code\nCODE\nIMPORTS\nnone", []
-
         current = Path(runner.working_dir)
         if runner.role == 'implement':
             (current / 'base.txt').write_text(f'change {runner.index + 1}\n')
@@ -199,9 +191,6 @@ def test_conflicting_dependencies_are_resolved_before_group_verify(monkeypatch, 
     sequence = []
 
     async def scripted(worker):
-        if worker.role == "scout":
-            return "FINDINGS\nLocated code\nCODE\nIMPORTS\nnone", []
-
         current = Path(worker.working_dir)
         if worker.role == 'implement':
             (current / 'base.txt').write_text(f'change {worker.index + 1}\n')
@@ -248,9 +237,6 @@ def test_intermediate_merge_failure_skips_dependent_verification(monkeypatch, tm
     roles = []
 
     async def scripted(worker):
-        if worker.role == "scout":
-            return "FINDINGS\nLocated code\nCODE\nIMPORTS\nnone", []
-
         roles.append(worker.role)
         if worker.role == 'implement':
             (Path(worker.working_dir) / 'base.txt').write_text(f'change {worker.index + 1}\n')
@@ -316,9 +302,6 @@ def test_merge_role_cannot_run_quoted_git_via_shell(tmp_path):
     )]))
     assert forbidden[0].status == 'error'
     assert 'Git is restricted' in forbidden[0].output
-    assert {item['function']['name'] for item in worker._tools_schema()} <= {
-        'grep', 'read', 'patch_file', 'shell',
-    }
 
 
 def test_cancelled_merge_agent_aborts_pending_git_conflict(monkeypatch, tmp_path):

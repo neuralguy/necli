@@ -25,8 +25,8 @@ class MemorySettings:
         self.values[key] = value
 
 
-def test_dependencies_are_keyword_only_and_frozen() -> None:
-    """Verify the holder exposes exactly the agreed frozen keyword-only fields"""
+def test_dependencies_retain_injected_objects_and_are_frozen() -> None:
+    """Verify the holder retains its dependencies and prevents reassignment"""
     settings = MemorySettings(language="en")
     display = object()
     ui = UiDependencies(
@@ -78,9 +78,10 @@ def test_slash_completions_preserve_injected_order() -> None:
 def test_slash_completion_localizes_descriptions_and_tracks_language_changes() -> None:
     """Descriptions use the owning UI locale instead of displaying help.* keys."""
     settings = MemorySettings(language="en")
+    localization = Localization(settings=settings)
     completer = SlashCommandCompleter(
         slash_commands=(("/help", "help.help"), ("/new", "help.new")),
-        localization=Localization(settings=settings),
+        localization=localization,
     )
 
     def labels() -> list[str]:
@@ -92,6 +93,8 @@ def test_slash_completion_localizes_descriptions_and_tracks_language_changes() -
             )
         ]
 
-    assert labels() == ["Show commands help.", "Start a new chat."]
+    english_labels = labels()
+    assert english_labels == [localization.t(key="help.help"), localization.t(key="help.new")]
     settings.set_value(key="language", value="ru")
-    assert labels() == ["Показать справку по командам.", "Начать новый чат."]
+    assert labels() == [localization.t(key="help.help"), localization.t(key="help.new")]
+    assert labels() != english_labels

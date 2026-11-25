@@ -128,7 +128,7 @@ def test_ctrl_x_preserves_input_when_clipboard_fails(monkeypatch):
         value=lambda *, text: "unavailable",
     )
 
-    with pytest.raises(expected_exception=RuntimeError, match="Clipboard copy failed: unavailable"):
+    with pytest.raises(expected_exception=RuntimeError):
         _press(owner=owner, key=Keys.ControlX)
 
     assert owner.input_buffer.text == "draft"
@@ -261,10 +261,9 @@ def test_ctrl_x_is_consumed_by_focused_overlay():
     assert cancelled == []
 
 
-def test_keyboard_component_submits_and_interrupts():
+def test_enter_submits_and_ctrl_c_interrupts():
     """Exercise input submission and cancellation"""
-    owner, component, submitted = _shell()
-    assert component.shell is owner
+    owner, _, submitted = _shell()
     owner._submit_text = lambda *, text: submitted.append(text)
     owner.input_buffer.text = "hello"
     _press(owner=owner, key=Keys.ControlM)
@@ -296,7 +295,7 @@ def test_up_recalls_newest_queued_message():
     assert owner._recalled_queue_count == 1
 
 
-def test_keyboard_component_modes_and_multiline():
+def test_tab_changes_mode_and_enter_continues_multiline_input():
     """Exercise mode changes and multiline input"""
     owner, _, submitted = _shell()
     _press(owner=owner, key=Keys.ControlI)

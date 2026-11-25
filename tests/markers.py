@@ -26,30 +26,31 @@ SLOW_FILES = frozenset(
     {
         "apis/test_lsp_process_diagnostics.py",
         "commands/test_interactive_cli_model_roundtrip.py",
+        "commands/test_new_session_background_isolation_e2e.py",
         "commands/test_cli_tool_execution_e2e.py",
         "commands/test_subagent_model_routing_e2e.py",
         "commands/test_background_subagent_auto_resume_e2e.py",
         "commands/test_branch_detaches_old_background_work.py",
         "commands/test_sessions_restore_history_after_background_detach.py",
         "commands/test_headless_empty_sse_retry.py",
-        "commands/test_stage10_5_checkpoint47_standalone_onboarding.py",
+        "commands/test_standalone_onboarding.py",
         "composition/test_stage10_5_checkpoint52_click_entry.py",
         "composition/test_stage10_5_checkpoint53_headless_entry.py",
         "composition/test_stage10_5_checkpoint58_pptx_cycle.py",
         "composition/test_stage10_5_checkpoint59_docx_cycle.py",
         "composition/test_stage10_5_checkpoint60_process_boundary.py",
-        "infrastructure/test_stage8_workspace.py",
-        "infrastructure/test_stage8_workspace_failures.py",
-        "infrastructure/test_stage8_workspace_rollback.py",
+        "infrastructure/test_workspace.py",
+        "infrastructure/test_workspace_finalization.py",
+        "infrastructure/test_workspace_rollback.py",
         "integration/test_checkpoint89_cli_stream_tools.py",
         "integration/test_checkpoint90_mcp_sdk_stdio.py",
-        "integration/test_checkpoint90_stdio_process.py",
+        "integration/test_stdio_process_lifecycle.py",
         "integration/test_checkpoint90_stream_side_effects.py",
-        "integration/test_checkpoint91_live_wire_contract.py",
+        "integration/test_live_wire_contract.py",
         "integration/test_checkpoint93_terminal_e2e.py",
         "integration/test_checkpoint94_terminal_menu_interrupts.py",
         "integration/test_checkpoint95_working_live.py",
-        "integration/test_checkpoint96_process_interrupts.py",
+        "integration/test_process_interrupts.py",
     }
 )
 
@@ -59,6 +60,7 @@ SLOW_TESTS = frozenset(
         "agent/test_loop.py::test_stop_hook_limit_ends_round",
         "agent/test_loop.py::test_stop_hook_continuation_then_completion",
         "application/test_application_edge_contracts.py::test_sanitizer_import_orders",
+        "commands/test_poll_contract.py::test_legacy_terminal_keys_submit_or_cancel_poll",
     }
 )
 

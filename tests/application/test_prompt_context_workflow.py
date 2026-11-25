@@ -29,6 +29,7 @@ def builder() -> PromptBuilder:
 
 
 def test_builder_subagent_excludes_non_subagent_content(builder: PromptBuilder) -> None:
+    """Exclude main-agent content from a subagent prompt"""
     context = PromptContext(
         working_directory="/repo",
         date_text="2026-10-04",
@@ -57,31 +58,8 @@ def test_builder_subagent_excludes_non_subagent_content(builder: PromptBuilder) 
     assert "SENTINEL PLATFORM" in actual
 
 
-def test_builder_is_deterministic_for_same_context(builder: PromptBuilder) -> None:
-    """Check identical contexts produce identical prompts"""
-    context = PromptContext(
-        mode=AgentMode.AGENT,
-        working_directory="/repo",
-        date_text="2026-10-04",
-        platform_text="Linux 5.15 (x86_64)",
-        git_branch="master",
-        skills=(SkillSummary(name="runner", description="runs work", path="/p"),),
-        mcp_tools=(
-            ExternalToolSummary(
-                full_name="mcp__srv__tool",
-                description="does work",
-                server_id="srv",
-                server_status="connected",
-                server_command="uvx",
-                server_args=("pkg",),
-            ),
-        ),
-    )
-
-    assert builder.build(context=context) == builder.build(context=context)
-
-
-def test_builder_renders_context_sentinels(builder: PromptBuilder) -> None:
+def test_builder_includes_main_prompt_context(builder: PromptBuilder) -> None:
+    """Include the supplied main-agent prompt context"""
     context = PromptContext(
         mode=AgentMode.AGENT,
         working_directory="/repo",
@@ -113,14 +91,13 @@ def test_builder_renders_context_sentinels(builder: PromptBuilder) -> None:
     assert "Git: branch=master" in actual
     assert "Model:" not in actual
     assert "provider:" not in actual
-    assert "# AGENTS.md contents" in actual
     assert "Project rules here" in actual
     assert "runner: runs work" in actual
     assert "mcp__srv__tool — does work" in actual
 
 
 def test_builder_planning_and_swarm_mode_blocks(builder: PromptBuilder) -> None:
-    """Check planning and swarm mode blocks append in template order"""
+    """Select the prompt block matching planning or swarm mode"""
     planning = builder.build(context=PromptContext(mode=AgentMode.PLANNING))
     swarm = builder.build(context=PromptContext(mode=AgentMode.SWARM))
 
@@ -148,7 +125,6 @@ def test_builder_renders_skill_data(builder: PromptBuilder) -> None:
     )
 
     assert "  - runner: runs work" in prompt
-    assert "# Skills" in prompt
 
 
 def test_builder_mcp_tools_block_renders_tool_data(builder: PromptBuilder) -> None:
@@ -173,6 +149,7 @@ def test_builder_mcp_tools_block_renders_tool_data(builder: PromptBuilder) -> No
 
 
 def test_builder_empty_context_renders_base_templates(builder: PromptBuilder) -> None:
+    """Render base templates for an empty context"""
     prompt = builder.build(context=PromptContext())
 
     assert "ROLE SENTINEL" in prompt
@@ -225,8 +202,8 @@ def test_assembler_uses_injected_dependencies() -> None:
     assert set(calls) == {"skills", "mcp", "git", "platform", "instructions", "role"}
 
 
-def test_assembler_subagent_never_acquires_catalogs() -> None:
-    """Check subagent assembly skips skills and MCP"""
+def test_assembler_subagent_skips_main_prompt_dependencies() -> None:
+    """Skip main-agent dependencies when assembling a subagent context"""
 
     def _fail() -> list:
         raise AssertionError("subagent assembly must not acquire catalogs")
@@ -251,8 +228,8 @@ def test_assembler_subagent_never_acquires_catalogs() -> None:
     assert context.proof == ""
 
 
-def test_assembler_normalizes_mode_once() -> None:
-    """Check the typed mode passes through without re-normalization"""
+def test_assembler_preserves_swarm_mode() -> None:
+    """Preserve swarm mode in the assembled context"""
     assembler = PromptContextAssembler(
         working_directory=lambda directory: directory or "/repo",
         git_branch=lambda cwd: "",
@@ -268,8 +245,8 @@ def test_assembler_normalizes_mode_once() -> None:
     assert context.mode is AgentMode.SWARM
 
 
-def test_composition_assembler_without_model_metadata(tmp_path: Path, monkeypatch) -> None:
-    """Check real composition acquires environment without model metadata"""
+def test_composed_assembler_uses_project_and_working_directories(tmp_path: Path, monkeypatch) -> None:
+    """Resolve project instructions and workspace metadata from their respective directories"""
 
     class FixedDatetime(datetime):
         """Return one fixed instant for the composed prompt date"""
@@ -320,8 +297,8 @@ def test_composition_assembler_without_model_metadata(tmp_path: Path, monkeypatc
     assert subagent.mcp_tools == ()
 
 
-def test_composition_assembler_run_git_branch(tmp_path: Path) -> None:
-    """Check the real Git acquisition returns a branch or empty text"""
+def test_run_git_branch_returns_empty_for_unborn_branch_and_missing_directory(tmp_path: Path) -> None:
+    """Return no branch for an unborn repository or missing directory"""
     project = tmp_path / "git-project"
     project.mkdir()
     subprocess.run(

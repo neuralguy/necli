@@ -107,7 +107,6 @@ EN: dict[str, str] = {
     "notifications.off": "Off",
     "notifications.test_body": "Test notification: everything works",
     "notifications.done_body": "Finished in {time}",
-    "notifications.cancelled_body": "Interrupted after {time}",
     "notifications.poll_body": "Poll finished in {time}, agent continues",
     # mode
     "mode.agent": "agent",

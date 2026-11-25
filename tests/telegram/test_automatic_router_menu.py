@@ -12,7 +12,7 @@ from necli.interfaces.telegram import routers_menu
     ("router_decision_flow", ["9", "1"], {"decision_route": {"provider_id": "p", "model_id": "m"}, "decision_kind": "model"}),
     ("router_decision_flow", ["0"], {"decision_route": None, "decision_kind": "model"}),
 ])
-async def test_automatic_menu_settings(monkeypatch, flow, answers, expected):
+async def test_router_settings_flows_save_choices_and_reload(monkeypatch, flow, answers, expected):
     """Exercise Telegram input flows with invalid choices and helper reset"""
     providers = Mock()
     providers.list_providers.return_value = [SimpleNamespace(enabled=True, descriptor=SimpleNamespace(id="p", name="P", capabilities=SimpleNamespace(composite=False)), models=[SimpleNamespace(model_id="m")])]
@@ -41,7 +41,7 @@ async def test_jev_selection_uses_existing_key(monkeypatch):
     assert providers.execute.call_args_list[0].kwargs["command"].values == {"decision_kind": "jev"}
 
 
-async def test_automatic_detail_controls():
+async def test_automatic_router_detail_escapes_guidance_and_exposes_controls():
     """Render decision-model and guidance controls with safe HTML text"""
     providers = Mock()
     providers.routers.return_value = [{"id": "r", "name": "R", "routes": [], "mode": "automatic", "decision_route": None, "routing_hint": "<guidance>", "timeout_seconds": None}]

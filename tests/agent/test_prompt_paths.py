@@ -70,7 +70,6 @@ def test_interactive_prompt_never_uses_display_name(tmp_path: Path) -> None:
     """Keep model, provider, and display name out of the interactive prompt"""
     ctx = AgentContext(working_dir=str(tmp_path), mode="agent")
     conversation = make_conversation(provider_id="prov", model_id="mod")
-    ctx.conversation = conversation
     make_run(context=ctx, conversation=conversation)
     prompt = asyncio.run(prepare_interactive_system_prompt(ctx=ctx))
 

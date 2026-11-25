@@ -29,10 +29,10 @@ def test_fanout_preserves_event_identity():
 
     composite.emit(event=event)
 
-    assert first.events == (event,)
+    assert isinstance(first.events, tuple)
+    assert len(first.events) == len(frontend.events) == 1
     assert first.events[0] is event
     assert frontend.events[0] is event
-    assert isinstance(first.events, tuple)
 
 
 def test_telemetry_includes_tool_facts_but_not_tool_content():
@@ -53,6 +53,7 @@ def test_telemetry_includes_tool_facts_but_not_tool_content():
         "agent.tool.finished",
         "agent.round.progress",
     ]
+    assert sink.events[0].values == {"tool": "echo"}
     assert sink.events[1].values == {"tool": "echo", "status": "ok", "elapsed_seconds": 1.2}
     assert sink.events[2].values == {
         "phase": "usage",

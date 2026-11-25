@@ -52,7 +52,7 @@ def test_fragmented_reply_preserves_keyboard_and_restores(terminator):
         )
 
 
-def test_unsupported_redirected_and_late_reply(monkeypatch):
+def test_redirected_output_and_late_reply_do_not_change_background(monkeypatch):
     """Leave unsupported outputs unchanged and reject a response after the deadline"""
     output = StringIO()
     background = TerminalBackground(output=output)

@@ -24,7 +24,6 @@ def test_live_working_input_excludes_cache(monkeypatch, cached, expected, bound_
     output = StringIO()
     Console(file=output, width=120).print(working.render())
     assert f"↑{expected}" in output.getvalue()
-    assert "♻" in output.getvalue()
     assert working.input_tokens == 1580000
 
 
@@ -33,6 +32,7 @@ def test_headless_and_export_input_exclude_cache(cached, expected):
     """Keep headless and exported input counts consistent at cache boundaries"""
     projection = HeadlessProjection()
     projection.emit(event=ModelResponseReceived(text="answer", usage={"input_tokens": 100, "output_tokens": 10, "cache_read_tokens": cached}))
-    assert projection.input_tokens == expected
+    assert projection.input_tokens == 100
+    assert projection.responses[0]["input_tokens"] == expected
     metadata = _assistant_meta(message=Message(role="assistant", content="answer", usage={"input": 100, "output": 10, "cache_read": cached}))
     assert f"↑{expected} ↓10" in metadata

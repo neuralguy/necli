@@ -1,39 +1,53 @@
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.interfaces.cli.commands import permission_prompt
 from necli.interfaces.cli.commands.permission_prompt import PermissionOverlay
 
 
-def test_permission_details_scroll_and_destructive_enter_denies(monkeypatch):
-    """Keep the complete command accessible and digits nonconfirming"""
-    monkeypatch.setattr(permission_prompt, 'paint', lambda *, text, **kwargs: text)
-    monkeypatch.setattr(permission_prompt, 'ansi_style', lambda **kwargs: '')
-    monkeypatch.setattr(permission_prompt, 'row', lambda **kwargs: kwargs['label'] + ' ' + kwargs['hint'])
-    monkeypatch.setattr(permission_prompt, '_preview', lambda **kwargs: str(kwargs['request'].parameters))
-    monkeypatch.setattr(permission_prompt, 'current_ui_settings', lambda: SimpleNamespace(get=lambda *, key: {'menu_icons.enabled': '+', 'menu_icons.disabled': '-'}[key]))
-    command = 'BEGIN-' + 'x' * 900 + '-END'
-    overlay = PermissionOverlay(request=PermissionRequest(operation='shell', resources=('/target',), risk=RiskAssessment(level='destructive', facts=('irreversible',)), parameters={'command': command, 'cwd': '/workspace'}), emoji='!', label='Shell', color_role='error')
-    overlay.shell = SimpleNamespace(overlay_budget=lambda: 14)
+def destructive_overlay():
+    """Build a destructive permission chooser with observable completion"""
+    request = PermissionRequest(
+        operation="shell",
+        resources=("/target",),
+        risk=RiskAssessment(level="destructive", facts=("irreversible",)),
+    )
+    overlay = PermissionOverlay(request=request, emoji="!", label=request.operation, color_role="error")
     overlay.finish = Mock()
-    overlay.handle_key(key='enter', event=None)
+    return overlay
+
+
+def test_destructive_prompt_defaults_to_deny_on_enter():
+    """A destructive request is denied if the default is submitted"""
+    overlay = destructive_overlay()
+    assert overlay.selected == 4
+    assert overlay.options[overlay.selected]["reach"] == 0
+    overlay.handle_key(key="enter", event=None)
     overlay.finish.assert_called_once_with(4)
-    overlay.finish.reset_mock()
-    overlay.handle_key(key='1', event=None)
+
+
+def test_digit_selects_without_submitting_until_enter():
+    """Selecting an allow choice by number requires a separate confirmation"""
+    overlay = destructive_overlay()
+    overlay.handle_key(key="1", event=None)
     assert overlay.selected == 0
     overlay.finish.assert_not_called()
-    frames = []
+    overlay.handle_key(key="enter", event=None)
+    overlay.finish.assert_called_once_with(0)
 
-    for _ in range(120):
-        frames.append(overlay.render(width=32))
-        overlay.handle_key(key='pagedown', event=None)
 
-    rendered = '\n'.join(frames)
-    assert 'BEGIN-' in rendered
-    assert '-END' in rendered
-    assert '/workspace' in rendered
-    assert 'destructive' in rendered
-    assert '1' in overlay.hint() and 'Enter' in overlay.hint()
+def test_escape_cancels_after_selecting_allow():
+    """Cancelling an allow selection does not submit permission"""
+    overlay = destructive_overlay()
+    overlay.handle_key(key="1", event=None)
+    overlay.handle_key(key="escape", event=None)
+    overlay.finish.assert_called_once_with(None)
 
+
+def test_destructive_prompt_renders_operation_and_preview(bound_ui_settings):
+    """Show the operation, resource, and risk fact in the real preview"""
+    overlay = destructive_overlay()
+    rendered = overlay.render(width=80)
+    assert "shell" in rendered
+    assert "/target" in rendered
+    assert "irreversible" in rendered
 

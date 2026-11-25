@@ -7,11 +7,7 @@ from necli.infrastructure.integrations.runtime import IntegrationRuntime
 
 class MCPStub:
     def __init__(self):
-        self.servers = {"mcp": type("Server", (), {"status": "connected"})()}
         self.closed = 0
-
-    def connect_all(self, *, configs):
-        self.configs = configs
 
     def list_servers_info(self):
         return [{"id": "mcp", "status": "connected"}]
@@ -22,19 +18,13 @@ class MCPStub:
 
 class LSPStub:
     def __init__(self):
-        self.servers = {"lsp@root": type("Server", (), {"status": "connected"})()}
         self.closed = 0
-        self.disconnected = []
 
     def list_servers_info(self):
         return [{"id": "lsp@root", "status": "connected"}]
 
     def shutdown(self):
         self.closed += 1
-
-    def disconnect_by_key(self, *, key):
-        self.disconnected.append(key)
-        self.servers.pop(key)
 
 
 def test_runtime_separates_status_and_closes_managers_once():

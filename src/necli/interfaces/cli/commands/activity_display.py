@@ -193,9 +193,7 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
     try:
         queue = getattr(state, "agent_queue", None)
 
-        if queue is not None and queue.busy:
-            return
-
+        busy = queue is not None and queue.busy
         store = state.projection.render_store
 
         if store is None or len(store) == 0:
@@ -208,10 +206,9 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
         if existing is not None and not existing.done():
             return
 
-        # The terminal uses an event loop; synchronous replay is retained only
-        # for headless callers and tests without an attached live application.
         shell = getattr(state, "shell", None)
-        if shell is not None and getattr(shell, "app", None) is not None:
+
+        if not busy and shell is not None and getattr(shell, "app", None) is not None:
             async def draw_history():
                 try:
                     clear_terminal()
@@ -223,7 +220,11 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
 
             state._history_replay_task = asyncio.create_task(draw_history(), name="ui-history-replay")
         else:
+            if busy:
+                store = state.projection.stream.snapshot_history()
+
             clear_terminal()
+
             with use_cli_projection(projection=state.projection):
                 replay(store=store, expand=next_expanded)
             _refresh_status(state=state)

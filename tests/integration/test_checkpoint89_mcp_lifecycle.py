@@ -69,7 +69,7 @@ def fake_mcp_transport(monkeypatch):
     return calls, lifetimes
 
 
-def _configured_runtime(monkeypatch, fake_mcp_transport):
+def _configured_runtime(monkeypatch):
     registry = ToolRegistry()
     runtime = IntegrationRuntime(registry=registry)
     configs = [{"id": "fixture", "transport": "stdio", "command": "fake-server", "enabled": True}]
@@ -80,7 +80,7 @@ def _configured_runtime(monkeypatch, fake_mcp_transport):
 
 def test_mcp_connect_register_dispatch_reconnect_disconnect(fake_mcp_transport, monkeypatch):
     calls, lifetimes = fake_mcp_transport
-    runtime, registry = _configured_runtime(monkeypatch, fake_mcp_transport)
+    runtime, registry = _configured_runtime(monkeypatch)
     try:
         lsp_count, mcp_count = runtime.start()
         assert (lsp_count, mcp_count) == (0, 1)
@@ -104,7 +104,7 @@ def test_mcp_connect_register_dispatch_reconnect_disconnect(fake_mcp_transport, 
 
 
 def test_mcp_tool_error_propagates_to_agent_result(fake_mcp_transport, monkeypatch):
-    runtime, registry = _configured_runtime(monkeypatch, fake_mcp_transport)
+    runtime, registry = _configured_runtime(monkeypatch)
     try:
         assert runtime.start() == (0, 1)
         handler = registry.get(name="mcp__fixture__lookup").handler
@@ -117,7 +117,7 @@ def test_mcp_tool_error_propagates_to_agent_result(fake_mcp_transport, monkeypat
 
 def test_mcp_concurrent_calls_and_server_exception(fake_mcp_transport, monkeypatch):
     calls, _ = fake_mcp_transport
-    runtime, registry = _configured_runtime(monkeypatch, fake_mcp_transport)
+    runtime, registry = _configured_runtime(monkeypatch)
     try:
         assert runtime.start() == (0, 1)
         handler = registry.get(name="mcp__fixture__lookup").handler

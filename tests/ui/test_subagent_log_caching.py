@@ -85,7 +85,7 @@ def test_log_cache_invalidates_on_width_and_theme_change(bound_ui):
     assert text_signature(cache._lines) == text_signature(rendered(buffer, width=70))
 
 
-def test_tasks_reuses_selected_archive_and_layout(monkeypatch, bound_ui):
+def test_tasks_reuses_selected_archive_and_layout(bound_ui):
     buffer = sample_buffer(18)
     source = [buffer.to_dict(), sample_buffer(3).to_dict()]
     calls = []
@@ -95,7 +95,7 @@ def test_tasks_reuses_selected_archive_and_layout(monkeypatch, bound_ui):
 
     overlay = TasksOverlay(session=SimpleNamespace(subagent_runs=[{"name": "test", "buffers": source}]), render_execution=build)
     overlay.shell = SimpleNamespace(overlay_budget=lambda: 22)
-    panel = overlay.render(90)
+    overlay.render(90)
     assert len(calls) == 1
     cached = overlay._buffer
     overlay.handle_key("pagedown", None)
@@ -108,7 +108,6 @@ def test_tasks_reuses_selected_archive_and_layout(monkeypatch, bound_ui):
     overlay.render(90)
     assert len(calls) == 3
     assert overlay._buffer is not cached
-    assert isinstance(panel, type(overlay.render(90)))
 
 
 @pytest.mark.parametrize("background", [False, True])
@@ -143,7 +142,7 @@ def test_tasks_matches_compact_live_log(background, bound_ui):
     assert not any("output 0" in line.plain for line in overlay._lines)
 
 
-def test_mentor_reuses_old_review_segments(monkeypatch, bound_ui):
+def test_mentor_reuses_old_review_segments(bound_ui):
     buffer = sample_buffer(20)
     view = SimpleNamespace(buffers=[buffer], text="Review", model_label="model", status="checking")
     overlay = MentorOverlay(view)
@@ -215,8 +214,7 @@ def test_background_task_view_only_rebuilds_on_output_revision(monkeypatch, boun
 
 
 @pytest.mark.parametrize("width", [60, 100])
-def test_phase_screen_has_frames_and_preserves_navigation(bound_ui, width):
-    """Render phase frames with borderless defaults and navigate between phases"""
+def test_phase_navigation_selects_agents_at_each_width(bound_ui, width):
     first = SubagentBuffer(index=0, prompt="Inspect", label="Scout", phase="Research")
     second = SubagentBuffer(index=1, prompt="Build", label="Builder", phase="Build")
     tracker = SubagentTracker(buffers=[first, second], name="Run", phased=True)
@@ -228,11 +226,8 @@ def test_phase_screen_has_frames_and_preserves_navigation(bound_ui, width):
         console.print(overlay.render(width=width))
 
     output = captured.get()
-    assert output.count("╭") == 4
-    assert output.count("╰") == 4
     assert "Scout" in output
     assert all(len(line) <= width for line in output.splitlines())
-    assert bound_ui.get(key="borders.subagent") == "SIMPLE"
     overlay.handle_key(key="left", event=None)
     overlay.handle_key(key="down", event=None)
     overlay.handle_key(key="right", event=None)

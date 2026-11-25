@@ -14,7 +14,7 @@ def test_headless_api_key_override_is_limited_to_api_key_auth():
     assert not ProviderCapabilities(auth_kind="none").accepts_api_key_override
 
 
-def test_usage_refresh_requires_connected_oauth_provider():
+def test_usage_refresh_requires_authenticated_oauth_provider():
     def view(kind, connected):
         return ProviderView(
             descriptor=ProviderDescriptor(
@@ -52,7 +52,7 @@ def test_removal_guard_only_matches_the_active_provider():
     )
 
 
-def test_telegram_keep_current_sentinel_is_not_a_provider_type():
+def test_telegram_unspecified_input_recognizes_keep_current_sentinels():
     assert _is_unspecified_input("")
     assert _is_unspecified_input("-")
     assert not _is_unspecified_input(" oauth ")

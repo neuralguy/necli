@@ -5,7 +5,7 @@ from necli.application.prompts.builder import PromptBuilder
 from necli.core.models.prompts import PromptContext, PromptTemplates
 
 
-def test_builder_is_deterministic():
+def test_builder_includes_explicit_context_deterministically():
     """Produce identical prompts for the same complete input context"""
     context = PromptContext(
         working_directory="/workspace",

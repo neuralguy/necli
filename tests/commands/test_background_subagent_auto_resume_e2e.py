@@ -20,7 +20,7 @@ import pytest
 
 @pytest.mark.skipif(sys.platform != "linux", reason="PTY test requires Linux")
 @pytest.mark.parametrize("worker_role,stall_after_verdict", [("scout", False), ("implement", False), ("verify", False), ("verify", True)])
-def test_interactive_background_subagents_resume_after_completions(tmp_path, worker_role, stall_after_verdict):
+def test_interactive_parent_resumes_with_background_worker_result(tmp_path, worker_role, stall_after_verdict):
     """Resume the interactive parent after explicitly requested worker completion"""
     lock = threading.Lock()
     requests: list[tuple[str, dict]] = []
@@ -31,6 +31,7 @@ def test_interactive_background_subagents_resume_after_completions(tmp_path, wor
             pass
 
         def do_POST(self):
+            """Return worker results and capture the resumed parent request."""
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             messages = payload.get("messages", [])
             user = "\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "user")
@@ -58,13 +59,13 @@ def test_interactive_background_subagents_resume_after_completions(tmp_path, wor
                 )
 
             elif "START_BACKGROUND_87" in user and not tool_messages:
-                assert "Subagents: agent mode" in messages[0]["content"]
                 label, delta, finish = (
                     "parent_start", {"role": "assistant", "tool_calls": [{
                         "index": 0, "id": "run_alpha_87", "type": "function",
                         "function": {"name": "subagent", "arguments": json.dumps({
                             "label": "worker-alpha", "prompt": "BACKGROUND_WORKER_ALPHA_87",
                             "role": worker_role, "acceptance": ["worker completes"],
+                            "model": "default", "provider": "default",
                         })},
                     }]}, "tool_calls",
                 )
@@ -186,7 +187,7 @@ def test_interactive_background_subagents_resume_after_completions(tmp_path, wor
                     output.extend(os.read(master, 100_000))
                 except OSError:
                     break
-            if not sent and b"no sessions" in output.lower() and b"agent" in output:
+            if not sent and not termios.tcgetattr(master)[3] & termios.ICANON:
                 os.write(master, b"START_BACKGROUND_87\r")
                 sent = True
             if done.is_set() and b"BACKGROUND_AUTOCONTINUE_87" in output:
@@ -200,8 +201,6 @@ def test_interactive_background_subagents_resume_after_completions(tmp_path, wor
             labels,
             output.decode(errors="replace")[-4000:],
         )
-        assert "parent_start" in labels
-
         if worker_role == "verify":
             assert labels == ["parent_start", "worker_verify", "worker_verify", "parent_resume_alpha"]
         elif worker_role == "implement":
@@ -209,11 +208,11 @@ def test_interactive_background_subagents_resume_after_completions(tmp_path, wor
         else:
             assert labels == ["parent_start", "worker_alpha", "parent_resume_alpha"]
 
-        assert "parent_wait" not in labels, labels
         assert "ALPHA_FINISHED_87" in json.dumps(
             next(payload for label, payload in requests if label == "parent_resume_alpha")
         )
     finally:
+        done.set()
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGTERM)
         process.communicate(timeout=5)

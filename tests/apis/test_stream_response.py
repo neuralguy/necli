@@ -37,7 +37,7 @@ def test_openai_usage_mapping() -> None:
     }
 
 
-def test_openai_tool_call_mapping() -> None:
+def test_openai_tool_call_deltas_assemble_function_arguments() -> None:
     """Asserts tool call deltas assemble into final tool_calls"""
     events = [
         {
@@ -93,7 +93,7 @@ def test_openai_tool_call_mapping() -> None:
     assert final["choices"][0]["finish_reason"] == "tool_calls"
 
 
-def test_openai_object_rename() -> None:
+def test_openai_chunk_object_becomes_completion_object() -> None:
     """Asserts the chunk object name converts to the final response name"""
     events = [
         {"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}}]},
@@ -116,7 +116,7 @@ def test_openai_error_short_circuit() -> None:
     assert final == {"error": {"message": "overloaded", "type": "server_error"}}
 
 
-def test_openai_finish_reason() -> None:
+def test_openai_last_finish_reason_wins() -> None:
     """Asserts the last finish_reason survives finalization"""
     events = [
         {"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]},
@@ -175,7 +175,7 @@ def test_anthropic_text_blocks() -> None:
     assert final["stop_reason"] == "end_turn"
 
 
-def test_anthropic_tool_use_input_json() -> None:
+def test_anthropic_tool_use_json_deltas_parse_into_input() -> None:
     """Asserts partial JSON deltas parse into tool_use input"""
     events = [
         {

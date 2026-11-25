@@ -7,11 +7,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from loguru import logger
+
 from necli.core.models.skills import SkillInfo
 from necli.infrastructure.configuration.frontmatter import parse_frontmatter
 from necli.infrastructure.configuration.paths import BASE_DIR
-from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.hooks.schema import HookMatcher, HookSpec
+from necli.infrastructure.persistence.atomic import atomic_write_json
 
 
 def _name(*, value: str) -> str:
@@ -362,7 +364,8 @@ class FilesystemPluginManager:
         unsupported = set(events) - {'PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'}
 
         if unsupported:
-            raise ValueError(f"Unsupported plugin hook events: {', '.join(sorted(unsupported))}")
+            logger.warning(f"Plugin {entry['name']} skips unsupported hook events: {', '.join(sorted(unsupported))}")
+            events = {event: groups for event, groups in events.items() if event not in unsupported}
 
         for groups in events.values():
             for group in groups:

@@ -154,14 +154,13 @@ async def test_compress_invalidator_observes_owned_session_and_preserves_other_r
 async def test_permission_session_scope_precedes_wildcard():
     """Verify explicit session allow overrides a process wildcard deny"""
     reset_all()
-    set_decision(tool="*", decision="deny", scope="process")
-    set_decision(tool="specific", decision="allow", scope="session")
-    confirmation = SimpleNamespace(decide=lambda *, request: PermissionDecision(allowed=True))
-    policy = ConfiguredPermissionPolicy(
-        decision_lookup=get_decision, confirmation_policy=confirmation
-    )
-
     try:
+        set_decision(tool="*", decision="deny", scope="process")
+        set_decision(tool="specific", decision="allow", scope="session")
+        confirmation = SimpleNamespace(decide=lambda *, request: PermissionDecision(allowed=True))
+        policy = ConfiguredPermissionPolicy(
+            decision_lookup=get_decision, confirmation_policy=confirmation
+        )
         assert get_scope(tool="specific") == "session"
         assert await policy.decide(
             request=SimpleNamespace(operation="specific")

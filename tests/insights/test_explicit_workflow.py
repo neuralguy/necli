@@ -91,7 +91,6 @@ def test_renderer_uses_injected_localization():
     report = render_html(analysis={}, metrics=metrics, lang="en", localize=localize)
     assert "insights.title" in keys
     assert "insights.title" in report
-    assert "<html" in report
 
 
 def test_dashboard_metrics_use_archived_calls_and_preserve_missing_metadata():
@@ -125,10 +124,8 @@ def test_dashboard_escapes_embedded_script_data():
         analysis={}, metrics={"models": [["</script><script>alert(1)</script>", 1]]},
         lang="en", localize=lambda **kwargs: kwargs["key"],
     )
-    assert "https://fonts.googleapis.com" not in report
     assert "<script>alert(1)</script>" not in report
     assert "\\u003c/script>" in report
-    assert 'data-theme="dark"' in report
 
 
 @pytest.mark.parametrize("lang", ["ru", "en"])

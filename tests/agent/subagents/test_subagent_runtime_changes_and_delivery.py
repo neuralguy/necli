@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import subprocess
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -72,19 +72,12 @@ def _run_scripted(tmp_path, monkeypatch, tasks, response):
         return await response(self), []
 
     monkeypatch.setattr(_ApiSubagentRunner, "_call_model", fake_call_model)
-    store = Mock(append=Mock())
-
-    async def append(*, result, total):
-        store.items.append(result)
-
-    store.items = []
-    store.append.side_effect = append
     return asyncio.run(run_tasks(
         tasks=tasks, proof="x", default_provider_id="main", default_model_id="m",
         event_sink=Mock(), run_id="run", controls=[control() for _ in tasks],
         max_concurrency=1, leases=[None] * len(tasks), project_root=str(tmp_path),
         provisioner=Mock(), preset_service=Mock(load=Mock(return_value=None)), run_dir="", scheduler=SubagentScheduler(),
-        progress_repository=store,
+        progress_repository=Mock(append=AsyncMock()),
     ))
 
 
@@ -165,13 +158,10 @@ def test_main_receives_only_terminal_details_and_status_table(tmp_path):
     assert "independent verification" in output
     assert "private work" not in output
     assert "private work" in (store.run_directory / "results" / "1.md").read_text()
-    assert not (store.run_directory / "shared.md").exists()
     assert "Progress log" in output
 
 
 def test_write_tracking_is_wired_to_real_worker_tool_dispatch(tmp_path):
-    from unittest.mock import AsyncMock
-
     from necli.core.models.mode import AgentMode
     from necli.core.models.tools import ToolDescriptor, ToolPolicy, ToolResult
     from tests.agent.subagents.helpers import runner as make_runner

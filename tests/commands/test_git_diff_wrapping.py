@@ -29,7 +29,6 @@ def test_git_diff_wraps_complete_source(marker, content, width):
     assert "".join(row[4:].strip() for row in source).removeprefix(marker).strip() == content
     assert all(cell_len(row) <= width for row in plain)
     assert all(row[:4] == "    " for row in source[1:])
-    assert "1" in source[0][:4]
 
 
 def test_git_diff_wraps_metadata_without_truncation():

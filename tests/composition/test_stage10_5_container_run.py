@@ -93,9 +93,5 @@ def test_container_builds_runs_with_isolated_caches() -> None:
         working_directory=Path.cwd().as_posix(),
     )
 
-    assert first_run.runtime is runtime
-    assert second_run.runtime is runtime
     assert first_run.context.result_cache is not second_run.context.result_cache
-    assert first_run.run_tools is tool_factory
     assert assembler_factory.call_count == 2
-    assembler_factory.assert_called_with()

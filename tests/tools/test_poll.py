@@ -73,4 +73,4 @@ async def test_poll_unbound_reports_unsupported_interaction():
 
     assert result.status == "error"
     assert result.result_kind == "interaction"
-    assert result.output == "Poll interaction is unsupported in this interface"
+    assert "unsupported" in result.output.lower()

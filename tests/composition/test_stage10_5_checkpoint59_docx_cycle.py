@@ -26,15 +26,14 @@ def test_docx_generated_text_round_trip_isolated_between_documents():
         b,
         [{"kind": "generated", "block": GeneratedBlock(type="paragraph", runs=[Run(text="TWO")])}],
     )
-    assert first != second
     one, two = parse_docx(first), parse_docx(second)
     assert [r.text for block in one.blocks for r in (block.runs or [])] == ["ONE"]
     assert [r.text for block in two.blocks for r in (block.runs or [])] == ["TWO"]
 
 
-def test_canonical_docx_cli_processes_multiple_json_commands(tmp_path: Path):
+def test_docx_cli_creates_and_parses_document_in_one_process(tmp_path: Path):
     src = Path(__file__).resolve().parents[2] / "src"
-    path = tmp_path / "checkpoint74.docx"
+    path = tmp_path / "document.docx"
     commands = [
         {"cmd": "new", "out": str(path)},
         {"cmd": "parse", "path": str(path)},

@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.20.1] — 2026-11-01
+
+Version 3.20.1 restores photo handling, fixes SVG reading, and removes the experimental Rust engines
+
+### Changed
+
+- **Notifications are no longer emitted when the user interrupts work**
+- Pinned models show their provider, and expanded thoughts are left-aligned
+- Test cleanup and renaming was completed
+
+### Fixed
+
+- **Photo processing through the helper model was restored**
+- Fixed an agent crash on damaged SVG and SVG being read as source code
+- Fixed export dynamic-message colors
+- Fixed cancelled background command display
+- Fixed `Ctrl+O` during agent work
+- Fixed plugin installation with unsupported hook events
+
+### Removed
+
+- **Removed the experimental Rust DOCX and PPTX engines** and their skills, which never replaced the Python implementations
+
 ## [3.20.0] — 2026-10-28
 
 Version 3.20 returns to explicit verification and removes long-term memory

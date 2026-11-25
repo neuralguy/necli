@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from necli.bootstrap.insights import bind_insights_generation
+from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.commands.menus import insights as presentation
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.shared.localization import Localization
@@ -50,8 +51,8 @@ class Indicator:
         self.shell.out.append("finish")
 
 
-def deps(lang="en"):
-    settings = Settings(lang)
+def deps(*, tmp_path, lang="en"):
+    settings = UiSettingsAdapter(general=Settings(lang), file=tmp_path / "ui.toml")
     return UiDependencies(
         settings=settings, localization=Localization(settings=settings), display=SimpleNamespace()
     )
@@ -59,18 +60,21 @@ def deps(lang="en"):
 
 def test_composed_generation_writes_to_the_owned_directory(tmp_path):
     directory = tmp_path / "reports"
-    ui = deps("ru")
+    ui = deps(tmp_path=tmp_path, lang="ru")
     analyzed = []
     stages = []
 
     class Sessions:
         def list_sessions(self, *, limit):
+            """Return a sample session for analysis"""
             return [{"id": "session", "title": "sample"}]
 
         def load(self, *, session_id):
+            """Return an empty session"""
             return SimpleNamespace(messages=[])
 
     async def analyze(prompt, schema):
+        """Record the analysis request and return a sample response"""
         analyzed.append((prompt, schema))
         return '{"overview": "sample"}'
 
@@ -88,11 +92,11 @@ def test_composed_generation_writes_to_the_owned_directory(tmp_path):
     assert "SESSION session" in analyzed[0][0]
 
 
-def test_background_generation_localization_and_finish(monkeypatch, tmp_path):
+def test_background_generation_reports_result_finishes_and_closes(monkeypatch, tmp_path):
     monkeypatch.setattr(presentation, "TaskIndicator", Indicator)
 
     async def scenario():
-        ui, shell = deps("ru"), Shell()
+        ui, shell = deps(tmp_path=tmp_path, lang="ru"), Shell()
         tasks = presentation.InsightsTasks()
 
         async def generate(*, on_progress):
@@ -105,18 +109,19 @@ def test_background_generation_localization_and_finish(monkeypatch, tmp_path):
             ui=ui,
             shell=shell,
         )
-        await asyncio.sleep(0)
+        task, = tasks._tasks
+        await task
         await tasks.close()
-        assert ui.localization.t(key="insights.stage_model") in shell.out
         assert any("report.html" in str(item) for item in shell.out)
         assert "finish" in shell.out
+        assert not tasks._tasks
         with pytest.raises(RuntimeError, match="closed"):
             await tasks.start(generate=generate, ui=ui, shell=shell)
 
     asyncio.run(scenario())
 
 
-def test_controllers_have_independent_cancellation(monkeypatch):
+def test_controllers_have_independent_cancellation(monkeypatch, tmp_path):
     monkeypatch.setattr(presentation, "TaskIndicator", Indicator)
 
     async def scenario():
@@ -134,8 +139,8 @@ def test_controllers_have_independent_cancellation(monkeypatch):
 
             return run
 
-        await one.start(generate=generator(0), ui=deps(), shell=Shell())
-        await two.start(generate=generator(1), ui=deps(), shell=Shell())
+        await one.start(generate=generator(0), ui=deps(tmp_path=tmp_path), shell=Shell())
+        await two.start(generate=generator(1), ui=deps(tmp_path=tmp_path), shell=Shell())
         await asyncio.gather(*[event.wait() for event in started])
         await one.close()
         assert stopped == [0]
@@ -146,24 +151,22 @@ def test_controllers_have_independent_cancellation(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_error_messages_are_html_escaped_and_scope_local(monkeypatch):
+def test_generation_error_is_markup_escaped_and_indicator_finishes(monkeypatch, tmp_path):
     monkeypatch.setattr(presentation, "TaskIndicator", Indicator)
 
     async def scenario():
         shell = Shell()
         tasks = presentation.InsightsTasks()
 
-        begun = asyncio.Event()
-
         async def generate(*, on_progress):
-            begun.set()
             raise ValueError("[failed]")
 
-        await tasks.start(generate=generate, ui=deps(), shell=shell)
-        await begun.wait()
-        await asyncio.sleep(0)
+        await tasks.start(generate=generate, ui=deps(tmp_path=tmp_path), shell=shell)
+        task, = tasks._tasks
+        await task
         await tasks.close()
         assert any(r"\[failed]" in str(item) for item in shell.out)
         assert "finish" in shell.out
+        assert not tasks._tasks
 
     asyncio.run(scenario())

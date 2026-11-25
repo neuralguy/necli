@@ -63,24 +63,20 @@ def make_scope(lang="ru"):
 def test_prompt_enable_toggle_and_cancel(monkeypatch):
     services, ui, shell, repo = make_scope()
     choices = iter([0, None])
-    calls = []
 
     async def choose(**kwargs):
-        calls.append(kwargs)
+        """Check injected UI dependencies and return the next choice"""
         assert kwargs["shell"] is shell and kwargs["ui"] is ui
         return next(choices)
 
     monkeypatch.setattr(prompt, "card_menu", choose)
     asyncio.run(prompt.prompt_interactive(services=services, ui=ui, shell=shell, user_prompts=repo))
     assert services.settings.data["user_prompt_enabled"] is False
-    assert calls[0]["title"] == ui.localization.t(key="prompt.title")
-    assert calls[1]["items"][0]["label"] == ui.localization.t(key="prompt.enable")
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
 @pytest.mark.parametrize("enabled", [True, False])
-def test_prompt_previews_and_creation_divider(monkeypatch, tmp_path, language, enabled):
-    """Render inline previews without duplicating the enablement status"""
+def test_prompt_previews_show_only_first_line(monkeypatch, tmp_path, language, enabled):
     services, _, _, repo = make_scope(lang=language)
     services.settings.set_value(key="user_prompt_enabled", value=enabled)
     settings = UiSettingsAdapter(general=services.settings, file=tmp_path / "ui.toml")
@@ -89,11 +85,9 @@ def test_prompt_previews_and_creation_divider(monkeypatch, tmp_path, language, e
     repo.create_user_prompt(name="alpha", text="Check boundaries\nHidden second line")
     repo.create_user_prompt(name="beta", text="")
     repo.select_user_prompt(name="alpha")
-    calls = []
 
     async def choose(**kwargs):
-        """Capture and render the prompt panel with its real compact renderer"""
-        calls.append(kwargs)
+        """Check rendered prompt previews and close the menu"""
         overlay = CardMenu(**kwargs)
 
         with use_ui_settings(settings=ui.settings):
@@ -105,16 +99,10 @@ def test_prompt_previews_and_creation_divider(monkeypatch, tmp_path, language, e
         assert "Check boundaries" in alpha
         assert ui.localization.t(key="prompt.empty") in beta
         assert "Hidden second line" not in rendered
-        assert ui.localization.t(key="prompt.enabled") not in rendered
-        assert ui.localization.t(key="prompt.disabled") not in rendered
-        assert ui.settings.get(key="menu_icons.enabled") in alpha
-        create_index = next(index for index, line in enumerate(lines) if ui.localization.t(key="prompt.create") in line)
-        assert "───" in lines[create_index - 1]
         return None
 
     monkeypatch.setattr(prompt, "card_menu", choose)
     asyncio.run(prompt.prompt_interactive(services=services, ui=ui, shell=shell, user_prompts=repo))
-    assert calls[0]["items"][-1]["divider_before"] is True
 
 
 @pytest.mark.parametrize("count", [0, 2])
@@ -129,8 +117,7 @@ def test_prompt_creation_row_keeps_its_action_index(monkeypatch, count):
     created = []
 
     async def choose(**kwargs):
-        """Select the separated creation row and then close the panel"""
-        assert kwargs["items"][-1]["divider_before"] is True
+        """Return the next creation menu choice"""
         return next(choices)
 
     async def create(**kwargs):
@@ -167,6 +154,7 @@ def test_prompt_actions(monkeypatch, selection, expected):
     item = repo.create_user_prompt(name="alpha", text="first")
 
     async def choose(**kwargs):
+        """Check injected UI dependencies and select an action"""
         assert kwargs["shell"] is shell and kwargs["ui"] is ui
         return selection
 

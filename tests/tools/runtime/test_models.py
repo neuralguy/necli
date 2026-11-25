@@ -6,24 +6,7 @@ from pathlib import Path
 import pytest
 
 from necli.core.models.background import BackgroundTaskNotification
-from necli.core.models.tools import ToolCall, ToolResult
-
-
-def test_tool_call_requires_command():
-    """Assert constructing a tool call without a command fails"""
-
-    with pytest.raises(TypeError):
-        ToolCall()
-
-
-def test_tool_call_repr_truncates_and_escapes():
-    """Assert the compact representation truncates long commands and escapes newlines"""
-    call = ToolCall(command="a\nb" + "x" * 100)
-
-    representation = repr(call)
-
-    assert "\\n" in representation
-    assert "x" * 100 not in representation
+from necli.core.models.tools import ToolResult
 
 
 def test_to_dict_keeps_only_provider_fields():

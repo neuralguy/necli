@@ -10,7 +10,6 @@ import necli.application.agent.runner as runner
 import necli.infrastructure.hooks.config as config_hooks
 from necli.application.agent.context import AgentContext
 from necli.application.agent.requests import AgentRunRequest
-from necli.application.agent.telemetry import NullTelemetrySink, RunTelemetry
 from necli.application.model_invocation import ModelInvocationService
 from necli.core.models.agent import AgentMode, TokenUsage, UserRequest
 from necli.core.models.messages import ModelMessage
@@ -35,21 +34,6 @@ class AllowPolicy:
     async def decide(self, *, request: PermissionRequest) -> PermissionDecision:
         """Approve one requested operation"""
         return PermissionDecision(allowed=True)
-
-
-FAKE_SCHEMA = [{"type": "function", "function": {"name": "shell", "parameters": {}}}]
-
-
-class RecordingSink:
-    """Collect agent events published during one run"""
-
-    def __init__(self) -> None:
-        """Start with an empty event list"""
-        self.events = []
-
-    def emit(self, *, event) -> None:
-        """Append one emitted event"""
-        self.events.append(event)
 
 
 class FakeApi:
@@ -128,17 +112,12 @@ def isolated_config(isolated_necli_home, isolated_log_dir, monkeypatch):
 
 @pytest.fixture
 def engine(tmp_path: Path, isolated_config):
-    """Yield an isolated headless AgentContext with an event sink and telemetry"""
+    """Yield one isolated headless AgentContext bound to a clean workspace"""
     workdir = tmp_path / "work"
     workdir.mkdir()
     context = AgentContext(working_dir=str(workdir), mode="agent", silent_console=True)
-    context.event_handler = RecordingSink()
     context.conversation = None
-    context.tool_schema_provider = lambda mode: FAKE_SCHEMA
     context.permission_policy = AllowPolicy()
-    context._turn_stats = RunTelemetry(sink=NullTelemetrySink()).start_turn(
-        session_id=context.session_id
-    )
     yield context
 
 
@@ -146,7 +125,6 @@ def test_simple_answer_returns_final_text(engine):
     """Assert a plain provider answer returns its sanitized final text"""
     fake = FakeApi(responses=[{"text": "plain answer"}])
     engine.conversation = fake
-    engine.tool_schema_provider = lambda mode: FAKE_SCHEMA
 
     final = asyncio.run(
         execute_context(context=engine, request=AgentRunRequest(request=UserRequest(text="hello")))
@@ -171,6 +149,7 @@ def test_public_entrypoint_composes_active_conversation(engine, monkeypatch):
 
     monkeypatch.setattr(ModelInvocationService, "send", respond)
     engine.conversation = make_conversation(model_id="model")
+
     assert (
         asyncio.run(
             execute_context(
@@ -180,15 +159,11 @@ def test_public_entrypoint_composes_active_conversation(engine, monkeypatch):
         == "composed answer"
     )
 
-    assert engine.conversation is not None
-
 
 def test_headless_on_chunk_receives_streamed_text(engine):
     """Assert streamed chunk callbacks receive the provider text"""
     fake = FakeApi(responses=[{"text": "final text", "chunks": ["part-one ", "part-two"]}])
-
     engine.conversation = fake
-    engine.tool_schema_provider = lambda mode: FAKE_SCHEMA
     chunks: list[str] = []
 
     def on_chunk(text: str) -> None:
@@ -272,7 +247,6 @@ def test_native_tool_rounds_execute_in_order(engine, monkeypatch):
         ]
     )
     engine.conversation = fake
-    engine.tool_schema_provider = lambda mode: FAKE_SCHEMA
 
     final = asyncio.run(
         execute_context(
@@ -322,7 +296,6 @@ def test_duplicate_tool_calls_dedupe(engine, monkeypatch):
         ]
     )
     engine.conversation = fake
-    engine.tool_schema_provider = lambda mode: FAKE_SCHEMA
 
     final = asyncio.run(
         execute_context(context=engine, request=AgentRunRequest(request=UserRequest(text="dup")))
@@ -352,7 +325,6 @@ def test_stop_hook_continuation_then_completion(engine, monkeypatch, isolated_ne
     (isolated_necli_home / "stop_hits").write_text(data="0", encoding="utf-8")
     fake = FakeApi(responses=[{"text": "first draft"}, {"text": "final after hook"}])
     engine.conversation = fake
-    engine.tool_schema_provider = lambda mode: FAKE_SCHEMA
 
     final = asyncio.run(
         execute_context(
@@ -383,7 +355,6 @@ def test_stop_hook_limit_ends_round(engine, isolated_necli_home):
     config_hooks._cache_mtime = -1.0
     fake = FakeApi(responses=[{"text": "draft"} for _ in range(4)])
     engine.conversation = fake
-    engine.tool_schema_provider = lambda mode: FAKE_SCHEMA
 
     final = asyncio.run(
         execute_context(
@@ -400,7 +371,6 @@ def test_truncated_response_requests_continuation(engine):
     truncated = "y" * 46000 + ","
     fake = FakeApi(responses=[{"text": truncated}, {"text": "done"}])
     engine.conversation = fake
-    engine.tool_schema_provider = lambda mode: FAKE_SCHEMA
 
     final = asyncio.run(
         execute_context(
@@ -422,7 +392,7 @@ def test_tool_round_sends_structured_results(engine, monkeypatch):
     async def execute_and_show(calls, event_handler=None, permission_policy=None, **kwargs):
         """Record dependencies and return one synthetic result"""
         observed["permission_policy"] = kwargs["context"].permission_policy
-        observed["concurrency"] = engine.subagent_max_concurrency
+        observed["concurrency"] = kwargs["context"].subagent_max_concurrency
         return [ToolResult(name=calls[0].tool_name, status="ok", output=calls[0].args.get("text", "ok"))]
 
     monkeypatch.setattr(runner, "execute_and_show_async", execute_and_show)
@@ -437,7 +407,6 @@ def test_tool_round_sends_structured_results(engine, monkeypatch):
         ]
     )
     engine.conversation = fake
-    engine.tool_schema_provider = lambda mode: FAKE_SCHEMA
 
     policy = AllowPolicy()
     engine.permission_policy = policy

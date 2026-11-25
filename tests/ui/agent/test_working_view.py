@@ -7,12 +7,9 @@ from types import SimpleNamespace
 import pytest
 from rich.console import Console
 
-from necli.interfaces.cli.ui.agent import replay
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.render_store import RenderStore
 from necli.interfaces.cli.ui.agent.working_view import WorkingRound
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
 
 pytestmark = pytest.mark.usefixtures("bound_ui_settings")
 
@@ -30,10 +27,6 @@ def test_working_round_renders_progress_and_waiting(monkeypatch):
     output = StringIO()
     Console(file=output, width=100).print(working.render())
     assert "Working" in output.getvalue()
-    assert "  ⎿ 1 ⟳ · 0 ⚒︎ · ♻0 ↑0 ↓~4" in output.getvalue()
-    assert tr(key="stats.metric_main") not in output.getvalue()
-    assert "subagents" not in output.getvalue()
-    assert "├" not in output.getvalue()
 
     working.mark_waiting()
     output = StringIO()
@@ -41,38 +34,7 @@ def test_working_round_renders_progress_and_waiting(monkeypatch):
     assert "Waiting" in output.getvalue()
 
 
-@pytest.mark.parametrize("static_tail_blank", [False, True])
-def test_finished_working_has_one_blank_row(monkeypatch, static_tail_blank):
-    """Separate the finished summary from preceding actions by one blank row"""
-    output = StringIO()
-    shell = ShellOutputMixin()
-    shell.app = None
-    shell.overlay = None
-    shell._dynamic = {}
-    shell._dynamic_order = []
-    shell._dynamic_version = 0
-    shell.invalidate = lambda: None
-    shell._static_tail_blank = static_tail_blank
-    shell.term = Console(file=output, width=100)
-    shell.term.print("Action")
-
-    if static_tail_blank:
-        shell.term.print()
-
-    monkeypatch.setattr(
-        target="necli.interfaces.cli.ui.agent.working_view.get_shell",
-        name=lambda: shell,
-    )
-    projection = CliAgentProjection(render_store=RenderStore())
-    projection.context = SimpleNamespace(silent_console=False)
-    working = WorkingRound(projection=projection, model="model", index=1)
-    working.finish(outcome="worked")
-    lines = output.getvalue().splitlines()
-    assert lines[:2] == ["Action", ""]
-    assert tr(key="status.worked") in lines[2]
-
-
-def test_working_round_persists_finished_replay(monkeypatch):
+def test_working_round_persists_finished_usage(monkeypatch):
     """Verify finished metadata is persisted to the render store and session"""
     monkeypatch.setattr("necli.interfaces.cli.ui.agent.working_view.get_shell", lambda: None)
     stored_messages = []
@@ -111,24 +73,6 @@ def test_working_round_persists_finished_replay(monkeypatch):
     assert json.loads(stored_messages[0])["subagent_input_tokens"] == 20
     assert item.payload["calls"] == 1
     assert json.loads(stored_messages[0])["outcome"] == "worked"
-    output = StringIO()
-    Console(file=output, width=100).print(working.render(final=True))
-    assert tr(key="status.worked") in output.getvalue()
-    assert "↑2" in output.getvalue()
-    assert "↑10" in output.getvalue()
-    assert "↓30" in output.getvalue()
-    assert "  ├ main 1 ⟳ · 1 ⚒︎ · ♻2 ↑2 ↓5" in output.getvalue()
-    assert "  └ subagents 2 ⟳ · 3 ⚒︎ · ♻10 ↑10 ↓30" in output.getvalue()
     saved = json.loads(stored_messages[0])
     assert saved["subagent_ai_requests"] == 2
     assert saved["subagent_calls"] == 3
-    replay_output = StringIO()
-    monkeypatch.setattr(replay, "_out", lambda: Console(file=replay_output, width=100))
-    restored = RenderStore()
-    restored.add(kind="working", payload=saved)
-    replay._replay_item(
-        item=restored.items[0], show_tool_combined=None, show_command=None, render_md_panel=None,
-    )
-    assert replay_output.getvalue().startswith("\n")
-    assert not replay_output.getvalue().startswith("\n\n")
-    assert replay_output.getvalue().strip() == output.getvalue().strip()

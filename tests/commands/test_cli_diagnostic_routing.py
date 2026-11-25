@@ -23,7 +23,7 @@ class Settings:
         self.values[key] = value
 
 
-def test_slash_logs_to_own_services_not_other_run():
+def test_slash_invocations_record_commands_in_their_own_diagnostics():
     first, second = RecordingDiagnostics(), RecordingDiagnostics()
 
     async def invoke(text, sink):
@@ -43,7 +43,7 @@ def test_slash_logs_to_own_services_not_other_run():
     assert first.events[0]["event_name"] == "cli.slash.invoked"
 
 
-def test_autoprune_setting_and_profile_events_are_run_scoped():
+def test_autoprune_changes_write_to_their_own_settings_and_diagnostics():
     first_settings, second_settings = Settings(), Settings()
     first, second = RecordingDiagnostics(), RecordingDiagnostics()
     autoprune._set_profile_value(
@@ -67,7 +67,7 @@ def test_autoprune_setting_and_profile_events_are_run_scoped():
     assert second.events[0]["values"] == {"feature": "autoprune_file_dedup", "profile": "no_cache"}
 
 
-def test_autoprune_command_passes_original_run_diagnostics(monkeypatch):
+def test_autoprune_command_passes_context_services_to_menu(monkeypatch):
     own = RecordingDiagnostics()
     settings = Settings()
     shell = SimpleNamespace(ui=object())

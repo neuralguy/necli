@@ -27,7 +27,7 @@ def test_base_provider_reports_explicit_prompt_cache(enabled: bool) -> None:
 @pytest.mark.parametrize(
     "enabled,profile", [(True, "all"), (True, "no_cache"), (False, "all"), (False, "no_cache")]
 )
-def test_autoprune_uses_neutral_model_capabilities(
+def test_autoprune_profile_respects_prompt_cache_capability(
     monkeypatch, enabled: bool, profile: str
 ) -> None:
     """Assert cache profile selection reads only immutable model capabilities"""

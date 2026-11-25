@@ -15,6 +15,7 @@ from necli.application.agent.loop_kernel import ModelToolLoop
 from necli.application.agent.main_lifecycle import start_working_round
 from necli.application.agent.requests import AgentRunRequest
 from necli.core.models.agent import ModelSelection, TokenUsage, UserRequest
+from necli.core.models.agent_events import ModelResponseReceived, StreamChunkReceived
 from necli.core.models.background import BackgroundTaskNotification
 from necli.core.models.messages import ModelMessage
 from necli.core.models.streaming import Completed, TextDelta, ToolCallDelta
@@ -33,10 +34,6 @@ class SessionRecorder:
         self.id = "interactive-test"
         self.records = []
 
-    def ensure_dir(self):
-        """Use the already existing test directory"""
-        return None
-
     def add_assistant_message(self, *, content, **fields):
         """Record one assistant message and provide its event identifier"""
         self.records.append(("assistant", content, fields))
@@ -53,10 +50,6 @@ class SessionRecorder:
     def add_tool_result(self, *, content, **fields):
         """Record one complete structured tool-result batch"""
         self.records.append(("results", content, fields))
-
-    def record_tool_results(self, *, results):
-        """Accept final tool results recorded into canonical provider history"""
-        return None
 
 
 def run_turn(
@@ -101,7 +94,7 @@ def run_turn(
         return outcome
 
     async def proof(*, working_dir):
-        """Return deterministic context without subprocess inspection"""
+        """Return a deterministic workspace proof for the assembled system prompt"""
         return ""
 
     monkeypatch.setattr(ModelToolLoop, "run", spy)
@@ -121,8 +114,6 @@ def run_turn(
     if speculative_execute is not None:
         monkeypatch.setattr(streaming, "execute_and_show_async", speculative_execute)
 
-    shared_root = tmp_path / "shared-home-sessions"
-    monkeypatch.setattr("necli.infrastructure.configuration.SESSIONS_DIR", shared_root)
     context.tool_catalog = None
     session_service = SimpleNamespace(location=lambda *, session, create=False: session.dir)
     run = make_run(
@@ -155,7 +146,6 @@ def run_turn(
         return results
 
     results = asyncio.run(scenario())
-    assert not shared_root.exists()
     assert engine_calls == [run.engine] * len(requests)
     assert all(loop is run.engine.loop for loop in loops)
     return results[-1].text, conversation, recorder, runs, events
@@ -354,7 +344,7 @@ def test_interactive_kernel_two_tool_rounds(tmp_path, monkeypatch, speculative):
             [
                 event
                 for event in events
-                if type(event).__name__ == "StreamChunkReceived" and event.kind == "tool_prefix"
+                if isinstance(event, StreamChunkReceived) and event.kind == "tool_prefix"
             ]
         )
         == 2
@@ -382,7 +372,13 @@ def test_interactive_fatal_records_round(tmp_path, monkeypatch, speculative):
 
     if speculative:
         script.append(
-            ToolCallDelta(index=0, id=call.id, name="shell", args_chunk=json.dumps(obj=call.args))
+            ToolCallDelta(
+                index=0,
+                id=call.id,
+                name="shell",
+                args_chunk=json.dumps(obj=call.args),
+                confirmed=True,
+            )
         )
 
     script.append(
@@ -643,7 +639,7 @@ def test_actual_engine_serializes_current_sink_overrides(tmp_path, monkeypatch):
     assert conversation.closed == [0, 1]
     assert [record[1] for record in recorder.records] == ["first", "second"]
     responses = [
-        [event.text for event in events if event.__class__.__name__ == "ModelResponseReceived"]
+        [event.text for event in events if isinstance(event, ModelResponseReceived)]
         for events in captured
     ]
     assert responses == [["first"], ["second"]]

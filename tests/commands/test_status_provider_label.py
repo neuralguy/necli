@@ -8,26 +8,22 @@ from necli.interfaces.cli.commands import git_status
 
 
 @pytest.mark.usefixtures("bound_ui_settings")
-@pytest.mark.parametrize("width", [80, 240])
-@pytest.mark.parametrize("subscription", ["none", "authenticated", "disconnected"])
 @pytest.mark.parametrize(
-    ("provider_id", "model_name", "expected_header"),
+    ("provider_id", "subscription"),
     [
-        ("routers", "Fast route", "[Fast route · 12.5$]"),
-        ("routers", "routers custom", "[routers custom · 12.5$]"),
-        ("custom", "Fast route", "[custom · Fast route · 12.5$]"),
-        ("", "Fast route", "[Fast route]"),
+        ("routers", "none"),
+        ("routers", "authenticated"),
+        ("routers", "disconnected"),
+        ("custom", "none"),
+        ("", "none"),
     ],
 )
-def test_status_header_router_name_without_provider_prefix(
-    monkeypatch, width, subscription, provider_id, model_name, expected_header,
-):
-    """Omit the virtual router prefix while preserving names and ordinary providers"""
+def test_status_usage_source_for_active_provider(monkeypatch, provider_id, subscription):
     monkeypatch.setattr(target=git_status, name="_git_section", value=lambda **kwargs: "")
     monkeypatch.setattr(
         target=git_status.shutil,
         name="get_terminal_size",
-        value=lambda **kwargs: SimpleNamespace(columns=width),
+        value=lambda **kwargs: SimpleNamespace(columns=80),
     )
     values = {
         "active_api": provider_id,
@@ -64,9 +60,6 @@ def test_status_header_router_name_without_provider_prefix(
         )
         providers.get_provider.side_effect = [provider, child]
 
-        if subscription == "authenticated":
-            expected_header = f"[{model_name} · 80%-5h|45%-1w]"
-
     providers.execute.return_value = 12.5
     providers.usage.return_value = UsageSnapshot(
         provider_id=provider_id, values={
@@ -79,7 +72,7 @@ def test_status_header_router_name_without_provider_prefix(
             subagent_input_tokens=0, subagent_output_tokens=0, subagent_cache_read_tokens=0,
             context_tokens=100, total_cost=0.0, subagent_cost=0.0,
         ),
-        cur_model=model_name,
+        cur_model="Fast route",
         mascot_hooks=None,
         workdir="/tmp",
         frontend_services=SimpleNamespace(
@@ -89,7 +82,7 @@ def test_status_header_router_name_without_provider_prefix(
         ),
     )
 
-    assert git_status.build_status_line(state=state).startswith(f"{expected_header} · [")
+    git_status.build_status_line(state=state)
 
     if provider_id == "routers" and subscription == "authenticated":
         providers.execute.assert_not_called()

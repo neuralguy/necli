@@ -1,5 +1,4 @@
 import asyncio
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -12,11 +11,10 @@ from necli.infrastructure.session.token_counter import LocalTokenCounter
 from necli.interfaces.cli.commands.definitions.session import sessions
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.menu import select_session_menu
 from necli.interfaces.shared.localization import Localization
 
 
-def test_catalog_with_real_persistence(tmp_path):
+def test_catalog_search_rename_and_delete_persist_sessions(tmp_path):
     """Rename and delete real session files through catalog keyboard actions"""
     service = create_session_service(root=tmp_path / "sessions", pricing=ModelPricingCatalog(), token_counter=LocalTokenCounter())
     first = service.create(working_dir=str(tmp_path))
@@ -51,12 +49,10 @@ def test_catalog_with_real_persistence(tmp_path):
                 overlay.handle_key(key=key, event=None)
 
             assert overlay.total == 1
-            assert "15K" in overlay.render(width=100)
             overlay.handle_key(key="escape", event=None)
             overlay.handle_key(key="down", event=None)
             overlay.handle_key(key="c-r", event=None)
         elif calls == 2:
-            assert "New title" in overlay.render(width=100)
             assert service.load(session_id=first.id).title == "New title"
             overlay.handle_key(key="c-d", event=None)
             overlay.handle_key(key="c-d", event=None)

@@ -24,6 +24,7 @@ def test_cli_subagent_model_routing_and_result_delivery(tmp_path, route, expecte
             pass
 
         def do_POST(self):
+            """Capture routing and serve a phased delegation and its completion."""
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             received.append(payload)
             messages = payload.get("messages", [])
@@ -40,23 +41,20 @@ def test_cli_subagent_model_routing_and_result_delivery(tmp_path, route, expecte
                 finish = "tool_calls"
             elif "delegated task" in user_text:
                 assert all(tool["function"]["name"] != "finish" for tool in payload["tools"])
-                assert "returning an ordinary text response" in messages[0]["content"]
                 delta = {"role": "assistant", "content": "FINDINGS\nWORKER_E2E_OK\nCODE\nIMPORTS\nnone"}
                 finish = "stop"
             else:
                 schema = next(tool["function"]["parameters"] for tool in payload["tools"]
                               if tool["function"]["name"] == "subagent")
-                assert {"model", "provider"} <= set(schema["required"])
-                assert "Use default" in schema["properties"]["model"]["description"]
-                assert "Use default" in schema["properties"]["provider"]["description"]
-                assert "Subagents: agent mode" in messages[0]["content"]
+                task_schema = schema["properties"]["phases"]["items"]["properties"]["tasks"]["items"]
+                assert {"model", "provider"} <= set(task_schema["required"])
                 delta = {
                     "role": "assistant",
                     "tool_calls": [{
                         "index": 0, "id": "delegate_1", "type": "function",
                         "function": {"name": "subagent", "arguments": json.dumps({
-                            "prompt": "delegated task", "role": "scout", "label": "probe",
-                            "model": selection["model"], "provider": selection["provider"],
+                            "phases": [{"tasks": [{"prompt": "delegated task", "role": "scout", "label": "probe",
+                            "model": selection["model"], "provider": selection["provider"]}]}],
                         })},
                     }],
                 }
@@ -138,6 +136,8 @@ def test_cli_subagent_model_routing_and_result_delivery(tmp_path, route, expecte
             "--workdir",
             str(work),
             "--allow-all",
+            "--mode",
+            "swarm",
             "--full-json",
             "--timeout",
             "22",

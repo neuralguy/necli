@@ -246,7 +246,7 @@ def render_reasoning_panel(text: str):
         return summary
 
     body = ThoughtMarkdown(markup=raw, style=muted)
-    lead = Text("   " + prefix, style=muted)
+    lead = Text(text=prefix, style=muted)
     content = Table.grid(padding=tuple(ui_for_render().get(path="paddings.stream")), expand=True)
     content.add_column(width=ui_for_render().get(path="limits.reasoning_gutter_width"))
     content.add_column(ratio=1)

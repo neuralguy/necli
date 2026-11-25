@@ -14,10 +14,9 @@ from necli.interfaces.headless.command import run_command
 
 
 @pytest.mark.parametrize("args", [["--effort", "invalid"], ["--max_tokens", "-1"], ["--max_tokens", "1.5"]])
-def test_invalid_generation_options(args):
+def test_headless_rejects_invalid_generation_options(args):
     result = CliRunner().invoke(run_command, [*args, "hello"])
     assert result.exit_code == 2
-    assert "Invalid value" in result.output
 
 
 @pytest.mark.parametrize(

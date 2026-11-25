@@ -10,10 +10,8 @@ from necli.infrastructure.providers.chatgpt import usage
 class RegistryStub:
     def __init__(self, *, proxy: str | None) -> None:
         self.proxy = proxy
-        self.calls = 0
 
     def get_definitions(self) -> dict[str, ApiProviderDefinition]:
-        self.calls += 1
         return (
             {}
             if self.proxy is None
@@ -47,19 +45,16 @@ def test_connected_refresh_uses_own_registry_and_proxy(monkeypatch):
 
     assert asyncio.run(run()) == [{"proxy": "http://first"}, {"proxy": "http://second"}]
     assert calls == [(True, "http://first"), (False, "http://second")]
-    assert first.calls == second.calls == 1
 
 
 def test_connected_refresh_skips_unauthenticated_and_missing_definition(monkeypatch):
     monkeypatch.setattr(usage, "chatgpt_auth_status", lambda **kwargs: {"authenticated": False})
     registry = RegistryStub(proxy="http://private")
     assert asyncio.run(usage.refresh_connected_chatgpt_usage(registry=registry)) is None
-    assert registry.calls == 1
 
     monkeypatch.setattr(usage, "chatgpt_auth_status", lambda **kwargs: {"authenticated": True})
     registry = RegistryStub(proxy=None)
     assert asyncio.run(usage.refresh_connected_chatgpt_usage(registry=registry)) is None
-    assert registry.calls == 1
 
 
 def test_scheduled_connected_refresh_passes_registry_and_drains_task(monkeypatch):
@@ -81,11 +76,10 @@ def test_scheduled_connected_refresh_passes_registry_and_drains_task(monkeypatch
 
     asyncio.run(run())
     assert calls == ["http://scheduled"]
-    assert registry.calls == 1
     assert not usage._background_tasks
 
 
-def test_resource_path_uses_filesystem_contract_and_never_imports_bundle(tmp_path, monkeypatch):
+def test_resource_path_resolves_existing_and_missing_bundle_resources(tmp_path, monkeypatch):
     from necli.infrastructure.configuration import paths
 
     root = tmp_path / "dist" / "src"

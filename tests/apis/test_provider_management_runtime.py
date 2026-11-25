@@ -22,7 +22,7 @@ def provider_services(monkeypatch, tmp_path):
     )
 
 
-def test_management_credentials_models_and_partial_update(provider_services):
+def test_provider_edits_preserve_settings_and_support_credential_and_model_removal(provider_services):
     """Exercise credential and model edits while retaining unrelated provider settings"""
     service = provider_services.providers
     service.execute(
@@ -126,7 +126,7 @@ def test_ephemeral_credentials_are_not_persisted(provider_services):
     )
 
 
-def test_registered_plugin_is_selected_without_frontend_changes(provider_services):
+def test_registered_plugin_supplies_provider_and_auth_capabilities(provider_services):
     """Exercise exact plugin registration ahead of the compatible wire fallback"""
     provider_service = provider_services.providers
 
@@ -145,7 +145,6 @@ def test_registered_plugin_is_selected_without_frontend_changes(provider_service
     )
     provider_services.registry.register_ephemeral_provider(definition=definition)
 
-    assert provider_services.plugins.get(definition=definition) is plugin
     assert (
         provider_service.get_provider(provider_id="extension").descriptor.capabilities.auth_kind
         == "none"

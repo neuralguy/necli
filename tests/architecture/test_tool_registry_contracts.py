@@ -44,6 +44,13 @@ def test_tool_registry_tracks_registration_changes_and_copies_state() -> None:
     assert registry.unregister(name="missing") is None
     assert registry.generation == 1
 
+    registry.register(tool=registered)
+    assert registry.generation == 2
+    assert registry.get(name="example") is registered
+    assert registry.unregister(name="example") is registered
+    assert registry.generation == 3
+    assert registry.names() == ()
+
 
 def test_native_provider_tool_calls_keep_tool_name_arguments_and_id() -> None:
     from necli.application.tools.tool_calls import native_tool_calls_to_calls
@@ -52,10 +59,12 @@ def test_native_provider_tool_calls_keep_tool_name_arguments_and_id() -> None:
         native_calls=[
             {"name": "shell", "args": {"command": "printf hello"}, "id": "call-1"},
             {"name": "read_file", "args": {"path": "notes.txt"}},
+            {"name": "shell", "args": {}, "id": None},
         ]
     )
 
     assert [(call.tool_name, call.command, call.args, call.id) for call in calls] == [
         ("shell", "printf hello", {"command": "printf hello"}, "call-1"),
         ("read_file", "read_file", {"path": "notes.txt"}, ""),
+        ("shell", "", {}, ""),
     ]

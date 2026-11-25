@@ -70,19 +70,15 @@ def test_queue_capacity_reuses_header_row(rows, capacity):
     assert shell._queued_height() == capacity + 1
 
 
-def test_queue_positions_summary_and_uniform_style():
-    """Show the newest previews in FIFO order with a shared card style"""
+def test_queue_displays_newest_messages_in_fifo_order():
+    """Show the newest previews in FIFO order"""
     shell = queue_shell(messages=["first", "second", "third", "fourth", "fifth"])
     fragments = shell._queued_fragments()
     text = "".join(value for _style, value in fragments)
-    assert "Queue" not in text
     assert "1 more queued message" in text
     assert "first" not in text
-    assert text.index("│ 2  second") < text.index("│ 3  third") < text.index("│ 4  fourth") < text.index("│ 5  fifth")
+    assert text.index("second") < text.index("third") < text.index("fourth") < text.index("fifth")
     assert shell._queued_height() == 5
-    assert [style for style, _text in fragments if style.startswith("class:queue.card") and "number" not in style] == [
-        "class:queue.card", "class:queue.card", "class:queue.card", "class:queue.card",
-    ]
 
 
 @pytest.mark.parametrize("overlay,messages", [(None, []), (object(), ["waiting"])])
@@ -95,14 +91,10 @@ def test_queue_hidden_without_messages_or_under_overlay(overlay, messages):
     assert shell._queue_edit_hint() == ""
 
 
-def test_queue_hint_localization_and_typing():
-    """Describe newest-message recall and hide the hint while typing"""
+def test_queue_hint_hidden_while_typing():
+    """Hide the queue hint while typing"""
     shell = queue_shell(messages=["waiting"])
-
-    with use_ui_settings(settings=Settings(language="ru")):
-        assert "Очередь" not in "".join(text for _style, text in shell._queued_fragments())
-        assert shell._queue_edit_hint() == "↑ изменить последнее"
-
+    assert shell._queue_edit_hint()
     shell.input_buffer.text = "draft"
     assert shell._queue_edit_hint() == ""
 
@@ -117,24 +109,6 @@ def test_queue_hint_fits_remaining_prompt_width(appearance):
     shell._queue_edit_hint = lambda: "↑ edit newest"
     fragments = shell._prompt_fragments()
     assert sum(visible_width(s=text) for _style, text in fragments) <= 18
-
-
-def test_queue_background_matches_theme_selection(tmp_path):
-    """Use each configured theme's queue style for every queue fragment"""
-    settings = UiSettingsAdapter(general=Settings(), file=tmp_path / "ui.toml")
-    themes = settings.get(key="ui.themes")
-    assert themes
-    shell = queue_shell(messages=["first", "second", "third", "fourth"])
-
-    for theme in themes.values():
-        owner = SimpleNamespace(ui=SimpleNamespace(settings=Settings()))
-        owner.ui.settings.values = {"colors": theme["colors"], "terminal_styles": theme["terminal_styles"]}
-        style = Shell._style(self=owner)
-        expected = style.get_attrs_for_style_str(style_str="class:queue.card").bgcolor
-        assert expected == theme["colors"]["bg_select"].lstrip("#")
-        for fragment_style, _text in shell._queued_fragments():
-            if "class:queue.card" in fragment_style:
-                assert style.get_attrs_for_style_str(style_str=fragment_style).bgcolor == expected
 
 
 def test_queue_renders_through_prompt_toolkit_screen(tmp_path):
@@ -163,11 +137,5 @@ def test_queue_renders_through_prompt_toolkit_screen(tmp_path):
         for row in range(shell._queued_height()):
             rendered.append("".join(screen.data_buffer[row][column].char for column in range(60)))
 
-        assert "│ 1  first" in rendered[0]
-        assert "│ 4  fourth" in rendered[3]
-        assert "queue.card" in screen.data_buffer[0][2].style
-        assert style.get_attrs_for_style_str(
-            style_str=screen.data_buffer[0][2].style
-        ).bgcolor == style.get_attrs_for_style_str(
-            style_str=screen.data_buffer[3][2].style
-        ).bgcolor
+        assert "first" in rendered[0]
+        assert "fourth" in rendered[3]

@@ -67,7 +67,7 @@ def test_pre_grouped_models_need_no_provider_implementation_callbacks(monkeypatc
     assert captured[0]["total"] == 2
 
 
-def test_model_selector_cancellation_does_not_change_selection(monkeypatch, bound_ui_settings):
+def test_model_selector_returns_none_on_cancellation(monkeypatch, bound_ui_settings):
     ui, shell = scope()
 
     async def run_panel(**kwargs):

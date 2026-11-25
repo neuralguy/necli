@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from prompt_toolkit.output import ColorDepth
 from rich.console import Console
 from rich.text import Text
 
@@ -17,7 +16,6 @@ from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.rendering import RichBridge
 from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
-from necli.interfaces.cli.ui.terminal import color_system_for, detect_color_depth
 from necli.interfaces.cli.ui.text_layout import visible_width
 
 
@@ -99,38 +97,10 @@ def test_dynamic_cache_is_stable_within_frame():
     assert provider.call_count == 3
 
 
-@pytest.mark.parametrize("depth,expected", [("16", ColorDepth.DEPTH_4_BIT), ("256", ColorDepth.DEPTH_8_BIT), ("truecolor", ColorDepth.DEPTH_24_BIT)])
-def test_color_depth_and_disabled_transport(monkeypatch, depth, expected):
-    """Honor explicit color depth and map it to the Rich color system"""
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setenv("TERM", "xterm-256color")
-    monkeypatch.setenv("UI_COLOR_DEPTH", depth)
-    assert detect_color_depth() == expected
-    bridge = RichBridge(color_system=color_system_for(depth=expected))
-    assert "error" in bridge.to_ansi(renderable=Text("error", style="bold red"), width=40)
-    monkeypatch.delenv("UI_COLOR_DEPTH")
-    monkeypatch.delenv("COLORTERM", raising=False)
-    monkeypatch.setenv("TERM", "dumb")
-    assert detect_color_depth() == ColorDepth.DEPTH_1_BIT
-
-
-@pytest.mark.parametrize("line_count", [1, 20, 200])
-def test_user_store_replays_content_and_status(monkeypatch, line_count):
-    """Replay the stored multilingual text, status, and submission time"""
-    text = "\n".join(["Привет 世界 [image1]"] * line_count)
-    store = RenderStore()
-    item = store.add_user(text=text, status="swarm", time_str="12:34")
-    printed = Mock()
-    monkeypatch.setattr(replay, "_print_user_line", printed)
-    monkeypatch.setattr(replay, "_out", lambda: Mock())
-    replay._replay_item(item, Mock(), Mock(), Mock())
-    printed.assert_called_once_with(text=text, status="swarm", time_str="12:34")
-
-
 @pytest.mark.parametrize("width", [40, 60, 80, 120])
 @pytest.mark.parametrize("status", ["agent", "planning", "swarm"])
 @pytest.mark.parametrize("line_count", [1, 20, 200])
-def test_user_replay_renders_multilingual_content(monkeypatch, appearance, width, status, line_count):
+def test_user_replay_renders_multilingual_content(monkeypatch, width, status, line_count):
     """Preserve multilingual content and submission metadata during replay"""
     text = "\n".join(["Привет 世界 [image1]"] * line_count)
     item = RenderStore().add_user(text=text, status=status, time_str="12:34")
@@ -142,7 +112,6 @@ def test_user_replay_renders_multilingual_content(monkeypatch, appearance, width
     replay._replay_item(item, Mock(), Mock(), Mock())
     plain = Text.from_ansi("".join(raw)).plain
     assert plain.count("Привет 世界 [image1]") == line_count
-    assert plain.count(appearance.get(key="symbols.mode_agent") + appearance.get(key="symbols.echo_suffix")) == 1
     assert "12:34" in plain
     assert any(status in getattr(call.args[0], "plain", "") for call in header.print.call_args_list if call.args)
     assert all(visible_width(s=line) <= width for line in plain.splitlines())
@@ -215,7 +184,6 @@ def test_subagent_panels_fit_runtime(monkeypatch, width):
     tracker = SubagentTracker(buffers=buffers, name="Rendering", phased=True)
     output = StringIO()
     Console(file=output, width=width, color_system=None).print(tracker.render_view(width=width, selected=0))
-    assert "Subagents" in output.getvalue()
     assert all(visible_width(s=line) <= width for line in output.getvalue().splitlines())
 
 

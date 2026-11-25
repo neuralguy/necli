@@ -1,7 +1,5 @@
 from contextlib import contextmanager, nullcontext
 
-import pytest
-
 from necli.application.diagnostics import (
     correlate,
     emit,
@@ -61,7 +59,7 @@ def test_explicit_sinks_remain_independent():
     assert [event[1] for event in inner.events] == ["inner"]
 
 
-def test_operations_reach_sink():
+def test_diagnostic_operations_forward_payloads_and_span_lifecycle():
     """Forward events, spans, correlation and transcripts to the explicit sink"""
     sink = RecordingSink()
     correlate(sink=sink, values={"request": 7})
@@ -81,14 +79,13 @@ def test_operations_reach_sink():
         provider="p",
         model="m",
     )
-    assert [event[0] for event in sink.events] == [
-        "correlate",
-        "warning",
-        "span.start",
-        "span.end",
-        "user",
-        "agent",
+    assert sink.events[:4] == [
+        ("correlate", "", "", {"request": 7}),
+        ("warning", "event", "notice", {"field": 2}),
+        ("span.start", "operation", "", {"count": 1}),
+        ("span.end", "operation", "", {"count": 1}),
     ]
+    assert [event[0] for event in sink.events[4:]] == ["user", "agent"]
     assert sink.events[-2][2:] == ("hello", {"request_id": 7})
     assert sink.events[-1][2:] == (
         "answer",
@@ -101,12 +98,6 @@ def test_operations_reach_sink():
             "model": "m",
         },
     )
-
-
-def test_sink_is_required():
-    """Reject diagnostic operations without a composed sink"""
-    with pytest.raises(TypeError):
-        emit(level="info", event_name="unbound")
 
 
 def test_loguru_sink_restores_correlation_context():

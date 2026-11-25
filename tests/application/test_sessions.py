@@ -100,7 +100,7 @@ def make_run(*, session):
     return run
 
 
-def test_token_accounting_uses_injected_counter():
+def test_token_accounting_counts_messages_and_compressed_history():
     """Exercise message and summary estimation"""
     tokens = Tokens()
     session = Session(pricing=Pricing(), token_counter=tokens)
@@ -131,7 +131,6 @@ def test_token_accounting_uses_injected_counter():
     )
     assert measured.tokens == 7
     assert ("measured output", "model") not in tokens.calls
-    assert ("short summary", "model") in tokens.calls
     rows = [
         ("1", 0, "user", 3, "model", None),
         ("2", 1, "assistant", 2, "model", None),
@@ -145,7 +144,7 @@ def test_token_accounting_uses_injected_counter():
     )[-1][1:3] == (6, 5)
 
 
-def test_assistant_usage_accounting_uses_session_contract():
+def test_assistant_usage_updates_provider_and_cache_tokens():
     """Record normalized stream token usage using persisted session keys"""
     session = Session(pricing=Pricing(), token_counter=Tokens())
     message = session.add_assistant_message(
@@ -196,8 +195,6 @@ def test_snapshot_restores_explicit_collaborators():
     restored.add_assistant_message(content="answer", model="model")
     assert tokens.calls == [("answer", "model")]
     summary = restored.summary()
-    assert "created" not in summary
-    assert "updated" not in summary
     assert summary["created_at"] == session.created_at
     assert snapshot.messages[0] is not restored.messages[0]
 
@@ -247,7 +244,7 @@ def test_history_and_pending_calls_use_explicit_api_session():
 
 
 @pytest.mark.asyncio
-async def test_frontend_session_workflows_without_activation():
+async def test_frontend_branch_switch_compress_and_new_chat():
     """Exercise branching, switching, compression, and reset"""
     service = make_service(token_counter=Tokens())
     source = service.create(working_dir="/work")
@@ -301,7 +298,7 @@ async def test_compression_failure_restores_history_without_activation():
 
 
 @pytest.mark.asyncio
-async def test_frontend_model_replacement_without_activation():
+async def test_frontend_model_replacement_replays_history_and_notifies_callbacks():
     """Exercise explicit model replacement and callbacks"""
     session = Session(pricing=Pricing(), token_counter=Tokens())
     session.add_user_message(content="question")

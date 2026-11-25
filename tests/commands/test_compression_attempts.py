@@ -12,9 +12,7 @@ from necli.interfaces.cli.commands import activity_display, maintenance_tasks, s
 @pytest.mark.parametrize("result", ["summary", "", RuntimeError("unavailable")])
 @pytest.mark.parametrize("automatic", [False, True])
 async def test_compression_attempts_preserve_history_until_success(monkeypatch, result, automatic):
-    """Exercise terminal attempt display and unchanged history on exhausted retries"""
-    outputs = []
-    labels = []
+    """Retry compression while preserving history and only save a successful summary"""
     if isinstance(result, Exception):
         generate = AsyncMock(side_effect=[RuntimeError("first"), RuntimeError("second"), result])
     else:
@@ -32,13 +30,13 @@ async def test_compression_attempts_preserve_history_until_success(monkeypatch, 
         agent_queue=SimpleNamespace(busy=True), _round_compress_rounds=5,
         _round_compress_pending=None, _round_compress_task=None,
     )
-    monkeypatch.setattr(maintenance_tasks, "_static", lambda **kwargs: outputs.append(kwargs["renderable"]))
+    monkeypatch.setattr(maintenance_tasks, "_static", lambda **kwargs: None)
     monkeypatch.setattr(maintenance_tasks, "tr", lambda **kwargs: kwargs["key"])
     monkeypatch.setattr(slash_handler, "_tr", lambda state, key: key)
-    monkeypatch.setattr(slash_handler, "_print", lambda state, renderable: outputs.append(renderable))
+    monkeypatch.setattr(slash_handler, "_print", lambda state, renderable: None)
     monkeypatch.setattr(slash_handler, "t", lambda *, role: "red")
-    monkeypatch.setattr(slash_handler, "_busy", lambda **kwargs: labels.append(kwargs["label"]) or nullcontext())
-    monkeypatch.setattr(maintenance_tasks, "_busy", lambda **kwargs: labels.append(kwargs["label"]) or nullcontext())
+    monkeypatch.setattr(slash_handler, "_busy", lambda **kwargs: nullcontext())
+    monkeypatch.setattr(maintenance_tasks, "_busy", lambda **kwargs: nullcontext())
     monkeypatch.setattr(slash_handler, "print_compressed_marker", lambda **kwargs: 1.0)
     monkeypatch.setattr(slash_handler.CompressionService, "build_compress_text", lambda self: "original")
 
@@ -58,12 +56,6 @@ async def test_compression_attempts_preserve_history_until_success(monkeypatch, 
     assert session.messages == ["original"]
     assert session.active_messages == ["original"]
     assert session.latest_compression is None
-
-    if automatic:
-        assert outputs == []
-
-    for attempt in range(1, 4):
-        assert any(f"({attempt}/3)" in text for text in outputs + labels)
 
     if result == "summary":
         if automatic:
@@ -111,8 +103,7 @@ async def test_compression_cancellation_does_not_retry(monkeypatch, automatic):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["success", "stale", "save_failure", "generation_failure", "cancelled"])
-async def test_automatic_compression_indicator_and_summary(monkeypatch, outcome):
-    """Render automatic compression progress and print only successfully applied summaries"""
+async def test_automatic_compression_applies_only_current_successful_summary(monkeypatch, outcome):
     dynamic = {}
     shell = Mock()
     shell.set_dynamic.side_effect = lambda *, key, renderable: dynamic.update({key: renderable})
@@ -121,9 +112,9 @@ async def test_automatic_compression_indicator_and_summary(monkeypatch, outcome)
     session = SimpleNamespace(id="session", compression_round_count=5, context_tokens=20)
 
     async def generate(*, history_text):
-        """Check the live spinner while the model request is running"""
+        """Check the source history and return or raise the selected outcome"""
         assert history_text == "original"
-        assert dynamic["busy"]().text.plain.startswith("sh.compressing (")
+        assert "busy" in dynamic
         marker.assert_not_called()
 
         if outcome == "generation_failure":

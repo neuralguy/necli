@@ -18,9 +18,11 @@ def test_production_diagnostics_accept_both_level_cases(monkeypatch):
             name,
             lambda *, event_name, _name=name, **fields: emitted.append((_name, event_name)),
         )
+
     sink = loguru_sink.LoguruDiagnosticSink()
     for level in ("INFO", "info", "DEBUG", "WARNING", "ERROR"):
         sink.record(level=level, event_name="command", message="ok", values={})
+
     assert [name for name, _ in emitted] == ["info", "info", "debug", "warning", "error"]
 
 
@@ -135,16 +137,26 @@ def test_new_chat_passes_owned_plan_state(monkeypatch):
         slash_handler, "reset_plan_panel", lambda **kwargs: calls.append(("reset", kwargs))
     )
 
-    async def new_chat(*, state):
-        calls.append(("new", state))
+    async def new_chat(*, state, delete_current):
+        """Record the new chat request"""
+        calls.append(("new", state, delete_current))
 
     monkeypatch.setattr(slash_handler, "_handle_new_chat", new_chat)
     state = SimpleNamespace(shell=shell, projection=projection)
-    result = asyncio.run(
-        slash_handler.handle_slash_result(act=SlashResult(do_new=True), state=state)
-    )
-    assert result is True
-    assert calls == [("reset", {"shell": shell, "projection": projection}), ("new", state)]
+    for delete_current in (False, True):
+        result = asyncio.run(
+            slash_handler.handle_slash_result(
+                act=SlashResult(do_new=True, delete_current=delete_current), state=state
+            )
+        )
+        assert result is True
+
+    assert calls == [
+        ("reset", {"shell": shell, "projection": projection}),
+        ("new", state, False),
+        ("reset", {"shell": shell, "projection": projection}),
+        ("new", state, True),
+    ]
 
 
 def test_plan_command_uses_owned_projection(monkeypatch):
@@ -177,7 +189,6 @@ def test_plan_command_uses_owned_projection(monkeypatch):
     )
     result = asyncio.run(interactive.plan(context=context))
     assert result == SlashResult()
-    assert calls == [
-        ("toggle", {"shell": shell, "projection": projection, "ui": shell.ui}),
-        ("notice", "no active plan"),
-    ]
+    assert calls[0] == ("toggle", {"shell": shell, "projection": projection, "ui": shell.ui})
+    assert len(calls) == 2
+    assert calls[1][0] == "notice"

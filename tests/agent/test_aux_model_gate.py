@@ -6,7 +6,6 @@ import pytest
 import necli.application.agent.subagent_api as subagent_api
 from necli.application.model_access import ApplicationModelAccess
 from necli.core.models.provider_messages import AIMessage, AIMessageChunk, ToolMessage
-from necli.core.models.providers import ModelCapabilities
 from necli.infrastructure.providers.model_gateway import ProviderModelGateway
 from tests.agent.subagents.helpers import collaborators, control, runner
 
@@ -26,7 +25,6 @@ class RecordingSink:
 class ScriptedProvider:
     """Supply native invoke and stream responses to the adapter"""
 
-    model_capabilities = ModelCapabilities()
     selected_model = "main"
 
     def __init__(self, *, streaming: bool, responses: list) -> None:
@@ -71,11 +69,6 @@ class ScriptedProvider:
         """Reject auxiliary billing not present in the original loops"""
         raise AssertionError("Auxiliary loops must not add billing")
 
-    @property
-    def cache_cost_factors(self):
-        """Match provider metadata consulted for normalized responses"""
-        return (1.0, 1.0)
-
 
 def model_access(*, provider):
     """Build real auxiliary access through an explicitly supplied provider factory"""
@@ -103,7 +96,7 @@ def test_subagent_native_rounds(tmp_path, streaming):
             ],
             [
                 AIMessageChunk(content=final[:25]),
-                AIMessageChunk(content=final[25:], response_metadata={"terminal": True}),
+                AIMessageChunk(content=final[25:]),
             ],
         ]
     else:
@@ -141,7 +134,6 @@ def test_subagent_native_rounds(tmp_path, streaming):
     assert str(tmp_path) in tool_result.content
     assert provider.kwargs[0]["tool_choice"] == "auto"
     schemas = provider.kwargs[0]["tools"]
-    assert "write_file" not in {schema["function"]["name"] for schema in schemas}
     shell = next(schema for schema in schemas if schema["function"]["name"] == "shell")
     assert "background" not in shell["function"]["parameters"]["properties"]
     chunks = [event.text for event in sink.events if event.kind == "chunk"]

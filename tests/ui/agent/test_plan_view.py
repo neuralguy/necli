@@ -67,9 +67,7 @@ def test_completed_plan_prints_and_replays_once(monkeypatch, tmp_path, capsys):
         assert panel.update(plan=plan, shell=shell, projection=projection, ui=ui)
 
     live = strip_ansi(s=capsys.readouterr().out)
-    assert live.startswith("\n")
     assert live.count("completion-runtime-marker") == 1
-    assert "Plan [3/3]" in live
     assert "first" in live and "second" in live and "third" in live
     assert "plan" not in shell._dynamic
     assert "plan" not in shell._dynamic_order
@@ -94,7 +92,6 @@ def test_completed_plan_prints_and_replays_once(monkeypatch, tmp_path, capsys):
 
     replay_output = strip_ansi(s="".join(replayed))
     assert replay_output.count("completion-runtime-marker") == 1
-    assert "Plan [3/3]" in replay_output
     assert "first" in replay_output and "second" in replay_output and "third" in replay_output
     assert len(projection.render_store.items) == 1
 

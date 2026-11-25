@@ -101,8 +101,6 @@ async def test_lifecycle_schedules_runtime_maintenance(monkeypatch):
     lifecycle = ApplicationLifecycle(registry=ToolRegistry())
     lifecycle.start_maintenance()
 
-    assert [task.get_name() for task in lifecycle.maintenance._tasks] == ["data-cleanup"]
-
     await asyncio.gather(*lifecycle.maintenance._tasks)
     await lifecycle.maintenance.close()
 

@@ -59,7 +59,7 @@ def subagent_tool(*, tmp_path, background, supervisor):
     )
 
 
-def test_preset_provider_validation_and_model_label(tmp_path, monkeypatch):
+def test_subagent_resolves_preset_provider_and_emits_model_label(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from necli.core.models.workspace import AgentPreset
     supervisor = BackgroundSupervisor(event_sink=NullEventSink())
@@ -78,8 +78,7 @@ def test_preset_provider_validation_and_model_label(tmp_path, monkeypatch):
     supervisor.close()
 
 
-def test_subagent_foreground_injects_orchestration(tmp_path, monkeypatch):
-    """Preserve phase dependencies and pass every orchestration collaborator explicitly"""
+def test_subagent_foreground_preserves_phase_dependencies(tmp_path, monkeypatch):
     supervisor = BackgroundSupervisor(event_sink=NullEventSink())
     tool = subagent_tool(tmp_path=tmp_path, background=False, supervisor=supervisor)
     orchestrator = Mock(
@@ -102,7 +101,6 @@ def test_subagent_foreground_injects_orchestration(tmp_path, monkeypatch):
         },
     )
     result = asyncio.run(main=tool.execute(call=call))
-    arguments = constructor.call_args.kwargs
     tasks = orchestrator.run.call_args.kwargs["tasks"]
 
     assert result.status == "ok"
@@ -110,14 +108,7 @@ def test_subagent_foreground_injects_orchestration(tmp_path, monkeypatch):
     assert tasks[1].acceptance == ["it works"]
     assert all(task.model == "default" and task.provider == "default" for task in tasks)
     tool.providers.get_provider.assert_not_called()
-    assert arguments["model"] is tool.model
-    assert arguments["catalog"] is tool.catalog
-    assert arguments["store_factory"] is tool.store_factory
-    assert arguments["executor_factory"] is tool.executor_factory
-    assert arguments["prompt_assembler_factory"] is tool.prompt_assembler_factory
-    assert resolver.call_args.kwargs["routes"] is tool.routes
-    assert resolver.call_args.kwargs["providers"] is tool.providers
-    assert len(arguments["controls"]) == 2
+    assert len(constructor.call_args.kwargs["controls"]) == 2
     supervisor.close()
 
 

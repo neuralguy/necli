@@ -102,7 +102,6 @@ RU: dict[str, str] = {
     "notifications.off": "Выключены",
     "notifications.test_body": "Тестовое уведомление: всё работает",
     "notifications.done_body": "Готово за {time}",
-    "notifications.cancelled_body": "Остановлено после {time}",
     "notifications.poll_body": "Опрос завершён за {time}, агент продолжает",
     "mode.agent": "агент",
     "mode.planning": "план",

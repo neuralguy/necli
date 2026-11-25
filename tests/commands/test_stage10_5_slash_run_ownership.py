@@ -56,8 +56,7 @@ async def test_poke_history_is_run_local():
 
 
 @pytest.mark.asyncio
-async def test_poke_retry_is_visible_during_animation_and_ignored_after_replacement():
-    """Show retries immediately and retain them across animation frames"""
+async def test_poke_retry_persists_during_animation_and_ignores_replaced_question():
     from necli.core.models.streaming import ModelRetryScheduled
     from necli.interfaces.cli.commands.slash_handler import PokeRetrySink
     from necli.interfaces.cli.ui.shell import Shell
@@ -67,12 +66,14 @@ async def test_poke_retry_is_visible_during_animation_and_ignored_after_replacem
     task = asyncio.create_task(Shell.mascot_think(self=shell, question="why", phrase="Thinking"))
     await asyncio.sleep(0)
     sink.emit(event=ModelRetryScheduled(attempt=1, total=3, error=TimeoutError(), delay=1))
-    assert shell._mascot_answer == "Thinking (1/3 TimeoutError)..."
+    retry = shell._mascot_retry
+    assert "1/3" in retry
+    assert "TimeoutError" in retry
     await asyncio.sleep(0.45)
-    assert shell._mascot_answer.startswith("Thinking (1/3 TimeoutError).")
+    assert retry in shell._mascot_answer
     shell._mascot_question = "another"
     sink.emit(event=ModelRetryScheduled(attempt=2, total=3, error=ValueError(), delay=1))
-    assert shell._mascot_retry == " (1/3 TimeoutError)"
+    assert shell._mascot_retry == retry
     await task
 
 

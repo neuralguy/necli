@@ -9,7 +9,7 @@ from necli.interfaces.cli.ui.agent.subagent_view import SubagentTracker
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 
 
-class _Settings:
+class _RenderSettings:
     def __init__(self, compact, full=None):
         self.values = {
             "display_full_blocks_compact": compact,
@@ -20,7 +20,7 @@ class _Settings:
         return self.values.get(key, default)
 
 
-class _Session:
+class _RecordingSession:
     def __init__(self):
         self.runs = []
 
@@ -29,7 +29,7 @@ class _Session:
 
 
 def test_tracker_persists_once_through_its_own_callback():
-    first, second = _Session(), _Session()
+    first, second = _RecordingSession(), _RecordingSession()
     first_saved, second_saved = [], []
     t1 = SubagentTracker(
         buffers=[],
@@ -53,25 +53,25 @@ def test_tracker_persists_once_through_its_own_callback():
 
 
 def test_tracker_fails_explicitly_if_persistence_was_not_composed():
-    tracker = SubagentTracker(buffers=[], session=_Session())
+    tracker = SubagentTracker(buffers=[], session=_RecordingSession())
     with pytest.raises(RuntimeError, match="persistence is not configured"):
         tracker.stop()
 
 
 def test_projection_context_remains_bound_to_correct_concrete_projection():
-    p1, p2 = CliAgentProjection(), CliAgentProjection()
+    outer, inner = CliAgentProjection(), CliAgentProjection()
     assert get_cli_projection() is None
-    with use_cli_projection(p1):
-        assert get_cli_projection() is p1
-        with use_cli_projection(p2):
-            assert get_cli_projection() is p2
-        assert get_cli_projection() is p1
+    with use_cli_projection(outer):
+        assert get_cli_projection() is outer
+        with use_cli_projection(inner):
+            assert get_cli_projection() is inner
+        assert get_cli_projection() is outer
     assert get_cli_projection() is None
 
 
 def test_render_preferences_are_isolated_across_execution_contexts():
     def read_settings(compact):
-        with use_ui_settings(settings=_Settings(compact)):
+        with use_ui_settings(settings=_RenderSettings(compact)):
             from necli.interfaces.cli.ui.agent.tool_view import is_block_expanded
 
             assert is_block_expanded("read") is (compact == ["read"])

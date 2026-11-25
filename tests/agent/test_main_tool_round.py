@@ -94,8 +94,8 @@ def test_main_headless_model_tool_model_continuation_propagates_result(tmp_path)
     assert result.response.content == "The note says hello"
     assert [call.id for call in executed] == ["read-42", "finish-42"]
     assert source.closed == [0, 1]
-    assert source.requests[1].tool_results
-    assert "hello" in str(source.requests[1].tool_results)
+    assert source.requests[1].tool_results[0]["output"] == "hello"
+    assert source.requests[1].tool_results[0]["execution_record"]["call"]["id"] == "read-42"
     assert source.recorded_results[0]["execution_record"]["call"]["id"] == "finish-42"
 
 
@@ -183,8 +183,10 @@ def test_main_loop_executes_registered_file_tool_in_isolated_workspace(tmp_path)
     )
     assert outcome.stop_reason == "complete"
     assert outcome.iterations == 2
-    assert state.results[0].status == "ok", state.results[0].output
-    assert "offline proof: hello from disk" in state.results[0].output
+    assert outcome.response.content == "offline proof: hello from disk"
     assert source.closed == [0, 1]
     assert source.requests[0].tools[0].name == "read"
-    assert source.requests[1].tool_results[0]["execution_record"]["call"]["id"] == "read-disk"
+    read_result = source.requests[1].tool_results[0]
+    assert read_result["status"] == "ok"
+    assert read_result["execution_record"]["call"]["id"] == "read-disk"
+    assert "offline proof: hello from disk" in read_result["output"]

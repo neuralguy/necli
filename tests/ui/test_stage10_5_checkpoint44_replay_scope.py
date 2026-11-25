@@ -251,7 +251,6 @@ def test_session_replay_hides_finish_blocks_and_keeps_answer(monkeypatch, bound_
     rendered = "".join(output)
     assert rendered.count("Final answer") == 1
     assert "finish" not in rendered
-    assert "Read(" in rendered
     assert [item.payload["text"] for item in store.items if item.kind == "assistant"] == ["Final answer"]
     assert all(
         item.payload["call"]["tool_name"] == "read"

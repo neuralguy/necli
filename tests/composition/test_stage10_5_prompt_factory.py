@@ -1,4 +1,3 @@
-from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -26,7 +25,7 @@ class Settings:
 
     def get(self, *, key: str, default: object = None) -> object:
         """Return enabled prompt features"""
-        return self.data.get(key, True)
+        return self.data.get(key, default)
 
 
 class UserPrompts:
@@ -75,7 +74,7 @@ class Catalog:
         )
 
 
-def test_prompt_factory_assembles_explicit_acquisition_data(tmp_path: Path) -> None:
+def test_prompt_factory_collects_project_role_skills_and_mcp_metadata(tmp_path: Path) -> None:
     """Verify prompt inputs come from supplied collaborators"""
     (tmp_path / "AGENTS.md").write_text("Project instructions", encoding="utf-8")
     assembler = create_prompt_context_assembler(
@@ -85,8 +84,6 @@ def test_prompt_factory_assembles_explicit_acquisition_data(tmp_path: Path) -> N
         integrations=Integrations(),
         tool_catalog=Catalog(),
     )
-    assembler._clock = lambda: datetime(2026, 10, 8)
-
     context = assembler.assemble(working_dir=str(tmp_path))
 
     assert context.project_instructions == "Project instructions"
@@ -99,7 +96,7 @@ def test_prompt_factory_assembles_explicit_acquisition_data(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_prompt_factory_reads_live_role_changes(tmp_path: Path, enabled: bool) -> None:
+def test_prompt_factory_applies_role_toggles_and_repository_changes(tmp_path: Path, enabled: bool) -> None:
     """Apply role toggles, selection, and edits to the next prompt without rebuilding"""
     settings = Settings(enabled=enabled)
     settings.set_value(key="active_user_prompt", value="")

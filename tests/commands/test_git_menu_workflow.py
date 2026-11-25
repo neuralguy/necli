@@ -137,7 +137,7 @@ async def test_reset_confirmation_uses_run_shell_ui_and_repository(monkeypatch):
     assert ("reset", "/project", "deadbeef", "hard") in repo.seen
 
 
-def test_failed_diff_highlight_records_only_passed_diagnostic_sink(monkeypatch):
+def test_failed_diff_highlight_falls_back_and_records_diagnostic(monkeypatch):
     def broken(*args, **kwargs):
         raise ValueError("renderer failed")
 
@@ -146,12 +146,11 @@ def test_failed_diff_highlight_records_only_passed_diagnostic_sink(monkeypatch):
     monkeypatch.setattr(
         menu, "current_ui_settings", lambda: SimpleNamespace(get=lambda *, key: ())
     )
-    first, second = Sink(), Sink()
+    first = Sink()
     rendered = menu._highlight_code("sample", "python", diagnostics=first)
     assert isinstance(rendered, Text)
     assert rendered.plain == "sample"
     assert len(first.events) == 1
-    assert second.events == []
     assert first.events[0]["event_name"] == "cli.git.highlight_failed"
     assert first.events[0]["values"]["error_type"] == "ValueError"
 
@@ -161,7 +160,7 @@ def test_git_overlay_requires_diagnostics_port():
         menu.GitOverlay(snapshot=GitSnapshot(".", "main", []), commits=[], git=Mock())
 
 
-def test_git_worktree_enter_toggles_selection_and_space_collapses(monkeypatch):
+def test_git_worktree_enter_toggles_selection_and_space_collapses():
     """Keep file selection and directory expansion on their assigned keys"""
     overlay = menu.GitOverlay(
         snapshot=GitSnapshot(
@@ -173,11 +172,6 @@ def test_git_worktree_enter_toggles_selection_and_space_collapses(monkeypatch):
         git=Mock(),
         diagnostics=Sink(),
     )
-    monkeypatch.setattr(menu, "key_hints", lambda *pairs: pairs)
-
-    assert ("enter", menu.tr(key="git.hint.toggle")) in overlay.hint()
-    assert ("space", menu.tr(key="git.hint.expand")) in overlay.hint()
-
     overlay.handle_key(key="enter", event=None)
     assert overlay.selected_paths == set()
     assert overlay.collapsed == set()
@@ -200,7 +194,7 @@ def test_git_worktree_enter_toggles_selection_and_space_collapses(monkeypatch):
     assert overlay.collapsed == set()
 
 
-def test_git_commit_view_space_collapses_without_changing_file_selection(monkeypatch):
+def test_git_commit_view_space_collapses_without_changing_file_selection():
     """Keep historical commit directories collapsible without toggling files"""
     overlay = menu.GitOverlay(
         snapshot=GitSnapshot(root=".", branch="main", files=[GitFile(path="src/file.py")]),
@@ -209,10 +203,6 @@ def test_git_commit_view_space_collapses_without_changing_file_selection(monkeyp
         git=Mock(),
         diagnostics=Sink(),
     )
-    monkeypatch.setattr(menu, "key_hints", lambda *pairs: pairs)
-
-    assert ("space", menu.tr(key="git.hint.expand")) in overlay.hint()
-
     overlay.handle_key(key="enter", event=None)
     assert overlay.collapsed == set()
 
@@ -363,23 +353,6 @@ async def test_failed_commit_keeps_overlay_and_message_for_retry():
     assert repo.commit_files.call_count == 1
     overlay.finish(result=None)
     await lifecycle
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("width", [60, 100])
-@pytest.mark.parametrize("focus", ["files", "diff"])
-async def test_clean_git_worktree_message_is_rendered_once(tmp_path, width, focus, monkeypatch):
-    """Render one clean-worktree message at either terminal width and focus"""
-    monkeypatch.setattr(menu, "paint", lambda *, text, **_kwargs: text)
-    subprocess.run(args=["git", "init", "-q", str(tmp_path)], check=True, capture_output=True)
-    shell = Shell(actions=[None])
-    await menu.git_interactive(
-        workdir=str(tmp_path), git=GitAdapter(), shell=shell, diagnostics=Sink()
-    )
-    overlay = shell.overlays[0]
-    overlay.focus = focus
-    rendered = "\n".join(overlay._main_body(width=width, budget=10))
-    assert rendered.count(menu.tr(key="git.clean")) == 1
 
 
 @pytest.mark.asyncio

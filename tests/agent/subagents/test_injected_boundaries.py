@@ -38,10 +38,10 @@ def assembler():
     )
 
 
-def descriptor(*, name="shell", roles=frozenset({"scout"}), background=True):
-    """Create a canonical role-aware descriptor"""
+def descriptor():
+    """Create a canonical background-capable process descriptor"""
     return ToolDescriptor(
-        name=name,
+        name="shell",
         description="test tool",
         category="process",
         input_schema={
@@ -53,8 +53,7 @@ def descriptor(*, name="shell", roles=frozenset({"scout"}), background=True):
             allowed_modes=frozenset({AgentMode.AGENT, AgentMode.PLANNING}),
             scheduling="serial",
             stream_phase="after_stream",
-            allowed_roles=roles,
-            background_capable=background,
+            background_capable=True,
         ),
     )
 
@@ -63,7 +62,6 @@ def worker(*, tmp_path, model_access=None, executor=None, **kwargs):
     """Construct a worker with explicit canonical runtime ports"""
     catalog = Mock()
     catalog.descriptors.return_value = [descriptor()]
-    catalog.get.return_value = descriptor()
 
     if model_access is None:
         model_access = Mock(request=AsyncMock(return_value=AIMessage(content="FINDINGS\nfinal\nCODE\nIMPORTS\nnone")))
@@ -95,7 +93,7 @@ def worker(*, tmp_path, model_access=None, executor=None, **kwargs):
         build_system_extension=lambda **kwargs: "",
         catalog=catalog,
         executor=executor,
-        store=Mock(progress_path=tmp_path / "progress.md", shared_path=tmp_path / "shared.md"),
+        store=Mock(),
         **kwargs,
     )
 
@@ -194,19 +192,17 @@ def test_worker_cancels_without_waiting_for_tool_thread(tmp_path):
     asyncio.run(main=check_cancellation())
 
 
-def test_worker_restricts_role_git_and_background(tmp_path):
-    """Reject unpermitted calls before invoking the execution port"""
+def test_worker_rejects_role_ineligible_tools_before_execution(tmp_path):
+    """Reject role-ineligible and unknown calls before invoking the execution port"""
     runner = worker(tmp_path=tmp_path)
     calls = [
-        ToolCall(command="git status", args={"command": "git status"}),
+        ToolCall(command="pwd", args={"command": "pwd"}),
         ToolCall(command="write", tool_name="write"),
     ]
     results = asyncio.run(runner._execute_tool_calls(calls=calls))
     assert [result.status for result in results] == ["error", "error"]
     runner.executor.execute.assert_not_called()
-    # A scout cannot receive arbitrary shell, even with background removed.
     assert runner._tools_schema() == []
-    assert "background" in runner.catalog.descriptors.return_value[0].input_schema["properties"]
 
 
 def test_worker_collects_filesystem_writes(tmp_path):
@@ -303,16 +299,11 @@ def test_result_format_retains_error_and_output():
     assert "elapsed_seconds: 1.25" in text
     assert "error: interrupted" in text
     assert "partial" in text
-    assert "DONE" not in text
 
 
 def test_dependency_waves_persist_and_skip_failed_predecessors(tmp_path):
     """Execute real dependency waves and persist failures before skipping successors"""
-    store = Mock(
-        progress_path=tmp_path / "progress.md",
-        shared_path=tmp_path / "shared.md",
-        append=AsyncMock(),
-    )
+    store = Mock(append=AsyncMock())
     catalog = Mock()
     catalog.descriptors.return_value = []
     model = Mock(

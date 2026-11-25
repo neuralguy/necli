@@ -1,6 +1,4 @@
-import asyncio
 import unittest
-from contextlib import contextmanager
 from types import SimpleNamespace
 
 from necli.application.frontend.runtime import FrontendRuntimeService
@@ -9,7 +7,6 @@ from necli.application.permissions.policy import ConfiguredPermissionPolicy
 from necli.application.tools.service import ToolService
 from necli.core.models.permission import PermissionDecision
 from necli.interfaces.headless.projection import HeadlessProjection
-from necli.interfaces.shared.formatting import format_tokens
 
 
 class ToolServiceTests(unittest.TestCase):
@@ -57,10 +54,6 @@ class ToolServiceTests(unittest.TestCase):
                 """Return every descriptor"""
                 return self.items
 
-            def descriptors(self, *, mode):
-                """Return mode-selected descriptors"""
-                return [item for item in self.items if mode in item.policy.allowed_modes]
-
         settings = Settings()
         catalog = Catalog(
             items=[
@@ -89,13 +82,14 @@ class ToolServiceTests(unittest.TestCase):
 class FrontendRuntimeTests(unittest.TestCase):
     """Verify neutral runtime service actions"""
 
-    def test_interruption_modes(self):
+    def test_soft_stop_is_idempotent_and_hard_stop_sets_both_flags(self):
         """Track graceful and immediate interruption distinctly"""
         run = SimpleNamespace(context=SimpleNamespace(interrupted=False, hard_interrupted=False))
         runtime = FrontendRuntimeService(agent_run=run)
         self.assertTrue(runtime.soft_stop())
         self.assertFalse(runtime.soft_stop())
         runtime.hard_stop()
+        self.assertTrue(run.context.interrupted)
         self.assertTrue(run.context.hard_interrupted)
 
 
@@ -112,20 +106,17 @@ class FrontendSessionTests(unittest.IsolatedAsyncioTestCase):
         branch = SimpleNamespace(working_dir="/work", messages=[], active_messages=[])
         branch.copy_history_from = lambda *, source: branch.messages.extend(source.messages)
         branch.latest_compression = None
+        saved = []
+        renamed = []
         store = SimpleNamespace(
             create=lambda *, working_dir: branch,
-            save=lambda *, session: None,
-            rename=lambda *, session, user_text: None,
+            save=lambda *, session: saved.append(session),
+            rename=lambda *, session, user_text: renamed.append((session, user_text)),
         )
         conversation = SimpleNamespace(
             reset=lambda: None, session=SimpleNamespace(messages=[], clear=lambda: None)
         )
 
-        @contextmanager
-        def activate():
-            yield
-
-        conversation.activate = activate
         run = SimpleNamespace(
             session=None,
             conversation=conversation,
@@ -135,6 +126,9 @@ class FrontendSessionTests(unittest.IsolatedAsyncioTestCase):
         result = await service.branch(agent_run=run, session=source)
         self.assertIs(result, branch)
         self.assertEqual(branch.messages, source.messages)
+        self.assertEqual(saved, [branch])
+        self.assertEqual(renamed, [(branch, "history")])
+        self.assertIs(run.session, branch)
 
     async def test_model_replacement_closes_and_restores_history(self):
         """Close the old conversation and restore persisted history into the replacement"""
@@ -147,10 +141,6 @@ class FrontendSessionTests(unittest.IsolatedAsyncioTestCase):
 
             async def close(self):
                 closed.append(self)
-
-            @contextmanager
-            def activate(self):
-                yield
 
         old = Conversation(session=SimpleNamespace(messages=[]))
         new = Conversation(session=SimpleNamespace(messages=[]))
@@ -183,9 +173,13 @@ class FrontendSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_permission_decisions_return_decisions_and_delegate_ask(self):
         """Resolve configured allow and deny and delegate unknown operations"""
         request = SimpleNamespace(operation="tool")
-        confirmation = SimpleNamespace(
-            decide=lambda *, request: asyncio.sleep(0, result=PermissionDecision(allowed=True))
-        )
+        requests = []
+
+        async def confirm(*, request):
+            requests.append(request)
+            return PermissionDecision(allowed=False, reason="rejected")
+
+        confirmation = SimpleNamespace(decide=confirm)
         policy = ConfiguredPermissionPolicy(
             decision_lookup=lambda *, tool: "allow", confirmation_policy=confirmation
         )
@@ -194,10 +188,17 @@ class FrontendSessionTests(unittest.IsolatedAsyncioTestCase):
             decision_lookup=lambda *, tool: "deny", confirmation_policy=confirmation
         )
         self.assertFalse((await policy.decide(request=request)).allowed)
+        self.assertEqual(requests, [])
+        policy = ConfiguredPermissionPolicy(
+            decision_lookup=lambda *, tool: "ask", confirmation_policy=confirmation
+        )
+        self.assertEqual(
+            await policy.decide(request=request), PermissionDecision(allowed=False, reason="rejected")
+        )
+        self.assertEqual(requests, [request])
 
-    def test_projection_and_formatting(self):
-        """Collect output and format representative token quantities"""
+    def test_projection_collects_output(self):
+        """Collect output written to the headless projection"""
         projection = HeadlessProjection()
         projection.write(text="result")
         self.assertEqual(projection.output, "result")
-        self.assertEqual(format_tokens(1200), "1.2K")

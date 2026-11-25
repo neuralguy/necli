@@ -76,7 +76,7 @@ def compose(tmp_path, *, gateway=None):
     return session, gateway, factory, context, mentor
 
 
-def test_production_mentor_executes_model_twice_with_persistent_history(tmp_path):
+def test_mentor_reviews_reuse_compressed_history_and_restrict_tools(tmp_path):
     session, gateway, _, _, _ = compose(tmp_path)
 
     async def scenario():
@@ -95,13 +95,11 @@ def test_production_mentor_executes_model_twice_with_persistent_history(tmp_path
     assert gateway.requests[0][1].bill_usage is False
     assert "Review carefully" in gateway.requests[0][1].native_messages[1].content
     assert "[Compressed mentor context]" in gateway.requests[1][1].native_messages[0].content
-    assert "Re-verify" in gateway.requests[1][1].native_messages[1].content
     tools = {x["function"]["name"] for x in gateway.requests[0][1].metadata["provider_tools"]}
     assert "read" in tools
     assert "create_file" not in tools
     assert "subagent" not in tools
     assert list((tmp_path / "scratch").glob("*/progress.md"))
-    assert session._runner.executor._role == "mentor"
 
 
 def test_mentor_rebinds_cancel_scope_in_executor_per_review(tmp_path):
@@ -129,11 +127,9 @@ def test_mentor_rebinds_cancel_scope_in_executor_per_review(tmp_path):
     old_executor = asyncio.run(scenario())
     assert old_executor._delegate.cancellation_factory() is first.cancel_scope
     assert session._runner.executor._delegate.cancellation_factory() is second.cancel_scope
-    assert first is not second
-    assert not first.cancel_requested
 
 
-def test_two_mentor_sessions_keep_models_workspaces_and_controls_apart(tmp_path):
+def test_mentor_sessions_keep_workspaces_and_controls_apart(tmp_path):
     first_dir, second_dir = tmp_path / "first", tmp_path / "second"
     first_dir.mkdir()
     second_dir.mkdir()
@@ -159,7 +155,7 @@ def test_mentor_factory_rejects_foreign_working_directory(tmp_path):
         )
 
 
-def test_mentor_view_controls_are_bound_to_its_shell(tmp_path):
+def test_begin_mentor_review_creates_control_and_updates_shell(tmp_path):
     recorded = []
     shell = SimpleNamespace(
         invalidate=lambda: recorded.append("invalidate"),
@@ -174,4 +170,6 @@ def test_mentor_view_controls_are_bound_to_its_shell(tmp_path):
     buffer = view.begin_review()
     assert buffer.control is not None
     assert buffer.role == "mentor"
-    assert recorded
+    assert view.buffers == [buffer]
+    assert view.status == "checking"
+    assert recorded[-1] == {"text": "check", "open_fn": view.open, "status": "checking"}

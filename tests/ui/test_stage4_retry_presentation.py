@@ -4,8 +4,7 @@ from necli.core.models.streaming import ModelRetryAttempted, ModelRetryScheduled
 from necli.interfaces.cli.ui.agent.presenter import RichAgentPresenter
 
 
-def test_retry_reaction_and_display(monkeypatch):
-    """React once to scheduling and preserve the existing retry display event"""
+def test_retry_events_stream_and_scheduling_notifies_once():
     reactions = []
     display = []
     streamed = []

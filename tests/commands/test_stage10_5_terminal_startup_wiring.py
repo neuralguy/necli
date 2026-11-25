@@ -22,11 +22,11 @@ class Settings:
 
 
 @contextmanager
-def capture():
+def capture_console_output():
     yield SimpleNamespace(get=lambda: "")
 
 
-async def simulate(*, language, telegram_enabled, monkeypatch):
+async def simulate_terminal_startup(*, language, telegram_enabled, monkeypatch):
     settings = Settings(
         language=language,
         telegram_enabled=telegram_enabled,
@@ -75,7 +75,7 @@ async def simulate(*, language, telegram_enabled, monkeypatch):
         telegram_bridge=bridge,
     )
     console = SimpleNamespace(
-        capture=capture, print=lambda *args, **kwargs: events.append("console")
+        capture=capture_console_output, print=lambda *args, **kwargs: events.append("console")
     )
     shell = SimpleNamespace(
         ui=SimpleNamespace(settings=settings, localization=Localization(settings=settings)),
@@ -125,7 +125,7 @@ async def simulate(*, language, telegram_enabled, monkeypatch):
 
 def test_shell_prompt_receives_exact_ui_dependencies_and_closes_on_failure(monkeypatch):
     for lang in ("en", "ru"):
-        events, reads = asyncio.run(simulate(language=lang, telegram_enabled=False, monkeypatch=monkeypatch))
+        events, reads = asyncio.run(simulate_terminal_startup(language=lang, telegram_enabled=False, monkeypatch=monkeypatch))
         assert events == [
             "welcome",
             "shell_created",
@@ -139,7 +139,7 @@ def test_shell_prompt_receives_exact_ui_dependencies_and_closes_on_failure(monke
 
 
 def test_telegram_startup_uses_run_settings_not_global_config(monkeypatch):
-    events, reads = asyncio.run(simulate(language="ru", telegram_enabled=True, monkeypatch=monkeypatch))
+    events, reads = asyncio.run(simulate_terminal_startup(language="ru", telegram_enabled=True, monkeypatch=monkeypatch))
     assert "telegram_pool_connected" in events
     assert "telegram_bot_token" not in reads and "telegram_chat_id" not in reads
     assert events[-3:] == ["session_saved", "run_closed", "lifecycle_closed"]

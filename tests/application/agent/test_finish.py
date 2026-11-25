@@ -161,14 +161,12 @@ def test_completion_preview_decodes_every_fragment_boundary(text, cumulative):
     assert parser.calls[0].parsed_args() == {"text": text}
 
 
-@pytest.mark.parametrize("arguments", ['{"text":null}', '{"text":42}', '{"other":"value"}', '{"text":"safe\\qbad', '{"text":"safe\\uZZZZ'])
-def test_completion_preview_nonstring_and_invalid_escape(arguments):
+@pytest.mark.parametrize("arguments, expected", [('{"text":null}', ""), ('{"text":42}', ""), ('{"other":"value"}', ""), ('{"text":"safe\\qbad', "safe"), ('{"text":"safe\\uZZZZ', "safe")])
+def test_completion_preview_nonstring_and_invalid_escape(arguments, expected):
     """Keep invalid values and unfinished escapes out of visible text"""
     parser = NativeToolStreamParser()
     parser.feed(chunks=[{"index": 0, "name": "finish", "args": arguments}])
-    preview = parser.calls[0].preview_text()
-    assert preview in {"", "safe"}
-    assert parser.calls[0].preview_text() == preview
+    assert parser.calls[0].preview_text() == expected
 
 
 def test_completion_preview_arrives_before_json_closes():

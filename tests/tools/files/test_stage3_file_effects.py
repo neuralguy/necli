@@ -41,7 +41,6 @@ def test_read_records_raw_resource_and_actual_range(tmp_path: Path, monkeypatch)
     assert result.data["path"] == "a.txt"
     assert result.effects[0].resource == "a.txt"
     assert (result.effects[0].start, result.effects[0].end) == (2, 2)
-    assert "a.txt lines 2-2 of 3" in result.output
 
 
 def test_grep_reads_file_resources(tmp_path: Path, monkeypatch) -> None:

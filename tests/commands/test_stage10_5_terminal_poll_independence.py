@@ -4,7 +4,7 @@ from necli.core.models.interaction import PollRequest, PollStep
 from necli.interfaces.cli.commands import poll_interaction
 
 
-def test_poll_uses_terminal_even_without_telegram(monkeypatch):
+def test_terminal_poll_converts_steps_and_answers(monkeypatch):
     seen = []
 
     def terminal_poll(steps):

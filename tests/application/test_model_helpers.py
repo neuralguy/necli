@@ -48,7 +48,7 @@ class FakeRoutes:
     """Resolve helper routes for deterministic tests"""
 
     def effective_action_route(self, *, action, main_provider, main_model):
-        """Select a helper route unless the action is disabled"""
+        """Return the configured route for the requested action."""
         return ModelRoute(provider_id="helper", model_id=action)
 
     def effective_route(self, *, kind, main_provider, main_model):

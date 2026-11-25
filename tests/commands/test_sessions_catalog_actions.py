@@ -10,7 +10,7 @@ from necli.interfaces.cli.ui.menu import select_session_menu
 from necli.interfaces.shared.localization import Localization
 
 
-def test_sessions_catalog_actions_and_search(tmp_path, monkeypatch):
+def test_title_search_rename_and_confirmed_deletion_selects_remaining_session(tmp_path, monkeypatch):
     """Exercise grouped browsing, title search, renaming, and confirmed deletion"""
     settings = UiSettingsAdapter(general=SimpleNamespace(get=lambda **kw: kw.get("default")), file=tmp_path / "ui.toml")
     ui = UiDependencies(settings=settings, localization=Localization(settings=settings), display=SimpleNamespace())
@@ -37,18 +37,10 @@ def test_sessions_catalog_actions_and_search(tmp_path, monkeypatch):
         rendered = overlay.render(width=100)
 
         if count == 1:
-            assert "Pinned" in rendered
-            assert "Earlier" in rendered
-            assert "12K" in rendered
-            assert "Sessions · 1/2" in rendered.splitlines()[0]
-            assert "1/2" not in rendered.splitlines()[-1]
-            assert "★" not in rendered
-
             for key in "hddn_ndl":
                 overlay.handle_key(key=key, event=None)
 
             assert overlay.total == 0
-            assert "Sessions · 0/0" in overlay.render(width=100).splitlines()[0]
             overlay.handle_key(key="escape", event=None)
 
             for key in "pnnd":

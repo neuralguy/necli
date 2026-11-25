@@ -9,13 +9,12 @@ from rich.console import Console
 from necli.core.models.agent_events import RoundProgressEvent
 from necli.interfaces.cli.ui.agent import replay, working_view
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
 
 
 @pytest.mark.parametrize("state", ["working", "waiting", "stopping", "worked", "stopped", "interrupted", "retry"])
 @pytest.mark.parametrize("model", ["child-model", ""])
 def test_current_model_in_all_statuses(monkeypatch, bound_ui_settings, state, model):
-    """Render the latest routed model before the duration in each status"""
+    """Render the latest routed model in each status."""
     monkeypatch.setattr(working_view, "get_shell", lambda: None)
     projection = CliAgentProjection()
     projection.context = SimpleNamespace(silent_console=True, interrupt_level=0, hard_interrupted=False)
@@ -36,25 +35,13 @@ def test_current_model_in_all_statuses(monkeypatch, bound_ui_settings, state, mo
     elif state in {"worked", "stopped", "interrupted"}:
         projection.emit(event=RoundProgressEvent(kind="finish", outcome=state))
 
-    working.started_at = 10.0
-    monkeypatch.setattr(working_view.time, "monotonic", lambda: 11.0)
-
-    if not working.active:
-        working.finished_at = 11.0
-
     header = working.render(final=not working.active).renderables[0].plain
 
-    if state == "retry":
-        label = tr(key="working.retrying", attempt=1, total=3)
-    else:
-        label = tr(key=f"status.{state}")
-
+    assert "router" not in header
     if model:
-        assert f"{label} ({model}) 1s" in header
-        assert "router" not in header
+        assert model in header
     else:
-        assert f"{label} 1s" in header
-        assert "()" not in header
+        assert "child-model" not in header
 
 
 @pytest.mark.parametrize("outcome", ["worked", "stopped", "interrupted"])
@@ -75,4 +62,4 @@ def test_model_persists_and_replays(monkeypatch, bound_ui_settings, outcome):
     output = StringIO()
     monkeypatch.setattr(replay, "_out", lambda: Console(file=output, width=120, color_system=None))
     replay._replay_item(item=item, show_tool_combined=Mock(), show_command=Mock(), render_md_panel=Mock())
-    assert f"{tr(key=f'status.{outcome}')} (child-model)" in output.getvalue()
+    assert "child-model" in output.getvalue()

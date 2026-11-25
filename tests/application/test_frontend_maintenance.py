@@ -22,8 +22,22 @@ class Compression:
         return "history"
 
 
-def test_compression_source_rejects_stale_session():
-    """Reject a captured source after the session identity changes"""
+@pytest.mark.parametrize(
+    ("session_id", "tail_index", "history_text", "expected"),
+    [
+        ("other", 1, "history", False),
+        ("session", 0, "history", False),
+        ("session", -1, "history", False),
+        ("session", 3, "history", False),
+        ("session", 1, "stale history", False),
+        ("session", 1, "history", True),
+        ("session", 2, "history", True),
+    ],
+)
+def test_compression_source_requires_matching_session_boundary_and_history(
+    session_id, tail_index, history_text, expected
+):
+    """Accept only a captured source that still matches the session"""
     service = FrontendMaintenanceService(
         session_service=None,
         recap_generator=None,
@@ -32,18 +46,12 @@ def test_compression_source_rejects_stale_session():
         compression_prompt="prompt",
     )
 
-    assert not service.source_is_current(
-        session=Session(),
-        session_id="other",
-        tail_index=1,
-        history_text="history",
-    )
     assert service.source_is_current(
         session=Session(),
-        session_id="session",
-        tail_index=1,
-        history_text="history",
-    )
+        session_id=session_id,
+        tail_index=tail_index,
+        history_text=history_text,
+    ) is expected
 
 
 @pytest.mark.asyncio

@@ -20,6 +20,7 @@ import pytest
 
 @pytest.mark.skipif(sys.platform != "linux", reason="requires Linux PTY")
 def test_new_chat_while_subagent_active_cannot_inherit_completion(tmp_path):
+    """Keep a detached background result out of the new session request."""
     old_worker_release = threading.Event()
     old_worker_started = threading.Event()
     requests = []
@@ -30,6 +31,7 @@ def test_new_chat_while_subagent_active_cannot_inherit_completion(tmp_path):
             pass
 
         def do_POST(self):
+            """Serve scripted parent and delayed worker model responses."""
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             messages = payload.get("messages", [])
             user_text = "\n".join(
@@ -53,20 +55,10 @@ def test_new_chat_while_subagent_active_cannot_inherit_completion(tmp_path):
             elif any("Started subagent run" in str(m.get("content", "")) for m in tool_messages):
                 label, delta, finish = (
                     "old_wait",
-                    {"role": "assistant", "content": "OLD_PARENT_WAIT_87"},
-                    "stop",
+                    {"role": "assistant", "tool_calls": [{"index": 0, "id": "old_finish_87", "type": "function", "function": {"name": "finish", "arguments": json.dumps({"text": "OLD_PARENT_WAIT_87"})}}]},
+                    "tool_calls",
                 )
             elif "START_OLD_BG_87" in user_text and not tool_messages:
-                label, delta, finish = (
-                    "load_skill", {"role": "assistant", "tool_calls": [{
-                        "index": 0, "id": "load_old_skill_87", "type": "function",
-                        "function": {"name": "skill", "arguments": json.dumps({"name": "subagents"})},
-                    }]}, "tool_calls",
-                )
-            elif (
-                any(m.get("tool_call_id") == "load_old_skill_87" for m in tool_messages)
-                and not any(m.get("tool_call_id") == "old_delegate_87" for m in tool_messages)
-            ):
                 label, delta, finish = (
                     "old_parent",
                     {
@@ -79,7 +71,7 @@ def test_new_chat_while_subagent_active_cannot_inherit_completion(tmp_path):
                                 "function": {
                                     "name": "subagent",
                                     "arguments": json.dumps(
-                                        {"label": "old-worker", "prompt": "OLD_WORKER_87", "role": "scout"}
+                                        {"label": "old-worker", "prompt": "OLD_WORKER_87", "role": "scout", "model": "default", "provider": "default"}
                                     ),
                                 },
                             },
@@ -192,7 +184,7 @@ def test_new_chat_while_subagent_active_cannot_inherit_completion(tmp_path):
                     output.extend(os.read(master, 100_000))
                 except OSError:
                     break
-            if not sent_old and b"no sessions" in output.lower() and b"agent" in output:
+            if not sent_old and not termios.tcgetattr(master)[3] & termios.ICANON:
                 os.write(master, b"START_OLD_BG_87\r")
                 sent_old = True
             if (

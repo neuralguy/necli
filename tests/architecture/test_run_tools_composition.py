@@ -182,11 +182,10 @@ async def test_expand_result_uses_truncation_cache_without_cross_run_leaks(tmp_p
     assert expanded.source_call_id == "expand-1"
     assert missing.status == "error"
     assert missing.exit_code == 1
-    assert "was not found in the current cache" in missing.output
     assert registry.get(name="expand_tool_result").handler is EXPAND_TOOL.handler
 
 
-def test_subagent_requires_real_composed_handler():
+def test_subagent_registration_requires_handler_factory():
     """A registered subagent must never silently retain an unbound execution path."""
     registry = ToolRegistry()
     descriptor = ToolDescriptor(

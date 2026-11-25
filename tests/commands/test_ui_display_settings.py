@@ -11,7 +11,6 @@ from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.commands.menus import display, settings
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.overlays import cell_width, strip_ansi
 from necli.interfaces.shared.localization import Localization
 from tests.commands.test_stage10_5_params_menu_di import Settings
 from tests.integration.test_checkpoint93_terminal_e2e import TerminalRig
@@ -44,15 +43,12 @@ def test_parent_enter_toggles_values_without_submenus(scope, language):
     expected_notifications = [True, False, True, True, True]
     expected_diffs = ["display.diff_inline"] * 3 + ["display.diff_side_by_side", "display.diff_inline"]
     cursors = [0, 1, 1, 3, 3]
-    frames = []
+    selections = []
     shell = SimpleNamespace(overlay_budget=lambda: 30, overlay_buffer=SimpleNamespace(text=""))
 
     async def run_overlay(overlay):
         """Drive Enter on parent rows and inspect rebuilt localized values"""
-        index = len(frames)
-        assert overlay.card_title == ui.localization.t(key="ui.title")
-        assert "✦" not in overlay.items[0]["label"]
-        assert overlay.framed
+        index = len(selections)
         assert overlay.selected == cursors[index]
         notification_key = "notifications.off"
 
@@ -61,7 +57,7 @@ def test_parent_enter_toggles_values_without_submenus(scope, language):
 
         assert overlay.items[1]["badge"] == ui.localization.t(key=notification_key)
         assert overlay.items[3]["badge"] == ui.localization.t(key=expected_diffs[index])
-        frames.append(strip_ansi(s=overlay.render(width=100)))
+        selections.append(overlay.selected)
         choice = next(actions)
 
         if choice is None:
@@ -81,34 +77,25 @@ def test_parent_enter_toggles_values_without_submenus(scope, language):
             open_insights=Mock(),
         ))
 
-    assert len(frames) == 5
-    assert all(frame.startswith("╭") and frame.endswith("╯") for frame in frames)
+    assert len(selections) == 5
     notifications.notify_test.assert_called_once_with()
     restored = UiSettingsAdapter(general=general, file=file)
     assert restored.get(key="notifications_enabled", default=True) is True
     assert restored.get(key="diff.mode") == "inline"
 
 
-@pytest.mark.parametrize("width", [24, 100])
 @pytest.mark.parametrize("compact", [True, False])
-def test_both_block_levels_are_framed_and_persist_selection(scope, width, compact):
-    """Render both menu levels and immediately save block toggles through Enter"""
+def test_block_menu_persists_selection_in_both_modes(scope, compact):
+    """Save block toggles through Enter in both display modes"""
     services, ui, general, file = scope
-    frames = []
     cursors = []
     shell = SimpleNamespace(overlay_budget=lambda: 30, overlay_buffer=SimpleNamespace(text=""))
 
     async def run_overlay(overlay):
         """Exercise the mode selector, block checklist, and return to its parent"""
-        assert overlay.framed
-        plain = strip_ansi(s=overlay.render(width=width))
-        assert plain.startswith("╭")
-        assert plain.endswith("╯")
-        assert all(cell_width(s=line) <= width for line in plain.splitlines())
-        frames.append(plain)
         cursors.append(overlay.selected)
 
-        if len(frames) == 4:
+        if len(cursors) == 4:
             mode = 1
             badge = "2"
 
@@ -121,7 +108,7 @@ def test_both_block_levels_are_framed_and_persist_selection(scope, width, compac
 
         overlay.future = asyncio.get_running_loop().create_future()
 
-        if len(frames) == 1:
+        if len(cursors) == 1:
             assert overlay.items[0]["badge"] == "0"
             assert overlay.items[1]["badge"] == ui.localization.t(key="display.all")
             overlay.selected = 1
@@ -130,10 +117,9 @@ def test_both_block_levels_are_framed_and_persist_selection(scope, width, compac
                 overlay.selected = 0
         else:
             assert not overlay.multi
-            assert "space" not in overlay.hint().lower()
             assert [item["label"] for item in overlay.items[:3]] == ["read", "patch_file", "reasoning"]
 
-            if len(frames) == 3:
+            if len(cursors) == 3:
                 restored = DisplaySettingsAdapter(settings=UiSettingsAdapter(general=general, file=file))
                 assert restored.is_block_full(block_name="read", compact=compact) is compact
                 assert overlay.selected == 0
@@ -147,7 +133,6 @@ def test_both_block_levels_are_framed_and_persist_selection(scope, width, compac
     with use_ui_settings(settings=ui.settings):
         asyncio.run(main=display.full_blocks_interactive(services=services, shell=shell, ui=ui))
 
-    assert len(frames) == 4
     assert cursors == [0, 0, 0, int(not compact)]
     restored = DisplaySettingsAdapter(settings=UiSettingsAdapter(general=general, file=file))
     expected = {"patch_file", "reasoning"}
@@ -165,7 +150,6 @@ def test_block_picker_cancel_leaves_preferences_unchanged(scope):
 
     async def run_overlay(overlay):
         """Cancel the checklist without confirming any selection"""
-        assert overlay.framed
         return None
 
     shell.run_overlay = run_overlay
@@ -195,8 +179,6 @@ def test_ui_diff_toggle_and_block_navigation_in_terminal(tmp_path):
         start = len(rig.output)
         os.write(rig.master, b"\r")
         rig.until(predicate=lambda: b"Choose blocks shown fully" in rig.output[start:], timeout=15)
-        rig.until(predicate=lambda: "╯".encode() in rig.output[start:], timeout=15)
-        assert "╭".encode() in rig.output
         start = len(rig.output)
         os.write(rig.master, b"reasoning")
         rig.until(predicate=lambda: b"reasoning" in rig.output[start:], timeout=15)

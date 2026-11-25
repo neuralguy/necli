@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from necli.interfaces.shared.localization import Localization
+from necli.interfaces.shared.localization import Localization, t
 
 
 class _Settings:
@@ -20,15 +20,20 @@ def test_localization_settings_are_isolated_between_frontends() -> None:
     russian = Localization(settings=russian_settings)
     english = Localization(settings=english_settings)
 
-    assert russian.t(key="common.cancel") == "Отмена"
-    assert english.t(key="common.cancel") == "Cancel"
+    russian_translation = t(key="common.cancel", language="ru")
+    english_translation = t(key="common.cancel", language="en")
+    assert russian_translation != english_translation
+    assert russian.t(key="common.cancel") == russian_translation
+    assert english.t(key="common.cancel") == english_translation
 
     russian.set_lang(lang="en")
     assert russian_settings.get(key="language") == "en"
     assert english_settings.get(key="language") == "en"
-    assert russian.t(key="common.cancel") == "Cancel"
-    assert english.t(key="common.cancel") == "Cancel"
+    assert russian.t(key="common.cancel") == english_translation
+    assert english.t(key="common.cancel") == english_translation
 
     english.set_lang(lang="ru")
-    assert russian.t(key="common.cancel") == "Cancel"
-    assert english.t(key="common.cancel") == "Отмена"
+    assert russian_settings.get(key="language") == "en"
+    assert english_settings.get(key="language") == "ru"
+    assert russian.t(key="common.cancel") == english_translation
+    assert english.t(key="common.cancel") == russian_translation

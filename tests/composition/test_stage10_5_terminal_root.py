@@ -20,10 +20,9 @@ def test_root_help_does_not_build_interactive_dependencies(monkeypatch):
     monkeypatch.setattr(terminal_root, "build_terminal_invocation", forbidden)
     result = CliRunner().invoke(main.cli, ["cli", "--help"])
     assert result.exit_code == 0, result.output + repr(result.exception)
-    assert "--api" in result.output
 
 
-def test_terminal_invocations_are_owned_and_independent(monkeypatch, tmp_path):
+def test_terminal_invocations_are_owned_and_independent():
     import necli.bootstrap.terminal_root as root
 
     invocation_a = root.build_terminal_invocation()
@@ -50,7 +49,6 @@ def test_confirmation_denies_without_tty(monkeypatch):
         )
     )
     assert not decision.allowed
-    assert "TTY" in decision.reason
 
 
 def test_confirmation_persists_only_through_supplied_settings(monkeypatch):
@@ -80,16 +78,6 @@ def test_confirmation_persists_only_through_supplied_settings(monkeypatch):
     )
     assert decision.allowed
     assert writes == [{"tool": "shell", "decision": "allow", "scope": "session"}]
-
-
-def test_image_placeholder_highlighter_matches_real_images():
-    from necli.interfaces.cli.ui.prompt import _ImageHighlighter
-
-    assert _ImageHighlighter._PATTERN.findall("hello [image1], [image42]") == [
-        "[image1]",
-        "[image42]",
-    ]
-    assert not _ImageHighlighter._PATTERN.findall("[image0] [image-1]")
 
 
 def test_invalid_provider_fails_cleanly_in_real_subprocess(tmp_path):

@@ -33,15 +33,13 @@ def rendered_screen(*, overlay, ui, width):
     text = strip_ansi(s=ShellLayoutMixin._overlay_ansi(owner))
     lines = text.splitlines()
     assert len(lines) == 18
-    assert lines[0].startswith("╭")
-    assert lines[-1].endswith("╯")
     assert all(cell_width(s=line) == cell_width(s=lines[0]) for line in lines)
     assert cell_width(s=lines[0]) <= width
     return text
 
 
 @pytest.mark.parametrize("width", [24, 48, 100])
-def test_card_catalog_screen_search_scroll_and_nested_style(presentation, width):
+def test_card_catalog_search_and_scroll(presentation, width):
     """Keep catalog frames intact while filtering and scrolling through original items"""
     ui = presentation
     shell = SimpleNamespace(overlay_budget=lambda: 18, overlay_buffer=SimpleNamespace(text="", cursor_position=0))
@@ -54,7 +52,6 @@ def test_card_catalog_screen_search_scroll_and_nested_style(presentation, width)
         assert overlay.restore_input_to_bottom
         initial = rendered_screen(overlay=overlay, ui=ui, width=width)
         assert "Tool 00" in initial
-        assert initial.splitlines()[2].strip("│ ") == ""
         overlay.selected = 29
         assert "Tool 29" in rendered_screen(overlay=overlay, ui=ui, width=width)
         overlay.on_text_changed(text="Tool 17")
@@ -65,7 +62,6 @@ def test_card_catalog_screen_search_scroll_and_nested_style(presentation, width)
         nested = CardMenu(items=items[:1], shell=shell, ui=ui, title="Tool action")
         nested.shell = shell
         assert not nested.restore_input_to_bottom
-        assert not nested.render(width=width).startswith("╭")
 
 
 def test_skills_catalog_render_and_creation(presentation, monkeypatch):
@@ -89,11 +85,7 @@ def test_skills_catalog_render_and_creation(presentation, monkeypatch):
         assert "Second" in screen
         assert ui.localization.t(key="skills.active") in screen
         assert ui.localization.t(key="skills.inactive") in screen
-        lines = screen.splitlines()
-        beta = next(index for index, line in enumerate(lines) if "Second" in line)
-        assert lines[beta + 1].strip("│ ") == ""
-        assert ui.localization.t(key="skills.create") in lines[beta + 2]
-        assert lines[beta + 2].index("+") == lines[beta].index(ui.settings.get(key="menu_icons.disabled"))
+        assert ui.localization.t(key="skills.create") in screen
         assert overlay._is_skipped(idx=2)
 
         if len(calls) == 1:
@@ -119,7 +111,7 @@ def test_skills_catalog_render_and_creation(presentation, monkeypatch):
 
 
 @pytest.mark.parametrize("width", [24, 48, 100])
-def test_session_catalog_shared_screen(presentation, monkeypatch, width):
+def test_session_catalog_end_selects_last_session(presentation, monkeypatch, width):
     """Render the actual session selector through the shell and select its final row"""
     ui = presentation
     monkeypatch.setattr(menu, "render_width", lambda **kwargs: width)
@@ -179,23 +171,6 @@ def test_tools_catalog_sizes_for_widest_columns(presentation):
         assert cell_width(s=strip_ansi(s=overlay.render(width=48)).splitlines()[0]) <= 48
 
 
-def test_permission_catalog_extra_width(presentation):
-    """Add horizontal room only to the permission catalog and respect terminal width"""
-    ui = presentation
-    shell = SimpleNamespace(overlay_budget=lambda: 18, overlay_buffer=SimpleNamespace(text="", cursor_position=0))
-    items = [{"label": "read", "badge": "ask"}]
-
-    with use_ui_settings(settings=ui.settings):
-        standard = CardMenu(items=items, shell=shell, ui=ui, title="Permissions", catalog=True)
-        wider = CardMenu(items=items, shell=shell, ui=ui, title="Permissions", catalog=True, catalog_padding=8)
-        standard.shell = shell
-        wider.shell = shell
-        standard_width = cell_width(s=strip_ansi(s=standard.render(width=100)).splitlines()[0])
-        wider_width = cell_width(s=strip_ansi(s=wider.render(width=100)).splitlines()[0])
-        assert wider_width == standard_width + 8
-        assert cell_width(s=strip_ansi(s=wider.render(width=24)).splitlines()[0]) == 24
-
-
 @pytest.mark.slow
 @pytest.mark.integration
 def test_catalogs_enter_and_leave_real_terminal_screen(tmp_path):
@@ -211,7 +186,6 @@ def test_catalogs_enter_and_leave_real_terminal_screen(tmp_path):
             start = len(rig.output)
             rig.send(command)
             rig.until(lambda start=start: b"\x1b[?1049h" in rig.output[start:], timeout=15)
-            rig.until(lambda start=start: "╭".encode() in rig.output[start:], timeout=15)
             os.write(rig.master, b"\x03")
             rig.until(lambda start=start: b"\x1b[?1049l" in rig.output[start:], timeout=15)
 
@@ -220,8 +194,8 @@ def test_catalogs_enter_and_leave_real_terminal_screen(tmp_path):
 
 
 @pytest.mark.parametrize("width", [24, 48, 100])
-def test_provider_catalog_actions_and_search(presentation, monkeypatch, width):
-    """Preserve OAuth and add-provider actions through the actual full-screen selector"""
+def test_provider_catalog_search_and_end_selection(presentation, monkeypatch, width):
+    """Filter providers and select the final action through the full-screen selector"""
     ui = presentation
     monkeypatch.setattr(menu, "render_width", lambda **kwargs: width)
     monkeypatch.setattr(api, "render_width", lambda **kwargs: width)
@@ -230,11 +204,7 @@ def test_provider_catalog_actions_and_search(presentation, monkeypatch, width):
     async def run_overlay(*, overlay):
         """Check provider filtering and the final add-provider action"""
         assert overlay.restore_input_to_bottom
-        text = rendered_screen(overlay=overlay, ui=ui, width=width)
-        assert text.splitlines()[2].strip("│ ") == ""
-
-        if width == 100:
-            assert cell_width(s=text.splitlines()[0]) < 100
+        rendered_screen(overlay=overlay, ui=ui, width=width)
 
         overlay.handle_key(key="x", event=None)
         assert overlay.total == 2

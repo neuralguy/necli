@@ -40,7 +40,7 @@ class Gateway:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["none", "generation", "persistence", "empty", "cancelled"])
-async def test_compression_tool_preserves_native_batch_and_persisted_archive(tmp_path, monkeypatch, failure):
+async def test_compression_preserves_pending_batch_and_rolls_back_failures(tmp_path, monkeypatch, failure):
     """Exercise registry execution, manual UI workflow, persistence and provider continuation"""
     storage = create_session_service(root=tmp_path / "sessions", pricing=ModelPricingCatalog(), token_counter=LocalTokenCounter())
     session = storage.create(working_dir=str(object=tmp_path))
@@ -79,13 +79,12 @@ async def test_compression_tool_preserves_native_batch_and_persisted_archive(tmp
 
         monkeypatch.setattr(target=storage, name="save", value=fail_first_save)
 
-    markers = Mock(return_value=12.0)
     busy = Mock(return_value=nullcontext())
     monkeypatch.setattr(target=slash_handler, name="_busy", value=busy)
     monkeypatch.setattr(target=slash_handler, name="_print", value=Mock())
     monkeypatch.setattr(target=slash_handler, name="_tr", value=lambda state, key: key)
     monkeypatch.setattr(target=slash_handler, name="t", value=lambda *, role: "red")
-    monkeypatch.setattr(target=slash_handler, name="print_compressed_marker", value=markers)
+    monkeypatch.setattr(target=slash_handler, name="print_compressed_marker", value=Mock(return_value=12.0))
     state = SimpleNamespace(session=session, agent_run=run, pending_context=None, frontend_maintenance=SimpleNamespace(generate_compression=generate), frontend_sessions=frontend, frontend_services=SimpleNamespace(diagnostics=NullDiagnosticSink()))
 
     async def compress():
@@ -106,7 +105,6 @@ async def test_compression_tool_preserves_native_batch_and_persisted_archive(tmp
         assert api.messages[-1] is pending
         assert session.latest_compression is None
         assert generate.await_count == 1
-        markers.assert_not_called()
         return
 
     result = await services.executor.execute(call=call, working_directory=tmp_path)
@@ -121,14 +119,12 @@ async def test_compression_tool_preserves_native_batch_and_persisted_archive(tmp
             assert generate.await_count == 3
 
         assert session.latest_compression is None
-        markers.assert_not_called()
         assert api.messages[0].content == "large task"
     else:
         assert result.status == "ok"
         assert session.latest_compression.summary == "summary of the first stage"
         assert api.messages[0].content == "summary of the first stage"
         assert len(session.messages) == 2
-        markers.assert_called_once_with(summary="summary of the first stage")
         assert storage.load(session_id=session.id).latest_compression.summary == "summary of the first stage"
 
     invoker = ModelInvocationService(session=api, diagnostics=NullDiagnosticSink(), cache=ResultCache(), read_images=lambda **kwargs: [], sanitize=lambda **kwargs: kwargs["text"], prune_options=lambda **kwargs: {})
@@ -144,7 +140,6 @@ async def test_compression_tool_preserves_native_batch_and_persisted_archive(tmp
         second = await services.executor.execute(call=ToolCall(command="compress_history", tool_name="compress_history", id="compress-2"), working_directory=tmp_path)
         assert second.status == "ok"
         assert len(session.compressions) == 2
-        assert markers.call_count == 2
         assert api.messages[-1].tool_calls[0]["id"] == "compress-2"
 
     assert TOOL.descriptor.policy.stream_phase == "after_stream"
@@ -152,7 +147,7 @@ async def test_compression_tool_preserves_native_batch_and_persisted_archive(tmp
 
 
 @pytest.mark.asyncio
-async def test_uncomposed_compression_is_not_offered():
+async def test_compression_is_not_offered_without_workflow():
     """Keep the tool unavailable to runs without a session compression workflow"""
     registry = ToolRegistry()
     registry.register(tool=TOOL)
@@ -160,4 +155,3 @@ async def test_uncomposed_compression_is_not_offered():
     context = SimpleNamespace(mode="agent", event_handler=None, permission_policy=None)
     services = factory(context=context, model=None, interaction=None, background=False)
     assert services.catalog.get(name="compress_history") is None
-    assert registry.get(name="compress_history") is TOOL

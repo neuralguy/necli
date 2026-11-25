@@ -111,7 +111,7 @@ def test_auxiliary_request_closes_http_stream(monkeypatch, provider_type, interr
 
 @pytest.mark.parametrize("mark", ["PASS", "FAIL"])
 @pytest.mark.parametrize("trailing_usage", [False, True])
-def test_verdict_completes_without_sse_eof(monkeypatch, mark, trailing_usage):
+def test_finish_reason_completes_stream_without_eof(monkeypatch, mark, trailing_usage):
     """Complete and close a verdict stream after its finish reason while preserving trailing usage"""
     verdict = f"CHECKED\nread succeeded\nGOAL\n[1.1] works - {mark}\nOUTSTANDING\nnone"
     data = f'data: {json.dumps(obj={"choices": [{"delta": {"content": verdict}, "finish_reason": "stop"}]})}\n\n'.encode()
@@ -150,7 +150,7 @@ def test_verdict_completes_without_sse_eof(monkeypatch, mark, trailing_usage):
     asyncio.run(main=scenario())
 
 
-def test_auxiliary_request_closes_websocket_stream():
+def test_closing_provider_stream_closes_websocket():
     """Close both the WebSocket iterator and connection on interrupted delivery"""
     class WebSocket:
         """Track the iterator and connection lifecycle"""
@@ -190,7 +190,7 @@ def test_auxiliary_request_closes_websocket_stream():
     asyncio.run(main=scenario())
 
 
-def test_retry_closes_stream_before_returning_confirmed_partial():
+def test_retry_closes_stream_after_callback_failure_with_confirmed_tool_call():
     """Close a suspended provider when callback processing fails after confirmation"""
     closed = []
 

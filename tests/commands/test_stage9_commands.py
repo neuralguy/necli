@@ -11,8 +11,7 @@ from necli.interfaces.cli.commands.definitions import interactive
 from necli.interfaces.cli.commands.definitions.contracts import SlashResult
 
 
-def test_model_menu_orders_active_provider_and_releases_usage_subscription(monkeypatch) -> None:
-    """Verify current-provider priority, disabled-provider inclusion, and usage cleanup"""
+def test_model_menu_prioritizes_disabled_active_provider_and_unsubscribes(monkeypatch) -> None:
     model = ModelConfigurationView(
         provider_id="active",
         model_id="model",
@@ -51,26 +50,24 @@ def test_model_menu_orders_active_provider_and_releases_usage_subscription(monke
     captured = {}
 
     class Service:
-        """Supply provider metadata and usage for model selection"""
-
         def list_providers(self):
-            """Return providers in storage order"""
+            """Return providers with the active provider listed second"""
             return (other, active)
 
         def usage(self, *, provider_id):
-            """Return one provider usage snapshot"""
+            """Return an empty usage snapshot"""
             return SimpleNamespace(values={})
 
         def subscribe_usage(self, *, provider_id, listener):
-            """Record the usage subscription release"""
+            """Return a callback that records unsubscription"""
             return lambda: unsubscribed.append(provider_id)
 
         def schedule_usage_refresh(self, *, provider_id):
-            """Record the selected provider refresh"""
+            """Record the provider scheduled for a usage refresh"""
             captured["scheduled"] = provider_id
 
     async def select_api_model_menu(**kwargs):
-        """Capture model selector metadata without selecting a row"""
+        """Capture model menu arguments and cancel the selection"""
         captured.update(kwargs)
         return None
 

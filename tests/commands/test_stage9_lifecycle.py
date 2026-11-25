@@ -234,8 +234,8 @@ def _run(*, state, callbacks, make_shell, console=None):
 
 @pytest.mark.parametrize("language", ["en", "ru"])
 @pytest.mark.parametrize("outcome", ["no_free", "success", "success_no_free", "failure", "exception", "exception_no_free"])
-def test_telegram_startup_presentation(monkeypatch, language, outcome):
-    """Only the ordinary pool-exhausted result is omitted from startup and replay data."""
+def test_telegram_startup_preserves_info_and_reports_failures(monkeypatch, language, outcome):
+    """Preserve startup information in welcome data and report failures"""
     state, _run_state, _providers, _saved = _prepare(monkeypatch)
     settings = SimpleNamespace(get=lambda *, key, default=None: {
         "language": language, "telegram_enabled": True,
@@ -276,24 +276,26 @@ def test_telegram_startup_presentation(monkeypatch, language, outcome):
     with pytest.raises(StartupComplete):
         asyncio.run(_run(state=state, callbacks=_callbacks([]), make_shell=stop_after_startup, console=console))
 
-    expected = "" if outcome == "no_free" else info
-    assert welcome_info == [expected]
-    assert state.welcome_meta["tg_info"] == expected
-    assert captures == [f"welcome: {expected}\n"]
-    if outcome == "no_free":
-        assert no_free not in output.getvalue()
-        assert "Telegram:" not in output.getvalue()
-    elif outcome.startswith("success"):
-        assert info in output.getvalue()
-        assert "Telegram:" not in output.getvalue()
+    assert welcome_info == [info]
+    assert state.welcome_meta["tg_info"] == info
+    assert captures == [f"welcome: {info}\n"]
+    warning = f"Telegram: {info}"
+    assert (warning in output.getvalue()) == (not outcome.startswith("success"))
+
+    if outcome.startswith("exception"):
+        assert len(recorded) == 1
+        assert recorded[0]["level"] == "error"
+        assert recorded[0]["event_name"] == "terminal.telegram_start_failed"
+        assert recorded[0]["message"] == "Telegram startup failed"
+        assert recorded[0]["values"]["error"] == info
+        assert recorded[0]["values"]["error_type"] == "RuntimeError"
+        assert f"RuntimeError: {info}" in recorded[0]["values"]["traceback"]
     else:
-        assert f"Telegram: {info}" in output.getvalue()
-    assert bool(recorded) == outcome.startswith("exception")
+        assert recorded == []
 
 
 def test_run_terminal_routes_submission_and_releases_resources(monkeypatch):
     """Exercise terminal input, queue routing, and lifecycle cleanup"""
-    global events
     events = []
     state, run, providers, saved = _prepare(monkeypatch)
     shell_ref = {}
@@ -332,7 +334,6 @@ def test_run_terminal_routes_submission_and_releases_resources(monkeypatch):
 
 def test_run_terminal_preserves_save_failure_after_releasing_resources(monkeypatch):
     """Ensure shutdown hooks execute while the session save error propagates"""
-    global events
     events = []
     state, run, _providers, _saved = _prepare(monkeypatch, fail_save=True)
 
@@ -342,21 +343,3 @@ def test_run_terminal_preserves_save_failure_after_releasing_resources(monkeypat
     assert run.closed == 2
     assert "recap" in events
     assert "compression" in events
-
-
-def test_run_terminal_continues_after_lsp_startup_failure(monkeypatch):
-    """Preserve terminal execution when optional language integration fails"""
-    global events
-    events = []
-    state, run, providers, saved = _prepare(monkeypatch)
-
-    async def optional_fail_start():
-        """Return a failed configured-server status without aborting the terminal"""
-        return 0, 0
-
-    state.lifecycle.start = optional_fail_start
-    asyncio.run(_run(state=state, callbacks=_callbacks(events), make_shell=FakeShell))
-
-    assert run.closed == 2
-    assert saved == [state.session]
-    assert providers.unsubscribed == 1

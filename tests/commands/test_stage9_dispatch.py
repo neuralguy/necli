@@ -5,7 +5,7 @@ import necli.interfaces.cli.commands.slash as slash
 from necli.interfaces.cli.commands.definitions.contracts import CommandDefinition, SlashResult
 
 
-def test_dispatch_accepts_new_definition_without_dispatcher_changes(monkeypatch):
+def test_dispatch_invokes_registered_extension_with_parsed_arguments(monkeypatch):
     """Invoke a newly registered definition without changing the dispatcher"""
     captured = []
 
@@ -38,7 +38,7 @@ def test_dispatch_accepts_new_definition_without_dispatcher_changes(monkeypatch)
     assert captured == [("/extension", "argument")]
 
 
-def test_unknown_empty_and_whitespace_commands():
+def test_dispatch_ignores_unknown_or_blank_commands_and_handles_new():
     """Preserve whitespace parsing and unknown-command handling"""
 
     async def scenario():

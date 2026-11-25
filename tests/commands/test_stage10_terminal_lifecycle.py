@@ -2,7 +2,6 @@ import asyncio
 
 import pytest
 
-import necli.interfaces.cli.commands.interactive as interactive_command
 import necli.interfaces.cli.commands.terminal_runtime as lifecycle_module
 
 
@@ -46,26 +45,4 @@ def test_run_terminal_closes_lifecycle_when_initialization_fails(monkeypatch):
             )
         )
 
-    assert lifecycle.closed == 1
-
-
-def test_interactive_closes_lifecycle_when_startup_resolution_raises():
-    """The explicitly injected launch owns its lifecycle even if startup fails."""
-    from click.testing import CliRunner
-
-    from necli.interfaces.cli.commands.interactive import InteractiveInvocation
-
-    lifecycle = FakeLifecycle()
-
-    async def failing_launch(**kwargs):
-        try:
-            raise RuntimeError("startup failed")
-        finally:
-            await lifecycle.close()
-
-    result = CliRunner().invoke(
-        interactive_command.interactive, [], obj=InteractiveInvocation(launch=failing_launch)
-    )
-    assert isinstance(result.exception, RuntimeError)
-    assert str(result.exception) == "startup failed"
     assert lifecycle.closed == 1

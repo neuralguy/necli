@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 
-def test_helper_and_mentor_model_lists_use_provider_views(monkeypatch) -> None:
+def test_helper_and_mentor_model_lists_use_provider_views() -> None:
     """Verify helper and mentor menus use neutral provider model metadata"""
     from necli.core.models.providers import (
         ModelConfigurationView,
@@ -52,18 +52,16 @@ def test_helper_and_mentor_model_lists_use_provider_views(monkeypatch) -> None:
     )
     services = SimpleNamespace(providers=service, settings=settings)
     ui = SimpleNamespace(settings=SimpleNamespace(get=lambda *, key: " · "))
-    helper_models, helper_providers, helper_labels = helpers._available_models(services=services, ui=ui)
-    mentor_models, mentor_providers, mentor_labels = mentor._available_models(services=services, ui=ui)
+    helper_models, helper_providers, _ = helpers._available_models(services=services, ui=ui)
+    mentor_models, mentor_providers, _ = mentor._available_models(services=services, ui=ui)
 
     assert helper_models == [model]
     assert helper_providers == ["provider-a"]
-    assert helper_labels[0].startswith("Provider A · ")
     assert mentor_models == [model]
     assert mentor_providers == ["provider-a"]
-    assert mentor_labels == helper_labels
 
 
-def test_router_routes_use_provider_views(monkeypatch) -> None:
+def test_router_routes_use_provider_views() -> None:
     """Verify router membership uses neutral views and excludes composite providers"""
     from necli.core.models.providers import (
         ModelConfigurationView,

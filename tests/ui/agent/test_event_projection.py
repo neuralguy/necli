@@ -334,8 +334,6 @@ def test_running_native_tool_keeps_only_stream_preview(monkeypatch, tool_name, s
         Console(file=output, width=160).print(dynamic["stream"]())
         text = output.getvalue()
         assert text.count("(preview-marker)") == 1
-        frames = presenter.projection.stream._spinner_frames
-        assert any(text.strip().startswith(frame) for frame in frames)
         presenter.emit(event=ToolFinished(
             call=call, result=ToolResult(name=tool_name, status=status, output=""),
         ))

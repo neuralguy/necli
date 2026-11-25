@@ -11,6 +11,8 @@ from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import Completed
 from necli.infrastructure.providers.base import BaseProvider
 from necli.infrastructure.providers.model_gateway import ProviderModelGateway
+
+
 class Settings:
     """Supply explicit generation configuration"""
 
@@ -41,7 +43,7 @@ class Provider(BaseProvider):
         self.usage.append(usage)
 
 
-def test_gateway_injects_transport_and_preserves_schema():
+def test_gateway_invocation_normalizes_messages_and_tools_without_mutating_schema():
     """Check normalized invocation and immutable canonical input"""
     provider = Provider()
     constructed = []
@@ -86,7 +88,7 @@ def test_gateway_injects_transport_and_preserves_schema():
     assert provider.usage
 
 
-def test_gateway_cancellation_closes_transport():
+def test_gateway_invocation_cancellation_cancels_provider_request():
     """Check producer cancellation reaches the native transport"""
     stopped = []
 

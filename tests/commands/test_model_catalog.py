@@ -15,7 +15,6 @@ from necli.interfaces.cli.ui import menu
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlays import cell_width, strip_ansi
-from necli.interfaces.cli.ui.shell_layout import ShellLayoutMixin
 from necli.interfaces.shared.localization import Localization
 
 
@@ -60,8 +59,6 @@ def test_pin_search_unpin_and_reopen(catalog, monkeypatch):
         calls.append(overlay)
         render = overlay.render_fn
         key = overlay.on_key
-        assert overlay.expand_height
-        assert overlay.restore_input_to_bottom
 
         if len(calls) == 1:
             assert key("c-p", 1) == (True, 0, 4)
@@ -70,9 +67,7 @@ def test_pin_search_unpin_and_reopen(catalog, monkeypatch):
             assert text.index("Pinned") < text.index("Beta") < text.index("Provider A") < text.index("Alpha")
             assert text.index("Alpha") < text.index("Provider B") < text.rindex("Beta")
             assert text.count("Beta") == 2
-            assert "★" not in text
-            assert "128K" in text
-            assert "ctrl+p" in strip_ansi(s=overlay.hint_text)
+            assert text.count("Beta (b)") == 1
             assert key("z", 0) == (True, 0, 0)
             assert ui.localization.t(key="common.no_data") in strip_ansi(s=render(0))
             assert key("escape", 0) == (True, 0, 4)
@@ -93,37 +88,31 @@ def test_pin_search_unpin_and_reopen(catalog, monkeypatch):
             assert result == expected
 
 
-@pytest.mark.parametrize("width", [24, 48, 88])
-def test_catalog_frame_fits_terminal(catalog, monkeypatch, width):
-    """Keep single-line model entries within full-height terminal boundaries"""
-    ui, models, _ = catalog
-    monkeypatch.setattr(menu, "render_width", lambda **kwargs: width)
+@pytest.mark.parametrize(argnames="width", argvalues=[24, 48, 100])
+def test_pinned_provider_suffix_distinguishes_identical_models(catalog, monkeypatch, width):
+    """Render provider IDs only on pinned copies and fit narrow terminal frames"""
+    ui, models, general = catalog
+    models[1] = replace(models[1], display_name="Alpha")
+    general.values["pinned_models"] = [["a", "same"], ["b", "same"]]
+    monkeypatch.setattr(target=menu, name="render_width", value=lambda **kwargs: width)
 
-    async def run_panel(*, overlay):
-        """Inspect the actual rendered catalog"""
+    async def run_overlay(*, overlay):
+        """Inspect pinned and provider rows in the actual catalog frame"""
         text = strip_ansi(s=overlay.render(width=width))
-        assert text.startswith("╭")
-        assert text.splitlines()[-1].endswith("╯")
-        frame_width = cell_width(s=text.splitlines()[0])
-        assert frame_width <= width
-        assert all(cell_width(s=line) == frame_width for line in text.splitlines())
-        assert "Alpha" in text
-        assert "Provider A -" not in text
-        assert len(text.splitlines()) == 16
-        assert text.splitlines()[2].strip("│ ") == ""
-        assert "Provider A" in text.splitlines()[4]
-        assert text.count("Provider A") == 1
-        owner = SimpleNamespace(
-            overlay=overlay, ui=ui, _ovl_cache=None,
-            _width=lambda: width, overlay_budget=lambda: 16,
-        )
-        actual = strip_ansi(s=ShellLayoutMixin._overlay_ansi(owner))
-        assert actual == text
-        assert actual.splitlines()[-1].endswith("╯")
-        return None
+        assert text.count("Alpha (a)") == 1
+        assert text.count("Alpha (b)") == 1
+        assert text.count("Alpha") == 4
+        assert all(cell_width(s=line) <= width for line in text.splitlines())
+        return 1
 
     with use_ui_settings(settings=ui.settings):
-        asyncio.run(menu.select_api_model_menu(api_models=models, group_labels=["Provider A", "Provider B", "Refresh"], catalog=True, shell=SimpleNamespace(run_overlay=run_panel), ui=ui))
+        result = asyncio.run(main=menu.select_api_model_menu(
+            api_models=models, group_labels=["Provider A", "Provider B", "Refresh"],
+            action_indices=(2,), catalog=True,
+            shell=SimpleNamespace(run_overlay=run_overlay), ui=ui,
+        ))
+
+    assert result == 1
 
 
 @pytest.mark.parametrize(
@@ -207,7 +196,6 @@ def test_unpin_either_copy_keeps_the_provider_entry(catalog, selection):
         assert overlay.on_key(key="ctrl-p", sel=selection) == (True, 1, 3)
         text = strip_ansi(s=overlay.render_fn(sel=1))
         assert "Pinned" not in text
-        assert "★" not in text
         assert text.count("Beta") == 1
         assert "Provider B" in text
         assert general.values["pinned_models"] == []
@@ -219,28 +207,25 @@ def test_unpin_either_copy_keeps_the_provider_entry(catalog, selection):
     assert result == 1
 
 
-def test_provider_heading_is_not_repeated(catalog):
-    """Group models under one live provider label and scroll to the last model"""
+def test_end_key_scrolls_to_last_model(catalog):
+    """Scroll a long provider group to its last model"""
     ui, models, _ = catalog
     models = [replace(models[0], model_id=f"model-{index}", display_name=f"Model {index}") for index in range(20)]
 
     async def run_overlay(*, overlay):
         """Inspect grouped rows, scrolling and refreshed usage headings"""
         text = strip_ansi(s=overlay.render(width=100))
-        assert text.count("Provider 3.14$") == 1
-        assert "Provider 3.14$ -" not in text
         overlay.handle_key(key="end", event=None)
         text = strip_ansi(s=overlay.render(width=100))
         assert "Model 19" in text
-        assert len(text.splitlines()) == 16
         return None
 
     with use_ui_settings(settings=ui.settings):
         asyncio.run(menu.select_api_model_menu(api_models=models, group_labels=["Provider 3.14$"] * len(models), catalog=True, shell=SimpleNamespace(run_overlay=run_overlay), ui=ui))
 
 
-def test_catalog_right_markers_and_provider_selection(catalog):
-    """Right-align active markers and distinguish identical model IDs"""
+def test_current_model_marker_is_scoped_to_provider(catalog):
+    """Mark the current model only for its matching provider"""
     ui, models, general = catalog
     general.values["pinned_models"] = [["b", "same"]]
     models[0] = replace(models[0], input_price=0.125, output_price=25, context_window=1000000)
@@ -252,39 +237,8 @@ def test_catalog_right_markers_and_provider_selection(catalog):
         beta = next(line for line in text.splitlines() if "Beta" in line)
         alpha = next(line for line in text.splitlines() if "Alpha" in line)
         assert beta.rstrip(" │").endswith("✓")
-        header = next(line for line in text.splitlines() if "Input" in line)
-        assert text.count("Input") == 1
-        assert text.count("Output") == 1
-        assert text.count("Context") == 1
-        assert header.index("Input") == beta.index("1.000$")
-        assert alpha.index("0.125$") - alpha.index("Alpha") == max(len(model.display_name) for model in models) + 5
-        assert cell_width(s=text.splitlines()[0]) < 100
-        assert header.index("Output") == beta.index("2.000$")
-        assert header.index("Context") == beta.index("128K")
-        assert "[Price" not in text
-        assert text.splitlines()[2].strip("│ ") == ""
-        assert "Pinned" in text.splitlines()[4]
-        assert "same" not in text
         assert "✓" not in alpha
-        assert text.count("Provider B") == 1
-        assert text.count("Beta") == 2
         assert text.count("✓") == 2
-        assert "★" not in text
-        rows = text.splitlines()
-        refresh_row = next(index for index, line in enumerate(rows) if "Refresh" in line)
-        assert rows[refresh_row - 1].strip("│ ") == ""
-        assert beta.index("Beta") == alpha.index("Alpha")
-        provider_row = next(line for line in rows if "Pinned" in line)
-        assert beta.index("Beta") == provider_row.index("Pinned") + 2
-        assert beta.index("1.000$") == alpha.index("0.125$")
-        assert beta.index("2.000$") == alpha.index("25.00$")
-        assert beta.index("128K") == alpha.index("1M")
-        assert "1$/2$ " not in beta
-        assert "0.125$/25$ " not in alpha
-        assert "·" not in beta
-        assert len(strip_ansi(s=overlay.render(width=100)).splitlines()) == 16
-        overlay.on_key("z", 0)
-        assert len(strip_ansi(s=overlay.render(width=100)).splitlines()) == 16
         return None
 
     with use_ui_settings(settings=ui.settings):

@@ -18,18 +18,16 @@ import pytest
 
 @pytest.mark.skipif(condition=sys.platform != "linux", reason="Linux pseudoterminal integration")
 def test_interactive_agent_compresses_and_continues(tmp_path):
-    """Exercise the real terminal, tool execution, compression API and native follow-up"""
+    """Exercise interactive compression and continuation through a mock provider"""
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
-        """Serve a scripted tool call, compression summary and final response"""
-
         def log_message(self, *args):
-            """Keep the test server silent"""
+            """Suppress HTTP server request logging"""
             pass
 
         def do_POST(self):
-            """Return deterministic streaming and nonstreaming provider responses"""
+            """Return compression or agent responses for the incoming request"""
             payload = json.loads(s=self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(payload)
             tool_names = [tool["function"]["name"] for tool in payload.get("tools", [])]
@@ -91,7 +89,7 @@ def test_interactive_agent_compresses_and_continues(tmp_path):
                     break
 
             if not sent and b"agent" in output and b"no sessions" in output.lower():
-                os.write(master, b"Complete a large stage, compress history, then continue\r")
+                os.write(master, b"Compress history, then continue\r")
                 sent = True
 
             if b"CONTINUED_AFTER_COMPRESSION" in output or process.poll() is not None:

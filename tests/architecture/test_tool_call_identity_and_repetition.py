@@ -31,3 +31,9 @@ def test_repeated_call_warns_only_when_the_previous_execution_succeeded() -> Non
     assert build_repeat_tool_notice([(previous, True)], [repeated]) == REPEAT_TOOL_NOTICE
     assert build_repeat_tool_notice([(previous, False)], [repeated]) == ""
     assert build_repeat_tool_notice([(previous, True)], []) == ""
+    assert build_repeat_tool_notice([], [repeated]) == ""
+
+    different = native_tool_calls_to_calls(
+        [{"name": "shell", "args": {"command": "echo other"}, "id": "current"}]
+    )[0]
+    assert build_repeat_tool_notice([(previous, True)], [different]) == ""

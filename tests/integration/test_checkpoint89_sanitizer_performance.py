@@ -8,7 +8,7 @@ from necli.application.agent.sanitizer import sanitize_response
 
 
 @pytest.mark.parametrize("prefix", ["", "hello", "some_very_long_word"])
-def test_proxy_resume_removal_preserves_behavior(prefix):
+def test_resume_marker_discards_preceding_prefix(prefix):
     assert sanitize_response(prefix + "*resume* final") == "final"
 
 

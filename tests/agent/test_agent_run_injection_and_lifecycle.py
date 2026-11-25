@@ -29,9 +29,7 @@ class RecordingServices:
     def __init__(self) -> None:
         """Initialize independent service records"""
         self.events = []
-        self.records = []
         self.calls = []
-        self.captures = []
         self.cached = []
         self.notes = []
         self.closed = 0
@@ -54,8 +52,8 @@ class RecordingServices:
         self.events.append(event)
 
     def record(self, *, event=None, **values) -> None:
-        """Retain telemetry and diagnostic events"""
-        self.records.append((event, values))
+        """Accept telemetry and diagnostic events"""
+        return None
 
     def scope(self):
         """Supply an explicitly owned diagnostics scope"""
@@ -63,7 +61,6 @@ class RecordingServices:
 
     def span(self, *, event_name, values):
         """Supply an explicitly owned diagnostic span"""
-        self.records.append((event_name, values))
         return nullcontext()
 
     def descriptors(self, *, mode):
@@ -95,8 +92,7 @@ class RecordingServices:
         )
 
     def capture(self, *, working_dir, paths):
-        """Retain workspace-reader invocations and return metadata"""
-        self.captures.append((working_dir, paths))
+        """Return workspace metadata for the requested paths"""
         return {path: (1.0, 8) for path in paths}
 
     def store(self, *, text):
@@ -108,10 +104,6 @@ class RecordingServices:
         """Return externally supplied formatted session notes"""
         self.notes.append(session_dir)
         return "[Session notes]\nremember"
-
-    def count(self, *, text, model=""):
-        """Count tokens through the injected port"""
-        return len(text)
 
     def run(self, *, event, payload, working_directory):
         """Provide neutral hook outcomes"""
@@ -128,10 +120,6 @@ class RecordingServices:
     def drain(self):
         """Return no undelivered background output"""
         return ()
-
-    def running(self):
-        """Report no pending background work"""
-        return False
 
     def close(self):
         """Record shared background closure"""
@@ -152,7 +140,6 @@ class Conversation:
             self.selection = ModelSelection(provider_id="test", model_id="model")
 
         self.session = None
-        self.pending = []
 
     def activate(self):
         """Supply a transitional explicit conversation scope"""
@@ -162,10 +149,6 @@ class Conversation:
         """Yield the next canonical completed response"""
         self.requests.append(request)
         yield self.scripts.pop(0)
-
-    def close_pending_calls(self, *, reason):
-        """Record cancellation cleanup"""
-        self.pending.append(reason)
 
     def record_tool_results(self, *, results):
         """Accept tool-result persistence through the conversation contract"""

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import aclosing, nullcontext
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -102,7 +102,7 @@ async def _prune_history(*, session: ApiSession, messages: list, capabilities, d
 class ModelInvocationService:
     """Prepare model requests and persist responses independently of provider transport"""
 
-    def __init__(self, *, session: ApiSession, diagnostics: DiagnosticSink, cache: ResultCachePort, read_images: Callable[..., list[dict]], sanitize: Callable[..., str], prune_options: Callable[..., dict]) -> None:
+    def __init__(self, *, session: ApiSession, diagnostics: DiagnosticSink, cache: ResultCachePort, read_images: Callable[..., list[dict]], sanitize: Callable[..., str], prune_options: Callable[..., dict], describe_images: Callable[[list], Awaitable[str]] | None = None, image_mode: str = "fallback") -> None:
         """Store conversation state and explicit request preparation collaborators"""
         self._session = session
         self._diagnostics = diagnostics
@@ -111,6 +111,8 @@ class ModelInvocationService:
         self._session.read_images = read_images
         self._sanitize = sanitize
         self._prune_options = prune_options
+        self._describe_images = describe_images
+        self._image_mode = image_mode
 
     async def send(self, *, text: str | None, system_prompt: str = "", on_chunk: Callable | None = None, tools: list[dict] | None = None, images: list | None = None, on_reasoning_chunk: Callable | None = None, on_tool_chunk: Callable | None = None, tool_results: list[dict] | None = None, extras: str | None = None, background_notifications: list | None = None, result_cache: ResultCachePort | None = None, persist_text: str | None = None, model: str | None = None, generation_options: dict | None = None, event_sink: EventSink | None = None) -> dict:
         """Execute a model round preserving native history, images and partial responses"""
@@ -125,7 +127,15 @@ class ModelInvocationService:
         selected_model = model or session.model_id
         conversation = session.gateway.open(selection=ModelSelection(provider_id=session.provider_id, model_id=selected_model))
         emit(sink=self._diagnostics, level="info", event_name="api.request.start", values={"provider": session.provider_id, "model": selected_model, "request": request_id, "preview": (text or "")[:2000]})
-        session.image_fallback = False
+        description_block = ""
+
+        if images and self._describe_images is not None and self._image_mode == "all":
+            description = await self._describe_images(images)
+            description_block = f"<image_descriptions>\n{description}\n</image_descriptions>"
+
+            for path in images:
+                session.image_description_cache[str(Path(path))] = description
+
         messages = list(session.messages)
 
         if system_prompt:
@@ -146,7 +156,10 @@ class ModelInvocationService:
             messages.extend(results)
             messages.extend(notifications)
 
-            if images:
+            if description_block:
+                image_message = HumanMessage(content=description_block, additional_kwargs={"synthetic": True})
+                messages.append(image_message)
+            elif images:
                 image_parts = _build_multimodal_content(text="", image_paths=images, read_images=self._read_images)
 
                 if any(part.get("type") == "image_url" for part in image_parts):
@@ -158,7 +171,10 @@ class ModelInvocationService:
         else:
             messages.extend(notifications)
 
-            if images:
+            if description_block:
+                request_text = "\n\n".join(part for part in (text or "", description_block) if part)
+                messages.append(HumanMessage(content=request_text))
+            elif images:
                 image_parts = _build_multimodal_content(text=text or "", image_paths=images, read_images=self._read_images)
                 messages.append(HumanMessage(content=image_parts))
             elif text and text.strip():
@@ -183,6 +199,9 @@ class ModelInvocationService:
 
             history_text = _without_external_changes(text=history_text)
 
+            if description_block:
+                history_text = "\n\n".join(part for part in (history_text, description_block) if part)
+
             if history_text:
                 session.add_user(content=history_text, synthetic=True)
 
@@ -195,6 +214,9 @@ class ModelInvocationService:
                 history_text = persist_text
 
             history_text = _without_external_changes(text=history_text)
+
+            if description_block:
+                history_text = "\n\n".join(part for part in (history_text, description_block) if part)
 
             if history_text:
                 session.add_user(content=history_text, synthetic=True)
@@ -244,7 +266,36 @@ class ModelInvocationService:
             raise RuntimeError("Model conversation ended without a terminal response")
 
         try:
-            result = await execute()
+            try:
+                result = await execute()
+            except Exception as error:
+                has_images = any(part.get("type") == "image_url" for part in image_parts)
+
+                if self._image_mode != "fallback" or not images or not has_images or self._describe_images is None:
+                    raise
+
+                emit(sink=self._diagnostics, level="info", event_name="API image fallback", message="API image fallback: describing images for a text-only retry")
+
+                try:
+                    description = await self._describe_images(images)
+                except Exception as helper_error:
+                    emit(sink=self._diagnostics, level="warning", event_name="API image fallback", message=f"API image fallback: image description failed: {type(helper_error).__name__}: {helper_error}", values={"exception": helper_error})
+                    raise error
+
+                description_block = f"<image_descriptions>\n{description}\n</image_descriptions>"
+
+                for path in images:
+                    session.image_description_cache[str(Path(path))] = description
+
+                replaced_history = replace_images_with_text(messages=session.messages, replacement=description_block)
+
+                if not replaced_history:
+                    session.add_user(content=description_block, synthetic=True)
+
+                replace_images_with_text(messages=messages, replacement=description_block)
+                raw_text = ""
+                reasoning = ""
+                result = await execute()
 
         except asyncio.CancelledError:
             partial = self._sanitize(text=raw_text)

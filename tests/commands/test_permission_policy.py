@@ -5,7 +5,7 @@ from necli.core.models.permission import PermissionDecision, PermissionRequest, 
 from necli.interfaces.cli.commands.permission_policy import ConfigPermissionPolicy
 
 
-def test_allow_decision_skips_confirmation(monkeypatch) -> None:
+def test_allow_decision_skips_confirmation() -> None:
     permissions = SimpleNamespace(get_decision=lambda *, tool: "allow")
     confirmation = SimpleNamespace(
         decide=lambda **kwargs: (_ for _ in ()).throw(AssertionError("must not confirm allow"))
@@ -22,8 +22,9 @@ def test_allow_decision_skips_confirmation(monkeypatch) -> None:
     assert decision.reason == ""
 
 
-def test_ask_decision_runs_confirmation_and_preserves_outcome(monkeypatch) -> None:
-    outcomes = iter((True, False))
+def test_ask_decision_forwards_request_and_returns_confirmation_decisions() -> None:
+    expected = (PermissionDecision(allowed=True), PermissionDecision(allowed=False, reason="denied"))
+    outcomes = iter(expected)
     calls = []
 
     def confirm(request):
@@ -34,13 +35,7 @@ def test_ask_decision_runs_confirmation_and_preserves_outcome(monkeypatch) -> No
 
     class Confirmation:
         async def decide(self, *, request):
-            allowed = confirm(request)
-            return PermissionDecision(
-                allowed=allowed,
-                reason=""
-                if allowed
-                else "User denied execution of 'shell'. Take this into account and suggest an alternative",
-            )
+            return confirm(request)
 
     confirmation = Confirmation()
     request = PermissionRequest(
@@ -61,10 +56,6 @@ def test_ask_decision_runs_confirmation_and_preserves_outcome(monkeypatch) -> No
         )
     )
 
-    assert allowed.allowed is True
-    assert denied.allowed is False
-    assert (
-        denied.reason
-        == "User denied execution of 'shell'. Take this into account and suggest an alternative"
-    )
+    assert allowed is expected[0]
+    assert denied is expected[1]
     assert calls == [request, request]

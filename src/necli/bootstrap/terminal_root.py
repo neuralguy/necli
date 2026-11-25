@@ -161,10 +161,17 @@ def _build_invocation(*, headless: bool):
         return create_model_helpers(session=session, routes=routes, diagnostics=diagnostics, read_images=_read_images)
 
     def make_invoker(*, session, cache=None):
+        """Connect image descriptions only when an image route is configured"""
+        describe_images = None
+
+        if routes.configured_route(kind="image") is not None:
+            describe_images = make_helpers(session=session).describe_images
+
         return ModelInvocationService(
             session=session, diagnostics=diagnostics, cache=cache if cache is not None else ResultCache(),
             read_images=_read_images, sanitize=sanitize_response,
             prune_options=make_prune_options(settings=settings, session=session),
+            describe_images=describe_images, image_mode=routes.image_mode(),
         )
 
     def make_conversation(*, session, event_sink, cache):

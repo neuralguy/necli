@@ -7,7 +7,7 @@ from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.interfaces.telegram.permissions import TelegramPermissionBroker
 
 
-def test_permission_bridges_are_independent() -> None:
+def test_permission_brokers_isolate_decisions_and_report_unavailable() -> None:
     """Check isolated approval outcomes and unavailable transport errors"""
     request = PermissionRequest(risk=RiskAssessment(level="low"), operation="read")
     allowed = TelegramPermissionBroker(

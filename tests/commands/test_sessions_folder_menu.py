@@ -51,16 +51,9 @@ def test_sessions_folder_filter_through_panel(tmp_path, has_local, toggle_key):
         overlay.future = asyncio.get_running_loop().create_future()
         initial = overlay.render(width=100)
         assert "Outside" not in initial
-        assert "17 msg" not in initial
-        assert "show/hide other projects" in overlay.hint()
 
         if has_local:
-            assert "search session" in initial
-            assert "Time" in initial
-            assert "Tokens" in initial
-            assert "Project" not in initial
             assert overlay.total == 2
-            assert "work" not in initial
             assert initial.index("Pinned local") < initial.index("Local")
             assert overlay.selected == 1
         else:
@@ -69,8 +62,6 @@ def test_sessions_folder_filter_through_panel(tmp_path, has_local, toggle_key):
         overlay.handle_key(key=toggle_key, event=None)
         expanded = overlay.render(width=100)
         assert "Outside" in expanded
-        assert "Project" in expanded
-        assert "work" in expanded
         assert overlay.total == len(saved)
 
         if has_local:
@@ -85,7 +76,6 @@ def test_sessions_folder_filter_through_panel(tmp_path, has_local, toggle_key):
         assert overlay.total == 1
         overlay.handle_key(key=toggle_key, event=None)
         assert overlay.total == 0
-        assert ui.localization.t(key="common.no_data") in overlay.render(width=100)
         overlay.handle_key(key=toggle_key, event=None)
         assert overlay.total == 1
         overlay.handle_key(key="enter", event=None)

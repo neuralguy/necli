@@ -20,12 +20,15 @@ import pytest
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux pseudoterminal integration")
 def test_real_interactive_message_reaches_model_and_renders(tmp_path):
+    """Send a real terminal message and capture the model request and answer."""
+    requests = []
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_POST(self):
-            self.rfile.read(int(self.headers["Content-Length"]))
+            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -126,7 +129,7 @@ def test_real_interactive_message_reaches_model_and_renders(tmp_path):
                     output.extend(os.read(master, 100_000))
                 except OSError:
                     break
-            if not sent_unknown and b"agent" in output and b"no sessions" in output.lower():
+            if not sent_unknown and not termios.tcgetattr(master)[3] & termios.ICANON:
                 os.write(master, b"/nonexistent\r")
                 sent_unknown = True
             if sent_unknown and not sent and b"Command /nonexistent not found" in output:
@@ -139,6 +142,11 @@ def test_real_interactive_message_reaches_model_and_renders(tmp_path):
         assert sent_unknown, output.decode(errors="replace")[-2000:]
         assert sent, output.decode(errors="replace")[-2000:]
         assert b"INTERACTIVE_E2E_OK" in output, output.decode(errors="replace")[-2000:]
+        assert any(
+            message.get("role") == "user" and "integration message" in str(message.get("content"))
+            for request in requests
+            for message in request.get("messages", [])
+        )
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGTERM)

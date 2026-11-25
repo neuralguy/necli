@@ -38,8 +38,8 @@ def _tasks():
     ]
 
 
-def _script(monkeypatch, *, integrate="pass", records=None):
-    seen = records if records is not None else []
+def _script(monkeypatch, *, integrate="pass"):
+    seen = []
 
     async def scripted(worker):
         cwd = Path(worker.working_dir)
@@ -139,9 +139,6 @@ def test_integration_review_uses_verify_profile(monkeypatch, tmp_path):
     )
     orch._preset_service.repository.directory = tmp_path / "agents"
     orch._preset_service.load.side_effect = lambda *, name: {"verify": profile}.get(name)
-    orch._routes = Mock()
-    orch._routes.effective_route.return_value = ModelSelection(provider_id="helper", model_id="cheap")
-    orch._providers.get_provider.return_value = None
     run = _ApiSubagentRunner.run
     reviewers = []
 

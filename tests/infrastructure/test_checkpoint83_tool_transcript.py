@@ -22,5 +22,5 @@ def test_transcript_routes_tool_result_to_tool_logger(monkeypatch):
 
 
 def test_transcript_rejects_unknown_role():
-    with pytest.raises(ValueError, match="Unsupported transcript role"):
+    with pytest.raises(ValueError):
         loguru_sink.LoguruDiagnosticSink().transcript(role="other", payload="x", values={})

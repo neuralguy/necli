@@ -35,7 +35,7 @@ def test_settings_slash_awaits_bound_action_and_rejects_missing_binding():
 
 
 @pytest.mark.parametrize("action,target", [("lsp", "lsp_interactive"), ("mcp", "mcp_interactive"), ("display_blocks", "full_blocks_interactive")])
-def test_settings_routes_to_owned_menu(monkeypatch, action, target):
+def test_settings_routes_to_requested_menu_with_dependencies(monkeypatch, action, target):
     calls = []
 
     async def handler(**kwargs):

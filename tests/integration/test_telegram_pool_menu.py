@@ -1,5 +1,4 @@
 import os
-import time
 
 import pytest
 
@@ -36,10 +35,15 @@ def test_two_real_terminals_share_live_catalog(tmp_path):
             rig.until(predicate=lambda rig=rig: b"Shared pool bot" in rig.output and b"Free" in rig.output)
 
         lease = service.acquire(bot_id=123)
+        assert lease is not None
         lease.set_state(state="running")
+        entry = service.list_bots()[0]
+        assert entry.occupied and entry.owner is not None
+        assert entry.owner.instance_id == "shared-owner"
+        assert entry.owner.state == "running"
 
         for rig in (first, second):
-            rig.until(predicate=lambda rig=rig: b"shared-owner" in rig.output and b"Owned by another instance" in rig.output)
+            rig.until(predicate=lambda rig=rig: b"Owned by another instance" in rig.output)
 
         offsets = [len(first.output), len(second.output)]
         lease.release()
@@ -67,16 +71,19 @@ def test_real_terminal_pool_menu_shows_external_owner_and_returns_to_input(tmp_p
     try:
         rig.start(timeout=40)
         rig.send(text="/tg")
-        rig.until(predicate=lambda: b"Telegram bot pool" in rig.output)
         rig.until(predicate=lambda: b"Pool test bot" in rig.output and b"Free" in rig.output)
         lease = service.acquire(bot_id=123)
+        assert lease is not None
         lease.set_state(state="running")
-        rig.until(predicate=lambda: b"external-instance" in rig.output and b"Owned by another instance" in rig.output)
+        entry = service.list_bots()[0]
+        assert entry.occupied and entry.owner is not None
+        assert entry.owner.instance_id == "external-instance"
+        assert entry.owner.state == "running"
+        rig.until(predicate=lambda: b"Owned by another instance" in rig.output)
         offset = len(rig.output)
         lease.release()
         rig.until(predicate=lambda: b"Free" in rig.output[offset:])
-        os.write(rig.master, b"\x1b")
-        time.sleep(0.3)
+        rig.return_to_input()
         rig.send(text="hello after pool menu")
         rig.until(predicate=lambda: b"POOL_MENU_REPLY" in rig.output, timeout=15)
     finally:

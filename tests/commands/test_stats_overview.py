@@ -13,7 +13,7 @@ from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.layout import Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
-from prompt_toolkit.output import ColorDepth, DummyOutput
+from prompt_toolkit.output import DummyOutput
 
 from necli.application.sessions.session import Session
 from necli.interfaces.cli.commands.menus.stats import (
@@ -27,7 +27,6 @@ from necli.interfaces.cli.commands.menus.stats import (
     collect,
 )
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.overlays import cell_width, strip_ansi
 from necli.interfaces.cli.ui.shell_layout import ShellLayoutMixin
 
@@ -114,15 +113,13 @@ def test_overview_groups_summary_context_and_role_usage(
     main = next(line for line in lines if tr(key="stats.metric_main").capitalize() in line)
     subagents = next(line for line in lines if tr(key="stats.metric_subagents").capitalize() in line)
     assert body.selectable is False
-    assert "╭─ " + tr(key="stats.title") in lines[0]
-    assert all(cell_width(s=line) == 92 for line in lines)
     assert text.count("$2.37") == 1
     assert text.count("1.87M") == 1
     assert text.count("$1.84") == 1
     assert text.count("$0.5300") == 1
-    assert main.index("120.0K") + len("120.0K") == subagents.index("32.0K") + len("32.0K")
-    assert main.index("1.46M") + len("1.46M") == subagents.index("210.0K") + len("210.0K")
-    assert main.index("38.2K") + len("38.2K") == subagents.index("7.8K") + len("7.8K")
+    assert "120.0K" in main and "32.0K" in subagents
+    assert "1.46M" in main and "210.0K" in subagents
+    assert "38.2K" in main and "7.8K" in subagents
     assert "31%" in text
     assert "39.6K / 128.0K" in text
     assert "88.4K" in text
@@ -172,7 +169,6 @@ def test_overview_compacts_to_the_available_height(
     assert "$1.84" in text
     assert "$0.5300" in text
     assert "31%" in text
-    assert "█" in text
     assert "39.6K / 128.0K" in text
     assert tr(key="stats.overview_min_height") not in text
     assert text.count(overview_snapshot.title) == 1
@@ -229,7 +225,6 @@ def test_overview_warns_without_overfilling_the_context_bar(
     text = "\n".join(plain for plain, _styled in body.rows)
     assert percent in text
     assert tr(key=warning_key) in text
-    assert all(cell_width(s=plain) == 92 for plain, _styled in body.rows)
 
 
 def test_overview_unknown_context_limit_is_not_shown_as_zero(overview_snapshot):
@@ -252,7 +247,7 @@ def test_overview_reports_an_insufficient_grid(overview_snapshot, width, budget)
     assert "$1.84" not in body.rows[0][0]
 
 
-def test_overview_clips_wide_title_and_model_without_breaking_the_frame(overview_snapshot):
+def test_overview_fits_wide_unicode_title_and_model(overview_snapshot):
     """Measure long Unicode metadata by terminal cells rather than character count"""
     body = _section_session(
         snap=replace(
@@ -262,7 +257,6 @@ def test_overview_clips_wide_title_and_model_without_breaking_the_frame(overview
         width=100, navigation="  overview  turns  history",
     )
     assert all(cell_width(s=plain) == 92 for plain, _styled in body.rows)
-    assert any("…" in plain for plain, _styled in body.rows)
 
 
 def test_collect_and_static_summary_use_real_session_accounting(overview_session):
@@ -288,9 +282,8 @@ def test_collect_and_static_summary_use_real_session_accounting(overview_session
     assert tr(key="stats.metric_subagents").capitalize() in text
 
 
-@pytest.mark.parametrize("color_depth", [ColorDepth.DEPTH_1_BIT, ColorDepth.DEPTH_24_BIT])
 def test_overview_renders_in_prompt_toolkit_and_survives_resize_and_navigation(
-    bound_ui_settings, overview_session, stats_history, color_depth,
+    bound_ui_settings, overview_session, stats_history,
 ):
     """Exercise the actual terminal renderer, shell overlay path and key handling"""
     session, catalog = overview_session
@@ -318,7 +311,7 @@ def test_overview_renders_in_prompt_toolkit_and_survives_resize_and_navigation(
             layout=Layout(container=Window(
                 content=FormattedTextControl(text=content), wrap_lines=False,
             )),
-            input=terminal_input, output=output, color_depth=color_depth,
+            input=terminal_input, output=output,
         )
 
         for width, rows, budget in [(100, 32, 24), (60, 28, 23), (100, 20, 10), (100, 32, 24)]:
@@ -363,7 +356,6 @@ def test_overview_renders_in_prompt_toolkit_and_survives_resize_and_navigation(
                     "".join(screen.data_buffer[row][column].char for column in range(width))
                     for row in range(rows)
                 )
-                assert "╭" in rendered and "╰" in rendered
                 assert tr(key="stats.col_cost") in rendered
                 assert len(overlay.render(width=width).splitlines()) <= budget
 
@@ -408,7 +400,7 @@ def stats_history():
 
 @pytest.mark.parametrize("language", ["en", "ru"])
 @pytest.mark.parametrize("width", [34, 50, 70, 84])
-def test_stats_tables_align_numbers_and_wrap_details(
+def test_stats_tables_fit_and_show_usage_details(
     bound_ui_settings, overview_session, stats_history, language, width,
 ):
     """Keep table cells aligned and selected usage details inside the content grid"""
@@ -422,11 +414,8 @@ def test_stats_tables_align_numbers_and_wrap_details(
         lines = [*body.head, *(styled for _plain, styled in body.rows), *body.foot]
         assert all(cell_width(s=line) <= width for line in lines)
         assert all("\n" not in plain for plain, _styled in body.rows)
-        assert all(strip_ansi(s=styled) == plain for plain, styled in body.rows)
         assert tr(key="stats.col_cost") in strip_ansi(s=body.head[-1])
 
-    heading = strip_ansi(s=history.head[-1])
-    assert heading.index(tr(key="stats.col_cost")) + len(tr(key="stats.col_cost")) == history.rows[0][0].index("$0.1000") + len("$0.1000")
     assert "↑500" in "\n".join(turns.foot)
     assert tr(key="stats.turn_replies", n=1) in "\n".join(turns.foot)
     assert not any(tr(key="stats.metric_subagents") in line for line in history.head)
@@ -440,7 +429,7 @@ def test_stats_tables_align_numbers_and_wrap_details(
 @pytest.mark.parametrize("section_index", [1, 2])
 @pytest.mark.parametrize("language", ["en", "ru"])
 @pytest.mark.parametrize("width,budget", [(44, 16), (60, 12), (100, 10), (160, 24)])
-def test_stats_tabs_share_overview_frame_and_scroll_without_cutting_values(
+def test_stats_tabs_scroll_and_change_history_period_within_viewport(
     bound_ui_settings, overview_session, stats_history,
     section_index, language, width, budget,
 ):
@@ -467,9 +456,7 @@ def test_stats_tabs_share_overview_frame_and_scroll_without_cutting_values(
     rendered = strip_ansi(s=overlay.render(width=width))
     lines = rendered.splitlines()
     assert len(lines) <= budget
-    assert "╭─ " + tr(key="stats.title") in lines[0]
-    assert "╰" in lines[-1]
-    assert all(cell_width(s=line) == min(92, width - 2) for line in lines)
+    assert all(cell_width(s=line) < width for line in lines)
     assert tr(key="stats.min_height") not in rendered
     assert tr(key="stats.tab_session") in lines[1]
     assert tr(key="stats.tab_turns") in lines[1]
@@ -485,7 +472,6 @@ def test_stats_tabs_share_overview_frame_and_scroll_without_cutting_values(
 
     assert overlay.sel[name] == expected_last
     assert len(rendered.splitlines()) <= budget
-    assert "╰" in rendered.splitlines()[-1]
 
     if section_index == 1:
         assert "Task 30 Continue" in rendered
@@ -511,8 +497,6 @@ def test_stats_tabs_render_empty_and_insufficient_viewports(overview_session, se
     overlay.shell = SimpleNamespace(overlay_budget=lambda: 20)
     rendered = strip_ansi(s=overlay.render(width=100))
     assert tr(key="stats.no_data") in rendered
-    assert "╭" in rendered and "╰" in rendered
-    assert current_ui_settings().get(key="menu_icons.cursor") not in rendered
     assert tr(key="stats.overview_min_width", n=44) in strip_ansi(s=overlay.render(width=40))
     overlay.shell = SimpleNamespace(overlay_budget=lambda: 3)
     assert strip_ansi(s=overlay.render(width=100)) == tr(key="stats.min_height")

@@ -43,7 +43,7 @@ def _provider(*, provider_id, model_id, display_name):
     )
 
 
-def test_model_filters_are_independent():
+def test_model_menus_keep_filtered_entries_isolated_per_state():
     """Check model menus retain distinct filters and visible entries"""
     providers = SimpleNamespace(
         list_providers=lambda: (
@@ -61,5 +61,9 @@ def test_model_filters_are_independent():
 
     assert _models_view(page=0, services=services, state=first) == (0, 1)
     assert _models_view(page=0, services=services, state=second) == (0, 1)
-    assert [model.model_id for provider_id, model in first.model_entries] == ["alpha"]
-    assert [model.model_id for provider_id, model in second.model_entries] == ["beta"]
+    assert [(provider_id, model.model_id) for provider_id, model in first.model_entries] == [
+        ("one", "alpha")
+    ]
+    assert [(provider_id, model.model_id) for provider_id, model in second.model_entries] == [
+        ("two", "beta")
+    ]

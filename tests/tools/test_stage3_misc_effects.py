@@ -4,7 +4,7 @@ from necli.infrastructure.tools.runtime.expand_result import execute_expand_tool
 from necli.infrastructure.tools.runtime.result_cache import ResultCache
 
 
-def test_expand_result_reports_cache_read_effect(monkeypatch):
+def test_expand_result_reports_cache_read_effect():
     """Check a successful cache lookup records only a logical cache read"""
     cache = ResultCache()
     result_call = ToolCall(

@@ -10,10 +10,11 @@ from necli.interfaces.cli.ui.shell_output import ShellOutputMixin
 
 
 def test_working_animation_recomputes_without_model_tokens():
-    """A time-sensitive callback must render on every tick even with a stable frame ID."""
+    """A time-sensitive callback must render on every tick even with a stable frame ID"""
     rendered = []
     counter = iter(["Working 0s", "Working 1s", "Working 2s"])
     shell = SimpleNamespace(
+        app=None,
         overlay=None,
         _dynamic={"working": lambda: next(counter)},
         _dynamic_order=["working"],
@@ -26,7 +27,7 @@ def test_working_animation_recomputes_without_model_tokens():
         _width=lambda: 90,
         _frame_id=lambda: 0,
         _resolve=lambda *, value: value() if callable(value) else value,
-        bridge=SimpleNamespace(to_ansi=lambda *, renderable, width: renderable, color_system=None),
+        bridge=SimpleNamespace(to_ansi=lambda renderable, width: renderable, color_system=None),
     )
     for _ in range(3):
         rendered.append(ShellOutputMixin._dynamic_ansi(shell))
@@ -99,7 +100,7 @@ def test_mentor_worker_events_are_private():
             monkey.undo()
 
 
-def test_unknown_command_has_localized_non_alarm_message(monkeypatch):
+def test_unknown_command_shows_command_and_help(monkeypatch):
     import asyncio
 
     from necli.infrastructure.observability.loguru_sink import LoguruDiagnosticSink
@@ -125,12 +126,11 @@ def test_unknown_command_has_localized_non_alarm_message(monkeypatch):
     )
     assert result == SlashResult()
     assert "/oops" in printed[0].plain and "/help" in printed[0].plain
-    assert "красн" not in printed[0].style and printed[0].style == "dim"
 
 
 @pytest.mark.asyncio
 async def test_poke_uses_active_agent_selection_after_switching_model():
-    """A stale blank startup provider must not break /poke after /models."""
+    """A stale blank startup provider must not break /poke after /models"""
     from necli.bootstrap.interactive_bootstrap import create_active_poke_runner
 
     sessions = []
@@ -146,6 +146,7 @@ async def test_poke_uses_active_agent_selection_after_switching_model():
         settings=Settings(),
         make_api_session=lambda **kw: sessions.append(kw) or SimpleNamespace(**kw),
         make_model_helpers=lambda *, session: SimpleNamespace(poke=poke),
+        make_poke_tools=None,
     )
     selected = SimpleNamespace(provider_id="agnes", model_id="agnes-2.5-flash")
     state = SimpleNamespace(agent_run=SimpleNamespace(model=selected))

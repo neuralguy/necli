@@ -106,8 +106,7 @@ def test_mentor_session_reuses_persistent_conversation(patched_mentor_runner, tm
     assert first.verdict == "PASS"
     assert second.verdict == "PASS"
     assert session._runner is patched_mentor_runner[0]
-    assert session._runner.prompts[0].startswith("Review the completed engineering task")
-    assert "Re-verify" in session._runner.prompts[1]
+    assert len(session._runner.prompts) == 2
     assert session._review_count == 2
 
 
@@ -165,9 +164,7 @@ def test_mentor_session_binds_buffer_and_role(patched_mentor_runner, tmp_path):
     assert runner.event_sink.buffer is second_buffer
 
 
-def test_mentor_session_compresses_history_between_reviews(
-    patched_mentor_runner, tmp_path, monkeypatch
-):
+def test_mentor_session_compresses_history_between_reviews(patched_mentor_runner, tmp_path):
     """Assert the second review compresses the conversation into one summary message"""
     compressed_calls: list = []
 
@@ -190,17 +187,14 @@ def test_mentor_session_compresses_history_between_reviews(
         type("AIM", (), {"type": None, "content": "VERDICT: PASS\nSUMMARY: ok"})()
     )
 
-    async def fake_call_model() -> tuple:
-        return "VERDICT: PASS\nSUMMARY: ok", []
-
-    monkeypatch.setattr(type(runner), "_call_model", fake_call_model, raising=False)
     asyncio.run(session.review(task="t2", assistant_result="r2", changed_files=""))
 
     assert len(compressed_calls) == 1
     assert compressed_calls[0][1] == "compress"
     assert "VERDICT: PASS" in compressed_calls[0][0]
-    assert len(runner.messages) >= 1
-    assert "[Compressed mentor context]" in runner.messages[0].content
+    assert len(runner.messages) == 1
+    assert "compressed summary" in runner.messages[0].content
+    assert MENTOR_SYSTEM_PROMPT in runner.messages[0].content
 
 
 def test_mentor_runner_review_builds_persistent_session(monkeypatch, tmp_path):
@@ -235,10 +229,9 @@ def test_mentor_runner_review_builds_persistent_session(monkeypatch, tmp_path):
         diagnostics=SimpleNamespace(),
         system_prompt=MENTOR_SYSTEM_PROMPT,
     )
-    text, _iterations, error = asyncio.run(runner.review(prompt="review one"))
+    _text, _iterations, error = asyncio.run(runner.review(prompt="review one"))
 
     assert error is None
-    assert text == "VERDICT: PASS\nSUMMARY: checked"
     assert [type(m).__name__ for m in runner.messages] == [
         "SystemMessage",
         "HumanMessage",

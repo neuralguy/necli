@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 
 
-def test_installed_layout_resolves_writable_state_and_logs(tmp_path):
+def test_installed_layout_resolves_state_logs_and_bundled_resource_without_creating_state(tmp_path):
     script = '''
 from pathlib import Path
 from necli.infrastructure.persistence import settings_store

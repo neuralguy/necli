@@ -18,5 +18,6 @@ def test_web_fetch_records_network_read(monkeypatch):
     )
 
     assert result.output == "=== https://example.test ===\npage"
+    assert len(result.effects) == 1
     assert result.effects[0].kind == "network_read"
     assert result.effects[0].resource == "https://example.test"

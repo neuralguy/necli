@@ -22,7 +22,8 @@ def test_clear_terminal_starts_next_block_at_top(monkeypatch):
     shell.print_block(renderable=Panel(renderable="new session"))
     shell.ensure_static_blank()
 
-    assert output.getvalue().startswith("\x1b[2J\x1b[H\x1b[3J╭")
+    assert output.getvalue().startswith("\x1b[2J\x1b[H\x1b[3J")
+    assert not output.getvalue()[len("\x1b[2J\x1b[H\x1b[3J"):].startswith("\n")
     assert shell.static_tail_blank()
 
 
@@ -55,6 +56,7 @@ def test_clear_terminal_and_panel_share_static_flush(monkeypatch):
     assert not output.getvalue()
     assert len(scheduled) == 1
     scheduled[0]()
-    assert output.getvalue().startswith("\x1b[2J\x1b[H\x1b[3J╭")
+    assert output.getvalue().startswith("\x1b[2J\x1b[H\x1b[3J")
+    assert "new session" in output.getvalue()
     assert not shell._static_queue
     assert not shell._static_flush_pending

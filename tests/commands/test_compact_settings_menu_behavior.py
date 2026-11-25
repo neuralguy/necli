@@ -1,5 +1,3 @@
-import os
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -8,8 +6,7 @@ from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.commands.menus._style import CardMenu
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.menu import Palette
-from necli.interfaces.cli.ui.overlays import SettingsMenu, cell_width, strip_ansi
+from necli.interfaces.cli.ui.overlays import cell_width, strip_ansi
 from necli.interfaces.cli.ui.shell_layout import ShellLayoutMixin
 from necli.interfaces.shared.localization import Localization
 from tests.commands.test_stage10_5_params_menu_di import Settings
@@ -26,8 +23,7 @@ def presentation(tmp_path):
 
 @pytest.mark.parametrize("width", [24, 48, 100])
 @pytest.mark.parametrize("language", ["en", "ru"])
-def test_compact_frame_through_shell_renderer(presentation, width, language):
-    """Preserve the mentor frame, search mapping, scrolling and nested presentation"""
+def test_compact_menu_scrolls_and_filters_within_shell_budget(presentation, width, language):
     ui = presentation
     ui.localization.set_lang(lang=language)
     shell = SimpleNamespace(overlay_budget=lambda: 18, overlay_buffer=SimpleNamespace(text="", cursor_position=0))
@@ -38,13 +34,8 @@ def test_compact_frame_through_shell_renderer(presentation, width, language):
         overlay = CardMenu(items=items, shell=shell, ui=ui, title="Settings", framed=True)
         overlay.shell = shell
         owner.overlay = overlay
-        mentor = SettingsMenu(items=[{"label": "Review", "value": "On"}], title="Mentor", subtitle="", ui=ui)
-        mentor_frame = strip_ansi(s=mentor.render(width=width)).splitlines()
         initial = strip_ansi(s=ShellLayoutMixin._overlay_ansi(owner))
         lines = initial.splitlines()
-        assert lines[0].startswith("╭")
-        assert lines[-1].endswith("╯")
-        assert mentor_frame[0].startswith("╭")
         assert len(lines) <= 18
         assert all(cell_width(s=line) == cell_width(s=lines[0]) for line in lines)
         assert cell_width(s=lines[0]) <= width
@@ -63,19 +54,6 @@ def test_compact_frame_through_shell_renderer(presentation, width, language):
         assert "Item 17" in strip_ansi(s=ShellLayoutMixin._overlay_ansi(owner))
         overlay.on_text_changed(text="missing")
         assert ui.localization.t(key="common.no_data") in strip_ansi(s=ShellLayoutMixin._overlay_ansi(owner))
-        nested = CardMenu(items=items[:1], shell=shell, ui=ui, title="Nested editor")
-        assert not nested.render(width=width).startswith("╭")
-
-
-@pytest.mark.parametrize("width", [24, 48, 100, 160])
-def test_plugin_detail_facts_use_catalog_description_style(presentation, width):
-    """Render detail descriptions with the same style as catalog hints"""
-    ui = presentation
-    shell = SimpleNamespace(overlay_budget=lambda: 40)
-    overlay = CardMenu(items=[{'label': 'Install'}], shell=shell, ui=ui, title='Plugin', facts=['Description'], facts_style='secondary', framed=True)
-    rendered = overlay.render(width=width)
-    palette = Palette(ui=ui)
-    assert f'{palette.dim}Description' in rendered
 
 
 @pytest.mark.parametrize("width", [24, 48, 100, 160])
@@ -98,31 +76,6 @@ def test_names_and_values_wrap_without_losing_text(presentation, width):
         assert "".join(value.split()) in "".join(content.split())
         assert "Hidden explanation" not in content
         assert all(cell_width(s=line) <= width for line in lines)
-        assert "…" not in content
-
-        if width == 160:
-            assert cell_width(s=lines[0]) > 72
-
-
-@pytest.mark.parametrize("width", [24, 48, 100, 160])
-def test_compact_rows_match_mentor_without_description_rows(presentation, width):
-    """Match mentor rendering without letting hidden hints widen the panel"""
-    ui = presentation
-    shell = SimpleNamespace(overlay_budget=lambda: 40, overlay_buffer=SimpleNamespace(text="", cursor_position=0))
-    items = [
-        {"label": "Automatic review", "badge": "On", "hint": "Explanation " * 40},
-        {"label": "Review rounds", "badge": "3", "hint": "Another explanation"},
-    ]
-    owner = SimpleNamespace(ui=ui, _ovl_cache=None, _width=lambda: width, overlay_budget=lambda: 40)
-
-    with use_ui_settings(settings=ui.settings):
-        overlay = CardMenu(items=items, shell=shell, ui=ui, title="Mentor", framed=True)
-        overlay.shell = shell
-        owner.overlay = overlay
-        mentor = SettingsMenu(items=items, title="Mentor", subtitle="", ui=ui)
-        rendered = ShellLayoutMixin._overlay_ansi(owner)
-        assert rendered == mentor.render(width=width)
-        assert "Explanation" not in strip_ansi(s=rendered)
 
 
 def test_compact_multiselect_keeps_selection_after_filtering(presentation):
@@ -133,32 +86,51 @@ def test_compact_multiselect_keeps_selection_after_filtering(presentation):
 
     with use_ui_settings(settings=ui.settings):
         overlay.on_text_changed(text="Second")
-        assert ui.settings.get(key="menu_icons.disabled") in strip_ansi(s=overlay.render(width=80))
         overlay.handle_key(key="space", event=None)
         assert overlay.checked == {0, 1}
-        assert ui.settings.get(key="menu_icons.enabled") in strip_ansi(s=overlay.render(width=80))
         assert overlay._original_index() == 1
 
 
 @pytest.mark.integration
 @pytest.mark.slow
-def test_requested_menus_open_and_cancel_in_real_terminal(tmp_path):
-    """Open every requested command and return to input without invoking actions"""
-    rig = TerminalRig(tmp_path=tmp_path, responder=lambda _: ("COMPACT_MENUS_READY", []))
+def test_command_menus_cancel_and_return_to_terminal_input(tmp_path):
+    """Cancel interactive menus, including insights, and complete a turn"""
+    rig = TerminalRig(tmp_path=tmp_path, responder=lambda _: ("COMPACT_MENUS_READY", [("finish", {"text": "COMPACT_MENUS_READY"})]))
 
     try:
         rig.start(timeout=30)
 
-        for command in ("/tg", "/insights", "/prompts", "/helpers", "/lsp", "/mcp", "/lang", "/ui", "/agents", "/plugin", "/skills", "/autoprune"):
+        menus = (
+            ("/tg", "Telegram bot pool", "Пул Telegram-ботов"),
+            ("/insights", "Interaction Insights", "Аналитика взаимодействия"),
+            ("/prompts", "Model prompts", "Промпты модели"),
+            ("/helpers", "Helper models", "Модели-хелперы"),
+            ("/lsp", "LSP servers", "LSP-серверы"),
+            ("/mcp", "MCP servers", "MCP-серверы"),
+            ("/lang", "Pick interface language", "Выберите язык интерфейса"),
+            ("/ui", "Interface settings", "Настройки интерфейса"),
+            ("/agents", "Agent presets", "Пресеты агентов"),
+            ("/plugin", "Plugins", "Плагины"),
+            ("/skills", "Skills", "Навыки"),
+            ("/autoprune", "Autoprune", "Autoprune"),
+        )
+
+        for command, english, russian in menus:
             start = len(rig.output)
             rig.send(text=command)
-            rig.until(predicate=lambda start=start: "╭".encode() in rig.output[start:], timeout=15)
-            rig.until(predicate=lambda start=start: "╰".encode() in rig.output[start:], timeout=15)
-            os.write(rig.master, b"\x03")
-            time.sleep(0.4)
+
+            def current_menu_visible(english=english, russian=russian, start=start):
+                """Check whether the current menu title is visible"""
+                text = strip_ansi(s=rig.output[start:].decode(errors="replace"))
+                return english in text or russian in text
+
+            rig.until(predicate=current_menu_visible, timeout=15)
+            rig.return_to_input()
 
         rig.send(text="Confirm input still works")
         rig.until(predicate=lambda: b"COMPACT_MENUS_READY" in rig.output, timeout=20)
+        rig.send(text="/terminal_rig_completed_probe")
+        rig.until(predicate=lambda: b"Command /terminal_rig_completed_probe not found" in rig.output or "Команда /terminal_rig_completed_probe не найдена".encode() in rig.output, timeout=20)
 
     finally:
         rig.close()

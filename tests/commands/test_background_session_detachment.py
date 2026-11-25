@@ -31,7 +31,7 @@ def test_detached_background_shell_keeps_running_without_auto_resuming_new_chat(
         assert owner.running()
         owner.discard_delivery()
         assert not owner.has_pending_finished()
-        assert not owner.running(), "old shell must not keep the new chat waiting"
+        assert not owner.running()
         assert owner.drain() == []
         # The process remains managed and its output is accessible explicitly.
         result = owner.wait_background_result(job_id=job)
@@ -105,7 +105,7 @@ async def test_session_boundary_cancels_old_subagents_before_discarding_results(
         owner.close()
 
 
-def test_undeliverable_shell_job_never_raises_background_wait(tmp_path):
+def test_polling_only_shell_job_does_not_block_background_wait(tmp_path):
     owner = BackgroundSupervisor(event_sink=NullEventSink())
     try:
         job = owner.start_background(
@@ -114,7 +114,7 @@ def test_undeliverable_shell_job_never_raises_background_wait(tmp_path):
             env=dict(os.environ),
             deliver_result=False,
         )
-        assert not owner.running(), "hidden polling-only jobs have no automatic delivery"
+        assert not owner.running()
         assert "hidden" in owner.wait_background_result(job_id=job).output
     finally:
         owner.close()

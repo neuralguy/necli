@@ -1,34 +1,54 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler
+from types import SimpleNamespace
 
-from test_checkpoint93_terminal_e2e import TerminalRig
+from necli.interfaces.cli.ui.shell import Shell
+from tests.integration.test_checkpoint93_terminal_e2e import TerminalRig
 
 _ANSI_STYLE = re.compile(rb"\x1b\[[0-9;]*m")
-_WORKING_SECONDS = re.compile(rb"Working\s+(\d+)s")
+_WORKING_SECONDS = re.compile(rb"Working(?:\s+\([^)]*\))?\s+(\d+)s")
 
 
 def _observed_working_seconds(data: bytearray) -> set[int]:
-    """Read full timer headers and partial dimmed digit redraws from terminal output"""
+    """Read full timer headers and timer-specific cursor redraws from terminal output."""
     output = bytes(data)
-    seconds = {int(value) for value in _WORKING_SECONDS.findall(_ANSI_STYLE.sub(b"", output))}
+    headers = _ANSI_STYLE.sub(b"", output).replace(b"\x1b[C", b" ")
+    seconds = {int(value) for value in _WORKING_SECONDS.findall(headers)}
 
     if not seconds:
         return seconds
 
-    for fragment in output.split(b"\x1b[0;2m")[1:]:
-        value = fragment.split(b"\x1b[0m", 1)[0]
+    for fragment in output.split(b"\x1b[4A\x1b[5C\x1b[0m")[1:]:
+        value, separator, _ = fragment.partition(b"\x1b[0m\r")
 
-        if value.isdigit():
+        if separator and value.isdigit():
             seconds.add(int(value))
 
     return seconds
 
 
-def test_working_keeps_ticking_before_and_between_sse_chunks(tmp_path):
+def test_observed_working_seconds_only_accepts_timer_redraws():
+    output = bytearray(
+        b"Working (Mock) 1s\r\n"
+        b"Working\x1b[C(Mock) 2s\r\n"
+        b"\x1b[4A\x1b[5C\x1b[0m3\x1b[0m\r"
+        b"\x1b[4A\x1b[5C\x1b[0m7\x1b[0m\r"
+        b"\x1b[0;2m99\x1b[0m"
+        b"\x1b[3A\x1b[5C\x1b[0m88\x1b[0m\r"
+        b"\x1b[4A\x1b[6C\x1b[0m77\x1b[0m\r"
+        b"\x1b[4A\x1b[5C\x1b[0m66\x1b[0m\n"
+    )
+    assert _observed_working_seconds(output) == {1, 2, 3, 7}
+    assert _observed_working_seconds(bytearray(b"\x1b[4A\x1b[5C\x1b[0m9\x1b[0m\r")) == set()
+
+
+def test_working_timer_advances_while_sse_chunks_are_delayed(tmp_path):
     allow_first = threading.Event()
     allow_second = threading.Event()
     first_sent = threading.Event()
@@ -99,26 +119,23 @@ def test_working_keeps_ticking_before_and_between_sse_chunks(tmp_path):
         rig.close()
 
 
-def test_ticker_survives_failure_of_unrelated_mascot_hook():
+def test_ticker_disables_failing_mascot_hook_and_continues_redrawing():
     """Optional mascot callback failures must never stop Working repainting."""
-    import asyncio
-    import time
-    from types import SimpleNamespace
-
-    from necli.interfaces.cli.ui.shell import Shell
-
     async def exercise():
         stop = asyncio.Event()
         active = [False]
         redraws = []
         warnings = []
+        hook_calls = []
         now = time.monotonic()
 
         def broken_hook():
+            hook_calls.append(True)
             raise TypeError("optional mascot callback crashed")
 
         shell = SimpleNamespace(
             _stopped=stop,
+            _terminal_background=None,
             _confirm_exit_until=None,
             _animating=lambda: active[0],
             invalidate=lambda: redraws.append(time.monotonic()),
@@ -133,12 +150,13 @@ def test_ticker_survives_failure_of_unrelated_mascot_hook():
             _mascot_session_hour=0,
             mascot_idle_sec=60,
         )
-        ticker = asyncio.create_task(Shell._ticker(shell))
+        ticker = asyncio.create_task(Shell._ticker(self=shell))
         try:
             await asyncio.sleep(0.13)
             active[0] = True
             await asyncio.sleep(0.35)
             assert len(redraws) >= 2, "Broken mascot callback killed the shell redraw task"
+            assert len(hook_calls) == 1
             assert len(warnings) == 1
             assert shell.check_slow_response is None
         finally:

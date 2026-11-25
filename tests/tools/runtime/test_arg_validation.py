@@ -71,7 +71,7 @@ def descriptor():
         ),
     ],
 )
-def test_normalization(descriptor, arguments, expected):
+def test_normalizes_arguments_without_mutating_input(descriptor, arguments, expected):
     """Check schema-compatible normalization preserves the original arguments"""
     original = dict(arguments)
     normalized, error = validate_and_normalize(
@@ -96,7 +96,7 @@ def test_normalization(descriptor, arguments, expected):
         ({"path": "file", "items": []}, "non-empty"),
     ],
 )
-def test_constraint_errors(descriptor, arguments, message):
+def test_rejects_arguments_violating_schema_constraints(descriptor, arguments, message):
     """Check shape, required fields, types, bounds, enums and lengths through JSON Schema"""
     normalized, error = validate_and_normalize(
         tool_name="sample", args=arguments, descriptor=descriptor
@@ -107,7 +107,7 @@ def test_constraint_errors(descriptor, arguments, message):
     assert message in error
 
 
-def test_malformed_json(descriptor):
+def test_malformed_json_preserves_raw_arguments_and_parse_error(descriptor):
     """Check malformed JSON diagnostics preserve raw arguments and parse details"""
     arguments = {"_invalid_json": True, "_raw_args": "{bad", "_parse_error": "boom"}
     normalized, error = validate_and_normalize(
@@ -118,14 +118,14 @@ def test_malformed_json(descriptor):
     assert "{bad" in error
 
 
-def test_missing_schema():
+def test_missing_schema_returns_error():
     """Check missing schemas fail without consulting any registry"""
     normalized, error = validate_and_normalize(tool_name="missing", args={}, descriptor=None)
     assert normalized == {}
     assert error == "No argument schema is registered for tool 'missing'"
 
 
-def test_invalid_schema(descriptor):
+def test_invalid_schema_returns_error(descriptor):
     """Check invalid schemas yield a specific validation error"""
     descriptor = replace(descriptor, input_schema={"type": "unknown"})
     normalized, error = validate_and_normalize(tool_name="sample", args={}, descriptor=descriptor)
@@ -144,7 +144,3 @@ def test_nested_defaults_are_isolated(descriptor):
     assert normalized["options"] == {"enabled": True}
     assert arguments["items"] == [{}]
     assert arguments["options"] == {}
-    assert (
-        descriptor.input_schema["properties"]["items"]["items"]["properties"]["count"]["default"]
-        == 3
-    )

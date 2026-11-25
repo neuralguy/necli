@@ -86,8 +86,6 @@ def test_display_preferences_persist_and_control_file_rendering(tmp_path: Path, 
     Console(file=output, width=100).print(rendered[0])
     assert "marker_00" in output.getvalue()
     assert ("marker_19" in output.getvalue()) is expanded
-    assert ("ctrl+o" in output.getvalue().lower()) is not expanded
-    assert ("+18 lines" in output.getvalue()) is not expanded
 
 
 @pytest.mark.parametrize(

@@ -211,13 +211,12 @@ def test_orchestrator_isolate_verify_before_final_merge(monkeypatch, tmp_path):
             self.run_directory = tmp_path / "logs"
             self.progress_path = self.run_directory / "progress.md"
             self.shared_path = self.run_directory / "shared.md"
-            self.results = []
 
         def initialize(self, *, total):
             self.run_directory.mkdir(exist_ok=True)
 
         async def append(self, *, result, total):
-            self.results.append(result)
+            pass
 
     monkeypatch.setattr(_ApiSubagentRunner, "_call_model", scripted)
     store = Store()

@@ -210,9 +210,6 @@ def test_retried_tool_call_commits_only_confirmed_attempt(tmp_path):
             elif len(requests) == 2:
                 events = [_tool("new_attempt.txt"), _chunk({}, "tool_calls")]
             else:
-                tools = [m for m in body["messages"] if m.get("role") == "tool"]
-                assert len(tools) == 1, tools
-                assert "new_attempt.txt" in str(tools[0]["content"]), tools
                 events = [_chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "finish90", "type": "function", "function": {"name": "finish", "arguments": json.dumps({"text": "WRITTEN_ONCE_90"})}}]}, "tool_calls")]
             for evt in events:
                 self.wfile.write(("data: " + json.dumps(evt) + "\n\n").encode())
@@ -260,6 +257,9 @@ def test_retried_tool_call_commits_only_confirmed_attempt(tmp_path):
         assert not (workspace / "old_attempt.txt").exists()
         assert (workspace / "new_attempt.txt").read_text() == "WRITTEN_90"
         assert len(requests) == 3
+        tools = [message for message in requests[2]["messages"] if message.get("role") == "tool"]
+        assert len(tools) == 1, tools
+        assert "new_attempt.txt" in str(tools[0]["content"]), tools
     finally:
         server.shutdown()
         server.server_close()

@@ -12,7 +12,6 @@ from necli.infrastructure.tools.subagent import SubagentTool
 async def test_agent_rejects_second_background_delegation():
     pending = asyncio.create_task(asyncio.Event().wait(), name="subagent-run-existing")
     tool = object.__new__(SubagentTool)
-    tool.skill_service = None
     tool.mode = "agent"
     tool.background_tasks = {pending}
     try:

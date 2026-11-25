@@ -138,7 +138,7 @@ These files are packaged content, not runtime state; user-owned versions of prom
 
 ### 1.8 Test suite
 
-The test tree is organized by runtime area and test purpose. `tests/markers.py` assigns semantic categories and independent slow-test exclusions; `tests/README.md` documents how to run those groups.
+The test tree is organized by runtime area and test purpose. `tests/markers.py` assigns semantic categories and independent slow-test exclusions
 
 - **`tests/agent/` and `tests/application/agent/`** — Agent turns, streaming, tool execution, lifecycle, delegation, and application engine behavior
 - **`tests/agent/subagents/`** — Subagent orchestration, worktree isolation, merge and handoff workflows, contracts, cleanup, and presentation
@@ -158,7 +158,7 @@ The test tree is organized by runtime area and test purpose. `tests/markers.py` 
 - **Feature tests** — Insights, prompts, sessions, Telegram, tools, and UI
 - **Live tests** — Explicitly enabled tests against external services
 
-Tests are grouped by subsystem and behavior, with marker classification maintained in `tests/markers.py`. `tests/README.md` is the guide to marker groups and executable commands; the current module-area overview is summarized above, and rename/cleanup mappings are recorded in `tests/AUDIT.md`. Shared helpers live in the modules that own the behavior under test.
+Tests are grouped by subsystem and behavior, with marker classification maintained in `tests/markers.py`. Shared helpers live in the modules that own the behavior under test.
 
 ## 2. Architecture
 
@@ -365,7 +365,7 @@ Discovered ChatGPT model names and limits come from the authenticated catalog. I
 
 Model selection preserves cached provider transports, including when switching between a router and one of its models directly. With the same account, model and generation settings, ChatGPT requests retain their transport session identity instead of resetting cache affinity solely because the selection changed. Provider configuration changes and explicit refreshes still invalidate transports. Server-side cache hits depend on matching prompt prefixes and provider cache availability
 
-The terminal `/models` menu opens a dedicated alternate screen using the same lifecycle as `/git` and fills the available terminal height. Width is calculated from the longest model name, a five-space gap, metadata columns and indicators, capped by terminal width. Each provider appears once as a group heading with subscription usage in brackets or monetary balance. Its models occupy individual rows below the heading without repeating the provider name, indented two additional spaces relative to provider headings. Input/output prices and context size appear in aligned Input, Output and Context columns to the right, with one header row at the top, followed by the active-selection marker. Prices contain at least four digits in total without leading padding zeros, using three decimal places for single-digit integer parts and two for larger integer parts, such as `2.000$` and `25.00$`. Larger values are not truncated. Narrow terminals hide metadata before truncating model labels. One blank row separates search from the list, which extends to the bottom of the frame without a separate details block. Ctrl+P pins or unpins a model. Pins persist across sessions and are scoped by provider and model ID. Pinned models appear both in a separate Pinned group before the provider groups and under their original providers, retaining their provider-scoped identities. Both entries select the same model, and Ctrl+P on either entry removes the pin without removing the provider entry. Search remains available without filter tabs. Refresh and router actions remain at the bottom, separated from model entries by a blank row. Other model selectors retain their existing presentation
+The terminal `/models` menu opens a dedicated alternate screen using the same lifecycle as `/git` and fills the available terminal height. Width is calculated from the longest model name, a five-space gap, metadata columns and indicators, capped by terminal width. Each provider appears once as a group heading with subscription usage in brackets or monetary balance. Its models occupy individual rows below the heading without repeating the provider name, indented two additional spaces relative to provider headings. Input/output prices and context size appear in aligned Input, Output and Context columns to the right, with one header row at the top, followed by the active-selection marker. Prices contain at least four digits in total without leading padding zeros, using three decimal places for single-digit integer parts and two for larger integer parts, such as `2.000$` and `25.00$`. Larger values are not truncated. Narrow terminals hide metadata before truncating model labels. One blank row separates search from the list, which extends to the bottom of the frame without a separate details block. Ctrl+P pins or unpins a model. Pins persist across sessions and are scoped by provider and model ID. Pinned models appear both in a separate Pinned group before the provider groups and under their original providers, retaining their provider-scoped identities. In the Pinned group, the provider ID follows the model label in parentheses and is included in the menu width calculation. Both entries select the same model, and Ctrl+P on either entry removes the pin without removing the provider entry. Search remains available without filter tabs. Refresh and router actions remain at the bottom, separated from model entries by a blank row. Other model selectors retain their existing presentation
 
 The `/tools` and `/sessions` lists and the first screens of `/permissions` and `/api` use the same dedicated terminal-screen lifecycle, rounded frame, search field and full-height scrolling as `/models`. A blank row separates search from list content. The session catalog fills the terminal width, while provider panels fit their visible columns and actions. The tool catalog sizes its columns to fit descriptions when terminal width permits. The permission list includes extra horizontal room. Enter toggles the selected tool directly. The nested permission and provider editors retain their existing presentation and behavior. The session catalog groups pinned sessions and local activity dates, searches session titles with fuzzy matching, and shows cumulative tokens. Ctrl+P toggles pinning, Ctrl+A toggles other projects, Ctrl+R renames a session, and pressing Ctrl+D twice deletes it. The first press marks the row in dark red. Navigation cancels confirmation, and deleting an inactive session updates the existing catalog without reopening it
 
@@ -418,7 +418,7 @@ Native function calling is the supported tool protocol. Schemas presented to a m
 
 Completed inline `read` and `grep` calls appear immediately in an updating compact scan block across execution batches. The block is finalized before another tool, assistant text, or stream completion. A single scan remains a normal tool entry in the transcript
 
-Reasoning is committed to scrollback before native tool output and is not repeated in live tool previews. Preview resets within the same response retain that reasoning. Live reasoning and tool previews are separated by a blank row. Reasoning starts with `symbols.thinking_emoji` followed by a space instead of the tool-summary marker, with no heading or duration label. Compact mode shows one styled preview row with an expand hint when clipped, and expanded mode shows the full text. The same display applies during streaming
+Reasoning is committed to scrollback before native tool output and is not repeated in live tool previews. Preview resets within the same response retain that reasoning. Live reasoning and tool previews are separated by a blank row. Reasoning starts with `symbols.thinking_emoji` followed by a space instead of the tool-summary marker, with no heading or duration label. Compact mode shows one styled preview row with an expand hint when clipped, and expanded mode shows the full text. Both modes start the thinking symbol at the left edge, with the full-text gutter aligned to the compact prefix by default. Streaming, saved-history replay and theme previews use the same left alignment
 
 `application/agent/native_tool_stream.py`, `stream.py`, `stream_execution.py`, and related modules handle incremental assembly, live tool previews, inline execution of eligible sealed native calls, and deferred calls. Each `ToolPolicy` declares whether execution is inline or `after_stream` and whether scheduling is serial or parallel-safe. State-changing operations such as planning and subagent orchestration are deferred when their policy requires it.
 
@@ -684,7 +684,7 @@ The active working view, provider/model status, `/stats`, session previews and r
 
 ### 10.5 Session notes and exports
 
-The `/export` header shows the session token totals and estimated total cost, including subagent usage. Completed working rounds include their status, model, duration, and usage statistics
+The `/export` header shows the session token totals and estimated total cost, including subagent usage. Completed working rounds include their status, model, duration, and usage statistics. Success and failure feedback appears temporarily in the dynamic output area with themed text colors rather than visible markup tags
 
 `infrastructure/session/notes.py` manages session-local notes used to retain task context across turns. `/export` copies a Markdown snapshot of the conversation, completed background shell output, and subagent tool calls. Background shell completions are persisted independently of model notification delivery and remain available in restored terminal history and exports. Completed calls are interleaved by completion time, with each subagent block showing its model, token usage, arguments, output, and start/end times. Running calls are included immediately at the end of the snapshot in start-time order. Tool activity is persisted independently of the bounded UI history and does not enter the main model context. Previously copied snapshots do not update automatically. Older subagent archives without recorded tool timestamps cannot provide this timeline. `/reflect` asks a model to review the current session and propose project-instruction improvements; applying changes to an `AGENTS.md` should remain a deliberate reviewed edit
 
@@ -747,7 +747,7 @@ Claude-style `.claude-plugin/marketplace.json` catalogs support relative package
 
 Enabled packages contribute stdio MCP servers from `.mcp.json` or manifest `mcpServers`, and hooks from `hooks/hooks.json` or manifest `hooks`. `${CLAUDE_PLUGIN_ROOT}` and `${PLUGIN_ROOT}` expand to the installed snapshot directory. Changes reconnect MCP integrations and affect subsequent skill discovery and hook execution. Disabling or removing a package does not retract instructions already present in conversation history
 
-Compatibility is component-based, not universal emulation of another agent. Unsupported hook events, non-stdio MCP transports, and pinned external marketplace revisions fail installation explicitly. LSP plugins, external agent execution semantics, installation scripts, and automatic dependency installation are not implemented
+Compatibility is component-based, not universal emulation of another agent. Unsupported plugin hook events are skipped with a warning without blocking installation of skills or supported hooks. Only `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, and `Stop` hooks execute. Non-stdio MCP transports and pinned external marketplace revisions fail installation explicitly. LSP plugins, external agent execution semantics, installation scripts, and automatic dependency installation are not implemented
 
 ## 12. Terminal interface and commands
 
@@ -770,7 +770,7 @@ Waiting messages appear above the input in a compact block with queue positions 
 | `Tab` | Cycle `agent → planning → swarm` outside overlays |
 | `Ctrl+C` | Go back or cancel in menus and editors, like Esc. Outside overlays, interrupt work without changing input |
 | `Ctrl+D` | Clear all input text. When input is empty, press twice to confirm exit |
-| `Ctrl+O` | Switch between compact/full session replay |
+| `Ctrl+O` | Switch between compact/full session replay, including while the agent is running, without resetting live output |
 | `Ctrl+X` | Cancel the selected task or subagent when a task row has focus. When an input field has focus, cut the entire field to the system clipboard, expanding every compact paste marker to its original text. Preserve input if copying fails. In task detail overlays, cancel the displayed task |
 | `Ctrl+Space` | Refresh completion |
 | `@` in input | Start path/file completion where supported |
@@ -856,7 +856,7 @@ These are presentation concerns and must never leak into `application/agent` or 
 
 ### 12.6 Notifications and updates
 
-Desktop completion notifications are implemented under `interfaces/cli/ui/notifications.py`. They apply to completed user-initiated turns lasting at least a minute while the terminal is unfocused. Waiting for background commands or subagents and automatic background continuations never trigger desktop notifications. Update checks are implemented in `infrastructure/update.py` and scheduled by application lifecycle when enabled. Both are optional user-facing conveniences: failure must not turn an otherwise successful agent run into a failed model execution.
+Desktop completion notifications are implemented under `interfaces/cli/ui/notifications.py`. They apply to completed user-initiated turns lasting at least a minute while the terminal is unfocused. User-interrupted turns, waiting for background commands or subagents, and automatic background continuations never trigger desktop notifications. Update checks are implemented in `infrastructure/update.py` and scheduled by application lifecycle when enabled. Both are optional user-facing conveniences: failure must not turn an otherwise successful agent run into a failed model execution.
 
 ## 13. Telegram bridge
 
@@ -938,7 +938,7 @@ Existing presentations can be edited without regenerating every slide. Preserve 
 
 ### 15.3 Reading PDFs, spreadsheets and images
 
-The generic `read` tool supports additional formats for inspection, including PDF, image files, tables and spreadsheets. SVG images are rasterized to PNG in memory before being sent to the model. The exact parsers live under the file tools and their declared dependencies. These input readers do not imply that the application has a complete general-purpose PDF or spreadsheet editor. Use the native document tools for the formats they explicitly expose.
+The generic `read` tool supports additional formats for inspection, including PDF, image files, tables and spreadsheets. SVG files are read as source text with the usual line offset and limit, without rendering or validating the markup. Raster images are returned as image attachments. The exact parsers live under the file tools and their declared dependencies. These input readers do not imply that the application has a complete general-purpose PDF or spreadsheet editor. Use the native document tools for the formats they explicitly expose.
 
 ## 16. Additional workflows
 
@@ -999,7 +999,7 @@ The terminal welcome panel uses the selected theme's semantic colors and configu
 
 ### 18.1 Test classification
 
-The test suite uses one semantic group per test plus an independent `slow` flag. `tests/conftest.py` classifies tests with help from `tests/markers.py`; `tests/README.md` documents the conventions. A `live` test is external-service-dependent and must not run during ordinary local validation.
+The test suite uses one semantic group per test plus an independent `slow` flag. `tests/conftest.py` classifies tests with help from `tests/markers.py`. A `live` test is external-service-dependent and must not run during ordinary local validation.
 
 | Marker | Meaning | Recommended timing |
 |---|---|---|
@@ -1101,4 +1101,4 @@ Preserve `ModelToolLoop` as the common execution owner, `SubagentScheduler` as t
 | Headless output and options | `interfaces/headless/command.py` |
 | Document creation/editing | `infrastructure/documents/`, `infrastructure/tools/files/docx_tool.py`, `pptx_tool.py` |
 | MCP and language servers | `infrastructure/tools/mcp_client.py`, `lsp_client.py` |
-| Test groups and smoke checks | `tests/README.md`, `tests/conftest.py`, `tests/markers.py` |
+| Test groups and smoke checks | `tests/conftest.py`, `tests/markers.py` |

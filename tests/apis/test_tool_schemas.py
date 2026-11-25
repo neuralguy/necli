@@ -21,6 +21,7 @@ def test_optional_properties_become_nullable():
     original = deepcopy(x=tool)
     converted = _to_strict_tool(tool=tool)
     parameters = converted["function"]["parameters"]
+    assert converted["function"]["strict"] is True
     assert parameters["required"] == ["optional", "required"]
     assert parameters["properties"]["optional"]["type"] == ["string", "null"]
     assert parameters["properties"]["optional"]["enum"] == ["value", None]
@@ -39,7 +40,7 @@ def test_incompatible_objects_remain_non_strict():
     assert "strict" not in converted["function"]
 
 
-def test_nested_schema_isolation():
+def test_nested_optional_properties_are_required_without_defaults():
     """Check nested provider conversion leaves canonical constraints intact"""
     tool = {
         "function": {

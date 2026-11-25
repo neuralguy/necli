@@ -29,7 +29,7 @@ def session(*, diagnostics=None, **attributes):
     )
 
 
-def test_errors_in_telegram_mirror_are_scoped_by_run():
+def test_telegram_mirror_failure_is_logged_only_to_its_session():
     first, second = session(), session()
     broken_bridge = SimpleNamespace(
         is_running=True, send=lambda **kw: (_ for _ in ()).throw(OSError("disconnect"))
@@ -58,7 +58,7 @@ def test_failed_notification_is_logged_only_to_its_session():
     assert second.frontend_services.diagnostics.events == []
 
 
-def test_unknown_telegram_action_has_no_process_global_sink():
+def test_unknown_telegram_action_is_logged_only_to_its_session():
     first, second = session(), session()
     asyncio.run(_apply_tg_action(state=first, action="unexpected"))
     assert first.frontend_services.diagnostics.events[0][1] == "terminal.telegram_unknown_action"
@@ -66,7 +66,7 @@ def test_unknown_telegram_action_has_no_process_global_sink():
     assert second.frontend_services.diagnostics.events == []
 
 
-def test_failed_recap_source_reports_to_current_run():
+def test_failed_recap_source_is_logged_only_to_its_session():
     first, second = (
         session(msg_num=10, frontend_maintenance=SimpleNamespace(recap_source=lambda **kw: 1 / 0)),
         session(),
@@ -103,7 +103,7 @@ def test_task_done_callback_reports_to_the_bound_session_and_skips_cancelled():
     assert second.frontend_services.diagnostics.events == []
 
 
-def test_terminal_activity_failure_is_reported_through_current_run(monkeypatch):
+def test_terminal_activity_failure_is_logged_to_its_session(monkeypatch):
     from necli.interfaces.cli.commands import activity_display
 
     def bad_title(**kwargs):

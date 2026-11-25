@@ -104,10 +104,10 @@ def render_theme_preview(
     thoughts = []
 
     for index, line in enumerate(("Inspect the input", "Find the handler", "Check return values", "Update the code", "Run focused tests")):
-        prefix = "     "
+        prefix = " " * cell_len(text=f"{symbols['thinking_emoji']} ")
 
         if index == 0:
-            prefix = f"   {symbols['thinking_emoji']} "
+            prefix = f"{symbols['thinking_emoji']} "
 
         row = Text(text=prefix, style=colors["dim_text"])
         content = line + " " * max(0, column_width - cell_len(prefix) - cell_len(line))

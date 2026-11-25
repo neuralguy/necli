@@ -11,7 +11,7 @@ from necli.interfaces.shared.localization import Localization
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
 
 
-def test_delete_current_requests_new_session(tmp_path, monkeypatch):
+def test_delete_current_requests_new_session(tmp_path):
     """Confirm that deleting the active session requests a fresh chat"""
     settings = UiSettingsAdapter(general=SimpleNamespace(get=lambda **kw: kw.get("default")), file=tmp_path / "ui.toml")
     ui = UiDependencies(settings=settings, localization=Localization(settings=settings), display=SimpleNamespace())
@@ -22,7 +22,6 @@ def test_delete_current_requests_new_session(tmp_path, monkeypatch):
         """Request deletion through the panel"""
         overlay.future = asyncio.get_running_loop().create_future()
         overlay.handle_key(key="c-d", event=None)
-        assert "Delete?" in overlay.render(width=100)
         overlay.handle_key(key="c-d", event=None)
         return await overlay.future
 

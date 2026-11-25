@@ -172,7 +172,7 @@ def test_snapshots_observers_and_detach(supervisor, tmp_path):
     )
     assert output_ready.wait(timeout=5)
     snapshot = supervisor.snapshot(job_id=job_id)
-    assert "[stderr] err-marker" in snapshot.output
+    assert "err-marker" in snapshot.output
     assert "live-marker" in supervisor.snapshot_job_output(job_id=job_id, max_chars=500)
 
     with pytest.raises(FrozenInstanceError):

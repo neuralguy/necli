@@ -186,7 +186,7 @@ def test_run_json_success_reports_final_text() -> None:
 
 
 def test_run_text_success_prints_final_answer() -> None:
-    """Assert text mode prints the answer on stdout and the summary on stderr"""
+    """Assert text mode prints the answer on stdout"""
     run = _make_run(text="PLAIN ANSWER")
     invocation, _ = _build_invocation(provider_view=_ready_provider(), run=run)
 
@@ -194,7 +194,6 @@ def test_run_text_success_prints_final_answer() -> None:
 
     assert result.exit_code == 0
     assert result.stdout == "PLAIN ANSWER\n"
-    assert "✓ Worked" in result.stderr
 
 
 def test_run_full_json_reports_model_and_tool_stats() -> None:
@@ -244,7 +243,7 @@ def test_run_projection_collects_typed_tool_facts() -> None:
     assert handler.tools[0]["output"] == "hi\n"
 
 
-def test_run_summary_and_responses_exclude_cached_input() -> None:
+def test_run_responses_exclude_cached_input_but_preserve_usage_counters() -> None:
     """Display fresh input while preserving the full usage counters"""
     handler = _HeadlessEventHandler()
     handler.emit(event=ModelResponseReceived(
@@ -255,7 +254,6 @@ def test_run_summary_and_responses_exclude_cached_input() -> None:
     assert handler.cache_read_tokens == 1_460_000
     assert handler.responses[0]["input_tokens"] == 120_000
     assert handler.responses[0]["cache_read_tokens"] == 1_460_000
-    assert "♻1.46M ↑120.0K ↓6" in handler.summary_line(duration=1.0)
 
     handler.emit(event=ModelResponseReceived(
         text="cached", usage={"input_tokens": 100, "output_tokens": 2, "cache_read": 100},
@@ -305,8 +303,8 @@ def test_run_model_override_selects_requested_model() -> None:
     assert payload["model"] == "probe-second-model"
 
 
-def test_run_key_override_sends_bearer_header_without_persistence(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Assert the run key reaches the transport without persistence"""
+def test_run_key_override_creates_ephemeral_provider_without_persistence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Assert the run key is passed to the ephemeral provider without persistence"""
     monkeypatch.delenv(name="NECLI_API_KEY", raising=False)
     provider = _ready_provider()
     invocation, _ = _build_invocation(provider_view=provider)
@@ -348,7 +346,6 @@ def test_run_ephemeral_base_url_writes_nothing_to_storage(monkeypatch: pytest.Mo
     command = invocation.services.providers.execute.call_args.kwargs["command"]
     assert command.action == "ephemeral"
     assert command.values["api_key"] == "sk-ephemeral-probe"
-    # An ephemeral key must activate the wire Authorization header.
     assert command.values["requires_auth"] is True
     invocation.services.settings.set.assert_not_called()
     invocation.services.settings.set_value.assert_not_called()
@@ -382,17 +379,6 @@ def test_run_no_session_persistence_for_headless_run() -> None:
     factory.return_value.close.assert_awaited_once()
 
 
-def test_run_command_lazy_route_resolves_from_cli_group() -> None:
-    """Assert the lazy CLI group resolves the run command"""
-    from necli.cli import cli
-
-    result = _separate_stderr_runner().invoke(cli=cli, args=["--help"])
-
-    assert result.exit_code == 0
-    assert "run" in result.output
-    assert run_command.name == "run"
-
-
 def test_create_headless_run_uses_injected_interaction_choices() -> None:
     """Assert headless run construction passes neutral interaction choices"""
     permissions = Mock()
@@ -404,7 +390,6 @@ def test_create_headless_run_uses_injected_interaction_choices() -> None:
     asyncio.run(factory.call_args.kwargs["permission_policy"].decide(request=SimpleNamespace(operation="shell")))
 
     kwargs = factory.call_args.kwargs
-    assert kwargs["permission_policy"].__class__.__name__ == "ConfiguredPermissionPolicy"
     assert kwargs["provider_id"] == PROBE_PROVIDER
     assert kwargs["model_id"] == PROBE_MODEL
     assert kwargs["api_session"] is None

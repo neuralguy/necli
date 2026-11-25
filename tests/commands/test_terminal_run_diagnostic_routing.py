@@ -78,23 +78,11 @@ def test_git_subprocess_errors_use_callback_not_global_logger(monkeypatch):
     assert [event[1] for event in sink.events] == ["git_numstat", "git_status"]
 
 
-def test_slash_telegram_absent_records_only_to_that_session(monkeypatch):
-    monkeypatch.setattr(telegram, "t", lambda *, role, settings: role)
-    first, second = state(), state()
-    rendered = []
-    shell = SimpleNamespace(print_block=lambda **kwargs: rendered.append(kwargs))
-    ui = SimpleNamespace(localization=SimpleNamespace(t=lambda *, key: key), settings=SimpleNamespace(get=lambda *, key: "|"))
-    asyncio.run(telegram.telegram_interactive(bridge=None, settings=object(), shell=shell, ui=ui, diagnostics=first.frontend_services.diagnostics))
-    assert str(rendered[0]["renderable"]) == "tg.pool_unavailable"
-    assert second.frontend_services.diagnostics.events == []
-
-
-def test_pool_menu_failure_records_to_current_session(monkeypatch):
+def test_pool_menu_failure_records_diagnostic(monkeypatch):
     """Report connection errors to the originating menu and diagnostic sink"""
     monkeypatch.setattr(telegram, "t", lambda *, role, settings: role)
-    first, second = state(), state()
+    first = state()
     choices = iter(("claim", None))
-    rendered = []
 
     async def choose(self):
         """Select one failed connection action and then exit"""
@@ -108,11 +96,10 @@ def test_pool_menu_failure_records_to_current_session(monkeypatch):
     bridge = SimpleNamespace(enabled=False, pool_status="tg.pool_disabled", set_enabled=set_enabled, pool=SimpleNamespace(
         instance_id="one", pid=1, workdir="/work", list_bots=lambda: [],
     ))
-    shell = SimpleNamespace(print_block=lambda **kwargs: rendered.append(kwargs), overlay_buffer=SimpleNamespace(text=""))
+    shell = SimpleNamespace(print_block=lambda **kwargs: None, overlay_buffer=SimpleNamespace(text=""))
     ui = SimpleNamespace(localization=SimpleNamespace(t=lambda *, key: key), settings=SimpleNamespace(get=lambda *, key: "|"))
     asyncio.run(telegram.telegram_interactive(bridge=bridge, settings=object(), shell=shell, ui=ui, diagnostics=first.frontend_services.diagnostics))
-    _, name, message, values = first.frontend_services.diagnostics.events[0]
+    assert len(first.frontend_services.diagnostics.events) == 1
+    _, name, message, _ = first.frontend_services.diagnostics.events[0]
     assert name == "telegram.pool.action_failed"
     assert message == "ConnectionError"
-    assert "bridge refused" in str(rendered[0]["renderable"])
-    assert second.frontend_services.diagnostics.events == []

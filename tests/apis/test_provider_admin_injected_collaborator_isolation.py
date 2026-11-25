@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from necli.core.models.provider_definitions import ApiModelInfo, ApiProviderDefinition
 from necli.core.models.providers import ProviderCommand
 from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.provider_admin import ProviderAdminAdapter
@@ -41,20 +40,6 @@ def _plugin() -> ProviderPlugin:
         api_formats=("openai",),
         factory=lambda **kwargs: None,
         auth_kind="none",
-    )
-
-
-def _definition(*, provider_id: str) -> ApiProviderDefinition:
-    """Build one openai-compatible definition for admin scenarios"""
-    return ApiProviderDefinition(
-        id=provider_id,
-        name=provider_id,
-        type="openai_compatible",
-        api_format="openai",
-        base_url="https://example.invalid/v1",
-        models=[ApiModelInfo(id="m-1", display_name="M One")],
-        default_model="m-1",
-        requires_auth=False,
     )
 
 
@@ -103,7 +88,6 @@ def test_two_admins_own_independent_configurations(tmp_path) -> None:
     assert first.list_api_configs()[0]["id"] == "custom"
     assert second.list_api_configs() == []
     assert first_admin.credentials(provider_id="custom")[0]["key"] == "k-1"
-    assert second.list_api_configs() == []
     assert (tmp_path / "second.json").exists() is False
 
 
@@ -134,8 +118,8 @@ def test_ephemeral_action_writes_nothing(tmp_path) -> None:
     assert (tmp_path / "ephemeral.json").exists() is False
 
 
-def test_discovery_invokes_module_bound_async(tmp_path) -> None:
-    """Check discovery calls the deadline-bound module coroutine"""
+def test_discovery_uses_injected_service(tmp_path) -> None:
+    """Check discovery delegates to the injected service."""
     configuration = _configuration(tmp_path=tmp_path, name="discovery.json")
     plugins = ProviderPluginRegistry(plugins=[_plugin()])
     discovery = FakeDiscovery()

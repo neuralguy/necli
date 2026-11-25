@@ -12,7 +12,9 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output.vt100 import Vt100_Output
 from rich.text import Text
 
+from necli.application.sessions.session import Session
 from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.interfaces.cli.commands.definitions import session as session_commands
 from necli.interfaces.cli.commands.slash import _handle_slash
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.shell import Shell
@@ -80,6 +82,50 @@ async def test_command_notice_disappears_from_application_frame(shell, command):
             await app.cancel_and_wait_for_background_tasks()
 
 
+@pytest.mark.parametrize(argnames="error", argvalues=[None, "clipboard [unavailable]"])
+async def test_export_reports_clipboard_result_in_application_frame(shell, monkeypatch, tmp_path, error):
+    """Dispatch export feedback through the real dynamic frame"""
+    copied = []
+
+    def copy_clipboard(*, text):
+        """Capture exported Markdown and return the requested clipboard outcome"""
+        copied.append(text)
+        return error
+
+    monkeypatch.setattr(target=session_commands, name="copy_to_clipboard", value=copy_clipboard)
+    session = Session(
+        session_id="export_notice", working_dir=str(tmp_path),
+        pricing=Mock(get_pricing=Mock(return_value=(0.0, 0.0))),
+        token_counter=Mock(count=Mock(return_value=1)),
+    )
+    session.add_user_message(content="Export this message", model="")
+    services = SimpleNamespace(diagnostics=SimpleNamespace(record=Mock()), tools=None, integrations=None)
+    output = Vt100_Output(
+        stdout=StringIO(), get_size=lambda: Size(rows=40, columns=120), enable_cpr=False,
+    )
+
+    with create_pipe_input() as pipe:
+        app = Application(layout=shell.layout, input=pipe, output=output)
+        shell.app = app
+
+        with set_app(app=app):
+            await _handle_slash(
+                cmd="/export", model="test", session=session, skills=None,
+                services=services, shell=shell,
+            )
+            assert len(copied) == 1
+            assert "Export this message" in copied[0]
+            if error is None:
+                expected = shell.localization.t(key="export.saved")
+            else:
+                expected = shell.localization.t(key="export.failed", err=error)
+
+            assert expected in render_screen(app=app, shell=shell)
+            shell.term.print.assert_not_called()
+            shell._command_notice_timer.cancel()
+            await app.cancel_and_wait_for_background_tasks()
+
+
 async def test_repeated_notice_restarts_timer_without_clearing_other_output(shell):
     """Give an identical replacement a full interval and preserve live content"""
     shell.set_dynamic(key="plan", renderable=Text(text="Current plan"))
@@ -107,8 +153,11 @@ def test_command_notices_through_real_terminal(tmp_path):
         rig.start(timeout=45)
         rig.send(text="/missing_notice_command")
         rig.until(predicate=lambda: b"Command /missing_notice_command not found" in rig.output)
+        rig.output.clear()
         rig.send(text="/plan")
-        rig.until(predicate=lambda: b"no active plan" in rig.output)
+        rig.until(predicate=lambda: (
+            b"no active plan" in rig.output or b"n\x1b[C active plan" in rig.output
+        ))
         assert not rig.requests
     finally:
         rig.close()

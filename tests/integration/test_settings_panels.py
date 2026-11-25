@@ -16,8 +16,7 @@ from tests.integration.test_checkpoint94_terminal_menu_interrupts import _config
 
 @pytest.mark.parametrize("width", [32, 72, 120])
 @pytest.mark.parametrize("language", ["ru", "en"])
-def test_settings_frame_keeps_values_and_destructive_separator(tmp_path, width, language):
-    """Keep framed settings within the terminal width in both locales"""
+def test_settings_menu_fits_terminal_width(tmp_path, width, language):
     settings = UiSettingsAdapter(general=Settings(language=language), file=tmp_path / "ui.toml")
     ui = UiDependencies(localization=Localization(settings=settings), settings=settings, display=None)
     menu = SettingsMenu(
@@ -31,13 +30,8 @@ def test_settings_frame_keeps_values_and_destructive_separator(tmp_path, width, 
     )
     with use_ui_settings(settings=settings):
         rendered = strip_ansi(s=menu.render(width=width))
-    lines = rendered.splitlines()
-    assert lines[0].startswith("╭")
-    assert lines[-1].startswith("╰")
+    assert all(cell_width(s=line) <= width for line in rendered.splitlines())
     assert "Reset" in rendered
-    assert "─" * (cell_width(s=lines[0]) - 4) in lines[-3]
-    assert all(cell_width(s=line) <= width for line in lines)
-    assert menu.hint()
 
 
 def test_proxy_panel_save_cancel_and_clear_in_terminal(tmp_path):
@@ -48,7 +42,6 @@ def test_proxy_panel_save_cancel_and_clear_in_terminal(tmp_path):
         rig.start(timeout=60)
         rig.send(text="/proxy")
         _on_menu(rig=rig, marker="Proxy for API requests")
-        assert "╭".encode() in rig.output
         _key(rig=rig, text="\r")
         _on_menu(rig=rig, marker="Proxy URL")
         _key(rig=rig, text="socks5://localhost:1080\r")
@@ -76,19 +69,24 @@ def test_params_panel_edit_cancel_toggle_and_effort_in_terminal(tmp_path):
         _on_menu(rig=rig, marker="Generation parameters")
         _key(rig=rig, text="\r")
         _on_menu(rig=rig, marker="New temperature")
+        rig.output.clear()
         _key(rig=rig, text="1.25\r")
         rig.until(predicate=lambda: _config(rig=rig).get("temperature") == 1.25)
-        time.sleep(0.3)
+        _on_menu(rig=rig, marker="Generation parameters")
+        rig.output.clear()
         _key(rig=rig, text="\r")
-        time.sleep(0.3)
+        _on_menu(rig=rig, marker="New temperature")
+        rig.output.clear()
         _key(rig=rig, text="0.25\x1b")
-        time.sleep(0.5)
+        _on_menu(rig=rig, marker="Generation parameters")
         assert _config(rig=rig).get("temperature") == 1.25
+        rig.output.clear()
         _key(rig=rig, text="\x1b[B" * 4 + "\r")
         rig.until(predicate=lambda: _config(rig=rig).get("pro") is True)
-        time.sleep(0.3)
-        _key(rig=rig, text="\x1b[B" * 3 + "\r")
-        time.sleep(0.3)
+        _on_menu(rig=rig, marker="Generation parameters")
+        rig.output.clear()
+        _key(rig=rig, text="\x1b[A\r")
+        _on_menu(rig=rig, marker="Reasoning Effort")
         _key(rig=rig, text="\x1b[B\r")
         rig.until(predicate=lambda: _config(rig=rig).get("reasoning_effort") == "low")
         _key(rig=rig, text="\x1b")

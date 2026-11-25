@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+from necli.application.agent.context import AgentContext
 from necli.application.agent.subagents.orchestrator import SubagentOrchestrator
 from necli.application.conversation import ApiSession
 from necli.application.diagnostics import NullDiagnosticSink
 from necli.application.model_invocation import ModelInvocationService
 from necli.bootstrap.context_pruning import make_prune_options
+from necli.bootstrap.session import create_session_service
 from necli.bootstrap.subagents import _RoleExecutor, _SubagentCatalog, make_subagent_handler_factory
 from necli.bootstrap.tool_registry import create_builtin_tool_registry
 from necli.core.models.agent import ModelSelection
@@ -16,6 +18,8 @@ from necli.core.models.providers import ModelCapabilities, PromptCacheCapability
 from necli.core.models.subagents import SubagentResult
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.events import NullEventSink
+from necli.infrastructure.providers.pricing import ModelPricingCatalog
+from necli.infrastructure.session.token_counter import LocalTokenCounter
 from necli.infrastructure.tools.runtime.result_cache import ResultCache
 from tests.application.test_model_invocation import FakeConversation, FakeGateway
 from necli.core.models.streaming import Completed, TextDelta
@@ -79,7 +83,7 @@ def test_pruning_avoids_aging_small_cached_conversations():
     assert policy(capabilities=ModelCapabilities())["age_eviction"] is True
 
 
-def test_model_round_uses_scoped_pruning_and_fake_provider_without_api():
+def test_model_round_records_messages_and_requests_usage_with_pruning_policy():
     gateway = FakeGateway()
     session = ApiSession(provider_id="offline", model_id="fake", gateway=gateway)
     cfg = Settings(autoprune_tool_folding=False, autoprune_context_compaction=False)
@@ -111,7 +115,7 @@ def test_subagent_catalog_exposes_agent_tools_in_planning_loop():
     assert "shell" not in {item.name for item in restricted.descriptors(mode=AgentMode.PLANNING)}
 
 
-def test_role_executor_blocks_scout_process_and_unapproved_writes(tmp_path):
+def test_role_executor_enforces_role_permissions_and_foreground_shell(tmp_path):
     class Delegate:
         async def execute(self, *, call, working_directory):
             return ToolResult(name=call.tool_name, status="ok", output="delegated")
@@ -139,10 +143,18 @@ def test_role_executor_blocks_scout_process_and_unapproved_writes(tmp_path):
     asyncio.run(check())
 
 
-def test_subagent_handler_executes_with_own_directory_and_control(monkeypatch, tmp_path):
+def test_subagent_handler_executes_in_worker_directory(monkeypatch, tmp_path):
+    """Execute a delegated shell call in its isolated worker directory"""
     from necli.infrastructure.tools.shell import ShellTool
 
     observed = []
+    routes_seen = []
+    cancellation = Cancellation()
+
+    def effective_route(*, kind, main_provider, main_model):
+        """Resolve the helper route to the selected main model"""
+        routes_seen.append((kind, main_provider, main_model))
+        return SimpleNamespace(provider_id=main_provider, model_id=main_model)
 
     def fake_shell(self, *, call, working_directory, cancel_source):
         observed.append((str(working_directory), cancel_source))
@@ -167,13 +179,13 @@ def test_subagent_handler_executes_with_own_directory_and_control(monkeypatch, t
         cancellation_factory=Cancellation,
         background_process_control=SimpleNamespace(),
         model_gateway=SimpleNamespace(),
-        model_routes=SimpleNamespace(),
+        model_routes=SimpleNamespace(effective_route=effective_route),
         providers=SimpleNamespace(get_provider=lambda **kw: None),
         prompt_assembler_factory=lambda **kw: None,
         prompt_builder=SimpleNamespace(),
         scratch_root=tmp_path / "scratch",
     )
-    context = SimpleNamespace(
+    context = AgentContext(
         working_dir=str(tmp_path),
         event_handler=events,
         subagent_max_concurrency=2,
@@ -186,7 +198,7 @@ def test_subagent_handler_executes_with_own_directory_and_control(monkeypatch, t
 
     async def fake_run(self, *, tasks):
         assert len(tasks) == 1
-        control = SimpleNamespace(cancel_scope=Cancellation())
+        control = SimpleNamespace(cancel_scope=cancellation)
         executor = self._executor_factory(control=control, role="implement")
         cwd = tmp_path / "isolated"
         cwd.mkdir(exist_ok=True)
@@ -221,11 +233,13 @@ def test_subagent_handler_executes_with_own_directory_and_control(monkeypatch, t
     )
     assert outcome.status == "ok"
     assert "worker result" in outcome.output
+    assert routes_seen == [("helper", "offline", "fake")]
     assert observed[0][0] == str(tmp_path / "isolated")
+    assert observed[0][1] is cancellation
 
 
 def test_real_delegated_model_loop_completes_with_offline_gateway(tmp_path):
-    """No orchestrator mock: run scheduler, progress store, model access and loop."""
+    """Run the real scheduler, progress store, model access and loop offline"""
     gateway = FakeGateway()
     class ScoutConversation(FakeConversation):
         async def events(self, *, request):
@@ -252,7 +266,7 @@ def test_real_delegated_model_loop_completes_with_offline_gateway(tmp_path):
         prompt_builder=SimpleNamespace(build=lambda *, context: str(context)),
         scratch_root=tmp_path / "scratch",
     )
-    context = SimpleNamespace(
+    context = AgentContext(
         working_dir=str(tmp_path),
         event_handler=NullEventSink(),
         subagent_max_concurrency=1,
@@ -284,7 +298,6 @@ def test_real_delegated_model_loop_completes_with_offline_gateway(tmp_path):
     )
     assert result.status == "ok", result.output
     assert "FINDINGS" in result.output
-    assert "iterations: 1" in result.output
     assert len(list((tmp_path / "scratch").glob("*/progress.md"))) == 1
     assert gateway.conversation.request.bill_usage is False
     tool_names = {
@@ -297,7 +310,7 @@ def test_real_delegated_model_loop_completes_with_offline_gateway(tmp_path):
 
 
 def test_run_tools_registration_uses_real_subagent_handler(tmp_path):
-    from necli.application.agent.context import AgentContext
+    """Bind the real subagent handler alongside the session repository"""
     from necli.bootstrap.run_tools import RegistryRunToolServicesFactory
 
     registry = create_builtin_tool_registry()
@@ -318,18 +331,25 @@ def test_run_tools_registration_uses_real_subagent_handler(tmp_path):
         prompt_builder=SimpleNamespace(),
         scratch_root=tmp_path / "scratch",
     )
+    sessions = create_session_service(
+        root=tmp_path / "sessions",
+        pricing=ModelPricingCatalog(),
+        token_counter=LocalTokenCounter(),
+    )
     factory = RegistryRunToolServicesFactory(
         registry=registry,
         settings=settings,
         hooks=hooks,
         diagnostics=diagnostics,
         cancellation_factory=Cancellation,
+        session_repository=sessions.repository,
         background_process_control=SimpleNamespace(),
         subagent_handler_factory=handlers,
     )
     context = AgentContext(
         working_dir=str(tmp_path),
         mode="agent",
+        event_handler=NullEventSink(),
         plan_service=SimpleNamespace(),
         permission_policy=SimpleNamespace(),
         skills=SimpleNamespace(configure_subagents=lambda **kw: None),
@@ -349,7 +369,7 @@ def test_run_tools_registration_uses_real_subagent_handler(tmp_path):
     assert services.executor.registry is not registry
 
 
-def test_onboarding_default_provider_keeps_service_not_provider_list(monkeypatch):
+def test_onboarding_activates_default_provider_with_provider_service(monkeypatch):
     """The old local name shadowed the service with a tuple and crashed CLI."""
     from necli.interfaces.cli.commands import onboarding
 

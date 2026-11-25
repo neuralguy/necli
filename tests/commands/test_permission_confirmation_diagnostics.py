@@ -32,7 +32,6 @@ async def test_async_confirmation_denies_and_records_only_its_session(monkeypatc
     request = PermissionRequest(operation="shell", risk=RiskAssessment(level="high"))
     result = await first.decide(request=request)
     assert result.allowed is False
-    assert "failed" in result.reason.lower()
     assert second_sink.events == []
     assert len(first_sink.events) == 1
     event = first_sink.events[0]

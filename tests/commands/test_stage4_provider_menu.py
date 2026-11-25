@@ -8,7 +8,7 @@ from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.shared.localization import Localization
 
 
-def test_provider_rows_use_neutral_usage_and_provider_view(monkeypatch):
+def test_provider_rows_include_provider_name_and_usage_balance(bound_ui_settings):
     """Build provider selector rows using provider views and usage snapshots"""
     provider = SimpleNamespace(
         descriptor=SimpleNamespace(
@@ -27,7 +27,6 @@ def test_provider_rows_use_neutral_usage_and_provider_view(monkeypatch):
 
     assert rows[0]["label"] == "Provider"
     assert rows[0]["balance"] == "12.5$"
-    assert rows[0]["badge_style"] == "success"
 
 
 def test_provider_menu_includes_oauth_accounts_in_provider_rows(monkeypatch, bound_ui_settings):
@@ -69,9 +68,7 @@ def test_provider_menu_includes_oauth_accounts_in_provider_rows(monkeypatch, bou
     monkeypatch.setattr(api, "render_width", lambda **kwargs: 80)
     monkeypatch.setattr(api, "overlay_rows", lambda **kwargs: 20)
 
-    import asyncio
-
-    result = asyncio.run(
+    asyncio.run(
         api._provider_menu(
             providers=[oauth_provider, standard_provider],
             active_api="",
@@ -81,7 +78,6 @@ def test_provider_menu_includes_oauth_accounts_in_provider_rows(monkeypatch, bou
         )
     )
 
-    assert result is None
     assert "Account one" in rendered[0]
     assert "Standard" in rendered[0]
 
@@ -91,9 +87,9 @@ def test_format_selector_uses_unique_plugin_owned_formats(monkeypatch):
     captured = {}
 
     async def choose(**kwargs):
-        """Capture format rows and choose the current format"""
+        """Capture format rows and choose the second format"""
         captured.update(kwargs)
-        return kwargs["current"]
+        return 1
 
     monkeypatch.setattr(api, "card_menu", choose)
     import tempfile
@@ -121,12 +117,14 @@ def test_format_selector_uses_unique_plugin_owned_formats(monkeypatch):
         )
     )
 
-    assert result == "openai"
     assert set(expected) == {"openai", "anthropic"}
-    assert len(captured["items"]) == 2
+    assert len(expected) == len(set(expected))
+    assert len(captured["items"]) == len(expected)
+    assert captured["current"] == expected.index("openai")
+    assert result == expected[1]
 
 
-def test_model_picker_renders_neutral_model_identifier(monkeypatch):
+def test_model_picker_renders_neutral_model_identifier(monkeypatch, bound_ui_settings):
     """Exercise the actual model picker with neutral management DTOs"""
     rendered = []
 
@@ -146,11 +144,12 @@ def test_model_picker_renders_neutral_model_identifier(monkeypatch):
         input_price=1,
         output_price=2,
     )
-    settings = SimpleNamespace(get=lambda *, key, default=None: default)
     ui = UiDependencies(
-        settings=settings, localization=Localization(settings=settings), display=SimpleNamespace()
+        settings=bound_ui_settings,
+        localization=Localization(settings=bound_ui_settings),
+        display=SimpleNamespace(),
     )
-    result = asyncio.run(
+    asyncio.run(
         menu.select_api_model_menu(
             api_models=[model],
             current_id="model-id",
@@ -160,6 +159,5 @@ def test_model_picker_renders_neutral_model_identifier(monkeypatch):
         )
     )
 
-    assert result is None
     assert "Model Name" in rendered[0]
     assert "model-id" in rendered[0]

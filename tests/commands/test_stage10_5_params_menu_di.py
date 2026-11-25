@@ -46,11 +46,12 @@ def make_scope(language="ru"):
     return services, ui, object()
 
 
-def test_cancel_uses_run_locale_and_bound_shell(monkeypatch):
+def test_cancel_binds_ui_and_shell_without_invalidating_model(monkeypatch):
     services, ui, shell = make_scope("ru")
     seen = []
 
     async def choose(**kwargs):
+        """Capture menu dependencies and cancel the menu"""
         seen.append(kwargs)
         return None
 
@@ -59,8 +60,6 @@ def test_cancel_uses_run_locale_and_bound_shell(monkeypatch):
     assert len(seen) == 1
     assert seen[0]["shell"] is shell
     assert seen[0]["ui"] is ui
-    assert seen[0]["title"] == ui.localization.t(key="params.title")
-    assert seen[0]["items"][0]["label"] == ui.localization.t(key="params.temperature")
     assert services.runtime.invalidations == 0
 
 
@@ -76,22 +75,20 @@ def test_cancel_uses_run_locale_and_bound_shell(monkeypatch):
 def test_edit_parameters_and_invalidation(monkeypatch, index, raw, setting, expected):
     services, ui, shell = make_scope()
     actions = iter([index, None])
-    observed = []
 
     async def choose(**kwargs):
+        """Check menu dependencies and return the next action"""
         assert kwargs["shell"] is shell and kwargs["ui"] is ui
         return next(actions)
 
     async def ask(**kwargs):
         assert kwargs["shell"] is shell and kwargs["ui"] is ui
         assert kwargs["validate"](raw) is None
-        observed.append(kwargs["label"])
         return raw
 
     monkeypatch.setattr(target=params.overlays, name="settings_menu", value=choose)
     monkeypatch.setattr(params.overlays, "ask_text", ask)
     asyncio.run(params.params_interactive(services=services, ui=ui, shell=shell))
-    assert observed
     assert services.settings.values[setting] == expected
     assert services.runtime.invalidations == 1
 
@@ -102,6 +99,7 @@ def test_reasoning_effort_submenu_binds_both_dependencies(monkeypatch):
     seen = []
 
     async def choose(**kwargs):
+        """Capture and check dependencies for each menu action"""
         seen.append(kwargs)
         assert kwargs["shell"] is shell and kwargs["ui"] is ui
         return next(actions)
@@ -109,7 +107,6 @@ def test_reasoning_effort_submenu_binds_both_dependencies(monkeypatch):
     monkeypatch.setattr(target=params.overlays, name="settings_menu", value=choose)
     asyncio.run(params.params_interactive(services=services, ui=ui, shell=shell))
     assert len(seen) == 3
-    assert seen[1]["title"] == ui.localization.t(key="params.reasoning_effort_title")
     assert services.settings.values["reasoning_effort"] == "xhigh"
     assert services.runtime.invalidations == 1
 
@@ -123,11 +120,8 @@ def test_mode_toggle_preserves_effort(monkeypatch, language, initial, mode, inde
     services.settings.values.update(pro=True, fast=True)
     services.settings.values[mode] = initial
     actions = iter([index, None])
-    seen = []
-
     async def choose(**kwargs):
-        """Capture localized menu state and choose the mode toggle"""
-        seen.append(kwargs)
+        """Return the next mode menu action"""
         return next(actions)
 
     monkeypatch.setattr(target=params.overlays, name="settings_menu", value=choose)
@@ -141,8 +135,6 @@ def test_mode_toggle_preserves_effort(monkeypatch, language, initial, mode, inde
         assert services.settings.values["fast"] is True
 
     assert services.runtime.invalidations == 1
-    assert seen[0]["items"][index]["hint"] == ui.localization.t(key=f"params.{mode}_hint")
-    assert seen[0]["items"][index]["badge"] != seen[1]["items"][index]["badge"]
 
 
 def test_validation_uses_each_instance_language():

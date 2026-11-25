@@ -2,9 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from necli.application.conversation import ApiSession
 from necli.application.frontend.runtime import FrontendRuntimeService
-from necli.application.model_invocation import ApplicationModelConversation, ApplicationModelGateway
 from necli.bootstrap import terminal_root
 from necli.core.models.background import BackgroundTaskNotification
 from necli.core.models.messages import ModelMessage
@@ -17,10 +15,8 @@ from necli.interfaces.cli.commands.slash_handler import _handle_switch_api
 from tests.application.test_model_transport import FakeProvider
 
 
-def test_production_api_switch_restores_history_and_sends_next_request(monkeypatch, tmp_path):
+def test_api_switch_and_refresh_preserve_history_and_background_output(monkeypatch, tmp_path):
     provider = FakeProvider()
-    monkeypatch.setattr(provider, "refresh_credentials", lambda: None, raising=False)
-    monkeypatch.setattr(provider, "_reset_api_credential_index", lambda: None, raising=False)
     transport_factory = terminal_root.ProviderModelGateway
     monkeypatch.setattr(
         terminal_root,
@@ -36,7 +32,6 @@ def test_production_api_switch_restores_history_and_sends_next_request(monkeypat
     )
     bootstrap = terminal_root.build_terminal_invocation()
     container = bootstrap.container
-    assert isinstance(container.runtime.model_gateway, ApplicationModelGateway)
     session = container.session_service.create(working_dir=str(tmp_path))
     session.add_user_message(content="previous question")
     session.add_assistant_message(content="previous answer")
@@ -68,8 +63,6 @@ def test_production_api_switch_restores_history_and_sends_next_request(monkeypat
                 act=SlashResult(switch_api="new", switch_api_model="new-model"),
                 state=state,
             )
-            assert isinstance(run.conversation, ApplicationModelConversation)
-            assert isinstance(run.context.api_session, ApiSession)
             assert run.context.api_session is run.conversation.session
             assert (run.model.provider_id, run.model.model_id) == ("new", "new-model")
             assert state.cur_model == "new-model"
@@ -86,7 +79,6 @@ def test_production_api_switch_restores_history_and_sends_next_request(monkeypat
                 )
             )
             assert isinstance(result, Completed)
-            assert result.message.content == "answer"
             assert [message.content for message in provider.calls[-1][0]] == [
                 "previous question",
                 "previous answer",

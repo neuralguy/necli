@@ -11,7 +11,7 @@ def _call(*, args: dict) -> ToolCall:
     return ToolCall(command="pptx", tool_name="pptx", args=args)
 
 
-def test_pptx_permission_assesses_image_paths(*, tmp_path: Path) -> None:
+def test_pptx_image_permissions_and_create_edit_operations(*, tmp_path: Path) -> None:
     """Check image resource classification and actual PPTX image handling."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()

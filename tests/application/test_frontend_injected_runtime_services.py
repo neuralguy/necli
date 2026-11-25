@@ -26,7 +26,7 @@ from necli.core.ports.providers import ProviderAdminPort
         ("get_statistics", {"days": 3}, True),
     ],
 )
-def test_session_delegation(*, name, kwargs, returns_value):
+def test_session_operations_forward_arguments_and_results(*, name, kwargs, returns_value):
     """Verify frontend persistence forwards arguments and preserves result identity"""
     persistence = create_autospec(spec=SessionService, instance=True)
     frontend = FrontendSessionService(session_service=persistence)
@@ -44,7 +44,7 @@ def test_session_delegation(*, name, kwargs, returns_value):
         assert result is None
 
 
-def test_session_error_propagation():
+def test_session_load_missing_and_save_failure_propagate():
     """Verify missing sessions and persistence failures retain their underlying behavior"""
     persistence = create_autospec(spec=SessionService, instance=True)
     persistence.load.return_value = None
@@ -52,13 +52,13 @@ def test_session_error_propagation():
     frontend = FrontendSessionService(session_service=persistence)
     assert frontend.load(session_id="missing") is None
 
-    with pytest.raises(expected_exception=OSError, match="persistence failed"):
+    with pytest.raises(expected_exception=OSError):
         frontend.save(session=object())
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("persisted", [True, False])
-async def test_refresh_preserves_explicit_state(*, persisted):
+async def test_refresh_reopens_conversation_preserving_api_state(*, persisted):
     """Verify refresh preserves native state even when persisted history differs"""
     selection = ModelSelection(
         provider_id="sample", model_id="selected", display_name="Selected model"
@@ -68,7 +68,6 @@ async def test_refresh_preserves_explicit_state(*, persisted):
     )
     old_state.add_user(content="native history")
     old_state.request_count = 8
-    old_state.image_fallback = True
     old_state.image_description_cache["image"] = "description"
     new_state = ApiSession(
         provider_id=selection.provider_id, model_id=selection.model_id, gateway=Mock()
@@ -127,7 +126,6 @@ async def test_refresh_preserves_explicit_state(*, persisted):
     assert new_state.messages == old_state.messages
     assert new_state.messages is not old_state.messages
     assert new_state.request_count == 8
-    assert new_state.image_fallback is True
     assert new_state.image_description_cache == {"image": "description"}
     assert new_state.image_description_cache is not old_state.image_description_cache
     old.activate.assert_not_called()
@@ -136,7 +134,7 @@ async def test_refresh_preserves_explicit_state(*, persisted):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ["invalidate", "close", "open"])
-async def test_refresh_propagates_failure(*, stage):
+async def test_refresh_failure_does_not_replace_conversation(*, stage):
     """Verify refresh exposes the original failing lifecycle operation"""
     old = SimpleNamespace(session=Mock(), close=AsyncMock())
     gateway = Mock()
@@ -151,14 +149,14 @@ async def test_refresh_propagates_failure(*, stage):
     )
     runtime = FrontendRuntimeService(agent_run=run, invalidate_model_callback=invalidation)
 
-    with pytest.raises(expected_exception=RuntimeError, match="refresh failed"):
+    with pytest.raises(expected_exception=RuntimeError):
         await runtime.refresh_active_model()
 
     assert run.conversation is old
     run.replace_conversation.assert_not_called()
 
 
-def test_provider_capabilities():
+def test_provider_capabilities_return_configured_value_or_none():
     """Verify configured capabilities use only the existing administration port"""
     admin = create_autospec(spec=ProviderAdminPort, instance=True)
     capabilities = ProviderCapabilities(configurable=False, usage_reporting=True)

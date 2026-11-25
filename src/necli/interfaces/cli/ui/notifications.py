@@ -148,7 +148,7 @@ class DesktopNotifications:
 
     def notify_turn_finished(self, *, elapsed: float | None, focused: bool, now: float, cancelled: bool = False, poll: bool = False) -> bool:
         """Schedule a completion notification when the turn passes all gates"""
-        if poll or self.background.running():
+        if cancelled or poll or self.background.running():
             return False
 
         if not notifications_enabled(settings=self.settings) or elapsed is None or elapsed < 60.0 or focused:
@@ -159,10 +159,7 @@ class DesktopNotifications:
 
         self.last_notify_monotonic = now
 
-        if cancelled:
-            body = self.localization.t(key="notifications.cancelled_body", time=self.localization.format_duration(seconds=elapsed))
-        else:
-            body = self.localization.t(key="notifications.done_body", time=self.localization.format_duration(seconds=elapsed))
+        body = self.localization.t(key="notifications.done_body", time=self.localization.format_duration(seconds=elapsed))
 
         _send_in_thread(title=_APP_NAME, body=body, diagnostics=self.diagnostics)
         return True

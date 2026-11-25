@@ -111,7 +111,7 @@ def descriptor(*, name="sample", always_enabled=False):
     )
 
 
-def test_service_uses_descriptor_catalog_and_settings():
+def test_service_enforces_always_enabled_tools_and_updates_settings():
     """Check listing and enabled configuration"""
     settings = FakeSettings()
     service = ToolService(
@@ -120,9 +120,9 @@ def test_service_uses_descriptor_catalog_and_settings():
         ),
         settings=settings,
     )
-    assert service.list_tools() == [
-        {"name": "required", "description": "First sentence", "enabled": True},
-        {"name": "zeta", "description": "First sentence", "enabled": False},
+    assert [(tool["name"], tool["enabled"]) for tool in service.list_tools()] == [
+        ("required", True),
+        ("zeta", False),
     ]
     assert not service.is_enabled(name="missing")
     assert not service.is_enabled(name="zeta")
@@ -158,7 +158,7 @@ def test_schemas_use_explicit_catalog_and_isolate_nested_mutation():
     ],
 )
 @pytest.mark.asyncio
-async def test_execution_lifecycle(*, allowed, blocked, raises, expected_status):
+async def test_execution_permissions_hooks_and_errors(*, allowed, blocked, raises, expected_status):
     """Check canonical execution, hooks, failures and denied calls"""
     ports = FakeLifecycle(allowed=allowed, blocked=blocked, raises=raises)
     service = ToolExecutionService(
@@ -200,7 +200,7 @@ async def test_execution_lifecycle(*, allowed, blocked, raises, expected_status)
         assert result.elapsed == 3.0
 
 
-def test_call_helpers_use_canonical_models():
+def test_native_call_conversion_and_repeat_detection():
     """Check call conversion and repetition identity"""
     calls = native_tool_calls_to_calls(
         native_calls=[

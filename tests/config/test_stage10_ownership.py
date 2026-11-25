@@ -1,8 +1,7 @@
 import importlib
 
 
-def test_config_defaults_stay_headless_and_preserve_ui_settings(tmp_path, monkeypatch) -> None:
-    """Check removed UI defaults remain available through caller-provided defaults"""
+def test_caller_defaults_are_replaced_by_stored_settings(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("NECLI_HOME", str(tmp_path))
     settings = importlib.import_module("necli.infrastructure.persistence.settings_store")
     monkeypatch.setattr(settings, "CONFIG_FILE", tmp_path / "config.json")

@@ -12,7 +12,7 @@ from necli.infrastructure.presets.filesystem import FilesystemAgentPresetReposit
 from necli.interfaces.cli.commands.menus import agents
 
 
-def test_service_uses_injected_repository() -> None:
+def test_service_delegates_preset_mutations_to_repository() -> None:
     """Delegate user role operations and execution configuration"""
     repository = Mock()
     service = AgentPresetService(repository=repository)
@@ -25,7 +25,7 @@ def test_service_uses_injected_repository() -> None:
 
 
 @pytest.mark.parametrize("name", ["verify", "audit"])
-def test_provider_roundtrip_and_other_settings(tmp_path, name):
+def test_provider_persists_through_settings_edits_and_can_be_cleared(tmp_path, name):
     """Preserve provider selections across persistence and unrelated settings edits"""
     repository = FilesystemAgentPresetRepository(directory=tmp_path / "agents")
 
@@ -56,7 +56,7 @@ async def test_model_menu_persists_selected_provider_for_duplicate_ids(tmp_path,
     assert (service.load(name="scout").provider, service.load(name="scout").model) == (None, None)
 
 
-def test_filesystem_profile_crud(tmp_path: Path) -> None:
+def test_filesystem_profile_create_configure_and_remove(tmp_path: Path) -> None:
     """Persist user instructions and independent execution settings"""
     repository = FilesystemAgentPresetRepository(directory=tmp_path / "agents")
     profile = repository.create(name="audit", description="Review", body="Check API", base="verify", model="main", effort="high", tools=("read", "shell"))
@@ -92,19 +92,7 @@ def test_system_settings_do_not_change_instructions(tmp_path: Path) -> None:
 
 
 
-
-@pytest.mark.asyncio
-async def test_verify_menu_only_has_execution_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Expose model, effort and tools without an automatic review limit"""
-    service = AgentPresetService(repository=FilesystemAgentPresetRepository(directory=tmp_path / "agents"))
-    menu = AsyncMock(return_value=None)
-    monkeypatch.setattr(target=agents, name="card_menu", value=menu)
-    ui = SimpleNamespace(localization=SimpleNamespace(t=lambda *, key: key))
-    await agents._preset_detail_menu(preset=service.load(name="verify"), service=service, tools=Mock(), services=Mock(), shell=Mock(), ui=ui)
-    assert [item["label"] for item in menu.call_args.kwargs["items"]] == ["presets.model_prompt", "params.reasoning_effort_title", "presets.tools"]
-
-
-def test_normalization(tmp_path: Path) -> None:
+def test_profile_metadata_and_instructions_are_normalized(tmp_path: Path) -> None:
     """Normalize multiline metadata and trim profile instructions"""
     repository = FilesystemAgentPresetRepository(directory=tmp_path / "agents")
     profile = repository.create(name="builder", description="multi\nline", body="  body  ", model="  main \n")
@@ -125,7 +113,7 @@ def test_unsafe_or_system_profile_creation_is_rejected(tmp_path: Path, name: str
     assert all(preset.system for preset in service.list())
 
 
-def test_composition_uses_data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bootstrap_persists_profiles_in_data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Compose persistent user roles and always-available system roles"""
     monkeypatch.setattr(target=preset_filesystem, name="BASE_DIR", value=tmp_path)
     service = create_preset_service()

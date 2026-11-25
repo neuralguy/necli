@@ -1,12 +1,10 @@
 from contextlib import nullcontext
 from dataclasses import replace
-from io import StringIO
 from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from rich.console import Console
 
 from necli.application.agent.subagents.specs import build_subagent_task_specs
 from necli.application.workspace_context import use_working_dir
@@ -21,10 +19,6 @@ from necli.infrastructure.tools.finish import TOOL as FINISH
 from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegistry
 from necli.infrastructure.tools.subagent import TOOL as SUBAGENT
-from necli.interfaces.cli.ui.agent import tool_view
-from necli.interfaces.cli.ui.agent.presenter import RichAgentPresenter
-from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
-from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 
 
 @pytest.fixture
@@ -246,21 +240,13 @@ def test_required_null_is_not_removed():
 
 
 @pytest.mark.asyncio
-async def test_invalid_subagent_renders_error_on_second_row(runtime, monkeypatch, bound_ui_settings):
-    """Render schema rejection through the actual executor and terminal presenter"""
+async def test_invalid_subagent_emits_finished_without_dispatch(runtime):
+    """Publish schema rejection without starting tool execution"""
     runtime.registry.register(tool=SUBAGENT)
     runtime.executor.mode = AgentMode.SWARM
-    projection = CliAgentProjection()
-    ui, _ = tool_view._render_dependencies()
-    assert ui.settings is bound_ui_settings
-    presenter = RichAgentPresenter(projection=projection, shell=SimpleNamespace(), ui=ui, processes=object())
-    runtime.events.emit.side_effect = presenter.emit
-    rendered = []
-    monkeypatch.setattr(target=tool_view, name="print_block", value=lambda *, renderable: rendered.append(renderable))
     call = ToolCall(tool_name="subagent", command="", args={"phases": []}, id="invalid-subagent")
 
-    with use_cli_projection(projection=projection):
-        result = await runtime.executor.execute(call=call, working_directory=runtime.directory)
+    result = await runtime.executor.execute(call=call, working_directory=runtime.directory)
 
     assert result.status == "error"
     runtime.events.emit.assert_called_once()
@@ -268,15 +254,9 @@ async def test_invalid_subagent_renders_error_on_second_row(runtime, monkeypatch
     assert isinstance(event, ToolFinished)
     assert event.result is result
     assert event.elapsed_seconds == 0.0
-    assert len(rendered) == 1
-    console = Console(file=StringIO(), width=240)
-    rows = "".join(segment.text for segment in console.render(renderable=rendered[0])).splitlines()
-    assert "subagent" in rows[0].lower()
-    assert rows[1].startswith("  ⎿ Invalid arguments for subagent at $.phases:")
     runtime.permissions.decide.assert_not_called()
     runtime.hooks.run.assert_not_called()
     runtime.binding.assert_not_called()
-    assert projection.subagents == {}
 
 
 @pytest.mark.asyncio

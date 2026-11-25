@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def test_read_handler_rejects_legacy_excel_formats_without_openpyxl(tmp_path: Path, monkeypatch) -> None:
+def test_read_rejects_unsupported_excel_formats_without_parsing(tmp_path: Path, monkeypatch) -> None:
     """Unsupported Excel formats fail clearly without invoking the xlsx parser."""
     from necli.application.workspace_context import use_working_dir
     from necli.core.models.tools import ToolCall
@@ -29,8 +29,7 @@ def test_read_handler_rejects_legacy_excel_formats_without_openpyxl(tmp_path: Pa
             assert "convert" in result.output and ".xlsx" in result.output
 
 
-def test_installed_excel_parser_still_reads_workbooks(tmp_path: Path) -> None:
-    """Delayed import must not break actual openpyxl-backed file handling."""
+def test_read_extracts_cells_from_xlsx_and_xlsm_workbooks(tmp_path: Path) -> None:
     from openpyxl import Workbook
 
     from necli.application.workspace_context import use_working_dir

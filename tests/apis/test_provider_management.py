@@ -1,7 +1,6 @@
 from types import SimpleNamespace
 
 from necli.application.model_routes import ModelRouteResolver
-from necli.application.providers.service import ProviderService
 from necli.bootstrap.providers import create_provider_services
 from necli.core.models.provider_definitions import ApiModelInfo, ApiProviderDefinition
 from necli.core.models.providers import (
@@ -13,8 +12,8 @@ from necli.core.models.providers import (
 from necli.infrastructure.providers.config import ApiConfiguration
 
 
-def test_route_resolver_uses_provider_views():
-    """Assert route resolution validates neutral model IDs and uses display labels"""
+def test_configured_helper_route_resolves_provider_model():
+    """Assert the configured helper route resolves the provider model."""
     model = ModelConfigurationView(
         provider_id="p",
         model_id="m",
@@ -54,7 +53,6 @@ def test_route_resolver_uses_provider_views():
     resolver = ModelRouteResolver(settings=settings, providers=Providers())
 
     assert resolver.configured_route(kind="helper").model_id == "m"
-    assert resolver.route_label(kind="helper") == "Provider / Model"
 
 
 def _service_bundle(tmp_path):

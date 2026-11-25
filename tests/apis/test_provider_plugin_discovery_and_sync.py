@@ -11,7 +11,7 @@ from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.provider_plugins import ProviderPlugin
 
 
-class TestSettings:
+class DefaultSettings:
     """Supply configuration defaults without a process-global settings store."""
 
     def get(self, *, key, default=None):
@@ -24,7 +24,7 @@ def provider_bundle(tmp_path):
     """Create one isolated provider composition per test."""
     return create_provider_services(
         configuration=ApiConfiguration(file=tmp_path / "apis.json"),
-        settings=TestSettings(),
+        settings=DefaultSettings(),
         definitions_directory=tmp_path / "definitions",
     )
 
@@ -203,7 +203,7 @@ def test_compatible_http_catalogs(provider_service, monkeypatch, local):
 
     if local:
         assert requests[0].url.path == "/api/tags"
-        assert models[0].display_name == "local-model (1.0GB)"
+        assert models[0].model_id == "local-model"
     else:
         assert requests[0].url.path == "/v1/models"
         assert models[0].input_price == 3.0
@@ -309,7 +309,7 @@ def test_chatgpt_sync_repairs_default(provider_service, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_sync_from_running_event_loop(provider_service, provider_bundle):
+async def test_discovery_from_running_event_loop(provider_service, provider_bundle):
     """Execute a plugin catalog without nesting the caller event loop"""
 
     async def discover(*, definition):
@@ -352,11 +352,11 @@ def test_chatgpt_hooks_are_composition_scoped(tmp_path, monkeypatch):
     first_config = ApiConfiguration(file=tmp_path / "first.json")
     second_config = ApiConfiguration(file=tmp_path / "second.json")
     first = create_provider_services(
-        configuration=first_config, settings=TestSettings(), definitions_directory=tmp_path / "defs"
+        configuration=first_config, settings=DefaultSettings(), definitions_directory=tmp_path / "defs"
     )
     second = create_provider_services(
         configuration=second_config,
-        settings=TestSettings(),
+        settings=DefaultSettings(),
         definitions_directory=tmp_path / "defs",
     )
 

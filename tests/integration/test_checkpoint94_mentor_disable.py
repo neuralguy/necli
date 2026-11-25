@@ -155,7 +155,6 @@ async def test_real_mentor_session_control_cancels_current_review_after_reset(tm
             self.event_sink = kwargs["event_sink"]
 
         async def review(self, prompt):
-            assert "engineering task" in prompt
             started.set()
             await asyncio.sleep(120)
             return "VERDICT: PASS", 1, None

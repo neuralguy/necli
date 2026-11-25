@@ -47,11 +47,13 @@ def test_independent_queue_localization_tracks_owned_settings():
         queue.submit_user("first")
         queue.submit_user("second")
 
-    assert russian.status_text() == "в очереди 1"
-    assert english.status_text() == "queued 1"
+    russian_status = russian.status_text()
+    english_status = english.status_text()
+    assert russian_status and english_status
+    assert russian_status != english_status
     ru.set_value(key="language", value="en")
-    assert russian.status_text() == "queued 1"
-    assert english.status_text() == "queued 1"
+    assert russian.status_text() == english_status
+    assert english.status_text() == english_status
 
 
 def test_failing_change_callback_records_diagnostics_without_crashing_queue():

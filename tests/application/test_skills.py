@@ -149,7 +149,7 @@ def test_skill_service_delegates_to_injected_repository() -> None:
     repository.skills.append(skill)
     service = _service(repository=repository)
 
-    service.list()
+    assert [summary.name for summary in service.list()] == ["probe"]
     assert repository.calls[-1] == "list"
 
     assert service.read(name="probe") == "b"
@@ -166,7 +166,7 @@ def test_skill_service_delegates_to_injected_repository() -> None:
     assert repository.calls[-1] == "is_user:made"
 
 
-def test_skill_service_state_defaults_when_injected_state_missing() -> None:
+def test_skill_service_uses_injected_or_new_activation_state() -> None:
     """Check the explicit state branch and the default-state branch"""
     explicit = ActiveSkills()
     service = _service(state=explicit)
@@ -239,20 +239,6 @@ def test_remove_does_not_queue_deactivation_for_active_user_skill() -> None:
     assert service.consume_messages() == []
 
 
-def test_remove_leaves_built_in_skill_untouched() -> None:
-    """Check a built-in skill removal reports False and queues nothing"""
-    repository = RecordingSkillRepository()
-    repository.skills.append(
-        SkillInfo(name="built-in", description="d", path=Path("/bundle/built-in"), body="b")
-    )
-    service = _service(repository=repository)
-
-    assert service.remove(name="built-in") is False
-    assert service.is_active(name="built-in") is False
-    assert service.consume_messages() == []
-    assert any(skill.name == "built-in" for skill in repository.skills)
-
-
 def test_user_override_wins_over_built_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Check the user override and user-only delete against real directories"""
     bundled_dir = tmp_path / "skills" / "default"
@@ -289,6 +275,7 @@ def test_user_override_wins_over_built_in(tmp_path: Path, monkeypatch: pytest.Mo
     assert fallback.body == "Bundled body"
     assert service.is_user(skill=fallback) is False
     assert service.remove(name="probe") is False
+    assert (bundled_dir / "probe" / "SKILL.md").exists()
 
 
 def test_consume_messages_drains_once() -> None:

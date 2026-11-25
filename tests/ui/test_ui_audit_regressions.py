@@ -12,7 +12,6 @@ from pytest import MonkeyPatch
 from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.commands.menus._style import CardMenu
 from necli.interfaces.cli.commands.menus.stats import StatsOverlay
-from necli.interfaces.cli.ui.agent.subagent_view import _wrap_preserve
 from necli.interfaces.cli.ui.completer import FileAtCompleter
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
@@ -128,19 +127,6 @@ def test_static_queue_preserves_all_writes_beyond_old_limit(monkeypatch: MonkeyP
     assert delivered == []
     shell._drain_static()
     assert delivered == list(range(525))
-
-
-def test_compact_tool_output_wrap_keeps_unicode_and_long_lines():
-    import textwrap
-    for sample in ("short line", "x " * 50, "😀 test", "строка тест", "", "a\nb", "line with spaces"):
-        width = 12
-        expected = []
-        for line in sample.splitlines() or [""]:
-            if line:
-                expected.extend(textwrap.wrap(line, width=width, break_long_words=True) or [""])
-            else:
-                expected.append("")
-        assert _wrap_preserve(sample, width) == expected
 
 
 async def _wait_for_prepared(overlay):

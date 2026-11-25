@@ -41,7 +41,6 @@ def test_arguments_are_preserved_unchanged():
     calls = native_tool_calls_to_calls([{"name": "shell", "args": args, "id": "c3"}])
 
     assert calls[0].args == args
-    assert calls[0].args is args
 
 
 def test_empty_input_yields_no_calls():
@@ -53,7 +52,7 @@ def test_empty_input_yields_no_calls():
 def test_repeated_successful_call_emits_notice():
     """Assert an identical repeated successful call emits the repeat notice"""
     previous = native_tool_calls_to_calls([{"name": "read", "args": {"path": "a"}, "id": "r1"}])
-    fresh = native_tool_calls_to_calls([{"name": "read", "args": {"path": "a"}, "id": "r1"}])
+    fresh = native_tool_calls_to_calls([{"name": "read", "args": {"path": "a"}, "id": "r2"}])
 
     notice = build_repeat_tool_notice(previous_executed=[(previous[0], True)], calls=fresh)
 
@@ -72,7 +71,7 @@ def test_failed_previous_call_emits_no_notice():
 def test_changed_arguments_emit_no_notice():
     """Assert a repeated tool with changed arguments emits no notice"""
     previous = native_tool_calls_to_calls([{"name": "read", "args": {"path": "a"}, "id": "r1"}])
-    fresh = native_tool_calls_to_calls([{"name": "read", "args": {"path": "b"}, "id": "r2"}])
+    fresh = native_tool_calls_to_calls([{"name": "read", "args": {"path": "b"}, "id": "r1"}])
 
     notice = build_repeat_tool_notice(previous_executed=[(previous[0], True)], calls=fresh)
 

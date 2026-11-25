@@ -1188,7 +1188,17 @@ async def select_api_model_menu(
         }
         metadata_width = sum(widths) + len("   ") * (len(headers) - 1)
         columns_visible = inner - metadata_width - 2 >= 24
-        name_width = max(cell_width(s=model.display_name or model.model_id) for model in api_models)
+        labels = {}
+
+        for pos, orig in enumerate(order):
+            label = api_models[orig].display_name or api_models[orig].model_id
+
+            if pos < pinned_count:
+                label = f"{label} ({api_models[orig].provider_id})"
+
+            labels[pos] = label
+
+        name_width = max((cell_width(s=label) for label in labels.values()), default=0)
         table_width = name_width + 2 + 5 + metadata_width + 8
         provider_width = max((cell_width(s=group) + 2 for group in groups), default=0)
         width = min(width, max(table_width, provider_width) + 4)
@@ -1224,18 +1234,21 @@ async def select_api_model_menu(
             if orig not in action_indices:
                 details = pad(s=metadata[orig], width=metadata_width) + "  "
 
+            gap = 5
+
             if not columns_visible:
                 details = ""
+                gap = 2
 
             right = f"{details}{active}  "
 
-            label = name or mid
+            label = labels[pos]
 
             if orig not in action_indices:
                 label = "  " + label
 
-            label = cell(value=label, width=max(1, inner - cell_width(s=right) - 8))
-            content.append(row(label=label, right=right, right_role="dim_text", selected=pos == sel, width=inner, indent=0, gap=5, settings=settings))
+            label = cell(value=label, width=max(1, inner - cell_width(s=right) - gap - 3))
+            content.append(row(label=label, right=right, right_role="dim_text", selected=pos == sel, width=inner, indent=0, gap=gap, settings=settings))
 
         return catalog_frame(
             title=title or translate(key="menu.model_title"),

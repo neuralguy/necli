@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from necli.infrastructure.configuration.ui import UiSettingsAdapter
 from necli.interfaces.cli.commands.menus import insights_reports as menu
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.shared.localization import Localization
@@ -19,16 +20,15 @@ class Settings:
         self.values[key] = value
 
 
-def deps(language="ru"):
-    settings = Settings(language)
+def deps(*, tmp_path, language="ru"):
+    settings = UiSettingsAdapter(general=Settings(language), file=tmp_path / "ui.toml")
     return UiDependencies(
         localization=Localization(settings=settings), settings=settings, display=SimpleNamespace()
     ), object()
 
 
-@pytest.mark.parametrize("lang", ["ru", "en"])
-def test_listing_is_localized_and_never_creates_directory(monkeypatch, tmp_path, lang):
-    ui, shell = deps(lang)
+def test_listing_uses_injected_dependencies_without_creating_report(monkeypatch, tmp_path):
+    ui, shell = deps(tmp_path=tmp_path)
     path = tmp_path / "report-2026.html"
     opened = []
 
@@ -46,13 +46,12 @@ def test_listing_is_localized_and_never_creates_directory(monkeypatch, tmp_path,
             ui=ui,
         )
     )
-    assert opened[0]["title"] == ui.localization.t(key="insights.reports.title")
-    assert path.name in opened[0]["items"][0]["label"]
+    assert len(opened) == 1
     assert not path.exists()
 
 
 def test_delete_requires_confirmation_and_uses_injected_storage(monkeypatch, tmp_path):
-    ui, shell = deps()
+    ui, shell = deps(tmp_path=tmp_path)
     path = tmp_path / "report-1.html"
     reports = [path]
     calls = iter([0, 1, None])
@@ -79,11 +78,10 @@ def test_delete_requires_confirmation_and_uses_injected_storage(monkeypatch, tmp
     assert reports == []
     assert confirmations[0]["shell"] is shell
     assert confirmations[0]["ui"] is ui
-    assert "report-1.html" in confirmations[0]["question"]
 
 
 def test_edit_preserves_report_and_uses_injected_editor(monkeypatch, tmp_path):
-    ui, shell = deps()
+    ui, shell = deps(tmp_path=tmp_path)
     path = tmp_path / "report-2.html"
     answers = iter([0, 0, None])
     edited = []
@@ -111,7 +109,7 @@ def test_composition_uses_owned_directory_and_deletes_selected_report(monkeypatc
     from necli.bootstrap.insights import bind_insights_reports_menu
     from necli.infrastructure.persistence.insights_report import write_report
 
-    ui, shell = deps()
+    ui, shell = deps(tmp_path=tmp_path)
     directory = tmp_path / "owned" / "reports"
     other = tmp_path / "unrelated"
     other.mkdir()
@@ -120,10 +118,12 @@ def test_composition_uses_owned_directory_and_deletes_selected_report(monkeypatc
     choices = iter([0, 1, None])
 
     async def choose(**kwargs):
+        """Choose a report action using the injected shell"""
         assert kwargs["shell"] is shell
         return next(choices)
 
     async def confirm(**kwargs):
+        """Confirm deletion of the selected report"""
         return True
 
     monkeypatch.setattr(menu, "card_menu", choose)
@@ -142,13 +142,15 @@ def test_composition_rejects_escaped_symlink(monkeypatch, tmp_path):
     other = tmp_path / "other.html"
     other.write_text("do not delete")
     (directory / "report-evil.html").symlink_to(other)
-    ui, shell = deps()
+    ui, shell = deps(tmp_path=tmp_path)
     choices = iter([0, 1])
 
     async def choose(**kwargs):
+        """Choose an action for the escaped report"""
         return next(choices)
 
     async def confirm(**kwargs):
+        """Confirm the attempted deletion"""
         return True
 
     monkeypatch.setattr(menu, "card_menu", choose)

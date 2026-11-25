@@ -54,7 +54,7 @@ def execution(*, tmp_path, policy, handler=None):
 
     async def create(*, call):
         """Write a requested file through the explicitly bound directory"""
-        observed.append((context.working_dir, context.tool_cancel_scope))
+        observed.append(context.tool_cancel_scope)
         Path(context.working_dir, call.args["path"]).write_text(
             data=call.args["content"], encoding="utf-8"
         )
@@ -172,8 +172,7 @@ async def test_execution_events_effects_and_directory(tmp_path):
         )
 
     assert turn.state is TurnState.EXECUTING_TOOLS
-    assert observed[0][0] == str(tmp_path)
-    assert observed[0][1] is not None
+    assert observed[0] is not None
     assert context.tool_cancel_scope is None
     assert context.step_tracker.files_changed == {"tracked.txt"}
     assert context.step_tracker.files_used == {"tracked.txt"}

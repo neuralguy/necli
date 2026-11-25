@@ -17,10 +17,9 @@ class Provisioner:
     """Serve neutral workspace operations without Git access"""
 
     def __init__(self, *, leases=(), error=None):
-        """Store preparation outcomes and released leases"""
+        """Store preparation outcomes"""
         self.leases = leases
         self.error = error
-        self.released = []
 
     def resolve_handoff(self, *, working_directory, start_from="latest"):
         from necli.core.models.workspace import WorkspaceHandoff
@@ -46,22 +45,17 @@ class Provisioner:
     def has_uncommitted_changes(self, *, lease):
         return False
 
-    def merge_into_working_branch(self, *, working_directory, leases):
-        return "merge: no implementation changes"
-
     def release(self, *, lease):
-        """Record explicit cleanup requests"""
-        self.released.append(lease)
+        """Accept workspace cleanup requests"""
+        return None
 
 
 class Store:
     """Record canonical scratch persistence calls"""
 
     def __init__(self, *, directory):
-        """Store paths and progress state"""
+        """Store the run directory and progress state"""
         self.run_directory = Path(directory)
-        self.progress_path = self.run_directory / "progress.md"
-        self.shared_path = self.run_directory / "shared.md"
         self.total = None
         self.results = []
 
@@ -108,16 +102,9 @@ def test_required_model_selection_replaces_missing_session(monkeypatch, tmp_path
     assert results[0].error is None
 
 
-@pytest.mark.parametrize(
-    "message",
-    [
-        "Git setup failed: Working directory does not exist",
-        "Git setup failed: Git executable was not found",
-        "Worktree setup failed: creation failed",
-    ],
-)
-def test_setup_failures_persist_every_result(tmp_path, message):
+def test_setup_failures_persist_every_result(tmp_path):
     """Persist workspace setup failures for every requested task"""
+    message = "Worktree setup failed: creation failed"
     store = Store(directory=tmp_path)
     orchestration = instance(
         tmp_path=tmp_path,

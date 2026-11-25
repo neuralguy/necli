@@ -109,7 +109,7 @@ def test_buffer_retains_bounded_recent_history():
     assert len(restored.response_history) <= MAX_RESPONSE_HISTORY
 
 
-def test_usage_sequence_is_unique_across_model_loop_restarts(monkeypatch, tmp_path):
+def test_usage_sequence_is_unique_across_model_loop_restarts(tmp_path):
     """Nudge loops restart kernel iteration numbers, not usage accounting IDs."""
     root, provisioner = repository(tmp_path)
     orchestrator = _orchestrator(root, provisioner, tmp_path)

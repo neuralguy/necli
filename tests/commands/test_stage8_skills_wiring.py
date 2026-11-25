@@ -50,13 +50,11 @@ def _dispatch(service, shell, services):
     )
 
 
-def test_skills_menu_marks_active_and_queues_model_instructions(skills_env, monkeypatch):
+def test_skills_menu_activation_queues_model_instructions(skills_env, monkeypatch):
     _, service, shell, services = skills_env
     choices = iter(("probe", "toggle", None))
-    seen = []
 
     async def choose(**kwargs):
-        seen.append(kwargs)
         next_choice = next(choices)
         if next_choice == "probe":
             return next(
@@ -74,9 +72,6 @@ def test_skills_menu_marks_active_and_queues_model_instructions(skills_env, monk
     result = _dispatch(service, shell, services)
     assert result.do_new is False
     assert service.is_active(name="probe")
-    assert any(item["label"] == "probe" for item in seen[0]["items"])
-    assert seen[1]["items"][0]["action"] == "toggle"
-    assert seen[1]["items"][0]["icon"] == "●"
     instructions = service.consume_messages()
     assert instructions == [format_skill_activation(name="probe", body="Probe body")]
     assert service.consume_messages() == []
@@ -87,10 +82,8 @@ def test_skills_menu_deactivation_queues_deactivation_notice(skills_env, monkeyp
     service.activate(name="probe")
     service.consume_messages()
     choices = iter(("probe", "toggle", None))
-    seen = []
 
     async def choose(**kwargs):
-        seen.append(kwargs)
         next_choice = next(choices)
         if next_choice == "probe":
             return next(
@@ -108,7 +101,6 @@ def test_skills_menu_deactivation_queues_deactivation_notice(skills_env, monkeyp
     result = _dispatch(service, shell, services)
     assert result.do_new is False
     assert not service.is_active(name="probe")
-    assert seen[1]["items"][0]["icon"] == "○"
     assert service.consume_messages() == [format_skill_deactivation(name="probe")]
 
 

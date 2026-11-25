@@ -1,15 +1,15 @@
 from types import SimpleNamespace
 
 
-def test_frontend_composition_requires_owned_persistence_and_invalidation():
-    """No ambient session factory or provider singleton may be imported."""
+def test_frontend_runtime_uses_supplied_session_service_and_invalidation():
+    """Wire the supplied session service and model invalidation callback"""
     from necli.bootstrap.frontend import create_frontend_runtime
 
     run = SimpleNamespace(session_service=object())
     invalidated = []
 
     def callback():
-        """Record frontend invalidation"""
+        """Record model invalidation"""
         invalidated.append(True)
 
     runtime, sessions = create_frontend_runtime(
@@ -24,8 +24,8 @@ def test_frontend_composition_requires_owned_persistence_and_invalidation():
     assert sessions.invalidate_model_callback is callback
 
 
-def test_frontend_composition_rejects_missing_explicit_owner():
-    """Missing persistence is a wiring error, not a reason to fetch globals."""
+def test_frontend_runtime_requires_session_service_and_invalidation_callback():
+    """Require the frontend runtime dependencies"""
     import pytest
 
     from necli.bootstrap.frontend import create_frontend_runtime
@@ -34,8 +34,8 @@ def test_frontend_composition_rejects_missing_explicit_owner():
         create_frontend_runtime(agent_run=object())
 
 
-def test_application_container_builds_frontend_bundle_with_one_owner():
-    """Provider, persistence, background and factory are wired at necli.bootstrap."""
+def test_container_wires_frontend_services_to_supplied_dependencies():
+    """Compose frontend services with the supplied dependencies"""
     from necli.application.frontend.dependencies import FrontendServices
     from necli.bootstrap.container import ApplicationContainer
 

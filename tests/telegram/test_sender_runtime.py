@@ -5,10 +5,11 @@ import pytest
 
 from necli.application.agent.stream import LiveStream
 from necli.core.models.agent_events import ModelResponseReceived, StreamChunkReceived
+from necli.interfaces.telegram.bridge import split_html_for_telegram
 from necli.interfaces.telegram.event_mirror import format_assistant
 from necli.interfaces.telegram.presenter import TelegramEventHandler
 from necli.interfaces.telegram.projection import TelegramProjection
-from tests.telegram.test_transport_output_regression import start_with_handler
+from tests.telegram.test_transport_output import start_with_handler
 
 
 class FakeBot:
@@ -77,10 +78,12 @@ async def test_sender_stream_snapshots_and_long_final(monkeypatch, cancelled):
     text = ('alpha & beta < gamma > delta\n' * 600)
     handler.emit(event=ModelResponseReceived(text=text, cancelled=cancelled))
     await bridge.stop()
-    from chatgpt_md_converter.html_splitter import split_html_for_telegram
-    expected = format_assistant(text=text, cancelled=cancelled, settings=bridge.services.settings)
-    assert list(bot.messages.values()) == split_html_for_telegram(text=expected)
-    assert ('Interrupted' in ''.join(bot.messages.values())) == cancelled
+    formatted = format_assistant(text=text, cancelled=cancelled, settings=bridge.services.settings)
+    assert formatted is not None
+    chunks = list(bot.messages.values())
+    assert chunks == split_html_for_telegram(text=formatted)
+    assert ('[Interrupted]' in ''.join(chunks)) is cancelled
+    assert 'first second' not in ''.join(chunks)
     assert len(bot.sends) > 1
     assert all(len(chunk) <= 4096 for chunk in bot.messages.values())
     assert not any(event['event_name'] == 'telegram.send_queue.drain_failed' for event in bridge.diagnostics.events)

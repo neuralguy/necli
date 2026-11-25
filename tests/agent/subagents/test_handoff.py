@@ -36,9 +36,6 @@ def test_separate_swarm_runs_resume_latest_without_changing_checkout(monkeypatch
     seen = []
 
     async def scripted(agent):
-        if agent.role == "scout":
-            return "FINDINGS\nLocated files\nCODE\nIMPORTS\nnone", []
-
         directory = Path(agent.working_dir)
         run = agent.run_id
         if agent.role == 'implement':

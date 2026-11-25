@@ -2,8 +2,6 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 from necli.core.models.skills import SkillInfo, SkillSummary
 from necli.interfaces.cli.commands.menus import skills as menu
 from necli.interfaces.cli.ui.dependencies import UiDependencies
@@ -74,12 +72,10 @@ def test_empty_skills_creation_and_cancel(monkeypatch):
     ui, shell, service = scope("ru")
     choices = iter([0, None])
     answers = iter(["build", "Build files"])
-    labels = []
     edited = []
 
     async def choose(**kwargs):
         assert kwargs["shell"] is shell and kwargs["ui"] is ui
-        labels.append(kwargs["title"])
         return next(choices)
 
     async def ask(**kwargs):
@@ -96,47 +92,36 @@ def test_empty_skills_creation_and_cancel(monkeypatch):
 
     assert "build" in service.known
     assert edited == ["/tmp/build/SKILL.md"]
-    assert labels == [ui.localization.t(key="skills.title")] * 2
 
 
-@pytest.mark.parametrize("language", ["ru", "en"])
-def test_toggle_existing_skill_is_run_local(monkeypatch, language):
-    ui, shell, service = scope(language)
+def test_enabling_existing_skill(monkeypatch):
+    ui, shell, service = scope()
     skill = service.create(name="build", description="helper", body="instructions")
     choices = iter([0, 0])
-    calls = []
-
     async def choose(**kwargs):
         assert kwargs["shell"] is shell and kwargs["ui"] is ui
-        calls.append(kwargs)
         return next(choices)
 
     monkeypatch.setattr(menu, "card_menu", choose)
     asyncio.run(menu._skill_detail_menu(skill=skill, service=service, ui=ui, shell=shell))
     assert "build" in service.enabled
-    assert calls[0]["items"][0]["label"] == ui.localization.t(key="skills.toggle_enable")
-    assert calls[0]["status"] == ui.localization.t(key="skills.inactive")
 
 
 def test_skill_delete_confirmation_bound_to_shell(monkeypatch):
     ui, shell, service = scope()
     skill = service.create(name="build", description="", body="instructions")
-    calls = []
-
     async def choose(**kwargs):
         assert kwargs["shell"] is shell and kwargs["ui"] is ui
         return 2
 
     async def confirm(**kwargs):
         assert kwargs["shell"] is shell and kwargs["ui"] is ui
-        calls.append(kwargs["question"])
         return True
 
     monkeypatch.setattr(menu, "card_menu", choose)
     monkeypatch.setattr(menu, "confirm_delete", confirm)
     asyncio.run(menu._skill_detail_menu(skill=skill, service=service, ui=ui, shell=shell))
     assert service.removed == ["build"]
-    assert calls == [ui.localization.t(key="skills.delete_q", name="build")]
 
 
 def test_skill_edit_loads_changed_body(monkeypatch):

@@ -37,11 +37,12 @@ class Updates:
         return True, ""
 
 
-def invocation(language):
+def invocation(*, language, settings):
     class Shell:
         def __init__(self):
             self.messages = []
             self.ui = SimpleNamespace(
+                settings=settings,
                 localization=SimpleNamespace(
                     t=lambda *, key, **kw: f"{language}:{key}:{kw.get('short', '')}"
                 )
@@ -53,11 +54,9 @@ def invocation(language):
     return Shell(), Diagnostics()
 
 
-@pytest.mark.parametrize(
-    "choice,expected", [(None, None), (1, None), (2, "abc123456"), (0, "updated")]
-)
-def test_update_choices_are_run_local(monkeypatch, choice, expected):
-    shell, _ = invocation("en")
+@pytest.mark.parametrize("choice", [None, 1, 2, 0])
+def test_update_choice_applies_skips_or_dismisses(monkeypatch, choice, bound_ui_settings):
+    shell, _ = invocation(language="en", settings=bound_ui_settings)
     seen = []
     updates = Updates()
     info = UpdateInfo(available=True, branch="main", remote_sha="abc123456", commits=["Fix issue"])
@@ -69,26 +68,20 @@ def test_update_choices_are_run_local(monkeypatch, choice, expected):
     monkeypatch.setattr(update_ui, "select_menu", select_menu)
     asyncio.run(update_ui.offer_update(info, shell=shell, ui=shell.ui, updates=updates))
     assert seen[0][0] is shell and seen[0][1] is shell.ui
-    assert [item["label"] for item in seen[0][2]] == [
-        "en:update.apply:",
-        "en:update.skip:",
-        "en:update.skip_next:",
-    ]
-    assert seen[0][3] == "en:update.available:abc1234"
-    assert shell.messages[0] == "  · Fix issue"
+    assert len(seen) == 1
+    assert shell.messages[0] == f"  {bound_ui_settings.get(key='menu_icons.unknown')} Fix issue"
+
     if choice == 2:
-        assert updates.actions == [("skip", expected)]
+        assert updates.actions == [("skip", "abc123456")]
     elif choice == 0:
-        assert shell.messages[-1] == "en:update.updated:abc1234"
         assert updates.actions == [("apply", "main")]
     else:
-        assert len(seen) == 1 and len(shell.messages) == 1
         assert updates.actions == []
 
 
-def test_simultaneous_update_offers_do_not_share_shell_or_language(monkeypatch):
-    one, _ = invocation("en")
-    two, _ = invocation("ru")
+def test_simultaneous_update_offers_do_not_share_shell_or_language(monkeypatch, bound_ui_settings):
+    one, _ = invocation(language="en", settings=bound_ui_settings)
+    two, _ = invocation(language="ru", settings=bound_ui_settings)
     targets = []
     updates = Updates()
 
@@ -112,9 +105,9 @@ def test_simultaneous_update_offers_do_not_share_shell_or_language(monkeypatch):
     assert targets[1][1] == "ru:update.available:abcdef0"
 
 
-def test_startup_check_routes_offer_and_preserves_diagnostic_context(monkeypatch):
-    one, diag_one = invocation("en")
-    two, diag_two = invocation("ru")
+def test_startup_check_routes_offer_and_preserves_diagnostic_context(monkeypatch, bound_ui_settings):
+    one, diag_one = invocation(language="en", settings=bound_ui_settings)
+    two, diag_two = invocation(language="ru", settings=bound_ui_settings)
     info = UpdateInfo(available=True, remote_sha="revision")
     calls = []
     updates_one, updates_two = Updates(info), Updates(info)
@@ -152,8 +145,8 @@ def test_startup_check_routes_offer_and_preserves_diagnostic_context(monkeypatch
     assert "ValueError" in diag_two.events[0]["values"]["traceback"]
 
 
-def test_startup_check_failure_is_scoped_and_timeout_is_silent(monkeypatch):
-    shell, diag = invocation("en")
+def test_startup_check_failure_is_scoped_and_timeout_is_silent(monkeypatch, bound_ui_settings):
+    shell, diag = invocation(language="en", settings=bound_ui_settings)
     updates = Updates()
 
     def broken_check():

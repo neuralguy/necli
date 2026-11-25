@@ -9,7 +9,6 @@ from necli.core.models.agent_events import (
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.subagent_read_model import SubagentBuffer
-from necli.interfaces.cli.ui.agent.subagent_renderer import SubagentRenderer
 from necli.interfaces.telegram.projection import TelegramProjection
 
 
@@ -31,7 +30,6 @@ def test_waiting_remains_active_and_resumes_without_resetting_time(bound_ui_sett
     buffer = cli.subagents["checks"][1][0]
     started = buffer.activity_start_time
     assert buffer.status == "waiting"
-    assert SubagentRenderer(buffer=buffer).status_glyph()[0] == "◷"
     assert telegram.subagent_runs["checks"].buffers[0].status == "waiting"
     assert activity.snapshots()[0]["phases"][0]["status"] == "running"
 

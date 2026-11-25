@@ -21,7 +21,7 @@ def _sse_chunk(delta, finish=None):
 
 
 @pytest.mark.parametrize("mode", ["fragments", "provider_error", "transient_error"])
-def test_real_cli_fragmented_native_tool_and_stream_error(tmp_path, mode):
+def test_cli_streamed_tool_execution_and_error_retry(tmp_path, mode):
     payloads = []
     mutex = threading.Lock()
 
@@ -111,7 +111,7 @@ def test_real_cli_fragmented_native_tool_and_stream_error(tmp_path, mode):
             "-m",
             "necli",
             "run",
-            "checkpoint 89",
+            "Exercise streamed tool calls and errors",
             "--model",
             "mock",
             "--base-url",

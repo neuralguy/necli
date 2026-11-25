@@ -45,7 +45,7 @@ class RuntimeHarness:
 
 
 def test_turn_events_pair_for_success_error_and_cancellation(tmp_path: Path) -> None:
-    """Pair turn boundaries and restore the ambient diagnostic scope after all outcomes"""
+    """Pair turn start and end events for each outcome and restore turn stats afterwards"""
     sink = RecordingTelemetrySink()
     harness = RuntimeHarness(sink)
     run = AgentRun(
