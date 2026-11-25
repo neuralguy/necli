@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from aiogram.types import Message
 
 from necli.core.models.agent_events import ModelResponseReceived, StreamChunkReceived, TurnCompleted
 from necli.interfaces.telegram.bridge import TelegramBridge
@@ -80,10 +81,13 @@ async def test_approval_sends_every_chunk_with_buttons_last(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('attachment,caption', [('document', ''), ('audio', 'caption')])
+@pytest.mark.parametrize('attachment,caption', [('voice', ''), ('audio', 'caption')])
 async def test_incoming_attachment_is_rejected_even_with_caption(monkeypatch, attachment, caption):
     bridge, callback = await start_with_handler(monkeypatch)
-    message = SimpleNamespace(photo=None, text=None, caption=caption, **{attachment: object()})
+    message = Message.model_validate(obj={
+        "message_id": 1, "date": 1, "chat": {"id": 1, "type": "private"}, "caption": caption,
+        attachment: {"file_id": "file", "file_unique_id": "file", "duration": 1},
+    })
     await callback(message)
     assert bridge._bot.send_message.await_args.kwargs['text'] == 'tgm.attachment_unsupported'
     assert bridge.incoming_queue.empty()
@@ -94,7 +98,10 @@ async def test_incoming_attachment_is_rejected_even_with_caption(monkeypatch, at
 async def test_photo_download_failure_is_safe_and_diagnostic(monkeypatch):
     bridge, callback = await start_with_handler(monkeypatch)
     bridge._bot.download.side_effect = RuntimeError('secret token')
-    await callback(SimpleNamespace(photo=[object()], text=None, caption='caption'))
+    await callback(Message.model_validate(obj={
+        "message_id": 1, "date": 1, "chat": {"id": 1, "type": "private"}, "caption": "caption",
+        "photo": [{"file_id": "file", "file_unique_id": "file", "width": 1, "height": 1}],
+    }))
     assert bridge._bot.send_message.await_args.kwargs['text'] == 'tgm.photo_download_failed'
     assert any(e['event_name'] == 'telegram.photo.download_failed' and 'secret token' in str(e['values']['exception']) for e in bridge.diagnostics.events)
     assert bridge.incoming_queue.empty()

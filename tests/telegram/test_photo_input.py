@@ -252,7 +252,7 @@ def test_frontend_input_reaches_agent_with_telegram_mirroring_and_status(
     path = request.images[0]
     assert path.parent == tmp_path / "telegram_images"
     assert path.read_bytes() == payload
-    attachment = state.session.add_user_message.return_value.attachments[0]
+    attachment = state.session.add_user_message.call_args.kwargs["attachments"][0]
     assert attachment["path"] == str(path)
     assert attachment["mime"] == "image/jpeg"
 

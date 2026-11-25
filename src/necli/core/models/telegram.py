@@ -30,11 +30,24 @@ class TelegramPoolEntry:
     owner: TelegramOwner | None
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class IncomingDocument:
+    """Carry an uploaded file's extracted text or model-ready image"""
+
+    name: str
+    text: str = ""
+    image: bytes | None = None
+    image_suffix: str = ""
+
+
 @dataclass(slots=True)
 class IncomingMessage:
+    """Carry one accepted chat message and its attachments"""
+
     text: str
     chat_id: int
     user_id: int
     username: str
     images: list[bytes] = field(default_factory=list)
     message_id: int | None = None
+    documents: tuple[IncomingDocument, ...] = ()

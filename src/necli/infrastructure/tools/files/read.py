@@ -233,6 +233,8 @@ _EXTRACTORS = {
 
 def _read_file_content(
     path: Path,
+    path_str: str,
+    display_path: str,
     suffix: str,
     offset: int,
     limit: int,
@@ -276,11 +278,11 @@ def _read_file_content(
         line_count = min(total, end - start + 1)
 
         if total == 0:
-            output = f"Read file {path}, 0 lines:"
+            output = f"Read file {display_path}, 0 lines:"
         elif full_content:
-            output = f"Read file {path}, lines {start}-{end}:\n{body}"
+            output = f"Read file {display_path}, lines {start}-{end}:\n{body}"
         else:
-            output = f"Read file {path}, {line_count} lines of {total}:\n{body}"
+            output = f"Read file {display_path}, {line_count} lines of {total}:\n{body}"
 
         return ToolResult(
             name="read",
@@ -290,11 +292,11 @@ def _read_file_content(
             command=command,
             full_content=full_content,
             result_kind="file_content",
-            data={"path": str(path), "line_count": line_count},
+            data={"path": path_str, "line_count": line_count},
             effects=(
                 ResourceEffect(
                     kind="read",
-                    resource=str(path),
+                    resource=path_str,
                     start=start,
                     end=end,
                     metadata={"resource_type": "filesystem"},
@@ -317,13 +319,8 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
     return PermissionRequest(risk=RiskAssessment(level="read_only", facts=("Reads filesystem content",)), operation="read", resources=(path,), parameters={"path": path})
 
 
-def read(call: ToolCall) -> ToolResult:
-    """Read one validated file or directory with a zero-based offset and line limit"""
-    path_str = call.args["path"]
-    offset = call.args["offset"]
-    limit = call.args["limit"]
-    command = call.command
-    path = resolve_path(path=path_str)
+def read_path(*, path: Path, path_str: str, offset: int, limit: int, command: str, display_path: str) -> ToolResult:
+    """Read a literal filesystem path using the shared format readers"""
     if not path.exists():
         logger.debug(f"read: file not found path={path_str}")
         return ToolResult(
@@ -423,26 +420,19 @@ def read(call: ToolCall) -> ToolResult:
             command=command,
         )
 
-    result = _read_file_content(
-        path=path,
-        suffix=suffix,
-        offset=offset,
-        limit=limit,
-        command=command,
+    return _read_file_content(
+        path=path, path_str=path_str, display_path=display_path, suffix=suffix, offset=offset, limit=limit, command=command,
     )
-    if result.effects:
-        result.effects = (
-            ResourceEffect(
-                kind="read",
-                resource=path_str,
-                start=result.effects[0].start,
-                end=result.effects[0].end,
-                metadata={"resource_type": "filesystem"},
-            ),
-        )
-        result.data = {**result.data, "path": path_str}
 
-    return result
+
+def read(call: ToolCall) -> ToolResult:
+    """Read one validated file or directory with a zero-based offset and line limit"""
+    path_str = call.args["path"]
+    path = resolve_path(path=path_str)
+    return read_path(
+        path=path, path_str=path_str, offset=call.args["offset"], limit=call.args["limit"],
+        command=call.command, display_path=str(path),
+    )
 
 
 TOOL = RegisteredTool(

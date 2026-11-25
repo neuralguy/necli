@@ -50,7 +50,7 @@ async def _tg_pump(state: InteractiveState, tg_bridge) -> None:
 
         text = msg.text.strip()
 
-        if not text:
+        if not text and not msg.documents:
             continue
 
         if msg.message_id is None and text.startswith("__tg_action__:"):

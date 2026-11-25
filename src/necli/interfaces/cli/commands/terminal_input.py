@@ -51,12 +51,14 @@ class InteractiveAdapter:
             if kind in (SUBMIT_USER, SUBMIT_TG, SUBMIT_SLASH):
                 self.refresh_appearance()
 
-            if kind == SUBMIT_TG and isinstance(text, IncomingMessage) and not text.images and text.text.startswith("/"):
+            if kind == SUBMIT_TG and isinstance(text, IncomingMessage) and not (text.images or text.documents) and text.text.startswith("/"):
                 text = text.text
 
             if kind == SUBMIT_TG and isinstance(text, IncomingMessage):
                 self.mark_working()
-                self.queue.submit_telegram(text=text.text, images=text.images, message_id=text.message_id)
+                self.queue.submit_telegram(
+                    text=text.text, images=text.images, message_id=text.message_id, documents=text.documents,
+                )
 
                 if self.on_telegram_queued is not None and text.message_id is not None:
                     await self.on_telegram_queued(message_id=text.message_id)

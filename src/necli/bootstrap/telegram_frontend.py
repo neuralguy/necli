@@ -13,6 +13,7 @@ from necli.core.ports.user_prompts import UserPromptRepository
 from necli.infrastructure.configuration.paths import BASE_DIR
 from necli.infrastructure.desktop import DesktopAdapter
 from necli.infrastructure.persistence.telegram_pool import SqliteTelegramPool
+from necli.infrastructure.tools.files.telegram_documents import read_telegram_document
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.commands import register_tg_menu
@@ -141,7 +142,10 @@ def create_telegram_frontend(
 ) -> TelegramFrontend:
     """Create isolated transport, callbacks, event projection and owned tasks."""
     localization = Localization(settings=services.settings)
-    bridge = TelegramBridge(services=services, localization=localization, diagnostics=diagnostics, pool=pool)
+    bridge = TelegramBridge(
+        services=services, localization=localization, diagnostics=diagnostics, pool=pool,
+        read_document=read_telegram_document,
+    )
     projection = TelegramProjection(
         archive_payload=lambda *, payload: services.runtime.session.archive_payload(payload=payload),
         current_session=lambda: services.runtime.session,

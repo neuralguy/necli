@@ -2,6 +2,7 @@ import asyncio
 from contextlib import AsyncExitStack
 from uuid import uuid4
 
+from necli.application.attachment_context import append_attachment_context
 from necli.application.agent.context import use_agent_context
 from necli.application.agent.lifecycle_operations import (
     partition_background_results,
@@ -13,9 +14,10 @@ from necli.application.agent.working import finish_working_round
 from necli.application.frontend.dependencies import FrontendServices
 from necli.application.frontend.maintenance import FrontendMaintenanceService
 from necli.core.models.agent import UserRequest
-from necli.core.models.telegram import IncomingMessage
+from necli.core.models.telegram import IncomingDocument, IncomingMessage
 from necli.core.ports.permission import PermissionPolicy
 from necli.interfaces.shared.agent_queue import AgentQueue
+from necli.interfaces.shared.telegram_documents import save_telegram_documents
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.poll import TelegramPollInteraction
 from necli.interfaces.telegram.presenter import TelegramEventHandler
@@ -110,19 +112,21 @@ class TelegramSession:
                 self.queue.submit_slash(text=message.text.split(":", 1)[1])
                 continue
 
-            self.queue.submit_telegram(text=message.text, images=message.images, message_id=message.message_id)
+            self.queue.submit_telegram(
+                text=message.text, images=message.images, message_id=message.message_id, documents=message.documents,
+            )
 
             if message.message_id is not None:
                 await self.bridge.show_queued_message(message_id=message.message_id)
 
-    async def _run_agent(self, *, request: AgentRunRequest, message_id: str | None) -> None:
+    async def _run_agent(self, *, request: AgentRunRequest, message_id: str | None, preview: str) -> None:
         """Publish the status header and execute with the Telegram event sink"""
         if message_id is not None:
-            await self.bridge.begin_user_task(text=request.request.text, session=self.run.session, message_id=message_id, model=self.run.model)
+            await self.bridge.begin_user_task(text=preview, session=self.run.session, message_id=message_id, model=self.run.model)
 
         await self.run.execute(request=request)
 
-    async def _execute_turn(self, *, request: AgentRunRequest, message_id: str | None = None) -> None:
+    async def _execute_turn(self, *, request: AgentRunRequest, message_id: str | None = None, preview: str = "") -> None:
         """Present, execute and persist an interruptible turn"""
         self.bridge.begin_turn()
         context = self.run.context
@@ -130,7 +134,7 @@ class TelegramSession:
         try:
             with use_agent_context(context=context):
                 self._active_turn = asyncio.create_task(
-                    coro=self._run_agent(request=request, message_id=message_id),
+                    coro=self._run_agent(request=request, message_id=message_id, preview=preview),
                     name="telegram-agent-turn",
                 )
 
@@ -153,15 +157,22 @@ class TelegramSession:
 
             self._schedule_background_resume()
 
-    async def _run_message(self, texts: list[str], images: list[bytes] | None = None) -> None:
-        """Save one incoming message and pass its optional photos to the model"""
+    async def _run_message(
+        self, texts: list[str], images: list[bytes] | None = None, documents: tuple[IncomingDocument, ...] = (),
+    ) -> None:
+        """Save one incoming message and pass its attachments to the model"""
         text = "\n".join(texts)
         session = self.run.session
         sessions = self.services.sessions
         continuation = session.message_count > 0
 
+        preview = text
+
+        if not preview and documents:
+            preview = ", ".join(document.name for document in documents)
+
         if not continuation:
-            sessions.rename(session=session, user_text=text)
+            sessions.rename(session=session, user_text=preview)
 
         paths = []
 
@@ -174,11 +185,19 @@ class TelegramSession:
                 path.write_bytes(data=image)
                 paths.append(path)
 
-        message = session.add_user_message(content=text, model=self.services.runtime.model_label)
-        message.attachments = [
+        attachments = [
             {"path": str(path), "name": path.name, "mime": "image/jpeg", "is_image": True}
             for path in paths
         ]
+
+        if documents:
+            uploaded, document_paths = save_telegram_documents(
+                documents=documents, directory=sessions.location(session=session, create=True) / "telegram_images",
+            )
+            attachments.extend(uploaded)
+            paths.extend(document_paths)
+
+        message = session.add_user_message(content=text, model=self.services.runtime.model_label, attachments=attachments)
         notice, notifications = "", []
 
         if not self.run.context.has_running_subagents() and self.background.has_pending_finished():
@@ -190,9 +209,10 @@ class TelegramSession:
             events = (notice,)
 
         await self._execute_turn(request=AgentRunRequest(
-            request=UserRequest(text=text, images=tuple(paths)), is_continuation=continuation,
+            request=UserRequest(text=append_attachment_context(text=text, attachments=attachments), images=tuple(paths)),
+            is_continuation=continuation,
             runtime_events=events, background_notifications=notifications, event_sink=self.presenter,
-        ), message_id=message.id)
+        ), message_id=message.id, preview=preview)
 
     async def _compress_in_flight(self, *, text: str) -> str:
         """Persist the supplied summary without dropping the currently executing tool call"""

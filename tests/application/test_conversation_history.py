@@ -169,6 +169,18 @@ def test_multimodal_builder_uses_acquired_images_and_replacement_keeps_text():
     ]
 
 
+@pytest.mark.parametrize("caption", ["", "What does this do?"])
+def test_restore_uploaded_text_appends_attachment_after_caption(*, caption):
+    """Replay a stored upload even when the original message had no caption"""
+    persisted = _PersistedSession([
+        _PersistedMessage("user", caption, attachments=[{"name": "a&b.py", "uploaded_file": True, "text": "1: pass"}]),
+    ])
+    active = ApiSession(provider_id="p", model_id="m", gateway=_Gateway())
+    attachment = '<attachment name="a&amp;b.py">\n1: pass\n</attachment>'
+    assert restore_api_session_history(session=persisted, api_session=active) == 1
+    assert active.messages[0].content == "\n\n".join(filter(None, (caption, attachment)))
+
+
 def test_restore_image_attachments_uses_run_local_image_reader():
     images = []
 

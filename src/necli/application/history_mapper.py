@@ -2,6 +2,7 @@ import json
 import uuid
 
 from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from necli.application.attachment_context import append_attachment_context
 from necli.application.conversation import ApiSession
 from necli.application.prompts.runtime_events import is_runtime_event, event_user_message, runtime_user_message
 from necli.application.sessions.session import Session
@@ -236,7 +237,9 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
         if role in {"worked", "background_result"}:
             continue
 
-        if not content and role not in {"tool_result", "tool_call"}:
+        attachments = getattr(message, "attachments", None) or []
+
+        if not content and not (role == "user" and attachments) and role not in {"tool_result", "tool_call"}:
             continue
 
         loaded += 1
@@ -267,13 +270,12 @@ def restore_api_session_history(*, session: Session, api_session: ApiSession) ->
 
         elif role == "user":
             seen_user = True
-            full = content
+            full = append_attachment_context(text=content, attachments=attachments)
 
             if pending_inline_system:
-                full = "\n\n".join(pending_inline_system) + "\n\n" + content
+                full = "\n\n".join(pending_inline_system) + "\n\n" + full
                 pending_inline_system.clear()
 
-            attachments = getattr(message, "attachments", None) or []
             descriptions = [
                 str(item.get("description") or "").strip()
                 for item in attachments

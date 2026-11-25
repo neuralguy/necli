@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import os
 import signal
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
+from PIL import Image
 
 try:
     import pty
@@ -25,7 +27,7 @@ async def telegram_service_api():
     """Serve the Bot API and model wire protocol while observing live requests"""
     state = SimpleNamespace(
         updates=[], requests=asyncio.Queue(), outgoing=asyncio.Queue(), polling=asyncio.Event(),
-        preview_sent=asyncio.Event(), next_message=100, seen=[],
+        preview_sent=asyncio.Event(), next_message=100, seen=[], files={},
     )
 
     async def telegram(request):
@@ -45,6 +47,9 @@ async def telegram_service_api():
             state.polling.set()
             await asyncio.sleep(delay=0.01)
             result = list(state.updates)
+        elif method == "getFile":
+            file_id = body["file_id"]
+            result = {"file_id": file_id, "file_unique_id": file_id, "file_path": file_id}
         elif method in {"sendMessage", "editMessageText"}:
             state.next_message += 1
             identifier = int(body.get("message_id", state.next_message))
@@ -57,6 +62,10 @@ async def telegram_service_api():
             result = True
 
         return web.json_response(data={"ok": True, "result": result})
+
+    async def download(request):
+        """Serve uploaded document bytes through the Telegram file endpoint"""
+        return web.Response(body=state.files[request.match_info["file_id"]])
 
     async def model(request):
         """Deliver one model response chosen by the test"""
@@ -92,6 +101,7 @@ async def telegram_service_api():
 
     app = web.Application()
     app.router.add_post(path="/bot{token}/{method}", handler=telegram)
+    app.router.add_get(path="/file/bot{token}/{file_id}", handler=download)
     app.router.add_post(path="/v1/chat/completions", handler=model)
     runner = web.AppRunner(app=app)
     await runner.setup()
@@ -131,6 +141,17 @@ def user_update(*, state, identifier, text, chat_id=9):
     state.updates.append({"update_id": identifier, "message": {
         "message_id": identifier, "date": 1, "chat": {"id": chat_id, "type": "private"},
         "from": {"id": 7, "is_bot": False, "first_name": "User"}, "text": text,
+    }})
+
+
+def document_update(*, state, identifier, filename, data, caption=None, group=None):
+    """Submit a file that can be retrieved through the mock Bot API"""
+    file_id = f"document-{identifier}"
+    state.files[file_id] = data
+    state.updates.append({"update_id": identifier, "message": {
+        "message_id": identifier, "date": 1, "chat": {"id": 9, "type": "private"},
+        "from": {"id": 7, "is_bot": False, "first_name": "User"}, "caption": caption,
+        "media_group_id": group, "document": {"file_id": file_id, "file_unique_id": file_id, "file_name": filename},
     }})
 
 
@@ -226,31 +247,46 @@ main()
         assert busy_error.decode().strip() == "Error: Telegram could not connect: No free configured bots"
 
         user_update(state=state, identifier=1, text="ignore unauthorized", chat_id=55)
-        user_update(state=state, identifier=2, text="Read the workspace fixture")
+        document_update(state=state, identifier=2, filename="archive.zip", data=b"unsupported", caption="do not submit")
+        await output_matching(state=state, match=lambda method, fields: fields["text"] == "Could not read the file. Check that it is readable and supported by read")
+        assert state.requests.empty()
+        document_update(
+            state=state, identifier=3, filename="example.py", data=b"print('attached')\n",
+            caption="Read the workspace fixture", group="uploads",
+        )
+        raster = io.BytesIO()
+        Image.new(mode="RGB", size=(2, 2)).save(fp=raster, format="PNG")
+        document_update(state=state, identifier=4, filename="pixel.png", data=raster.getvalue(), group="uploads")
         request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
         assert request["model"] == "fixture-model"
         assert request["stream"] is True
-        assert request["messages"][-1]["content"].endswith("Read the workspace fixture")
+        parts = request["messages"][-1]["content"]
+        assert parts[0]["text"].endswith(
+            'Read the workspace fixture\n\n<attachment name="example.py">\n1: print(\'attached\')\n</attachment>'
+            '\n\n<attachment name="pixel.png" type="image" />'
+        )
+        assert parts[1]["type"] == "image_url"
+        assert parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
         respond.set_result((tool_delta(name="read", identifier="read-fixture", arguments={"path": "sample.txt"}), False))
         message_id, approval = await output_matching(state=state, match=lambda method, fields: fields["text"] == "Allow read on sample.txt? Risk: read_only")
         callback = json.loads(approval["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
         assert callback.split(":", 1)[0] == "approve"
         assert len(state.seen) == 1
-        click_button(state=state, identifier=3, message_id=message_id, callback=callback)
+        click_button(state=state, identifier=5, message_id=message_id, callback=callback)
         request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
         assert request["messages"][-1]["tool_call_id"] == "read-fixture"
         assert "workspace fixture content" in request["messages"][-1]["content"]
         respond.set_result((tool_delta(name="poll", identifier="poll-fixture", arguments={"steps": [{"question": "Choose a fixture", "options": ["Alpha", "Beta"]}]}), False))
         message_id, question = await output_matching(state=state, match=lambda method, fields: "<b>Choose a fixture</b>" in fields["text"])
         option = json.loads(question["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
-        click_button(state=state, identifier=4, message_id=message_id, callback=option)
+        click_button(state=state, identifier=6, message_id=message_id, callback=option)
         request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
         assert request["messages"][-1]["tool_call_id"] == "poll-fixture"
         assert request["messages"][-1]["content"] == "Q: Choose a fixture\nA: Alpha"
         respond.set_result((tool_delta(name="finish", identifier="finish-fixture", arguments={"text": "Fixture read and poll completed"}), False))
         await output_matching(state=state, match=lambda method, fields: fields["text"] == "Fixture read and poll completed")
 
-        user_update(state=state, identifier=5, text="Run the background fixture")
+        user_update(state=state, identifier=7, text="Run the background fixture")
         _, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
         respond.set_result((tool_delta(name="shell", identifier="background-fixture", arguments={
             "command": "while [ ! -f release-background ]; do sleep 0.05; done; printf background-finished",
@@ -267,18 +303,18 @@ main()
         respond.set_result(({"content": "Live preview"}, True))
         await output_matching(state=state, match=lambda method, fields: fields["text"] == "Live preview and final")
 
-        user_update(state=state, identifier=6, text="/start")
+        user_update(state=state, identifier=8, text="/start")
         _, controls = await output_matching(state=state, match=lambda method, fields: method == "sendMessage" and "keyboard" in json.loads(fields.get("reply_markup", "{}")))
         keyboard = json.loads(controls["reply_markup"])["keyboard"]
         button = keyboard[-1][0]["text"]
-        user_update(state=state, identifier=7, text=button)
+        user_update(state=state, identifier=9, text=button)
         message_id, catalog = await output_matching(state=state, match=lambda method, fields: method == "sendMessage" and fields["text"] == "<b>Saved sessions</b> · 1/1")
         rows = json.loads(catalog["reply_markup"])["inline_keyboard"]
         callback, = [button["callback_data"] for row in rows for button in row if button["callback_data"].split(":")[2:3] == ["open"] and "Archived question 0" in button["text"]]
-        click_button(state=state, identifier=8, message_id=message_id, callback=callback)
+        click_button(state=state, identifier=10, message_id=message_id, callback=callback)
         _, details = await output_matching(state=state, match=lambda method, fields: method == "editMessageText" and ":continue:" in fields.get("reply_markup", ""))
         actions = json.loads(details["reply_markup"])["inline_keyboard"][0]
-        click_button(state=state, identifier=9, message_id=message_id, callback=actions[1]["callback_data"])
+        click_button(state=state, identifier=11, message_id=message_id, callback=actions[1]["callback_data"])
         replay = []
 
         for _ in range(10):
@@ -290,7 +326,7 @@ main()
             text for index in range(1, 5) for text in (f"📨 <i>task — Archived question {index}</i>{summary}", f"Archived answer {index}")
         ] + [f"📨 <i>task — Remember the archived project</i>{summary}", "The archived project is Violet"]
 
-        user_update(state=state, identifier=10, text="Continue the archived project")
+        user_update(state=state, identifier=12, text="Continue the archived project")
         request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
         assert [(message["role"], message["content"]) for message in request["messages"][-3:]] == [
             ("user", "Remember the archived project"),
@@ -312,6 +348,8 @@ main()
     assert "Continuing Violet" in histories.pop(saved.id)
     original, = histories.values()
     assert "Live preview and final" in original
+    assert "example.py" in original
+    assert "pixel.png" in original
     assert "Continuing Violet" not in original
     assert not (home / "ui.toml").exists()
 
@@ -362,9 +400,11 @@ main()
             env={**os.environ, "NECLI_HOME": str(home), "NECLI_LOG_DIR": str(tmp_path / "logs"), "FIXTURE_BOT_API": state.url, "TERM": "xterm-256color"},
         )
         await asyncio.wait_for(fut=state.polling.wait(), timeout=15)
-        user_update(state=state, identifier=1, text="Read the fixture and ask me a question")
+        document_update(state=state, identifier=1, filename="drawing.svg", data=b"<svg><rect /></svg>\n")
         request, respond = await asyncio.wait_for(fut=state.requests.get(), timeout=10)
-        assert request["messages"][-1]["content"] == "Read the fixture and ask me a question"
+        assert request["messages"][-1]["content"] == (
+            '<attachment name="drawing.svg">\n1: <svg><rect /></svg>\n</attachment>'
+        )
         respond.set_result((tool_delta(name="read", identifier="read-fixture", arguments={"path": "sample.txt"}), False))
         message_id, approval = await output_matching(state=state, match=lambda method, fields: fields["text"] == "Allow read on sample.txt? Risk: read_only")
         allow, deny = json.loads(approval["reply_markup"])["inline_keyboard"][0]

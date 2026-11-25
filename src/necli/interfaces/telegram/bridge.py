@@ -32,7 +32,7 @@ from necli.application.frontend.dependencies import FrontendServices
 from necli.application.sessions.session import Session
 from necli.application.telegram_pool import TelegramPoolService
 from necli.core.models.agent import ModelSelection
-from necli.core.models.telegram import IncomingMessage
+from necli.core.models.telegram import IncomingDocument, IncomingMessage
 from necli.core.ports.telegram_pool import TelegramLease
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.diagnostics import DiagnosticSink
@@ -51,12 +51,16 @@ _SEND_INTERVAL = 0.2
 class TelegramBridge:
     """Own the Telegram bot, dispatcher, queues, and background tasks"""
 
-    def __init__(self, *, services: FrontendServices, localization: Localization, diagnostics: DiagnosticSink, pool: TelegramPoolService | None = None) -> None:
+    def __init__(
+        self, *, services: FrontendServices, localization: Localization, diagnostics: DiagnosticSink,
+        pool: TelegramPoolService | None = None, read_document: Callable[..., IncomingDocument] | None = None,
+    ) -> None:
         """Initialize inactive transport state with injected dependencies"""
         self.services = services
         self.localization = localization
         self.diagnostics = diagnostics
         self.pool = pool
+        self._read_document = read_document
         self._lease: TelegramLease | None = None
         self._pool_lock = asyncio.Lock()
         self.on_disconnect = None
@@ -90,6 +94,7 @@ class TelegramBridge:
         self._button_aliases: dict[str, str] = {}
         self._text_listener = None
         self._photo_handler = None
+        self._document_groups: dict[str, list] = {}
         self.agent_busy: bool = False
         self._pending_approvals: dict = {}
         self.is_message_pending = None
@@ -294,8 +299,29 @@ class TelegramBridge:
                         return
 
                 text = (message.text or message.caption or "").strip()
+                source_messages = [message]
+
+                if message.document is not None and message.media_group_id is not None:
+                    group_id = message.media_group_id
+
+                    if group_id in self._document_groups:
+                        self._document_groups[group_id].append(message)
+                        return
+
+                    self._document_groups[group_id] = source_messages
+
+                    try:
+                        await asyncio.sleep(delay=0.4)
+                    finally:
+                        del self._document_groups[group_id]
+
+                    source_messages.sort(key=lambda item: item.message_id)
+                    message = source_messages[0]
+                    captions = (item.caption.strip() for item in source_messages if item.caption)
+                    text = "\n".join(filter(None, captions))
 
                 images = []
+                documents = ()
 
                 if message.photo:
                     try:
@@ -307,23 +333,31 @@ class TelegramBridge:
                     if not text:
                         text = "[image]"
 
-                if not message.photo and any(getattr(message, name, None) for name in (
+                elif message.document is not None and message.animation is None and self._read_document is not None:
+                    try:
+                        documents = tuple([await self._download_document(document=item.document) for item in source_messages])
+                    except Exception as error:
+                        self.diagnostics.record(
+                            level="warning", event_name="telegram.document.read_failed",
+                            message="Telegram document could not be read", values={"exception": error},
+                        )
+                        await self.send_immediate(text=html.escape(s=self.localization.t(key="tgm.document_read_failed"), quote=False))
+                        return
+                elif any(getattr(message, name, None) for name in (
                     "document", "audio", "voice", "video", "video_note", "animation", "sticker"
                 )):
                     await self.send_immediate(text=html.escape(s=self.localization.t(key="tgm.attachment_unsupported"), quote=False))
                     return
 
-                if not text:
+                if not text and not documents:
                     return
 
-                alias = self._button_aliases.get(text.lower())
-
-                if alias is not None:
-                    text = alias
+                if not documents:
+                    text = self._button_aliases.get(text.lower(), text)
 
                 listener = self._text_listener
 
-                if listener is not None:
+                if listener is not None and not documents:
                     try:
                         if await listener(text):
                             return
@@ -335,7 +369,7 @@ class TelegramBridge:
                             values={"exception": error},
                         )
 
-                if text.startswith("/"):
+                if not documents and text.startswith("/"):
                     parts = text.split(maxsplit=1)
                     command = parts[0].split("@")[0].lower()
 
@@ -379,6 +413,7 @@ class TelegramBridge:
                         username=username,
                         images=images,
                         message_id=message.message_id,
+                        documents=documents,
                     )
                 )
                 self.diagnostics.record(
@@ -1278,6 +1313,15 @@ class TelegramBridge:
                 await callback_query.answer()
             else:
                 await callback_query.answer(text=self.localization.t(key="tgm.message_not_pending"))
+
+    async def _download_document(self, *, document) -> IncomingDocument:
+        """Download an uploaded file and run the shared reader off the event loop"""
+        buffer = io.BytesIO()
+        await cast(Bot, self._bot).download(file=document, destination=buffer)
+        return await asyncio.to_thread(
+            cast(Callable[..., IncomingDocument], self._read_document),
+            filename=document.file_name, data=buffer.getvalue(),
+        )
 
     async def download_photo(self, message) -> bytes:
         """Download the largest photo of one message into memory"""

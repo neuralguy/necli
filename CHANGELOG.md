@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.39.0] — 2026-11-24
+
+Version 3.39 lets Telegram deliver files into the session
+
+### Added
+
+- **File receiving in Telegram**, so attachments sent to the bot reach the agent
+
 ## [3.38.2] — 2026-11-24
 
 Version 3.38.2 cleans up Telegram status output, subagent tool formatting, and the settings and test surface

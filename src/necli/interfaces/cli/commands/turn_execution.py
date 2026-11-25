@@ -6,6 +6,8 @@ from rich.text import Text
 
 from necli.application.agent.context import get_current_context, set_current_context
 from necli.application.agent.lifecycle_operations import partition_background_results
+from necli.application.attachment_context import append_attachment_context
+from necli.core.models.telegram import IncomingDocument
 from necli.core.models.agent import AgentMode, UserRequest
 from necli.application.agent.requests import AgentRunRequest
 from necli.interfaces.cli.commands.helpers import _print_response_separator, _run_with_interrupt
@@ -27,6 +29,7 @@ from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.commands.mentor import MentorEvaluation
 from necli.interfaces.cli.commands.git_status import build_status_line
 from necli.interfaces.shared.localization import Localization
+from necli.interfaces.shared.telegram_documents import save_telegram_documents
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.core.ports.events import CompositeEventSink
 from necli.interfaces.cli.commands.agent_presentation import create_run_presenter
@@ -47,6 +50,9 @@ async def _save_image_descriptions(*, state: InteractiveState) -> None:
 
     for message in state.session.active_messages:
         for attachment in message.attachments:
+            if not attachment.get("is_image"):
+                continue
+
             description = api_sess.image_description_cache.get(attachment.get("path", ""))
 
             if description and attachment.get("description") != description:
@@ -63,6 +69,7 @@ async def _run_turn(
     tg_bridge,
     from_telegram: bool = False,
     images: list[bytes] | None = None,
+    documents: tuple[IncomingDocument, ...] = (),
 ) -> None:
     """Execute one queued user turn and present its output through active sinks"""
     await _apply_pending_round_compress(state=state)
@@ -81,11 +88,18 @@ async def _run_turn(
     if from_telegram:
         input_prefix = "📱 "
 
-    for text in texts:
-        state.prompt_input.echo_submitted(text=text, time_str=submitted_at, prefix=input_prefix)
-
-    await asyncio.sleep(delay=0)
     user = "\n".join(texts)
+    preview = user
+
+    if not preview and documents:
+        preview = ", ".join(document.name for document in documents)
+
+    if user:
+        for text in texts:
+            state.prompt_input.echo_submitted(text=text, time_str=submitted_at, prefix=input_prefix)
+    else:
+        state.prompt_input.echo_submitted(text=preview, time_str=submitted_at, prefix=input_prefix)
+    await asyncio.sleep(delay=0)
 
     if state.frontend_services.settings.get(key="mentor_enabled", default=False):
         if state.mentor_task:
@@ -122,18 +136,15 @@ async def _run_turn(
             image_path = session_images / f"{uuid4()}.jpg"
             image_path.write_bytes(data=image)
             message_images.append(image_path)
+    elif documents:
+        message_images = []
     else:
         message_images = state.prompt_input.get_and_clear_images()
 
     if state.session.message_count == 0:
-        state.frontend_services.sessions.rename(session=state.session, user_text=user)
+        state.frontend_services.sessions.rename(session=state.session, user_text=preview)
 
-    user_message = state.session.add_user_message(content=user, model=state.cur_model)
-
-    try:
-        set_session_terminal_title(session=state.session, localization=Localization(settings=state.frontend_services.settings), diagnostics=state.agent_run.runtime.diagnostics)
-    except Exception as exc:
-        _diagnose(state=state, level="debug", event_name="terminal.title_failed", message="Terminal title update failed", error=exc)
+    attachments = []
 
     if message_images:
         session_images = state.frontend_services.sessions.location(session=state.session, create=True) / "clipboard_images"
@@ -149,10 +160,25 @@ async def _run_turn(
                 fixed_images.append(image_path)
 
         message_images = fixed_images
-        user_message.attachments = [
+        attachments = [
             {"path": str(image_path), "name": image_path.name, "mime": f"image/{image_path.suffix.lstrip('.').replace('jpg', 'jpeg')}", "is_image": True}
             for image_path in message_images
         ]
+
+    if documents:
+        uploaded, document_paths = save_telegram_documents(
+            documents=documents,
+            directory=state.frontend_services.sessions.location(session=state.session, create=True) / "telegram_images",
+        )
+        attachments.extend(uploaded)
+        message_images.extend(document_paths)
+
+    user_message = state.session.add_user_message(content=user, model=state.cur_model, attachments=attachments)
+
+    try:
+        set_session_terminal_title(session=state.session, localization=Localization(settings=state.frontend_services.settings), diagnostics=state.agent_run.runtime.diagnostics)
+    except Exception as exc:
+        _diagnose(state=state, level="debug", event_name="terminal.title_failed", message="Terminal title update failed", error=exc)
 
     try:
         # Startup owns the run and its PlanService.  A frontend must not
@@ -161,12 +187,12 @@ async def _run_turn(
         set_current_context(context=context)
         state.projection.context = context
         state.projection.session = state.session
-        state.projection.render_store.add_user(text=user, status=status, time_str=submitted_at)
+        state.projection.render_store.add_user(text=preview, status=status, time_str=submitted_at)
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.render_user_failed", message="Rendering user message failed", error=exc)
 
     _refresh_status(state=state)
-    agent_message = user
+    agent_message = append_attachment_context(text=user, attachments=attachments)
     runtime_events = []
     background_notifications = []
 
@@ -195,7 +221,7 @@ async def _run_turn(
 
     if tg_bridge is not None and tg_bridge.is_running:
         tg_bridge.begin_turn()
-        await tg_bridge.begin_user_task(text=user, session=state.session, message_id=user_message.id, model=state.agent_run.model)
+        await tg_bridge.begin_user_task(text=preview, session=state.session, message_id=user_message.id, model=state.agent_run.model)
 
         if state.telegram_events is None:
             raise RuntimeError("Telegram event presenter is not composed for this run")

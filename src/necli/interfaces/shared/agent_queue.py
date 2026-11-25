@@ -5,6 +5,7 @@ import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from necli.core.models.telegram import IncomingDocument
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
 
@@ -21,6 +22,7 @@ class QueueItem:
     text: str
     images: list[bytes] = field(default_factory=list)
     telegram_message_id: int | None = None
+    documents: tuple[IncomingDocument, ...] = ()
 
 
 class AgentQueue:
@@ -65,9 +67,14 @@ class AgentQueue:
         """Enqueue one internal slash command"""
         self._push(item=QueueItem(kind=KIND_SLASH, text=text))
 
-    def submit_telegram(self, text: str, images: list[bytes] | None = None, message_id: int | None = None) -> None:
-        """Enqueue one Telegram user message with its photo payloads and source identity"""
-        self._push(item=QueueItem(kind=KIND_TELEGRAM, text=text, images=images or [], telegram_message_id=message_id))
+    def submit_telegram(
+        self, text: str, images: list[bytes] | None = None, message_id: int | None = None,
+        documents: tuple[IncomingDocument, ...] = (),
+    ) -> None:
+        """Enqueue one Telegram user message with its attachments and source identity"""
+        self._push(item=QueueItem(
+            kind=KIND_TELEGRAM, text=text, images=images or [], telegram_message_id=message_id, documents=documents,
+        ))
 
     def is_telegram_pending(self, *, message_id: int) -> bool:
         """Report whether a Telegram message is still waiting for execution"""
@@ -108,13 +115,21 @@ class AgentQueue:
 
     def pending_message_texts(self) -> list[str]:
         """Return queued user messages and commands that have not entered a running batch"""
-        return [item.text for item in self.pending if not item.text.startswith("\x00")]
+        texts = []
+
+        for item in self.pending:
+            if item.text.startswith("\x00"):
+                continue
+
+            texts.append(item.text or ", ".join(document.name for document in item.documents))
+
+        return texts
 
     def pop_next_message_for_edit(self) -> str | None:
         """Remove and return the next queued user message or command for editing"""
 
         for index in range(len(self.pending) - 1, -1, -1):
-            if self.pending[index].text.startswith("\x00"):
+            if self.pending[index].documents or self.pending[index].text.startswith("\x00"):
                 continue
 
             text = self.pending.pop(index).text
@@ -188,7 +203,11 @@ class AgentQueue:
 
                         images = [image for item in batch for image in item.images]
 
-                        if images:
+                        documents = tuple(document for item in batch for document in item.documents)
+
+                        if documents:
+                            await self._run_telegram_turn(texts=texts, images=images, documents=documents)
+                        elif images:
                             await self._run_telegram_turn(texts=texts, images=images)
                         else:
                             await self._run_telegram_turn(texts)
