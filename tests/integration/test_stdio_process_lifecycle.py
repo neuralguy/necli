@@ -6,6 +6,9 @@ import sys
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import mcp
+import mcp.client.stdio
+
 from necli.infrastructure.tools import mcp_client
 
 _SERVER = r"""
@@ -39,10 +42,11 @@ def test_stdio_subprocess_lifecycle_and_crash(tmp_path, monkeypatch):
             self.args = kwargs.get("args", [])
 
     @asynccontextmanager
-    async def transport(params):
+    async def transport(*, server):
+        """Run the fixture server over actual subprocess pipes"""
         proc = await asyncio.create_subprocess_exec(
-            params.command,
-            *params.args,
+            server.command,
+            *server.args,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
@@ -60,9 +64,10 @@ def test_stdio_subprocess_lifecycle_and_crash(tmp_path, monkeypatch):
                 await proc.wait()
 
     class Session:
-        def __init__(self, read, write):
-            self.read = read
-            self.write = write
+        def __init__(self, *, read_stream, write_stream):
+            """Bind the fixture session to its subprocess streams"""
+            self.read = read_stream
+            self.write = write_stream
             self.serial = 0
 
         async def __aenter__(self):
@@ -115,9 +120,9 @@ def test_stdio_subprocess_lifecycle_and_crash(tmp_path, monkeypatch):
                 content=[SimpleNamespace(**entry) for entry in result["content"]],
             )
 
-    monkeypatch.setattr(mcp_client, "StdioServerParameters", Parameters)
-    monkeypatch.setattr(mcp_client, "stdio_client", transport)
-    monkeypatch.setattr(mcp_client, "ClientSession", Session)
+    monkeypatch.setattr(mcp, "StdioServerParameters", Parameters)
+    monkeypatch.setattr(mcp.client.stdio, "stdio_client", transport)
+    monkeypatch.setattr(mcp, "ClientSession", Session)
 
     manager = mcp_client.MCPManager()
     try:

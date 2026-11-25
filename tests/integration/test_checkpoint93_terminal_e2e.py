@@ -158,7 +158,9 @@ class TerminalRig:
             os.environ,
             NECLI_HOME=str(self.home),
             NECLI_LOG_DIR=str(self.home / "logs"),
+            NECLI_DEBUG="1",
             TERM="xterm-256color",
+            PROMPT_TOOLKIT_NO_CPR="1",
             NO_COLOR="1",
             COLUMNS="120",
             LINES="40",
@@ -181,12 +183,8 @@ class TerminalRig:
         os.close(slave)
         try:
             self.until(lambda: not termios.tcgetattr(self.master)[3] & termios.ICANON, timeout=timeout)
-            self.send("/terminal_rig_readiness_probe")
-            self.until(
-                lambda: b"Command /terminal_rig_readiness_probe not found" in self.output
-                or "Команда /terminal_rig_readiness_probe не найдена".encode() in self.output,
-                timeout=timeout,
-            )
+            self.send(text="/terminal_rig_readiness_probe")
+            self.until(predicate=lambda: self.slash_invocations(command="/terminal_rig_readiness_probe") == 1, timeout=timeout)
         except BaseException:
             self.close()
             raise
@@ -195,20 +193,45 @@ class TerminalRig:
     def send(self, text):
         os.write(self.master, text.encode() + b"\r")
 
+    def slash_invocations(self, *, command: str) -> int:
+        """Count dispatch events for the exact submitted command"""
+        marker = f"|cli.slash.invoked|command={command} ;"
+        return sum(
+            line.count(marker)
+            for log in (self.home / "logs").glob("*/necli/infrastructure/debug.log")
+            for line in log.read_text(encoding="utf-8").splitlines()
+        )
+
     def return_to_input(self):
         """Return to the input loop using a bounded local-command handshake"""
         requests = len(self.requests)
-        os.write(self.master, b"\x03")
-        probe = "/terminal_rig_return_probe"
         offset = len(self.output)
-        self.send(text=probe)
-        self.until(
-            predicate=lambda: (
-                f"Command {probe} not found".encode() in self.output[offset:]
-                or f"Команда {probe} не найдена".encode() in self.output[offset:]
-            ),
-            timeout=10,
-        )
+        alternate_screen = self.output.rfind(b"\x1b[?1049h") > self.output.rfind(b"\x1b[?1049l")
+        os.write(self.master, b"\x03")
+
+        if alternate_screen:
+            self.until(predicate=lambda: b"\x1b[?1049l" in self.output[offset:])
+
+        probe = "/terminal_rig_return_probe"
+        invocations = self.slash_invocations(command=probe)
+        next_probe = 0.0
+
+        def main_input_accepts_commands():
+            """Retry the local probe while the overlay hands input back to the shell"""
+            nonlocal next_probe
+
+            if self.slash_invocations(command=probe) > invocations:
+                return True
+
+            now = time.monotonic()
+
+            if now >= next_probe and not termios.tcgetattr(self.master)[3] & termios.ICANON:
+                self.send(text=probe)
+                next_probe = now + 0.5
+
+            return False
+
+        self.until(predicate=main_input_accepts_commands, timeout=10)
         assert len(self.requests) == requests
 
     def until(self, predicate, timeout=12):

@@ -176,6 +176,7 @@ async def stream_with_throttle_retry(
     event_sink=None,
     idle_timeout: float | None = None,
     retry_on_error: bool = True,
+    throttle_text: bool = True,
 ):
     """Streams text content with throttle retry.
 
@@ -392,7 +393,7 @@ async def stream_with_throttle_retry(
         if len(text_buffer) <= emitted_text_len:
             return
 
-        if not force and emitted_text_len and now - last_text_update < 0.05:
+        if throttle_text and not force and emitted_text_len and now - last_text_update < 0.05:
             return
 
         emitted_text_len = len(text_buffer)

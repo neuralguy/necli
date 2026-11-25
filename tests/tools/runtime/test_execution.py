@@ -21,6 +21,7 @@ from necli.infrastructure.tools.runtime.arg_validation import validate_and_norma
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool, ToolRegistry
 from necli.infrastructure.tools.runtime.result_cache import ResultCache
 from necli.infrastructure.tools.subagent import TOOL as SUBAGENT
+from necli.infrastructure.tools.workflow import TOOL as WORKFLOW
 
 
 @pytest.fixture
@@ -39,7 +40,7 @@ def runtime(tmp_path):
                 "additionalProperties": False,
             },
             policy=ToolPolicy(
-                allowed_modes=frozenset({AgentMode.AGENT}),
+                allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}),
                 scheduling="serial",
                 stream_phase="inline",
             ),
@@ -278,47 +279,30 @@ async def test_execute_resolves_only_the_requested_schema_until_catalog_is_neede
     other_schema.assert_called_once_with(mode="swarm")
 
 
-@pytest.mark.parametrize("count", [1, 3])
-def test_optional_null_phase_brief_is_treated_as_omitted(count):
-    """Normalize optional nulls inside required phase and task containers"""
-    args = {"phases": [{"brief": None, "tasks": [
-        {"label": "inspect", "prompt": "Inspect code", "role": "scout", "acceptance": None}
-        for _ in range(count)
-    ]}]}
+def test_optional_null_task_acceptance_is_treated_as_omitted():
+    """Omit optional nulls in the standalone task without mutating its input"""
+    args = {"label": "inspect", "prompt": "Inspect code", "role": "scout", "acceptance": None}
     normalized, error = validate_and_normalize(tool_name="subagent", args=args, descriptor=SUBAGENT.descriptor)
     assert error is None
     tasks, _ = build_subagent_task_specs(args=normalized)
-    assert len(tasks) == count
-    assert all(task.brief == "" and task.acceptance == [] for task in tasks)
-    assert args["phases"][0]["brief"] is None
-    assert args["phases"][0]["tasks"][0]["acceptance"] is None
-
-
-@pytest.mark.parametrize("brief", [None, "", "   "])
-def test_large_phase_still_requires_nonempty_brief(brief):
-    """Reject absent or blank shared contracts when a phase requires one"""
-    args = {"phases": [{"brief": brief, "tasks": [
-        {"label": "inspect", "prompt": "Inspect code", "role": "scout"} for _ in range(4)
-    ]}]}
-    _, error = validate_and_normalize(tool_name="subagent", args=args, descriptor=SUBAGENT.descriptor)
-    assert error is not None
-    assert "brief" in error
+    assert tasks[0].acceptance == []
+    assert args["acceptance"] is None
 
 
 def test_required_null_is_not_removed():
     """Keep required null containers so validation reports their invalid type"""
-    args = {"phases": None}
-    normalized, error = validate_and_normalize(tool_name="subagent", args=args, descriptor=SUBAGENT.descriptor)
-    assert normalized["phases"] is None
+    args = {"workflow": None}
+    normalized, error = validate_and_normalize(tool_name="workflow", args=args, descriptor=WORKFLOW.descriptor)
+    assert normalized["workflow"] is None
     assert "not of type" in error
 
 
 @pytest.mark.asyncio
-async def test_invalid_subagent_emits_finished_without_dispatch(runtime):
+async def test_invalid_workflow_emits_finished_without_dispatch(runtime):
     """Publish schema rejection without starting tool execution"""
-    runtime.registry.register(tool=SUBAGENT)
+    runtime.registry.register(tool=WORKFLOW)
     runtime.executor.mode = AgentMode.SWARM
-    call = ToolCall(tool_name="subagent", command="", args={"phases": []}, id="invalid-subagent")
+    call = ToolCall(tool_name="workflow", command="", args={"workflow": ".necli/workflow/example.py", "inputs": {}}, id="invalid-workflow")
 
     result = await runtime.executor.execute(call=call, working_directory=runtime.directory)
 

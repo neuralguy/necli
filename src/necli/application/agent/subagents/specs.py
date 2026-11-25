@@ -6,7 +6,7 @@ from necli.core.models.subagents import SubagentTask
 from necli.core.models.workspace import AgentPreset
 
 
-def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
+def build_subagent_task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
           presets: Mapping[str, AgentPreset] | None) -> SubagentTask:
     """Resolve a schema-validated task and its runtime role contract"""
     role = raw.get("role", "implement").strip()
@@ -32,6 +32,9 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
     if role == "implement" and not acceptance:
         raise ValueError(f"{location}: implement requires acceptance criteria")
 
+    if raw.get("code") and role != "scout":
+        raise ValueError(f"{location}: code is only available for scout")
+
     model = raw.get("model", "default")
     provider = raw.get("provider", "default")
 
@@ -50,52 +53,11 @@ def _task(*, raw: dict, location: str, phase: str, phase_index: int, brief: str,
     )
 
 
-def _run_summary(tasks: list[SubagentTask]) -> str:
-    """Build the task label shown in started and finished run messages"""
-    labels = [task.label or task.role for task in tasks]
-
-    if len(labels) == 1:
-        return f"1 task: {labels[0]}"
-
-    if len(labels) > 10:
-        labels = [*labels[:10], f"+{len(labels) - 10} more"]
-
-    return f"{len(tasks)} tasks: {', '.join(labels)}"
-
-
-def build_subagent_task_specs(args: dict[str, Any], *, mode: str = "swarm",
+def build_subagent_task_specs(args: dict[str, Any], *, mode: str = "agent",
                               presets: Mapping[str, AgentPreset] | None = None) -> tuple[list[SubagentTask], str]:
-    """Build validated requests and check runtime roles and dependency coverage"""
-    if mode == "agent":
-        tasks = [_task(raw=args, location="task 1", phase="", phase_index=0, brief="", presets=presets)]
-        return tasks, _run_summary(tasks=tasks)
-
-    if mode != "swarm":
+    """Build the standalone delegation request"""
+    if mode != "agent":
         raise ValueError(f"subagent is unavailable in mode {mode!r}")
 
-    tasks: list[SubagentTask] = []
-
-    for phase_index, phase in enumerate(iterable=args["phases"], start=1):
-        title = phase.get("name", f"Phase {phase_index}").strip()
-        brief = phase.get("brief", "")
-
-        if len(tasks) + len(phase["tasks"]) > 100:
-            raise ValueError("swarm supports at most 100 tasks per invocation")
-
-        for raw_task in phase["tasks"]:
-            tasks.append(_task(raw=raw_task, location=f"task {len(tasks) + 1}", phase=title,
-                               phase_index=phase_index, brief=brief, presets=presets))
-
-    for index, task in enumerate(iterable=tasks, start=1):
-        for dependency in task.depends_on:
-            if dependency > len(tasks):
-                raise ValueError(f"task {index}: depends_on references missing task {dependency}")
-
-            if tasks[dependency - 1].phase_index >= task.phase_index:
-                raise ValueError(
-                    f"task {index} (phase {task.phase_index}): dependency {dependency} "
-                    f"(phase {tasks[dependency - 1].phase_index}) must belong to an earlier phase. "
-                    "Move the dependent task to a later phase. depends_on uses global 1-based task indices"
-                )
-
-    return tasks, _run_summary(tasks=tasks)
+    task = build_subagent_task(raw=args, location="task 1", phase="", phase_index=0, brief="", presets=presets)
+    return [task], f"1 task: {task.label}"

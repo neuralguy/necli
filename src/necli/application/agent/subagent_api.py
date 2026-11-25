@@ -10,9 +10,10 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from necli.application.agent.sanitizer import sanitize_response
-from necli.application.agent.subagents.scheduler import MIN_SUBAGENT_NETWORK_TIMEOUT, SubagentScheduler, subagent_budgets
+from necli.application.agent.subagents.scheduler import MIN_SUBAGENT_NETWORK_TIMEOUT, SubagentScheduler, TaskWave, subagent_budgets
 from necli.application.agent.subagents.changes import TaskChanges
 from necli.application.agent.subagents.contracts import FinalAnswerGuard
+from necli.application.agent.subagents.integration_review import assess_verification
 from necli.application.prompts.runtime_events import runtime_user_message
 from necli.application.agent.subagents.format import expand_scout_ranges
 from necli.application.agent.subagents.roles import role_has_tool, verification_check_tool
@@ -546,14 +547,14 @@ class _ApiSubagentRunner:
 
             self.messages.append(ToolMessage(content=content, tool_call_id=call.get("id") or "", name=name))
 
-    async def run(self, *, system_prompt: str | None = None) -> tuple[str, int, str | None]:
+    async def run(self, *, system_prompt: str | None = None, enforce_role_contract: bool = True) -> tuple[str, int, str | None]:
         """Initialize the prompt and execute the common model loop"""
         if system_prompt is None:
             system_prompt = self._build_system_prompt()
 
         self.messages.append(SystemMessage(content=system_prompt))
         self.messages.append(HumanMessage(content=self.prompt))
-        return await self._run_kernel()
+        return await self._run_kernel(enforce_role_contract=enforce_role_contract)
 
     async def _run_kernel(self, *, enforce_role_contract: bool = True) -> tuple[str, int, str | None]:
         """Adapt the auxiliary session to the common model and tool loop"""
@@ -733,9 +734,16 @@ async def run_api_subagents(
     catalog: ToolCatalog, executor_factory: Callable[..., ToolExecutor],
     foreground_timeout_seconds: float, diagnostics: DiagnosticSink,
     merge_dependencies: Callable[[list[WorkspaceLease], list[SubagentResult]], Awaitable[WorkspaceLease]] | None = None,
+    previous_tasks: tuple[SubagentTask, ...] = (),
+    previous_results: dict[int, SubagentResult] | None = None,
+    workspace_sources: dict[int, list[WorkspaceLease]] | None = None,
 ) -> list[SubagentResult]:
     """Run dependency waves with required model, store, prompt, and execution services"""
     results: dict[int, SubagentResult] = {}
+    incremental = previous_results is not None
+    offset = len(previous_tasks)
+    all_tasks = (*previous_tasks, *tasks)
+    workspace_sources = workspace_sources or {}
     # Resolve legacy direct-call presets once, before the first awaited wave.
     # API tasks normally carry the immutable snapshot taken during validation.
     run_presets = []
@@ -759,7 +767,9 @@ async def run_api_subagents(
 
     async def record(*, result: SubagentResult) -> SubagentResult:
         """Capture workspace changes and persist final state before successors run."""
-        lease = leases[result.task_index]
+        index = result.task_index - offset
+        task = tasks[index]
+        lease = leases[index]
         if lease is not None:
             # The infrastructure provisioner owns Git. Worker tool snapshots
             # cover new untracked files; Git covers tracked and staged changes.
@@ -768,9 +778,9 @@ async def run_api_subagents(
                 git_ranges = read_ranges(lease=lease)
                 if isinstance(git_ranges, dict):
                     result.changed_ranges.update(git_ranges)
-        if tasks[result.task_index].role == "verify" and lease is not None:
+        if not incremental and task.role == "verify" and lease is not None:
             try:
-                for source_index in (dependency - 1 for dependency in tasks[result.task_index].depends_on):
+                for source_index in (dependency - 1 for dependency in task.depends_on):
                     if tasks[source_index].role != "implement" or leases[source_index] is None:
                         continue
                     if provisioner.has_uncommitted_changes(lease=leases[source_index]):
@@ -785,27 +795,33 @@ async def run_api_subagents(
             result.worktree_path = str(lease.path)
             try:
                 outcome = provisioner.checkpoint(
-                    lease=lease, prompt=tasks[result.task_index].prompt,
+                    lease=lease, prompt=task.prompt,
                     failed=(result.status != "ok"
-                            or tasks[result.task_index].role == "verify"),
+                            or task.role == "verify"),
                 )
                 result.commit_sha = outcome.commit_sha
                 result.commits_count = outcome.commits_count
                 result.files_changed = list(outcome.files_changed)
                 result.diff_stat = outcome.diff_stat
                 result.has_changes = outcome.has_changes
-                if tasks[result.task_index].role == "verify" and outcome.has_changes:
+                if task.role == "verify" and outcome.has_changes:
                     result.error = "Verifier modified its read-only workspace"
                     result.status = "error"
             except Exception as exc:
                 result.error = f"Workspace checkpoint failed: {type(exc).__name__}: {exc}"
                 result.status = "error"
+        if incremental and task.role == "verify" and (result.verdict is None or result.status != "ok"):
+            result.verdict = "inconclusive"
+
         await store.append(result=result)
         return result
 
     try:
-        graph = scheduler.build_graph(tasks=tasks)
-        waves = scheduler.waves(graph=graph)
+        if incremental:
+            waves = (TaskWave(task_indexes=tuple(range(len(tasks)))),)
+        else:
+            graph = scheduler.build_graph(tasks=tasks)
+            waves = scheduler.waves(graph=graph)
     except ValueError as error:
         for index, task in enumerate(tasks):
             result = SubagentResult(task_index=index, response="", error=f"Dependency setup failed: {error}", status="error", phase=task.phase or "", label=task.label or "")
@@ -824,12 +840,15 @@ async def run_api_subagents(
 
             event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="queued", model_label=runner.model_id))
 
-            if runner.index != 0:
+            if not first_response.is_set() and runner.index != warmup_index:
                 await first_response.wait()
 
             async with semaphore, model_request_scope(min_network_timeout=MIN_SUBAGENT_NETWORK_TIMEOUT):
                 event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="started", model_label=runner.model_id))
-                text, iterations, error = await runner.run(system_prompt=system_prompt)
+                if incremental and task.role == "verify":
+                    text, iterations, error = await runner.run(system_prompt=system_prompt, enforce_role_contract=False)
+                else:
+                    text, iterations, error = await runner.run(system_prompt=system_prompt)
         except asyncio.CancelledError:
             text, iterations, error = "", runner.iterations, "interrupted"
             emit_error = True
@@ -842,6 +861,10 @@ async def run_api_subagents(
         if error:
             status = "error"
 
+        if incremental and runner.control.cancel_requested:
+            status = "cancelled"
+            error = "interrupted"
+
         result = SubagentResult(
             task_index=runner.index, response=text, iterations=iterations, error=error,
             status=status, changed_ranges=runner.changes.report(),
@@ -851,25 +874,41 @@ async def run_api_subagents(
             tokens=runner.spent_tokens,
         )
 
-        if emit_error:
-            event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind="error", text=error, elapsed=result.elapsed, model_label=runner.model_id))
+        if incremental and task.role == "verify":
+            result.verdict, result.criterion_results, _ = assess_verification(
+                response=text, criteria=runner.goal_items, observed_checks=runner.observed_checks,
+                execution_ok=status == "ok",
+            )
 
-        return await record(result=result)
+        result = await record(result=result)
+
+        if emit_error or incremental:
+            kind = "done"
+            if result.error:
+                kind = "error"
+            event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=runner.index, kind=kind, text=result.error or result.response, elapsed=result.elapsed, model_label=runner.model_id))
+
+        return result
 
     for wave in waves:
         workers = []
 
         for index in wave.task_indexes:
             task = tasks[index]
-            blocked = [
-                dependency for dependency in sorted(graph.dependencies[index])
-                if results[dependency].status in {"error", "skipped"}
-            ]
+            global_index = offset + index
+            if incremental:
+                context_results = previous_results
+                dependencies = [number - 1 for number in task.depends_on]
+            else:
+                context_results = results
+                dependencies = sorted(graph.dependencies[index])
+
+            blocked = [dependency for dependency in dependencies if context_results[dependency].status != "ok"]
 
             if blocked:
                 error = f"dependency_failed:{','.join(str(dependency + 1) for dependency in blocked)}"
-                result = SubagentResult(task_index=index, response="", error=error, status="skipped", phase=task.phase or "", label=task.label or "")
-                event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=index, kind="error", text=error))
+                result = SubagentResult(task_index=global_index, response="", error=error, status="skipped", phase=task.phase or "", label=task.label or "")
+                event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=global_index, kind="error", text=error))
                 results[index] = await record(result=result)
                 continue
 
@@ -887,15 +926,13 @@ async def run_api_subagents(
                 preset_provider=preset_provider, role=task.role, model_route=task.model_route, default_provider_id=default_provider_id,
                 default_model_id=default_model_id, routes=routes, providers=providers,
             )
-            dependency_context = ""
-
-            dependency_context = scheduler.dependency_context(task=task, results=results, tasks=tasks)
-            goal_items = tuple((f"{index + 1}.{number}", criterion) for number, criterion in enumerate(task.acceptance, start=1))
+            dependency_context = scheduler.dependency_context(task=task, results=context_results, tasks=all_tasks)
+            goal_items = tuple((f"{global_index + 1}.{number}", criterion) for number, criterion in enumerate(task.acceptance, start=1))
 
             if task.role == "verify":
-                sources = [(dependency, tasks[dependency - 1]) for dependency in task.depends_on
-                           if tasks[dependency - 1].role == "implement"]
-                sources.append((index + 1, task))
+                sources = [(dependency, all_tasks[dependency - 1]) for dependency in task.depends_on
+                           if all_tasks[dependency - 1].role == "implement"]
+                sources.append((global_index + 1, task))
                 goal_items = tuple(
                     (f"{number}.{criterion_index}", criterion)
                     for number, source in sources
@@ -903,7 +940,16 @@ async def run_api_subagents(
                 )
 
             verify_worktrees: tuple[str, ...] = ()
-            if leases[index] is not None and not controls[index].cancel_requested:
+            if incremental and leases[index] is not None and workspace_sources.get(global_index):
+                try:
+                    leases[index] = provisioner.inherit(lease=leases[index], predecessors=workspace_sources[global_index])
+                except Exception as exc:
+                    message = f"dependency_workspace_failed: {type(exc).__name__}: {exc}"
+                    event_sink.emit(event=SubagentProgressEvent(run_id=run_id, index=global_index, kind="error", text=message))
+                    results[index] = await record(result=SubagentResult(task_index=global_index, response="", error=message, status="error", phase=task.phase or "", label=task.label or ""))
+                    continue
+
+            if not incremental and leases[index] is not None and not controls[index].cancel_requested:
                 implementation_dependencies = [
                     dependency for dependency in sorted(graph.dependencies[index])
                     if tasks[dependency].role == "implement"
@@ -946,7 +992,7 @@ async def run_api_subagents(
                         )
 
             runner = _ApiSubagentRunner(
-                index=index, prompt=task.prompt, provider_id=provider_id, model_id=model_id,
+                index=global_index, prompt=task.prompt, provider_id=provider_id, model_id=model_id,
                 proof=proof, event_sink=event_sink, run_id=run_id, control=controls[index],
                 lease=leases[index], role=task.role, project_root=project_root, model_access=model_access,
                 prompt_assembler=prompt_assembler_factory(),
@@ -959,24 +1005,44 @@ async def run_api_subagents(
                 foreground_timeout_seconds=foreground_timeout_seconds, diagnostics=diagnostics,
                 first_response=first_response,
             )
+            if incremental:
+                runner.emit_terminal_event = False
+
             workers.append((runner, task, runner._system_prompt_blocks()))
 
         block_counts = Counter(block for _, _, blocks in workers for block in set(blocks))
         jobs = []
+        warmup_index = offset
+        if workers and incremental:
+            warmup_index = workers[0][0].index
 
         for runner, task, blocks in workers:
-            index = runner.index
+            index = runner.index - offset
             system_prompt = "\n\n".join(sorted(blocks, key=block_counts.__getitem__, reverse=True))
             job = asyncio.create_task(run_one(runner=runner, task=task, system_prompt=system_prompt), name=f"subagent-{index + 1}")
 
-            if index == 0:
+            if runner.index == warmup_index:
                 job.add_done_callback(lambda completed: first_response.set())
 
             controls[index].bind_task(task=job)
             jobs.append((index, job))
 
+        group = asyncio.gather(*(job for _index, job in jobs), return_exceptions=True)
+        interrupted = False
         try:
-            completed = await asyncio.gather(*(job for _index, job in jobs), return_exceptions=True)
+            if incremental:
+                completed = await asyncio.shield(group)
+            else:
+                completed = await group
+        except asyncio.CancelledError:
+            if not incremental:
+                raise
+
+            interrupted = True
+            for index, job in jobs:
+                if not job.done():
+                    controls[index].request_cancel()
+            completed = await asyncio.shield(group)
         finally:
             for index, _job in jobs:
                 controls[index].bind_task(task=None)
@@ -985,17 +1051,23 @@ async def run_api_subagents(
             if isinstance(result, BaseException):
                 error = f"{type(result).__name__}: {result}"
 
+                status = "error"
                 if isinstance(result, asyncio.CancelledError):
                     error = "interrupted"
+                    if incremental:
+                        status = "cancelled"
 
                 # A task can be cancelled before run_one executes at all.
                 # There is then no worker-side progress event, and without
                 # this notification the CLI keeps showing a queued worker.
                 event_sink.emit(event=SubagentProgressEvent(
-                    run_id=run_id, index=index, kind="error", text=error,
+                    run_id=run_id, index=offset + index, kind="error", text=error,
                 ))
-                result = await record(result=SubagentResult(task_index=index, response="", error=error, status="error", phase=tasks[index].phase or "", label=tasks[index].label or ""))
+                result = await record(result=SubagentResult(task_index=offset + index, response="", error=error, status=status, phase=tasks[index].phase or "", label=tasks[index].label or ""))
 
             results[index] = result
+
+        if interrupted:
+            raise asyncio.CancelledError
 
     return [results[index] for index in range(len(tasks))]

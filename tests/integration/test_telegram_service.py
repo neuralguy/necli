@@ -289,7 +289,8 @@ main()
         assert parts[1]["type"] == "image_url"
         assert parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
         respond.set_result((tool_delta(name="read", identifier="read-fixture", arguments={"path": "sample.txt"}), False))
-        message_id, approval = await output_matching(state=state, match=lambda method, fields: fields["text"] == "Allow read on sample.txt? Risk: read_only")
+        message_id, approval = await output_matching(state=state, match=lambda method, fields: "approve:" in fields.get("reply_markup", ""))
+        assert approval["text"] == "Allow read on sample.txt? Risk: read_only\nReads filesystem content"
         callback = json.loads(approval["reply_markup"])["inline_keyboard"][0][0]["callback_data"]
         assert callback.split(":", 1)[0] == "approve"
         assert len(state.seen) == 1
@@ -463,7 +464,8 @@ main()
         )
         telegram_tools = request["tools"]
         respond.set_result((tool_delta(name="read", identifier="read-fixture", arguments={"path": "sample.txt"}), False))
-        message_id, approval = await output_matching(state=state, match=lambda method, fields: fields["text"] == "Allow read on sample.txt? Risk: read_only")
+        message_id, approval = await output_matching(state=state, match=lambda method, fields: "approve:" in fields.get("reply_markup", ""))
+        assert approval["text"] == "Allow read on sample.txt? Risk: read_only\nReads filesystem content"
         allow, deny = json.loads(approval["reply_markup"])["inline_keyboard"][0]
         assert allow["callback_data"].partition(":")[0] == "approve"
         assert deny["callback_data"].partition(":")[0] == "deny"

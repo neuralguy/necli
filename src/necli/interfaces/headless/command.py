@@ -170,7 +170,7 @@ async def _run_once(*, services: HeadlessRunDependencies, selection: ModelSelect
 @click.option("--model", "-m", default=None, help="Model id for this run")
 @click.option("--effort", type=click.Choice(["default", "low", "medium", "high", "xhigh", "max"], case_sensitive=False), default=None, help="Reasoning effort for this run; default uses the provider default")
 @click.option("--max_tokens", type=click.IntRange(min=0), default=None, help="Maximum output tokens for this run; 0 uses the provider default")
-@click.option("--mode", type=click.Choice(["agent", "swarm"], case_sensitive=False), default="agent", show_default=True, help="Agent or phased swarm execution")
+@click.option("--mode", type=click.Choice(["agent", "swarm"], case_sensitive=False), default="agent", show_default=True, help="Single-worker delegation or Python workflows")
 @click.option("--workdir", "-w", default=None, help="Working directory, defaults to cwd")
 @click.option("--api", "-A", default=None, help="API provider for this run")
 @click.option("--base-url", default=None, help="OpenAI-compatible base URL for this run, without saving it")

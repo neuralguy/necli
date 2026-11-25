@@ -39,6 +39,7 @@ class ApplicationModelAccess:
             native_messages=tuple(messages),
             metadata={"provider_tools": tuple(tools)},
             stream=on_chunk is not None,
+            throttle_text=False,
             bill_usage=False,
             report_round_model=False,
             generation_options=generation_options or {},

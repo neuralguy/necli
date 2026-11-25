@@ -450,7 +450,7 @@ def register_mcp_tools(*, manager: MCPManager, registry: DynamicToolSource[Regis
                     name=tool.full_name,
                     description=tool.description or f"MCP tool '{tool.name}' from server '{tool.server_id}'",
                     input_schema=tool.input_schema or {"type": "object", "properties": {}},
-                    policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implement"})),
+                    policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implement"})),
                     category="mcp",
                 ),
                 handler=_make_handler(manager=manager, full_name=tool.full_name),

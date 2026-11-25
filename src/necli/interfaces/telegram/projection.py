@@ -15,6 +15,7 @@ from necli.core.models.agent_events import (
 )
 from necli.core.models.archive import ArchiveReference
 from necli.core.models.usage import cache_read_part, usage_parts
+from necli.core.ports.cancellation import SubagentControlPort
 
 
 @dataclass
@@ -112,6 +113,7 @@ class TelegramSubagentRun:
     running: bool = True
     started_at: float = field(default_factory=time.monotonic)
     ended_at: float | None = None
+    run_control: SubagentControlPort | None = None
 
     def phase_names(self) -> list[str]:
         """Return available phases in submission order"""
@@ -131,7 +133,11 @@ class TelegramSubagentRun:
         return end - self.started_at
 
     def cancel_all(self) -> None:
-        """Request cancellation through each task's control port"""
+        """Cancel the workflow or the standalone workers"""
+        if self.run_control is not None:
+            self.run_control.request_cancel()
+            return
+
         for buffer in self.buffers:
             if buffer.control is not None:
                 buffer.control.request_cancel()
@@ -214,7 +220,7 @@ class TelegramProjection:
 
         if isinstance(event, SubagentRunStarted):
             buffers = [TelegramSubagentBuffer(index=index, label=task.label or f"Sub{index + 1}", prompt=task.prompt, control=event.controls[index], phase=task.phase or "") for index, task in enumerate(event.tasks)]
-            run = TelegramSubagentRun(name=event.name, buffers=buffers, phased=event.phased)
+            run = TelegramSubagentRun(name=event.name, buffers=buffers, phased=event.phased, run_control=event.run_control)
             self.subagent_runs[event.run_id] = run
             self.active_subagent_run = run
             return

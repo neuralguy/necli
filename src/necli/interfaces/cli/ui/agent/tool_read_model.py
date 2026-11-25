@@ -17,6 +17,8 @@ def tool_title_arg(tool_name: str) -> str | None:
             return "question"
         case "subagent":
             return "role"
+        case "workflow":
+            return "workflow"
         case "expand_tool_result" | "tasks":
             return "id"
         case "read" | "docx" | "pptx":

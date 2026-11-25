@@ -23,9 +23,10 @@ class TelegramPermissionBroker:
             return PermissionDecision(allowed=False, reason="Telegram approval is unavailable")
 
         resources = ", ".join(request.resources)
-        answer = await self._bridge.request_approval(
-            text=escape_html(value=f"Allow {request.operation} on {resources}? Risk: {request.risk.level}"),
-        )
+        description = f"Allow {request.operation} on {resources}? Risk: {request.risk.level}"
+        if request.risk.facts:
+            description += "\n" + "\n".join(request.risk.facts)
+        answer = await self._bridge.request_approval(text=escape_html(value=description))
 
         if answer is None:
             return PermissionDecision(allowed=False, reason="Telegram approval is unavailable")

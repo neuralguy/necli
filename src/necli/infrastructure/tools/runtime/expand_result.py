@@ -71,7 +71,7 @@ TOOL = RegisteredTool(
             "required": ["id"],
             "additionalProperties": False,
         },
-        policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implement", "verify"})),
+        policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implement", "verify"})),
         category="context",
     ),
     handler=execute_unbound_expand_result,

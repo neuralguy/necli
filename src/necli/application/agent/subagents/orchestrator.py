@@ -4,6 +4,7 @@ import asyncio
 import json
 import shlex
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -18,7 +19,6 @@ from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import ModelSelection
-from necli.core.models.provider_messages import HumanMessage
 from necli.application.prompts.runtime_events import runtime_user_message
 from necli.core.models.agent_events import SubagentProgressEvent, SubagentWorkerRegistered
 from necli.core.models.subagents import SubagentResult, SubagentTask
@@ -80,9 +80,16 @@ class SubagentOrchestrator:
         self.integration_branch: str = ""
         self.integration_worktree: str = ""
         self.integration_review: str = ""
+        self.integration_revision: str | None = None
         self._integration_slot = 1000
         self._next_worker_index = 0
         self._retained_worktrees: dict[str, dict[str, str]] = {}
+        self._store = None
+        self._task_leases: dict[int, WorkspaceLease] = {}
+        self._proof = (
+            f"Working directory: {Path(self._working_dir).absolute()}\n"
+            f"Today's date: {datetime.now().strftime('%a %b %d %H:%M:%S %Y')}"
+        )
 
     def _register_worker(self, *, worker: _ApiSubagentRunner, label: str, phase: str) -> None:
         """Give an automatic worker a unique visible slot before any model request."""
@@ -296,7 +303,8 @@ class SubagentOrchestrator:
 
     async def _merge_final(
         self, *, eligible: list[WorkspaceLease], results: list[SubagentResult], store,
-        proof: str, tasks: list[SubagentTask] | None = None,
+        proof: str, tasks: list[SubagentTask] | None = None, snapshots_only: bool = False,
+        before_publish: Callable[[], None] | None = None,
     ) -> str:
         """Produce a clean integration branch without altering the user checkout."""
         if not eligible:
@@ -308,11 +316,18 @@ class SubagentOrchestrator:
             )
             self._base_sha = self._handoff.base_sha
         target = self._new_integration()
+        if snapshots_only:
+            self.integration_branch = target.branch
+            self.integration_worktree = str(target.path)
         try:
-            await self._merge_branches(
-                target=target, sources=eligible, results=results, store=store, proof=proof,
-                phase="Final merge",
-            )
+            if snapshots_only:
+                self._provisioner.inherit(lease=target, predecessors=eligible)
+                self._provisioner.validate_integration(lease=target, predecessors=eligible)
+            else:
+                await self._merge_branches(
+                    target=target, sources=eligible, results=results, store=store, proof=proof,
+                    phase="Final merge",
+                )
         except BaseException as exc:
             self._write_merge_log(store=store, lines=self._merge_transcripts)
             if not isinstance(exc, Exception):
@@ -336,6 +351,10 @@ class SubagentOrchestrator:
                         f"integration branch: {target.branch}; "
                         f"review: {Path(store.run_directory) / 'results' / 'integration_verify.md'}; "
                         "user checkout unchanged")
+        if before_publish is not None:
+            await asyncio.sleep(0)
+            before_publish()
+
         try:
             published = self._provisioner.publish_handoff(
                 working_directory=Path(self._working_dir), lease=target,
@@ -345,6 +364,7 @@ class SubagentOrchestrator:
             self._write_merge_log(store=store, lines=self._merge_transcripts)
             return (f"merge: not published; integration branch: {target.branch}; "
                     f"integration worktree: {target.path}; reason: {exc}")
+        self.integration_revision = published
         self._write_merge_log(store=store, lines=self._merge_transcripts)
         return (f"merge: ok; published revision: {published[:12]}; "
                 f"integration branch: {target.branch}; "
@@ -518,6 +538,119 @@ class SubagentOrchestrator:
                 values={"kind": kind, "branch": lease.branch, "error": str(error)},
             )
 
+    def open(self, *, store, isolate: bool, start_from: str) -> None:
+        """Open a dynamic worker session and pin its Git base before the first phase"""
+        self._store = store
+        self.run_dir = str(store.run_directory)
+        self._isolate = isolate
+        self._start_from = start_from
+
+        if isolate:
+            self._handoff = self._provisioner.resolve_handoff(
+                working_directory=Path(self._working_dir), start_from=start_from, require_existing=True,
+            )
+            self._base_sha = self._handoff.base_sha
+
+    async def execute_phase(self, *, tasks: list[SubagentTask], controls: list[SubagentControlPort],
+                            previous_tasks: tuple[SubagentTask, ...], previous_results: dict[int, SubagentResult],
+                            workspace_from: dict[int, tuple[int, ...]]) -> list[SubagentResult]:
+        """Run one batch with globally registered workers and explicit workspace sources"""
+        offset = len(previous_tasks)
+        self._next_worker_index = offset + len(tasks)
+        leases: list[WorkspaceLease | None] = [None] * len(tasks)
+
+        for index, task in enumerate(tasks, start=offset):
+            self._event_sink.emit(event=SubagentWorkerRegistered(
+                run_id=self._run_id, index=index, label=task.label or "", role=task.role,
+                phase=task.phase or "", model_label="", prompt=task.prompt[:12000], control=controls[index - offset], task=task,
+            ))
+
+        try:
+            if self._isolate:
+                for local_index, task in enumerate(tasks):
+                    index = offset + local_index
+                    if any(previous_results[number - 1].status != "ok" for number in task.depends_on):
+                        continue
+                    lease = self._provisioner.create_integration(
+                        working_directory=Path(self._working_dir), run_id=self._run_id,
+                        slot=index, base_sha=self._base_sha,
+                    )
+                    self._task_leases[index] = lease
+                    leases[local_index] = lease
+
+            sources = {
+                index: [self._snapshot(result=previous_results[source]) for source in indexes]
+                for index, indexes in workspace_from.items()
+            }
+            return await self._execute_workers(
+                tasks=tasks, controls=controls, leases=leases,
+                previous_tasks=previous_tasks, previous_results=previous_results, workspace_sources=sources,
+            )
+        except WorkspaceSetupError as error:
+            results = []
+            for index, task in enumerate(tasks, start=offset):
+                result = SubagentResult(task_index=index, response="", error=str(error), status="error", phase=task.phase or "", label=task.label or "")
+                if task.role == "verify":
+                    result.verdict = "inconclusive"
+                self._event_sink.emit(event=SubagentProgressEvent(run_id=self._run_id, index=index, kind="error", text=result.error))
+                await self._store.append(result=result)
+                results.append(result)
+            return results
+
+    def _snapshot(self, *, result: SubagentResult) -> WorkspaceLease:
+        """Pin a predecessor to its recorded checkpoint rather than its mutable HEAD"""
+        return replace(self._task_leases[result.task_index], snapshot_sha=result.commit_sha or "")
+
+    async def finalize(self, *, tasks: list[SubagentTask], results: list[SubagentResult],
+                       before_publish: Callable[[], None]) -> str:
+        """Integrate and independently review only the selected implementation snapshots"""
+        if results:
+            self.merge_status = await self._merge_final(
+                eligible=[self._snapshot(result=result) for result in results],
+                results=results, tasks=tasks, store=self._store, proof=self._proof, snapshots_only=True,
+                before_publish=before_publish,
+            )
+        return self.merge_status
+
+    def close(self, *, cancelled: bool = False) -> None:
+        """Close the worker session, retaining worktrees needed for recovery"""
+        if self._merge_transcripts:
+            self._write_merge_log(store=self._store, lines=self._merge_transcripts)
+
+        if not self._isolate:
+            return
+
+        for lease in self._integration_leases:
+            if cancelled or (lease.branch == self.integration_branch and not self.merge_status.startswith("merge: ok")):
+                self._retain_workspace(lease=lease, kind="integration", reason="cancelled or unpublished integration")
+            else:
+                self._release_if_clean(lease=lease, kind="integration")
+
+        for lease in self._task_leases.values():
+            if cancelled:
+                self._retain_workspace(lease=lease, kind="task", reason="workflow cancelled")
+            else:
+                self._release_if_clean(lease=lease, kind="task")
+
+        self._write_recovery_report()
+
+    async def _execute_workers(self, *, tasks, controls, leases, **options) -> list[SubagentResult]:
+        """Invoke the common model/tool loop with run-owned collaborators"""
+        store = self._store
+        return await run_api_subagents(
+            tasks=tasks, proof=self._proof, default_provider_id=self._model.provider_id,
+            default_model_id=self._model.model_id, event_sink=self._event_sink,
+            run_id=self._run_id, controls=controls, max_concurrency=self._max_concurrency,
+            leases=leases, project_root=self._working_dir, provisioner=self._provisioner,
+            preset_service=self._preset_service, scheduler=self._scheduler, store=store,
+            model_access=self._model_access, routes=self._routes, providers=self._providers,
+            prompt_assembler_factory=self._prompt_assembler_factory, prompt_builder=self._prompt_builder,
+            build_system_extension=self._build_system_extension, catalog=self._catalog,
+            executor_factory=self._executor_factory,
+            foreground_timeout_seconds=self._foreground_timeout_seconds, diagnostics=self._diagnostics,
+            **options,
+        )
+
     async def run(self, tasks: list[SubagentTask]) -> list[SubagentResult]:
         """Prepare scratch persistence and workspaces before executing task waves"""
         tasks = tasks[:100]
@@ -527,6 +660,7 @@ class SubagentOrchestrator:
             return []
 
         store = self._store_factory(run_id=self._run_id)
+        self._store = store
         store.initialize(total=len(tasks))
         briefs = {}
         for task in tasks:
@@ -561,23 +695,11 @@ class SubagentOrchestrator:
 
                 return results
 
-        proof = (
-            f"Working directory: {Path(self._working_dir).absolute()}\n"
-            f"Today's date: {datetime.now().strftime('%a %b %d %H:%M:%S %Y')}"
-        )
+        proof = self._proof
         results: list[SubagentResult] = []
         try:
-            results = await run_api_subagents(
-                tasks=tasks, proof=proof, default_provider_id=self._model.provider_id,
-                default_model_id=self._model.model_id, event_sink=self._event_sink,
-                run_id=self._run_id, controls=self._controls, max_concurrency=self._max_concurrency,
-                leases=leases, project_root=self._working_dir, provisioner=self._provisioner,
-                preset_service=self._preset_service, scheduler=self._scheduler, store=store,
-                model_access=self._model_access, routes=self._routes, providers=self._providers,
-                prompt_assembler_factory=self._prompt_assembler_factory, prompt_builder=self._prompt_builder,
-                build_system_extension=self._build_system_extension, catalog=self._catalog,
-                executor_factory=self._executor_factory,
-                foreground_timeout_seconds=self._foreground_timeout_seconds, diagnostics=self._diagnostics,
+            results = await self._execute_workers(
+                tasks=tasks, controls=self._controls, leases=leases,
                 merge_dependencies=(
                     lambda sources, completed: self._merge_dependencies(
                         sources=sources, results=completed, store=store, proof=proof,

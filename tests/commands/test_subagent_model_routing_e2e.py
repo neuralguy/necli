@@ -24,7 +24,7 @@ def test_cli_subagent_model_routing_and_result_delivery(tmp_path, route, expecte
             pass
 
         def do_POST(self):
-            """Capture routing and serve a phased delegation and its completion."""
+            """Capture routing and serve a single-worker delegation and its completion"""
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             received.append(payload)
             messages = payload.get("messages", [])
@@ -46,15 +46,13 @@ def test_cli_subagent_model_routing_and_result_delivery(tmp_path, route, expecte
             else:
                 schema = next(tool["function"]["parameters"] for tool in payload["tools"]
                               if tool["function"]["name"] == "subagent")
-                task_schema = schema["properties"]["phases"]["items"]["properties"]["tasks"]["items"]
-                assert {"model", "provider"} <= set(task_schema["required"])
+                assert {"model", "provider"} <= set(schema["required"])
                 delta = {
                     "role": "assistant",
                     "tool_calls": [{
                         "index": 0, "id": "delegate_1", "type": "function",
                         "function": {"name": "subagent", "arguments": json.dumps({
-                            "phases": [{"tasks": [{"prompt": "delegated task", "role": "scout", "label": "probe",
-                            "model": selection["model"], "provider": selection["provider"]}]}],
+                            "prompt": "delegated task", "role": "scout", "label": "probe", **selection,
                         })},
                     }],
                 }
@@ -137,7 +135,7 @@ def test_cli_subagent_model_routing_and_result_delivery(tmp_path, route, expecte
             str(work),
             "--allow-all",
             "--mode",
-            "swarm",
+            "agent",
             "--full-json",
             "--timeout",
             "22",

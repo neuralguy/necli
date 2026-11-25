@@ -22,6 +22,7 @@ from necli.core.models.tools import ToolDescriptor, ToolPolicy
 from necli.infrastructure.persistence.plans import MarkdownPlanRepository
 from necli.infrastructure.tools.finish import TOOL as FINISH_TOOL, execute_finish
 from necli.infrastructure.tools.runtime.background import BackgroundSupervisor
+from necli.infrastructure.tools.subagent import TOOL as SUBAGENT_TOOL
 from necli.resources.prompts import base
 
 
@@ -54,7 +55,7 @@ class TestCatalog:
 
     def __init__(self):
         """Initialize descriptors used by agent tests"""
-        self.tools = {"finish": FINISH_TOOL.descriptor}
+        self.tools = {"finish": FINISH_TOOL.descriptor, "subagent": SUBAGENT_TOOL.descriptor}
 
         for name in ("shell", "read", "grep", "create_file", "patch_file"):
             self.tools[name] = ToolDescriptor(

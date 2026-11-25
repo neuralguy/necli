@@ -47,3 +47,5 @@ class SubagentResult:
     status: str = "ok"  # ok | failed | error | skipped
     changed_ranges: dict[str, tuple[str, ...]] = field(default_factory=dict)
     tokens: int = 0
+    verdict: str | None = None
+    criterion_results: dict[str, str] = field(default_factory=dict)

@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.41.0] — 2026-11-25
+
+Version 3.41 adds a Python workflow to swarm mode and stabilizes workflow launching
+
+### Added
+
+- **A Python workflow in swarm mode** runs a code-oriented pipeline alongside the existing delegation contracts
+
+### Fixed
+
+- Fixed terminal startup breaking after the workflow was added
+- Fixed workflow launch by id and comparison of acceptance criteria
+- Fixed `/poke` failing before sending a request to the model
+- Rejected subagent tool calls now stop the stream without reading the remaining output
+- Fixed empty patch previews and added missing English and Russian workflow labels
+
 ## [3.40.0] — 2026-11-25
 
 Version 3.40 turns Telegram into a two-way channel with outbound media and a simplified provider setup flow

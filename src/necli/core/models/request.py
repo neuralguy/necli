@@ -42,6 +42,7 @@ class ModelRequest:
     native_messages: tuple[BaseMessage, ...] = ()
     generation_options: Mapping[str, Any] = field(default_factory=dict)
     stream: bool = True
+    throttle_text: bool = True
     bill_usage: bool = True
     retry_on_error: bool = True
     report_round_model: bool = True

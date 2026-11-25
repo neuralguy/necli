@@ -48,6 +48,9 @@ class SubagentActivity:
                     workers.append(worker)
                     self._controls[(event.run_id, index)] = event.controls[index]
 
+                if event.run_control is not None:
+                    self._controls[(event.run_id, -1)] = event.run_control
+
                 self._runs[event.run_id] = dict(id=event.run_id, name=event.name, phased=event.phased, status="running", started_at=time.time(), finished_at=None, workers=workers, results=[])
                 return
 
@@ -89,11 +92,17 @@ class SubagentActivity:
 
                 for worker in run["workers"]:
                     self._controls.pop((event.run_id, worker["index"] - 1))
+                self._controls.pop((event.run_id, -1), None)
 
                 return
 
             if isinstance(event, SubagentWorkerRegistered):
-                run["workers"].append(dict(index=event.index + 1, label=event.label, role=event.role, phase=event.phase, model_label=event.model_label, prompt=event.prompt, status="pending", calls=[], started_at=None, finished_at=None, iteration=0, usage={}, output=""))
+                worker = {}
+                if event.task is not None:
+                    worker = asdict(obj=event.task)
+                    worker.pop("preset_snapshot")
+                worker.update(index=event.index + 1, label=event.label, role=event.role, phase=event.phase, model_label=event.model_label, prompt=event.prompt, status="pending", calls=[], started_at=None, finished_at=None, iteration=0, usage={}, output="")
+                run["workers"].append(worker)
                 self._controls[(event.run_id, event.index)] = event.control
                 return
 
@@ -144,6 +153,9 @@ class SubagentActivity:
                         return None
 
                 return False
+
+            if worker_index is None and (run_id, -1) in self._controls:
+                return self._controls[(run_id, -1)].request_cancel()
 
             workers = run["workers"]
 

@@ -23,6 +23,8 @@ from necli.bootstrap.prompts import build_subagent_system_extension
 from necli.infrastructure.tools.shell import ShellTool, SUBAGENT_FOREGROUND_TIMEOUT_SECONDS
 from necli.infrastructure.tools.skill_tool import SkillTool
 from necli.infrastructure.tools.subagent import SubagentTool
+from necli.infrastructure.tools.workflow import WorkflowTool
+from necli.infrastructure.persistence.workflows import WorkflowRepository
 from necli.application.tools.model_schemas import get_tool_schemas
 from necli.bootstrap.run_tools import _handler_directory
 from necli.bootstrap.workspace import create_workspace_provisioner
@@ -35,7 +37,7 @@ class _SubagentCatalog(RegistryToolCatalog):
         """Apply worker eligibility independently of the loop mode"""
         descriptor = tool.descriptor
 
-        if not descriptor.policy.allowed_roles or descriptor.name in {"plan", "poll", "subagent"}:
+        if not descriptor.policy.allowed_roles or descriptor.name in {"plan", "poll"} or descriptor.policy.delegation:
             return None
 
         return self._project_descriptor(tool=tool, mode=AgentMode.AGENT)
@@ -98,8 +100,10 @@ def make_subagent_worker_resources(
         # Never reuse the parent executor: its handlers capture the main
         # AgentContext (including its directory and cancellation scope).
         worker_registry = registry.copy()
-        for excluded in ("subagent", "plan", "poll"):
-            worker_registry.unregister(name=excluded)
+        for registration in registry.values():
+            descriptor = registration.descriptor
+            if descriptor.policy.delegation or descriptor.name in {"plan", "poll"}:
+                worker_registry.unregister(name=descriptor.name)
         if worker_registry.get(name="shell") is not None:
             shell = ShellTool(
                 background=background_process_control,
@@ -150,14 +154,16 @@ def make_subagent_worker_resources(
 def make_subagent_handler_factory(
     *, registry, settings, hooks, diagnostics, cancellation_factory,
     background_process_control, model_gateway, model_routes, providers,
-    prompt_assembler_factory, prompt_builder, scratch_root: Path,
+    prompt_assembler_factory, prompt_builder, scratch_root: Path, workflow_root: Path,
 ):
     """Bind delegations to explicit per-run context and isolated worker executors."""
     preset_service = AgentPresetService(repository=FilesystemAgentPresetRepository())
     store_factory = ProgressStoreFactory(root=scratch_root)
     provisioner = create_workspace_provisioner()
+    workflows = WorkflowRepository(root=workflow_root)
 
-    def factory(*, context, model, catalog, executor, background):
+    def factory(*, context, model, background):
+        """Bind the delegation tool selected by the current mode"""
         child_catalog, model_access, make_worker_executor = make_subagent_worker_resources(
             context=context, registry=registry, settings=settings, hooks=hooks,
             diagnostics=diagnostics,
@@ -182,6 +188,9 @@ def make_subagent_handler_factory(
             foreground_timeout_seconds=SUBAGENT_FOREGROUND_TIMEOUT_SECONDS,
             diagnostics=diagnostics, mode=context.mode,
         )
-        return tool.execute
+        if context.mode == AgentMode.SWARM.value:
+            return WorkflowTool(workers=tool, repository=workflows)
+
+        return tool
 
     return factory

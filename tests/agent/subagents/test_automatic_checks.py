@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from necli.application.agent.subagent_api import _ApiSubagentRunner
-from necli.application.agent.subagents.specs import build_subagent_task_specs
+from necli.application.agent.subagents.specs import build_subagent_task
 from necli.core.models.agent import ModelSelection
 from necli.core.models.subagents import SubagentTask
 from necli.core.models.workspace import AgentPreset
@@ -16,31 +16,21 @@ from tests.agent.subagents.test_subagent_orchestration import Provisioner, Store
 def test_public_verifier_allowed(mode, role):
     """Resolve explicitly scheduled system and user verification roles"""
     task = {"label": "review", "prompt": "review", "role": role, "acceptance": ["works"]}
-    args = task
-
-    if mode == "swarm":
-        args = {"phases": [{"tasks": [task]}]}
-
     profile = AgentPreset(name="reviewer", description="Review", base="verify")
-    tasks, _ = build_subagent_task_specs(args=args, mode=mode, presets={"reviewer": profile})
-    assert tasks[0].role == "verify"
-    assert tasks[0].acceptance == ["works"]
+    normalized = build_subagent_task(raw=task, location="task 1", phase=mode, phase_index=0, brief="", presets={"reviewer": profile})
+    assert normalized.role == "verify"
+    assert normalized.acceptance == ["works"]
 
     if role == "reviewer":
-        assert tasks[0].preset_snapshot is profile
+        assert normalized.preset_snapshot is profile
 
 
 @pytest.mark.parametrize("mode", ["agent", "swarm"])
 def test_public_merge_remains_reserved(mode):
     """Keep integration workers private to the orchestrator"""
     task = {"label": "merge", "prompt": "merge", "role": "merge"}
-    args = task
-
-    if mode == "swarm":
-        args = {"phases": [{"tasks": [task]}]}
-
     with pytest.raises(expected_exception=ValueError, match="reserved for automatic"):
-        build_subagent_task_specs(args=args, mode=mode)
+        build_subagent_task(raw=task, location="task 1", phase=mode, phase_index=0, brief="", presets={})
 
 
 @pytest.mark.parametrize("review", [False, True])
@@ -67,13 +57,14 @@ def test_implementation_only_runs_explicit_review(monkeypatch, tmp_path, review,
         return f"CHECKED\nbehavior checked\nGOAL\n[1.1] works - {verdict}\nOUTSTANDING\n{outstanding}", []
 
     monkeypatch.setattr(target=_ApiSubagentRunner, name="_call_model", value=scripted)
-    task_specs = [{"tasks": [{"label": "fix", "prompt": "make it work", "role": "implement", "acceptance": ["works"]}]}]
+    task_specs = [{"label": "fix", "prompt": "make it work", "role": "implement", "acceptance": ["works"]}]
 
     if review:
-        task_specs.append({"tasks": [{"label": "review", "prompt": "check the result", "role": "verify", "depends_on": [1]}]})
+        task_specs.append({"label": "review", "prompt": "check the result", "role": "verify", "depends_on": [1]})
 
     profile = AgentPreset(name="verify", description="Review", base="verify", system=True, provider="chatgpt-2", model="shared")
-    tasks, _ = build_subagent_task_specs(args={"phases": task_specs}, presets={"verify": profile})
+    tasks = [build_subagent_task(raw=task, location=f"task {index}", phase="", phase_index=index, brief="", presets={"verify": profile})
+             for index, task in enumerate(task_specs, start=1)]
     store = Store(directory=tmp_path)
     orchestration = instance(tmp_path=tmp_path, store=store, provisioner=Provisioner(), count=len(tasks))
     results = asyncio.run(main=orchestration.run(tasks=tasks))

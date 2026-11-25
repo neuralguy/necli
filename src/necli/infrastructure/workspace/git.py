@@ -66,12 +66,17 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
         return f"refs/necli/subagents/handoff/{key}"
 
     def resolve_handoff(self, *, working_directory: Path,
-                        start_from: str = "latest") -> WorkspaceHandoff:
+                        start_from: str = "latest", require_existing: bool = False) -> WorkspaceHandoff:
         """Resume the last integrated checkpoint without changing the user's HEAD."""
         if start_from not in {"latest", "working"}:
             raise WorkspaceSetupError("start_from must be 'latest' or 'working'")
         root = working_directory.resolve()
-        head = self._ensure_git_repo(root=root)
+        if require_existing:
+            head = _get_head_sha(root=str(root))
+            if not head:
+                raise WorkspaceSetupError("Isolated workflow requires a Git repository with an existing commit")
+        else:
+            head = self._ensure_git_repo(root=root)
         ref = self._handoff_ref(root)
         code, previous, error = _run_git(
             args=["rev-parse", "--verify", ref + "^{commit}"], cwd=str(root), check=False,
@@ -107,7 +112,7 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
         """Publish only a complete descendant of this run's initial integration base."""
         root = working_directory.resolve()
         ref = self._handoff_ref(root)
-        current_checkout = self._ensure_git_repo(root=root)
+        current_checkout = _get_head_sha(root=str(root))
         if ref != handoff.ref or current_checkout != handoff.checkout_sha:
             raise WorkspaceSetupError(
                 "Checkout branch or HEAD changed during the swarm run; "
@@ -222,7 +227,7 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
         for source in predecessors:
             if source.run_id != lease.run_id:
                 raise WorkspaceSetupError("Integration cannot mix workspaces from different runs")
-            sha = _get_head_sha(root=str(source.path))
+            sha = source.snapshot_sha or _get_head_sha(root=str(source.path))
             if sha is None:
                 raise WorkspaceSetupError("Missing predecessor commit: " + source.branch)
             code, _, _ = _run_git(args=["merge-base", "--is-ancestor", sha, "HEAD"], cwd=cwd, check=False)
@@ -254,7 +259,7 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
         for predecessor in predecessors:
             if predecessor.run_id != lease.run_id:
                 raise WorkspaceSetupError("Cross-run dependency worktree rejected")
-            head = _get_head_sha(root=str(predecessor.path))
+            head = predecessor.snapshot_sha or _get_head_sha(root=str(predecessor.path))
             if head is None:
                 raise WorkspaceSetupError(f"Dependency {predecessor.index + 1} has no commit")
             heads.append(head)

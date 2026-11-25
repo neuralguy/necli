@@ -13,6 +13,7 @@ from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
+from necli.core.ports.cancellation import SubagentControlPort
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.agent.subagent_overlays import TasksOverlay
@@ -220,12 +221,14 @@ class SubagentTracker:
         phased: bool = False,
         session=None,
         diagnostics: DiagnosticSink | None = None,
+        run_control: SubagentControlPort | None = None,
     ):
         """Initialize a tracker for one group of subagent buffers"""
         self._buffers = buffers
         self._seq = next(_RUN_SEQ)
         self._name = name.strip() or _derive_run_name(buffers=buffers)
         self._phased = bool(phased)
+        self._run_control = run_control
         self._session = session
         self._diagnostics = diagnostics
         self._row_keys: list[str] = []
@@ -406,7 +409,10 @@ class SubagentTracker:
             buffer.archive(reference=archived.reference)
 
     def cancel_all(self) -> bool:
-        """Cancel every unfinished subagent in this tracker run"""
+        """Cancel the workflow or every unfinished standalone worker"""
+        if self._run_control is not None:
+            return self._run_control.request_cancel()
+
         cancelled = False
 
         for buffer in self._buffers:

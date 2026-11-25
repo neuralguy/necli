@@ -53,7 +53,7 @@ class RegistryRunToolServicesFactory:
         cancellation_factory: CancellationSourceFactory,
         session_repository: SessionRepository | None = None,
         background_process_control: BackgroundProcessControl | None = None,
-        subagent_handler_factory: Callable[..., Callable] | None = None,
+        subagent_handler_factory: Callable | None = None,
     ) -> None:
         self.registry = registry
         self.settings = settings
@@ -153,11 +153,15 @@ class RegistryRunToolServicesFactory:
 
             bind("tasks", TasksTool(background=self.background_process_control, subagents=context.subagent_activity).execute)
 
-        if registry.get(name="subagent") is not None:
+        delegation_name = {AgentMode.AGENT: "subagent", AgentMode.SWARM: "workflow"}.get(mode)
+        delegation = registry.get(name=delegation_name)
+        if delegation is not None:
             if self.subagent_handler_factory is None:
-                raise RuntimeError("subagent tool requires an explicitly composed handler factory")
-            bind("subagent", self.subagent_handler_factory(
-                context=context, model=model, catalog=catalog, executor=executor, background=background,
-            ))
+                raise RuntimeError(f"{delegation_name} tool requires an explicitly composed handler factory")
+            tool = self.subagent_handler_factory(context=context, model=model, background=background)
+            if mode == AgentMode.SWARM:
+                registry.register(tool=replace(delegation, handler=tool.execute, prepare=tool.prepare))
+            else:
+                bind(delegation_name, tool.execute)
 
         return RunToolServices(catalog=catalog, executor=executor)

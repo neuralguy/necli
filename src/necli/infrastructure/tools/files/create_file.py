@@ -89,7 +89,7 @@ TOOL = RegisteredTool(
             "additionalProperties": False,
         },
         policy=ToolPolicy(
-            allowed_modes=frozenset({AgentMode.AGENT}),
+            allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}),
             scheduling="serial",
             stream_phase="inline",
             allowed_roles=frozenset({"implement"}),

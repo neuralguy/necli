@@ -183,7 +183,7 @@ def test_subagent_handler_executes_in_worker_directory(monkeypatch, tmp_path):
         providers=SimpleNamespace(get_provider=lambda **kw: None),
         prompt_assembler_factory=lambda **kw: None,
         prompt_builder=SimpleNamespace(),
-        scratch_root=tmp_path / "scratch",
+        scratch_root=tmp_path / "scratch", workflow_root=tmp_path / "workflow",
     )
     context = AgentContext(
         working_dir=str(tmp_path),
@@ -213,10 +213,8 @@ def test_subagent_handler_executes_in_worker_directory(monkeypatch, tmp_path):
     handler = factory(
         context=context,
         model=ModelSelection(provider_id="offline", model_id="fake"),
-        catalog=_SubagentCatalog(registry=registry, settings=settings),
-        executor=None,
         background=False,
-    )
+    ).execute
     outcome = asyncio.run(
         handler(
             call=ToolCall(
@@ -264,7 +262,7 @@ def test_real_delegated_model_loop_completes_with_offline_gateway(tmp_path):
             assemble_subagent=lambda **args: "offline system instructions"
         ),
         prompt_builder=SimpleNamespace(build=lambda *, context: str(context)),
-        scratch_root=tmp_path / "scratch",
+        scratch_root=tmp_path / "scratch", workflow_root=tmp_path / "workflow",
     )
     context = AgentContext(
         working_dir=str(tmp_path),
@@ -279,10 +277,8 @@ def test_real_delegated_model_loop_completes_with_offline_gateway(tmp_path):
     handler = factory(
         context=context,
         model=ModelSelection(provider_id="offline", model_id="fake"),
-        catalog=_SubagentCatalog(registry=registry, settings=Settings()),
-        executor=None,
         background=False,
-    )
+    ).execute
     result = asyncio.run(
         handler(
             call=ToolCall(
@@ -329,7 +325,7 @@ def test_run_tools_registration_uses_real_subagent_handler(tmp_path):
         providers=SimpleNamespace(),
         prompt_assembler_factory=lambda **args: None,
         prompt_builder=SimpleNamespace(),
-        scratch_root=tmp_path / "scratch",
+        scratch_root=tmp_path / "scratch", workflow_root=tmp_path / "workflow",
     )
     sessions = create_session_service(
         root=tmp_path / "sessions",

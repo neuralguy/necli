@@ -1308,7 +1308,7 @@ TOOL = RegisteredTool(
             },
             "required": ["action"],
         },
-        policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implement"}), streamed_write_capable=True),
+        policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implement"}), streamed_write_capable=True),
         category="files",
         result_kind="office",
     ),

@@ -51,7 +51,7 @@ class SubagentTool:
         prompt_builder: PromptBuilder, build_system_extension: Callable[..., tuple[str, ...]],
         catalog: ToolCatalog, executor_factory: Callable[..., ToolExecutor],
         foreground_timeout_seconds: float, diagnostics: DiagnosticSink,
-        mode: str = "swarm", save_run: Callable[..., Awaitable[tuple[ArchiveReference, ...]]] | None = None,
+        mode: str = "agent", save_run: Callable[..., Awaitable[tuple[ArchiveReference, ...]]] | None = None,
     ) -> None:
         """Store run-scoped orchestration, prompt, and task dependencies"""
         self.model = model
@@ -78,10 +78,11 @@ class SubagentTool:
         self.background_tasks = background_tasks
         self.background = background
         self.background_supervisor = background_supervisor
+        self._running_foreground = False
 
     async def execute(self, *, call: ToolCall) -> ToolResult:
         """Execute or schedule one subagent request"""
-        if self.mode == "agent" and any(
+        if self._running_foreground or any(
             not job.done() and job.get_name().startswith("subagent-run-")
             for job in self.background_tasks
         ):
@@ -92,28 +93,7 @@ class SubagentTool:
                 args=call.args, mode=self.mode,
                 presets={preset.name: preset for preset in self.preset_service.list()},
             )
-            for index, task in enumerate(tasks, start=1):
-                if task.model and task.model != "default":
-                    provider = self.providers.get_provider(provider_id=task.provider)
-
-                    if provider is None or not provider.enabled:
-                        raise ValueError(f"task {index}: unavailable provider {task.provider!r}")
-
-                    if not any(model.model_id == task.model for model in provider.models):
-                        raise ValueError(f"task {index}: unknown model {task.model!r} for provider {task.provider!r}")
-
-                if task.preset:
-                    selected = task.preset_snapshot
-                    if selected is None or selected.base != task.role:
-                        raise ValueError(f"task {index}: invalid preset snapshot {task.preset!r}")
-                    if selected.model and selected.model != "main" and (not task.model or task.model == "default"):
-                        if selected.provider:
-                            provider = self.providers.get_provider(provider_id=selected.provider)
-
-                            if provider is None or not provider.enabled or not any(model.model_id == selected.model for model in provider.models):
-                                raise ValueError(f"task {index}: unknown preset model {selected.model!r} for provider {selected.provider!r}")
-                        elif self.providers.resolve_model(query=selected.model) is None:
-                            raise ValueError(f"task {index}: unknown preset model {selected.model!r}")
+            self.validate_task(task=tasks[0], index=1)
         except ValueError as error:
             return ToolResult(name="subagent", status="error", exit_code=1, command=call.command,
                               output=f"Invalid subagent request: {error}")
@@ -148,47 +128,13 @@ class SubagentTool:
             )
             for index, task in enumerate(tasks, start=1)
         ]
-        raw_args = call.args
-        started = SubagentRunStarted(run_id=run_id, tasks=tuple(tasks), model_labels=tuple(task_models), controls=tuple(controls), name=str(raw_args.get("name") or raw_args.get("goal") or ""), phased=isinstance(raw_args.get("phases"), list))
-        orchestrator = SubagentOrchestrator(
-            model=self.model, working_dir=str(self.working_directory), event_sink=self.event_sink,
-            run_id=run_id, controls=controls, max_concurrency=self.max_concurrency,
-            provisioner=self.provisioner, preset_service=self.preset_service, scheduler=self.scheduler,
-            store_factory=self.store_factory, model_access=self.model_access, routes=self.routes,
-            providers=self.providers, prompt_assembler_factory=self.prompt_assembler_factory,
-            prompt_builder=self.prompt_builder, build_system_extension=self.build_system_extension,
-            catalog=self.catalog, executor_factory=self.executor_factory,
-            foreground_timeout_seconds=self.foreground_timeout_seconds, diagnostics=self.diagnostics,
-            isolate=raw_args.get("isolate", False),
-            start_from=raw_args.get("start_from", "latest"),
-            aux_control_factory=lambda: SubagentControl(cancellation_factory=self.cancellation_factory),
-        )
+        started = SubagentRunStarted(run_id=run_id, tasks=tuple(tasks), model_labels=tuple(task_models), controls=tuple(controls))
+        orchestrator = self.orchestrator(run_id=run_id, controls=controls)
 
         async def finish_run(*, results: tuple[SubagentResult, ...]) -> None:
             """Project completion then await durable publication before delivery"""
             self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=results))
-
-            if self.save_run is None:
-                return
-
-            async def publish() -> None:
-                """Report the outcome and release live logs only after publication"""
-                try:
-                    telegram = await self.save_run(run_id=run_id)
-                except Exception as error:
-                    self.event_sink.emit(event=SubagentRunArchiveCompleted(run_id=run_id, saved=False))
-                    self.event_sink.emit(event=AgentNotice(code="subagent.archive_failed", parameters={"error": str(error)}, level="error"))
-                    raise
-
-                self.event_sink.emit(event=SubagentRunArchiveCompleted(run_id=run_id, saved=True, telegram=telegram))
-
-            checkpoint = asyncio.create_task(coro=publish())
-
-            try:
-                await asyncio.shield(arg=checkpoint)
-            except asyncio.CancelledError:
-                await asyncio.shield(arg=checkpoint)
-                raise
+            await self.archive(run_id=run_id)
 
         async def run_and_emit() -> list[SubagentResult]:
             """Run orchestration and publish its terminal event"""
@@ -214,16 +160,85 @@ class SubagentTool:
             await finish_run(results=tuple(results))
             return results
 
+        return await self._deliver(call=call, tasks=tasks, controls=controls, run_id=run_id, summary=summary, run_and_emit=run_and_emit)
+
+    def validate_task(self, *, task: SubagentTask, index: int) -> None:
+        """Check explicit model selections and resolved role presets"""
+        if task.model and task.model != "default":
+            provider = self.providers.get_provider(provider_id=task.provider)
+
+            if provider is None or not provider.enabled:
+                raise ValueError(f"task {index}: unavailable provider {task.provider!r}")
+
+            if not any(model.model_id == task.model for model in provider.models):
+                raise ValueError(f"task {index}: unknown model {task.model!r} for provider {task.provider!r}")
+
+        if task.preset:
+            selected = task.preset_snapshot
+            if selected is None or selected.base != task.role:
+                raise ValueError(f"task {index}: invalid preset snapshot {task.preset!r}")
+            if selected.model and selected.model != "main" and (not task.model or task.model == "default"):
+                if selected.provider:
+                    provider = self.providers.get_provider(provider_id=selected.provider)
+                    if provider is None or not provider.enabled or not any(model.model_id == selected.model for model in provider.models):
+                        raise ValueError(f"task {index}: unknown preset model {selected.model!r} for provider {selected.provider!r}")
+                elif self.providers.resolve_model(query=selected.model) is None:
+                    raise ValueError(f"task {index}: unknown preset model {selected.model!r}")
+
+    def orchestrator(self, *, run_id: str, controls: list[SubagentControl]) -> SubagentOrchestrator:
+        """Create the common worker orchestrator with isolated auxiliary controls"""
+        return SubagentOrchestrator(
+            model=self.model, working_dir=str(self.working_directory), event_sink=self.event_sink,
+            run_id=run_id, controls=controls, max_concurrency=self.max_concurrency,
+            provisioner=self.provisioner, preset_service=self.preset_service, scheduler=self.scheduler,
+            store_factory=self.store_factory, model_access=self.model_access, routes=self.routes,
+            providers=self.providers, prompt_assembler_factory=self.prompt_assembler_factory,
+            prompt_builder=self.prompt_builder, build_system_extension=self.build_system_extension,
+            catalog=self.catalog, executor_factory=self.executor_factory,
+            foreground_timeout_seconds=self.foreground_timeout_seconds, diagnostics=self.diagnostics,
+            aux_control_factory=lambda: SubagentControl(cancellation_factory=self.cancellation_factory),
+        )
+
+    async def archive(self, *, run_id: str) -> None:
+        """Await live progress archival before releasing run inspection state"""
+        if self.save_run is None:
+            return
+
+        async def publish() -> None:
+            """Report archival success or failure to live presenters"""
+            try:
+                telegram = await self.save_run(run_id=run_id)
+            except Exception as error:
+                self.event_sink.emit(event=SubagentRunArchiveCompleted(run_id=run_id, saved=False))
+                self.event_sink.emit(event=AgentNotice(code="subagent.archive_failed", parameters={"error": str(error)}, level="error"))
+                raise
+
+            self.event_sink.emit(event=SubagentRunArchiveCompleted(run_id=run_id, saved=True, telegram=telegram))
+
+        checkpoint = asyncio.create_task(coro=publish())
+
+        try:
+            await asyncio.shield(arg=checkpoint)
+        except asyncio.CancelledError:
+            await asyncio.shield(arg=checkpoint)
+            raise
+
+    async def _deliver(self, *, call, tasks, controls, run_id, summary, run_and_emit) -> ToolResult:
+        """Keep standalone foreground and background delivery semantics"""
+
         if not self.background:
-            results = await run_and_emit()
+            self._running_foreground = True
+            try:
+                results = await run_and_emit()
+            finally:
+                self._running_foreground = False
             status = "ok"
 
-            if any(result.error for result in results) or orchestrator.merge_status.startswith("merge: failed") or orchestrator.merge_status.startswith("merge: not "):
+            if any(result.error for result in results):
                 status = "error"
 
-            merge_report = f"\n\n{orchestrator.merge_status}" if orchestrator.merge_status else ""
             done_count = sum(result.status == "ok" and not result.error for result in results)
-            return ToolResult(name="subagent", status=status, output=f"Subagent run {run_id} finished: {done_count} done, {len(results) - done_count} failed\n\n{format_subagent_results(results=results, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed])
+            return ToolResult(name="subagent", status=status, output=f"Subagent run {run_id} finished: {done_count} done, {len(results) - done_count} failed\n\n{format_subagent_results(results=results, tasks=tasks)}", exit_code=int(status == "error"), command=call.command, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed])
 
         background_started = False
 
@@ -251,12 +266,11 @@ class SubagentTool:
 
             status = "ok"
 
-            if any(result.error for result in results) or orchestrator.merge_status.startswith("merge: failed") or orchestrator.merge_status.startswith("merge: not "):
+            if any(result.error for result in results):
                 status = "error"
 
-            merge_report = f"\n\n{orchestrator.merge_status}" if orchestrator.merge_status else ""
             done_count = sum(result.status == "ok" and not result.error for result in results)
-            self.background_supervisor.publish_external_result(result=ToolResult(name="subagent", status=status, output=f"Subagent run {run_id} finished: {done_count} done, {len(results) - done_count} failed\n\n{format_subagent_results(results=results, tasks=tasks)}{merge_report}", exit_code=int(status == "error"), command=call.command, source_call_id=call.id, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed]))
+            self.background_supervisor.publish_external_result(result=ToolResult(name="subagent", status=status, output=f"Subagent run {run_id} finished: {done_count} done, {len(results) - done_count} failed\n\n{format_subagent_results(results=results, tasks=tasks)}", exit_code=int(status == "error"), command=call.command, source_call_id=call.id, result_kind="subagent", effects=[ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"}) for result in results if result.worktree_path is None for path in result.files_changed]))
 
         self.background_supervisor.register_external_work()
         job = asyncio.create_task(coro=finish_in_background(), name=f"subagent-run-{run_id}")
@@ -296,8 +310,8 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
     return PermissionRequest(risk=RiskAssessment(level="tool", facts=("Delegates work to subagents",)), operation="subagent", parameters=call.args)
 
 
-def _subagent_task_schema(*, phased: bool) -> dict:
-    """Expose only the public task contract for the current invocation mode."""
+def _subagent_task_schema() -> dict:
+    """Expose the shared public worker task contract"""
     properties = {
         "label": {"type": "string", "minLength": 1, "pattern": r"\S",
                   "description": "Required short name for this task, not the whole run"},
@@ -309,11 +323,6 @@ def _subagent_task_schema(*, phased: bool) -> dict:
         "model": {"type": "string", "minLength": 1, "pattern": r"\S", "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},
         "provider": {"type": "string", "minLength": 1, "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},
     }
-    if phased:
-        properties["depends_on"] = {
-            "type": "array", "items": {"type": "integer", "minimum": 1}, "uniqueItems": True,
-            "description": "Global 1-based task indices across the entire call, not local phase indices. Only tasks from earlier phases, never the same or a later phase",
-        }
     return {
         "type": "object", "properties": properties,
         "required": ["label", "prompt", "model", "provider"], "additionalProperties": False,
@@ -323,49 +332,6 @@ def _subagent_task_schema(*, phased: bool) -> dict:
                             "provider": {"not": {"const": "default"}}}},
         ],
     }
-
-
-def _subagent_phase_schema() -> dict:
-    """Require a shared brief for phases with more than three tasks"""
-    return {
-        "type": "object",
-        "properties": {
-            "name": {"type": "string", "minLength": 1, "pattern": r"\S"},
-            "brief": {"type": "string", "minLength": 1, "maxLength": 12000, "pattern": r"\S",
-                      "description": "Shared phase context, required for four or more tasks. Include Goal, Shared contracts and numbered Tasks covering ownership, objective, acceptance and dependencies"},
-            "tasks": {"type": "array", "items": _subagent_task_schema(phased=True),
-                      "minItems": 1, "maxItems": 100},
-        },
-        "required": ["tasks"], "additionalProperties": False,
-        "allOf": [{
-            "if": {"properties": {"tasks": {"minItems": 4}}, "required": ["tasks"]},
-            "then": {"required": ["brief"]},
-        }],
-    }
-
-
-def subagent_mode_schema(*, mode: str) -> dict:
-    """Provide physically distinct agent and swarm tool schemas."""
-    if mode == AgentMode.AGENT.value:
-        return _subagent_task_schema(phased=False)
-    if mode == AgentMode.SWARM.value:
-        return {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "minLength": 1, "pattern": r"\S"},
-                "isolate": {"type": "boolean", "default": False,
-                            "description": "Use Git worktrees instead of the shared working directory. An explicit start_from requires isolate=true. Otherwise omit start_from"},
-                "start_from": {"type": "string", "enum": ["latest", "working"],
-                               "description": "Only with isolate=true. Omit otherwise. latest resumes the last integrated checkpoint, working starts from checkout HEAD"},
-                "phases": {"type": "array", "items": _subagent_phase_schema(), "minItems": 1},
-            },
-            "required": ["phases"], "additionalProperties": False,
-            "allOf": [{
-                "if": {"required": ["start_from"]},
-                "then": {"properties": {"isolate": {"const": True}}, "required": ["isolate"]},
-            }],
-        }
-    raise ValueError(f"subagent has no schema in mode {mode!r}")
 
 
 async def execute_unbound_subagent(*, call: ToolCall) -> ToolResult:
@@ -379,14 +345,13 @@ TOOL = RegisteredTool(
         description=(
             "Delegate work to subagents"
         ),
-        input_schema=subagent_mode_schema(mode=AgentMode.SWARM.value),
+        input_schema=_subagent_task_schema(),
         policy=ToolPolicy(
-            allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}),
-            scheduling="serial", stream_phase="after_stream", background_capable=True,
+            allowed_modes=frozenset({AgentMode.AGENT}),
+            scheduling="serial", stream_phase="after_stream", background_capable=True, delegation=True,
         ),
         category="agent", result_kind="subagent",
     ),
     handler=execute_unbound_subagent, permission_assessor=assess_permission,
-    mode_schema=subagent_mode_schema,
     permission_required=False, strict_schema=False,
 )

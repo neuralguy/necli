@@ -1,7 +1,7 @@
 import json
 import os
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
@@ -19,9 +19,9 @@ else:
 
 
 @contextmanager
-def lock_journal(*, directory: Path) -> Iterator[None]:
-    """Serialize writers and snapshot publication across journal replacements"""
-    with (directory / "journal.lock").open(mode="a+b") as stream:
+def lock_file(*, path: Path) -> Iterator[None]:
+    """Serialize cross-process writers using a dedicated lock file"""
+    with path.open(mode="a+b") as stream:
         if os.name == "nt":
             stream.seek(0)
             msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
@@ -29,6 +29,11 @@ def lock_journal(*, directory: Path) -> Iterator[None]:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
 
         yield
+
+
+def lock_journal(*, directory: Path) -> AbstractContextManager[None]:
+    """Serialize journal writers and snapshot publication"""
+    return lock_file(path=directory / "journal.lock")
 
 
 def read_events(*, directory: Path, include_worker_tools: bool = True, include_checkpoint: bool = False) -> Iterator[dict]:

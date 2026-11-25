@@ -121,8 +121,13 @@ class SubagentScheduler:
                 if tasks is not None else f"--- Subagent {index + 1} result ---"
             )
             segments = [header, body or "No final response."]
-            if source_role == "implement":
+            if tasks is not None and tasks[index].acceptance:
+                segments.append("Acceptance criteria:\n" + "\n".join(f"- {item}" for item in tasks[index].acceptance))
+
+            if result.changed_ranges:
                 segments.append(changed_block(result.changed_ranges))
+            elif result.files_changed:
+                segments.append("Changed files: " + ", ".join(result.files_changed))
             parts.append("\n".join(segments))
 
         return "\n\n".join(parts)

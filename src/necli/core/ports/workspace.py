@@ -18,7 +18,7 @@ class WorkspaceProvisioner(Protocol):
     def acquire(self, request: WorkspaceRequest) -> WorkspaceLease:
         """Acquires a workspace lease"""
 
-    def resolve_handoff(self, *, working_directory: Path, start_from: str = "latest") -> WorkspaceHandoff:
+    def resolve_handoff(self, *, working_directory: Path, start_from: str = "latest", require_existing: bool = False) -> WorkspaceHandoff:
         """Return execution base and the currently published integration revision."""
 
     def publish_handoff(self, *, working_directory: Path, lease: WorkspaceLease,

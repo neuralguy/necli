@@ -283,6 +283,10 @@ color_role = "accent" # Semantic accent color role for the web page retrieval to
 label = "Subagent" # Label for the subagent tool.
 emoji = "◉" # Icon for the subagent tool.
 color_role = "subagent" # Semantic color for the subagent tool.
+[tools.workflow]
+label = "Workflow"
+emoji = "◉"
+color_role = "subagent"
 [tools.plan]
 label = "Plan" # Display label for the plan management tool.
 emoji = "☷" # Icon for the plan management tool.

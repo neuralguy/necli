@@ -22,6 +22,7 @@ class RegisteredTool:
     strict_schema: bool = True
     mode_schema: Callable[..., dict[str, Any]] | None = None
     available: Callable[[], bool] | None = None
+    prepare: Callable[..., Any] | None = None
 
 
 class ToolRegistry:

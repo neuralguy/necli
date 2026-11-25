@@ -25,6 +25,7 @@ class WorkspaceLease:
     run_id: str = ""
     index: int = 0
     base_sha: str = ""
+    snapshot_sha: str = ""
 
 
 @dataclass(frozen=True, slots=True)

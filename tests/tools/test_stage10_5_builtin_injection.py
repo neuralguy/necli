@@ -78,7 +78,7 @@ def test_subagent_resolves_preset_provider_and_emits_model_label(tmp_path, monke
     supervisor.close()
 
 
-def test_subagent_foreground_preserves_phase_dependencies(tmp_path, monkeypatch):
+def test_subagent_foreground_dispatches_one_task(tmp_path, monkeypatch):
     supervisor = BackgroundSupervisor(event_sink=NullEventSink())
     tool = subagent_tool(tmp_path=tmp_path, background=False, supervisor=supervisor)
     orchestrator = Mock(
@@ -92,23 +92,19 @@ def test_subagent_foreground_preserves_phase_dependencies(tmp_path, monkeypatch)
         command="delegate",
         tool_name="subagent",
         args={
-            "phases": [
-                {"name": "first", "tasks": [{"prompt": "inspect", "role": "scout", "label": "find"}]},
-                {"name": "second", "tasks": [{"prompt": "implement", "role": "implement",
-                                                "label": "build", "depends_on": [1],
-                                                "acceptance": ["it works"]}]},
-            ]
+            "label": "build", "prompt": "implement", "role": "implement", "acceptance": ["it works"]
         },
     )
     result = asyncio.run(main=tool.execute(call=call))
     tasks = orchestrator.run.call_args.kwargs["tasks"]
 
     assert result.status == "ok"
-    assert tasks[1].depends_on == [1]
-    assert tasks[1].acceptance == ["it works"]
+    assert len(tasks) == 1
+    assert tasks[0].depends_on == []
+    assert tasks[0].acceptance == ["it works"]
     assert all(task.model == "default" and task.provider == "default" for task in tasks)
     tool.providers.get_provider.assert_not_called()
-    assert len(constructor.call_args.kwargs["controls"]) == 2
+    assert len(constructor.call_args.kwargs["controls"]) == 1
     supervisor.close()
 
 

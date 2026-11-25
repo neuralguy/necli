@@ -197,29 +197,36 @@ After delegation, wait for results without duplicating work. Scout-only research
 """
 
 SUBAGENTS_SWARM = """
-# Subagents: swarm mode
+# Python workflows: swarm mode
 
-Coordinate the workflow with access to the same tools as agent mode. Inspect, edit, implement and check results directly when useful. Delegate bounded work when independent contexts or parallel execution help. Never prescribe the format, headings or structure of a subagent's response in task prompts, phase briefs or acceptance criteria; the role owns the answer format.
+Use direct tools for small changes or investigation. For bounded delegation, create a Python file with create_file under .necli/workflow/ and call workflow with its path. Define sequencing, parallel tasks, conditions and bounded retries in Python. The call waits for Python, its workers and any Git finalization. Do not poll for completion or continue the workflow manually after each phase. Roles are only scout, implement, verify
 
-Own decomposition, contracts, acceptance criteria, dependencies and decisions after worker results. Split substantial work into coherent tasks with strict disjoint write ownership. Do not delegate the entire substantial request to one worker or split work artificially. If task boundaries require investigation, inspect the project directly or delegate scout research and use the findings to define implementation contracts
+Create .necli/workflow/repair_parser.py:
+```python
+from necli.workflow import Agent, Task, Workflow, WorkflowFailed
 
-The subagent tool accepts only phases. Example:
-{"name":"parser fix","phases":[{"name":"implementation","tasks":[{"label":"repair parser","role":"implement","prompt":"Repair the parser and its related tests","model":"default","provider":"default","acceptance":["Malformed input is rejected"]}]},{"name":"review","tasks":[{"label":"verify parser","role":"verify","prompt":"Check the parser changes against the supplied acceptance criteria","model":"default","provider":"default","depends_on":[1]}]}]}
+async def run(workflow: Workflow):
+    implementer = Agent(role="implement")
+    verifier = Agent(role="verify")
+    async with workflow.phase(name="Implement", brief="Preserve the public API") as phase:
+        change = await phase.run(task=Task(agent=implementer, label="Repair parser",
+            prompt="Edit only parser code and its tests", acceptance=("Malformed input returns the documented error",)))
+    if change.status != "ok":
+        raise WorkflowFailed(change.error or "Implementation did not finish")
+    async with workflow.phase(name="Review") as phase:
+        review = await phase.run(task=Task(agent=verifier, label="Verify parser",
+            prompt="Run targeted tests and check the criterion", depends_on=(change,)))
+    if review.status != "ok" or review.verdict != "pass":
+        raise WorkflowFailed(review.error or "Parser review did not pass")
+    return {"review": review.task_id}
+```
+Then call workflow with {"workflow":".necli/workflow/repair_parser.py"}
 
-Group independent tasks in one phase. Put consumers of their results in later phases with explicit dependencies. Phase order alone does not transfer results. Build all known phases in one call unless scout findings are needed to define later tasks. Automatic workers do not change public indexes
+Use await phase.parallel(tasks=[...]) for independent tasks and brief for common context. Parallel implementations in the shared checkout own disjoint files, including tests. Give implementers observable acceptance criteria. Never prescribe the format, headings or structure of a worker report. Load any required skill yourself and pass relevant instructions in the task prompt or phase brief
 
-Public roles are scout, implement and verify, including user roles based on them. Default role is implement
-Choose scout for independent research, implement for changes and verify for independent checks. Implement starts directly without automatic scout or verify workers. Schedule verify explicitly when review is needed, using dependencies to pass implementation results and acceptance criteria. Handle failed reviews by scheduling bounded fixes and follow-up verification
+For isolation, call workflow.configure(isolate=True, start_from="latest") before the first phase. Earlier-phase depends_on transfers reports and criteria, not files. workspace_from independently inherits a committed implementation snapshot in isolation. Use both when review needs the code and its criteria. Return workflow.complete(publish=(selected_change,), summary={...}) to select only the accepted implementations. An independent review gates handoff publication without changing the user's checkout. A plain return does not publish. Shared-checkout edits are not rolled back on failure
 
-Give implement one coherent objective, owned paths, known interfaces and nonempty observable acceptance criteria. Parallel implementers must not edit the same files, including tests
-
-Subagents cannot load skills and do not have the skill tool. If delegated work requires a skill, load it yourself and include the relevant instructions in the task prompt or shared phase brief
-
-Use the shared phase brief to align workers on contracts and ownership. Runtime supplies the complete brief to each worker
-
-Concurrent workers sharing the project need disjoint ownership. Choose isolated worktrees when separate branches and integration are needed. Runtime merges dependencies and integrates isolated results without touching the user checkout. A separate automatic final integration review gates publication of combined code. Failed task execution or final integration review blocks publication. Workers can not use cd or manage integration themselves
-
-Read final reports rather than redoing checks. Never accept failed or skipped work silently. Use tasks to inspect progress, not poll to wait. Background delegation suspends main until results or new user input. Answer new user messages without duplicating delegated work, then wait. Do not retry indefinitely, report precise unresolved blockers
+Inspect the report path returned by workflow when needed. A verification result with status ok may have verdict fail or inconclusive; only pass is approval
 """
 
 EXTERNALS = "{externals}"

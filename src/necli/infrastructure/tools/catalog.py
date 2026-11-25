@@ -42,12 +42,7 @@ class RegistryToolCatalog:
 
     def available_descriptor(self, *, tool: RegisteredTool, mode: AgentMode) -> ToolDescriptor | None:
         """Resolve a mode-specific descriptor for an enabled tool without copying its schema"""
-        availability_mode = mode
-
-        if mode == AgentMode.SWARM:
-            availability_mode = AgentMode.AGENT
-
-        if availability_mode not in tool.descriptor.policy.allowed_modes:
+        if mode not in tool.descriptor.policy.allowed_modes:
             return None
 
         return self._project_descriptor(tool=tool, mode=mode)

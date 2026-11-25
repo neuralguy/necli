@@ -13,14 +13,18 @@ from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import Completed, ToolCallDelta
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from tests.agent.test_stream_request import make_context
+from necli.infrastructure.tools.subagent import TOOL as SUBAGENT
+from necli.infrastructure.tools.workflow import TOOL as WORKFLOW
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["ok", "error"])
 @pytest.mark.parametrize("position", [0, 1, 2])
-async def test_subagent_round_discards_sibling_tools_in_any_position(tmp_path, status, position):
+@pytest.mark.parametrize("tool,mode", [(SUBAGENT, "agent"), (WORKFLOW, "swarm")])
+async def test_subagent_round_discards_sibling_tools_in_any_position(tmp_path, status, position, tool, mode):
     """Execute only the delegation and discard every sibling call in the same round"""
-    context = AgentContext(working_dir=str(tmp_path))
+    context = AgentContext(working_dir=str(tmp_path), mode=mode)
+    name = tool.descriptor.name
     executed = []
 
     class Executor:
@@ -32,16 +36,16 @@ async def test_subagent_round_discards_sibling_tools_in_any_position(tmp_path, s
             return ToolResult(name=call.tool_name, status=status, output="delegation result")
 
     context.tool_executor = Executor()
-    context.tool_catalog = SimpleNamespace(get=lambda *, name: None)
-    calls = [ToolCall(command=name, tool_name=name, id=name) for name in ("create_file", "shell")]
-    calls.insert(position, ToolCall(command="subagent", tool_name="subagent", id="delegate"))
+    context.tool_catalog = SimpleNamespace(get=lambda *, name: tool.descriptor if name == tool.descriptor.name else None)
+    calls = [ToolCall(command=sibling, tool_name=sibling, id=sibling) for sibling in ("create_file", "shell")]
+    calls.insert(position, ToolCall(command=name, tool_name=name, id="delegate"))
 
     results = await execute_and_show_async(calls=calls, event_handler=context.event_handler, context=context)
 
-    assert executed == ["subagent"]
+    assert executed == [name]
 
     for call, result in zip(calls, results, strict=True):
-        if call.tool_name == "subagent":
+        if call.tool_name == name:
             assert result.status == status
         else:
             assert result.status == "error"
@@ -66,7 +70,7 @@ async def test_stream_executes_confirmed_inline_tools_and_defers_subagent(tmp_pa
         ),
         ToolDescriptor(
             name="subagent", description="Test delegation", input_schema={}, category="test",
-            policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="serial", stream_phase="after_stream"),
+            policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="serial", stream_phase="after_stream", delegation=True),
         ),
     ]
     descriptors_by_name = {descriptor.name: descriptor for descriptor in descriptors}

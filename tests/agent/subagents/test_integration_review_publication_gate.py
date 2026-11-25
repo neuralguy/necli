@@ -162,10 +162,13 @@ def test_review_gate_rejects_claimed_success_without_real_evidence():
     assert assess_integration_review(response=text, criteria=goals, observed_checks=0)[0] is False
     assert assess_integration_review(response=text, criteria=goals, observed_checks=1)[0] is True
     assert assess_integration_review(response=text.replace("✅", "PASS"), criteria=goals, observed_checks=1)[0] is True
+    assert assess_integration_review(response=text.replace("feature works -", "feature works. -"), criteria=goals, observed_checks=1)[0] is True
     for bad in (
         text.replace("feature works - ✅", "feature works - ❌"),
         text.replace("feature works - ✅", "feature works - FAIL"),
         text.replace("[1.1] feature works", "[1.1] something else"),
+        text.replace("[1.1] feature works", "[1.1] feature sometimes works."),
+        text.replace("[1.1]", "[2.1]"),
         text.replace("OUTSTANDING\nnone", "OUTSTANDING\nunresolved"),
         text.replace("read feature - passed", "none"),
         text.replace("[1.1] feature works - ✅", "[1.1] feature works - ✅\n[1.1] feature works - ✅"),

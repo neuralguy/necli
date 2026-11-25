@@ -2,6 +2,7 @@ from pathlib import Path
 
 from necli.application.agent.context import AgentContext
 from necli.core.models.agent_events import ToolBatchFinished, ToolBatchStarted, ToolCheckpoint
+from necli.core.models.mode import AgentMode
 from necli.application.agent.turn import mark_tool_execution
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.events import EventSink
@@ -15,15 +16,20 @@ async def execute_and_show_async(
 ) -> list[ToolResult]:
     """Execute through the turn executor that owns permissions and call lifecycle"""
     results = []
-    has_subagents = any(call.tool_name == "subagent" for call in calls)
+    mode = AgentMode(value=context.mode)
+    descriptors = {call.tool_name: context.tool_catalog.get(name=call.tool_name) for call in calls}
+    delegations = {
+        name for name, descriptor in descriptors.items()
+        if descriptor is not None and descriptor.policy.delegation and mode in descriptor.policy.allowed_modes
+    }
     event_handler.emit(event=ToolBatchStarted(calls=tuple(calls)))
 
     try:
         for call in calls:
-            descriptor = context.tool_catalog.get(name=call.tool_name)
+            descriptor = descriptors[call.tool_name]
             inspecting_background = descriptor is not None and descriptor.policy.background_inspection
 
-            if (has_subagents and call.tool_name != "subagent") or (context.has_running_subagents() and not inspecting_background and call.tool_name != "finish") or any(result.status == "ok" and result.data.get("wait_for_background") for result in results):
+            if (delegations and call.tool_name not in delegations) or (context.has_running_subagents() and not inspecting_background and call.tool_name != "finish") or any(result.status == "ok" and result.data.get("wait_for_background") for result in results):
                 results.append(ToolResult(
                     name=call.tool_name, status="error", exit_code=1, command=call.command,
                     source_call_id=call.id,

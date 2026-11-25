@@ -127,7 +127,7 @@ def test_command_menus_cancel_and_return_to_terminal_input(tmp_path):
         rig.send(text="Confirm input still works")
         rig.until(predicate=lambda: b"COMPACT_MENUS_READY" in rig.output, timeout=20)
         rig.send(text="/terminal_rig_completed_probe")
-        rig.until(predicate=lambda: b"Command /terminal_rig_completed_probe not found" in rig.output or "Команда /terminal_rig_completed_probe не найдена".encode() in rig.output, timeout=20)
+        rig.until(predicate=lambda: rig.slash_invocations(command="/terminal_rig_completed_probe") == 1, timeout=20)
 
     finally:
         rig.close()

@@ -4,7 +4,7 @@ import pytest
 from click.testing import CliRunner
 
 import necli.cli as main
-from necli.bootstrap import terminal_entry
+from necli.bootstrap import headless_root, terminal_entry
 from necli.interfaces.headless.server import ServeInvocation, serve_command
 
 
@@ -61,7 +61,7 @@ def test_serve_runtime_worker_selects_server_composition(monkeypatch):
 
     invocation = object()
     launch = Mock()
-    monkeypatch.setattr(target=runtime, name="build_serve_invocation", value=lambda: invocation)
+    monkeypatch.setattr(target=headless_root, name="build_serve_invocation", value=lambda: invocation)
     monkeypatch.setattr(target=runtime, name="cli", value=launch)
     monkeypatch.setattr(target=runtime.sys, name="argv", value=["runtime.py", "serve", "--port", "0"])
     runtime.main()

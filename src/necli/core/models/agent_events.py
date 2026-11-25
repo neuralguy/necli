@@ -207,6 +207,7 @@ class SubagentRunStarted(AgentEvent):
     controls: tuple[SubagentControlPort, ...]
     name: str = ""
     phased: bool = False
+    run_control: SubagentControlPort | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +222,7 @@ class SubagentWorkerRegistered(AgentEvent):
     model_label: str
     prompt: str
     control: SubagentControlPort
+    task: SubagentTask | None = None
 
 
 @dataclass(frozen=True, slots=True)

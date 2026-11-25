@@ -43,5 +43,5 @@ async def test_file_references_reach_model_without_static_context_notice(monkeyp
     await turn_execution._run_turn(state=state, texts=["Explain @sample.txt"], tg_bridge=None)
     assert state.agent_run.execute.call_args.kwargs["request"].request.text == "--- @sample.txt ---\nreference-content\n--- end @sample.txt ---\n\nExplain @sample.txt"
     state.shell.print_static.assert_not_called()
-    state.session.add_user_message.assert_called_once_with(content="Explain @sample.txt", model="test")
+    state.session.add_user_message.assert_called_once_with(content="Explain @sample.txt", model="test", attachments=[])
     turn_execution._set_activity_status.assert_called_with(state=state, status=expected_status)

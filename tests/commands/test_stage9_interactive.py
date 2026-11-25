@@ -5,6 +5,7 @@ from necli.bootstrap.interactive_bootstrap import bind_frontend_runtime
 from necli.core.models.agent import ModelSelection
 from necli.core.models.mode import AgentMode
 from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
+from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.submissions import (
     SUBMIT_BG_RESUME,
@@ -163,19 +164,13 @@ def test_bootstrap_mode_callback_updates_prompt_and_mode_state():
     assert state.mode_state == {"mode": "planning", "changed": False}
 
 
-def test_bootstrap_binds_persistence_callback_to_current_projection():
-    """A subagent projection must persist via its own frontend service."""
+def test_bootstrap_binds_current_session_persistence():
+    """Persist the current session through the frontend service bound at startup"""
     saved = []
     session = SimpleNamespace(message_count=0)
     service = SimpleNamespace(save=lambda *, session: saved.append(session))
     runtime = SimpleNamespace()
-    state = SimpleNamespace(
-        agent_run=SimpleNamespace(),
-        session=session,
-        prompt_input=None,
-        mode_state={"mode": "agent"},
-        projection=CliAgentProjection(),
-    )
+    state = InteractiveState(agent_run=SimpleNamespace(), session=session)
     container = SimpleNamespace(
         frontend_services=lambda **kwargs: SimpleNamespace(runtime=runtime, sessions=service)
     )
@@ -191,5 +186,5 @@ def test_bootstrap_binds_persistence_callback_to_current_projection():
         compression_generator=lambda **kwargs: None,
     )
     bind_frontend_runtime(state=state, bootstrap=bootstrap)
-    state.projection.save_session(session=session)
+    state.save_session()
     assert saved == [session]

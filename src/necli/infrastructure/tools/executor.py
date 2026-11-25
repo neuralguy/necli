@@ -35,16 +35,16 @@ class RegistryToolExecutor:
         self.bind_cancellation = bind_cancellation
         self.prepare_result = prepare_result
 
-    async def _dispatch(self, *, tool: RegisteredTool, call: ToolCall, working_directory: Path, cancellation: CancellationSource) -> ToolResult:
+    async def _dispatch(self, *, tool: RegisteredTool, call: ToolCall, working_directory: Path, cancellation: CancellationSource, prepared: dict) -> ToolResult:
         """Run a handler inside its explicitly supplied execution context"""
         def invoke() -> ToolResult:
             """Invoke the synchronous handler in its worker context"""
             with self.handler_context(working_directory=working_directory, cancellation=cancellation):
-                return tool.handler(call=call)
+                return tool.handler(call=call, **prepared)
 
         if iscoroutinefunction(tool.handler):
             with self.handler_context(working_directory=working_directory, cancellation=cancellation):
-                return await tool.handler(call=call)
+                return await tool.handler(call=call, **prepared)
 
         result = await asyncio.to_thread(invoke)
 
@@ -88,6 +88,17 @@ class RegistryToolExecutor:
 
         call.args = normalized
 
+        prepared = {}
+        if tool.prepare is not None:
+            try:
+                prepared["prepared"] = tool.prepare(call=call, working_directory=working_directory)
+            except (OSError, ValueError, RuntimeError) as error:
+                result = ToolResult(name=call.tool_name, status="error", output=str(error), exit_code=1, command=call.command, source_call_id=call.id)
+                if self.prepare_result is not None:
+                    self.prepare_result(result=result)
+                self.event_sink.emit(event=ToolFinished(call=call, result=result, elapsed_seconds=0.0))
+                return result
+
         if tool.permission_required:
             decision = await self.permission_policy.decide(request=tool.permission_assessor(call=call))
 
@@ -122,7 +133,7 @@ class RegistryToolExecutor:
 
         try:
             try:
-                result = await self._dispatch(tool=tool, call=call, working_directory=working_directory, cancellation=cancellation)
+                result = await self._dispatch(tool=tool, call=call, working_directory=working_directory, cancellation=cancellation, prepared=prepared)
             except Exception as exception:
                 self.diagnostics.record(level="warning", event_name="tool.error", message=f"Tool {call.tool_name} raised {type(exception).__name__}: {exception}", values=values)
                 result = ToolResult(name=call.tool_name, status="error", output=f"Internal tool error: {type(exception).__name__}: {exception}", exit_code=1, command=call.command)

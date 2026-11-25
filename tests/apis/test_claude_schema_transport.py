@@ -16,7 +16,7 @@ from necli.core.models.streaming import Completed
 from necli.infrastructure.providers.anthropic import AnthropicProvider
 from necli.infrastructure.providers.base import BaseProvider
 from necli.infrastructure.providers.model_gateway import ProviderModelGateway
-from necli.infrastructure.tools.subagent import subagent_mode_schema
+from necli.infrastructure.tools.catalog import RegistryToolCatalog
 
 
 class Settings:
@@ -32,11 +32,8 @@ class Settings:
 @pytest.mark.parametrize("mode", [AgentMode.AGENT, AgentMode.SWARM])
 def test_gateway_transmits_complete_claude_catalog_without_strict_unions(monkeypatch, provider_class, streaming, mode):
     """Exercise gateway, serialized HTTP and response parsing for the full catalog"""
-    tools = model_tool_schemas(descriptors=create_builtin_tool_registry().all_descriptors())
-
-    for tool in tools:
-        if tool["function"]["name"] == "subagent":
-            tool["function"]["parameters"] = subagent_mode_schema(mode=mode.value)
+    catalog = RegistryToolCatalog(registry=create_builtin_tool_registry(), settings=Settings())
+    tools = model_tool_schemas(descriptors=catalog.descriptors(mode=mode))
 
     original = deepcopy(x=tools)
     provider = provider_class(model="anthropic/claude-sonnet-4", streaming=streaming)
@@ -90,14 +87,12 @@ def test_gateway_transmits_complete_claude_catalog_without_strict_unions(monkeyp
         Draft202012Validator.check_schema(schema=schema)
 
         if canonical["function"]["name"] == "subagent":
-            if mode is AgentMode.AGENT:
-                task_schema = schema
-            else:
-                task_schema = schema["properties"]["phases"]["items"]["properties"]["tasks"]["items"]
+            assert schema["properties"]["effort"]["type"] == "string"
+            assert schema["properties"]["effort"]["enum"] == ["default", "low", "medium", "high", "xhigh", "max"]
+            assert "effort" not in schema["required"]
 
-            assert task_schema["properties"]["effort"]["type"] == "string"
-            assert task_schema["properties"]["effort"]["enum"] == ["default", "low", "medium", "high", "xhigh", "max"]
-            assert "effort" not in task_schema["required"]
+        if canonical["function"]["name"] == "workflow":
+            assert list(schema["properties"]) == schema["required"] == ["workflow"]
 
         if canonical["function"]["name"] == "finish":
             assert Draft202012Validator(schema=schema).is_valid(instance={})

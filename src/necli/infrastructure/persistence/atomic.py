@@ -23,13 +23,8 @@ def sync_directory(*, directory: Path) -> None:
         os.close(descriptor)
 
 
-def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
-    """Replace *path* atomically after a complete temporary-file write.
-
-    The temporary file lives next to the destination, so ``os.replace`` stays on
-    the same filesystem. Failed writes never expose a partially-written target
-    and the temporary file is removed best-effort
-    """
+def atomic_write_bytes(*, path: Path | str, data: bytes) -> None:
+    """Replace a file atomically after writing the complete byte sequence"""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     existing_mode: int | None = None
@@ -44,11 +39,11 @@ def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -
                 os.fchmod(fd, existing_mode)
             else:
                 os.chmod(tmp_name, existing_mode)
-        with os.fdopen(fd, "w", encoding=encoding, newline="") as fh:
+        with os.fdopen(fd, "wb") as fh:
             # Ownership of fd has moved to the file object. Mark it invalid so
             # the exception path does not attempt to close it twice
             fd = -1
-            fh.write(text)
+            fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
         if os.name == "nt":
@@ -70,6 +65,11 @@ def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -
         with contextlib.suppress(OSError):
             os.unlink(tmp_name)
         raise
+
+
+def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
+    """Replace a text file atomically using its declared encoding"""
+    atomic_write_bytes(path=path, data=text.encode(encoding=encoding))
 
 
 def atomic_write_json(path: Path | str, data: Any, *, indent: int = 2) -> None:

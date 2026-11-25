@@ -267,7 +267,7 @@ printf 'Summarize these files' | uv run necli run --quiet
 |---|---|
 | `--api`, `-A` | Configured provider |
 | `--model`, `-m` | Model for this run |
-| `--mode` | `agent` (default) for bounded delegation or `swarm` for phased workflows |
+| `--mode` | `agent` (default) for single-worker delegation or `swarm` for Python workflows |
 | `--workdir`, `-w` | Working directory |
 | `--base-url` | Ephemeral OpenAI-compatible endpoint; requires `--model` |
 | `--key` | Ephemeral key override; otherwise `NECLI_API_KEY` can supply it |
@@ -508,7 +508,7 @@ Running shell-job progress carries status and revision without output text. Live
 
 The background process controller waits for shell exit, pipe closure, cancellation or the next timeout deadline. It continues to supervise the process group after the shell exits if a descendant still holds an output pipe, with bounded cleanup for pipes that remain open
 
-The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields for background shell work by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Launching background subagents, including phased runs, automatically suspends the main agent in `waiting` status. If a pending execution batch contains a subagent call, its non-subagent calls are discarded without execution, including calls accompanying a failed launch. Interactive inline calls confirmed earlier in the stream execute immediately, even when delegation is available. Their results are preserved if a later call delegates work. Delegation itself waits for the complete response. No automatic model request is made while a delegated run is active. A new user message wakes the main agent to respond without duplicating delegated work, then it returns to waiting for results. Progress inspection and explicit turn completion remain available, while other tool execution stays blocked during delegation. Unrelated background completions cannot resume the main agent before all delegated runs finish. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
+The `shell` tool accepts `background=true`. The agent receives an initial job reference, can continue working, and later receives the completion as a runtime notification. Output is bounded in memory and long results can be accessed through `expand_tool_result`. The agent yields for background shell work by calling `finish` with a waiting message, without cancelling pending jobs or subagents. Launching a background subagent in Agent mode automatically suspends the main agent in `waiting` status. A pending batch containing a delegation call available in the active mode discards other tools in that batch, even if the delegation fails. Swarm runs Python workflows and waits for their result within the tool call. Interactive inline calls confirmed earlier in the stream execute immediately, even when delegation is available. Their results are preserved if a later call delegates work. Delegation itself waits for the complete response. No automatic model request is made while a delegated run is active. A new user message wakes the main agent to respond without duplicating delegated work, then it returns to waiting for results. Progress inspection and explicit turn completion remain available, while other tool execution stays blocked during delegation. Unrelated background completions cannot resume the main agent before all delegated runs finish. Completion notifications resume the existing workflow. The terminal tool batch is recorded without an extra model request and queued notifications remain available for delivery. Background notifications are not user approvals. Tool results from a stopped turn can be kept pending for a subsequent real input rather than discarded silently.
 
 ## 7. Tool system
 
@@ -593,9 +593,9 @@ Long paths require both Windows long-path support and a long-path-aware Python e
 |---|---|---|
 | `agent` | Normal implementation | Full enabled tool catalog subject to permission decisions |
 | `planning` | Investigate and plan | Read/search, planning and consultation; file modification and shell are excluded by policy |
-| `swarm` | Coordinate phased delegation and perform work directly | Same tools as agent mode |
+| `swarm` | Coordinate Python workflows and perform work directly | Common Agent tools plus `workflow`, without `subagent` |
 
-Tool availability combines `ToolPolicy.allowed_modes`, mode-dependent schemas and the effective catalog. Swarm uses agent-mode availability at both schema and execution boundaries without a tool allowlist, while retaining phased subagent schemas. The main agent can edit files and implement directly. Worker catalogs remain independent, so scouts can read and implementers can edit and execute checks. Disabling a tool in `/tools` is separate from mode selection
+Tool policies apply at both schema and execution boundaries. Agent exposes `subagent`, Swarm exposes `workflow`, and neither tool is available in Planning or to workers. Disabling a tool in `/tools` is separate from mode selection
 
 ### 8.2 Plans
 
@@ -650,9 +650,9 @@ Running a command in the background does not bypass permission assessment. Follo
 
 ### 9.1 Architecture
 
-The `subagent` tool is implemented by `infrastructure/tools/subagent.py:SubagentTool`, which instantiates `application/agent/subagents/orchestrator.py:SubagentOrchestrator`. `application/agent/subagent_api.py` runs individual model sessions; the shared `ModelToolLoop` manages model/tool iterations. `SubagentScheduler` validates a directed acyclic task graph and produces dependency-respecting waves. Subagent storage, progress and optional worktree provisioning are injected through `core/ports/subagents.py`, `core/ports/workspace.py`, and cancellation contracts.
+Agent's `subagent` and Swarm's `workflow` share model routing, role settings, worker execution and progress. The workflow host runs a separate Python process and receives SDK requests on a private run-scoped channel distinct from stdout and stderr. The child does not inherit the provider client, agent context or credential environment variables. Python still runs with the user's permissions and is not a sandbox. Regular installations include the SDK. Frozen builds require a compatible Python interpreter on PATH and bundled SDK code
 
-A malformed scout final answer produces a warning and a model-visible reminder listing the required headings and format issues. Scout formatting reminders have no retry-count cutoff and do not produce `invalid_final_answer` or mark the task failed. Other workers complete with ordinary text without final-answer correction reminders. Independent cancellation, API failures, wall-clock and context budgets still apply. Publication review still requires complete acceptance evidence
+Agent workers use their role's final-answer contract. A Swarm verify worker returns its report to the host, which assesses the existing `CHECKED`, `GOAL` and `OUTSTANDING` contract without automatically retrying the task. A single final period in a GOAL criterion does not affect text matching. Criterion IDs, wording, and observed checks still matter. Worker cancellation, API failures, wall-clock and context budgets still apply
 
 Textual `tool_uses` batch envelopes and line-leading XML tool-call markup are rejected at the worker model-stream boundary before their arguments enter task output or final-answer validation. This includes `tool_call`, argument tags, and `function_calls`/`invoke`/`parameter` markup with or without the `antml:` prefix, including fenced output and tags split across streaming fragments. The active stream is closed and the worker receives a native-tool-call correction. Two correction attempts are allowed, then the worker fails explicitly with a tool-protocol error instead of consuming an unbounded malformed response or reporting missing final-answer headings. Textual envelopes are never executed as tools. Ordinary JSON, unrelated XML and inline explanations of tool syntax remain prose
 
@@ -666,18 +666,17 @@ Use `code:true` to obtain all source code needed for an implementation task, inc
 
 ### 9.2 Roles and model routing
 
-A public task selects `scout`, `implement`, `verify` or a user role based on those contracts. The default is `implement`. Only `merge` is reserved for automatic orchestration
+A public task selects `scout`, `implement`, `verify` or a user role based on those contracts. The default is `implement`. The internal `merge` role is not selectable
 
 | Role | Goal | Default model route |
 |---|---|---|
 | `scout` | Return detailed textual findings by default, or runtime-expanded source ranges with `code:true` | Helper, else main |
 | `implement` | Make changes against acceptance criteria | Helper, else main |
 | `verify` | Independently assess outcome and run checks | Helper, else main |
-| `merge` | Automatically integrate worker branches | Main |
 
-The shared role capability matrix supplies default tool sets, overridden by each role's configured tools for both schema exposure and execution. Scout has read, grep and web search. Implement has read, grep, shell, patch_file, create_file and expand_tool_result. Verify has read, grep, shell and expand_tool_result but no file-editing tools. Automatic merge has read, grep, patch and shell. Merge cannot be scheduled explicitly
+The shared role capability matrix supplies default tool sets, overridden by each role's configured tools for both schema exposure and execution. Scout has read, grep and web search. Implement has read, grep, shell, patch_file, create_file and expand_tool_result. Verify has read, grep, shell and expand_tool_result but no file-editing tools. Merge is reserved and cannot be scheduled explicitly
 
-An explicit pair of concrete `model` and `provider` IDs overrides default routing. Always specify `"model":"default","provider":"default"` to use the configured role profile and default route. Missing fields are filled by the shared validator. The automatic integration verifier also uses the verify role profile. Task model shortcuts `"main"` and `"help"` are rejected. System roles are `scout`, `implement`, `verify` and automatic `merge`, with immutable prompts in `resources/bundle/agents/<role>/AGENT.md`. User roles inherit a `scout`, `implement` or `verify` pipeline and answer contract and are selected by name in the task's `role` field. `/agents` separates system and user roles and configures tools, default model and reasoning effort for each role. Role model selection opens the same searchable, pinnable catalog as `/models` without changing the main agent model. Select `default` to restore role routing. Optional task `effort` accepts `default`, `low`, `medium`, `high`, `xhigh` or `max` and overrides role effort. With no explicit task or role effort, `default` is not sent to the provider, including when the main agent has a global effort configured. Delegation instructions live in `SUBAGENTS_AGENT` and `SUBAGENTS_SWARM` in `resources/prompts/base.py`. The active guide is included in the initial system prompt and mode-switch notices carry the complete new instructions. No subagents skill activation is required. Subagents cannot load skills themselves. In both agent and swarm modes, the main agent loads any required skill and passes the relevant instructions in the task prompt or, for swarm, the shared phase brief
+An explicit pair of concrete `model` and `provider` IDs overrides default routing. Always specify `"model":"default","provider":"default"` to use the configured role profile and default route. Missing fields are filled by the shared validator. The automatic integration verifier also uses the verify role profile. Task model shortcuts `"main"` and `"help"` are rejected. Worker role prompts are bundled in `resources/bundle/agents/<role>/AGENT.md`. User roles inherit a `scout`, `implement` or `verify` pipeline and answer contract and are selected by name in the task's `role` field. `/agents` separates system and user roles and configures tools, default model and reasoning effort for each role. Role model selection opens the same searchable, pinnable catalog as `/models` without changing the main agent model. Select `default` to restore role routing. Optional task `effort` accepts `default`, `low`, `medium`, `high`, `xhigh` or `max` and overrides role effort. With no explicit task or role effort, `default` is not sent to the provider, including when the main agent has a global effort configured. Delegation instructions live in `SUBAGENTS_AGENT` and `SUBAGENTS_SWARM` in `resources/prompts/base.py`. The active guide is included in the initial system prompt and mode-switch notices carry the complete new instructions. No subagents skill activation is required. Subagents cannot load skills themselves. In both agent and swarm modes, the main agent loads any required skill and passes the relevant instructions in the task prompt or, for swarm, the shared phase brief
 
 ### 9.3 Input forms and dependencies
 
@@ -693,54 +692,49 @@ Agent mode accepts one task:
 }
 ```
 
-Swarm sends the first model request to the first worker of the first phase before starting other workers. After that worker's first complete model response, the remaining workers can start concurrently within the configured limit and phase dependencies, without waiting for the first worker's task to finish. This gives the provider an opportunity to cache the shared prompt prefix. Cache reuse still depends on the provider, model and matching prefix. If the first worker fails or is cancelled before responding, the remaining independent workers are released
+Swarm accepts only `{"workflow":".necli/workflow/repair_parser.py"}` or `{"workflow":"wf-a72d8499fd2c4dd0"}`. The script defines all settings and orchestration. Absolute paths must resolve inside `.necli/workflow/` in the current project. Both forms read the current source file and update the saved copy after approval without changing the ID. Starting by ID reads the original registered path and executes it in the current project. If the source is missing or unreadable, the run fails instead of using the saved copy. Each start gets a new run ID and starts from the beginning
 
-Swarm mode accepts only phased workflows:
+```python
+from necli.workflow import Agent, Task, Workflow, WorkflowFailed
 
-```json
-{
-  "name": "Provider refactor",
-  "isolate": false,
-  "phases": [
-    {
-      "name": "Discovery",
-      "tasks": [
-        {"prompt": "Map provider creation", "role": "scout", "code": true, "label": "Map providers", "model": "default", "provider": "default"}
-      ]
-    },
-    {
-      "name": "Implementation",
-      "tasks": [
-        {"prompt": "Refactor provider adapters", "role": "implement", "label": "Adapters", "model": "default", "provider": "default", "acceptance": ["Provider behavior is preserved"], "depends_on": [1]}
-      ]
-    },
-    {
-      "name": "Review",
-      "tasks": [
-        {"prompt": "Check provider behavior against the supplied criteria", "role": "verify", "label": "Review adapters", "model": "default", "provider": "default", "depends_on": [2]}
-      ]
-    }
-  ]
-}
+async def run(workflow: Workflow):
+    implementer = Agent(role="implement")
+    verifier = Agent(role="verify")
+    feedback = "Reproduce the failure"
+    for attempt in range(1, 4):
+        async with workflow.phase(name=f"Repair {attempt}", brief="Preserve the public API") as phase:
+            change = await phase.run(task=Task(agent=implementer, label="Repair parser",
+                prompt=feedback, acceptance=("Malformed input is rejected",)))
+        if change.status != "ok":
+            raise WorkflowFailed(change.error or "Implementation did not finish")
+        async with workflow.phase(name=f"Review {attempt}") as phase:
+            review = await phase.run(task=Task(agent=verifier, label="Review parser",
+                prompt="Run the targeted parser tests", depends_on=(change,)))
+        if review.status != "ok" or review.verdict == "inconclusive":
+            raise WorkflowFailed(review.error or "Insufficient verification evidence")
+        if review.verdict == "pass":
+            return {"attempts": attempt, "review": review.task_id}
+        feedback = review.report
+    raise WorkflowFailed("Review rejected every attempt")
 ```
 
-`label`, `prompt`, `model` and `provider` are required in the public schema. The shared validator fills missing `model` and `provider` with `"default"`. Optional task fields include `role`, `acceptance`, `effort` and `code`, plus `depends_on` in swarm mode. Always specify `model` and `provider` together, using either `"default"` for both or two concrete IDs. Dependencies use global **1-based task indexes** from earlier phases. Implement starts directly without an automatic scout. The main agent can schedule scout research independently and pass its findings through explicit dependencies. Schedule `verify` explicitly when independent review is needed. Implement has no automatic verifier or repair loop. Scout-only research requires neither a verify task nor a final integration verifier in either mode. Implement tasks require nonempty acceptance criteria. Phases with more than three tasks require a shared `brief` of at most 12,000 characters. For smaller phases, `brief: null` is treated as an omitted brief. Validation errors retain their argument path and reason and include the relevant field description when available. Invalid tool arguments are shown in the terminal tool block, with the error on the second line
+Use `await phase.parallel(tasks=[...])` to run independent tasks in one batch and get results in input order. A phase's optional `brief` goes to all its workers. For a parallel batch the runtime releases other workers after the lead worker's first model response or earlier termination, within the configured limit. `depends_on` and `workspace_from` accept only completed `TaskResult` objects from earlier phases of the current run. `depends_on` passes reports, acceptance and change details, and skips the dependent task if predecessor execution failed. It does not inherit files. `workspace_from` inherits committed implementation files in isolation without adding their reports. Implement requires nonempty observable acceptance criteria, and `code` applies to scouts only
 
-The shared argument validator checks JSON Schema constraints before handlers run, including types, unknown fields, nonblank strings, duplicate dependencies and conditional requirements. The task parser resolves installed roles and checks cross-task semantics, including earlier-phase dependencies, reserved automatic roles and the total task limit across phases It does not repeat schema validation
+The tool waits for Python and Git finalization and returns workflow ID, run ID, status and report path. The data root holds one `workflow.py` and `manifest.json` per ID and `results/<run-id>/run.json`, `tasks/<task-id>.json`, `stdout.log` and `stderr.log` per run. Reports include the SHA-256 of the executed bytes, not a copy of the script. Cancelled and failed runs preserve completed task records. The existing permission policy controls Python execution. Denial neither executes the snapshot nor updates the saved copy
 
 ### Explicit implementation checks
 
 The main agent can launch `verify` or a verify-based user role in agent and swarm modes. In swarm mode, place review in a later phase and use `depends_on` to receive implementation results, changed ranges and acceptance criteria with their original IDs. In agent mode, supply the context and acceptance criteria directly in the verifier task
 
-Implement finishes independently of verification. Verify has its own public task index and cancellation control. The main agent receives the review report and decides whether to schedule fixes and another review. There is no automatic repair loop or verifier run-count setting. The separate final integration review still checks combined isolated code before publication
+Implement finishes independently of verification. In Swarm, a result's `status` is `ok`, `error`, `skipped` or `cancelled`. Verify separately returns `pass`, `fail` or `inconclusive`, plus per-criterion results. `pass` requires complete positive criteria and an observed check. `fail` gives an explicit negative criterion verdict. Incomplete evidence yields `inconclusive`. The script decides how to react, without automatic retries
 
 ### 9.4 Shared vs isolated workspaces
 
-`isolate=false` is the default. Subagents then write directly to the main working directory: parallel implementers must own disjoint files or changes will conflict. This is not isolated sandboxing. Filesystem write effects from these workers are passed to the main agent for both foreground and background results, so delegated writes are not reported as external file changes. Changes confined to isolated worktrees do not suppress notifications about the main workspace
+The default is a shared working directory. Parallel implementations must own disjoint files, including tests. A failed run does not roll back shared edits
 
-`isolate=true` provisions a branch and Git worktree per task under the current project's common Git directory at `subagents/<run-id>/` (normally `.git/subagents/<run-id>/`). Worktrees are not stored in the application's data directory. Automatic merge workers integrate dependencies and final results on separate integration branches. A separate integration verifier can block publication. Successful publication advances a checkout-specific Git handoff ref with compare-and-swap, without changing the user's checkout
+Call `workflow.configure(isolate=True, start_from="latest")` before the first phase to pin a Git base and create separate task worktrees. `latest` uses the last published handoff, or the checkout HEAD if none exists. `working` starts from the checkout HEAD. The current project must have an existing Git commit. Omit `start_from` for shared work. An isolated task without `workspace_from` starts from the pinned base, and an inherited candidate can contain commits from an earlier attempt
 
-`start_from:"latest"` resumes the last published integration revision. `start_from:"working"` starts a new chain from the checkout HEAD. An explicit `start_from` requires `isolate:true`. Omit `start_from` for shared-workspace runs. Both JSON `null` and the string `"null"` are treated as omitted for this optional enum. Ordinary text fields retain the literal string `"null"`. Failed integrations are not published. Results report branch, commit, changed-file and integration details
+Return `workflow.complete(publish=(change,), summary={...})` to integrate only the selected successful implementation snapshots with committed changes. A plain return does not publish. A separate verify worker checks the combined code before a compare-and-swap updates the handoff. Failed integration, review or cancellation before publication leaves the handoff unchanged. The user's checkout is not changed. Clean temporary worktrees are removed when no longer needed. Dirty or cancelled worktrees can be recovered using the run's recovery report
 
 Scout and implement must not use Git. Verify permits read-only Git inspection with the same explicitly listed options for status, diff, log, show, rev-parse, merge-base and ls-files as merge, including in authorized dependency worktrees. Repository-changing operations remain forbidden for verify. Merge commands are restricted to its assigned merge worktree. Merge permits `git merge --no-ff --no-edit subagent/<branch>`, ordinary `git commit --no-edit` or `git commit -m <message>`, staging with `git add`, and explicitly listed inspection options for status, diff, log, show, rev-parse, merge-base and ls-files. Unlisted options, history rewriting, alternate Git directories, shell chaining and variable or command expansion are rejected. Staging paths cannot be absolute, traverse a parent directory or name `.git`
 

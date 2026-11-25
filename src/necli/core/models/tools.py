@@ -89,6 +89,7 @@ class ToolPolicy:
     allowed_roles: frozenset[str] = frozenset()
     always_enabled: bool = False
     streamed_write_capable: bool = False
+    delegation: bool = False
 
 
 @dataclass(frozen=True, slots=True)

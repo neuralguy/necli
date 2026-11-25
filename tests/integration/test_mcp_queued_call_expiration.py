@@ -4,6 +4,8 @@ import asyncio
 import threading
 import time
 
+import mcp
+import mcp.client.stdio
 import pytest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -22,11 +24,11 @@ def test_expired_queued_tool_call_is_never_executed(monkeypatch, scenario):
             self.options = options
 
     @asynccontextmanager
-    async def transport(params):
+    async def transport(*, server):
         yield object(), object()
 
     class Session:
-        def __init__(self, read, write):
+        def __init__(self, *, read_stream, write_stream):
             pass
 
         async def __aenter__(self):
@@ -48,9 +50,9 @@ def test_expired_queued_tool_call_is_never_executed(monkeypatch, scenario):
                 await asyncio.sleep(0.3)
             return SimpleNamespace(is_error=False, content=[SimpleNamespace(type="text", text="ok")])
 
-    monkeypatch.setattr(mcp_client, "StdioServerParameters", Params)
-    monkeypatch.setattr(mcp_client, "stdio_client", transport)
-    monkeypatch.setattr(mcp_client, "ClientSession", Session)
+    monkeypatch.setattr(mcp, "StdioServerParameters", Params)
+    monkeypatch.setattr(mcp.client.stdio, "stdio_client", transport)
+    monkeypatch.setattr(mcp, "ClientSession", Session)
     manager = mcp_client.MCPManager()
     try:
         assert manager.connect({"id": "fixture", "command": "fake"}).status == "connected"

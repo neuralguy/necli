@@ -17,11 +17,12 @@ from necli.infrastructure.tools.subagent import TOOL as SUBAGENT
 from necli.infrastructure.tools.tasks import TOOL as TASKS
 from necli.infrastructure.tools.web.web_fetch import TOOL as WEB_FETCH
 from necli.infrastructure.tools.web.web_search import TOOL as WEB_SEARCH
+from necli.infrastructure.tools.workflow import TOOL as WORKFLOW
 
 
 _BUILTINS = (
     SHELL, READ, GREP, CREATE_FILE, PATCH_FILE, WEB_SEARCH, WEB_FETCH,
-    SUBAGENT, POLL, PLAN, SKILL, DOCX, PPTX,
+    SUBAGENT, WORKFLOW, POLL, PLAN, SKILL, DOCX, PPTX,
     EXPAND_TOOL_RESULT, TASKS, FINISH, COMPRESS_HISTORY, SEARCH_SESSIONS,
 )
 

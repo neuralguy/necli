@@ -110,7 +110,9 @@ def test_builtin_handlers_use_run_dependencies_without_mutating_registry(monkeyp
 
 def test_process_initialization_registers_cleanup_without_resource(monkeypatch):
     """Unix-only resource support must not become mandatory for other platforms."""
+    from necli.application.diagnostics import NullDiagnosticSink
     from necli.bootstrap import process
+    from necli.interfaces.cli.ui.terminal_title import reset_terminal_title
 
     registered = []
     monkeypatch.setattr(process, "resource", None)
@@ -123,4 +125,5 @@ def test_process_initialization_registers_cleanup_without_resource(monkeypatch):
     )
     process.initialize_process()
     assert len(registered) == 1
-    assert registered[0][0] == (process.reset_terminal_title,)
+    assert registered[0][0] == (reset_terminal_title,)
+    assert isinstance(registered[0][1]["diagnostics"], NullDiagnosticSink)

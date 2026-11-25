@@ -80,7 +80,7 @@ def build_terminal_invocation():
         registration = private_registry.get(name="shell")
 
         if registration is not None:
-            private_registry.register(tool=replace(obj=registration, handler=lambda *, call: shell.execute(
+            private_registry.register(tool=replace(registration, handler=lambda *, call: shell.execute(
                 call=call, working_directory=Path(working_directory), cancel_source=scope["value"],
             )))
 

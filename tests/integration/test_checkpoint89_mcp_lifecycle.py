@@ -5,11 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import mcp
+import mcp.client.stdio
 import pytest
 
 from necli.core.models.tools import ToolCall
 from necli.infrastructure.integrations.runtime import IntegrationRuntime
-from necli.infrastructure.tools import mcp_client
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry
 
 
@@ -23,15 +24,15 @@ def fake_mcp_transport(monkeypatch):
             self.config = kwargs
 
     @asynccontextmanager
-    async def transport(params):
-        lifetimes.append([params.config["command"], "opened"])
+    async def transport(*, server):
+        lifetimes.append([server.config["command"], "opened"])
         try:
             yield object(), object()
         finally:
             lifetimes[-1].append("closed")
 
     class Session:
-        def __init__(self, read, write):
+        def __init__(self, *, read_stream, write_stream):
             pass
 
         async def __aenter__(self):
@@ -63,17 +64,18 @@ def fake_mcp_transport(monkeypatch):
                 content=[SimpleNamespace(type="text", text=("tool failed" if is_error else "RESULT:" + arguments["query"]))],
             )
 
-    monkeypatch.setattr(mcp_client, "StdioServerParameters", Parameters)
-    monkeypatch.setattr(mcp_client, "stdio_client", transport)
-    monkeypatch.setattr(mcp_client, "ClientSession", Session)
+    monkeypatch.setattr(mcp, "StdioServerParameters", Parameters)
+    monkeypatch.setattr(mcp.client.stdio, "stdio_client", transport)
+    monkeypatch.setattr(mcp, "ClientSession", Session)
     return calls, lifetimes
 
 
 def _configured_runtime(monkeypatch):
     registry = ToolRegistry()
     runtime = IntegrationRuntime(registry=registry)
-    configs = [{"id": "fixture", "transport": "stdio", "command": "fake-server", "enabled": True}]
-    monkeypatch.setattr("necli.infrastructure.integrations.runtime.mcp_config.list_servers", lambda: configs)
+    config = {"id": "fixture", "transport": "stdio", "command": "fake-server", "enabled": True}
+    monkeypatch.setattr("necli.infrastructure.integrations.runtime.mcp_config.list_servers", lambda: [config])
+    monkeypatch.setattr("necli.infrastructure.integrations.runtime.mcp_config.get_server", lambda *, server_id: {"fixture": config}.get(server_id))
     monkeypatch.setattr("necli.infrastructure.integrations.runtime.lsp_config.list_servers", lambda: [])
     return runtime, registry
 

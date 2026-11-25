@@ -655,9 +655,9 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             summary_parts.append(f"{sign}{count}")
 
     summary = " ".join(summary_parts)
-    summary_prefix = _render_summary_prefix()
 
     if summary:
+        summary_prefix = _render_summary_prefix()
         out.append(
             Text(
                 f"{summary_prefix}{summary}",

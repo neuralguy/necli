@@ -12,12 +12,15 @@ _GOAL = re.compile(r"^\s*(?:[-*]\s*)?\[(\d+\.\d+)\]\s+(.+?)\s+-\s+(PASS|FAIL|✅
 
 def assess_integration_review(*, response: str, criteria: Sequence[tuple[str, str]],
                               observed_checks: int) -> tuple[bool, str]:
-    """Gate publication on an actual check and explicit, complete positive verdicts.
+    """Gate publication on an observed check and complete positive verdicts"""
+    verdict, _, reason = assess_verification(response=response, criteria=criteria, observed_checks=observed_checks)
+    return verdict == "pass", reason
 
-    A model's assertions remain untrusted; these checks only reject structurally
-    insufficient reports, not prove semantic correctness of the code.
-    """
-    expected = {key: text for key, text in criteria}
+
+def assess_verification(*, response: str, criteria: Sequence[tuple[str, str]],
+                        observed_checks: int, execution_ok: bool = True) -> tuple[str, dict[str, str], str]:
+    """Read only criterion verdicts from the structured verification report"""
+    expected = {key: text.strip().removesuffix(".") for key, text in criteria}
     issues = list(validate_final_answer(answer=response, role="verify", goal_ids=tuple(expected)))
     sections: dict[str, list[str]] = {}
     current: str | None = None
@@ -34,17 +37,30 @@ def assess_integration_review(*, response: str, criteria: Sequence[tuple[str, st
     if not checks or all(line.lower() in {"none", "not checked", "n/a"} for line in checks):
         issues.append("CHECKED does not report any performed check")
     goal_lines = [line for line in sections.get("GOAL", []) if line]
+    verdicts = {}
     for line in goal_lines:
         match = _GOAL.fullmatch(line)
         if match is None:
             issues.append(f"malformed GOAL entry: {line[:120]}")
             continue
         key, criterion, verdict = match.groups()
-        if key in expected and criterion.strip() != expected[key].strip():
+        if key not in expected:
+            continue
+        if criterion.strip().removesuffix(".") != expected[key]:
             issues.append(f"criterion [{key}] was changed in the report")
+            continue
         if verdict in {"FAIL", "❌"}:
+            verdicts[key] = "fail"
             issues.append(f"criterion [{key}] not accepted")
+        else:
+            verdicts.setdefault(key, "pass")
     outstanding = [line for line in sections.get("OUTSTANDING", []) if line]
     if outstanding != ["none"]:
         issues.append("OUTSTANDING is not exactly 'none'")
-    return (not issues, "; ".join(dict.fromkeys(issues)) or "all integration criteria accepted")
+    verdict = "inconclusive"
+    if execution_ok and "fail" in verdicts.values():
+        verdict = "fail"
+    elif execution_ok and not issues:
+        verdict = "pass"
+
+    return verdict, {key: verdicts.get(key, "inconclusive") for key in expected}, "; ".join(dict.fromkeys(issues)) or "all integration criteria accepted"

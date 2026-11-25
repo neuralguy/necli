@@ -57,12 +57,12 @@ def test_swarm_catalog_and_executor_allow_agent_tools(tmp_path, name):
     registry = ToolRegistry()
     handler = Mock(return_value=ToolResult(name=name, status="ok", output="completed"))
 
-    for tool_name in ("read", "grep", "shell", "create_file", "patch_file", "web_search", "subagent", "plan", "poll", "tasks", "finish"):
-        registry.register(tool=RegisteredTool(descriptor=ToolDescriptor(name=tool_name, description=tool_name, category="test", input_schema={"type": "object"}, policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT}), scheduling="serial", stream_phase="after_stream")), handler=handler, permission_assessor=Mock()))
+    for tool_name in ("read", "grep", "shell", "create_file", "patch_file", "web_search", "plan", "poll", "tasks", "finish"):
+        registry.register(tool=RegisteredTool(descriptor=ToolDescriptor(name=tool_name, description=tool_name, category="test", input_schema={"type": "object"}, policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}), scheduling="serial", stream_phase="after_stream")), handler=handler, permission_assessor=Mock()))
 
     settings = SimpleNamespace(get=lambda *, key, default=None: default)
     catalog = RegistryToolCatalog(registry=registry, settings=settings)
-    assert {descriptor.name for descriptor in catalog.descriptors(mode=AgentMode.SWARM)} == {"read", "grep", "shell", "create_file", "patch_file", "web_search", "subagent", "plan", "poll", "tasks", "finish"}
+    assert {descriptor.name for descriptor in catalog.descriptors(mode=AgentMode.SWARM)} == {"read", "grep", "shell", "create_file", "patch_file", "web_search", "plan", "poll", "tasks", "finish"}
     executor = RegistryToolExecutor(registry=registry, catalog=catalog, permission_policy=SimpleNamespace(decide=AsyncMock(return_value=PermissionDecision(allowed=True, reason=""))), event_sink=Mock(), hooks=SimpleNamespace(run=Mock(return_value={})), diagnostics=Mock(), cancellation_factory=Mock(), mode=AgentMode.SWARM, handler_context=lambda **kwargs: nullcontext(), bind_cancellation=Mock())
     result = asyncio.run(main=executor.execute(call=ToolCall(tool_name=name, command=name, args={}), working_directory=tmp_path))
     assert result.status == "ok", result.output

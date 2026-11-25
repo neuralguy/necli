@@ -107,7 +107,8 @@ def test_reflect_helper_uses_injected_model_factory_and_permission_policy(monkey
         cur_model="main-model",
         agent_run=main_run,
         frontend_services=SimpleNamespace(
-            settings=settings, sessions=object(), create_agent_run=create_agent_run
+            settings=settings, sessions=object(), create_agent_run=create_agent_run,
+            diagnostics=main_run.runtime.diagnostics,
         ),
         model_routes=routes,
         make_api_session=make_api_session,
@@ -116,6 +117,7 @@ def test_reflect_helper_uses_injected_model_factory_and_permission_policy(monkey
         projection=CliAgentProjection(),
         mode_state={"mode": "agent"},
         workdir="/tmp",
+        telegram_bridge=None,
         shell=None,
         interrupt_controller=object(),
         last_elapsed=None,

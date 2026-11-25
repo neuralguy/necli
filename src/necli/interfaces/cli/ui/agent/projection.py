@@ -101,7 +101,7 @@ class CliAgentProjection:
                 )
                 for index, task in enumerate(event.tasks)
             ]
-            tracker = SubagentTracker(buffers=buffers, name=event.name, phased=event.phased, session=self.session, diagnostics=self.diagnostics)
+            tracker = SubagentTracker(buffers=buffers, name=event.name, phased=event.phased, session=self.session, diagnostics=self.diagnostics, run_control=event.run_control)
             tracker.start()
             self.subagents[event.run_id] = (tracker, buffers, set())
             return
@@ -117,6 +117,9 @@ class CliAgentProjection:
                 index=event.index, prompt=event.prompt, model_label=event.model_label,
                 role=event.role, label=event.label, phase=event.phase, control=event.control,
             )
+            if event.task is not None:
+                buffer.preset = event.task.preset or ""
+                buffer.depends_on = event.task.depends_on
             tracker.add_worker(buffer=buffer)
             return
 

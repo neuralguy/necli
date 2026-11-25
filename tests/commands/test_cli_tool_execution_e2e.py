@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -72,7 +73,7 @@ def mock_chat_api():
     thread.join(timeout=3)
 
 
-def _real_command(*, api, chosen, calls, tmp_path, tool, args):
+def _real_command(*, api, chosen, calls, tmp_path, tool, args, mode="agent"):
     chosen["tool"] = tool, args
     calls.clear()
     work = tmp_path / "workspace"
@@ -95,6 +96,8 @@ def _real_command(*, api, chosen, calls, tmp_path, tool, args):
             "test-key",
             "--workdir",
             str(work),
+            "--mode",
+            mode,
             "--allow-all",
             "--full-json",
             "--timeout",
@@ -113,6 +116,44 @@ def _real_command(*, api, chosen, calls, tmp_path, tool, args):
     assert len(calls) == 2
     assert any(m.get("role") == "tool" for m in calls[1]["messages"])
     return report["tools"][0], work
+
+
+def test_headless_swarm_runs_python_workflow(mock_chat_api, tmp_path):
+    """Drive real CLI composition, permissions, child execution and the model tool result"""
+    api, chosen, calls = mock_chat_api
+    script = tmp_path / "workspace" / ".necli" / "workflow" / "demo.py"
+    script.parent.mkdir(parents=True)
+    script.write_text(
+        'from necli.workflow import Workflow\n'
+        'async def run(workflow: Workflow):\n'
+        '    async with workflow.phase(name="Demo"):\n'
+        '        print("python ran")\n'
+        '    return {"demo": True}\n',
+        encoding="utf-8",
+    )
+    workflow, work = _real_command(api=api, chosen=chosen, calls=calls, tmp_path=tmp_path,
+                                   tool="workflow", args={"workflow": ".necli/workflow/demo.py"}, mode="swarm")
+    assert (workflow["name"], workflow["status"]) == ("workflow", "ok")
+    tool_names = {tool["function"]["name"] for tool in calls[0]["tools"]}
+    assert {"workflow", "create_file", "shell", "read"} <= tool_names
+    assert "subagent" not in tool_names
+    result = json.loads(workflow["output"])
+    report = Path(result["report_path"])
+    assert report.is_relative_to(tmp_path / "home" / "workflow")
+    recorded = json.loads(report.read_text(encoding="utf-8"))
+    assert (recorded["status"], recorded["project"], recorded["summary"]) == ("ok", str(work), {"demo": True})
+    assert (report.parent / "stdout.log").read_text(encoding="utf-8") == "python ran\n"
+    repeated, _ = _real_command(api=api, chosen=chosen, calls=calls, tmp_path=tmp_path,
+                                tool="workflow", args={"workflow": result["workflow_id"]}, mode="swarm")
+    repeated_result = json.loads(repeated["output"])
+    assert repeated_result["workflow_id"] == result["workflow_id"]
+    assert repeated_result["run_id"] != result["run_id"]
+    assert (Path(repeated_result["report_path"]).parent / "stdout.log").read_text(encoding="utf-8") == "python ran\n"
+    script.unlink()
+    missing, _ = _real_command(api=api, chosen=chosen, calls=calls, tmp_path=tmp_path,
+                               tool="workflow", args={"workflow": result["workflow_id"]}, mode="swarm")
+    assert missing["status"] == "error"
+    assert missing["output"] == f"Cannot read workflow source {script}: No such file or directory"
 
 
 def test_headless_read_and_grep_tool_execution(mock_chat_api, tmp_path):

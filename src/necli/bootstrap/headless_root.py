@@ -164,7 +164,7 @@ def create_runtime_composition(*, settings: SettingsPort) -> RuntimeComposition:
         scratch_root=BASE_DIR / "subagents",
     )
     subagent_handlers = make_subagent_handler_factory(
-        **subagent_dependencies, model_routes=routes, providers=providers,
+        **subagent_dependencies, model_routes=routes, providers=providers, workflow_root=BASE_DIR / "workflow",
     )
     tools = RegistryRunToolServicesFactory(
         registry=registry, settings=settings, hooks=hooks, diagnostics=diagnostics,
