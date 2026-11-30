@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from necli.application.frontend.dependencies import FrontendServices
 from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
 

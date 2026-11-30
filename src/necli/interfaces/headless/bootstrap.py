@@ -1,9 +1,12 @@
-from necli.application.conversation import ApiSession
-from necli.application.frontend.dependencies import FrontendAgentRun, FrontendServices
-from necli.application.frontend.contracts import AgentRunFactory
 from dataclasses import dataclass, field
-from necli.core.ports.settings import SettingsPort
-from necli.application.permissions.policy import AllowAllPermissionPolicy, ConfiguredPermissionPolicy
+
+from necli.application.conversation import ApiSession
+from necli.application.frontend.contracts import AgentRunFactory
+from necli.application.frontend.dependencies import FrontendAgentRun, FrontendServices
+from necli.application.permissions.policy import (
+    AllowAllPermissionPolicy,
+    ConfiguredPermissionPolicy,
+)
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import ModelSelection
 from necli.core.models.permission import PermissionDecision
@@ -11,6 +14,7 @@ from necli.core.models.providers import ProviderCommand
 from necli.core.ports.events import EventSink
 from necli.core.ports.frontend_settings import PermissionSettings
 from necli.core.ports.interaction import UserInteractionPort
+from necli.core.ports.settings import SettingsPort
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

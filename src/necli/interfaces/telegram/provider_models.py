@@ -3,16 +3,16 @@ from __future__ import annotations
 import math
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.core.models.providers import ProviderCommand
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.core.models.providers import ProviderCommand
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT, PAGINATED_PAGE_SIZE
 from necli.interfaces.telegram.input import ask_value, input_sequence
 from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard
-from necli.interfaces.telegram.menu_helpers import clamp_page
+from necli.interfaces.telegram.menu_helpers import clamp_page, show_inline_menu
 from necli.interfaces.telegram.menu_state import TelegramMenuState
-from necli.interfaces.telegram.providers import refresh_active_session, show_providers
+from necli.interfaces.telegram.providers import show_providers
 from necli.interfaces.telegram.view_helpers import clip, escape_html
 
 
@@ -89,8 +89,9 @@ async def show_provider_models(cb, provider_id: str, page: int = 0, *, services:
         f"🤖 <b>{_(key='tgm.pmodels_title', name=escape_html(value=defn.descriptor.name))}</b>\n"
         f"<i>{_(key='tgm.page', i=page + 1, n=total_pages)} · {len(defn.models)}</i>"
     )
-    await bridge.edit_inline_message(
-        callback_query=cb,
+    await show_inline_menu(
+        bridge=bridge,
+        cb=cb,
         text=text,
         reply_markup=build_inline_keyboard(rows=rows),
     )
@@ -116,8 +117,9 @@ async def show_provider_model_actions(cb, provider_id: str, index: int, *, servi
         [(_(key="tgm.pm_remove"), f"prmdelask:{provider_id}:{index}")],
         back_row(target=f"prms:{provider_id}:{index // PAGINATED_PAGE_SIZE}", localization=localization),
     ]
-    await bridge.edit_inline_message(
-        callback_query=cb,
+    await show_inline_menu(
+        bridge=bridge,
+        cb=cb,
         text="\n".join(lines),
         reply_markup=build_inline_keyboard(rows=rows),
     )
@@ -135,7 +137,6 @@ async def delete_provider_model(cb, provider_id: str, index: int, *, services: F
                 values={"model_id": defn.models[index].model_id},
             )
         )
-        await refresh_active_session(services=services)
 
     await show_provider_models(cb=cb, provider_id=provider_id, page=index // PAGINATED_PAGE_SIZE, services=services, bridge=bridge, state=state, localization=localization)
 
@@ -195,6 +196,7 @@ async def add_provider_model_flow(cb, provider_id: str, *, services: FrontendSer
         await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
+    cb = None
     answers = await _correct_model_values(answers=list(answers), start=2, defaults=(DEFAULT_CONTEXT_LIMIT, 0.0, 0.0), bridge=bridge, state=state, localization=localization)
 
     if answers is None:
@@ -217,11 +219,7 @@ async def add_provider_model_flow(cb, provider_id: str, *, services: FrontendSer
             default_output_price=0.0,
         )
     except ValueError:
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=_(key="params.invalid_number"),
-            show_alert=True,
-        )
+        await bridge.send_immediate(text=escape_html(value=_(key="params.invalid_number")))
         await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
@@ -243,7 +241,6 @@ async def add_provider_model_flow(cb, provider_id: str, *, services: FrontendSer
             },
         )
     )
-    await refresh_active_session(services=services)
     await show_provider_models(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
@@ -274,6 +271,7 @@ async def edit_provider_model_flow(cb, provider_id: str, index: int, *, services
         await show_provider_model_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
+    cb = None
     answers = await _correct_model_values(answers=list(answers), start=1, defaults=(model.context_window, model.input_price, model.output_price), bridge=bridge, state=state, localization=localization)
 
     if answers is None:
@@ -292,11 +290,7 @@ async def edit_provider_model_flow(cb, provider_id: str, index: int, *, services
             default_output_price=model.output_price,
         )
     except ValueError:
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=_(key="params.invalid_number"),
-            show_alert=True,
-        )
+        await bridge.send_immediate(text=escape_html(value=_(key="params.invalid_number")))
         await show_provider_model_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
@@ -317,5 +311,4 @@ async def edit_provider_model_flow(cb, provider_id: str, index: int, *, services
             },
         )
     )
-    await refresh_active_session(services=services)
     await show_provider_model_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)

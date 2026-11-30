@@ -6,7 +6,6 @@ from necli.core.ports.result_cache import ResultCachePort
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 
-
 def execute_expand_tool_result(*, call: ToolCall, cache: ResultCachePort) -> ToolResult:
     """Return cached tool output for a validated result identifier"""
     result_id = call.args["id"]

@@ -1,20 +1,38 @@
 import asyncio
 from dataclasses import replace
 
-from necli.application.agent.lifecycle_operations import emit_autoprune_statuses, clean_for_save, fire_stop_hooks, collect_image_paths, partition_background_results, dedupe_tool_calls
-from necli.core.models.agent_events import RoundProgressEvent
-from necli.application.agent.messages import gather_proof, _build_result_extras, build_structured_tool_results
-from necli.core.models.streaming import Completed
-from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, OUTPUT_LIMIT_CONTINUATION, REASONING_LIMIT_CONTINUATION
-from necli.application.agent.sanitizer import sanitize_response
-from necli.application.agent.turn import mark_model_request, mark_response_processing, mark_tool_execution
-from necli.application.agent.working import wait_for_background
-from necli.core.models.agent import TurnResult, TurnState
+from necli.application.agent.lifecycle_operations import (
+    clean_for_save,
+    collect_image_paths,
+    dedupe_tool_calls,
+    emit_autoprune_statuses,
+    fire_stop_hooks,
+    partition_background_results,
+)
 from necli.application.agent.loop_kernel import LoopStop, RunProfile, finish_text, has_work_calls
+from necli.application.agent.messages import (
+    _build_result_extras,
+    build_structured_tool_results,
+    gather_proof,
+)
 from necli.application.agent.model_request import CanonicalModelRequestAdapter
+from necli.application.agent.sanitizer import sanitize_response
+from necli.application.agent.turn import (
+    mark_model_request,
+    mark_response_processing,
+    mark_tool_execution,
+)
+from necli.application.agent.working import wait_for_background
+from necli.application.prompts.context import (
+    FINISH_REQUIRED_CONTINUATION,
+    OUTPUT_LIMIT_CONTINUATION,
+    REASONING_LIMIT_CONTINUATION,
+)
+from necli.core.models.agent import AgentMode, TokenUsage, TurnResult, TurnState
+from necli.core.models.agent_events import RoundProgressEvent
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput
-from necli.core.models.agent import AgentMode, TokenUsage
+from necli.core.models.streaming import Completed
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.hooks import HookPort
 

@@ -9,8 +9,6 @@ import tempfile
 import time
 from pathlib import Path
 
-from necli.infrastructure.configuration.logger import logger
-from necli.infrastructure.workspace.ranges import git_changed_ranges
 from necli.core.models.workspace import (
     MergeConflict,
     WorkspaceHandoff,
@@ -20,6 +18,8 @@ from necli.core.models.workspace import (
     WorkspaceSetupError,
 )
 from necli.core.ports.workspace import WorkspaceProvisioner
+from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.workspace.ranges import git_changed_ranges
 
 _RUNTIME_LINK_NAMES = (".venv", "venv", "node_modules")
 _RUNTIME_LINK_MARKER = ".necli_symlinks"
@@ -62,7 +62,7 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
             # Detached HEAD has no moving branch identity. Scope the chain to
             # the exact checkout commit, so switching HEAD never inherits it.
             branch = "detached:" + sha.strip()
-        key = hashlib.sha256(f"{root.resolve()}:{branch}".encode("utf-8")).hexdigest()[:24]
+        key = hashlib.sha256(f"{root.resolve()}:{branch}".encode()).hexdigest()[:24]
         return f"refs/necli/subagents/handoff/{key}"
 
     def resolve_handoff(self, *, working_directory: Path,

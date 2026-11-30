@@ -19,6 +19,7 @@ class PendingInput:
     hint_message_id: int | None = None
     callbacks: dict[str, str | None] = field(default_factory=dict)
     accepts_text: bool = True
+    secret: bool = False
 
 
 @dataclass
@@ -32,6 +33,8 @@ class TelegramMenuState:
     model_entries: list = field(default_factory=list)
     model_generation: str = ""
     model_purpose: str = ""
+    model_switch: asyncio.Task | None = None
+    stopped_generation: int | None = None
     session_entries: list[dict] = field(default_factory=list)
     session_generation: str = ""
     session_page: int = 0
@@ -39,8 +42,8 @@ class TelegramMenuState:
     session_date: date | None = None
     confirmation: tuple | None = None
     compression_prompt_id: int | None = None
-    settings_actions: dict[str, Callable[[], Awaitable[None]]] = field(default_factory=dict)
-    settings_busy: bool = False
+    settings_actions: dict[str, Callable[..., Awaitable[None]]] = field(default_factory=dict)
+    settings_running: set[str] = field(default_factory=set)
     router_filter: str = ""
     route_pick_for: str | tuple[str, str] | None = None
     pending: PendingInput | None = None

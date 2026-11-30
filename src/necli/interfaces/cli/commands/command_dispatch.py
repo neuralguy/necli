@@ -34,7 +34,7 @@ async def _run_immediate_slash(*, state: InteractiveState, text: str, slash_lock
 async def _run_slash(*, state: InteractiveState, text: str, console) -> None:
     """Execute one queued slash or internal queue command"""
     if text == BACKGROUND_COMMAND:
-        if state.background_resume_blocked:
+        if state.background_resume_blocked or state.agent_run.context.hard_interrupted:
             _refresh_status(state=state)
             return
 
@@ -95,7 +95,13 @@ async def _apply_tg_action(*, state: InteractiveState, action: str) -> None:
     name, _, placeholder = action.partition(":")
 
     try:
-        if name == "new_chat":
+        if name == "stop_background":
+            await state.frontend_runtime.stop_background_wait()
+            state.background_resume_blocked = True
+
+            if bridge is not None and bridge.is_running:
+                await bridge.end_turn()
+        elif name == "new_chat":
             await _handle_new_chat(state=state)
 
             if bridge is not None and bridge.is_running:

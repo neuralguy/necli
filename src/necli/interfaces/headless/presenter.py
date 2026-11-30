@@ -1,7 +1,7 @@
 import click
 
-from necli.interfaces.shared.formatting import format_tokens
 from necli.core.models.tools import ToolResult
+from necli.interfaces.shared.formatting import format_tokens
 from necli.interfaces.shared.localization import format_duration
 
 

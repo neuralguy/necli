@@ -1,7 +1,6 @@
 from necli.interfaces.cli.commands.definitions.catalog import COMMAND_DEFINITIONS
 from necli.interfaces.cli.commands.definitions.contracts import CommandDefinition as SlashCommand
 
-
 COMMANDS = COMMAND_DEFINITIONS
 
 

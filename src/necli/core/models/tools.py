@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Mapping
+from typing import Any, Literal
 
 from necli.core.models.effects import ArtifactRef, ContextRetention, ResourceEffect, ToolMetrics
 from necli.core.models.mode import AgentMode
@@ -102,6 +103,7 @@ class ToolDescriptor:
     policy: ToolPolicy
     category: str
     result_kind: str = "text"
+    nonblank_arguments: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

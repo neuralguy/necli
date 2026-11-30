@@ -1,24 +1,34 @@
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Callable
 
-from necli.core.models.agent_events import AgentNotice, ModelResponseReceived, RoundProgressEvent, StreamChunkReceived, StreamLifecycleEvent, ToolCommandReceived
+from necli.application.agent import lifecycle_operations
+from necli.application.agent.lifecycle_operations import handle_hard_interrupt
+from necli.application.agent.loop_kernel import LoopStop, RunProfile, finish_text, has_work_calls
 from necli.application.agent.messages import _build_result_extras, build_structured_tool_results
 from necli.application.agent.stream_execution import StreamAwareExecutor
 from necli.application.agent.stream_request import StreamRequestAdapter
 from necli.application.agent.turn import mark_tool_execution
-from necli.core.models.agent import TurnResult, TurnState
-from necli.application.agent.lifecycle_operations import handle_hard_interrupt
-from necli.application.agent import lifecycle_operations
 from necli.application.agent.working import finish_working_round, wait_for_background
-from necli.application.agent.loop_kernel import LoopStop, RunProfile, finish_text, has_work_calls
+from necli.application.prompts.context import (
+    FINISH_REQUIRED_CONTINUATION,
+    OUTPUT_LIMIT_CONTINUATION,
+    REASONING_LIMIT_CONTINUATION,
+)
+from necli.application.prompts.runtime_events import format_runtime_event
+from necli.application.tools.tool_calls import tool_call_identity
+from necli.core.models.agent import AgentMode, TurnResult, TurnState
+from necli.core.models.agent_events import (
+    AgentNotice,
+    ModelResponseReceived,
+    RoundProgressEvent,
+    StreamChunkReceived,
+    StreamLifecycleEvent,
+    ToolCommandReceived,
+)
 from necli.core.models.messages import ModelMessage
 from necli.core.models.request import ImageInput
-from necli.application.prompts.context import FINISH_REQUIRED_CONTINUATION, REASONING_LIMIT_CONTINUATION, OUTPUT_LIMIT_CONTINUATION
-from necli.application.prompts.runtime_events import format_runtime_event
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.hooks import HookPort
-from necli.core.models.agent import AgentMode
-from necli.application.tools.tool_calls import tool_call_identity
 
 
 def recorded_continuation(*, adapter, context, conversation, execute_batch, hooks: HookPort, background: BackgroundManager):

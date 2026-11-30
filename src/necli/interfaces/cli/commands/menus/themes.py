@@ -43,15 +43,11 @@ async def themes_interactive(*, services: FrontendServices, ui: UiDependencies, 
             colors=document(index)["colors"],
             width=width,
             configuration=document(index),
+            paint_background=True,
         )
 
     def background(index: int) -> str:
-        """Read the highlighted variant's terminal background without persisting it"""
         return document(index)["colors"]["bg_output"]
-
-    def footer(index: int) -> str:
-        """Name the highlighted theme and its shown variant below the list"""
-        return f"{names[index]} · {ui.localization.t(key=f'themes.variant_{variants[index]}')}"
 
     def toggle_variant(key: str, index: int, overlay) -> bool:
         """Cycle the highlighted theme between its offered variants on space"""
@@ -78,13 +74,18 @@ async def themes_interactive(*, services: FrontendServices, ui: UiDependencies, 
         title=ui.localization.t(key="themes.title"),
         current=initial,
         preview_fn=preview,
+        expand=True,
         background_fn=background,
         on_key=toggle_variant,
-        footer_fn=footer,
         hint_text=ui.localization.t(key="themes.hint_variants"),
         shell=shell,
         ui=ui,
     )
 
-    if choice is not None:
-        set_theme(name=names[choice], variant=variants[choice], settings=services.settings)
+    if choice is None:
+        return
+
+    selected = (names[choice], variants[choice])
+    set_theme(name=selected[0], variant=selected[1], settings=services.settings)
+    if selected != (current, current_variant) and shell.on_theme_change is not None:
+        await shell.on_theme_change()

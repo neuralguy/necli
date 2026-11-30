@@ -1,6 +1,7 @@
 import json
 import uuid
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from necli.core.json_parser import loads_lenient
 from necli.core.models.agent import TokenUsage

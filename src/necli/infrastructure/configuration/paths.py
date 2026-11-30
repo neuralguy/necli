@@ -1,47 +1,25 @@
 import os
 import shutil
-import sys
-from pathlib import Path
-from collections.abc import Callable
 import warnings
+from collections.abc import Callable
+from pathlib import Path
 
 from necli.infrastructure.persistence.settings_store import resolve_base_dir
 
 
 def _resolve_base_dir() -> Path:
-    """Share source/frozen/overridden data-root resolution with the settings store"""
+    """Share checkout, installed, and overridden data-root resolution with the settings store"""
     return resolve_base_dir()
 
 
 def resource_path(*parts: str) -> Path:
-    """Return the filesystem path of a bundled resource in source, wheel or frozen mode.
-
-    ``_bundle`` is the stable *logical* resource key, not a top-level Python
-    package. All editable defaults are stored under ``necli.resources.bundle``.
-    """
-    roots = []
-    frozen_base = getattr(sys, "_MEIPASS", None)
-    if frozen_base:
-        roots.append(Path(frozen_base))
-    roots.append(Path(__file__).resolve().parents[3])
+    """Resolve a resource path, mapping the logical bundle key to bundled package data"""
+    root = Path(__file__).resolve().parents[3]
 
     if parts and parts[0] == "_bundle":
-        for root in roots:
-            candidate = root.joinpath("necli", "resources", "bundle", *parts[1:])
-            if candidate.exists():
-                return candidate
-        # Compatibility for existing frozen builds only; no legacy Python module.
-        if frozen_base:
-            legacy = Path(frozen_base).joinpath(*parts)
-            if legacy.exists():
-                return legacy
-        return roots[-1].joinpath("necli", "resources", "bundle", *parts[1:])
+        return root.joinpath("necli", "resources", "bundle", *parts[1:])
 
-    for root in roots:
-        candidate = root.joinpath(*parts)
-        if candidate.exists():
-            return candidate
-    return roots[-1].joinpath(*parts)
+    return root.joinpath(*parts)
 
 
 BASE_DIR = _resolve_base_dir()

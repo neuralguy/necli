@@ -34,7 +34,7 @@ async def choose_model(*, panel: SettingsPanel, services: FrontendServices, titl
 
 
 async def show_helpers(*, panel: SettingsPanel, services: FrontendServices) -> None:
-    """Expose helper and image model selection and per-action routing"""
+    """Expose helper routes and voice transcription settings"""
     resolver = ModelRouteResolver(settings=services.settings, providers=services.providers)
     t = panel.t
     back = partial(show_helpers, panel=panel, services=services)
@@ -62,6 +62,18 @@ async def show_helpers(*, panel: SettingsPanel, services: FrontendServices) -> N
         ]
         await panel.show(title=t(key=f"helpers.action_{action}"), buttons=buttons, back=back)
 
+    async def transcription_key() -> None:
+        """Set or clear the Groq credential without displaying it"""
+        value = await panel.ask(prompt=t(key="tgm.transcription_key_prompt"), secret=True)
+
+        if value is None:
+            return
+
+        if value.casefold() == "off":
+            value = ""
+
+        await set_option(key="groq_transcription_api_key", value=value)
+
     buttons: list[Button] = []
 
     for kind in ("helper", "image"):
@@ -80,6 +92,8 @@ async def show_helpers(*, panel: SettingsPanel, services: FrontendServices) -> N
 
         buttons.append((f"⚙ {t(key=f'helpers.action_{action}')}: {t(key=f'helpers.{route}_short')}", partial(action_route, action=action)))
 
+    transcription_enabled = bool(services.settings.get(key="groq_transcription_api_key", default=""))
+    buttons.append((f"🎙 {t(key='tgm.transcription_helper')}: {panel.status(enabled=transcription_enabled)}", transcription_key))
     await panel.show(title=t(key="helpers.title"), detail=t(key="tgm.helpers_guide"), buttons=buttons, back="menu:settings")
 
 

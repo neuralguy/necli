@@ -27,13 +27,11 @@ class TelegramWorkingRound:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
-    estimated_output_tokens: int = 0
-    token_estimate: int = 0
+    started_cost: float = 0.0
+    ended_cost: float | None = None
     ai_requests: int = 0
     call_count: int = 0
-    current: str = ""
     waiting: bool = False
-    retry_status: str = ""
     accounted_usage: set[int] = field(default_factory=set)
 
     @property
@@ -183,6 +181,13 @@ class TelegramProjection:
 
             if event.kind == "start" or (event.kind == "continue" and working is None):
                 working = TelegramWorkingRound()
+
+                if self._current_session is not None:
+                    session = self._current_session()
+
+                    if session is not None:
+                        working.started_cost = session.total_cost
+
                 self._working = working
                 self._round_session_id = self._session_id()
 
@@ -200,17 +205,17 @@ class TelegramProjection:
                 working.cache_read_tokens += cache_read_part(usage=event.usage)
             elif event.kind == "calls":
                 working.call_count += len(event.names)
-            elif event.kind == "call_started":
-                working.current = f"{event.call} {event.detail}".strip()
             elif event.kind == "waiting":
                 working.waiting = True
-            elif event.kind == "retry":
-                working.retry_status = f"Retry {event.attempt}/{event.total}: {event.error}"
-            elif event.kind == "retry_cleared":
-                working.retry_status = ""
-            elif event.kind == "finish":
+            elif event.kind == "finish" and working.ended_at is None:
                 working.ended_at = time.monotonic()
                 working.waiting = False
+
+                if self._current_session is not None:
+                    session = self._current_session()
+
+                    if session is not None:
+                        working.ended_cost = session.total_cost
             elif event.kind == "subagent_usage":
                 working.input_tokens += event.input_tokens
                 working.output_tokens += event.output_tokens

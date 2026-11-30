@@ -422,9 +422,8 @@ def render_reasoning_panel(text: str, terminal_width: int | None = None):
     if not raw.strip():
         return Text("")
 
-    full = latex_to_unicode(text=raw.strip(), convert_fragment=latex_converter_for_render())
-
     expanded = is_block_full(block_name="reasoning", compact=not is_expanded_preview())
+    full = latex_to_unicode(text=raw.strip(), convert_fragment=latex_converter_for_render(), markdown=expanded)
     prefix = ui_for_render().get(path="symbols.thinking_emoji") + " "
 
     if terminal_width is None:
@@ -459,7 +458,7 @@ def render_reasoning_panel(text: str, terminal_width: int | None = None):
 
         return summary
 
-    body = ThoughtMarkdown(markup=raw, style=muted)
+    body = ThoughtMarkdown(markup=full, style=muted)
     lead = Text(text=prefix, style=muted)
     content = Table.grid(padding=tuple(ui_for_render().get(path="paddings.stream")), expand=True)
     content.add_column(width=ui_for_render().get(path="limits.reasoning_gutter_width"))

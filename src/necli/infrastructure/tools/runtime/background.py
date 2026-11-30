@@ -209,7 +209,9 @@ class BackgroundSupervisor:
     def running(self) -> bool:
         """Report running or undelivered work"""
         with self._lock:
-            return self._external_running > 0 or self._pending_locked() or any(job.status == "running" and job.deliver_result for job in self._jobs.values())
+            return self._external_running > 0 or bool(self._external_results) or any(
+                not job.delivered for job in self._jobs.values()
+            )
 
     def register_external_work(self) -> None:
         """Record external work starting"""

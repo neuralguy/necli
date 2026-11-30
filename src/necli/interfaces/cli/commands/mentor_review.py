@@ -5,11 +5,11 @@ from collections.abc import Awaitable, Callable
 
 from necli.interfaces.cli.commands.activity_display import _refresh_status, _set_activity_status
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
-from necli.interfaces.cli.commands.mentor import MentorSession
+from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank
+from necli.interfaces.cli.ui.agent.shell_scope import print_static as _static
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank, print_static as _static
 
 
 def _mentor_changed_files(*, working_dir: str) -> str:

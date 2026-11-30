@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-import asyncio
+import json
 from functools import partial
 from typing import TYPE_CHECKING
+
+from rich.text import Text
 
 from necli.application.integrations.service import IntegrationService
 from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, with_spinner
@@ -24,36 +26,65 @@ async def _reconnect_one(*, service: IntegrationService, server_id: str, shell: 
 
 
 async def _add_interactive(*, service: IntegrationService, shell: Shell, ui: UiDependencies) -> None:
-    """Collect and persist one new stdio MCP server configuration"""
-    server_id = await overlays.ask_text(label=f"{ui.localization.t(key='mcp.field_server_id')} ({ui.localization.t(key='mcp.add_example')}):", shell=shell, ui=ui)
+    """Choose a transport and save its connection fields"""
+    translate = ui.localization.t
+    choice = await card_menu(items=[{"label": "stdio"}, {"label": "HTTP"}], title=translate(key="mcp.transport"), shell=shell, ui=ui, framed=True)
+
+    if choice is None:
+        return
+
+    server_id = await overlays.ask_text(label=f"{translate(key='mcp.field_server_id')}:", shell=shell, ui=ui)
 
     if not server_id or service.mcp_config(server_id=server_id) is not None:
         return
 
-    command = await overlays.ask_text(label=f"{ui.localization.t(key='mcp.field_command')}:", shell=shell, ui=ui)
+    cfg = {"id": server_id, "enabled": True}
 
-    if not command:
+    if choice == 1:
+        url = await overlays.ask_text(label=f"{translate(key='mcp.field_url')}:", shell=shell, ui=ui)
+
+        if not url:
+            return
+
+        raw_headers = await overlays.ask_text(label=f"{translate(key='mcp.field_headers')}:", password=True, shell=shell, ui=ui)
+
+        if raw_headers is None:
+            return
+
+        cfg.update(transport="http", url=url)
+
+        if raw_headers:
+            try:
+                cfg["headers"] = json.loads(raw_headers)
+            except json.JSONDecodeError:
+                shell.print_block(renderable=Text(text=translate(key="mcp.invalid_headers")))
+                return
+    else:
+        command = await overlays.ask_text(label=f"{translate(key='mcp.field_command')}:", shell=shell, ui=ui)
+
+        if not command:
+            return
+
+        args = await overlays.ask_text(label=f"{translate(key='mcp.field_args')} ({translate(key='mcp.field_args_hint')}):", shell=shell, ui=ui)
+
+        if args is None:
+            return
+
+        raw_env = await overlays.ask_text(label=f"{translate(key='mcp.field_env')} ({translate(key='mcp.field_env_hint')}):", shell=shell, ui=ui)
+
+        if raw_env is None:
+            return
+
+        env = dict(token.split("=", 1) for token in raw_env.split() if "=" in token)
+        cfg.update(transport="stdio", command=command, args=args.split(), env=env)
+
+    try:
+        service.add_mcp_config(cfg=cfg)
+    except ValueError as exc:
+        shell.print_block(renderable=Text(text=str(exc)))
         return
 
-    args_raw = await overlays.ask_text(label=f"{ui.localization.t(key='mcp.field_args')} ({ui.localization.t(key='mcp.field_args_hint')}):", shell=shell, ui=ui)
-
-    if args_raw is None:
-        return
-
-    env_raw = await overlays.ask_text(label=f"{ui.localization.t(key='mcp.field_env')} ({ui.localization.t(key='mcp.field_env_hint')}):", shell=shell, ui=ui)
-
-    if env_raw is None:
-        return
-
-    env = {}
-
-    for token in env_raw.split():
-        if "=" in token:
-            key, value = token.split("=", 1)
-            env[key] = value
-
-    service.add_mcp_config(cfg={"id": server_id, "command": command, "args": args_raw.split(), "env": env, "transport": "stdio", "enabled": True})
-    await asyncio.to_thread(service.reconnect_mcp)
+    await _reconnect_one(service=service, server_id=server_id, shell=shell, ui=ui)
 
 
 async def mcp_interactive(*, service: IntegrationService, shell: Shell, ui: UiDependencies) -> None:
@@ -74,7 +105,12 @@ async def mcp_interactive(*, service: IntegrationService, shell: Shell, ui: UiDe
                 icon = ui.settings.get(key="menu_icons.disabled")
                 style = "muted"
 
-            items.append({"icon": icon, "icon_style": style, "label": str(cfg["id"]), "hint": f"{cfg.get('command', '')} {' '.join(cfg.get('args', []))}".strip(), "checkable": True})
+            hint = cfg.get("url", "")
+
+            if cfg.get("transport", "stdio") == "stdio":
+                hint = f"{cfg.get('command', '')} {' '.join(cfg.get('args', []))}".strip()
+
+            items.append({"icon": icon, "icon_style": style, "label": str(cfg["id"]), "hint": hint, "checkable": True})
 
         items.extend([
             {"label": translate(key="mcp.add_server"), "action": True, "checkable": False, "divider_before": True},

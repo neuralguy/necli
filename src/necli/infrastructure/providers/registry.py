@@ -8,26 +8,30 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from necli.infrastructure.providers.base import BaseProvider
-from necli.infrastructure.providers.config import ApiConfiguration, normalize_base_url
-from necli.infrastructure.providers.model_catalog import get_pricing, normalize_model_name
+from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.provider_definitions import (
     API_FORMAT_WIRING,
     SUPPORTED_API_FORMATS,
     ApiModelInfo,
     ApiProviderDefinition,
 )
-from necli.infrastructure.providers.provider_plugins import ProviderPlugin, ProviderPluginRegistry
-from necli.infrastructure.providers.anthropic import create_anthropic_provider
-from necli.infrastructure.providers.chatgpt_plugin import create_chatgpt_plugin
-from necli.infrastructure.providers.compatible_discovery import discover_models, discovery_available, sync_prices
-from necli.infrastructure.providers.custom import create_custom_provider
-from necli.infrastructure.providers.openai import create_openai_provider
-from necli.infrastructure.providers.router import create_router_provider
-from necli.infrastructure.configuration.logger import logger
-from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.core.models.providers import ProviderCapabilities, ProviderTemplate
 from necli.core.ports.settings import SettingsPort
+from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.providers.anthropic import create_anthropic_provider
+from necli.infrastructure.providers.base import BaseProvider
+from necli.infrastructure.providers.chatgpt_plugin import create_chatgpt_plugin
+from necli.infrastructure.providers.compatible_discovery import (
+    discover_models,
+    discovery_available,
+    sync_prices,
+)
+from necli.infrastructure.providers.config import ApiConfiguration, normalize_base_url
+from necli.infrastructure.providers.custom import create_custom_provider
+from necli.infrastructure.providers.model_catalog import get_pricing, normalize_model_name
+from necli.infrastructure.providers.openai import create_openai_provider
+from necli.infrastructure.providers.provider_plugins import ProviderPlugin, ProviderPluginRegistry
+from necli.infrastructure.providers.router import create_router_provider
 
 _OPENAI_TYPE_ALIASES = {"openai_compatible", "openai", "custom", ""}
 
@@ -436,13 +440,16 @@ class ProviderRegistry:
         else:
             self._definitions.pop("routers", None)
 
+    def effective_proxy(self, *, definition: ApiProviderDefinition) -> str:
+        """Prefer the provider proxy over the global setting"""
+        return definition.proxy or str(self._settings.get(key="proxy", default="") or "").strip()
+
     def _create_instance(self, *, defn: ApiProviderDefinition, model_id: str, **kwargs: Any) -> BaseProvider:
         """Construct one provider instance through the plugin owning its wire type"""
-        if not defn.proxy:
-            global_proxy = str(self._settings.get(key="proxy", default="") or "").strip()
+        proxy = self.effective_proxy(definition=defn)
 
-            if global_proxy:
-                defn = replace(defn, proxy=global_proxy)
+        if proxy != defn.proxy:
+            defn = replace(defn, proxy=proxy)
 
         wire_type, wire_format, wire_url = _normalize_provider_wire(plugins=self._plugins, provider_type=defn.type, api_format=defn.api_format, base_url=defn.base_url)
 

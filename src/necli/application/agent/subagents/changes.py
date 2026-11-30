@@ -7,6 +7,7 @@ from pathlib import Path
 from necli.application.workspace_context import SandboxDenied, checked_path
 from necli.core.models.tools import ToolCall
 
+
 def _read_lines(path: Path) -> tuple[str, ...] | None:
     """Read a tracked file only if it remains inside the tool policy"""
     try:

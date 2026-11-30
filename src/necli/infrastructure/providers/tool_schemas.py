@@ -6,12 +6,12 @@ from typing import Any
 
 
 def _walk_schema_nodes(node: Any) -> Iterator[dict]:
-    """Iterate over every dictionary contained in a JSON Schema"""
+    """Visit each JSON Schema dictionary after its children"""
     if isinstance(node, dict):
-        yield node
-
         for value in node.values():
             yield from _walk_schema_nodes(node=value)
+
+        yield node
     elif isinstance(node, list):
         for item in node:
             yield from _walk_schema_nodes(node=item)
@@ -139,7 +139,9 @@ def _to_strict_tool(tool: dict[str, Any]) -> dict[str, Any]:
     """Convert one compatible schema without mutating its registration"""
     params = tool["function"]["parameters"]
 
-    if tool["function"].get("name") == "finish":
+    name = tool["function"].get("name", "")
+
+    if name == "finish" or name.startswith("mcp__"):
         result = copy.deepcopy(x=tool)
         result["function"]["strict"] = False
         return result

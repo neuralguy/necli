@@ -1036,6 +1036,18 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
                     "hint": key_status,
                 },
             ]
+            proxy_status = _(key="api.chatgpt_proxy_global")
+
+            if provider.configuration.get("proxy"):
+                proxy_status = _(key="api.chatgpt_proxy_custom")
+
+            actions.append({
+                "icon": ui.settings.get(key="menu_icons.edit"),
+                "icon_style": "accent",
+                "action": True,
+                "label": _(key="api.chatgpt_proxy"),
+                "badge": proxy_status,
+            })
             title = provider.descriptor.name
         else:
             actions = provider_actions
@@ -1109,6 +1121,11 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
                         return r
 
                     return None
+
+                continue
+
+            if choice == 5:
+                await _edit_oauth_proxy(provider_service=service, command=ProviderCommand(provider_id=pid), shell=shell, ui=ui)
 
                 continue
 
@@ -1191,6 +1208,25 @@ async def _api_add_menu(*, services: FrontendServices, shell: "Shell", ui: UiDep
     service.create_custom_provider(name=name, template_id=template.id, base_url=base_url)
 
 
+async def _edit_oauth_proxy(*, provider_service, command: ProviderCommand, shell: "Shell", ui: UiDependencies) -> bool:
+    """Save a masked proxy URL or return without changes on cancellation"""
+    prompt = _(key="api.chatgpt_proxy_prompt")
+    label = prompt
+
+    while True:
+        proxy = await overlays.ask_text(label=label, password=True, shell=shell, ui=ui)
+
+        if proxy is None:
+            return False
+
+        try:
+            provider_service.execute(command=ProviderCommand(provider_id=command.provider_id, action=command.action, values={**command.values, "proxy": proxy}))
+        except ValueError:
+            label = f"{_(key='proxy.invalid')}\n{prompt}"
+        else:
+            return True
+
+
 async def _connect_oauth_provider(provider_service, *, shell: "Shell", ui: UiDependencies) -> None:
     """Authenticate an OAuth provider and synchronize its model catalog"""
     template = next(
@@ -1205,13 +1241,10 @@ async def _connect_oauth_provider(provider_service, *, shell: "Shell", ui: UiDep
         provider_id = f"{template.id}-{suffix}"
         suffix += 1
 
-    provider_service.execute(
-        command=ProviderCommand(
-            provider_id=provider_id,
-            action="template_create",
-            values={"template_id": template.id, "name": provider_id},
-        )
-    )
+    command = ProviderCommand(provider_id=provider_id, action="template_create", values={"template_id": template.id, "name": provider_id})
+
+    if not await _edit_oauth_proxy(provider_service=provider_service, command=command, shell=shell, ui=ui):
+        return
 
     try:
         auth = await provider_service.authenticate(provider_id=provider_id)

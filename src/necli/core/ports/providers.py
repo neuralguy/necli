@@ -1,7 +1,14 @@
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from necli.core.models.providers import AuthFlow, ModelConfigurationView, ProviderCommand, ProviderTemplate, ProviderView, UsageSnapshot
+from necli.core.models.providers import (
+    AuthFlow,
+    ModelConfigurationView,
+    ProviderCommand,
+    ProviderTemplate,
+    ProviderView,
+    UsageSnapshot,
+)
 
 
 class ProviderAdminPort(Protocol):

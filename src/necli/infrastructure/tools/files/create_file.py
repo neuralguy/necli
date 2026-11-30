@@ -2,12 +2,11 @@ from necli.application.workspace_context import resolve_path
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest
-from necli.core.models.tools import ToolDescriptor, ToolPolicy
-from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.persistence.atomic import atomic_write_text
 from necli.infrastructure.tools.files.permission import assess_write_paths
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
-from necli.core.models.tools import ToolCall, ToolResult
 
 
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
@@ -82,7 +81,7 @@ TOOL = RegisteredTool(
         input_schema={
             "type": "object",
             "properties": {
-                "path": {"type": "string", "minLength": 1, "pattern": r"\S"},
+                "path": {"type": "string", "minLength": 1},
                 "content": {"type": "string"},
             },
             "required": ["path", "content"],
@@ -97,6 +96,7 @@ TOOL = RegisteredTool(
         ),
         category="files",
         result_kind="file_change",
+        nonblank_arguments=("path",),
     ),
     handler=create_file,
     permission_assessor=assess_permission,

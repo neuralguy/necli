@@ -209,6 +209,22 @@ def _apply_defaults(
     return normalized
 
 
+def _nonblank_error(*, args: dict[str, Any], fields: tuple[str, ...]) -> ValidationError | None:
+    """Find the first whitespace-only field or array item subject to local validation"""
+    for field in fields:
+        value = args.get(field)
+
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                if not item.strip():
+                    return ValidationError(message="must contain a non-whitespace character", path=(field, index))
+
+        elif isinstance(value, str) and not value.strip():
+            return ValidationError(message="must contain a non-whitespace character", path=(field,))
+
+    return None
+
+
 def _error_descriptions(error: ValidationError, schema: dict[str, Any]) -> list[str]:
     """Find root schema descriptions for properties implicated by a validation error"""
     property_schema: Any = schema
@@ -339,6 +355,9 @@ def validate_and_normalize(
         return normalized, f"Invalid argument schema for tool '{tool_name}': {schema_error}"
 
     error = best_match(errors=validator.iter_errors(instance=normalized))
+
+    if error is None:
+        error = _nonblank_error(args=normalized, fields=descriptor.nonblank_arguments)
 
     if error is not None:
         message = f"Invalid arguments for {tool_name} at {error.json_path}: {error.message}"

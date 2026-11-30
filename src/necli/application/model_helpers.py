@@ -5,19 +5,19 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from necli.application.diagnostics import emit
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.core.ports.events import EventSink
-from necli.core.models.agent import ModelSelection
-from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
-from necli.core.models.mode import AgentMode
-from necli.core.models.tools import ToolCall
-from necli.application.tools.model_schemas import model_tool_schemas
-from necli.core.models.request import ModelRequest
-from necli.core.models.streaming import Completed, Failed
 from necli.application.conversation import ApiSession
+from necli.application.diagnostics import emit
 from necli.application.model_images import _build_multimodal_content
 from necli.application.model_routes import ModelRouteResolver
+from necli.application.tools.model_schemas import model_tool_schemas
+from necli.core.models.agent import ModelSelection
+from necli.core.models.mode import AgentMode
+from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
+from necli.core.models.request import ModelRequest
+from necli.core.models.streaming import Completed, Failed
+from necli.core.models.tools import ToolCall
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.events import EventSink
 
 
 class ModelHelperService:

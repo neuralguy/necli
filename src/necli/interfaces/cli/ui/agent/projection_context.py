@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
-from typing import Any, Callable, Iterator, Protocol
+from typing import Any, Protocol
 
 from necli.interfaces.cli.ui.agent.render_store import RenderStore
 
@@ -20,7 +21,7 @@ class CliAgentProjection(Protocol):
     latex_converter: Callable[[str], str] | None
 
 
-_CLI_PROJECTION: ContextVar["CliAgentProjection | None"] = ContextVar("cli_agent_projection", default=None)
+_CLI_PROJECTION: ContextVar[CliAgentProjection | None] = ContextVar("cli_agent_projection", default=None)
 
 
 @contextmanager

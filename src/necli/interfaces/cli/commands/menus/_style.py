@@ -132,6 +132,7 @@ class CardMenu(overlays.SelectOverlay):
         self.split_focus = split_focus
         self.wrap_facts = wrap_facts
         self.preview_fn = preview_fn
+        self.hint_margin_rows = int(preview_fn is not None)
         self.background_fn = background_fn
         self.on_key = on_key
         self._mutation = 0
@@ -586,7 +587,8 @@ class CardMenu(overlays.SelectOverlay):
             return self._render_list(width=width)
 
         list_width = min(30, max(18, width // 4))
-        preview_width = width - list_width - 2
+        gap = " " * 3
+        preview_width = width - list_width - len(gap)
 
         if preview_width < 54:
             return self._render_list(width=width)
@@ -606,7 +608,7 @@ class CardMenu(overlays.SelectOverlay):
                 right_line = right[index]
 
             lines.append(
-                f"{cell(value=left_line, width=list_width)}  "
+                f"{cell(value=left_line, width=list_width)}{gap}"
                 f"{clip(s=right_line, width=preview_width)}"
             )
 

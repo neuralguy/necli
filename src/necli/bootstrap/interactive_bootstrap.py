@@ -2,31 +2,35 @@ import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from necli.application.conversation import ApiSession
-from necli.application.model_routes import ModelRouteResolver
-from necli.application.frontend.maintenance import FrontendMaintenanceService
-from necli.application.integrations.service import IntegrationService
-from necli.application.providers.service import ProviderService
-from necli.application.tools.service import ToolService
-from necli.interfaces.cli.commands.helpers import _resolve_or_exit
-from necli.interfaces.cli.commands.terminal_state import InteractiveState
-from necli.interfaces.cli.commands.slash_handler import _apply_compression
-from necli.interfaces.cli.commands.onboarding import _ensure_default_provider, needs_onboarding, run_onboarding_async
-from necli.interfaces.cli.commands.permission_policy import ConfigPermissionPolicy
-from necli.core.ports.permission import PermissionPolicy
-from necli.interfaces.cli.commands.poll_interaction import TerminalInteractionPort
-from necli.bootstrap.container import ApplicationContainer
-from necli.bootstrap.model_selection import default_model
 from necli.application.agent.interactive_lifecycle import LiveDelivery
 from necli.application.agent.interactive_services import recorded_continuation
 from necli.application.agent.main_lifecycle import start_working_round
+from necli.application.conversation import ApiSession
+from necli.application.frontend.maintenance import FrontendMaintenanceService
 from necli.application.history_mapper import restore_api_session_history
-from necli.core.ports.settings import SettingsPort
+from necli.application.integrations.service import IntegrationService
+from necli.application.model_routes import ModelRouteResolver
+from necli.application.providers.service import ProviderService
+from necli.application.tools.service import ToolService
+from necli.bootstrap.container import ApplicationContainer
+from necli.bootstrap.model_selection import default_model
 from necli.core.ports.onboarding import OnboardingUi
-from necli.resources.prompts.session import COMPRESS_PROMPT
-from necli.interfaces.shared.localization import Localization
+from necli.core.ports.permission import PermissionPolicy
+from necli.core.ports.settings import SettingsPort
+from necli.interfaces.cli.commands.helpers import _resolve_or_exit
+from necli.interfaces.cli.commands.onboarding import (
+    _ensure_default_provider,
+    needs_onboarding,
+    run_onboarding_async,
+)
+from necli.interfaces.cli.commands.permission_policy import ConfigPermissionPolicy
+from necli.interfaces.cli.commands.poll_interaction import TerminalInteractionPort
+from necli.interfaces.cli.commands.slash_handler import _apply_compression
+from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.ui.configuration.settings import UIConfig
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.shared.localization import Localization
+from necli.resources.prompts.session import COMPRESS_PROMPT
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -110,7 +114,8 @@ async def resolve_startup(*, model, workdir, api_provider, console, lifecycle, b
         settings.set_value(key="active_api_model", value=api_model)
 
     if needs_onboarding(settings=settings):
-        await run_onboarding_async(providers=bootstrap.providers, settings=settings, ui=onboarding_ui)
+        if not await run_onboarding_async(providers=bootstrap.providers, settings=settings, ui=onboarding_ui):
+            return None
     elif not settings.get(key="active_api", default=""):
         _ensure_default_provider(providers=bootstrap.providers, settings=settings)
 

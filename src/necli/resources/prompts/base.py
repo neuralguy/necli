@@ -103,7 +103,7 @@ FORMATTING = """
 # Formatting
 
 - Write links as full, visible URLs in plain text, not as Markdown links of the form `[label](URL)`. If a label is useful, write `Label: URL`
-- Use $...$ for inline LaTeX and $$...$$ for display math. Do not put formulas in backticks or code fences. To show literal LaTeX source, use single backticks, not triple
+- Use $...$ for inline LaTeX and $$...$$ for display math. Do not put formulas in backticks or code fences. To show literal LaTeX source, use inline code or a fenced latex block
 """
 
 
@@ -147,19 +147,11 @@ PLANNING = """
 """
 
 
-DOCX_FILES = """
-# DOCX files
-
-- Read .docx with `read`. It returns a compact one-line-per-block view with current-version `bN` ids. Page with limit/offset instead of loading huge documents
-- Create/edit with the native `docx` tool only. Batch independent edits in one `ops` array. Untouched blocks and package parts are preserved by the OOXML engine
-- Use `docx` action=inspect only for exact block details, without target it returns document metadata only. Use action=help only for uncommon syntax. Avoid includeRaw/includeMedia unless necessary
-"""
-
 MODE_PLANNING = """
 # Planning mode
 
 You are in PLANNING mode. This is a read-only engineering design/review mode, not implementation.
-ALL write/execute tools (patch_file, create_file, shell, subagent, docx, pptx) are BLOCKED by the system — attempting them returns an error.
+ALL write/execute tools (patch_file, create_file, shell, subagent, docx) are BLOCKED by the system — attempting them returns an error.
 
 Behavior:
 - Start with the user-facing entrypoint and trace the requested data through the existing flow. Read the
@@ -201,7 +193,7 @@ After delegation, wait for results without duplicating work. Scout-only research
 SUBAGENTS_SWARM = """
 # Python workflows: swarm mode
 
-Use direct tools for small changes or investigation. For bounded delegation, create a Python file with create_file under .necli/workflow/ and call workflow with its path. Define sequencing, parallel tasks, conditions and bounded retries in Python. The call waits for Python, its workers and any Git finalization. Do not poll for completion or continue the workflow manually after each phase. Roles are only scout, implement, verify
+Use direct tools for small changes or investigation. For bounded delegation, create a Python file with create_file under .necli/workflow/ and call workflow with its path. Define sequencing, parallel tasks, conditions and bounded retries in Python. In interactive sessions the main agent waits in the background and resumes on completion. In headless runs the tool call waits for the final result. Do not poll for completion or continue the workflow manually after each phase. Roles are only scout, implement, verify
 
 Create .necli/workflow/repair_parser.py:
 ```python
@@ -244,7 +236,6 @@ BASE = "\n\n".join(
         RESPONSE_STRUCTURE,
         VERIFICATION,
         PLANNING,
-        DOCX_FILES,
     ]
 )                 
 

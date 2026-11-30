@@ -3,25 +3,27 @@ from __future__ import annotations
 import asyncio
 import html
 import time
-from traceback import format_exception
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from traceback import format_exception
 from typing import TYPE_CHECKING
 
 from necli.application.agent.context import get_current_context
+
 if TYPE_CHECKING:
     from necli.interfaces.cli.commands.terminal_state import InteractiveState
-from necli.interfaces.cli.commands.git_status import build_status_line
-from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-from necli.interfaces.shared.localization import Localization
-from necli.interfaces.cli.ui.agent.replay import clear_terminal, replay, replay_async
-from necli.interfaces.cli.ui.agent.tool_view import is_expanded_preview, set_expanded_preview
-from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
-from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from rich.console import Console
 from rich.spinner import Spinner
 from rich.text import Text
+
+from necli.interfaces.cli.commands.git_status import build_status_line
+from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
+from necli.interfaces.cli.ui.agent.replay import clear_terminal, replay, replay_async
+from necli.interfaces.cli.ui.agent.tool_view import is_expanded_preview, set_expanded_preview
+from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
+from necli.interfaces.shared.localization import Localization
 
 
 def _diagnose(*, state: InteractiveState, level: str, event_name: str, message: str, error: Exception | None = None, **values: object) -> None:

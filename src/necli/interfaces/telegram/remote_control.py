@@ -9,7 +9,11 @@ from necli.core.ports.desktop import DesktopControl
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.input import ask_value
-from necli.interfaces.telegram.keyboards import build_control_keyboard, build_reply_keyboard, control_aliases
+from necli.interfaces.telegram.keyboards import (
+    build_control_keyboard,
+    build_reply_keyboard,
+    control_aliases,
+)
 from necli.interfaces.telegram.view_helpers import escape_html
 
 _KEY_ALIASES = {
@@ -97,7 +101,7 @@ class TelegramRemoteControl:
         self.bridge.register_command(cmd="/rclick", handler=self._click_command(button=3))
         self.bridge.register_command(cmd="/type", handler=self.cmd_type)
         self.bridge.register_command(cmd="/control_back", handler=self.cmd_control_back)
-        self.bridge.register_button_aliases(aliases=control_aliases(localization=self.localization))
+        self.bridge.register_button_aliases(aliases=control_aliases())
         self.bridge.register_photo_handler(handler=self.on_photo)
 
     def _clear_pending(self) -> None:

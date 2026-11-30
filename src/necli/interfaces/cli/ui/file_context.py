@@ -176,6 +176,14 @@ def parse_at_references(text, working_dir):
     return refs
 
 
+def _file_context_heading(*, path: str, truncated: bool) -> str:
+    """Label included file content and indicate when another read is useful"""
+    if truncated:
+        return f"--- Partial contents of {path} (read only if more is needed) ---"
+
+    return f"--- Contents of {path} (no need to reread) ---"
+
+
 def expand_at_references(text, working_dir, *, diagnostics):
     """Read resolved references and assemble the model context block"""
     refs = parse_at_references(text=text, working_dir=working_dir)
@@ -207,10 +215,10 @@ def expand_at_references(text, working_dir, *, diagnostics):
                     )
                     break
 
-                content, _ = _read_file_content(path=fpath, diagnostics=diagnostics, max_size=_MAX_FILE_SIZE)
+                content, truncated = _read_file_content(path=fpath, diagnostics=diagnostics, max_size=_MAX_FILE_SIZE)
 
                 if content is not None:
-                    parts.append(f"--- {ref.path_str}/{rel_name} ---")
+                    parts.append(_file_context_heading(path=(Path(ref.path_str) / rel_name).as_posix(), truncated=truncated))
                     parts.append(content)
                     parts.append("")
                     total_size += len(content)
@@ -219,12 +227,11 @@ def expand_at_references(text, working_dir, *, diagnostics):
             ref.content = "\n".join(parts)
             context_parts.append(ref.content)
         else:
-            content, _truncated = _read_file_content(path=ref.resolved_path, diagnostics=diagnostics)
+            content, truncated = _read_file_content(path=ref.resolved_path, diagnostics=diagnostics)
 
             if content is not None:
-                block = (
-                    f"--- @{ref.path_str} ---\n{content}\n--- end @{ref.path_str} ---"
-                )
+                heading = _file_context_heading(path=ref.path_str, truncated=truncated)
+                block = f"{heading}\n{content}\n--- end @{ref.path_str} ---"
                 ref.content = block
                 context_parts.append(block)
                 total_size += len(content)

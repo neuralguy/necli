@@ -21,7 +21,7 @@ def tool_title_arg(tool_name: str) -> str | None:
             return "workflow"
         case "expand_tool_result" | "tasks":
             return "id"
-        case "read" | "docx" | "pptx":
+        case "read" | "docx":
             return "path"
         case _:
             return None

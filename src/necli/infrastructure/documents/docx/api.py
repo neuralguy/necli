@@ -1,16 +1,3 @@
-from .models import (
-    TOTAL_PAGES_MARK,
-    Block,
-    CommentInfo,
-    GeneratedBlock,
-    NoteInfo,
-    ParaFormat,
-    ParsedDoc,
-    RevisionInfo,
-    Run,
-    SourceInfo,
-)
-
 from .blank import (
     BLANK_BULLET_NUM_ID,
     BLANK_NUMBERING_XML,
@@ -52,6 +39,18 @@ from .mathml import (
     math_tokens_of,
     omml_fragments_of,
     omml_to_mathml,
+)
+from .models import (
+    TOTAL_PAGES_MARK,
+    Block,
+    CommentInfo,
+    GeneratedBlock,
+    NoteInfo,
+    ParaFormat,
+    ParsedDoc,
+    RevisionInfo,
+    Run,
+    SourceInfo,
 )
 from .notes import parse_notes_xml
 from .parse import parse_docx

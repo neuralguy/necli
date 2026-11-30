@@ -1,11 +1,12 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any
 
-from necli.core.ports.events import EventSink
-from necli.core.ports.result_cache import ResultCachePort
 from necli.core.models.messages import ModelMessage
 from necli.core.models.provider_messages import BaseMessage
 from necli.core.models.tools import ToolDescriptor
+from necli.core.ports.events import EventSink
+from necli.core.ports.result_cache import ResultCachePort
 
 
 @dataclass(frozen=True, slots=True)

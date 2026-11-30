@@ -58,7 +58,7 @@ async def _serve_telegram(*, workdir: Path) -> None:
         pool = create_telegram_pool(settings=settings, diagnostics=services.diagnostics, workdir=str(workdir))
         frontend = create_telegram_frontend(
             services=services, diagnostics=services.diagnostics, user_prompts=composition.user_prompts,
-            pool=pool, desktop_control=False,
+            pool=pool, desktop_control=False, shell_processes=container.run_tools.background_process_control,
         )
         cleanup.push_async_callback(frontend.close)
 

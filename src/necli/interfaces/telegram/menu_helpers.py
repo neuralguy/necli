@@ -1,6 +1,8 @@
 from collections.abc import Callable
 from typing import TypeVar
 
+from necli.interfaces.telegram.bridge import TelegramBridge
+
 _Entry = TypeVar("_Entry")
 
 
@@ -29,3 +31,11 @@ def filter_entries(
             filtered_entries.append(item)
 
     return filtered_entries
+
+
+async def show_inline_menu(*, bridge: TelegramBridge, cb, text: str, reply_markup) -> None:
+    """Edit the callback's menu or send a new menu when there is no edit target"""
+    if cb is None:
+        await bridge.send_immediate(text=text, reply_markup=reply_markup)
+    else:
+        await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=reply_markup)

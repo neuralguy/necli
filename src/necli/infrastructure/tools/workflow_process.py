@@ -1,20 +1,21 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import marshal
 import os
 import secrets
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import necli.workflow as sdk
 from necli.infrastructure.tools.shell_process import (
-    attach_windows_job, close_windows_job, resume_windows_process,
-    terminate_process_tree, windows_suspended_creation_flags,
+    attach_windows_job,
+    close_windows_job,
+    resume_windows_process,
+    terminate_process_tree,
+    windows_suspended_creation_flags,
 )
 
 
@@ -25,49 +26,15 @@ def _python_environment() -> dict[str, str]:
     }}
 
 
-def _python(*, env: dict[str, str]) -> str:
-    """Use application Python or discover a matching standalone interpreter in a frozen build"""
-    if not getattr(sys, "frozen", False):
-        return sys.executable
-
-    minor = f"{sys.version_info.major}.{sys.version_info.minor}"
-    expected = importlib.util.MAGIC_NUMBER.hex().encode()
-    tried = set()
-    for name in (f"python{minor}", "python3", "python", "py"):
-        executable = shutil.which(cmd=name)
-        if executable is None or executable in tried or Path(executable).resolve() == Path(sys.executable).resolve():
-            continue
-
-        tried.add(executable)
-        arguments = [executable, "-I", "-S", "-c", "import importlib.util; print(importlib.util.MAGIC_NUMBER.hex())"]
-        if name == "py":
-            arguments.insert(1, f"-{minor}")
-
-        try:
-            probe = subprocess.run(arguments, env=env, capture_output=True, check=False, timeout=3)
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-
-        if probe.returncode == 0 and probe.stdout.strip() == expected:
-            if name == "py":
-                selected = subprocess.run([executable, f"-{minor}", "-I", "-S", "-c", "import sys; print(sys.executable)"],
-                                          env=env, capture_output=True, check=True, timeout=3)
-                return os.fsdecode(selected.stdout.strip())
-            return executable
-
-    raise RuntimeError(f"Workflow requires a compatible Python {minor} interpreter on PATH in this build")
-
-
 async def run_python(*, source, directory: Path, dispatch) -> None:
     """Run the approved snapshot in an owned Python process and drain its RPC handler"""
     env = _python_environment()
-    executable = await asyncio.to_thread(_python, env=env)
     spec = sdk.__spec__
     code = None
     if spec is not None and hasattr(spec.loader, "get_code"):
         code = spec.loader.get_code(spec.name)
     if code is None:
-        raise RuntimeError("Workflow SDK is not bundled with this build; cannot start Python")
+        raise RuntimeError("Could not load the Python workflow SDK")
 
     bootstrap = (
         "import asyncio,marshal,sys,types\n"
@@ -119,7 +86,7 @@ async def run_python(*, source, directory: Path, dispatch) -> None:
         flags = windows_suspended_creation_flags()
         with (directory / "stdout.log").open(mode="wb") as stdout, (directory / "stderr.log").open(mode="wb") as stderr:
             process = subprocess.Popen(
-                [executable, "-I", "-B", "-u", "-c", bootstrap, str(port)],
+                [sys.executable, "-I", "-B", "-u", "-c", bootstrap, str(port)],
                 cwd=source.project, env=env, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
                 start_new_session=os.name != "nt", creationflags=flags,
             )

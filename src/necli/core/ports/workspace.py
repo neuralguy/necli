@@ -2,7 +2,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
-from necli.core.models.workspace import AgentPreset, MergeConflict, WorkspaceHandoff, WorkspaceLease, WorkspaceOutcome, WorkspaceRequest
+from necli.core.models.workspace import (
+    AgentPreset,
+    MergeConflict,
+    WorkspaceHandoff,
+    WorkspaceLease,
+    WorkspaceOutcome,
+    WorkspaceRequest,
+)
 
 
 class FileStateReader(Protocol):

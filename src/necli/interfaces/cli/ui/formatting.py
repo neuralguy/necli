@@ -12,111 +12,78 @@ from necli.interfaces.cli.ui.constants import (
     BAR_FILLED_START,
 )
 
-
-def _latex_fragment_to_unicode(
-    latex: str, *, convert_fragment: Callable[[str], str] | None
-) -> str:
-    """Delegate mathematical rendering to the composed optional adapter."""
-    if convert_fragment is None:
-        raise RuntimeError("LaTeX rendering requires pylatexenc")
-    return convert_fragment(latex)
-
-
-# Matches fenced blocks labeled latex or math and captures their body
-_LATEX_FENCE_RE = re.compile(
-    r"(?:```|~~~)(?:latex|math)\s*\n(.*?)(?:```|~~~)",
-    re.DOTALL | re.IGNORECASE,
+# Match a fenced block through its matching closing line or EOF, or an equal-length inline backtick pair
+_CODE_RE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}(?!`)(?![^\n]*`)|~{3,})(?P<label>[^\n]*)\n(?P<body>.*?)"
+    r"(?:^ {0,3}(?P<close>(?P=fence))(?:(?<=`)`*|(?<=~)~*)[ \t]*$|\Z)"
+    r"|(?<!`)(?P<span>`+)(?!`).+?(?<!`)(?P=span)(?!`)",
+    re.MULTILINE | re.DOTALL,
+)
+# Match complete math spans after an even backslash run, consuming escaped characters as pairs inside them
+_MATH_RE = re.compile(
+    r"(?<!\\)(?P<escapes>(?:\\\\)*)(?:"
+    r"\$\$(?P<display>(?:\\.|(?!\$\$)[^\\])+?)\$\$"
+    r"|\\\[(?P<bracket>(?:(?!\\\])\\.|[^\\])+?)\\\]"
+    r"|\\\((?P<paren>(?:(?!\\\))\\.|[^\\])+?)\\\)"
+    r"|(?<!\$)\$(?![\s$])(?P<inline>(?:\\[^\n]|[^$\\\n])+?)(?<!\s)\$(?![\d$]))",
+    re.DOTALL,
 )
 
 
 def latex_to_unicode(
-    text: str, *, convert_fragment: Callable[[str], str] | None = None
+    text: str, *, convert_fragment: Callable[[str], str] | None = None, markdown: bool = False
 ) -> str:
-    """Replace supported LaTeX math expressions with Unicode equivalents
-
-    Handles $...$, $$...$$, \\[...\\], \\(...\\) and ```latex/```math fenced blocks
-    Regular code blocks are preserved as-is
-    """
-
-    if (
-        "$" not in text
-        and "\\(" not in text
-        and "\\[" not in text
-        and not _LATEX_FENCE_RE.search(text)
-    ):
+    """Convert delimited math and explicit math fences, leaving Markdown source examples intact"""
+    if not any(marker in text for marker in ("$", r"\(", r"\[", "```", "~~~")):
         return text
 
-    def _replace_fence(m: re.Match) -> str:
-        """Convert the body captured from a labeled math fence"""
-        return _latex_fragment_to_unicode(latex=m.group(1).strip(), convert_fragment=convert_fragment)
+    def convert(fragment: str, *, block: bool = False) -> str:
+        """Protect the line and column layout of multiline output in Markdown"""
+        if convert_fragment is None:
+            raise RuntimeError("LaTeX rendering requires pylatexenc")
 
-    result = _LATEX_FENCE_RE.sub(_replace_fence, text)
+        value = convert_fragment(fragment.strip())
 
-    def _unwrap_bare_fence(m: re.Match) -> str:
-        """Return display math captured from an unlabeled fence"""
-        return m.group(1).strip()
+        if not markdown:
+            return value
 
-    # Match an unlabeled fenced block whose body consists of one display-math block
-    result = re.sub(
-        pattern=r"(?:```|~~~)\s*\n(\s*\$\$.*?\$\$\s*)\n(?:```|~~~)",
-        repl=_unwrap_bare_fence,
-        string=result,
-        flags=re.DOTALL,
-    )
+        if block or "\n" in value:
+            # Match tilde runs at possible closing-fence positions within rendered math
+            runs = re.findall(pattern=r"(?m)^ {0,3}(~+)[ \t]*$", string=value)
+            fence = "~" * max(3, 1 + max(map(len, runs), default=0))
+            return f"\n\n{fence}text\n{value}\n{fence}\n\n"
 
-    code_blocks: list[str] = []
+        if any(char in value for char in "*_\\`[]~|"):
+            # Match consecutive backticks to choose a longer literal Markdown delimiter
+            runs = re.findall(pattern=r"`+", string=value)
+            delimiter = "`" * (1 + max(map(len, runs), default=0))
 
-    def _save_code(m: re.Match) -> str:
-        """Replace a code span with a temporary placeholder and retain its text"""
-        code_blocks.append(m.group(0))
-        return f"\x00CODE{len(code_blocks) - 1}\x00"
+            if value.startswith("`") or value.endswith("`"):
+                value = f" {value} "
 
-    # Matches fenced code spans so their contents remain untouched during math conversion
-    protected = re.sub(r"(?:```|~~~).*?(?:```|~~~)", _save_code, result, flags=re.DOTALL)
-    # Matches inline code spans so their contents remain untouched during math conversion
-    protected = re.sub(r"`[^`]+`", _save_code, protected)
+            return f"{delimiter}{value}{delimiter}"
 
-    def _replace_match(m: re.Match) -> str:
-        """Convert a bracketed or parenthesized LaTeX match"""
-        latex = m.group(1)
+        return value
 
-        if m.lastindex and m.lastindex >= 2:
-            latex = m.group(1) or m.group(2)
+    def replace(match: re.Match) -> str:
+        """Convert the content captured between a matching pair of delimiters"""
+        return match["escapes"] + convert(fragment=match.group(match.lastindex))
 
-        if latex is None:
-            return m.group(0)
+    parts = []
+    start = 0
 
-        return _latex_fragment_to_unicode(latex=latex.strip(), convert_fragment=convert_fragment)
+    for code in _CODE_RE.finditer(text):
+        parts.append(_MATH_RE.sub(replace, text[start:code.start()]))
 
-    def _replace_dollar(m: re.Match) -> str:
-        """Convert a dollar-delimited LaTeX match"""
-        return _latex_fragment_to_unicode(latex=m.group(1).strip(), convert_fragment=convert_fragment)
+        if code.group("close") and code.group("label").strip().lower() == "math":
+            parts.append(convert(fragment=code.group("body"), block=True))
+        else:
+            parts.append(code.group())
 
-    # Match display math enclosed by paired double-dollar delimiters
-    protected = re.sub(
-        pattern=r"\$\$(.*?)\$\$",
-        repl=_replace_dollar,
-        string=protected,
-        flags=re.DOTALL,
-    )
-    # Match inline dollar math with non-whitespace, non-numeric content while excluding common currency text
-    protected = re.sub(
-        pattern=r"(?<!\\)\$(?![\s\d])(.+?)(?<!\s)(?<!\\)\$(?!\d)",
-        repl=_replace_dollar,
-        string=protected,
-    )
-    # Match LaTeX math enclosed by either bracket or parenthesis delimiters
-    protected = re.sub(
-        pattern=r"\\\[(.*?)\\\]|\\\((.*?)\\\)",
-        repl=_replace_match,
-        string=protected,
-        flags=re.DOTALL,
-    )
+        start = code.end()
 
-    for i, block in enumerate(code_blocks):
-        protected = protected.replace(f"\x00CODE{i}\x00", block)
-
-    return protected
+    parts.append(_MATH_RE.sub(replace, text[start:]))
+    return "".join(parts)
 
 
 def escape_md_underscores(text: str) -> str:
@@ -128,25 +95,17 @@ def escape_md_underscores(text: str) -> str:
     if "_" not in text:
         return text
 
-    saved: list[str] = []
+    # Match an underscore between word characters in prose outside code spans
+    identifier = re.compile(r"(?<=\w)_(?=\w)")
+    parts = []
+    start = 0
 
-    def _save(m: re.Match) -> str:
-        """Replace a protected code span with a temporary placeholder"""
-        saved.append(m.group(0))
-        return f"\x00U{len(saved) - 1}\x00"
+    for code in _CODE_RE.finditer(text):
+        parts.extend((identifier.sub(r"\\_", text[start:code.start()]), code.group()))
+        start = code.end()
 
-    # Matches fenced Markdown code spans so underscores inside them stay unchanged
-    protected = re.sub(r"(?:```|~~~).*?(?:```|~~~)", _save, text, flags=re.DOTALL)
-    # Matches one-line inline Markdown code spans so underscores inside them stay unchanged
-    protected = re.sub(r"`[^`\n]+`", _save, protected)
-
-    # Matches underscores surrounded by word characters, which identifies identifier separators rather than Markdown structure
-    protected = re.sub(r"(?<=\w)_(?=\w)", "\\_", protected)
-
-    for i, block in enumerate(saved):
-        protected = protected.replace(f"\x00U{i}\x00", block)
-
-    return protected
+    parts.append(identifier.sub(r"\\_", text[start:]))
+    return "".join(parts)
 
 
 def format_size(size: int) -> str:

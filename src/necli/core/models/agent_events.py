@@ -5,12 +5,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 from necli.core.models.archive import ArchiveReference
-from necli.core.models.events import AgentEvent, BackgroundJobEvent
+from necli.core.models.events import AgentEvent
+from necli.core.models.planning import Plan
+from necli.core.models.primitives import JsonValue
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolCall, ToolResult
-from necli.core.models.primitives import JsonValue
 from necli.core.ports.cancellation import SubagentControlPort
-from necli.core.models.planning import Plan
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +50,7 @@ class ModelResponseReceived(AgentEvent):
     cancelled: bool = False
     calls: tuple[dict, ...] = ()
     recorded: bool = False
+    incomplete: bool = False
 
 
 @dataclass(frozen=True, slots=True)

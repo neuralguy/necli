@@ -14,12 +14,18 @@ from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import InvalidStatus
 
 from necli.application.model_request_scope import network_timeout
-from necli.infrastructure.providers.base import BaseProvider, _format_api_error, _RetryableStreamError
-from necli.infrastructure.providers.chatgpt.auth import CHATGPT_RESPONSES_URL, get_chatgpt_access
-from necli.core.models.provider_messages import AIMessage, AIMessageChunk, BaseMessage
 from necli.core.models.provider_definitions import ApiProviderDefinition
-from necli.infrastructure.providers.chatgpt.usage import schedule_chatgpt_usage_refresh
+from necli.core.models.provider_messages import AIMessage, AIMessageChunk, BaseMessage
 from necli.infrastructure.configuration.logger import log_api_raw, logger
+from necli.infrastructure.providers._retry import PermanentAPIError
+from necli.infrastructure.providers.base import (
+    BaseProvider,
+    _format_api_error,
+    _RetryableStreamError,
+    normalize_proxy_url,
+)
+from necli.infrastructure.providers.chatgpt.auth import CHATGPT_RESPONSES_URL, get_chatgpt_access
+from necli.infrastructure.providers.chatgpt.usage import schedule_chatgpt_usage_refresh
 
 
 class _ResponsesWebSocket:
@@ -228,7 +234,7 @@ class ChatGPTProvider(BaseProvider):
 
     async def _headers(self, *, force_refresh: bool = False) -> dict[str, str]:
         """Build request headers from this provider's subscription credentials"""
-        token, account_id = await get_chatgpt_access(provider_id=self._provider_id, force_refresh=force_refresh)
+        token, account_id = await get_chatgpt_access(provider_id=self._provider_id, force_refresh=force_refresh, proxy=self._proxy)
         headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -297,7 +303,7 @@ class ChatGPTProvider(BaseProvider):
                     self._websocket_url(),
                     additional_headers=headers,
                     user_agent_header=user_agent,
-                    proxy=self._proxy or True,
+                    proxy=normalize_proxy_url(proxy=self._proxy) or None,
                     open_timeout=network_timeout(seconds=min(timeout, 30.0)),
                     ping_interval=20.0,
                     ping_timeout=20.0,
@@ -573,6 +579,10 @@ class ChatGPTProvider(BaseProvider):
                     except (TypeError, ValueError):
                         status = None
                     error_type = str(error.get("type") or "").lower()
+
+                    if error_type == "invalid_request_error" and error.get("code") == "invalid_function_parameters":
+                        raise PermanentAPIError(f"{self._provider_name} API Error: {error}")
+
                     if status in self._RETRYABLE_STATUS_CODES or error_type in {
                         "api_error",
                         "overloaded_error",
@@ -615,9 +625,12 @@ class ChatGPTProvider(BaseProvider):
                         yield chunk
 
                 return
+            except PermanentAPIError:
+                raise
             except Exception as exc:
                 self._websocket_disabled = True
                 await self._close_websocket()
+
                 if yielded_any:
                     logger.warning("ChatGPT websocket failed after partial response: {}", exc)
                     raise

@@ -3,8 +3,8 @@ from typing import Protocol
 from necli.application.agent.loop_kernel import ModelRequestPort
 from necli.application.agent.requests import AgentRunRequest
 from necli.core.models.request import ModelRequest
-from necli.core.ports.hooks import HookPort
 from necli.core.ports.background import BackgroundManager
+from necli.core.ports.hooks import HookPort
 
 
 class ModelDelivery(Protocol):

@@ -19,8 +19,23 @@ from necli.interfaces.cli.ui.rendering import RichBridge
 
 _BLOCK_ZONE = "block"
 
-# Match a Markdown code-fence delimiter at the start of a line
-_FENCE_RE = re.compile(r"\s*(?:```|~~~)")
+# Match Markdown fences or a display delimiter at the beginning of a block, optionally followed by math
+_FENCE_RE = re.compile(r" {0,3}(?:(`{3,}(?!`)(?![^\n]*`)|~{3,})|(\$\$|\\\[))")
+
+
+def _ends_display(line: str, delimiter: str) -> bool:
+    """Find an unescaped display closer without mistaking a matrix row break for one"""
+    position = line.find(delimiter)
+
+    while position >= 0:
+        before = line[:position]
+
+        if (position - len(before.rstrip("\\"))) % 2 == 0:
+            return True
+
+        position = line.find(delimiter, position + 1)
+
+    return False
 # Match an unordered or numbered Markdown list-item marker followed by whitespace
 _LIST_RE = re.compile(r"\s*(?:[-*+]|\d+\.)\s+")
 # Match an ATX heading or a line consisting of a horizontal rule with optional whitespace
@@ -62,7 +77,7 @@ class _BlockParser:
         """Start before the first unprocessed line"""
         self.origin = 0
         self.line_start = 0
-        self.in_fence = False
+        self.fence_end = ""
         self.current: _BlockSpan | None = None
         self.pending: _BlockSpan | None = None
 
@@ -90,26 +105,41 @@ class _BlockParser:
     def _line(self, source: str, end: int, closed: list[_BlockSpan]) -> None:
         """Advance fence and block state for one source line"""
         start = self.line_start
-        fence = bool(_FENCE_RE.match(source, start, end))
-
         current = self.current
 
-        if current is not None and self.in_fence:
+        if current is not None and self.fence_end:
             self.current = _BlockSpan(start=current.start, end=end, origin=current.origin)
 
-            if fence:
-                self.in_fence = False
+            marker = source[start:end].strip()
+
+            if self.fence_end[0] in "`~":
+                closed_fence = marker.startswith(self.fence_end) and not marker.lstrip(self.fence_end[0])
+            else:
+                closed_fence = _ends_display(line=marker, delimiter=self.fence_end)
+
+            if closed_fence:
+                self.fence_end = ""
                 self._flush(source=source, closed=closed)
 
             return
 
+        fence = _FENCE_RE.match(source, start, end)
+
         if fence or _STANDALONE_RE.match(source, start, end):
             self._flush(source=source, closed=closed)
             self.current = _BlockSpan(start=start, end=end, origin=start)
-            self.in_fence = fence
 
-            if not fence:
+            if fence is None:
                 self._flush(source=source, closed=closed)
+            elif fence[1]:
+                self.fence_end = fence[1]
+            else:
+                closing = {"$$": "$$", r"\[": r"\]"}[fence[2]]
+
+                if _ends_display(line=source[fence.end():end], delimiter=closing):
+                    self._flush(source=source, closed=closed)
+                else:
+                    self.fence_end = closing
 
             return
 
@@ -138,11 +168,11 @@ class _BlockParser:
 
     def preview(self, source: str, closed: list[_BlockSpan]) -> _BlockSpan | None:
         """Apply the provisional line and restore the checkpoint before it"""
-        checkpoint = self.current, self.pending, self.in_fence
+        checkpoint = self.current, self.pending, self.fence_end
         self._line(source=source, end=len(source), closed=closed)
         self._flush(source=source, closed=closed)
         active = self.pending
-        self.current, self.pending, self.in_fence = checkpoint
+        self.current, self.pending, self.fence_end = checkpoint
         return active
 
     def discard_before(self, start: int) -> None:
@@ -154,7 +184,7 @@ class _BlockParser:
 
         if self.current is not None and self.current.origin < start:
             self.current = None
-            self.in_fence = False
+            self.fence_end = ""
 
 
 class BlockStreamer:
@@ -207,9 +237,11 @@ class BlockStreamer:
         if self.projection is not None:
             convert_fragment = self.projection.latex_converter
 
+        block_text = latex_to_unicode(text=block_text, convert_fragment=convert_fragment, markdown=True)
+
         def _md(txt: str):
             """Render one normalized Markdown fragment"""
-            txt = escape_md_underscores(text=latex_to_unicode(text=txt, convert_fragment=convert_fragment))
+            txt = escape_md_underscores(text=txt)
 
             try:
                 return ResponseMarkdown(
@@ -226,7 +258,6 @@ class BlockStreamer:
                 return Text(txt)
 
         if is_first:
-            block_text = latex_to_unicode(text=block_text, convert_fragment=convert_fragment)
             stripped = block_text.lstrip("\n").rstrip()
             first_nl = stripped.find("\n")
 

@@ -1,10 +1,10 @@
 from pathlib import Path
 from typing import cast
 
-from necli.infrastructure.persistence.atomic import atomic_write_text
-from necli.infrastructure.configuration.paths import safe_child_path
 from necli.core.models.prompts import UserPrompt
 from necli.core.ports.settings import SettingsPort
+from necli.infrastructure.configuration.paths import safe_child_path
+from necli.infrastructure.persistence.atomic import atomic_write_text
 
 
 class FileUserPromptRepository:

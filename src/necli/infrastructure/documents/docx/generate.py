@@ -1069,18 +1069,25 @@ def generate_table_xml(rows: int, cols: int, header_row: bool = False) -> str:
         )
 
     def row(header):
-        return f"<w:tr>{cell(header) * cols}</w:tr>"
+        """Serialize a blank row with an optional repeating header marker"""
+        row_properties = ""
+
+        if header:
+            row_properties = "<w:trPr><w:tblHeader/></w:trPr>"
+
+        return f"<w:tr>{row_properties}{cell(header) * cols}</w:tr>"
 
     body = (
         (row(True) + row(False) * max(rows - 1, 0)) if header_row else row(False) * rows
     )
     return (
         f'<w:tbl><w:tblPr><w:tblW w:w="{total}" w:type="dxa"/>{borders}'
-        '<w:tblLayout w:type="fixed"/></w:tblPr>' + grid + body + "</w:tbl><w:p/>"
+        '<w:tblLayout w:type="fixed"/></w:tblPr>' + grid + body + "</w:tbl>"
     )
 
 
 def generate_table_model_xml(model: dict, original_table_xml=None) -> str:
+    """Serialize a table with its cell content and optional repeating header"""
     rows = model.get("rows") or []
 
     def span_of(cell):
@@ -1129,7 +1136,7 @@ def generate_table_model_xml(model: dict, original_table_xml=None) -> str:
         + "</w:tblGrid>"
     )
     rows_xml = []
-    for _ri, row in enumerate(rows):
+    for ri, row in enumerate(rows):
         gc, cells = 0, []
         for cell in row:
             span = span_of(cell)
@@ -1138,7 +1145,13 @@ def generate_table_model_xml(model: dict, original_table_xml=None) -> str:
             normalized_cell = dict(cell)
             normalized_cell["colSpan"] = span
             cells.append(_table_cell_xml(normalized_cell, width))
-        rows_xml.append(f"<w:tr>{''.join(cells)}</w:tr>")
+
+        row_properties = ""
+
+        if ri == 0 and model.get("header"):
+            row_properties = "<w:trPr><w:tblHeader/></w:trPr>"
+
+        rows_xml.append(f"<w:tr>{row_properties}{''.join(cells)}</w:tr>")
     orig_tbl_pr = None
     if original_table_xml:
         m = re.search(
@@ -1150,7 +1163,7 @@ def generate_table_model_xml(model: dict, original_table_xml=None) -> str:
         f'<w:tblPr><w:tblW w:w="{total_width}" w:type="dxa"/>{borders}'
         '<w:tblLayout w:type="fixed"/></w:tblPr>'
     )
-    return f"<w:tbl>{tbl_pr}{grid}{''.join(rows_xml)}</w:tbl><w:p/>"
+    return f"<w:tbl>{tbl_pr}{grid}{''.join(rows_xml)}</w:tbl>"
 
 
 _CELL_RUN_KEYS = {
@@ -1375,8 +1388,7 @@ def apply_image_wrap(xml: str, wrap, pos_offset=None, margin_align=None) -> str:
 
 
 def generate_toc_field_xml(entries: list[dict]) -> list[str]:
-    if not entries:
-        return []
+    """Build an updateable Word TOC with optional cached entries"""
     normalized = []
     for entry in entries:
         try:
@@ -1385,7 +1397,7 @@ def generate_toc_field_xml(entries: list[dict]) -> list[str]:
             raise ValueError("TOC entry level must be an integer from 1 to 9") from exc
         normalized.append({**entry, "level": level, "text": str(entry.get("text", ""))})
     entries = normalized
-    max_level = max(e["level"] for e in entries)
+    max_level = max((e["level"] for e in entries), default=9)
 
     def p_pr(level):
         return (
@@ -1409,6 +1421,10 @@ def generate_toc_field_xml(entries: list[dict]) -> list[str]:
         '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
     )
     end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+
+    if not entries:
+        return [f"<w:p>{begin}{end}</w:p>"]
+
     out = []
     for i, e in enumerate(entries):
         first = begin if i == 0 else ""
@@ -1419,7 +1435,8 @@ def generate_toc_field_xml(entries: list[dict]) -> list[str]:
     return out
 
 
-def generate_caption_xml(label: str, number: int, text: str) -> str:
+def generate_caption_xml(label: str, number: int, text: str, *, keep_next: bool = False, formatting: Run | None = None) -> str:
+    """Build a numbered caption with optional attachment to the following block"""
     try:
         number = int(number)
     except (TypeError, ValueError) as exc:
@@ -1427,16 +1444,34 @@ def generate_caption_xml(label: str, number: int, text: str) -> str:
     label = str(label)
     if not re.fullmatch(r"[^\W\d][\w]*", label, flags=re.UNICODE):
         raise ValueError("caption label must be a single SEQ identifier")
-    text = str(text) if text is not None else ""
-    r_pr = (
-        '<w:rPr><w:color w:val="44546A"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr>'
-    )
+    text = str(text or "").strip()
+    r_pr = ""
+
+    if formatting is not None:
+        properties = "".join(xml for _, xml in _model_rpr_children(run=formatting, inside_link=False))
+
+        if properties:
+            r_pr = f"<w:rPr>{properties}</w:rPr>"
 
     def run(inner):
+        """Wrap caption content with shared character formatting"""
         return f"<w:r>{r_pr}{inner}</w:r>"
 
+    suffix = ""
+
+    if text:
+        if text[0] not in ".,:;!?":
+            text = f". {text}"
+
+        suffix = run(f'<w:t xml:space="preserve">{escape_xml_text(text)}</w:t>')
+
+    keep_next_xml = ""
+
+    if keep_next:
+        keep_next_xml = "<w:keepNext/>"
+
     return (
-        '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="80" w:after="200"/></w:pPr>'
+        f'<w:p><w:pPr>{keep_next_xml}<w:spacing w:before="80" w:after="200"/><w:jc w:val="center"/></w:pPr>'
         + run(f'<w:t xml:space="preserve">{escape_xml_text(label)} </w:t>')
         + run('<w:fldChar w:fldCharType="begin" w:dirty="true"/>')
         + run(
@@ -1445,11 +1480,7 @@ def generate_caption_xml(label: str, number: int, text: str) -> str:
         + run('<w:fldChar w:fldCharType="separate"/>')
         + run(f"<w:t>{number}</w:t>")
         + run('<w:fldChar w:fldCharType="end"/>')
-        + (
-            run(f'<w:t xml:space="preserve"> {escape_xml_text(text)}</w:t>')
-            if text
-            else ""
-        )
+        + suffix
         + "</w:p>"
     )
 

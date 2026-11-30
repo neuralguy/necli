@@ -8,7 +8,7 @@ from necli.interfaces.shared.localization import Localization
 def set_activity_status(status: str) -> str:
     """Store a validated activity state and return it"""
 
-    if status not in ("idle", "working", "poll", "done"):
+    if status not in ("idle", "working", "waiting", "poll", "done"):
         status = "idle"
 
     set_activity_status.current_status = status
@@ -89,7 +89,7 @@ def set_session_terminal_title(session, status: str | None = None, *, localizati
     """Update the current activity state and terminal session title"""
 
     if status is not None:
-        set_activity_status(status=status)
+        status = set_activity_status(status=status)
 
     set_terminal_title(title=session_title(session=session, status=status, localization=localization), diagnostics=diagnostics)
     return None

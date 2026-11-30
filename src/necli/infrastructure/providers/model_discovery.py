@@ -2,10 +2,11 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.provider_plugins import ProviderPluginRegistry
 from necli.infrastructure.providers.registry import ProviderRegistry
-from necli.infrastructure.configuration.logger import logger
+
 
 async def _discover_async(*, provider_id: str, deadline_seconds: float, fetch) -> list[dict]:
     """Bound discovery duration and report deadline expiration"""

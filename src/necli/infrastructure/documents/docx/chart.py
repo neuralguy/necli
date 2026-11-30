@@ -231,6 +231,7 @@ def _num_cache_xml(values, f):
 
 
 def build_chart_part_xml(chart: dict, external_data_r_id=None) -> str:
+    """Serialize a new editable chart with a visible legend or retain original XML"""
     original = chart.get("originalXml")
     if original:
         parsed = parse_chart_part_xml(original, chart.get("partPath", ""))
@@ -312,6 +313,7 @@ def build_chart_part_xml(chart: dict, external_data_r_id=None) -> str:
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
         f"<c:chart>{title}<c:plotArea><c:layout/>{plot}</c:plotArea>"
+        '<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>'
         '<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>'
         + (
             f'<c:externalData r:id="{escape_xml_attr(external_data_r_id)}"><c:autoUpdate val="0"/></c:externalData>'

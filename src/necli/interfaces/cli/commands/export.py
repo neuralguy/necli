@@ -12,7 +12,8 @@ from necli.application.sessions.transcript import (
 from necli.core.models.session import Message
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.tokens import TokenCounter
-from necli.interfaces.cli.ui.configuration.i18n import format_duration, t as tr
+from necli.interfaces.cli.ui.configuration.i18n import format_duration
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.formatting import format_cost, format_tokens
 from necli.interfaces.shared.time import format_local
 

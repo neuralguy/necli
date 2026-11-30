@@ -1,13 +1,18 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from necli.application.agent.loop_kernel import LoopStop, ModelEventSink, ModelRequestPort, StreamStop, request_stream
+from necli.application.agent.loop_kernel import (
+    LoopStop,
+    ModelEventSink,
+    ModelRequestPort,
+    request_stream,
+)
+from necli.core.models.agent_events import ModelResponseReceived
 from necli.core.models.provider_messages import AIMessage
 from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import Completed, TextDelta
 from necli.core.models.tools import ToolDescriptor
 from necli.core.ports.model import ModelConversation
-from necli.core.models.agent_events import ModelResponseReceived
 
 
 @dataclass

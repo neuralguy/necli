@@ -9,20 +9,36 @@ from pathlib import Path
 from necli.application.agent.turn import current_agent_turn
 from necli.application.context_pruner import prune_messages
 from necli.application.conversation import ApiSession
-from necli.application.history_mapper import _pending_native_tool_calls, build_native_tool_messages, close_pending_native_tool_calls
-from necli.application.model_images import _build_multimodal_content, replace_images_with_text
 from necli.application.diagnostics import correlate, emit, transcript_agent, transcript_user
+from necli.application.history_mapper import (
+    _pending_native_tool_calls,
+    build_native_tool_messages,
+    close_pending_native_tool_calls,
+)
+from necli.application.model_images import _build_multimodal_content, replace_images_with_text
+from necli.application.prompts.runtime_events import (
+    event_user_message,
+    format_runtime_event,
+    is_runtime_event,
+    runtime_user_message,
+)
 from necli.core.model_mapper import map_model_message, map_token_usage
 from necli.core.models.agent import ModelSelection
+from necli.core.models.background import BackgroundTaskNotification
 from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from necli.core.models.request import ModelRequest
-from necli.core.models.streaming import Completed, Failed, ReasoningDelta, TextDelta, ToolCallDelta, UsageUpdate
+from necli.core.models.streaming import (
+    Completed,
+    Failed,
+    ReasoningDelta,
+    TextDelta,
+    ToolCallDelta,
+    UsageUpdate,
+)
+from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.events import EventSink
 from necli.core.ports.model import ModelGateway
-from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.result_cache import ResultCachePort
-from necli.core.models.background import BackgroundTaskNotification
-from necli.application.prompts.runtime_events import format_runtime_event, is_runtime_event, event_user_message, runtime_user_message
 
 
 def _background_notification_message(*, notification: BackgroundTaskNotification, cache: ResultCachePort) -> HumanMessage:

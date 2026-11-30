@@ -3,14 +3,14 @@ from __future__ import annotations
 import copy
 import json
 import numbers
+import os
 import threading
+from pathlib import Path
 from typing import TypeVar, overload
 
-from necli.infrastructure.persistence.atomic import atomic_write_json
 from loguru import logger
-from pathlib import Path
-import os
-import sys
+
+from necli.infrastructure.persistence.atomic import atomic_write_json
 
 T = TypeVar("T")
 
@@ -19,8 +19,6 @@ def resolve_base_dir() -> Path:
     env = os.environ.get("NECLI_HOME")
     if env:
         return Path(env).expanduser().resolve()
-    if getattr(sys, "frozen", False):
-        return Path.home() / ".necli"
     checkout = Path(__file__).resolve().parents[4]
     if (checkout / "pyproject.toml").is_file() and (checkout / "src" / "necli").is_dir():
         return checkout / ".data"
@@ -45,6 +43,7 @@ _DEFAULT_CONFIG: dict[str, object] = {
     "image_provider": "",
     "image_model": "",
     "image_model_mode": "fallback",
+    "groq_transcription_api_key": "",
     "helper_compress": True,
     "helper_autoprune": True,
     "helper_recap": True,

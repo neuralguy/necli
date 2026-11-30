@@ -1,8 +1,8 @@
 from necli.core.models.interaction import PollRequest, PollStep
 from necli.core.models.mode import AgentMode
-from necli.core.ports.interaction import UserInteractionPort
 from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
+from necli.core.ports.interaction import UserInteractionPort
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 

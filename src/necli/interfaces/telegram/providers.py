@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import math
+from collections.abc import Awaitable, Callable
+from functools import partial
 from urllib.parse import urlsplit
 
 from necli.application.frontend.dependencies import FrontendServices
@@ -11,18 +13,9 @@ from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT, PAGINATED_PAGE_SIZE
 from necli.interfaces.telegram.input import InputAction, ask_value, input_sequence
 from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard
-from necli.interfaces.telegram.menu_helpers import clamp_page
+from necli.interfaces.telegram.menu_helpers import clamp_page, show_inline_menu
 from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.view_helpers import clip, escape_html
-
-
-def _providers_list(*, providers):
-    """Return providers whose capabilities allow configuration"""
-    return [
-        provider
-        for provider in providers.list_providers()
-        if provider.descriptor.capabilities.configurable
-    ]
 
 
 def _is_unspecified_input(value: str) -> bool:
@@ -72,6 +65,39 @@ async def activate_model_runtime(
     services.settings.set_value(key="active_api_model", value=model_id)
 
 
+async def request_model_switch(*, cb, provider_id: str, model_id: str, display_name: str, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization, render: Callable[[], Awaitable[None]]) -> None:
+    """Accept the latest model choice and apply it at the next conversation boundary"""
+    previous = state.model_switch
+
+    if previous is not None and not previous.done():
+        previous.cancel()
+
+    if not services.runtime.turn_active:
+        try:
+            await activate_model_runtime(provider_id=provider_id, model_id=model_id, display_name=display_name, services=services)
+        except Exception as error:
+            state.diagnostics.record(level="warning", event_name="telegram_model_switch_failed", message=str(error), values={"exception": error})
+            await bridge.answer_callback(callback_query=cb, text=f"{localization.t(key='common.error')}: {error}", show_alert=True)
+        else:
+            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.model_chosen", name=display_name))
+            await render()
+
+        return
+
+    async def apply() -> None:
+        """Report the outcome of the queued switch without overwriting the current menu"""
+        try:
+            await activate_model_runtime(provider_id=provider_id, model_id=model_id, display_name=display_name, services=services)
+        except Exception as error:
+            state.diagnostics.record(level="warning", event_name="telegram_model_switch_failed", message=str(error), values={"exception": error})
+            await bridge.send_immediate(text=escape_html(value=f"{localization.t(key='common.error')}: {error}"))
+        else:
+            await bridge.send_immediate(text=escape_html(value=localization.t(key="tgm.model_chosen", name=display_name)))
+
+    state.model_switch = state.spawn(coro=apply())
+    await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.model_switch_pending"), show_alert=True)
+
+
 async def show_providers(
     cb=None,
     page: int = 0,
@@ -83,28 +109,32 @@ async def show_providers(
 ) -> None:
     """Display a paginated provider list in a new or existing message"""
     _ = localization.t
-    providers = _providers_list(providers=services.providers)
+    providers = [
+        provider
+        for provider in services.providers.list_providers()
+        if not provider.descriptor.capabilities.composite
+    ]
     active = services.settings.get(key="active_api")
     total_pages = max(1, math.ceil(len(providers) / PAGINATED_PAGE_SIZE))
     page = clamp_page(page=page, total_pages=total_pages)
     chunk = providers[page * PAGINATED_PAGE_SIZE : (page + 1) * PAGINATED_PAGE_SIZE]
 
-    rows = []
+    buttons = []
 
     for provider in chunk:
         marker = ""
 
         if provider.descriptor.id == active:
             marker = " ●"
-        rows.append(
-            [
-                (
-                    "🛰️ " + clip(text=provider.descriptor.name, limit=BUTTON_LABEL_LIMIT - 3) + marker,
-                    f"prdsel:{provider.descriptor.id}",
-                )
-            ]
+
+        buttons.append(
+            (
+                f"🛰️ {clip(text=provider.descriptor.name, limit=BUTTON_LABEL_LIMIT - 3)}{marker}",
+                f"prdsel:{provider.descriptor.id}",
+            )
         )
 
+    rows = [buttons[index : index + 2] for index in range(0, len(buttons), 2)]
     arrows: list = []
 
     if page > 0:
@@ -115,6 +145,7 @@ async def show_providers(
 
     if arrows:
         rows.append(arrows)
+
     rows.append([(_(key="tgm.add_btn"), "prdadd")])
     rows.append(back_row(target="menu:settings", localization=localization))
 
@@ -124,12 +155,7 @@ async def show_providers(
         f"{len(providers)}</i>\n\n"
         f"{escape_html(value=_(key='tgm.providers_guide'))}"
     )
-    keyboard = build_inline_keyboard(rows=rows)
-
-    if cb is None:
-        await bridge.send_immediate(text=text, reply_markup=keyboard)
-    else:
-        await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=keyboard)
+    await show_inline_menu(bridge=bridge, cb=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
 
 
 async def show_provider_detail(
@@ -150,61 +176,89 @@ async def show_provider_detail(
         return
 
     active = services.settings.get(key="active_api") == provider_id
-    keys = services.providers.credentials(provider_id=provider_id)
-    cache_on = defn.prompt_cache
-    streaming_on = defn.streaming
+    capabilities = defn.descriptor.capabilities
     active_marker = ""
 
     if active:
         active_marker = "●"
+
     lines = [
         f"🛰 <b>{escape_html(value=defn.descriptor.name)}</b> {active_marker}",
         f"<code>{escape_html(value=clip(text=defn.base_url, limit=60))}</code>",
         f"{_(key='tgm.provider_type')}: <code>{escape_html(value=defn.configuration['type'])}</code> · {_(key='tgm.provider_models')}: {len(defn.models)}",
     ]
+    can_activate = not active
+
+    if capabilities.auth_kind == "oauth":
+        auth_status_key = "api.chatgpt_not_connected"
+
+        if defn.authenticated:
+            auth_status_key = "api.chatgpt_connected"
+        else:
+            can_activate = False
+
+        lines.append(_(key=auth_status_key))
+
     rows = []
 
-    if not active:
+    if can_activate:
         rows.append([(_(key="tgm.pr_activate"), f"prda:{provider_id}:activate")])
-    rows.append(
-        [
-            (_(key="tgm.pr_keys", n=len(keys)), f"prk:{provider_id}"),
-            (_(key="tgm.pr_models", n=len(defn.models)), f"prms:{provider_id}"),
-        ]
-    )
-    rows.append([(_(key="tgm.pr_edit"), f"prda:{provider_id}:edit")])
-    cache_state = _(key="tgm.off")
 
-    if cache_on:
-        cache_state = _(key="tgm.on")
-    rows.append([(_(key="tgm.pr_cache", state=cache_state), f"prda:{provider_id}:cache")])
+    model_row = [(_(key="tgm.pr_models", n=len(defn.models)), f"prms:{provider_id}")]
+
+    if capabilities.configurable:
+        keys = services.providers.credentials(provider_id=provider_id)
+        model_row.insert(0, (_(key="tgm.pr_keys", n=len(keys)), f"prk:{provider_id}"))
+
+    rows.append(model_row)
+
+    if capabilities.auth_kind == "oauth":
+        proxy_status = _(key="api.chatgpt_proxy_global")
+
+        if defn.configuration.get("proxy"):
+            proxy_status = _(key="api.chatgpt_proxy_custom")
+
+        rows.append([(f"{_(key='api.chatgpt_proxy')}: {proxy_status}", f"prda:{provider_id}:proxy")])
+
+    if capabilities.configurable:
+        rows.append([(_(key="tgm.pr_edit"), f"prda:{provider_id}:edit")])
+        cache_state = _(key="tgm.off")
+
+        if defn.prompt_cache:
+            cache_state = _(key="tgm.on")
+
+        rows.append([(_(key="tgm.pr_cache", state=cache_state), f"prda:{provider_id}:cache")])
+
     streaming_state = _(key="tgm.off")
 
-    if streaming_on:
+    if defn.streaming:
         streaming_state = _(key="tgm.on")
+
     rows.append([(_(key="tgm.pr_streaming", state=streaming_state), f"prda:{provider_id}:streaming")])
-    rows.append([(_(key="tgm.pr_delete"), f"prda:{provider_id}:delask")])
+
+    if capabilities.configurable:
+        rows.append([(_(key="tgm.pr_delete"), f"prda:{provider_id}:delask")])
+
     rows.append(back_row(target="menu:providers", localization=localization))
-    await bridge.edit_inline_message(
-        callback_query=cb,
+    await show_inline_menu(
+        bridge=bridge,
+        cb=cb,
         text="\n".join(lines),
         reply_markup=build_inline_keyboard(rows=rows),
     )
 
 
-async def refresh_active_session(*, services: FrontendServices) -> None:
-    """Refresh the active model after provider changes"""
-    await services.runtime.refresh_active_model()
-
-
 async def activate_provider(cb, provider_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Activate a provider and its default model"""
-    _ = localization.t
     _ = localization.t
     defn = services.providers.get_provider(provider_id=provider_id)
 
     if defn is None:
-        await show_providers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+        await bridge.answer_callback(callback_query=cb, text=_(key="tgm.stale_menu"), show_alert=True)
+        return
+
+    if defn.descriptor.capabilities.auth_kind == "oauth" and not defn.authenticated:
+        await bridge.answer_callback(callback_query=cb, text=_(key="api.chatgpt_not_connected"), show_alert=True)
         return
 
     model_id = defn.default_model
@@ -226,26 +280,11 @@ async def activate_provider(cb, provider_id: str, *, services: FrontendServices,
     if model is not None:
         display_name = model.display_name
 
-    try:
-        await activate_model_runtime(
-            provider_id=provider_id,
-            model_id=model_id,
-            display_name=display_name,
-            services=services,
-        )
-    except Exception as error:
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=f"{_(key='common.error')}: {error}",
-            show_alert=True,
-        )
-        return
-
-    await bridge.answer_callback(
-        callback_query=cb,
-        text=_(key="tgm.pr_activated", name=defn.descriptor.name),
+    await request_model_switch(
+        cb=cb, provider_id=provider_id, model_id=model_id, display_name=display_name, services=services,
+        bridge=bridge, state=state, localization=localization,
+        render=partial(show_provider_detail, cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization),
     )
-    await show_provider_detail(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
 async def toggle_prompt_cache(cb, provider_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
@@ -280,7 +319,41 @@ async def toggle_streaming(cb, provider_id: str, *, services: FrontendServices, 
                 values={"enabled": not defn.streaming},
             )
         )
-        await refresh_active_session(services=services)
+
+    await show_provider_detail(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+
+
+async def edit_oauth_proxy_flow(cb, provider_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
+    """Set or clear the proxy for the selected OAuth account"""
+    provider = services.providers.get_provider(provider_id=provider_id)
+
+    if provider is None or provider.descriptor.capabilities.auth_kind != "oauth":
+        await show_provider_detail(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+        return
+
+    prompt = localization.t(key="tgm.oauth_proxy_prompt")
+    hint = prompt
+
+    while True:
+        proxy = await ask_value(hint_html=escape_html(value=hint), bridge=bridge, state=state, localization=localization, inline=True)
+
+        if proxy is None:
+            break
+
+        cb = None
+
+        if proxy.casefold() == "off":
+            proxy = ""
+
+        if services.providers.get_provider(provider_id=provider_id) is None:
+            break
+
+        try:
+            services.providers.update_provider(command=ProviderCommand(provider_id=provider_id, values={"proxy": proxy}))
+        except ValueError:
+            hint = f"{localization.t(key='proxy.invalid')}\n{prompt}"
+        else:
+            break
 
     await show_provider_detail(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
 
@@ -328,21 +401,13 @@ async def edit_provider_flow(cb, provider_id: str, *, services: FrontendServices
         template = _template_for_input(raw=provider_type, providers=services.providers)
 
     if not _is_unspecified_input(provider_type) and template is None:
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=_(key="api.type_invalid"),
-            show_alert=True,
-        )
-        await show_provider_detail(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+        await bridge.send_immediate(text=escape_html(value=_(key="api.type_invalid")))
+        await show_provider_detail(cb=None, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if template is not None and template.changes_format_from(defn.configuration) and _is_unspecified_input(base_url):
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=_(key="api.type_switch_url_warn"),
-            show_alert=True,
-        )
-        await show_provider_detail(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+        await bridge.send_immediate(text=escape_html(value=_(key="api.type_switch_url_warn")))
+        await show_provider_detail(cb=None, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     values = dict(defn.configuration)
@@ -360,8 +425,7 @@ async def edit_provider_flow(cb, provider_id: str, *, services: FrontendServices
     services.providers.execute(
         command=ProviderCommand(provider_id=provider_id, values=values)
     )
-    await refresh_active_session(services=services)
-    await show_provider_detail(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+    await show_provider_detail(cb=None, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
 async def delete_provider_flow(cb, provider_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
@@ -383,29 +447,19 @@ async def delete_provider_flow(cb, provider_id: str, *, services: FrontendServic
         return
 
     if answer.strip() != provider_id:
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=_(key="common.cancel"),
-        )
-        await show_provider_detail(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+        await bridge.send_immediate(text=escape_html(value=_(key="common.cancel")))
+        await show_provider_detail(cb=None, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     removal = ProviderCommand(provider_id=provider_id, action="remove")
     if removal.deletes_active_provider(active_provider_id=services.settings.get(key="active_api")):
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=_(key="tgm.pr_delete_active"),
-            show_alert=True,
-        )
-        await show_provider_detail(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+        await bridge.send_immediate(text=escape_html(value=_(key="tgm.pr_delete_active")))
+        await show_provider_detail(cb=None, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     services.providers.execute(command=removal)
-    await bridge.answer_callback(
-        callback_query=cb,
-        text=_(key="tgm.pr_deleted"),
-    )
-    await show_providers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+    await bridge.send_immediate(text=escape_html(value=_(key="tgm.pr_deleted")))
+    await show_providers(services=services, bridge=bridge, state=state, localization=localization)
 
 
 def _is_provider_url(*, value: str) -> bool:
@@ -494,7 +548,8 @@ async def add_provider_flow(cb, *, services: FrontendServices, bridge: TelegramB
         if key == "-":
             key = ""
 
-        provider = services.providers.create_custom_provider(
+        provider = await asyncio.to_thread(
+            services.providers.create_custom_provider,
             name=answers["name"], template_id=answers["format"], base_url=answers["url"], api_key=key,
         )
         state.spawn(coro=asyncio.to_thread(services.providers.sync_models, provider_id=provider.descriptor.id))

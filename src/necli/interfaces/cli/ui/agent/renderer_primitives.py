@@ -11,6 +11,7 @@ from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.text_layout import visible_width
 from necli.interfaces.cli.ui.text_styles import styled_count_text
 
+
 def tool_summary_prefix(*, marker: str, indent: int, gap: int) -> str:
     """Format a summary marker using the theme's spacing"""
     return f"{' ' * indent}{marker.rstrip()}{' ' * gap}"

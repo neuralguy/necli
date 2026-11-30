@@ -1,16 +1,14 @@
-from collections.abc import Callable
-
 import os
 import time
+from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pathlib import Path
 from necli.application.agent.file_changes import diff_file_states, format_changes_block
-from necli.core.ports.result_cache import ResultCachePort
 from necli.core.models.effects import ContextRetention
 from necli.core.models.tools import ToolCall, ToolExecutionRecord, ToolResult
-from necli.application.prompts.runtime_events import format_runtime_event
+from necli.core.ports.result_cache import ResultCachePort
 
 if TYPE_CHECKING:
     from necli.application.agent.context import AgentContext
@@ -30,7 +28,7 @@ def _truncate(text: str, max_len: int = 50000, *, result_cache: ResultCachePort)
     shown_length = len(head) + len(tail)
     return (
         f'... [{shown_length} of {len(text)} chars shown, {len(text) - shown_length} skipped — '
-        + f'expand via call expand_tool_result {{"id": "{result_id}"}}] ...\n\n'
+         f'expand via call expand_tool_result {{"id": "{result_id}"}}] ...\n\n'
         + head
         + "\n\n... [output omitted] ...\n\n"
         + tail

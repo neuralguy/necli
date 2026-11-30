@@ -1,5 +1,5 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from collections.abc import Callable
 from pathlib import Path
 
 from necli.core.ports.frontend_settings import DisplaySettings
@@ -16,3 +16,5 @@ class UiDependencies:
     display: DisplaySettings
     clipboard_image_reader: Callable[[Path], Path | None] | None = None
     latex_converter: Callable[[str], str] | None = None
+    record_audio: Callable[..., Awaitable[bytes]] | None = None
+    transcribe_audio: Callable[..., Awaitable[str]] | None = None

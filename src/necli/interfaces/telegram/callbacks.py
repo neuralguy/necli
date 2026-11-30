@@ -2,15 +2,20 @@ from __future__ import annotations
 
 import secrets
 from copy import deepcopy
+from functools import partial
 
 from necli.application.frontend.dependencies import FrontendServices
 from necli.core.ports.user_prompts import UserPromptRepository
-from necli.interfaces.shared.localization import Localization
+from necli.interfaces.shared.localization import LANG_DISPLAY, SUPPORTED_LANGS, Localization
 from necli.interfaces.telegram.agent_settings import show_agents
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.credentials import add_key_flow, key_action_flow, show_keys
 from necli.interfaces.telegram.integration_settings import show_integrations
-from necli.interfaces.telegram.keyboards import build_inline_keyboard
+from necli.interfaces.telegram.keyboards import (
+    bot_commands,
+    build_inline_keyboard,
+    build_reply_keyboard,
+)
 from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.model_settings import show_autoprune, show_helpers
 from necli.interfaces.telegram.models_menu import flow_model_filter, select_model, show_models
@@ -22,6 +27,7 @@ from necli.interfaces.telegram.parameters import (
     select_role_prompt,
     set_effort,
     show_effort,
+    show_language_settings,
     show_params,
     show_role,
     show_role_prompt,
@@ -42,6 +48,7 @@ from necli.interfaces.telegram.providers import (
     activate_provider,
     add_provider_flow,
     delete_provider_flow,
+    edit_oauth_proxy_flow,
     edit_provider_flow,
     show_provider_detail,
     show_providers,
@@ -92,6 +99,7 @@ async def route_callback(
     subagent_views: TelegramSubagentViews,
     poll: TelegramPollInteraction,
     user_prompts: UserPromptRepository,
+    desktop_control: bool = False,
 ) -> None:
     """Dispatch a Telegram inline callback to its menu handler"""
     if data == "noop":
@@ -108,10 +116,10 @@ async def route_callback(
         await bridge.answer_callback(callback_query=cb)
 
         if data == "compress:confirm":
-            await bridge.edit_message_text_by_id(message_id=message_id, text=f"<i>{localization.t(key='tgm.compress_running')}</i>")
+            await bridge.edit_message_text_by_id(message_id=message_id, text=localization.t(key="tgm.compress_started"))
             queue_telegram_action(action="compress", placeholder_id=message_id, bridge=bridge)
         else:
-            await bridge.edit_message_text_by_id(message_id=message_id, text=localization.t(key="tgm.compress_cancelled"))
+            await bridge.delete_message(message_id=message_id)
 
         return
 
@@ -183,23 +191,32 @@ async def route_callback(
 
         if pending is not None and not pending.future.done() and data in pending.callbacks:
             pending.future.set_result(pending.callbacks[data])
+            await bridge.answer_callback(callback_query=cb)
+        else:
+            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
 
         return
 
     if data.startswith("cfg:"):
-        if state.settings_busy:
-            return
-
         action = state.settings_actions.get(data)
 
-        if action is not None:
-            state.settings_busy = True
-            state.spawn(coro=run_settings_action(action=action, bridge=bridge, localization=localization, state=state))
+        if action is None:
+            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+        elif data in state.settings_running:
+            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.action_running"))
+        else:
+            state.settings_running.add(data)
+            state.spawn(coro=run_settings_action(key=data, action=partial(action, cb=cb), bridge=bridge, localization=localization, state=state))
+            await bridge.answer_callback(callback_query=cb)
 
         return
 
-    if state.settings_busy and data.startswith("menu:"):
-        return
+    if data.startswith("menu:"):
+        state.settings_actions = {}
+        pending = state.pending
+
+        if pending is not None and not pending.future.done():
+            pending.future.set_result(None)
 
     section = data.removeprefix("menu:")
     panels = {
@@ -219,6 +236,32 @@ async def route_callback(
 
     if data in ("menu:settings", "menu:main"):
         await show_settings(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+        return
+
+    if data == "menu:language":
+        await show_language_settings(cb=cb, bridge=bridge, localization=localization)
+        return
+
+    if data.startswith("language:"):
+        language = data.removeprefix("language:")
+
+        if language not in SUPPORTED_LANGS:
+            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+            return
+
+        if language == localization.get_lang():
+            await bridge.answer_callback(callback_query=cb)
+            return
+
+        localization.set_lang(lang=language)
+
+        await bridge.answer_callback(callback_query=cb)
+        await show_language_settings(cb=cb, bridge=bridge, localization=localization)
+        await bridge.send_immediate(
+            text=localization.t(key="lang.changed", name=LANG_DISPLAY[language]),
+            reply_markup=build_reply_keyboard(localization=localization, desktop_control=desktop_control),
+        )
+        await bridge.set_bot_commands(commands=bot_commands(localization=localization))
         return
 
     if data in ("settings:silent", "silent:toggle", "silent:tools", "silent:answer"):
@@ -269,9 +312,9 @@ async def route_callback(
             return
 
         index = int(parts[3])
-        state.model_generation = ""
 
         if purpose == "r":
+            state.model_generation = ""
             await append_selected_route(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization)
         else:
             await select_model(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization)
@@ -373,6 +416,8 @@ async def route_callback(
             await activate_provider(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         elif action == "edit":
             state.spawn(coro=edit_provider_flow(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization))
+        elif action == "proxy":
+            state.spawn(coro=edit_oauth_proxy_flow(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization))
         elif action == "cache":
             await toggle_prompt_cache(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         elif action == "streaming":
@@ -388,6 +433,10 @@ async def route_callback(
 
     if data.startswith("prka:"):
         provider_id, index, action = data.split(":", 3)[1:]
+
+        if action in ("rename", "proxy", "balance", "rpm"):
+            state.spawn(coro=key_action_flow(cb=cb, provider_id=provider_id, index=int(index), action=action, services=services, bridge=bridge, state=state, localization=localization))
+            return
 
         if action == "delete":
             credentials = services.providers.credentials(provider_id=provider_id)
@@ -560,7 +609,12 @@ async def route_callback(
         await show_mode(cb=cb, runtime=runtime, bridge=bridge, localization=localization)
         return
 
-    if data == "stop:hard":
+    if data.startswith("stop:hard:"):
+        if data != f"stop:hard:{bridge.turn_generation}" or not bridge.agent_busy or state.stopped_generation == bridge.turn_generation:
+            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+            return
+
+        state.stopped_generation = bridge.turn_generation
         await hard_stop(cb=cb, runtime=runtime, bridge=bridge, localization=localization)
         return
 

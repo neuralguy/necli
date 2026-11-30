@@ -1,7 +1,7 @@
 from necli.core.models.agent_events import PlanUpdated
-from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.agent.presenter import RichAgentPresenter
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.shared.localization import Localization
 
 
 def create_run_presenter(*, state) -> RichAgentPresenter:

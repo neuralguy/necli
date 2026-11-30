@@ -1,15 +1,16 @@
 import asyncio
 
-from necli.interfaces.cli.commands.activity_display import _busy, _diagnose, _log_task_error
-from necli.interfaces.cli.commands.terminal_state import InteractiveState
+from rich.markup import escape
+
 from necli.application.autoprune_policy import AutoprunePolicy
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.interfaces.cli.commands.activity_display import _busy, _diagnose, _log_task_error
+from necli.interfaces.cli.commands.terminal_state import InteractiveState
+from necli.interfaces.cli.ui.agent.replay import print_compressed_marker
+from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank
+from necli.interfaces.cli.ui.agent.shell_scope import print_static as _static
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-from necli.interfaces.cli.ui.configuration.themes import t
-from rich.markup import escape
-from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank, print_static as _static
-from necli.interfaces.cli.ui.agent.replay import print_compressed_marker
 
 
 def _maybe_launch_recap(state: InteractiveState) -> None:

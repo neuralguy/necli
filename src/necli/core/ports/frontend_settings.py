@@ -1,6 +1,5 @@
 from typing import Literal, Protocol
 
-
 PermissionDecisionValue = Literal["ask", "allow", "deny"]
 PermissionScope = Literal["session", "process", "forever"]
 

@@ -1,11 +1,11 @@
 from necli.application.planning.service import PlanService, plan_command_from_args
-from necli.core.ports.events import EventSink
+from necli.core.models.agent_events import PlanUpdated
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
+from necli.core.ports.events import EventSink
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
-from necli.core.models.agent_events import PlanUpdated
 
 
 def assess_permission(*, call: ToolCall) -> PermissionRequest:

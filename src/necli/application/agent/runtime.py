@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from necli.core.ports.events import EventSink
-from necli.core.ports.diagnostics import DiagnosticSink
+
 from necli.application.agent.telemetry import RunTelemetry
-from necli.core.ports.tools import ToolCatalog, ToolExecutor
-from necli.core.ports.model import ModelGateway
 from necli.core.ports.background import BackgroundManager
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.events import EventSink
+from necli.core.ports.model import ModelGateway
+from necli.core.ports.tools import ToolCatalog, ToolExecutor
 
 
 @dataclass(slots=True)

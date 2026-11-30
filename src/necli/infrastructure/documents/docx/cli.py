@@ -4,6 +4,7 @@ import json
 import sys
 
 from necli.infrastructure.documents.docx.serialization import paragraph_format_to_json
+from necli.infrastructure.persistence.atomic import atomic_write_bytes
 
 from .blank import build_blank_docx
 from .chart import patch_chart_part_xml
@@ -121,8 +122,7 @@ def handle(cmd: dict):
     if c == "new":
         data = build_blank_docx(cmd.get("eastAsiaFont"))
         if cmd.get("out"):
-            with open(cmd["out"], "wb") as stream:
-                stream.write(data)
+            atomic_write_bytes(path=cmd["out"], data=data)
         return {"ok": True, "bytes": len(data), "out": cmd.get("out")}
     if c == "parse":
         with open(cmd["path"], "rb") as stream:
@@ -203,8 +203,8 @@ def handle(cmd: dict):
         blocks = cmd.get("blocks") or []
         out = save_docx(parsed, blocks, cmd.get("options") or {})
         if cmd.get("out"):
-            with open(cmd["out"], "wb") as stream:
-                stream.write(out)
+            parse_docx(data=out)
+            atomic_write_bytes(path=cmd["out"], data=out)
         return {"ok": True, "bytes": len(out), "out": cmd.get("out")}
     if c == "latex2omml":
         omml = latex_to_omml(cmd["latex"])

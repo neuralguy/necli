@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import html
+import math
+
+from httpx import HTTPStatusError, TimeoutException, TransportError
 
 try:
     from chatgpt_md_converter import telegram_format
@@ -33,7 +36,6 @@ _TG_EMOJI_OVERRIDES = {
     "plan": "🗺️",
     "skill": "✨",
     "docx": "📝",
-    "pptx": "📽️",
     "expand_tool_result": "⤢",
 }
 
@@ -101,6 +103,44 @@ def html_escape(text: str) -> str:
     return html.escape(s=text, quote=False)
 
 
+def format_turn_failure(*, error: Exception, localization: Localization, model_request: bool) -> str:
+    """Describe known provider failures without forwarding raw error data to Telegram"""
+    detail = str(error).casefold()
+    status = getattr(error, "status_code", None)
+
+    if isinstance(error, HTTPStatusError):
+        status = error.response.status_code
+
+    if status is None:
+        for marker in ("api error ", "http error ", "http "):
+            _, found, tail = detail.partition(marker)
+
+            if found and tail[:3].isascii() and tail[:3].isdigit():
+                status = int(tail[:3])
+                break
+
+    if status == 402 or "insufficient_quota" in detail:
+        key = "tgm.model_quota_exhausted"
+    elif status == 429:
+        key = "tgm.model_rate_limited"
+    elif status in (401, 403):
+        key = "tgm.model_auth_failed"
+    elif status in (408, 504, 524) or isinstance(error, (TimeoutError, TimeoutException)):
+        key = "tgm.model_timed_out"
+    elif isinstance(status, int) and 500 <= status < 600:
+        key = "tgm.model_unavailable"
+    elif isinstance(error, (ConnectionError, TransportError)):
+        key = "tgm.model_connection_failed"
+    elif isinstance(status, int) and 400 <= status < 500:
+        return localization.t(key="tgm.model_rejected", status=status)
+    elif model_request:
+        key = "tgm.model_failed"
+    else:
+        key = "tgm.turn_failed"
+
+    return localization.t(key=key)
+
+
 def task_status_header(*, text: str) -> str:
     """Format the original task excerpt for a status preview"""
     title = html_escape(text=" ".join(text[:200].split()))
@@ -152,7 +192,9 @@ def task_tool_entry(*, call: ToolCall | None, result: ToolResult) -> str:
     emoji = tool_emoji(tool_name=result.name, call=call)
     details = ""
 
-    if call is not None:
+    if result.name == "plan":
+        details = result.output.partition("\n")[0]
+    elif call is not None:
         details = _summarize_call_args(call=call)
 
     if result.status == "ok":
@@ -169,7 +211,25 @@ def task_tool_entry(*, call: ToolCall | None, result: ToolResult) -> str:
     return emoji
 
 
-def format_provider_status(*, providers: ProviderService, provider: ProviderView | None, model: ModelSelection, localization: Localization) -> str:
+def _quota_countdown(*, seconds: float, localization: Localization) -> str:
+    """Render time to a quota reset in localized days, hours and minutes"""
+    hours, minutes = divmod(max(0, math.ceil(seconds / 60)), 60)
+    days, hours = divmod(hours, 24)
+    parts = []
+
+    if days:
+        parts.append(f"{days}{localization.t(key='tgm.quota_unit_d')}")
+
+    if hours:
+        parts.append(f"{hours}{localization.t(key='time.unit_h')}")
+
+    if minutes or not parts:
+        parts.append(f"{minutes}{localization.t(key='time.unit_m')}")
+
+    return " ".join(parts)
+
+
+def format_provider_status(*, providers: ProviderService, provider: ProviderView | None, model: ModelSelection, localization: Localization, show_reset_times: bool = False) -> str:
     """Render the selected model's subscription quota or configured monetary balance"""
 
     if provider is None:
@@ -179,14 +239,24 @@ def format_provider_status(*, providers: ProviderService, provider: ProviderView
         usage = providers.usage(provider_id=model.provider_id).values
         windows = []
 
-        for field, label_key in (
-            ("five_hour_remaining_percent", "tgm.provider_quota_5h"),
-            ("remaining_percent", "tgm.provider_quota_week"),
+        for field, reset_field, label_key in (
+            ("five_hour_remaining_percent", "five_hour_reset_after_seconds", "tgm.provider_quota_5h"),
+            ("remaining_percent", "reset_after_seconds", "tgm.provider_quota_week"),
         ):
             remaining = usage.get(field)
 
-            if remaining is not None:
+            if remaining is None:
+                continue
+
+            seconds = usage.get(reset_field)
+
+            if show_reset_times and seconds is not None:
+                windows.append(f"{_quota_countdown(seconds=seconds, localization=localization)} - {remaining:g}%")
+            else:
                 windows.append(f"{localization.t(key=label_key)}: {remaining:g}%")
+
+        if show_reset_times:
+            return f"📉 <b>{localization.t(key='tgm.st_quota')}:</b>\n" + ("\n".join(windows) or "—")
 
         return f"<b>{localization.t(key='tgm.provider_quota')}:</b> " + (" · ".join(windows) or "—")
 
@@ -195,7 +265,12 @@ def format_provider_status(*, providers: ProviderService, provider: ProviderView
     else:
         balance = providers.usage(provider_id=model.provider_id).values["balance"]
 
-    return f"<b>{localization.t(key='tgm.provider_balance')}:</b> {balance:g}$"
+    prefix = ""
+
+    if show_reset_times:
+        prefix = "💰 "
+
+    return f"{prefix}<b>{localization.t(key='tgm.provider_balance')}:</b> {balance:g}$"
 
 
 def format_task_status(*, header: str, requests: int, input_tokens: int, cache_tokens: int, output_tokens: int, history: list[str], localization: Localization, provider_status: str = "") -> str:

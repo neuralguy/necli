@@ -12,11 +12,9 @@ from necli.application.workspace_context import SandboxDenied, checked_path, res
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolDescriptor, ToolPolicy
-from necli.infrastructure.tools.runtime.catalog import RegisteredTool
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.infrastructure.filesystem.policy import is_ignored_dir
-from necli.core.models.tools import ToolCall, ToolResult
-
+from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 _regex_compile_lock = Lock()
 
@@ -227,10 +225,11 @@ TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="grep",
         description="Search file contents with a regular expression or list files by include globs. Path may be a file or directory. Directories are searched recursively while automatically excluding hidden directories, dependencies, caches, build output, and other project junk",
-        input_schema={"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Python regular expression to find in file contents"}, "path": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "File or directory to search", "default": "."}, "include": {"oneOf": [{"type": "string", "minLength": 1, "pattern": r"\S"}, {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1, "pattern": r"\S"}}], "description": "File glob(s), such as '*.py' or 'src/**/*.ts'. This can also specify a file path"}, "case_sensitive": {"type": "boolean", "description": "Match case exactly, default false", "default": False}, "max_results": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum results, default 100", "default": 100}}, "anyOf": [{"required": ["pattern"]}, {"required": ["include"]}], "additionalProperties": False},
+        input_schema={"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "description": "Python regular expression to find in file contents"}, "path": {"type": "string", "minLength": 1, "description": "File or directory to search", "default": "."}, "include": {"oneOf": [{"type": "string", "minLength": 1}, {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}], "description": "File glob(s), such as '*.py' or 'src/**/*.ts'. This can also specify a file path"}, "case_sensitive": {"type": "boolean", "description": "Match case exactly, default false", "default": False}, "max_results": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum results, default 100", "default": 100}}, "anyOf": [{"required": ["pattern"]}, {"required": ["include"]}], "additionalProperties": False},
         policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implement", "scout", "verify", "merge"})),
         category="files",
         result_kind="search_results",
+        nonblank_arguments=("pattern", "path", "include"),
     ),
     handler=execute_grep,
     permission_assessor=assess_permission,

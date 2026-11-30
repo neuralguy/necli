@@ -3,14 +3,24 @@ import json
 import time
 from dataclasses import replace
 
-from necli.core.models.tools import ToolCall, ToolResult
 from necli.application.agent.context import AgentContext
-from necli.core.models.agent_events import NativeToolProgress, RoundProgressEvent, StreamChunkReceived, StreamLifecycleEvent
 from necli.application.agent.executor import execute_and_show_async
-from necli.application.agent.native_tool_stream import CallState, NativeCall, NativeToolStreamParser, merge_argument_fragment
+from necli.application.agent.native_tool_stream import (
+    CallState,
+    NativeCall,
+    NativeToolStreamParser,
+    merge_argument_fragment,
+)
 from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.streaming import ResponseAssembler, StreamingToolPipeline
 from necli.application.tools.tool_calls import native_tool_calls_to_calls, tool_call_identity
+from necli.core.models.agent_events import (
+    NativeToolProgress,
+    RoundProgressEvent,
+    StreamChunkReceived,
+    StreamLifecycleEvent,
+)
+from necli.core.models.tools import ToolCall, ToolResult
 
 
 class StreamEarlyAbort(Exception):

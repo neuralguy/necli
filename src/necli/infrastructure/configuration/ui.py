@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -73,8 +74,8 @@ def _resolve_color_roles(*, document: dict) -> None:
             document["syntax"][name] = colors.get(value[1:-1], value)
 
 
-def _luminance(*, color: str) -> float:
-    """Compute WCAG relative luminance to classify flat themes by polarity"""
+def relative_luminance(*, color: str) -> float:
+    """Compute the WCAG relative luminance of a terminal color"""
     rgb = Color.parse(color=color).get_truecolor()
     channels = [value / 255 for value in (rgb.red, rgb.green, rgb.blue)]
     linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
@@ -255,7 +256,7 @@ class UiSettingsAdapter(SettingsPort):
         if path == "diff." and data.get("mode") not in ("inline", "side_by_side"):
             raise ValueError(f"{self._file}: diff.mode must be inline or side_by_side")
 
-    def _checked(self, *, local: dict) -> dict:
+    def _checked(self, *, local: dict, require_hex_colors: bool = False) -> dict:
         """Validate the complete inherited document before exposing or saving it"""
         base = self._default_template()
         resolved = self._resolve(file=self._file, local=local, variant=local.get("variant", "dark"))
@@ -264,6 +265,14 @@ class UiSettingsAdapter(SettingsPort):
         for key in base:
             if key not in resolved:
                 raise ValueError(f"{self._file}: missing UI section {key}, extend a complete base")
+
+        if require_hex_colors:
+            non_hex = [
+                f"colors.{role}" for role, value in resolved["colors"].items()
+                if not re.fullmatch(r"#[0-9a-fA-F]{6}", value)
+            ]
+            if non_hex:
+                raise ValueError(f'{", ".join(non_hex)}: use "#RRGGBB" for ANSI renderers')
 
         _resolve_color_roles(document=resolved)
 
@@ -286,6 +295,15 @@ class UiSettingsAdapter(SettingsPort):
         })
 
         return resolved
+
+    def resolve_theme(self, *, variant: str) -> dict:
+        """Read the owned file as a theme without migrating or writing settings."""
+        local = self._read(file=self._file.resolve())
+        for name in ("dark", "light"):
+            if name in local and not isinstance(local[name], dict):
+                raise ValueError(f"{self._file}: {name} must be a TOML table")
+
+        return self._checked(local={**local, "variant": variant}, require_hex_colors=True)
 
     def _local(self) -> tomlkit.TOMLDocument:
         """Load local overrides or migrate legacy JSON without overwriting the backup"""
@@ -384,7 +402,7 @@ class UiSettingsAdapter(SettingsPort):
                     themes[name] = {"variants": ["dark", "light"], "dark": dark, "light": light}
                     continue
 
-                polarity = "light" if _luminance(color=dark["colors"]["bg_output"]) >= 0.5 else "dark"
+                polarity = "light" if relative_luminance(color=dark["colors"]["bg_output"]) >= 0.5 else "dark"
                 themes[name] = {"variants": [polarity], polarity: dark}
 
             return themes

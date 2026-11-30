@@ -6,8 +6,18 @@ from pathlib import Path
 from time import monotonic
 
 from necli.application.sandbox import SandboxSettings
-from necli.application.workspace_context import SandboxDenied, sandbox_roots, use_sandbox, use_working_dir
-from necli.core.models.agent_events import ActivityChanged, RoundProgressEvent, ToolFinished, ToolStarted
+from necli.application.workspace_context import (
+    SandboxDenied,
+    sandbox_roots,
+    use_sandbox,
+    use_working_dir,
+)
+from necli.core.models.agent_events import (
+    ActivityChanged,
+    RoundProgressEvent,
+    ToolFinished,
+    ToolStarted,
+)
 from necli.core.models.mode import AgentMode
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.cancellation import CancellationSource, CancellationSourceFactory

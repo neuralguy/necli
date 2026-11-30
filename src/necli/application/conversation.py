@@ -3,9 +3,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from necli.core.models.agent import ModelSelection
+from necli.core.models.provider_messages import AIMessage, HumanMessage
 from necli.core.models.providers import ModelCapabilities
 from necli.core.ports.model import ModelGateway
-from necli.core.models.provider_messages import AIMessage, HumanMessage
 
 
 class ApiSession:

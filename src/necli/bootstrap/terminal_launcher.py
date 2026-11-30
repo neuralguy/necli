@@ -1,20 +1,21 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
+from necli.bootstrap.interactive_bootstrap import initialize_state, resolve_startup
+from necli.core.ports.update import UpdateService
 from necli.interfaces.cli.commands.history_display import choose_history_start
 from necli.interfaces.cli.commands.interactive import InteractiveInvocation
-from necli.core.ports.update import UpdateService
-from necli.bootstrap.interactive_bootstrap import initialize_state, resolve_startup
 from necli.interfaces.cli.commands.terminal_runtime import run_terminal
 from necli.interfaces.cli.ui.configuration.legacy_read import use_ui_settings
 from necli.interfaces.cli.ui.onboarding_standalone import DirectOnboardingUi
 
 if TYPE_CHECKING:
     from necli.bootstrap.interactive_bootstrap import TerminalBootstrap
-    from necli.interfaces.cli.commands.terminal_runtime import TerminalCallbacks
     from necli.bootstrap.lifecycle import ApplicationLifecycle
+    from necli.interfaces.cli.commands.terminal_runtime import TerminalCallbacks
 
 
 def bind_interactive_invocation(

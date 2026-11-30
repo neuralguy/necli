@@ -1,8 +1,8 @@
 import httpx
 
-from necli.infrastructure.providers.config import ApiConfiguration
-from necli.core.models.provider_definitions import ApiProviderDefinition
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.core.models.provider_definitions import ApiProviderDefinition
+from necli.infrastructure.providers.config import ApiConfiguration
 
 
 def discovery_available(*, definition: ApiProviderDefinition) -> bool:

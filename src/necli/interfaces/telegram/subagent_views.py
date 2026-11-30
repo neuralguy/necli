@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 
-
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge

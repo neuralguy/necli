@@ -1,30 +1,39 @@
 import asyncio
-from traceback import format_exception
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
-from typing import Callable, Literal
+from traceback import format_exception
+from typing import Literal
 
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.text import Text
 
-from necli.interfaces.cli.commands.agent_presentation import restore_session_plan
-from necli.interfaces.shared.agent_queue import AgentQueue
-from necli.interfaces.shared.localization import Localization
-from necli.interfaces.cli.commands.helpers import _print_welcome, _save_termios
-from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
-from necli.interfaces.cli.commands.mentor import Mentor, _resolve_saved_model
 from necli.core.ports.update import UpdateService
+from necli.interfaces.cli.commands.agent_presentation import restore_session_plan
+from necli.interfaces.cli.commands.helpers import (
+    _build_welcome_panel,
+    _print_welcome,
+    _save_termios,
+)
+from necli.interfaces.cli.commands.mentor import Mentor, _resolve_saved_model
+from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
 from necli.interfaces.cli.commands.update_ui import startup_check
-from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.agent.mentor_view import MentorView
-from necli.interfaces.cli.ui.mascot_hooks import MascotHooks
+from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
+from necli.interfaces.cli.ui.agent.replay import (
+    clear_terminal,
+    print_session_history_async,
+    replay_async,
+    set_welcome_capture,
+)
 from necli.interfaces.cli.ui.agent.shell_scope import bind_shell, reset_shell
-from necli.interfaces.cli.ui.agent.replay import clear_terminal, print_session_history_async, set_welcome_capture
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.mascot_hooks import MascotHooks
 from necli.interfaces.cli.ui.overlays import paint
 from necli.interfaces.cli.ui.prompt import InputPrompt
-
-
+from necli.interfaces.shared.agent_queue import AgentQueue
+from necli.interfaces.shared.localization import Localization
 
 
 @dataclass(frozen=True)
@@ -101,8 +110,19 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                         values={"error": str(error), "error_type": type(error).__name__, "traceback": "".join(format_exception(error))},
                     )
 
+        settings = state.frontend_services.settings
+
+        def welcome_args() -> dict:
+            return dict(
+                model=state.cur_model, session=state.session, workdir=workdir,
+                n_lsp=lsp_count, n_mcp=mcp_count, tg_info=telegram_info,
+                colors=partial(t, settings=settings), active_api=settings.get(key="active_api", default=""),
+            )
+
         with console.capture() as captured:
-            _print_welcome(model=state.cur_model, session=state.session, workdir=workdir, n_lsp=lsp_count, n_mcp=mcp_count, tg_info=telegram_info, localization=localization, diagnostics=state.agent_run.runtime.diagnostics, colors=partial(t, settings=state.frontend_services.settings), active_api=state.frontend_services.settings.get(key="active_api", default=""))
+            _print_welcome(
+                **welcome_args(), localization=localization, diagnostics=state.agent_run.runtime.diagnostics,
+            )
 
         welcome = captured.get()
 
@@ -120,6 +140,24 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
         shell.mode = state.frontend_runtime.mode
         shell.on_mode_toggle = lambda mode: state.frontend_runtime.set_mode(mode=mode)
         shell.on_ctrl_o = lambda: callbacks.replay(state=state)
+
+        async def redraw_theme() -> None:
+            previous_replay = getattr(state, "_history_replay_task", None)
+            if previous_replay is not None and not previous_replay.done():
+                await previous_replay
+
+            projection = state.projection
+            panel = _build_welcome_panel(**welcome_args(), localize=localization.t)
+            welcome = shell.bridge.to_ansi(panel, shell.app.output.get_size().columns).rstrip("\n")
+            set_welcome_capture(capture=f"\n{welcome}\n\n", projection=projection)
+            expanded = projection.expanded_preview
+            budget = settings.get(key="limits.expanded_replay_chars" if expanded else "limits.compact_replay_chars")
+            store = projection.stream.snapshot_history() if state.agent_queue.busy else projection.render_store
+            with use_cli_projection(projection=projection):
+                await replay_async(store=store, expand=expanded, max_chars=budget, redraw=True)
+            callbacks.refresh_status(state=state)
+
+        shell.on_theme_change = redraw_theme
         prepare = getattr(callbacks, "prepare", None)
         if prepare is not None:
             prepare(state=state, shell=shell)
@@ -153,6 +191,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
         if bridge is not None:
             bridge.is_message_pending = queue.is_telegram_pending
             bridge.cancel_pending_message = queue.cancel_telegram
+            bridge.cancel_active_turn = state.interrupt_controller.cancel_active_turn
 
         shell.on_edit_queued = queue.pop_next_message_for_edit
         _save_termios(diagnostics=state.agent_run.runtime.diagnostics)
@@ -197,7 +236,7 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                 telegram_queued = None
 
                 if bridge is not None:
-                    telegram_queued = bridge.show_queued_message
+                    telegram_queued = bridge.schedule_queue_notice
 
                 adapter = InteractiveAdapter(shell=shell, queue=queue, background_command=background_command, run_immediate=lambda *, text: callbacks.immediate_slash(state=state, text=text, slash_lock=slash_lock), interrupt=state.interrupt_controller.escalate, mirror_user=mirror_submission, mark_working=lambda: callbacks.activity(state=state, status="working"), on_task_done=lambda task: callbacks.task_done(task, state=state), refresh_appearance=callbacks.refresh_appearance, on_telegram_queued=telegram_queued, run_shell=lambda *, command: callbacks.shell_command(state=state, command=command))
                 await adapter.run()

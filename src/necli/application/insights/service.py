@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from necli.application.sessions.service import SessionService
 from necli.application.insights.metrics import collect_metrics
 from necli.application.insights.schema import ANALYSIS_SCHEMA, parse_analysis
 from necli.application.insights.sessions import build_transcript, load_all_sessions
+from necli.application.sessions.service import SessionService
 
 
 async def generate_insights(

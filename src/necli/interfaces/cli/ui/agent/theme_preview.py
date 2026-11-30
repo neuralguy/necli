@@ -14,7 +14,7 @@ from necli.interfaces.cli.ui.text_layout import visible_width
 
 
 def render_theme_preview(
-    colors: dict, width: int = 76, *, configuration: dict | None = None,
+    colors: dict, width: int = 76, *, configuration: dict | None = None, paint_background: bool = False,
 ) -> str:
     """Render a compact grid of tool and agent blocks without applying a theme"""
     if configuration is None:
@@ -23,8 +23,13 @@ def render_theme_preview(
             for key in ("tools", "styles", "symbols", "syntax", "diff_colors", "spacing")
         }
 
-    columns = max(1, min(3, width // 26))
-    column_width = (width - (columns - 1)) // columns
+    gap = 3
+    columns = 3 if width >= 3 * 33 + 2 * gap else 2 if width >= 2 * 26 + gap else 1
+    column_width = (width - gap * (columns - 1)) // columns
+
+    if columns > 1:
+        column_width = min(column_width, 35)
+
     styles = configuration["styles"]
     symbols = configuration["symbols"]
     spacing = configuration["spacing"]
@@ -55,10 +60,14 @@ def render_theme_preview(
         entry = configuration["tools"][tool]
         label = f"{entry['emoji']} {entry['label']}".strip()
 
-        if argument:
-            label = f"{label}({argument})"
+        label_style = f"{styles['strong']} {colors[entry['color_role']]}"
+        title = Text(text=label, style=label_style)
 
-        title = Text(text=label, style=f"{styles['strong']} {colors[entry['color_role']]}")
+        if argument:
+            title.append(text="(")
+            title.append(text=argument, style=f"not bold {colors['dim_text']}")
+            title.append(text=")")
+
         title.append(text=f"  {symbols['done']}", style=colors["success"])
         return title
 
@@ -66,7 +75,13 @@ def render_theme_preview(
         """Render the shared tool summary indentation and marker"""
         return Text(text=f"{summary_prefix}{text}", style=colors[role])
 
-    def code(*, source: str, gutter: str, gap: str, width: int) -> Group:
+    def file_preview_width(index: int) -> int:
+        if (index + 1) % columns == 0:
+            return column_width - right_margin
+
+        return column_width
+
+    def code(*, source: str, width: int) -> Group:
         """Render numbered source rows with the same gutter and background as tool output"""
         highlighted = Syntax(
             code=source, lexer="python", theme=PygmentsSyntaxTheme(theme=syntax_style),
@@ -74,7 +89,7 @@ def render_theme_preview(
         rows = []
 
         for index, line in enumerate(highlighted.split(separator="\n"), start=1):
-            row = Text(text=f"{gutter}{index}{gap}", style=colors["fg_primary"])
+            row = Text(text=f"{summary_gutter}{index}{number_gap}", style=colors["fg_primary"])
             line.set_length(new_length=max(1, width - visible_width(s=row.plain)))
             line.stylize(style=f"on {colors['bg_thinking']}")
             row.append_text(text=line)
@@ -84,18 +99,20 @@ def render_theme_preview(
 
     patch = [
         header(tool="patch_file", argument="test.py"),
-        summary(text="1 changed, +1 added, -1 removed", role="warning"),
+        summary(text="~2", role="warning"),
     ]
+
+    patch_width = file_preview_width(index=3)
 
     for number, prefix, source, role in (
         (1, configuration["diff_colors"]["prefix_delete"], "old = True", "del"),
-        (1, configuration["diff_colors"]["prefix_add"], "new = True", "add"),
         (2, configuration["diff_colors"]["prefix_delete"], "count = 1", "del"),
+        (1, configuration["diff_colors"]["prefix_add"], "new = True", "add"),
         (2, configuration["diff_colors"]["prefix_add"], "count = 2", "add"),
     ):
         row = Text(text=f"{summary_gutter}{number}{number_gap}", style=colors["fg_primary"])
         content = Text(text=f"{prefix}{source}", style=f"{colors[f'diff_{role}_fg']} on {colors[f'diff_{role}_bg']}")
-        content.set_length(new_length=max(1, column_width - visible_width(s=row.plain) - right_margin))
+        content.set_length(new_length=max(1, patch_width - visible_width(s=row.plain)))
         row.append_text(text=content)
         patch.append(row)
 
@@ -111,7 +128,10 @@ def render_theme_preview(
 
     thoughts = []
 
-    for index, line in enumerate(("Inspect the input", "Find the handler", "Check return values", "Update the code", "Run focused tests")):
+    for index, line in enumerate((
+        "Inspect the input", "Find the handler", "Check return values",
+        "Update the code", "Run focused tests", "Review the changes",
+    )):
         prefix = " " * cell_len(text=f"{symbols['thinking_emoji']} ")
 
         if index == 0:
@@ -126,38 +146,40 @@ def render_theme_preview(
 
     for branch, label, requests, calls in (
         (symbols["summary_branch"], "main", 2, 3),
-        (symbols["summary_last"], "sub", 1, 2),
+        (symbols["summary_last"], "subagents", 1, 2),
     ):
-        row = Text(text=branch, style=colors["dim_text"])
+        row = Text(text=branch.lstrip(" "), style=colors["dim_text"])
         row.append(
             text=f"{label} {requests} {symbols['requests']}{symbols['separator']}"
             f"{calls} {symbols['calls']}{symbols['separator']}"
-            f"{symbols['cache_tokens']}0 {symbols['input_tokens']}128 {symbols['output_tokens']}64",
+            f"{symbols['cache_tokens']}0 {symbols['input_tokens']}64 {symbols['output_tokens']}8",
             style=colors["fg_primary"],
         )
         working_rows.append(row)
 
+    plan_indent = " " * spacing["plan_indent"]
+    separator = symbols["separator"]
     samples = [
         Group(
-            header(tool="read", argument="test.py"),
-            summary(text="test.py · 1 line"),
-            code(source="value = 42", gutter="      ", gap=" ", width=column_width),
+            header(tool="read", argument="4 files"),
+            summary(text=f"test.py{separator}lines 1-3 of 8"),
+            Text(text=f"{summary_gutter}apps.py{separator}lines 1-3 of 9", style=colors["info"]),
+            Text(text=f"{summary_gutter}main.py{separator}lines 1-3 of 7", style=colors["info"]),
+            Text(text=f"{summary_gutter}util.py{separator}lines 1-3 of 6", style=colors["info"]),
         ),
         Group(
             header(tool="grep", argument="value"),
-            summary(text="3 results in 1 file"),
-            Text(text="  test.py:1: value = 42", style=colors["info"]),
-            Text(text="  test.py:2: value += 1", style=colors["info"]),
-            Text(text="  test.py:3: print(value)", style=colors["info"]),
+            summary(text="2 matches:"),
+            Text(text=f"{summary_gutter}test.py:", style=colors["info"]),
+            Text(text=f"{summary_gutter}  Line 1: value = 42", style=colors["info"]),
+            Text(text=f"{summary_gutter}  Line 2: value += 1", style=colors["info"]),
         ),
         Group(
             header(tool="create_file", argument="app.py"),
             summary(text="3 lines"),
             code(
                 source='def greet():\n    return "hello"\ngreet()',
-                gutter=summary_gutter,
-                gap=number_gap,
-                width=column_width - right_margin,
+                width=file_preview_width(index=2),
             ),
         ),
         Group(*patch),
@@ -167,17 +189,19 @@ def render_theme_preview(
         ),
         Group(*thoughts),
         Group(
-            Text(text="Working (model) 3s", style=f"{styles['strong']} {colors['accent']}"),
-            *working_rows,
+            Text(
+                text=f"{configuration['tools']['plan']['emoji']} Plan [1/3]",
+                style=f"{styles['strong']} {colors['info']}",
+            ).append(text="  Ctrl+O", style=f"not bold {styles['secondary']}"),
+            Text(text=f"{plan_indent}1. {symbols['plan_done']} Read", style=colors["success"]),
+            Text(text=f"{plan_indent}2. {symbols['plan_active']} Update", style=f"{styles['strong']} {colors['info']}"),
+            Text(text=f"{plan_indent}3. {symbols['plan_pending']} Test", style=styles["secondary"]),
         ),
         Group(
-            Text(
-                text=f"{configuration['tools']['plan']['emoji']} Plan [1/3]  Ctrl+O",
-                style=f"{styles['strong']} {colors['info']}",
+            Text(text="Working", style=f"{styles['strong']} {colors['accent']}").append(
+                text=" (model) 3s", style=f"not bold {styles['secondary']}",
             ),
-            Text(text=f"   1. {symbols['plan_done']} Read", style=colors["success"]),
-            Text(text=f"   2. {symbols['plan_active']} Update", style=colors["info"]),
-            Text(text=f"   3. {symbols['plan_pending']} Test", style=styles["secondary"]),
+            *working_rows,
         ),
     ]
     output = StringIO()
@@ -186,24 +210,27 @@ def render_theme_preview(
         width=width, color_system="truecolor",
     )
     rows = []
+    middle_width = column_width
+
+    if columns == 3:
+        middle_width = min(column_width, max(
+            console.measure(renderable=samples[index]).maximum for index in (1, 4)
+        ))
 
     for start in range(0, len(samples), columns):
-        grid = Table.grid(padding=(0, 1), expand=False)
+        grid = Table.grid(padding=(0, gap, 0, 0), expand=False)
         row_samples = samples[start : start + columns]
 
-        for index, sample in enumerate(row_samples):
-            cell_width = column_width
-
-            if columns == 3 and index == 1:
-                cell_width = min(column_width, console.measure(renderable=sample).maximum)
-
+        for index, _ in enumerate(row_samples):
+            cell_width = middle_width if index == 1 and len(row_samples) == 3 else column_width
             grid.add_column(width=cell_width, overflow="crop", no_wrap=True)
 
         grid.add_row(*row_samples)
         rows.append(grid)
 
-        if columns >= 3 and start + columns < len(samples):
+        if start + columns < len(samples):
             rows.append(Text(text=""))
 
-    console.print(Group(*rows))
+    style = f"{colors['fg_primary']} on {colors['bg_output']}" if paint_background else None
+    console.print(Group(*rows), style=style)
     return output.getvalue()

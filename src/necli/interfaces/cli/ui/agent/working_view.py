@@ -8,13 +8,13 @@ from typing import Any
 from rich.console import Group
 from rich.text import Text
 
+from necli.core.models.usage import cache_read_part, usage_parts
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.core.models.usage import cache_read_part, usage_parts
+from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.formatting import format_tokens as _fmt_tokens
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.text_layout import clip_visible
 
 _FINISH_WORKED = "worked"

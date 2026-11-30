@@ -57,7 +57,7 @@ def format_tool_tokens(
         tool_name = call.tool_name
         args = call.args
 
-    if tool_name in ("docx", "pptx"):
+    if tool_name == "docx":
         if str(args.get("action", "")).lower() == "inspect":
             read_tools.add(tool_name)
         else:
@@ -186,7 +186,7 @@ def compact_title_text(
     if is_background_shell:
         display_name = display_name.split(" ", 1)[-1]
 
-    if tool_name in ("docx", "pptx"):
+    if tool_name == "docx":
         action = str(args.get("action", "")).strip().title()
 
         if action:
@@ -358,7 +358,7 @@ def compact_summary_line(
 
         return ""
 
-    if tool_name in ("docx", "pptx"):
+    if tool_name == "docx":
         action = str(args.get("action", "")).lower()
 
         if action == "inspect":
@@ -378,10 +378,7 @@ def compact_summary_line(
             if topic:
                 return str(topic)
 
-            if tool_name == "docx":
-                return ui.localization.t(key="compact.blocks_label")
-
-            return ui.localization.t(key="compact.operations")
+            return ui.localization.t(key="compact.blocks_label")
 
         if result is not None:
             out = (result.output or "").strip()
@@ -398,10 +395,7 @@ def compact_summary_line(
             return ""
 
         if action == "edit":
-            if tool_name == "docx":
-                ops = args.get("ops")
-            else:
-                ops = args.get("operations")
+            ops = args.get("ops")
 
             if isinstance(ops, list):
                 return ui.localization.t(key="compact.ops_n", n=len(ops))

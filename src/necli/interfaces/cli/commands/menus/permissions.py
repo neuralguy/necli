@@ -3,8 +3,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
+from necli.core.ports.frontend_settings import (
+    PermissionDecisionValue,
+    PermissionScope,
+    PermissionSettings,
+)
 from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line
-from necli.core.ports.frontend_settings import PermissionDecisionValue, PermissionScope, PermissionSettings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 
 if TYPE_CHECKING:

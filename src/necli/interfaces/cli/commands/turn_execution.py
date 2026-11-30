@@ -29,7 +29,7 @@ from necli.interfaces.cli.commands.maintenance_tasks import (
     _schedule_recap_output,
 )
 from necli.interfaces.cli.commands.mentor import MentorEvaluation
-from necli.interfaces.cli.commands.mentor_review import _clear_mentor, _evaluate_completed_mentor
+from necli.interfaces.cli.commands.mentor_review import _evaluate_completed_mentor
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
@@ -269,7 +269,7 @@ async def _run_turn(
             state.background_resume_blocked = not agent_run.context.waiting_for_background
 
             if agent_run.context.waiting_for_background:
-                _set_activity_status(state=state, status="working")
+                _set_activity_status(state=state, status="waiting")
             else:
                 _set_activity_status(state=state, status="done")
 
@@ -292,6 +292,10 @@ async def _run_turn(
     except Exception as exc:
         _set_activity_status(state=state, status="idle")
         _diagnose(state=state, level="error", event_name="terminal.turn_failed", message="Interactive turn failed", error=exc)
+
+        if tg_bridge is not None:
+            tg_bridge.report_turn_failure(error=exc)
+
         if state.shell is not None:
             state.shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=theme_color(role="error", settings=state.frontend_services.settings)))
     finally:
@@ -429,13 +433,12 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
 
         if cancelled:
             state.background_resume_blocked = True
-            _clear_mentor(state=state)
             _set_activity_status(state=state, status="idle")
         else:
             state.background_resume_blocked = not agent_run.context.waiting_for_background
 
             if agent_run.context.waiting_for_background:
-                _set_activity_status(state=state, status="working")
+                _set_activity_status(state=state, status="waiting")
             else:
                 _set_activity_status(state=state, status="done")
 
@@ -451,6 +454,10 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
         resume_failed = True
         state.background_resume_blocked = True
         _diagnose(state=state, level="error", event_name="terminal.resume_failed", message="Background-resume turn failed", error=exc)
+
+        if tg_bridge is not None:
+            tg_bridge.report_turn_failure(error=exc)
+
         if state.shell is not None:
             state.shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=theme_color(role="error", settings=state.frontend_services.settings)))
         _set_activity_status(state=state, status="idle")

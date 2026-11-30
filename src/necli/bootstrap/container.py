@@ -1,40 +1,44 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from necli.application.agent.dependencies import RunToolServicesFactory
 from necli.application.agent.headless_services import CallbackDelivery, unrecorded_continuation
-from necli.core.models.agent import AgentMode, ModelSelection
 from necli.application.agent.runner import AgentRun
 from necli.application.agent.runtime import AgentRuntime
-from necli.application.agent.dependencies import RunToolServicesFactory
-from necli.application.frontend.dependencies import FrontendServices, ModelChangedCallback, ModeChangedCallback
-from necli.application.integrations.service import IntegrationService
-from necli.application.providers.service import ProviderService
-from necli.application.tools.service import ToolService
-from necli.core.ports.settings import SettingsPort
-from necli.bootstrap.frontend import create_frontend_runtime
 from necli.application.conversation import ApiSession
+from necli.application.frontend.dependencies import (
+    FrontendServices,
+    ModeChangedCallback,
+    ModelChangedCallback,
+)
+from necli.application.integrations.service import IntegrationService
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
-from necli.application.sessions.session import Session
+from necli.application.providers.service import ProviderService
 from necli.application.sessions.service import SessionService
+from necli.application.sessions.session import Session
+from necli.application.tools.service import ToolService
+from necli.bootstrap.frontend import create_frontend_runtime
 from necli.bootstrap.planning import create_plan_service
-from necli.infrastructure.observability.event_telemetry import TypedEventTelemetry
-from necli.infrastructure.git import GitRepository as GitRepositoryAdapter
-from necli.infrastructure.configuration.frontend import PinnedSessionsAdapter
 from necli.bootstrap.presets import create_preset_service
-from necli.core.ports.frontend_settings import PermissionSettings
-from necli.infrastructure.providers.pricing import FrontendModelStatistics
 from necli.bootstrap.skills import create_skill_service
-from necli.infrastructure.plugins import FilesystemPluginManager
+from necli.core.models.agent import AgentMode, ModelSelection
 from necli.core.ports.events import CompositeEventSink, EventSink
-from necli.core.ports.permission import PermissionPolicy
+from necli.core.ports.frontend_settings import PermissionSettings
 from necli.core.ports.hooks import HookPort
 from necli.core.ports.interaction import UserInteractionPort
 from necli.core.ports.model import ModelConversation
+from necli.core.ports.permission import PermissionPolicy
 from necli.core.ports.session_notes import SessionNotesRepository
+from necli.core.ports.settings import SettingsPort
 from necli.core.ports.skills import SkillRepository
 from necli.core.ports.tokens import TokenCounter
 from necli.core.ports.workspace import FileStateReader
+from necli.infrastructure.configuration.frontend import PinnedSessionsAdapter
+from necli.infrastructure.git import GitRepository as GitRepositoryAdapter
+from necli.infrastructure.observability.event_telemetry import TypedEventTelemetry
+from necli.infrastructure.plugins import FilesystemPluginManager
+from necli.infrastructure.providers.pricing import FrontendModelStatistics
 from necli.infrastructure.tools.runtime.result_cache import ResultCache
 
 

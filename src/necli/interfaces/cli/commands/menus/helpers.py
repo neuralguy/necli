@@ -6,6 +6,7 @@ from necli.application.frontend.dependencies import FrontendServices
 from necli.application.model_routes import ModelRouteResolver
 from necli.core.models.providers import ModelConfigurationView
 from necli.interfaces.cli.commands.menus._style import card_menu
+from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.menu import select_api_model_menu
 from necli.interfaces.cli.ui.provider_usage import format_provider_usage
@@ -196,6 +197,19 @@ async def helpers_interactive(*, services: FrontendServices, ui: UiDependencies,
                 }
             )
 
+        transcription_key_index = len(items)
+        transcription_key = services.settings.get(key="groq_transcription_api_key", default="")
+        status = "helpers.transcription_unset"
+
+        if transcription_key:
+            status = "helpers.transcription_configured"
+
+        items.append({
+            "label": tr(key="helpers.transcription"),
+            "hint": tr(key="helpers.transcription_hint"),
+            "badge": tr(key=status),
+        })
+
         choice = await card_menu(
             current=cursor,
             items=items,
@@ -217,5 +231,15 @@ async def helpers_interactive(*, services: FrontendServices, ui: UiDependencies,
             await _choose_route(services=services, kind="image", ui=ui, shell=shell)
         elif choice == 2:
             await _choose_image_mode(services=services, ui=ui, shell=shell)
+        elif choice == transcription_key_index:
+            value = await overlays.ask_text(label=tr(key="helpers.transcription_key"), password=True, ui=ui, shell=shell)
+
+            if value is not None and value.strip():
+                value = value.strip()
+
+                if value.casefold() == "off":
+                    value = ""
+
+                services.settings.set_value(key="groq_transcription_api_key", value=value)
         else:
             await _choose_action_route(services=services, action=HELPER_ACTIONS[choice - 3], ui=ui, shell=shell)

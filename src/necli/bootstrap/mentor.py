@@ -5,14 +5,14 @@ from pathlib import Path
 from uuid import uuid4
 
 from necli.application.agent.subagents.control import SubagentControl
-from necli.infrastructure.subagents.progress import ProgressStoreFactory
 from necli.application.agent.subagents.scheduler import subagent_budgets
-from necli.interfaces.cli.commands.mentor import MentorSession, _MentorRunner
-from necli.bootstrap.subagents import make_subagent_worker_resources
-from necli.resources.prompts.mentor import MENTOR_SYSTEM_PROMPT
-from necli.core.ports.events import NullEventSink
 from necli.bootstrap.prompts import build_subagent_system_extension
+from necli.bootstrap.subagents import make_subagent_worker_resources
+from necli.core.ports.events import NullEventSink
+from necli.infrastructure.subagents.progress import ProgressStoreFactory
 from necli.infrastructure.tools.shell import SUBAGENT_FOREGROUND_TIMEOUT_SECONDS
+from necli.interfaces.cli.commands.mentor import MentorSession, _MentorRunner
+from necli.resources.prompts.mentor import MENTOR_SYSTEM_PROMPT
 
 
 def make_mentor_session_factory(

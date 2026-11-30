@@ -28,8 +28,8 @@ class Message:
         "synthetic",
         "timestamp",
         "tokens",
-        "tool_results",
         "tool_calls",
+        "tool_results",
         "usage",
     )
 

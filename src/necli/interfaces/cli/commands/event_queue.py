@@ -1,7 +1,7 @@
 import asyncio
 
-from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.core.models.telegram import IncomingMessage
+from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.ui.submissions import SUBMIT_BG_RESUME, SUBMIT_TG
 
 BACKGROUND_COMMAND = '\x00bg-resume'
@@ -15,6 +15,7 @@ def _queue_background_resume(state: InteractiveState) -> None:
 
     if (
         state.background_resume_blocked
+        or state.agent_run.context.hard_interrupted
         or not state.agent_run.context.waiting_for_background
         or not state.frontend_services.settings.get(key="background_autoresume", default=True)
         or not pending_finished
@@ -57,7 +58,8 @@ async def _tg_pump(state: InteractiveState, tg_bridge) -> None:
             queue_obj = getattr(state, "agent_queue", None)
 
             if queue_obj is not None:
-                queue_obj.submit_slash(text=TELEGRAM_ACTION_PREFIX + text.split(":", 1)[1])
+                action = text.split(":", 1)[1]
+                queue_obj.submit_slash(text=f"{TELEGRAM_ACTION_PREFIX}{action}", urgent=action == "stop_background")
 
             continue
 
@@ -84,11 +86,9 @@ async def _bg_pump(state: InteractiveState) -> None:
 
         await event.wait()
 
-        queue = getattr(state, "agent_queue", None)
-
         if (
             state.background_resume_blocked
-            or (queue is not None and queue.busy)
+            or state.agent_run.context.hard_interrupted
             or not state.agent_run.context.waiting_for_background
             or not state.frontend_services.settings.get(key="background_autoresume", default=True)
             or not background.has_pending_finished()

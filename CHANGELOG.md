@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.43.0] — 2026-11-30
+
+### Added
+
+- Cross-platform `install.py` bootstraps uv when needed, synchronizes locked dependencies, and installs the `necli` command on the user PATH
+- Voice dictation in the terminal on Linux and Windows and transcription of Telegram voice messages share a Groq API key
+- MCP servers can connect over Streamable HTTP with optional headers, in addition to stdio
+- Theme design skill, the bundled Moss Paper and Observatory themes in dark and light variants, and `necli theme-check` for theme validation and SVG previews
+- ChatGPT OAuth accounts support a dedicated proxy
+
+### Changed
+
+- First launch asks for language and theme. Provider and model setup is available afterward through `/api` and `/models`
+- Telegram updates task status, retry notifications, plan previews, compression confirmations, and remote controls. Results from Telegram input are delivered at the end of the chat
+- Workflow displays use scenario names, and referenced files are labeled as already included in model requests
+- Refreshed the English and Russian README and kept development files out of the release tree
+- Sequential model routers start each request with the last working route and cycle through the configured routes on failure. If no route is available after one pass, the router returns an error without retrying the circuit
+
+### Fixed
+
+- Improved DOCX saving and creation, table edits and compact reads, section handling, chart sizing, legends, and captions
+- Improved rendering of matrices and multiline LaTeX expressions, and restored terminal background changes on Windows
+- Fixed workflow results being lost on model switches, input while workflows are pending, and cancellation during mentor review
+- Fixed provider rejections of nested tool schemas. Whitespace checks remain local, and external MCP tools no longer force strict mode
+- Kept the terminal renderer unloaded in standalone Telegram and deferred importing the MCP SDK until a server connects
+- Fixed a race that could lose automatic continuation while a completed background command was being published
+
+### Removed
+
+- Removed the native PPTX engine and PowerPoint tooling, and dropped PyInstaller builds
+
 ## [3.42.0] — 2026-11-25
 
 ### Added

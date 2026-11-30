@@ -5,12 +5,12 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from necli.interfaces.cli.commands.menus.insights_reports import insights_reports_interactive
-from necli.infrastructure.persistence.insights_report import list_reports, write_report
-from necli.interfaces.shared.insights.renderer import render_html
 from necli.application.insights.service import generate_insights
-from necli.resources.prompts.insights import build_insights_prompt
+from necli.infrastructure.persistence.insights_report import list_reports, write_report
+from necli.interfaces.cli.commands.menus.insights_reports import insights_reports_interactive
 from necli.interfaces.cli.ui.dependencies import UiDependencies
+from necli.interfaces.shared.insights.renderer import render_html
+from necli.resources.prompts.insights import build_insights_prompt
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell

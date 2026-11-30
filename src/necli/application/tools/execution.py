@@ -4,7 +4,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any
 
-from necli.core.models.permission import PermissionDecision, PermissionRequest
+from necli.core.models.permission import PermissionRequest
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolResult
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.hooks import HookPort

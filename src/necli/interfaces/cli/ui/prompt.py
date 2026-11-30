@@ -483,20 +483,16 @@ class InputPrompt:
 
     def set_activity_status(self, status: str, session=None) -> None:
         """Update prompt session activity state and terminal title"""
-        if status not in ("idle", "working", "poll", "done"):
-            status = "idle"
-
         if session is not None:
             self.session = session
 
-        set_terminal_activity_status(status=status)
-
-        if self.session is not None:
-            if self._diagnostics is not None:
-                set_session_terminal_title(
-                    session=self.session, status=status,
-                    localization=self._localization, diagnostics=self._diagnostics,
-                )
+        if self.session is not None and self._diagnostics is not None:
+            set_session_terminal_title(
+                session=self.session, status=status,
+                localization=self._localization, diagnostics=self._diagnostics,
+            )
+        else:
+            set_terminal_activity_status(status=status)
 
     def _mode_prefix(self) -> str:
         """Return the display prefix for the active input mode"""

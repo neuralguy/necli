@@ -6,7 +6,10 @@ from rich.text import Text
 
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.interfaces.cli.ui.agent import plan_view
-from necli.interfaces.cli.ui.agent.projection_context import get_cli_projection, latex_converter_for_render
+from necli.interfaces.cli.ui.agent.projection_context import (
+    get_cli_projection,
+    latex_converter_for_render,
+)
 from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.dependencies import UiDependencies
@@ -106,37 +109,61 @@ def show_plan_update(*, plan, action="", focus_index=None):
             projection=projection, ui=_render_dependencies()[0],
         )
 from necli.application.workspace_context import get_working_dir, resolve_path
-from necli.interfaces.cli.ui.configuration.legacy_read import is_block_full_for_render as is_block_full
-from necli.interfaces.cli.ui.configuration.i18n import plural as _plural
-from necli.interfaces.cli.ui.configuration.i18n import t as _i18n
-from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown, inline_md, is_markdown_block
-from necli.interfaces.cli.ui.formatting import escape_md_underscores, format_tokens, latex_to_unicode
-from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP, highlight_lines
-from necli.interfaces.cli.ui.text_layout import visible_width
-from necli.interfaces.cli.ui.text_styles import styled_count_text
 from necli.interfaces.cli.ui.agent.renderer_primitives import (
     HiddenLines,
-    create_background_row as _create_background_row,
     limit_tool_output,
     tool_summary_prefix,
+)
+from necli.interfaces.cli.ui.agent.renderer_primitives import (
+    create_background_row as _create_background_row,
+)
+from necli.interfaces.cli.ui.agent.renderer_primitives import (
     wrap_styled_text as _wrap_styled_text,
 )
 from necli.interfaces.cli.ui.agent.tool_read_model import (
     format_path_for_title as _format_path_for_title,
+)
+from necli.interfaces.cli.ui.agent.tool_read_model import (
     prepare_display_args,
-    relative_display_path as _relative_display_path,
     tool_title_arg,
+)
+from necli.interfaces.cli.ui.agent.tool_read_model import (
+    relative_display_path as _relative_display_path,
 )
 from necli.interfaces.cli.ui.agent.tool_renderer import (
     compact_summary_line as _compact_summary_line,
+)
+from necli.interfaces.cli.ui.agent.tool_renderer import (
     compact_title_text as _compact_title_text,
+)
+from necli.interfaces.cli.ui.agent.tool_renderer import (
     file_link_style as _renderer_file_link_style,
+)
+from necli.interfaces.cli.ui.agent.tool_renderer import (
     format_elapsed as _renderer_format_elapsed,
+)
+from necli.interfaces.cli.ui.agent.tool_renderer import (
     format_tool_tokens as _renderer_format_tokens,
+)
+from necli.interfaces.cli.ui.agent.tool_renderer import (
     tasks_preview,
 )
+from necli.interfaces.cli.ui.configuration.i18n import plural as _plural
+from necli.interfaces.cli.ui.configuration.i18n import t as _i18n
+from necli.interfaces.cli.ui.configuration.legacy_read import (
+    is_block_full_for_render as is_block_full,
+)
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.formatting import (
+    escape_md_underscores,
+    format_tokens,
+    latex_to_unicode,
+)
+from necli.interfaces.cli.ui.syntax import EXT_LEXER_MAP, highlight_lines
+from necli.interfaces.cli.ui.text_layout import visible_width
+from necli.interfaces.cli.ui.text_styles import styled_count_text
 
 
 def _store_tool(call, result, subtitle: str = "") -> None:
@@ -1460,7 +1487,7 @@ def _format_read_info(call: ToolCall, result: ToolResult) -> tuple[str, str] | N
 def render_md_panel(text: str, subtitle: str = "", message_num: int = 0):
     """Render and store one assistant Markdown response"""
     _store_assistant(text=text, subtitle=subtitle, message_num=message_num)
-    text = latex_to_unicode(text=text, convert_fragment=latex_converter_for_render())
+    text = latex_to_unicode(text=text, convert_fragment=latex_converter_for_render(), markdown=True)
     md = ResponseMarkdown(
         escape_md_underscores(text=text)
     )

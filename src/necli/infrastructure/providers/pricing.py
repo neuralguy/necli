@@ -1,5 +1,5 @@
-from necli.infrastructure.providers.model_catalog import MODEL_DEFINITIONS, get_pricing
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.infrastructure.providers.model_catalog import MODEL_DEFINITIONS, get_pricing
 
 
 class ModelPricingCatalog:

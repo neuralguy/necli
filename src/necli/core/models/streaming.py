@@ -1,9 +1,8 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Mapping
-
-from necli.core.models.events import AgentEvent
 
 from necli.core.models.agent import TokenUsage
+from necli.core.models.events import AgentEvent
 from necli.core.models.messages import ModelMessage
 
 

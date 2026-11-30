@@ -6,9 +6,9 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from contextvars import ContextVar
-from collections.abc import Callable, Iterator
 from traceback import format_exception
 from typing import Any, Literal
 
@@ -17,34 +17,42 @@ from rich.text import Text
 from wcwidth import strip_sequences
 
 import necli.interfaces.cli.ui.agent.tool_view as tool_view
-from necli.core.models.planning import Plan, PlanStep, StepStatus
-from necli.core.models.archive import ArchivedMapping
-from necli.core.models.session import ArchivedMessage, Message
-from necli.interfaces.cli.ui.agent.plan_view import render_plan_panel
-from necli.application.sessions.transcript import message_tool_calls, pair_tool_results, parse_tool_results
-from necli.interfaces.cli.ui.agent.working_view import _finished_header
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.core.ports.diagnostics import DiagnosticSink
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui.configuration.themes import t as theme
-from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style
 from necli.application.sessions.session import Session
-from necli.interfaces.shared.time import format_local
+from necli.application.sessions.transcript import (
+    message_tool_calls,
+    pair_tool_results,
+    parse_tool_results,
+)
+from necli.core.models.archive import ArchivedMapping
+from necli.core.models.planning import Plan, PlanStep, StepStatus
+from necli.core.models.session import ArchivedMessage, Message
 from necli.core.models.tools import ToolCall, ToolResult
+from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.agent.markdown import ResponseMarkdown
+from necli.interfaces.cli.ui.agent.plan_view import render_plan_panel
+from necli.interfaces.cli.ui.agent.projection_context import (
+    CliAgentProjection,
+    get_cli_projection,
+    use_cli_projection,
+)
 from necli.interfaces.cli.ui.agent.render_store import (
     RenderItem,
     RenderStore,
     deserialize_tool_call,
     deserialize_tool_result,
 )
+from necli.interfaces.cli.ui.agent.shell_scope import get_shell
 from necli.interfaces.cli.ui.agent.stream_view import render_reasoning_panel
+from necli.interfaces.cli.ui.agent.working_view import _finished_header
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style
+from necli.interfaces.cli.ui.configuration.themes import t as theme
 from necli.interfaces.cli.ui.formatting import format_tokens
 from necli.interfaces.cli.ui.prompt import separator_fragments
-from necli.interfaces.cli.ui.agent.shell_scope import get_shell
-from necli.interfaces.cli.ui.agent.projection_context import CliAgentProjection, get_cli_projection, use_cli_projection
 from necli.interfaces.cli.ui.terminal import color_system_for, detect_color_depth
 from necli.interfaces.cli.ui.text_layout import visible_width
+from necli.interfaces.shared.time import format_local
 
 
 class _StaticWriter:
@@ -254,10 +262,13 @@ def replay(store: RenderStore, *, expand: bool = False, max_chars: int | None = 
 
 async def replay_async(
     store: RenderStore, *, expand: bool = False, max_chars: int | None = None,
-    batch_size: int = 8, batch_ms: float = 25.0,
+    batch_size: int = 8, batch_ms: float = 25.0, redraw: bool = False,
 ) -> None:
-    """Yield between rendering batches and emit only the selected history"""
-    if not store.items:
+    """Yield between batches and optionally replace the terminal output with the replay"""
+    if redraw and max_chars is None:
+        raise ValueError("redraw requires a bounded history replay")
+
+    if not store.items and not redraw:
         return
     if batch_size < 1 or batch_ms <= 0:
         raise ValueError("replay batch limits must be positive")
@@ -276,13 +287,15 @@ async def replay_async(
             for text in _render_tail(store=store, max_chars=max_chars):
                 parts.append(text)
 
-                if len(parts) % batch_size == 0 or (time.perf_counter() - started) * 1000 >= batch_ms:
+                if not redraw and (len(parts) % batch_size == 0 or (time.perf_counter() - started) * 1000 >= batch_ms):
                     await asyncio.sleep(0)
                     started = time.perf_counter()
 
             close = _open_sink()
 
             try:
+                if redraw:
+                    clear_terminal()
                 _write_tail(parts=parts, omitted=total - len(parts))
                 _out().print()
             finally:
@@ -602,7 +615,7 @@ def print_session_history(
 
 async def print_session_history_async(
     session: Session, store: RenderStore | None = None,
-    *, projection: CliAgentProjection | None = None, start_index: int | None | Literal["tail"] = 0,
+    *, projection: CliAgentProjection | None = None, start_index: int | Literal["tail"] | None = 0,
 ) -> RenderStore:
     """Restore selected dialogue or clear replay state without printing history"""
     if start_index is None:

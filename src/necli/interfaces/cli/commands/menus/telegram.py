@@ -12,8 +12,8 @@ from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.settings import SettingsPort
 from necli.interfaces.cli.commands.menus._style import CardMenu, card_menu, confirm_delete
 from necli.interfaces.cli.ui import overlays
-from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.configuration.themes import t
+from necli.interfaces.cli.ui.dependencies import UiDependencies
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell

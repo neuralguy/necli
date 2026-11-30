@@ -137,8 +137,8 @@ async def show_sessions(*, bridge: TelegramBridge, state: TelegramMenuState, ser
     await bridge.send_immediate(text=text, reply_markup=keyboard)
 
 
-async def _search_sessions(*, action: str, generation: str, cb, bridge: TelegramBridge, state: TelegramMenuState, services: FrontendServices, localization: Localization) -> None:
-    """Read a title fragment or local activity date and refresh the originating catalog"""
+async def _search_sessions(*, action: str, generation: str, bridge: TelegramBridge, state: TelegramMenuState, services: FrontendServices, localization: Localization) -> None:
+    """Read a title fragment or local activity date and send the filtered catalog"""
     while state.session_generation == generation:
         value = await ask_value(hint_html=localization.t(key=f"tgm.sessions_{action}_prompt"), bridge=bridge, state=state, localization=localization)
 
@@ -159,8 +159,9 @@ async def _search_sessions(*, action: str, generation: str, cb, bridge: Telegram
                 await bridge.send_immediate(text=localization.t(key="tgm.sessions_date_invalid"))
                 continue
 
+        state.session_generation = secrets.token_hex(8)
         text, keyboard = _session_page(state=state, page=0, services=services, localization=localization)
-        await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=keyboard)
+        await bridge.send_immediate(text=text, reply_markup=keyboard)
         return
 
 
@@ -176,7 +177,7 @@ async def handle_session_callback(*, data: str, cb, bridge: TelegramBridge, stat
     index = int(number)
 
     if action in ("title", "date"):
-        state.spawn(coro=_search_sessions(action=action, generation=state.session_generation, cb=cb, bridge=bridge, state=state, services=services, localization=localization))
+        state.spawn(coro=_search_sessions(action=action, generation=state.session_generation, bridge=bridge, state=state, services=services, localization=localization))
         await bridge.answer_callback(callback_query=cb)
         return
 

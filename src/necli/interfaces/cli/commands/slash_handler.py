@@ -7,33 +7,33 @@ from rich.console import Console
 from rich.markup import escape
 from rich.text import Text
 
-from necli.application.agent.lifecycle_operations import stop_background_subagent_tasks
-from necli.core.models.agent import UserRequest
-from necli.core.models.streaming import ModelRetryScheduled
-from necli.application.agent.requests import AgentRunRequest
 from necli.application.agent.interactive_lifecycle import LiveDelivery
 from necli.application.agent.interactive_services import recorded_continuation
+from necli.application.agent.lifecycle_operations import stop_background_subagent_tasks
 from necli.application.agent.main_lifecycle import start_working_round
+from necli.application.agent.requests import AgentRunRequest
 from necli.application.agent.working import finish_working_round
 from necli.application.history_mapper import restore_api_session_history
+from necli.application.prompts.runtime_events import format_runtime_event
+from necli.application.sessions.compression import CompressionService
+from necli.core.models.agent import UserRequest
+from necli.core.models.streaming import ModelRetryScheduled
+from necli.interfaces.cli.commands.activity_display import _busy
+from necli.interfaces.cli.commands.agent_presentation import (
+    create_run_presenter,
+    restore_session_plan,
+)
+from necli.interfaces.cli.commands.definitions.contracts import SlashResult
 from necli.interfaces.cli.commands.helpers import (
     _build_welcome_panel,
     _print_response_separator,
     _run_with_interrupt,
 )
-from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.commands.history_display import choose_history_start
-from necli.interfaces.cli.commands.activity_display import _busy
 from necli.interfaces.cli.commands.mentor_review import _clear_mentor
-from necli.interfaces.cli.commands.definitions.contracts import SlashResult
-from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
-from necli.interfaces.cli.ui.configuration.themes import t
-from necli.resources.prompts.session import REFLECT_PROMPT
-from necli.application.prompts.runtime_events import format_runtime_event
-from necli.application.sessions.compression import CompressionService
+from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.ui.agent.mentor_view import MentorView
 from necli.interfaces.cli.ui.agent.plan_view import reset_plan_panel
-from necli.interfaces.cli.commands.agent_presentation import create_run_presenter, restore_session_plan
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.agent.replay import (
     clear_terminal,
@@ -41,9 +41,11 @@ from necli.interfaces.cli.ui.agent.replay import (
     print_session_history,
     print_session_history_async,
 )
+from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.shell import Shell
-from necli.interfaces.shared.localization import Localization
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
+from necli.interfaces.shared.localization import Localization
+from necli.resources.prompts.session import REFLECT_PROMPT
 
 
 def _diagnose(

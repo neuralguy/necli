@@ -1184,8 +1184,19 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
     new_chart_wbs = []
 
     def embed_chart(chart):
+        """Embed an editable chart using the requested drawing dimensions in pixels"""
         if not isinstance(chart, dict) or "categories" not in chart or "series" not in chart:
             raise ValueError("chart requires categories and series")
+
+        try:
+            width_px = float(chart.get("widthPx", 576))
+            height_px = float(chart.get("heightPx", 336))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("chart widthPx/heightPx must be finite positive numbers") from exc
+
+        if not all(math.isfinite(size * EMU_PER_PX) and size > 0 for size in (width_px, height_px)):
+            raise ValueError("chart widthPx/heightPx must be finite positive numbers")
+
         n = 1
         while f"word/charts/chart{n}.xml" in zf.namelist() or any(
             p["path"] == f"word/charts/chart{n}.xml" for p in new_chart_parts
@@ -1225,7 +1236,7 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
         next_drawing_id[0] += 1
         return (
             '<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
-            '<wp:extent cx="5486400" cy="3200400"/>'
+            f'<wp:extent cx="{max(1, round(width_px * EMU_PER_PX))}" cy="{max(1, round(height_px * EMU_PER_PX))}"/>'
             f'<wp:docPr id="{doc_pr_id}" name="Chart {doc_pr_id}"/>'
             '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
             '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
@@ -1363,6 +1374,9 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
     ):
         if options.get(key) is not None:
             plan_header_footer(kind, options[key], None, t)
+
+    # Match default header/footer references, including references with no explicit type
+    default_refs = re.findall(r'''<w:(?:header|footer)Reference\b(?![^>]*\bw:type\s*=\s*['"](?:first|even)['"])[^>]*/>''', trailing_sect + "".join(hf_ref_tags))
 
     numbering_path = "word/numbering.xml"
     numbering_out = None
@@ -1687,8 +1701,17 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 }
             )
 
+    grouped_shells = {
+        b.docx_index: b.sdt_shell
+        for b in parsed.blocks
+        if b.sdt_shell and "group" in b.sdt_shell
+    }
+    active_shell = None
     parts = []
     for i, fb in enumerate(final_blocks):
+        source_index = fb.get("sourceIndex", fb.get("docxIndex"))
+        shell = grouped_shells.get(fb.get("sdtAnchor", source_index))
+
         if fb["kind"] == "original":
             index = fb.get("docxIndex")
             if not isinstance(index, int) or isinstance(index, bool) or index not in visible_order:
@@ -1704,6 +1727,12 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 xml = blk.sdt_shell["openXml"] + xml + blk.sdt_shell["closeXml"]
         elif fb["kind"] == "xml":
             xml = fb["xml"]
+        elif fb["kind"] == "sectionBreak":
+            settings = fb["section"]
+            section = apply_section_settings(sect_pr_xml="<w:sectPr/>", s=settings)
+            section = _apply_title_pg(sect_pr_xml=section, on=settings.get("titlePg", False))
+            section = section.replace("<w:sectPr>", f"<w:sectPr>{''.join(default_refs)}", 1)
+            xml = f"<w:p><w:pPr>{section}</w:pPr></w:p>"
         elif fb["kind"] == "chart":
             xml = embed_chart(fb["chart"])
         elif fb["kind"] == "image":
@@ -1750,7 +1779,22 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                     xml = xml[:start] + f'<w:{rev_kind}{attrs}>' + body + f'</w:{rev_kind}>' + xml[end:]
                 else:
                     raise ValueError('revision requires a paragraph or an existing revision wrapper')
+        if shell is not None and source_index in grouped_shells:
+            xml = elements[source_index]["sdtBeforeXml"] + xml
+
+        if shell is not active_shell:
+            if active_shell is not None:
+                parts[-1] += active_shell["closeXml"]
+
+            if shell is not None:
+                xml = shell["openXml"] + xml
+
+            active_shell = shell
+
         parts.append(xml)
+
+    if active_shell is not None:
+        parts[-1] += active_shell["closeXml"]
 
     hidden_inserted = 0
     for block in parsed.blocks:
@@ -1768,8 +1812,9 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                         options["pgNumType"].get("fmt"),
                         options["pgNumType"].get("start"),
                     )
-                if options.get("titlePg") is not None:
-                    xml = _apply_title_pg(xml, options["titlePg"])
+                title_pg = (options.get("section") or {}).get("titlePg", options.get("titlePg"))
+                if title_pg is not None:
+                    xml = _apply_title_pg(sect_pr_xml=xml, on=title_pg)
                 if hf_ref_tags:
                     xml = re.sub(r'<w:sectPr([^>]*)/\s*>', r'<w:sectPr\1></w:sectPr>', xml, count=1)
                     xml = re.sub(
@@ -1777,7 +1822,8 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                     )
             position = len(parts)
             for index, fb in enumerate(final_blocks):
-                if fb.get("kind") == "original" and fb["docxIndex"] > block.docx_index:
+                source_index = fb.get("sourceIndex", fb.get("docxIndex"))
+                if source_index is not None and source_index > block.docx_index:
                     position = index + hidden_inserted
                     break
             parts.insert(position, xml)

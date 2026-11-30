@@ -14,6 +14,7 @@ from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.core.ports.tools import DynamicToolSource
 from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.configuration.mcp import validate_server
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 MCP_TOOL_PREFIX = "mcp__"
@@ -173,38 +174,42 @@ class MCPManager:
         aclose) выполняются ВНУТРИ _server_task — в той же задаче, что вошла в
         контекст, как того требуют anyio cancel scopes.
         """
-        cfg = server.config
-        transport = cfg.get("transport", "stdio")
-        if transport != "stdio":
-            raise NotImplementedError(
-                f"transport '{transport}' not supported yet (only stdio)"
-            )
-        if not cfg.get("command"):
-            raise ValueError("server config missing 'command'")
+        validate_server(cfg=server.config)
 
         ready: asyncio.Future = asyncio.get_event_loop().create_future()
         server._cmd_queue = asyncio.Queue()
         server._close_event = asyncio.Event()
         server._task = asyncio.ensure_future(self._server_task(server, ready))
-        # Дожидаемся результата входа в контекст (исключение пробросится сюда).
-        await ready
+
+        try:
+            await ready
+        except asyncio.CancelledError:
+            server._task.cancel()
+            await asyncio.gather(server._task, return_exceptions=True)
+            raise
 
     async def _server_task(self, server: MCPServer, ready: asyncio.Future) -> None:
         """Own the MCP session from connection through command handling and cleanup"""
         stack = AsyncExitStack()
 
         try:
-            from mcp import ClientSession, StdioServerParameters
-            from mcp.client.stdio import stdio_client
+            import mcp
+            from mcp.client import stdio, streamable_http
 
             cfg = server.config
-            params = StdioServerParameters(
-                command=cfg.get("command"),
-                args=cfg.get("args", []),
-                env=cfg.get("env") or None,
-            )
-            read, write = await stack.enter_async_context(stdio_client(server=params))
-            session = await stack.enter_async_context(ClientSession(read_stream=read, write_stream=write))
+
+            if cfg.get("transport", "stdio") == "http":
+                client = await stack.enter_async_context(streamable_http.create_mcp_http_client(headers=cfg.get("headers")))
+                transport = streamable_http.streamable_http_client(url=cfg["url"], http_client=client)
+            else:
+                transport = stdio.stdio_client(server=mcp.StdioServerParameters(
+                    command=cfg["command"],
+                    args=cfg.get("args", []),
+                    env=cfg.get("env") or None,
+                ))
+
+            read, write = await stack.enter_async_context(transport)
+            session = await stack.enter_async_context(mcp.ClientSession(read_stream=read, write_stream=write))
             await session.initialize()
             tools_resp = await session.list_tools()
             server._exit_stack = stack
@@ -220,6 +225,9 @@ class MCPManager:
             ]
             if not ready.done():
                 ready.set_result(None)
+        except asyncio.CancelledError:
+            await stack.aclose()
+            raise
         except Exception as e:
             # Вход в контекст провалился — закрываем то, что успели открыть,
             # в этой же задаче, и сообщаем об ошибке инициатору.

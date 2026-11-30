@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator, Any
+from typing import Any
 
 from necli.core.ports.settings import SettingsPort
 from necli.interfaces.cli.ui.configuration.settings import UIConfig

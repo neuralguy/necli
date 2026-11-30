@@ -6,8 +6,8 @@ from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 
 from necli.application.model_request_scope import model_request_scope
-from necli.core.models.agent_exceptions import TurnStateError
 from necli.core.models.agent import TokenUsage, TurnResult, TurnState
+from necli.core.models.agent_exceptions import TurnStateError
 
 _ALLOWED_TRANSITIONS = {
     TurnState.CREATED: {TurnState.PREPARING},

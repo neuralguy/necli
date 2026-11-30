@@ -1,0 +1,112 @@
+extend = "builtin:base.toml"
+
+[borders]
+welcome = "DOUBLE"
+notice = "ROUNDED"
+markdown_table = "MINIMAL_DOUBLE_HEAD"
+
+[spacing]
+menu_column_gap = 3
+
+[symbols]
+prompt = "❯"
+input_edge = "▏"
+progress_filled = "▰"
+progress_empty = "▱"
+
+[menu_icons]
+cursor = "❯"
+
+[styles]
+thought = "italic {dim_alt}"
+inline_code = "{info} on {bg_code}"
+maintenance = "italic {dim_text}"
+
+[markdown_styles]
+h1 = "bold underline {accent}"
+h2 = "bold {accent}"
+block_quote = "italic {dim_alt}"
+link = "underline {info}"
+link_url = "underline {info}"
+"table.header" = "bold {accent}"
+
+[terminal_styles]
+arrow = "bold {accent}"
+mode = "bold {accent}"
+"completion-menu" = "bg:{bg_code} noinherit"
+"completion-menu.completion" = "{fg_primary} bg:{bg_code} noinherit"
+"completion-menu.meta.completion" = "italic {dim_text} bg:{bg_code} noinherit"
+"completion-menu.completion.current" = "bold {fg_primary} bg:{bg_select} noinherit"
+"completion-menu.meta.completion.current" = "italic {dim_alt} bg:{bg_select} noinherit"
+"scrollbar.background" = "bg:{bg_code} noinherit"
+"scrollbar.button" = "bg:{accent} noinherit"
+
+[syntax.tokens]
+"Token.Comment" = "italic {dim_alt}"
+"Token.Name.Function" = "bold {accent}"
+"Token.Operator" = "{dim_text}"
+
+[tools.grep]
+color_role = "info"
+
+[tools.patch_file]
+color_role = "warning"
+
+[animation]
+shimmer_depth = 0.18
+
+[dark.colors]
+accent = "#b6ee31"
+success = "#73dc6d"
+warning = "#ffb655"
+error = "#ff8d70"
+info = "#ffa47e"
+subagent = "#bce1af"
+mentor = "#bce1af"
+mcp = "#bce1af"
+diff_meta = "#dfc17a"
+syntax_keyword = "#f1d963"
+syntax_decorator = "#ffa47e"
+muted = "#658b63"
+dim_text = "#a5bd9e"
+fg_primary = "#edf1dd"
+dim_alt = "#bdcea9"
+bar_filled = "#b6ee31"
+bg_code = "#142b1c"
+bg_input = "#1c321e"
+bg_output = "#091710"
+bg_select = "#2e4121"
+bg_thinking = "#172b20"
+bg_code_highlight = "#2b3f23"
+diff_del_fg = "#ff8d70"
+diff_del_bg = "#42241b"
+diff_add_fg = "#73dc6d"
+diff_add_bg = "#163a20"
+
+[light.colors]
+accent = "#304800"
+success = "#184520"
+warning = "#613200"
+error = "#791e19"
+info = "#732746"
+subagent = "#454515"
+mentor = "#454515"
+mcp = "#454515"
+diff_meta = "#544019"
+syntax_keyword = "#614000"
+syntax_decorator = "#732746"
+muted = "#696038"
+dim_text = "#413b24"
+fg_primary = "#221d13"
+dim_alt = "#3b341f"
+bar_filled = "#304800"
+bg_code = "#cfc092"
+bg_input = "#d6c799"
+bg_output = "#e8dfbf"
+bg_select = "#bbb47a"
+bg_thinking = "#ded1a9"
+bg_code_highlight = "#c3b681"
+diff_del_fg = "#791e19"
+diff_del_bg = "#dfb3a2"
+diff_add_fg = "#184520"
+diff_add_bg = "#bbca92"

@@ -1,6 +1,6 @@
-from necli.infrastructure.configuration import display, permissions, pinned
 from necli.core.ports.frontend_settings import PermissionDecisionValue, PermissionScope
 from necli.core.ports.settings import SettingsPort
+from necli.infrastructure.configuration import display, permissions, pinned
 
 
 class PermissionSettingsAdapter:

@@ -5,8 +5,8 @@ from traceback import format_exception
 from typing import TYPE_CHECKING
 
 from necli.core.models.update import UpdateInfo
-from necli.core.ports.update import UpdateService
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.update import UpdateService
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlays import select_menu
 

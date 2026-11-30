@@ -48,7 +48,6 @@ from necli.interfaces.cli.ui.text_layout import (
     visible_width,
 )
 
-
 _COMPLETION_MIN_COLUMNS = 8
 
 
@@ -401,7 +400,20 @@ class ShellLayoutMixin:
         ]
 
     def _line_fragments(self):
-        """Build the lower input frame with the recalled history position"""
+        """Build the lower input frame with dictation status or history position"""
+        if self.overlay is None:
+            status = self.dictation.status()
+
+            if status:
+                head = self.ui.settings.get(key="symbols.status_prefix")
+                width = max(1, self._width() - visible_width(s=head) - 1)
+                text = clip_visible(s=status, width=width, tail=self.ui.settings.get(key="symbols.ellipsis"))
+                return [
+                    ("class:frame", head),
+                    ("class:status", text),
+                    ("class:frame", " " + self.ui.settings.get(key="symbols.horizontal") * (width - visible_width(s=text))),
+                ]
+
         history_total = len(self.input_buffer._working_lines) - 1
 
         if (
@@ -782,6 +794,7 @@ class ShellLayoutMixin:
                 scroll_offsets=ScrollOffsets(top=1, bottom=1),
                 right_margins=[ScrollbarMargin(display_arrows=False)],
                 dont_extend_width=True,
+                dont_extend_height=True,
                 style="class:completion-menu",
                 z_index=10**8,
             ),

@@ -3,12 +3,13 @@ from __future__ import annotations
 import copy
 import json
 import threading
+from urllib.parse import urlsplit
 
 from necli.infrastructure.configuration._sync import set_enabled as _set_enabled
 from necli.infrastructure.configuration._sync import synchronized
-from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import BASE_DIR
+from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.plugins import FilesystemPluginManager
 
 MCP_FILE = BASE_DIR / "mcp_servers.json"
@@ -75,6 +76,33 @@ def get_server(server_id: str) -> dict | None:
     return None
 
 
+def validate_server(*, cfg: dict) -> None:
+    """Check the connection fields required by the selected transport"""
+    transport = cfg.get("transport", "stdio")
+
+    if transport == "stdio":
+        if not cfg.get("command"):
+            raise ValueError("MCP server config missing 'command'")
+    elif transport == "http":
+        url = cfg.get("url")
+
+        if not isinstance(url, str):
+            raise ValueError("MCP server needs an HTTP(S) URL")
+
+        endpoint = urlsplit(url=url)
+        _ = endpoint.port
+
+        if endpoint.scheme not in {"http", "https"} or not endpoint.hostname or endpoint.username is not None or endpoint.fragment:
+            raise ValueError("MCP server needs an HTTP(S) URL without credentials or a fragment")
+
+        headers = cfg.get("headers", {})
+
+        if not isinstance(headers, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in headers.items()):
+            raise ValueError("MCP HTTP headers must be an object with string values")
+    else:
+        raise ValueError(f"Unsupported MCP transport: {transport}")
+
+
 @synchronized(_LOCK)
 def add_server(cfg: dict) -> None:
     """Add or replace one supported server configuration"""
@@ -83,9 +111,9 @@ def add_server(cfg: dict) -> None:
     sid = cfg.get("id")
     if not sid:
         raise ValueError("server config must have 'id'")
-    transport = cfg.get("transport", "stdio")
-    if transport != "stdio":
-        raise ValueError(f"transport '{transport}' not supported yet (only 'stdio')")
+
+    validate_server(cfg=cfg)
+
     servers[:] = [s for s in servers if s.get("id") != sid]
     servers.append(copy.deepcopy(cfg))
     _save(data=data)

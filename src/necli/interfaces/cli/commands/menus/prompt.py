@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line
 from necli.core.models.prompts import UserPrompt
 from necli.core.ports.user_prompts import UserPromptRepository
+from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete, facts_line
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlays import ask_text
 from necli.interfaces.cli.ui.text_layout import clip_visible

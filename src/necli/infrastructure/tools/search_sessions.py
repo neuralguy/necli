@@ -98,7 +98,7 @@ TOOL = RegisteredTool(
         input_schema={
             "type": "object",
             "properties": {
-                "query": {"type": "string", "minLength": 1, "pattern": r"\S"},
+                "query": {"type": "string", "minLength": 1},
                 "date_from": {"type": "string", "format": "date"},
                 "date_to": {"type": "string", "format": "date"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
@@ -112,6 +112,7 @@ TOOL = RegisteredTool(
             stream_phase="inline", read_only=True,
         ),
         category="search",
+        nonblank_arguments=("query",),
     ),
     handler=execute_unbound,
     permission_assessor=assess_permission,

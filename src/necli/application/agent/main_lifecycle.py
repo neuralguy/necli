@@ -1,27 +1,31 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 from necli.application.agent.context import AgentContext
-from necli.core.models.agent_events import PlanUpdated, RoundProgressEvent
-from necli.application.agent.messages import build_first_message
-from necli.core.models.agent import TurnResult, TurnState
+from necli.application.agent.engine import PreparedAgentTurn
 from necli.application.agent.headless_services import HeadlessTurnState
 from necli.application.agent.interactive_services import InteractiveServices
-from necli.application.sessions.service import SessionService
-from necli.application.sessions.session import Session
-from necli.application.agent.turn import mark_background_wait
-from necli.application.agent.working import begin_working_round, continue_working_round, finish_working_round
-from necli.application.agent.engine import PreparedAgentTurn
 from necli.application.agent.loop_kernel import LoopOutcome, RunBudget, ToolCatalogView
+from necli.application.agent.main_policies import ContinuationFactory, ModelDelivery
+from necli.application.agent.messages import build_first_message
 from necli.application.agent.requests import AgentRunRequest
-from necli.application.agent.main_policies import ModelDelivery, ContinuationFactory
-from necli.core.models.messages import ModelMessage
-from necli.core.models.request import ImageInput, ModelRequest
-from necli.core.ports.model import ModelConversation
-from necli.core.ports.hooks import HookPort
-from necli.core.ports.background import BackgroundManager
+from necli.application.agent.turn import mark_background_wait
+from necli.application.agent.working import (
+    begin_working_round,
+    continue_working_round,
+    finish_working_round,
+)
 from necli.application.prompts.context import format_conversation_context
 from necli.application.prompts.runtime_events import format_runtime_event
+from necli.application.sessions.service import SessionService
+from necli.application.sessions.session import Session
+from necli.core.models.agent import TurnResult, TurnState
+from necli.core.models.agent_events import PlanUpdated, RoundProgressEvent
+from necli.core.models.messages import ModelMessage
+from necli.core.models.request import ImageInput, ModelRequest
+from necli.core.ports.background import BackgroundManager
+from necli.core.ports.hooks import HookPort
+from necli.core.ports.model import ModelConversation
 
 
 def start_working_round(*, ctx, model, background_resume):
@@ -90,7 +94,7 @@ class MainLifecycle:
         if ctx.has_running_subagents():
             runtime_events.append(format_runtime_event(
                 "subagents_working",
-                "Delegated subagents are still working. Respond to the user's new message "
+                "Delegated work is still running. Respond to the user's new message "
                 "without duplicating their work. Prefer one direct answer. The tasks tool "
                 "can inspect progress. After answering, wait for their results",
             ))

@@ -3,9 +3,13 @@ from collections.abc import Callable
 from necli.application.conversation import ApiSession
 from necli.application.model_helpers import ModelHelperService
 from necli.application.model_routes import ModelRouteResolver
+from necli.application.prompts.helpers import (
+    IMAGE_DESCRIPTION_PROMPT,
+    build_poke_prompt,
+    build_recap_prompt,
+)
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.model import ModelGateway
-from necli.application.prompts.helpers import IMAGE_DESCRIPTION_PROMPT, build_poke_prompt, build_recap_prompt
 
 
 def build_api_session(*, provider_id: str, model_id: str, gateway: ModelGateway, read_images: Callable[..., list[dict]] | None = None) -> ApiSession:

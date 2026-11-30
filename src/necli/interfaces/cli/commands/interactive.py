@@ -1,7 +1,8 @@
 import asyncio
 import sys
+from collections.abc import Awaitable
 from dataclasses import dataclass
-from typing import Awaitable, Protocol
+from typing import Protocol
 
 import click
 

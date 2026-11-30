@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from necli.infrastructure.persistence.atomic import atomic_write_text
 from necli.core.models.planning import Plan, PlanStep, StepStatus
+from necli.infrastructure.persistence.atomic import atomic_write_text
 
 
 class MarkdownPlanRepository:

@@ -4,11 +4,11 @@ import re
 from html import unescape
 from typing import Any
 
-from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
 from necli.application.diagnostics import emit, span
-from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.models.effects import ContextRetention
+from necli.core.models.provider_messages import AIMessage, HumanMessage, ToolMessage
 from necli.core.models.tools import ToolExecutionRecord
+from necli.core.ports.diagnostics import DiagnosticSink
 
 
 def _is_real_user(msg) -> bool:

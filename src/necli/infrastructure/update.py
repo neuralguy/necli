@@ -6,10 +6,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.core.models.update import UpdateInfo
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.settings import SettingsPort
+from necli.infrastructure.persistence.atomic import atomic_write_json
 
 
 @dataclass(kw_only=True)

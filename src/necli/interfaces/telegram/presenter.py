@@ -9,21 +9,21 @@ from necli.core.models.agent_events import (
     PlanUpdated,
     RoundProgressEvent,
     StatusChanged,
+    StreamChunkReceived,
     SubagentProgressEvent,
     SubagentRunArchiveCompleted,
-    SubagentWorkerRegistered,
     SubagentRunFinished,
     SubagentRunStarted,
-    StreamChunkReceived,
+    SubagentWorkerRegistered,
     ToolFinished,
     TurnCompleted,
 )
 from necli.core.models.planning import Plan
+from necli.core.models.streaming import ModelRetryScheduled
 from necli.core.models.usage import cache_read_part, usage_parts
 from necli.core.ports.settings import SettingsPort
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
-from necli.interfaces.telegram.projection import TelegramProjection
 from necli.interfaces.telegram.event_mirror import (
     format_assistant,
     format_plan,
@@ -32,6 +32,7 @@ from necli.interfaces.telegram.event_mirror import (
     format_tool_result,
     format_user,
 )
+from necli.interfaces.telegram.projection import TelegramProjection
 
 
 class TelegramEventHandler:
@@ -66,6 +67,11 @@ class TelegramEventHandler:
         if isinstance(event, (SubagentWorkerRegistered, SubagentProgressEvent, SubagentRunFinished, SubagentRunArchiveCompleted, RoundProgressEvent)):
             return
 
+        if isinstance(event, ModelRetryScheduled):
+            self.bridge.stop_typing()
+            self.bridge.show_request_retry(attempt=event.attempt, total=event.total)
+            return
+
         if isinstance(event, StreamChunkReceived):
             self.bridge.start_typing()
 
@@ -78,6 +84,11 @@ class TelegramEventHandler:
             return
 
         if isinstance(event, ModelResponseReceived):
+            if event.incomplete:
+                self.bridge.finish_request_notice(text=self.localization.t(key="tgm.model_incomplete"))
+            else:
+                self.bridge.finish_request_notice()
+
             usage = event.usage or {}
             input_tokens, output_tokens = usage_parts(usage=usage)
 
@@ -110,6 +121,9 @@ class TelegramEventHandler:
             return
 
         if isinstance(event, TurnCompleted):
+            if event.interrupted:
+                self.bridge.finish_request_notice()
+
             if self.bridge.is_silent_turn:
                 self.bridge.buffer_silent_answer(text=event.text, cancelled=event.interrupted)
 

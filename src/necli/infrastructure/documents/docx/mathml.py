@@ -61,7 +61,7 @@ def _mo(ch, extra=""):
     return f"<mo{extra}>{escape_xml_text(ch)}</mo>"
 
 
-OPERATOR_CHARS = set("+-−=<>±∓×÷·⋅∙*/!%&|,;:()[]{}′″∞→←↔⇒⇐⇔∈∉⊂⊃∪∩∀∃∧∨¬≤≥≠≈≡∼∝⊥∥°∂∇")
+OPERATOR_CHARS = set("+-−=<>±∓×÷·⋅∙*/!%&|,;:()[]{}∣′″∞→←↔⇒⇐⇔∈∉⊂⊃∪∩∀∃∧∨¬≤≥≠≈≡∼∝⊥∥°∂∇")
 
 
 def _run_text_to_mml(text, plain):
@@ -322,6 +322,8 @@ LATEX_SYMBOLS = {
     "neg": "¬",
     "angle": "∠",
     "perp": "⊥",
+    "mid": "∣",
+    "vert": "|",
     "parallel": "∥",
     "ldots": "…",
     "cdots": "⋯",

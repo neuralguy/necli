@@ -19,6 +19,7 @@ import httpx
 from necli.infrastructure.configuration import paths
 from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.persistence.windows_acl import secure_private_path
+from necli.infrastructure.providers.base import normalize_proxy_url
 
 OAUTH_ISSUER = "https://auth.openai.com"
 OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -279,10 +280,13 @@ def _callback_server(expected_state: str) -> tuple[ThreadingHTTPServer, dict[str
     return server, result
 
 
-async def _token_request(data: dict[str, str]) -> dict[str, Any]:
+async def _token_request(*, data: dict[str, str], proxy: str) -> dict[str, Any]:
+    """Exchange OAuth tokens through the selected account's proxy"""
     try:
-        async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=30.0, trust_env=False, proxy=normalize_proxy_url(proxy=proxy) or None) as client:
             response = await client.post(f"{OAUTH_ISSUER}/oauth/token", data=data)
+    except (ValueError, httpx.InvalidURL) as error:
+        raise ChatGPTAuthError("Invalid proxy URL for ChatGPT authentication") from error
     except httpx.HTTPError as exc:
         raise ChatGPTAuthError(f"ChatGPT authentication request failed: {exc}") from exc
     if response.status_code != 200:
@@ -336,7 +340,7 @@ def _stored_tokens(
     }
 
 
-async def login_chatgpt(*, provider_id: str = "chatgpt", open_browser: bool = True, timeout: float = 300.0) -> str:
+async def login_chatgpt(*, provider_id: str = "chatgpt", open_browser: bool = True, timeout: float = 300.0, proxy: str = "") -> str:
     """Sign in through the browser and persist the selected account"""
     global _active_callback
 
@@ -375,13 +379,14 @@ async def login_chatgpt(*, provider_id: str = "chatgpt", open_browser: bool = Tr
         raise ChatGPTAuthError(result["error"])
 
     payload = await _token_request(
-        {
+        data={
             "grant_type": "authorization_code",
             "code": result["code"],
             "redirect_uri": redirect_uri,
             "client_id": OAUTH_CLIENT_ID,
             "code_verifier": verifier,
-        }
+        },
+        proxy=proxy,
     )
     auth = _stored_tokens(payload)
     if not auth["refresh_token"]:
@@ -390,7 +395,7 @@ async def login_chatgpt(*, provider_id: str = "chatgpt", open_browser: bool = Tr
     return auth_url
 
 
-async def get_chatgpt_access(*, provider_id: str = "chatgpt", force_refresh: bool = False) -> tuple[str, str]:
+async def get_chatgpt_access(*, provider_id: str = "chatgpt", force_refresh: bool = False, proxy: str = "") -> tuple[str, str]:
     """Return and refresh access credentials for the selected account"""
     auth = load_chatgpt_auth(provider_id=provider_id)
     if not auth or not auth.get("access_token"):
@@ -418,11 +423,12 @@ async def get_chatgpt_access(*, provider_id: str = "chatgpt", force_refresh: boo
                         "ChatGPT session expired. Sign in again from /api."
                     )
                 payload = await _token_request(
-                    {
+                    data={
                         "client_id": OAUTH_CLIENT_ID,
                         "grant_type": "refresh_token",
                         "refresh_token": refresh_token,
-                    }
+                    },
+                    proxy=proxy,
                 )
                 auth = _stored_tokens(payload, current)
                 save_chatgpt_auth(data=auth, provider_id=provider_id)

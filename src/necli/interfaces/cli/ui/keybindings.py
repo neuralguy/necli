@@ -19,6 +19,7 @@ DEFAULT_KEYBINDS = {
     "cut": "ctrl+x",
     "paste": "ctrl+v",
     "paste_image": "ctrl+p",
+    "dictation": "ctrl+t",
     "delete_word_before": "alt+backspace",
     "left": "left",
     "right": "right",
@@ -129,10 +130,10 @@ class KeyboardBindings(KeyBindings):
         self._handlers: dict[str, tuple[Callable, bool]] = {}
         self._keys = resolve_keybinds(overrides={})
 
-    def action(self, *, name: str, eager: bool = True) -> Callable:
-        """Register a main-input action and its fixed overlay shortcut"""
+    def action(self, *, name: str, eager: bool = True, keep_overlay: bool = True) -> Callable:
+        """Register a main-input action with an optional fixed overlay shortcut"""
         def register(handler: Callable) -> Callable:
-            """Keep the overlay handler available after input remapping"""
+            """Bind the handler and retain it for future input remapping"""
             def overlay_handler(event) -> None:
                 """Route overlay keys and consume retired main-input shortcuts"""
                 if self._overlay_active():
@@ -144,7 +145,9 @@ class KeyboardBindings(KeyBindings):
                 """Preserve overlay keys without shadowing reassigned input actions"""
                 return self._overlay_active() or keys not in self._keys.values()
 
-            self.add(*keys, filter=Condition(func=overlay_enabled), eager=eager)(overlay_handler)
+            if keep_overlay:
+                self.add(*keys, filter=Condition(func=overlay_enabled), eager=eager)(overlay_handler)
+
             self._handlers[name] = (handler, eager)
 
             if self._keys[name]:

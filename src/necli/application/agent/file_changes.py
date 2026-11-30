@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import Literal
+
 from necli.application.prompts.runtime_events import format_runtime_event
 
 

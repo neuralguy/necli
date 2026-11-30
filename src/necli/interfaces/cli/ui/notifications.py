@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.diagnostics import DiagnosticSink

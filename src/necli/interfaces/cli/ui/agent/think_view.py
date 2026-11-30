@@ -4,8 +4,8 @@ from rich.cells import cell_len, chop_cells
 from rich.text import Text
 
 from necli.interfaces.cli.ui.configuration.i18n import t as _i18n
-from necli.interfaces.cli.ui.configuration.themes import t as _theme
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.configuration.themes import t as _theme
 from necli.interfaces.cli.ui.text_styles import inline_markdown_text, styled_count_text
 
 # Matches Markdown heading, quote, list, ordered-list, and horizontal-rule prefixes

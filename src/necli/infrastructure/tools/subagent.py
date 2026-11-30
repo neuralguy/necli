@@ -3,38 +3,43 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from pathlib import Path
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
-from necli.core.models.agent_events import AgentNotice, SubagentProgressEvent, SubagentRunArchiveCompleted, SubagentRunFinished, SubagentRunStarted
-from necli.core.models.archive import ArchiveReference
+from necli.application.agent.subagent_api import resolve_subagent_task_model
 from necli.application.agent.subagents.control import SubagentControl
 from necli.application.agent.subagents.format import format_subagent_results
-from necli.core.models.subagents import SubagentTask
 from necli.application.agent.subagents.orchestrator import SubagentOrchestrator
-from necli.application.agent.subagent_api import resolve_subagent_task_model
 from necli.application.agent.subagents.scheduler import SubagentScheduler
+from necli.application.agent.subagents.specs import build_subagent_task_specs
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.presets.service import AgentPresetService
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import ModelSelection
-from necli.core.models.subagents import SubagentResult
+from necli.core.models.agent_events import (
+    AgentNotice,
+    SubagentProgressEvent,
+    SubagentRunArchiveCompleted,
+    SubagentRunFinished,
+    SubagentRunStarted,
+)
+from necli.core.models.archive import ArchiveReference
 from necli.core.models.effects import ResourceEffect
+from necli.core.models.mode import AgentMode
+from necli.core.models.permission import PermissionRequest, RiskAssessment
+from necli.core.models.subagents import SubagentResult, SubagentTask
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.core.ports.background import BackgroundManager
 from necli.core.ports.cancellation import CancellationSourceFactory
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.events import EventSink
 from necli.core.ports.model_access import ModelAccess
 from necli.core.ports.subagents import SubagentStoreFactory
 from necli.core.ports.tools import ToolCatalog, ToolExecutor
 from necli.core.ports.workspace import WorkspaceProvisioner
-from necli.core.models.mode import AgentMode
-from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
-from necli.core.ports.events import EventSink
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
-from necli.application.agent.subagents.specs import build_subagent_task_specs
 
 
 class SubagentTool:
@@ -313,14 +318,14 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
 def _subagent_task_schema() -> dict:
     """Expose the shared public worker task contract"""
     properties = {
-        "label": {"type": "string", "minLength": 1, "pattern": r"\S",
+        "label": {"type": "string", "minLength": 1,
                   "description": "Required short name for this task, not the whole run"},
         "role": {"type": "string", "minLength": 1, "description": "Built-in scout, implement, verify or a user role based on them from /agents"},
         "effort": {"type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"], "default": "default", "description": "Reasoning effort"},
-        "prompt": {"type": "string", "minLength": 1, "pattern": r"\S"},
+        "prompt": {"type": "string", "minLength": 1},
         "code": {"type": "boolean", "default": False, "description": "Scout only. True returns all source ranges and imports needed for implementation. False returns a detailed textual answer"},
-        "acceptance": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": r"\S"}},
-        "model": {"type": "string", "minLength": 1, "pattern": r"\S", "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},
+        "acceptance": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "model": {"type": "string", "minLength": 1, "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},
         "provider": {"type": "string", "minLength": 1, "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},
     }
     return {
@@ -351,6 +356,7 @@ TOOL = RegisteredTool(
             scheduling="serial", stream_phase="after_stream", background_capable=True, delegation=True,
         ),
         category="agent", result_kind="subagent",
+        nonblank_arguments=("label", "prompt", "acceptance", "model"),
     ),
     handler=execute_unbound_subagent, permission_assessor=assess_permission,
     permission_required=False, strict_schema=False,

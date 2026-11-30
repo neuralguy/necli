@@ -3,16 +3,26 @@ from dataclasses import asdict
 from types import MappingProxyType
 from typing import Any
 
+import httpx
+
+from necli.core.models.provider_definitions import ApiModelInfo, ApiProviderDefinition
+from necli.core.models.providers import (
+    AuthFlow,
+    ModelConfigurationView,
+    PromptCacheCapability,
+    ProviderAction,
+    ProviderCapabilities,
+    ProviderCommand,
+    ProviderDescriptor,
+    ProviderTemplate,
+    ProviderView,
+    UsageSnapshot,
+)
+from necli.infrastructure.providers.base import normalize_proxy_url
 from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.model_discovery import ModelDiscoveryService
-from necli.core.models.provider_definitions import ApiModelInfo, ApiProviderDefinition
-from necli.infrastructure.providers.registry import ProviderRegistry
 from necli.infrastructure.providers.provider_plugins import ProviderPluginRegistry
-from necli.core.models.providers import (
-    AuthFlow, ModelConfigurationView, ProviderAction, ProviderCapabilities,
-    ProviderCommand, ProviderDescriptor, ProviderTemplate, ProviderView,
-    PromptCacheCapability, UsageSnapshot,
-)
+from necli.infrastructure.providers.registry import ProviderRegistry
 
 
 class ProviderAdminAdapter:
@@ -130,6 +140,25 @@ class ProviderAdminAdapter:
         values.pop("id")
         values["provider_type"] = values.pop("type")
         updates = dict(command.values)
+
+        if "proxy" in updates:
+            proxy = normalize_proxy_url(proxy=updates["proxy"])
+
+            if proxy:
+                try:
+                    url = httpx.URL(url=proxy)
+                except httpx.InvalidURL as error:
+                    raise ValueError("Invalid proxy URL") from error
+
+                if (
+                    not url.host
+                    or any(character.isspace() for character in proxy)
+                    or (url.port is not None and not 0 < url.port <= 65535)
+                ):
+                    raise ValueError("Invalid proxy URL")
+
+            updates["proxy"] = proxy
+
         configured_type = updates.pop("type", current.type)
         updates.setdefault("provider_type", configured_type)
         values.update(updates)
@@ -204,7 +233,7 @@ class ProviderAdminAdapter:
         if plugin.authenticate is None:
             raise ValueError(f"Provider {provider_id!r} has no authentication flow")
 
-        await plugin.authenticate(provider_id=provider_id, **options)
+        await plugin.authenticate(provider_id=provider_id, proxy=self._registry.effective_proxy(definition=definition), **options)
         return self.get_auth_flow(provider_id=provider_id)
 
     def disconnect(self, provider_id: str) -> AuthFlow:
@@ -237,7 +266,7 @@ class ProviderAdminAdapter:
         plugin = self._plugins.get(definition=definition)
 
         if plugin.refresh_usage is not None:
-            await plugin.refresh_usage(provider_id=provider_id, force=force)
+            await plugin.refresh_usage(provider_id=provider_id, force=force, proxy=self._registry.effective_proxy(definition=definition))
 
         return self.get_usage(provider_id=provider_id)
 
@@ -269,7 +298,7 @@ class ProviderAdminAdapter:
         plugin = self._plugins.get(definition=definition)
 
         if plugin.schedule_usage_refresh is not None:
-            plugin.schedule_usage_refresh(provider_id=provider_id, force=force)
+            plugin.schedule_usage_refresh(provider_id=provider_id, force=force, proxy=self._registry.effective_proxy(definition=definition))
 
     def resolve_model(self, query: str) -> tuple[str, str] | None:
         """Resolve a configured provider and model query"""

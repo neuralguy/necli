@@ -6,7 +6,7 @@ import io
 import posixpath
 import re
 import zipfile
-from xml.parsers.expat import ExpatError
+from xml.parsers.expat import ExpatError, ParserCreate
 
 from . import chart as chart_mod
 from .ink import find_ink_runs, strip_ink_runs
@@ -915,19 +915,21 @@ def _build_block(el, index, xml, ctx) -> Block:
     if name == "w:sdt":
         content_open = re.search(r"<w:sdtContent(?:\s[^>]*)?>", xml)
         if content_open:
-            close_idx = xml.find("</w:sdtContent>", content_open.end())
+            close_idx = xml.rfind("</w:sdtContent>")
             if close_idx != -1:
+                body_open = "<w:body>"
                 inner = xml[content_open.end() : close_idx]
-                from .text_patch import _para_slices
+                children = scan_body(f"{body_open}{inner}</w:body>")["elements"]
 
-                paras = _para_slices(inner)
-                if paras:
-                    p_xml = paras[0]["xml"]
+                if len(children) == 1 and children[0]["name"] == "w:p":
+                    start = children[0]["start"] - len(body_open)
+                    end = children[0]["end"] - len(body_open)
+                    p_xml = inner[start:end]
                     shell = _sdt_meta(xml)
                     shell.update(
                         {
-                            "openXml": xml[: content_open.end()],
-                            "closeXml": xml[close_idx:],
+                            "openXml": xml[: content_open.end() + start],
+                            "closeXml": xml[content_open.end() + end :],
                         }
                     )
                     inner_block = _build_block(
@@ -996,14 +998,20 @@ def _build_block(el, index, xml, ctx) -> Block:
         or "<w:fldSimple" in field_detect
         or "<w:instrText" in field_detect
     ) and not _only_xe_fields(detect):
+        display = _field_display_of(xml)
+        label = _field_label(xml)
+
+        if label == "Field" and display and display["kind"] == "tocLine":
+            label = "TOC entry"
+
         return Block(
             id=base["id"],
             type="passthrough",
             docx_index=index,
             original_xml=xml,
-            label=_field_label(xml),
+            label=label,
             preview_text=_plain_text(xml),
-            field_display=_field_display_of(xml),
+            field_display=display,
         )
     if re.search(r'<w:pStyle w:val="TOC[1-9]"', xml):
         return Block(
@@ -1578,6 +1586,8 @@ def parse_docx(data: bytes) -> ParsedDoc:
         document_xml = zf.read("word/document.xml").decode("utf-8")
     except KeyError as exc:
         raise ValueError("not a docx: missing word/document.xml") from exc
+
+    ParserCreate(namespace_separator=" ").Parse(document_xml, True)
     theme_xml = None
     with contextlib.suppress(KeyError):
         theme_xml = zf.read(THEME_PART_PATH).decode("utf-8")
@@ -1639,50 +1649,42 @@ def parse_docx(data: bytes) -> ParsedDoc:
         if el["name"] == "w:sdt":
             content_open = re.search(r"<w:sdtContent(?:\s[^>]*)?>", xml)
             if content_open:
-                close_idx = xml.find("</w:sdtContent>", content_open.end())
+                close_idx = xml.rfind("</w:sdtContent>")
                 if close_idx != -1:
+                    body_open = "<w:body>"
                     inner = xml[content_open.end() : close_idx]
-                    wrapped = '<w:body>' + inner + '</w:body>'
-                    children = scan_body(wrapped)['elements']
-                    for child in children:
-                        child['start'] -= len('<w:body>')
-                        child['end'] -= len('<w:body>')
-                    parts = [c for c in children if c["name"] in ("w:p", "w:tbl")]
-                    if len(parts) >= 2:
-                        meta = _sdt_meta(xml)
-                        group = sdt_group_seq
+                    children = scan_body(f"{body_open}{inner}</w:body>")["elements"]
+
+                    if len(children) >= 2 and all(c["name"] in ("w:p", "w:tbl") for c in children):
+                        offset = content_open.end() - len(body_open)
+                        previous_end = offset + children[0]["start"]
+                        shell = {
+                            **_sdt_meta(xml),
+                            "group": sdt_group_seq,
+                            "openXml": xml[:previous_end],
+                            "closeXml": xml[offset + children[-1]["end"] :],
+                        }
                         sdt_group_seq += 1
-                        for k, c in enumerate(parts):
-                            i = len(elements)
-                            p_start = el["start"] + content_open.end() + c["start"]
-                            p_end = el["start"] + content_open.end() + c["end"]
-                            elements.append(
-                                {"name": c["name"], "start": p_start, "end": p_end}
-                            )
-                            child_xml = xml[
-                                content_open.end() + c["start"] : content_open.end()
-                                + c["end"]
-                            ]
-                            block = _build_block(
-                                {"name": c["name"], "start": 0, "end": len(child_xml)},
-                                i,
-                                child_xml,
-                                ctx,
-                            )
-                            block.original_xml = child_xml
-                            block.sdt_shell = {
-                                **meta,
-                                "group": group,
-                                "openXml": xml[: content_open.end()] if k == 0 else "",
-                                "closeXml": xml[close_idx:]
-                                if k == len(parts) - 1
-                                else "",
-                            }
+
+                        for child in children:
+                            index = len(elements)
+                            start = offset + child["start"]
+                            end = offset + child["end"]
+                            elements.append({
+                                "name": child["name"],
+                                "start": el["start"] + start,
+                                "end": el["start"] + end,
+                                "sdtBeforeXml": xml[previous_end:start],
+                            })
+                            block = _build_block(child, index, xml[start:end], ctx)
+                            block.sdt_shell = shell
+                            previous_end = end
+
                             if not block.label:
-                                block.label = (
-                                    meta["alias"] or meta["tag"] or "Content control"
-                                )
+                                block.label = shell["alias"] or shell["tag"] or "Content control"
+
                             blocks.append(block)
+
                         continue
         i = len(elements)
         elements.append(el)

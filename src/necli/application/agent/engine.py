@@ -2,9 +2,15 @@ import asyncio
 from dataclasses import dataclass
 from typing import Protocol
 
-from necli.core.models.agent import TurnResult
-from necli.application.agent.loop_kernel import LoopOutcome, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView
+from necli.application.agent.loop_kernel import (
+    LoopOutcome,
+    ModelToolLoop,
+    RunBudget,
+    RunProfile,
+    ToolCatalogView,
+)
 from necli.application.agent.requests import AgentRunRequest
+from necli.core.models.agent import TurnResult
 
 
 @dataclass(frozen=True)

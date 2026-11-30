@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TypeVar
 
-from necli.infrastructure.persistence import settings_store as _settings
 from necli.core.models.providers import ModelCapabilities
+from necli.infrastructure.persistence import settings_store as _settings
 
 T = TypeVar("T")
 

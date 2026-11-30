@@ -5,8 +5,8 @@ import re
 from string import Formatter
 from typing import Any
 
-from necli.resources.bundle.locales import EN, RU
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
+from necli.resources.bundle.locales import EN, RU
 
 DEFAULT_LANGUAGE = "en"
 

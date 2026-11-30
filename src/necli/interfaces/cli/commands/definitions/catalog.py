@@ -1,4 +1,8 @@
-from necli.interfaces.cli.commands.definitions.contracts import CommandDefinition, CommandContext, SlashResult
+from necli.interfaces.cli.commands.definitions.contracts import (
+    CommandContext,
+    CommandDefinition,
+    SlashResult,
+)
 
 
 async def _unbound(context: CommandContext) -> SlashResult:

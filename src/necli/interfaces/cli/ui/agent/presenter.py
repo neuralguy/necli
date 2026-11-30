@@ -3,15 +3,14 @@ from __future__ import annotations
 import time
 
 from rich import box
+from rich.panel import Panel
+from rich.text import Text
 
-from necli.core.models.streaming import ModelRetryScheduled
 from necli.core.models.agent_events import (
     ActivityChanged,
-    HistoryArchived,
     AgentEvent,
     AgentNotice,
-    ModelResponseReceived,
-    NativeToolProgress,
+    HistoryArchived,
     PlanUpdated,
     RoundProgressEvent,
     StatusChanged,
@@ -21,11 +20,11 @@ from necli.core.models.agent_events import (
     SubagentFinished,
     SubagentProgressEvent,
     SubagentRunArchiveCompleted,
-    SubagentWorkerRegistered,
     SubagentRunFinished,
     SubagentRunStarted,
     SubagentStarted,
     SubagentStatusChanged,
+    SubagentWorkerRegistered,
     ToolBatchFinished,
     ToolBatchStarted,
     ToolCommandReceived,
@@ -33,9 +32,12 @@ from necli.core.models.agent_events import (
     ToolStarted,
 )
 from necli.core.models.events import BackgroundJobEvent, BackgroundJobProgress
-from necli.interfaces.cli.ui.configuration.i18n import format_duration, t as tr
-from necli.interfaces.cli.ui.configuration.themes import t
-from necli.interfaces.cli.ui.agent.background_view import attach_background_job, detach_background_job, update_background_job
+from necli.core.models.streaming import ModelRetryScheduled
+from necli.interfaces.cli.ui.agent.background_view import (
+    attach_background_job,
+    detach_background_job,
+    update_background_job,
+)
 from necli.interfaces.cli.ui.agent.plan_view import handle_plan_update
 from necli.interfaces.cli.ui.agent.projection import CliAgentProjection
 from necli.interfaces.cli.ui.agent.subagent_display import (
@@ -43,10 +45,20 @@ from necli.interfaces.cli.ui.agent.subagent_display import (
     show_subagent_start,
     show_subagent_status,
 )
-from necli.interfaces.cli.ui.agent.tool_view import print_block, print_static, show_command, show_plan_update, render_scan_combined, show_scan_combined, show_tool_combined, _w
+from necli.interfaces.cli.ui.agent.tool_view import (
+    _w,
+    print_block,
+    print_static,
+    render_scan_combined,
+    show_command,
+    show_plan_update,
+    show_scan_combined,
+    show_tool_combined,
+)
+from necli.interfaces.cli.ui.configuration.i18n import format_duration
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.shell import Shell
-from rich.panel import Panel
-from rich.text import Text
 
 
 class RichAgentPresenter:

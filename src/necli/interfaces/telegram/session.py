@@ -3,7 +3,6 @@ from contextlib import AsyncExitStack
 from dataclasses import replace
 from uuid import uuid4
 
-from necli.application.attachment_context import append_attachment_context
 from necli.application.agent.context import use_agent_context
 from necli.application.agent.lifecycle_operations import (
     partition_background_results,
@@ -12,6 +11,7 @@ from necli.application.agent.lifecycle_operations import (
 from necli.application.agent.requests import AgentRunRequest
 from necli.application.agent.runner import AgentRun
 from necli.application.agent.working import finish_working_round
+from necli.application.attachment_context import append_attachment_context
 from necli.application.frontend.dependencies import FrontendServices
 from necli.application.frontend.maintenance import FrontendMaintenanceService
 from necli.core.models.agent import UserRequest
@@ -46,7 +46,7 @@ class TelegramSession:
             run_turn=self._run_message, run_slash=self._run_action,
             localization=bridge.localization, diagnostics=services.diagnostics,
             is_waiting=self._is_waiting, on_telegram_start=bridge.clear_queued_message,
-            on_error=self._report_failure,
+            on_error=bridge.report_turn_failure,
         )
         bridge.is_message_pending = self.queue.is_telegram_pending
         bridge.cancel_pending_message = self.queue.cancel_telegram
@@ -59,18 +59,12 @@ class TelegramSession:
         """Keep pending input behind an uninterrupted automatic continuation"""
         return (
             self.run.context.waiting_for_background
-            and not self.run.context.interrupted
             and self.services.settings.get(key="background_autoresume", default=True)
         )
 
     def _cancel_active_turn(self) -> None:
-        """Stop the active tool scope and model request without cancelling the queue"""
-        scope = self.run.context.tool_cancel_scope
-
-        if scope is not None:
-            scope.cancel()
-
-        if self._active_turn is not None:
+        """Cancel the model request without cancelling the queue"""
+        if self._active_turn is not None and not self._active_turn.cancelling():
             self._active_turn.cancel()
 
     async def _detach_previous_session(self) -> None:
@@ -82,14 +76,11 @@ class TelegramSession:
         self.run.context.skills.reset()
         self.services.permissions.reset_session()
 
-    def _report_failure(self, _error: Exception) -> None:
-        """Notify the chat that an operation failed without exposing internal details"""
-        self.bridge.send(text=escape_html(value=self.bridge.localization.t(key="tgm.turn_failed")), bypass_silent=True)
-
     def _schedule_background_resume(self) -> None:
         """Schedule one continuation for pending work without joining the user backlog"""
         if (
             self._is_waiting()
+            and not self.run.context.hard_interrupted
             and not self._resume_queued
             and not self.run.context.has_running_subagents()
             and self.background.has_pending_finished()
@@ -110,7 +101,8 @@ class TelegramSession:
             message = await incoming.get()
 
             if message.message_id is None and message.text.startswith("__tg_action__:"):
-                self.queue.submit_slash(text=message.text.split(":", 1)[1])
+                action = message.text.split(":", 1)[1]
+                self.queue.submit_slash(text=action, urgent=action == "stop_background")
                 continue
 
             self.queue.submit_telegram(
@@ -118,7 +110,7 @@ class TelegramSession:
             )
 
             if message.message_id is not None:
-                await self.bridge.show_queued_message(message_id=message.message_id)
+                await self.bridge.schedule_queue_notice(message_id=message.message_id)
 
     async def _run_agent(self, *, request: AgentRunRequest, message_id: str | None, preview: str) -> None:
         """Publish the status header and execute with the Telegram event sink"""
@@ -142,11 +134,15 @@ class TelegramSession:
                 try:
                     await asyncio.wait(fs=(self._active_turn,))
                 except asyncio.CancelledError:
+                    self.services.runtime.hard_stop()
                     self._cancel_active_turn()
                     await asyncio.gather(self._active_turn, return_exceptions=True)
+                    self.bridge.finish_request_notice()
                     raise
 
-                if not self._active_turn.cancelled():
+                if self._active_turn.cancelled():
+                    self.bridge.finish_request_notice()
+                else:
                     self._active_turn.result()
         finally:
             self._active_turn = None
@@ -233,7 +229,7 @@ class TelegramSession:
         """Deliver completed work through a continuation of the current turn"""
         self._resume_queued = False
 
-        if not self._is_waiting() or self.run.context.has_running_subagents():
+        if not self._is_waiting() or self.run.context.hard_interrupted or self.run.context.has_running_subagents():
             return
 
         notice, notifications = partition_background_results(results=self.background.drain(), context=self.run.context)
@@ -260,6 +256,9 @@ class TelegramSession:
 
         if name == "background_resume":
             await self._resume_background()
+        elif name == "stop_background":
+            await self.services.runtime.stop_background_wait()
+            await self.bridge.end_turn()
         elif name == "new_chat":
             await self._detach_previous_session()
             await self.services.sessions.new_chat(agent_run=self.run, working_dir=str(self.run.working_directory))

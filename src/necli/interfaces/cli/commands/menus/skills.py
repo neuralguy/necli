@@ -4,9 +4,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from necli.application.skills.service import SkillService
+from necli.core.models.skills import SkillInfo
 from necli.interfaces.cli.commands.menus._editor import editor_command, open_in_editor
 from necli.interfaces.cli.commands.menus._style import card_menu, confirm_delete
-from necli.core.models.skills import SkillInfo
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlays import ask_text
 

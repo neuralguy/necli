@@ -10,8 +10,9 @@ from typing import Any, Protocol
 import httpx
 
 from necli.core.models.provider_definitions import ApiProviderDefinition
-from necli.infrastructure.providers.chatgpt.auth import chatgpt_auth_status, get_chatgpt_access
 from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.providers.base import normalize_proxy_url
+from necli.infrastructure.providers.chatgpt.auth import chatgpt_auth_status, get_chatgpt_access
 
 CHATGPT_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 _CACHE_TTL = 30.0
@@ -116,10 +117,19 @@ def get_cached_chatgpt_usage(*, provider_id: str = "chatgpt") -> dict[str, Any] 
     """Read the cached subscription limits for one account"""
     snapshot = _snapshots.get(provider_id)
 
-    if snapshot is not None:
-        return dict(snapshot)
+    if snapshot is None:
+        return None
 
-    return None
+    elapsed = int(time.monotonic() - _fetched_at[provider_id])
+    values = dict(snapshot)
+
+    for field in ("five_hour_reset_after_seconds", "reset_after_seconds"):
+        seconds = values.get(field)
+
+        if seconds is not None:
+            values[field] = max(0, seconds - elapsed)
+
+    return values
 
 
 def clear_chatgpt_usage_cache(*, provider_id: str = "chatgpt") -> None:
@@ -174,17 +184,15 @@ async def refresh_chatgpt_usage(
             return snapshot
 
         try:
-            kwargs: dict[str, Any] = {
-                "timeout": httpx.Timeout(10.0, connect=5.0),
-                "trust_env": False,
-            }
-            if proxy:
-                kwargs["proxy"] = proxy
-            async with httpx.AsyncClient(**kwargs) as client:
+            proxy = normalize_proxy_url(proxy=proxy)
+
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(10.0, connect=5.0), trust_env=False, proxy=proxy or None
+            ) as client:
                 response: httpx.Response | None = None
                 for refresh_token in (False, True):
                     token, account_id = await get_chatgpt_access(
-                        provider_id=provider_id, force_refresh=refresh_token
+                        provider_id=provider_id, force_refresh=refresh_token, proxy=proxy
                     )
                     headers = {
                         "Authorization": f"Bearer {token}",
@@ -201,17 +209,17 @@ async def refresh_chatgpt_usage(
                 response.raise_for_status()
                 parsed = parse_chatgpt_weekly_usage(response.json())
                 if parsed is not None:
-                    _snapshots[provider_id] = parsed
                     _fetched_at[provider_id] = time.monotonic()
+                    _snapshots[provider_id] = parsed
                     _notify_listeners(snapshot=parsed, provider_id=provider_id)
         except Exception as exc:
             logger.debug("ChatGPT usage refresh failed: {}", exc)
         return get_cached_chatgpt_usage(provider_id=provider_id)
 
 
-def schedule_chatgpt_usage_refresh(*, provider_id: str = "chatgpt", proxy: str = "") -> None:
-    """Refresh this account after a response without delaying streamed output"""
-    task = asyncio.create_task(coro=refresh_chatgpt_usage(provider_id=provider_id, force=True, proxy=proxy))
+def schedule_chatgpt_usage_refresh(*, provider_id: str, proxy: str, force: bool = True) -> None:
+    """Refresh the selected account without blocking the caller"""
+    task = asyncio.create_task(coro=refresh_chatgpt_usage(provider_id=provider_id, force=force, proxy=proxy))
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
 

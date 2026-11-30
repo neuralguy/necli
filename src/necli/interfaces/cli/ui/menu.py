@@ -4,22 +4,21 @@ import asyncio
 import shutil
 import sys
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-
-from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from rich.console import Console
 
 from necli.core.ports.frontend_settings import PinnedSessions
-from necli.interfaces.cli.ui.configuration.themes import ansi_style, t
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
-from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.shared.time import format_relative
 from necli.interfaces.cli.ui._keyreader import drain_keys as _drain_keys
 from necli.interfaces.cli.ui._keyreader import drain_text_keys as _drain_text_keys
 from necli.interfaces.cli.ui._keyreader import raw_mode
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
+from necli.interfaces.cli.ui.configuration.themes import ansi_style, t
+from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.overlays import (
     RESET,
     PanelOverlay,
@@ -39,7 +38,7 @@ from necli.interfaces.cli.ui.overlays import (
     section,
     two_column,
 )
-from typing import TYPE_CHECKING
+from necli.interfaces.shared.time import format_relative
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from necli.application.frontend.dependencies import FrontendServices
-from necli.interfaces.shared.localization import Localization
 from necli.core.models.providers import ProviderCommand
+from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
-from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT
 from necli.interfaces.telegram.input import ask_value, input_sequence
 from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard
-from necli.interfaces.telegram.providers import refresh_active_session
+from necli.interfaces.telegram.menu_helpers import show_inline_menu
+from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.view_helpers import clip, escape_html
 
 
@@ -41,8 +41,9 @@ async def show_keys(cb, provider_id: str, *, services: FrontendServices, bridge:
     rows.append([(_(key="tgm.key_add"), f"prkadd:{provider_id}")])
     rows.append(back_row(target=f"prdsel:{provider_id}", localization=localization))
     text = f"🔑 <b>{_(key='tgm.keys_title', name=escape_html(value=provider_id))}</b> · {len(credentials)}"
-    await bridge.edit_inline_message(
-        callback_query=cb,
+    await show_inline_menu(
+        bridge=bridge,
+        cb=cb,
         text=text,
         reply_markup=build_inline_keyboard(rows=rows),
     )
@@ -89,8 +90,9 @@ async def _show_key_actions(cb, provider_id: str, index: int, *, services: Front
         [(_(key="tgm.key_delete"), f"prka:{provider_id}:{index}:delete")],
         back_row(target=f"prk:{provider_id}", localization=localization),
     ]
-    await bridge.edit_inline_message(
-        callback_query=cb,
+    await show_inline_menu(
+        bridge=bridge,
+        cb=cb,
         text="\n".join(lines),
         reply_markup=build_inline_keyboard(rows=rows),
     )
@@ -117,7 +119,7 @@ async def add_key_flow(cb, provider_id: str, *, services: FrontendServices, brid
     key, clean_name, clean_proxy = answers
 
     if not key:
-        await show_keys(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+        await show_keys(cb=None, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     if clean_proxy in ("-", "off"):
@@ -133,8 +135,7 @@ async def add_key_flow(cb, provider_id: str, *, services: FrontendServices, brid
             values={"api_key": key, "proxy": clean_proxy, "name": clean_name},
         )
     )
-    await refresh_active_session(services=services)
-    await show_keys(cb=cb, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
+    await show_keys(cb=None, provider_id=provider_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
 async def key_action_flow(cb, provider_id: str, index: int, action: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
@@ -159,7 +160,6 @@ async def key_action_flow(cb, provider_id: str, index: int, action: str, *, serv
                 values={"index": index},
             )
         )
-        await refresh_active_session(services=services)
         await _show_key_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
@@ -179,7 +179,6 @@ async def key_action_flow(cb, provider_id: str, index: int, action: str, *, serv
                 values={"index": index},
             )
         )
-        await refresh_active_session(services=services)
         await bridge.answer_callback(
             callback_query=cb,
             text=_(key="tgm.key_deleted"),
@@ -229,12 +228,8 @@ async def key_action_flow(cb, provider_id: str, index: int, action: str, *, serv
 
             updates["rpm"] = rpm
     except ValueError:
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=_(key="params.invalid_number"),
-            show_alert=True,
-        )
-        await _show_key_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
+        await bridge.send_immediate(text=escape_html(value=_(key="params.invalid_number")))
+        await _show_key_actions(cb=None, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
         return
 
     services.providers.execute(
@@ -244,5 +239,4 @@ async def key_action_flow(cb, provider_id: str, index: int, action: str, *, serv
             values=updates,
         )
     )
-    await refresh_active_session(services=services)
-    await _show_key_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
+    await _show_key_actions(cb=None, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)

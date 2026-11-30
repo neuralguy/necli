@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.models.effects import ArtifactRef, ResourceEffect, ToolMetrics
+from necli.core.models.tools import ToolCall, ToolResult
 
 
 def serialize_tool_call(*, call: ToolCall) -> dict:
@@ -149,7 +149,7 @@ def parse_tool_results(text: str) -> list[ToolResult]:
         words = command.split(maxsplit=1)
         name = "shell"
 
-        if words and words[0] in {"shell", "read", "grep", "patch_file", "create_file", "docx", "pptx", "poll", "skill", "subagent", "web_search", "web_fetch", "expand_tool_result"}:
+        if words and words[0] in {"shell", "read", "grep", "patch_file", "create_file", "docx", "poll", "skill", "subagent", "web_search", "web_fetch", "expand_tool_result"}:
             name = words[0]
 
         status = "ok"

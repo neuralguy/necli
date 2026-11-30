@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
-from typing import Callable
 
 from necli.core.models.agent import AgentMode
 from necli.core.models.prompts import ExternalToolSummary, PromptContext

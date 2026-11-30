@@ -1,5 +1,6 @@
-from necli.core.models.session import CompressionBoundary
 import time
+
+from necli.core.models.session import CompressionBoundary
 
 
 class CompressionService:

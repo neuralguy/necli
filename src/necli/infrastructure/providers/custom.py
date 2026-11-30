@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from necli.infrastructure.providers.base import BaseProvider
-from necli.infrastructure.providers.config import ApiConfiguration
 from necli.core.models.provider_definitions import ApiProviderDefinition
 from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.providers.base import BaseProvider
+from necli.infrastructure.providers.config import ApiConfiguration
 
 
 class CustomHttpProvider(BaseProvider):

@@ -9,31 +9,49 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+from necli.application.agent.loop_kernel import (
+    LoopPolicy,
+    LoopStop,
+    ModelToolLoop,
+    RunBudget,
+    RunProfile,
+    ToolCatalogView,
+)
 from necli.application.agent.sanitizer import sanitize_response
-from necli.application.agent.subagents.scheduler import MIN_SUBAGENT_NETWORK_TIMEOUT, SubagentScheduler, TaskWave, subagent_budgets
 from necli.application.agent.subagents.changes import TaskChanges
 from necli.application.agent.subagents.contracts import FinalAnswerGuard
-from necli.application.agent.subagents.integration_review import assess_verification
-from necli.application.prompts.runtime_events import runtime_user_message
 from necli.application.agent.subagents.format import expand_scout_ranges
+from necli.application.agent.subagents.integration_review import assess_verification
 from necli.application.agent.subagents.roles import role_has_tool, verification_check_tool
-from necli.application.agent.loop_kernel import LoopPolicy, LoopStop, ModelToolLoop, RunBudget, RunProfile, ToolCatalogView
+from necli.application.agent.subagents.scheduler import (
+    MIN_SUBAGENT_NETWORK_TIMEOUT,
+    SubagentScheduler,
+    TaskWave,
+    subagent_budgets,
+)
 from necli.application.context_pruner import prune_messages
 from necli.application.model_request_scope import model_request_scope
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.presets.service import AgentPresetService
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
+from necli.application.prompts.runtime_events import runtime_user_message
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import AgentMode, ModelSelection
 from necli.core.models.agent_events import SubagentProgressEvent
-from necli.core.models.provider_messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from necli.core.models.provider_messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.models.workspace import WorkspaceLease
 from necli.core.ports.cancellation import SubagentControlPort
-from necli.core.ports.events import EventSink
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.events import EventSink
 from necli.core.ports.model_access import ModelAccess
 from necli.core.ports.subagents import SubagentStore
 from necli.core.ports.tools import ToolCatalog, ToolExecutor

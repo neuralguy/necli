@@ -1,28 +1,27 @@
 from __future__ import annotations
-from necli.application.prompts.runtime_events import runtime_user_message
 
-from dataclasses import dataclass
-from collections.abc import Awaitable, Callable
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
-from necli.core.models.agent_events import SubagentProgressEvent
 from necli.application.agent.subagent_api import _ApiSubagentRunner
 from necli.application.agent.subagents.control import SubagentControl
 from necli.application.frontend.dependencies import FrontendServices
-from necli.core.models.provider_messages import HumanMessage, SystemMessage
+from necli.application.prompts.runtime_events import runtime_user_message
+from necli.core.models.agent_events import SubagentProgressEvent
+from necli.core.models.provider_messages import SystemMessage
 from necli.core.models.providers import ModelConfigurationView
-from necli.interfaces.cli.ui.provider_usage import format_provider_usage
+from necli.interfaces.cli.ui.agent.subagent_renderer import tool_activity
+from necli.interfaces.cli.ui.agent.subagent_view import SubagentBuffer
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
+from necli.interfaces.cli.ui.menu import select_api_model_menu
+from necli.interfaces.cli.ui.overlays import settings_menu
+from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 from necli.resources.prompts.mentor import (
-    MENTOR_SYSTEM_PROMPT,
     build_mentor_evaluation_prompt,
     build_mentor_recheck_prompt,
 )
-from necli.interfaces.cli.ui.agent.subagent_renderer import tool_activity
-from necli.interfaces.cli.ui.agent.subagent_view import SubagentBuffer
-from necli.interfaces.cli.ui.menu import select_api_model_menu
-from necli.interfaces.cli.ui.overlays import settings_menu
 
 
 @dataclass(frozen=True, slots=True)

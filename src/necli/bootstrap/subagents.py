@@ -3,31 +3,31 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from necli.infrastructure.subagents.progress import ProgressStoreFactory
-from necli.application.workspace_context import get_working_dir
 from necli.application.agent.messages import prepare_tool_result
-from necli.application.agent.subagents.scheduler import SubagentScheduler
 from necli.application.agent.subagents.roles import role_has_tool
+from necli.application.agent.subagents.scheduler import SubagentScheduler
 from necli.application.model_access import ApplicationModelAccess
 from necli.application.presets.service import AgentPresetService
+from necli.application.tools.model_schemas import get_tool_schemas
+from necli.application.workspace_context import get_working_dir
+from necli.bootstrap.prompts import build_subagent_system_extension
+from necli.bootstrap.run_tools import _handler_directory
+from necli.bootstrap.workspace import create_workspace_provisioner
 from necli.core.models.mode import AgentMode
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolResult
 from necli.core.ports.events import CompositeEventSink, NullEventSink
+from necli.infrastructure.persistence.workflows import WorkflowRepository
 from necli.infrastructure.presets.filesystem import FilesystemAgentPresetRepository
+from necli.infrastructure.subagents.progress import ProgressStoreFactory
 from necli.infrastructure.tools.catalog import RegistryToolCatalog
 from necli.infrastructure.tools.executor import RegistryToolExecutor
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 from necli.infrastructure.tools.runtime.expand_result import ExpandResultTool
 from necli.infrastructure.tools.runtime.result_cache import ResultCache
-from necli.bootstrap.prompts import build_subagent_system_extension
-from necli.infrastructure.tools.shell import ShellTool, SUBAGENT_FOREGROUND_TIMEOUT_SECONDS
+from necli.infrastructure.tools.shell import SUBAGENT_FOREGROUND_TIMEOUT_SECONDS, ShellTool
 from necli.infrastructure.tools.skill_tool import SkillTool
 from necli.infrastructure.tools.subagent import SubagentTool
 from necli.infrastructure.tools.workflow import WorkflowTool
-from necli.infrastructure.persistence.workflows import WorkflowRepository
-from necli.application.tools.model_schemas import get_tool_schemas
-from necli.bootstrap.run_tools import _handler_directory
-from necli.bootstrap.workspace import create_workspace_provisioner
 
 
 class _SubagentCatalog(RegistryToolCatalog):
@@ -95,6 +95,8 @@ def make_subagent_worker_resources(
         gateway=model_gateway,
     )
 
+    permission_policy = context.permission_policy
+
     def make_worker_executor(*, control, role, preset=None):
         """Build isolated handlers with the selected role settings"""
         # Never reuse the parent executor: its handlers capture the main
@@ -139,7 +141,7 @@ def make_subagent_worker_resources(
         worker_catalog = _SubagentCatalog(registry=worker_registry, settings=settings)
         worker_executor = RegistryToolExecutor(
             registry=worker_registry, catalog=worker_catalog,
-            permission_policy=context.permission_policy, event_sink=worker_event_sink,
+            permission_policy=permission_policy, event_sink=worker_event_sink,
             hooks=hooks, diagnostics=diagnostics,
             cancellation_factory=lambda: control.cancel_scope,
             mode=AgentMode.PLANNING, handler_context=_handler_directory,

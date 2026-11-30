@@ -43,7 +43,6 @@ def should_ignore(name: str, is_dir: bool) -> bool:
             ".doc",
             ".docx",
             ".ppt",
-            ".pptx",
             ".xls",
             ".xlsx",
         ):

@@ -1,9 +1,9 @@
 import json
 import threading
 
-from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import BASE_DIR
+from necli.infrastructure.persistence.atomic import atomic_write_json
 
 _PATH = BASE_DIR / "pinned_sessions.json"
 _LOCK = threading.RLock()

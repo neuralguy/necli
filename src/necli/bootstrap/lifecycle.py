@@ -1,12 +1,12 @@
 import asyncio
-
-from necli.infrastructure.configuration.paths import ensure_dirs
-from necli.bootstrap.integrations import create_integration_service
-from necli.application.maintenance.scheduler import MaintenanceScheduler
-from necli.infrastructure.configuration.data_cleanup import maybe_cleanup
-from necli.infrastructure.configuration import logger as runtime_logger
-from necli.infrastructure.tools.runtime.catalog import ToolRegistry
 from collections.abc import Callable
+
+from necli.application.maintenance.scheduler import MaintenanceScheduler
+from necli.bootstrap.integrations import create_integration_service
+from necli.infrastructure.configuration import logger as runtime_logger
+from necli.infrastructure.configuration.data_cleanup import maybe_cleanup
+from necli.infrastructure.configuration.paths import ensure_dirs
+from necli.infrastructure.tools.runtime.catalog import ToolRegistry
 
 
 class ApplicationLifecycle:

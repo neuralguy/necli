@@ -1,12 +1,16 @@
 import json
 import uuid
 
-from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from necli.application.attachment_context import append_attachment_context
 from necli.application.conversation import ApiSession
-from necli.application.prompts.runtime_events import is_runtime_event, event_user_message, runtime_user_message
-from necli.application.sessions.session import Session
 from necli.application.model_images import _build_multimodal_content
+from necli.application.prompts.runtime_events import (
+    event_user_message,
+    is_runtime_event,
+    runtime_user_message,
+)
+from necli.application.sessions.session import Session
+from necli.core.models.provider_messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 
 def _ensure_tool_call_ids(tool_calls):

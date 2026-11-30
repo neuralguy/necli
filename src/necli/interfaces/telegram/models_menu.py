@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import secrets
+from functools import partial
 
 from necli.application.frontend.dependencies import FrontendServices
 from necli.interfaces.shared.localization import Localization
@@ -9,9 +10,9 @@ from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT, MODEL_PAGE_SIZE
 from necli.interfaces.telegram.input import ask_value
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
-from necli.interfaces.telegram.menu_helpers import clamp_page, filter_entries
+from necli.interfaces.telegram.menu_helpers import clamp_page, filter_entries, show_inline_menu
 from necli.interfaces.telegram.menu_state import TelegramMenuState
-from necli.interfaces.telegram.providers import activate_model_runtime
+from necli.interfaces.telegram.providers import request_model_switch
 from necli.interfaces.telegram.view_helpers import clip, escape_html
 
 
@@ -135,8 +136,9 @@ def models_keyboard(page: int, total_pages: int, *, services: FrontendServices, 
 async def show_models(cb, page: int = 0, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Display a paginated model list"""
     page, total_pages = _models_view(page=page, services=services, state=state)
-    await bridge.edit_inline_message(
-        callback_query=cb,
+    await show_inline_menu(
+        bridge=bridge,
+        cb=cb,
         text=_models_text(
             page=page,
             total_pages=total_pages,
@@ -161,27 +163,11 @@ async def select_model(cb, index: int, *, services: FrontendServices, bridge: Te
 
     provider_id, model = state.model_entries[index]
 
-    try:
-        await activate_model_runtime(
-            provider_id=provider_id,
-            model_id=model.model_id,
-            display_name=model.display_name,
-            services=services,
-        )
-    except Exception as error:
-        state.diagnostics.record(level="warning", event_name="telegram_model_switch_failed", message=f"Telegram model switch failed: {error}", values={"exception": error})
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=f"{_(key='common.error')}: {error}",
-            show_alert=True,
-        )
-        return
-
-    await bridge.answer_callback(
-        callback_query=cb,
-        text=_(key="tgm.model_chosen", name=model.display_name),
+    await request_model_switch(
+        cb=cb, provider_id=provider_id, model_id=model.model_id, display_name=model.display_name, services=services,
+        bridge=bridge, state=state, localization=localization,
+        render=partial(show_models, cb=cb, services=services, bridge=bridge, state=state, localization=localization),
     )
-    await show_models(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
 
 
 async def flow_model_filter(cb, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
@@ -205,4 +191,4 @@ async def flow_model_filter(cb, *, services: FrontendServices, bridge: TelegramB
     else:
         state.model_filter = normalized_query
 
-    await show_models(cb=cb, page=0, services=services, bridge=bridge, state=state, localization=localization)
+    await show_models(cb=None, page=0, services=services, bridge=bridge, state=state, localization=localization)

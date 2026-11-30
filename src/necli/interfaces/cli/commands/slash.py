@@ -1,18 +1,21 @@
 from __future__ import annotations
+
 """Dispatch slash invocations through registered command definitions
 
 Functions:
     _handle_slash - Invokes a registered command handler
 """
 
-from necli.application.diagnostics import emit
-from rich.text import Text
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.commands.definitions.catalog import COMMAND_DEFINITIONS
-from necli.interfaces.cli.commands.definitions.registry import COMMAND_ACTIONS
-from necli.interfaces.cli.commands.definitions.contracts import CommandContext, SlashResult
-from necli.application.frontend.dependencies import FrontendServices
 from typing import TYPE_CHECKING
+
+from rich.text import Text
+
+from necli.application.diagnostics import emit
+from necli.application.frontend.dependencies import FrontendServices
+from necli.interfaces.cli.commands.definitions.catalog import COMMAND_DEFINITIONS
+from necli.interfaces.cli.commands.definitions.contracts import CommandContext, SlashResult
+from necli.interfaces.cli.commands.definitions.registry import COMMAND_ACTIONS
+from necli.interfaces.cli.ui.configuration.i18n import t as tr
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell

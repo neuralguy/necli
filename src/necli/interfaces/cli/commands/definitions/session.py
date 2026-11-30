@@ -1,12 +1,13 @@
 import asyncio
 
+from rich.text import Text
+
 from necli.interfaces.cli.commands.definitions.contracts import CommandContext, SlashResult
 from necli.interfaces.cli.commands.export import build_export_markdown
 from necli.interfaces.cli.ui.clipboard_copy import copy_to_clipboard
-from necli.interfaces.cli.ui.menu import select_session_menu
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
-from rich.text import Text
+from necli.interfaces.cli.ui.menu import select_session_menu
 
 
 async def new(context: CommandContext) -> SlashResult:

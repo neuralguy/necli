@@ -8,10 +8,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from necli.infrastructure.providers.model_catalog import normalize_model_name
-from necli.infrastructure.persistence.atomic import atomic_write_json
-from necli.infrastructure.configuration.logger import logger
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
+from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.providers.model_catalog import normalize_model_name
 
 
 def normalize_base_url(base_url: str) -> str:

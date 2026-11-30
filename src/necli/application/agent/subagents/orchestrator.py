@@ -6,26 +6,34 @@ import shlex
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
-from necli.application.agent.subagent_api import _ApiSubagentRunner, run_api_subagents, resolve_subagent_task_model
-from necli.application.agent.subagents.scheduler import MIN_SUBAGENT_NETWORK_TIMEOUT, SubagentScheduler
-from necli.application.agent.subagents.integration_review import assess_integration_review
+from necli.application.agent.subagent_api import (
+    _ApiSubagentRunner,
+    resolve_subagent_task_model,
+    run_api_subagents,
+)
 from necli.application.agent.subagents.changes import TaskChanges
+from necli.application.agent.subagents.integration_review import assess_integration_review
+from necli.application.agent.subagents.scheduler import (
+    MIN_SUBAGENT_NETWORK_TIMEOUT,
+    SubagentScheduler,
+)
 from necli.application.model_request_scope import model_request_scope
 from necli.application.model_routes import ModelRouteResolver
 from necli.application.presets.service import AgentPresetService
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
+from necli.application.prompts.runtime_events import runtime_user_message
 from necli.application.providers.service import ProviderService
 from necli.core.models.agent import ModelSelection
-from necli.application.prompts.runtime_events import runtime_user_message
 from necli.core.models.agent_events import SubagentProgressEvent, SubagentWorkerRegistered
 from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.core.models.workspace import WorkspaceHandoff, WorkspaceLease, WorkspaceSetupError
 from necli.core.ports.cancellation import SubagentControlPort
-from necli.core.ports.events import EventSink
 from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.events import EventSink
 from necli.core.ports.model_access import ModelAccess
 from necli.core.ports.subagents import SubagentStoreFactory
 from necli.core.ports.tools import ToolCatalog, ToolExecutor
@@ -109,15 +117,26 @@ class SubagentOrchestrator:
             text=error or response, model_label=worker.model_id,
         ))
 
-    def _new_integration(self) -> WorkspaceLease:
+    async def _create_workspace(self, *, slot: int, register: Callable[[WorkspaceLease], None]) -> WorkspaceLease:
+        """Record a Git checkout even if the workflow was cancelled while creating it"""
+        job = asyncio.create_task(coro=asyncio.to_thread(
+            self._provisioner.create_integration, working_directory=Path(self._working_dir), run_id=self._run_id,
+            slot=slot, base_sha=self._base_sha,
+        ))
+
+        try:
+            lease = await asyncio.shield(arg=job)
+        except asyncio.CancelledError:
+            register(await job)
+            raise
+
+        register(lease)
+        return lease
+
+    async def _new_integration(self) -> WorkspaceLease:
         """Allocate a fresh integration branch, separate from all task and user branches."""
         self._integration_slot += 1
-        lease = self._provisioner.create_integration(
-            working_directory=Path(self._working_dir), run_id=self._run_id,
-            slot=self._integration_slot, base_sha=self._base_sha,
-        )
-        self._integration_leases.append(lease)
-        return lease
+        return await self._create_workspace(slot=self._integration_slot, register=self._integration_leases.append)
 
     async def _run_bound_worker(self, *, worker: _ApiSubagentRunner, start: Callable[[], Awaitable[tuple[str, int, str | None]]]) -> tuple[str, int, str | None]:
         """Run one inline auxiliary worker as a task bound to its control"""
@@ -174,7 +193,7 @@ class SubagentOrchestrator:
                         continue
 
                     try:
-                        self._provisioner.validate_integration(lease=target, predecessors=sources)
+                        await asyncio.to_thread(self._provisioner.validate_integration, lease=target, predecessors=sources)
                         self._finish_worker(worker=worker, response=response)
                         return
                     except WorkspaceSetupError as exc:
@@ -276,7 +295,7 @@ class SubagentOrchestrator:
             # The verifier may run commands, but cannot write to a branch which
             # will be handed to any other worker. Reject accidental writes even
             # when the LLM reports a successful check.
-            if self._provisioner.has_uncommitted_changes(lease=review_lease):
+            if await asyncio.to_thread(self._provisioner.has_uncommitted_changes, lease=review_lease):
                 passed = False
                 report += "; review worktree was modified"
             self.integration_review = "ok" if passed else "failed"
@@ -315,14 +334,21 @@ class SubagentOrchestrator:
                 working_directory=Path(self._working_dir), start_from=self._start_from,
             )
             self._base_sha = self._handoff.base_sha
-        target = self._new_integration()
+        target = await self._new_integration()
         if snapshots_only:
             self.integration_branch = target.branch
             self.integration_worktree = str(target.path)
         try:
             if snapshots_only:
-                self._provisioner.inherit(lease=target, predecessors=eligible)
-                self._provisioner.validate_integration(lease=target, predecessors=eligible)
+                job = asyncio.create_task(coro=asyncio.to_thread(self._provisioner.inherit, lease=target, predecessors=eligible))
+
+                try:
+                    await asyncio.shield(arg=job)
+                except asyncio.CancelledError:
+                    await job
+                    raise
+
+                await asyncio.to_thread(self._provisioner.validate_integration, lease=target, predecessors=eligible)
             else:
                 await self._merge_branches(
                     target=target, sources=eligible, results=results, store=store, proof=proof,
@@ -380,7 +406,7 @@ class SubagentOrchestrator:
         proof: str,
     ) -> WorkspaceLease:
         """Integrate explicit predecessors into a NEW branch for downstream work."""
-        target = self._new_integration()
+        target = await self._new_integration()
         await self._merge_branches(
             target=target, sources=sources, results=results, store=store, proof=proof,
             phase="Dependency merge",
@@ -538,7 +564,7 @@ class SubagentOrchestrator:
                 values={"kind": kind, "branch": lease.branch, "error": str(error)},
             )
 
-    def open(self, *, store, isolate: bool, start_from: str) -> None:
+    async def open(self, *, store, isolate: bool, start_from: str) -> None:
         """Open a dynamic worker session and pin its Git base before the first phase"""
         self._store = store
         self.run_dir = str(store.run_directory)
@@ -546,8 +572,8 @@ class SubagentOrchestrator:
         self._start_from = start_from
 
         if isolate:
-            self._handoff = self._provisioner.resolve_handoff(
-                working_directory=Path(self._working_dir), start_from=start_from, require_existing=True,
+            self._handoff = await asyncio.to_thread(
+                self._provisioner.resolve_handoff, working_directory=Path(self._working_dir), start_from=start_from, require_existing=True,
             )
             self._base_sha = self._handoff.base_sha
 
@@ -571,12 +597,7 @@ class SubagentOrchestrator:
                     index = offset + local_index
                     if any(previous_results[number - 1].status != "ok" for number in task.depends_on):
                         continue
-                    lease = self._provisioner.create_integration(
-                        working_directory=Path(self._working_dir), run_id=self._run_id,
-                        slot=index, base_sha=self._base_sha,
-                    )
-                    self._task_leases[index] = lease
-                    leases[local_index] = lease
+                    leases[local_index] = await self._create_workspace(slot=index, register=partial(self._task_leases.__setitem__, index))
 
             sources = {
                 index: [self._snapshot(result=previous_results[source]) for source in indexes]

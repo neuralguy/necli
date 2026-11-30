@@ -7,8 +7,8 @@ from rich.console import Console, ConsoleOptions, RenderResult
 from rich.markdown import Markdown, TableElement
 from rich.markup import escape as rich_escape
 from rich.table import Table
-from rich.theme import Theme
 from rich.text import Text
+from rich.theme import Theme
 
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.syntax import syntax_theme
@@ -42,18 +42,29 @@ def is_markdown_block(first_line: str, rest: str) -> bool:
     return bool(starts_block or starts_table(text=table_text))
 
 
-def inline_md(text: str) -> Text:
-    """Render supported inline Markdown using the active text styles"""
+def _inline_prose(text: str) -> Text:
+    """Style prose emphasis without interpreting literal code examples"""
     out = rich_escape(text)
     # Match bold Markdown surrounded by double asterisks on one line
     out = re.sub(r"\*\*([^*\n]+?)\*\*", r"[bold]\1[/bold]", out)
     # Match single-asterisk italic Markdown without consuming bold markers
     out = re.sub(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", r"[italic]\1[/italic]", out)
+    return Text.from_markup(text=out)
+
+
+def inline_md(text: str) -> Text:
+    """Render supported inline Markdown using the active text styles"""
     ui = ui_for_render()
-    code_style = ui.get(path="styles.inline_code")
-    # Match inline code surrounded by backticks on one line
-    out = re.sub(r"`([^`\n]+?)`", f"[{code_style}]\\1[/]", out)
-    return Text.from_markup(text=out, style=ui.get(path="styles.plain"))
+    result = Text(style=ui.get(path="styles.plain"))
+    start = 0
+    # Match same-line code spans enclosed by equal-length runs of backticks
+    for span in re.finditer(pattern=r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", string=text):
+        result.append_text(_inline_prose(text=text[start:span.start()]))
+        result.append(text=span[2], style=ui.get(path="styles.inline_code"))
+        start = span.end()
+
+    result.append_text(_inline_prose(text=text[start:]))
+    return result
 
 
 class ResponseTable(TableElement):

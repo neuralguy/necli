@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
 
-from necli.core.models.mode import AgentMode
+from necli.core.models.mode import AgentMode as AgentMode
 from necli.core.models.tools import ToolResult
 
 

@@ -6,9 +6,9 @@ import threading
 
 from necli.infrastructure.configuration._sync import set_enabled as _set_enabled
 from necli.infrastructure.configuration._sync import synchronized
-from necli.infrastructure.persistence.atomic import atomic_write_json
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import BASE_DIR
+from necli.infrastructure.persistence.atomic import atomic_write_json
 
 LSP_FILE = BASE_DIR / "lsp_servers.json"
 _load_failed = False

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from necli.application.frontend.dependencies import FrontendServices
 from necli.core.ports.user_prompts import UserPromptRepository
-from necli.interfaces.shared.localization import Localization
+from necli.interfaces.shared.localization import LANG_DISPLAY, SUPPORTED_LANGS, Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT
 from necli.interfaces.telegram.input import ask_value
@@ -11,6 +11,7 @@ from necli.interfaces.telegram.keyboards import (
     build_inline_keyboard,
     build_settings_keyboard,
 )
+from necli.interfaces.telegram.menu_helpers import show_inline_menu
 from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.view_helpers import clip, escape_html
 
@@ -65,7 +66,7 @@ async def show_params(
         f"🎚 <b>{localization.t(key='tgm.params_title')}</b>\n\n"
         f"{escape_html(value=localization.t(key='tgm.params_guide'))}"
     )
-    await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
+    await show_inline_menu(bridge=bridge, cb=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
 
 
 async def show_effort(
@@ -101,13 +102,12 @@ async def set_effort(
         return
 
     services.settings.set_value(key="reasoning_effort", value=value)
-    await services.runtime.refresh_active_model()
     await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.saved", setting="effort", value=_fmt_effort(v=value, localization=localization)))
     await show_params(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
 
 
 async def _set_param(
-    cb, parameter: str, raw: str, *, services: FrontendServices, bridge: TelegramBridge,
+    parameter: str, raw: str, *, services: FrontendServices, bridge: TelegramBridge,
     state: TelegramMenuState, localization: Localization,
 ) -> bool:
     """Validate, store, and display one numeric generation parameter"""
@@ -144,17 +144,11 @@ async def _set_param(
         raise ValueError(f"Unknown generation parameter: {parameter}")
 
     if error is not None:
-        await bridge.answer_callback(callback_query=cb, text=error, show_alert=True)
+        await bridge.send_immediate(text=escape_html(value=error))
         return False
 
     services.settings.set_value(key=parameter, value=value)
-    await services.runtime.refresh_active_model()
-    shown = value
-
-    if value in (None, 0):
-        shown = localization.t(key="params.default_provider")
-    await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.saved", setting=parameter, value=shown))
-    await show_params(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
+    await show_params(cb=None, services=services, bridge=bridge, state=state, localization=localization)
     return True
 
 
@@ -172,7 +166,7 @@ async def flow_param_input(
             await show_params(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
             return
 
-        if await _set_param(cb=cb, parameter=parameter, raw=raw, services=services, bridge=bridge, state=state, localization=localization):
+        if await _set_param(parameter=parameter, raw=raw, services=services, bridge=bridge, state=state, localization=localization):
             return
 
 
@@ -218,7 +212,7 @@ async def show_role(
         f"<i>{localization.t(key='tgm.role_count', n=len(prompts))}</i>\n\n"
         f"{escape_html(value=localization.t(key='tgm.role_guide'))}"
     )
-    await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
+    await show_inline_menu(bridge=bridge, cb=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
 
 
 async def show_role_prompt(
@@ -240,7 +234,7 @@ async def show_role_prompt(
         rows.append([(localization.t(key="tgm.role_select_btn"), f"role:select:{index}")])
 
     rows.extend([[(localization.t(key="tgm.role_edit_btn"), f"role:edit:{index}")], [(localization.t(key="tgm.role_delete_btn"), f"role:delete:{index}")], back_row(target="menu:role", localization=localization)])
-    await bridge.edit_inline_message(callback_query=cb, text=f"🎭 <b>{escape_html(value=prompt.name)}</b>\n{_role_preview(text=prompt.text, localization=localization)}", reply_markup=build_inline_keyboard(rows=rows))
+    await show_inline_menu(bridge=bridge, cb=cb, text=f"🎭 <b>{escape_html(value=prompt.name)}</b>\n{_role_preview(text=prompt.text, localization=localization)}", reply_markup=build_inline_keyboard(rows=rows))
 
 
 async def toggle_role(
@@ -287,8 +281,7 @@ async def edit_role_flow(
         return
 
     user_prompts.update_user_prompt(name=prompt.name, text=raw)
-    await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.saved", setting="role prompt", value=localization.t(key="tgm.role_saved")))
-    await show_role_prompt(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
+    await show_role_prompt(cb=None, index=index, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
 
 
 async def create_role_flow(
@@ -305,13 +298,13 @@ async def create_role_flow(
     try:
         prompt = user_prompts.create_user_prompt(name=name.strip())
     except ValueError:
-        await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.role_name_invalid"), show_alert=True)
-        await show_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
+        await bridge.send_immediate(text=escape_html(value=localization.t(key="tgm.role_name_invalid")))
+        await show_role(cb=None, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
         return
 
     prompts = user_prompts.list_user_prompts()
     index = next(index for index, saved_prompt in enumerate(prompts) if saved_prompt.name == prompt.name)
-    await edit_role_flow(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
+    await edit_role_flow(cb=None, index=index, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
 
 
 async def delete_role_flow(
@@ -328,10 +321,26 @@ async def delete_role_flow(
     prompt = prompts[index]
     answer = await ask_value(hint_html=f"<b>{localization.t(key='tgm.role_delete_btn')}</b>\n{localization.t(key='tgm.role_delete_hint')}\n<code>{escape_html(value=prompt.name)}</code>", bridge=bridge, state=state, localization=localization)
 
-    if answer == prompt.name:
-        user_prompts.delete_user_prompt(name=prompt.name)
+    if answer is not None:
+        cb = None
+
+        if answer == prompt.name:
+            user_prompts.delete_user_prompt(name=prompt.name)
 
     await show_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
+
+
+async def show_language_settings(cb, *, bridge: TelegramBridge, localization: Localization) -> None:
+    current = localization.get_lang()
+    choices = [
+        (f"✓ {LANG_DISPLAY[lang]}" if lang == current else LANG_DISPLAY[lang], f"language:{lang}")
+        for lang in SUPPORTED_LANGS
+    ]
+    await bridge.edit_inline_message(
+        callback_query=cb,
+        text=f"<b>{localization.t(key='lang.title')}</b>\n\n{localization.t(key='lang.subtitle')}",
+        reply_markup=build_inline_keyboard(rows=[choices, back_row(localization=localization)]),
+    )
 
 
 async def show_silent_settings(cb, *, bridge: TelegramBridge, localization: Localization) -> None:

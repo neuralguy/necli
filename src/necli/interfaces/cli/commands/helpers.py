@@ -7,17 +7,20 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from typing import Any
-from functools import partial
 from dataclasses import dataclass
+from functools import partial
 from importlib.metadata import version
 from traceback import format_exception
+from typing import Any
+
 from necli.core.ports.settings import SettingsPort
 
 try:
     import termios as _termios
 except ImportError:
     _termios = None
+
+from typing import TYPE_CHECKING
 
 from rich import box
 from rich.console import Console, ConsoleOptions, Group, RenderResult
@@ -28,16 +31,15 @@ from rich.table import Table
 from rich.text import Text
 
 from necli.application.agent.context import AgentContext, get_current_context
+from necli.application.frontend.session_service import FrontendSessionService
+from necli.application.sessions.session import Session
+from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
-from necli.application.frontend.session_service import FrontendSessionService
-from necli.application.sessions.session import Session
-from necli.interfaces.shared.localization import Localization
-from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.cli.ui.formatting import format_tokens
 from necli.interfaces.cli.ui.keybindings import DEFAULT_KEYBINDS
-from typing import TYPE_CHECKING
+from necli.interfaces.shared.localization import Localization
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell
@@ -229,6 +231,14 @@ class InterruptController:
             self._compression_cancel_requested = False
             self._compression_shell = None
 
+    def cancel_active_turn(self) -> None:
+        """Cancel the active task without recancelling its cleanup"""
+        if self.active and self.level < 2:
+            self.level = 2
+            self._invalidate_ui()
+            self.silence_stderr()
+            self.task.cancel()
+
     def escalate(self) -> int:
         """Request a soft stop or hard cancellation without interrupting cleanup"""
 
@@ -258,9 +268,9 @@ class InterruptController:
         if context is None:
             context = get_current_context()
 
-        self.level += 1
+        if self.level == 0:
+            self.level = 1
 
-        if self.level == 1:
             if context is not None:
                 context.interrupted = True
                 context.interrupt_level = 1
@@ -276,12 +286,7 @@ class InterruptController:
             if cancel_scope is not None:
                 cancel_scope.cancel()
 
-        self._invalidate_ui()
-        self.silence_stderr()
-
-        if self.task is not None and not self.task.done():
-            self.task.cancel()
-
+        self.cancel_active_turn()
         return 2
 
 
@@ -441,7 +446,7 @@ def _build_left_content(
 
 def _build_right_content(*, localize: Callable[..., str], colors: Callable[..., str]) -> Group:
     """Build welcome keyboard tips"""
-    tips = Text()
+    tips = Text(style=current_ui_settings().get(key="styles.secondary"))
     tips.append(localize(key="welcome.tips_title") + "\n", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
     tips.append("  " + localize(key="welcome.tip_type") + " ")
     tips.append("/help", style=f"{current_ui_settings().get(key='styles.strong')} {colors(role='accent')}")
@@ -463,6 +468,7 @@ def _build_right_content(*, localize: Callable[..., str], colors: Callable[..., 
     for action, description in (
         ("mode", "welcome.tip_tab"),
         ("interrupt", "welcome.tip_ctrl_c"),
+        ("dictation", "welcome.tip_dictation"),
         ("exit", "welcome.tip_ctrl_d"),
     ):
         shortcut = shortcuts.get(action, DEFAULT_KEYBINDS[action])

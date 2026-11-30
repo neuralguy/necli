@@ -26,10 +26,11 @@ async def ask_value(
     optional: bool = False,
     choices: dict[str, str] | None = None,
     back_value: InputAction | None = None,
+    secret: bool = False,
 ) -> str | None:
     """Wait for text or an inline choice until the input is answered or canceled"""
     future: asyncio.Future = asyncio.get_running_loop().create_future()
-    pending = PendingInput(future=future, accepts_text=choices is None)
+    pending = PendingInput(future=future, accepts_text=choices is None, secret=secret)
     previous = state.pending
 
     if previous is not None and not previous.future.done():
@@ -87,6 +88,7 @@ async def text_listener(
     state: TelegramMenuState,
     localization: Localization,
     menu_button: bool = False,
+    message_id: int | None = None,
 ) -> bool:
     """Route commands onward and deliver ordinary text to pending menu input"""
     pending = state.pending
@@ -96,10 +98,10 @@ async def text_listener(
             pending.future.set_result(None)
 
             if pending.hint_message_id is not None:
-                await bridge.edit_message_text_by_id(
+                state.spawn(coro=bridge.edit_message_text_by_id(
                     message_id=pending.hint_message_id,
                     text=f"<i>{localization.t(key='tgm.cancel_input')}</i>",
-                )
+                ))
 
         return False
 
@@ -108,6 +110,9 @@ async def text_listener(
 
     if pending.accepts_text:
         pending.future.set_result(text.strip())
+
+        if pending.secret and message_id is not None:
+            state.spawn(coro=bridge.delete_message(message_id=message_id))
 
     return True
 

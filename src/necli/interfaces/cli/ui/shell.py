@@ -7,7 +7,7 @@ import re
 import sys
 import time
 from collections import deque
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -18,13 +18,17 @@ from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.history import FileHistory, ThreadedHistory
 from prompt_toolkit.input import create_input
-from prompt_toolkit.styles import Style
+from prompt_toolkit.styles import DynamicStyle, Style
 from rich.console import Console
 
-from necli.interfaces.cli.ui.configuration.settings import UIConfig
 from necli.interfaces.cli.ui.completer import make_combined_completer
+from necli.interfaces.cli.ui.configuration.settings import UIConfig
 from necli.interfaces.cli.ui.dependencies import UiDependencies
-from necli.interfaces.cli.ui.focus import bind_focus_reporting_to_raw_mode, wrap_input_for_focus_tracking
+from necli.interfaces.cli.ui.dictation import Dictation
+from necli.interfaces.cli.ui.focus import (
+    bind_focus_reporting_to_raw_mode,
+    wrap_input_for_focus_tracking,
+)
 from necli.interfaces.cli.ui.mascot_talk import Talker
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.rendering import RichBridge
@@ -36,6 +40,7 @@ from necli.interfaces.cli.ui.submissions import SUBMIT_SLASH, SUBMIT_USER
 from necli.interfaces.cli.ui.terminal import (
     TerminalApplication,
     TerminalBackground,
+    bind_terminal_background,
     color_system_for,
     detect_color_depth,
 )
@@ -283,6 +288,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self._stopped = asyncio.Event()
         self._ticker_task: asyncio.Task | None = None
         self._terminal_background: TerminalBackground | None = None
+        self._style_cache: tuple[int, Style] | None = None
 
         self._dynamic: dict[str, Any] = {}
         self._dynamic_order: list[str] = []
@@ -318,6 +324,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
         self.mode: str = "agent"
         self.on_mode_toggle: Callable[[str], None] | None = None
         self.on_ctrl_o: Callable[[], None] | None = None
+        self.on_theme_change: Callable[[], Awaitable[None]] | None = None
         self.on_edit_queued: Callable[[], str | None] | None = None
         self.submission_text_transform: Callable[[str], str] | None = None
         self.clipboard_text_transform: Callable[[str], str] | None = None
@@ -365,7 +372,8 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             self.mascot_talk = None
 
         self._build_buffers(working_dir=working_dir)
-        self.key_bindings = ShellKeyBindings(shell=self)
+        self.dictation = Dictation(shell=self)
+        self.key_bindings = ShellKeyBindings(shell=self, dictation=self.dictation)
         self.key_bindings.build()
         self.kb.configure(overrides=ui.settings.get(key="keybinds", default={}))
         self._build_layout()
@@ -623,7 +631,21 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
     def _style(self) -> Style:
         """Build the prompt-toolkit style from the active theme"""
 
-        return Style.from_dict(style_dict=self.ui.settings.get(key="terminal_styles"))
+        revision = getattr(self.ui.settings, "appearance_revision", None)
+        if not callable(revision):
+            return self._make_style()
+
+        version = revision()
+        if self._style_cache is None or self._style_cache[0] != version:
+            self._style_cache = (version, self._make_style())
+
+        return self._style_cache[1]
+
+    def _make_style(self) -> Style:
+        return Style.from_dict({
+            "": self.ui.settings.get(key="colors.fg_primary"),
+            **self.ui.settings.get(key="terminal_styles"),
+        })
 
     async def _ticker(self) -> None:
         """Drive time-dependent shell updates"""
@@ -637,7 +659,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
                 if color is None:
                     color = self.ui.settings.get(key="colors.bg_output")
 
-                self._terminal_background.update(color=color)
+                self._terminal_background.update(color=color, cursor=self.ui.settings.get(key="colors.fg_primary"))
 
             if self._confirm_exit_until is not None:
                 if time.monotonic() >= self._confirm_exit_until:
@@ -645,7 +667,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
 
                 self.invalidate()
                 await asyncio.sleep(0.1)
-            elif self._animating():
+            elif self.dictation.recording or self._animating():
                 self.invalidate()
                 await asyncio.sleep(0.1)
             elif getattr(self, "mascot_talk", None) is not None and self.overlay is None:
@@ -683,33 +705,16 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
 
     def start(self) -> asyncio.Task:
         """Start the persistent prompt-toolkit application"""
-        base_input = wrap_input_for_focus_tracking(base_input=create_input())
+        base_input = create_input()
+        focus_input = wrap_input_for_focus_tracking(base_input=base_input)
 
-        if base_input is not None and self._diagnostics is not None:
-            bind_focus_reporting_to_raw_mode(base_input=base_input, diagnostics=self._diagnostics)
-
-        if base_input is not None:
-            self._terminal_background = TerminalBackground(output=sys.__stdout__)
-            parser = base_input.vt100_parser
-            inner_feed = parser.feed
-            inner_flush = parser.flush
-
-            def feed(data: str) -> None:
-                """Remove terminal background replies before keyboard parsing"""
-                self._terminal_background.feed(data=data, forward=inner_feed)
-
-            def flush() -> None:
-                """Preserve Escape key handling when an OSC prefix is incomplete"""
-                self._terminal_background.flush(forward=inner_feed)
-                inner_flush()
-
-            parser.feed = feed
-            parser.flush = flush
+        if focus_input is not None and self._diagnostics is not None:
+            bind_focus_reporting_to_raw_mode(base_input=focus_input, diagnostics=self._diagnostics)
 
         self.app = TerminalApplication(
             layout=self.layout,
             key_bindings=self.kb,
-            style=self._style(),
+            style=DynamicStyle(self._style),
             color_depth=self.color_depth,
             full_screen=False,
             mouse_support=Condition(
@@ -722,6 +727,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             before_render=self._flush_static,
             input=base_input,
         )
+        self._terminal_background = bind_terminal_background(input=self.app.input, output=self.app.output)
         self.app.ttimeoutlen = 0.05
         self.app.timeoutlen = 0.12
         self._loop = asyncio.get_event_loop()
@@ -752,6 +758,7 @@ class Shell(ShellLayoutMixin, ShellOutputMixin):
             self._terminal_background.restore()
 
         self.clear_mascot()
+        await self.dictation.close()
 
         if self._command_notice_timer is not None:
             self._command_notice_timer.cancel()

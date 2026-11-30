@@ -1,6 +1,17 @@
 import sys
 
+from rich.console import Console
+
+from necli.application.frontend.dependencies import FrontendServices
+from necli.core.models.providers import ModelConfigurationView
 from necli.interfaces.cli.commands.definitions.contracts import CommandContext, SlashResult
+from necli.interfaces.cli.commands.mentor import (
+    Mentor,
+    _resolve_saved_model,
+    configure_mentor,
+    mentor_menu,
+)
+from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.commands.menus.agents import agents_interactive
 from necli.interfaces.cli.commands.menus.api import api_interactive, api_sync_models
 from necli.interfaces.cli.commands.menus.autoprune import autoprune_interactive
@@ -8,26 +19,22 @@ from necli.interfaces.cli.commands.menus.git import git_interactive
 from necli.interfaces.cli.commands.menus.help import help_interactive
 from necli.interfaces.cli.commands.menus.insights import insights_interactive
 from necli.interfaces.cli.commands.menus.permissions import permissions_interactive
-from necli.interfaces.cli.commands.menus.routers import routers_interactive
+from necli.interfaces.cli.commands.menus.plugins import plugins_interactive
 from necli.interfaces.cli.commands.menus.proxy import _validate as validate_proxy
 from necli.interfaces.cli.commands.menus.proxy import proxy_interactive
+from necli.interfaces.cli.commands.menus.routers import routers_interactive
 from necli.interfaces.cli.commands.menus.skills import skills_interactive
-from necli.interfaces.cli.commands.menus.plugins import plugins_interactive
 from necli.interfaces.cli.commands.menus.stats import stats_interactive
 from necli.interfaces.cli.commands.menus.telegram import telegram_interactive
 from necli.interfaces.cli.commands.menus.tools import tools_interactive
-from necli.interfaces.cli.commands.menus._style import card_menu
-from necli.interfaces.cli.commands.mentor import Mentor, _resolve_saved_model, configure_mentor, mentor_menu
-from necli.application.frontend.dependencies import FrontendServices
-from necli.core.models.providers import ModelConfigurationView
+from necli.interfaces.cli.commands.registry import by_category, command_label
 from necli.interfaces.cli.ui.agent.plan_view import toggle_plan
 from necli.interfaces.cli.ui.agent.subagent_view import tasks_interactive
+from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.menu import select_api_model_menu
 from necli.interfaces.cli.ui.overlays import ask_text, refresh_active_panel
-from necli.interfaces.cli.commands.registry import by_category, command_label
-from necli.interfaces.cli.ui.configuration.themes import t as theme_color
-from rich.console import Console
 from necli.interfaces.cli.ui.provider_usage import format_provider_usage
+
 
 async def _run_model_menu(*, result: SlashResult, services: FrontendServices, shell) -> SlashResult:
     """Handle provider-aware model selection"""

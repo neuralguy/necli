@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from necli.interfaces.shared.localization import Localization
+from necli.interfaces.shared.localization import SUPPORTED_LANGS, Localization, t
 
 try:
     from aiogram.types import (
@@ -20,6 +20,7 @@ def _require_aiogram() -> None:
         raise RuntimeError("Telegram keyboards require the optional aiogram package")
 
 
+_SESSIONS_BUTTON_KEY = "tgm.btn_sessions"
 _REPLY_BUTTONS = (
     (("tgm.btn_new", "/new"), ("tgm.btn_stop", "/stop")),
     (("tgm.btn_settings", "/settings"), ("tgm.btn_status", "/status")),
@@ -88,10 +89,20 @@ def build_settings_keyboard(*, silent_enabled: bool, localization: Localization)
                 (f"🔌 {localization.t(key='mcp.title')}", "menu:mcp"),
                 (f"📝 {localization.t(key='lsp.title')}", "menu:lsp"),
             ],
-            [(localization.t(key="tgm.btn_agents"), "menu:agents")],
+            [
+                (localization.t(key="tgm.btn_agents"), "menu:agents"),
+                (f"🌐 {localization.t(key='lang.title')}", "menu:language"),
+            ],
             [(f"{localization.t(key='tgm.btn_silent')}: {localization.t(key=status_key)}", "settings:silent")],
         ]
     )
+
+
+def bot_commands(*, localization: Localization) -> list[tuple[str, str]]:
+    return [
+        ("start", localization.t(key="tgm.cmd_start")),
+        ("plan", localization.t(key="tgm.cmd_plan")),
+    ]
 
 
 def back_row(target: str = "menu:settings", *, localization: Localization) -> list:
@@ -104,10 +115,20 @@ def _labels(rows, *, localization: Localization) -> dict[str, str]:
     return {button[0]: _capitalize_label(text=localization.t(key=button[0])) for row in rows for button in row}
 
 
-def _aliases(rows, *, localization: Localization) -> dict[str, str]:
-    """Map localized labels of one layout to their bridge slash commands"""
-    labels = _labels(rows=rows, localization=localization)
-    return {labels[key]: command for row in rows for key, command in row if command is not None}
+def _localized_labels(*, key: str) -> set[str]:
+    """Return the rendered button label in every supported language"""
+    return {_capitalize_label(text=t(key=key, language=language)) for language in SUPPORTED_LANGS}
+
+
+def _aliases(rows) -> dict[str, str]:
+    """Map button labels in every supported language to their bridge slash commands"""
+    return {
+        label: command
+        for row in rows
+        for key, command in row
+        if command is not None
+        for label in _localized_labels(key=key)
+    }
 
 
 def _markup(rows, *, localization: Localization) -> ReplyKeyboardMarkup:
@@ -123,7 +144,7 @@ def _markup(rows, *, localization: Localization) -> ReplyKeyboardMarkup:
 
 def _reply_rows(*, desktop_control: bool) -> tuple:
     """Include the desktop control button only when it is registered"""
-    session_row = (("tgm.btn_sessions", None),)
+    session_row = ((_SESSIONS_BUTTON_KEY, None),)
 
     if desktop_control:
         session_row += (("tgm.btn_control", "/control"),)
@@ -131,14 +152,19 @@ def _reply_rows(*, desktop_control: bool) -> tuple:
     return (*_REPLY_BUTTONS, session_row)
 
 
-def reply_aliases(*, localization: Localization, desktop_control: bool = True) -> dict[str, str]:
-    """Map localized main-keyboard labels to their bridge slash commands"""
-    return _aliases(rows=_reply_rows(desktop_control=desktop_control), localization=localization)
+def reply_aliases(*, desktop_control: bool = True) -> dict[str, str]:
+    """Map main-keyboard labels to their bridge slash commands in all languages"""
+    return _aliases(rows=_reply_rows(desktop_control=desktop_control))
 
 
-def control_aliases(*, localization: Localization) -> dict[str, str]:
-    """Map localized remote-control labels to their bridge slash commands"""
-    return _aliases(rows=_CONTROL_BUTTONS, localization=localization)
+def control_aliases() -> dict[str, str]:
+    """Map remote-control labels to their bridge slash commands in all languages"""
+    return _aliases(rows=_CONTROL_BUTTONS)
+
+
+def sessions_button_labels() -> set[str]:
+    """Return case-insensitive session button labels in all languages"""
+    return {label.lower() for label in _localized_labels(key=_SESSIONS_BUTTON_KEY)}
 
 
 def build_reply_keyboard(*, localization: Localization, desktop_control: bool = True) -> ReplyKeyboardMarkup:

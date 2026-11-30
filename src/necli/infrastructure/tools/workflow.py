@@ -13,10 +13,15 @@ from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
 from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
-from necli.infrastructure.persistence.workflows import WorkflowRepository, WorkflowRunStore, WorkflowSource
+from necli.infrastructure.persistence.workflows import (
+    WorkflowRepository,
+    WorkflowRunStore,
+    WorkflowSource,
+)
 from necli.infrastructure.tools.runtime.arg_validation import validate_and_normalize
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
-from necli.infrastructure.tools.subagent import TOOL as SUBAGENT, SubagentTool
+from necli.infrastructure.tools.subagent import TOOL as SUBAGENT
+from necli.infrastructure.tools.subagent import SubagentTool
 from necli.infrastructure.tools.workflow_process import run_python
 
 
@@ -138,7 +143,7 @@ class WorkflowRun:
                     raise ValueError("Configure the workflow before its first phase")
                 if type(isolate) is not bool or start_from not in ("latest", "working") or (not isolate and "start_from" in request):
                     raise ValueError("start_from must be latest or working and requires isolate=True")
-                self.orchestrator.open(store=self.store, isolate=isolate, start_from=start_from)
+                await self.orchestrator.open(store=self.store, isolate=isolate, start_from=start_from)
                 self.settings = isolate, start_from
             case "begin":
                 name, brief = request.get("name"), request.get("brief")
@@ -188,7 +193,7 @@ class WorkflowRun:
 
 
 class WorkflowTool:
-    """Run one synchronous Python workflow using the turn's delegation services"""
+    """Run or schedule a Python workflow using the turn's delegation services"""
 
     def __init__(self, *, workers: SubagentTool, repository: WorkflowRepository) -> None:
         """Bind shared workers and repository services to the current turn"""
@@ -200,9 +205,51 @@ class WorkflowTool:
         return self.repository.read(reference=call.args["workflow"], working_directory=working_directory)
 
     async def execute(self, *, call: ToolCall, prepared: WorkflowSource) -> ToolResult:
-        """Execute the approved source and atomically complete its run record"""
+        """Start the approved workflow and return its result or a waiting marker"""
         workflow_id = self.repository.register(source=prepared)
         run_id = f"run-{uuid4().hex}"
+
+        if not self.workers.background:
+            return await self._run(call=call, prepared=prepared, workflow_id=workflow_id, run_id=run_id)
+
+        supervisor = self.workers.background_supervisor
+        started = False
+
+        async def deliver() -> None:
+            """Run the workflow and publish its final result to the waiting conversation"""
+            nonlocal started
+            started = True
+
+            try:
+                result = await self._run(call=call, prepared=prepared, workflow_id=workflow_id, run_id=run_id)
+            except asyncio.CancelledError:
+                supervisor.finish_external_work()
+                raise
+            except Exception as failure:
+                self.workers.diagnostics.record(level="error", event_name="workflow.run_failed", message="Workflow execution failed", values={"error": repr(failure)})
+                result = ToolResult(name="workflow", status="error", command=call.command, exit_code=1,
+                                    output=f"Workflow {workflow_id} ({run_id}) failed: {failure}", result_kind="workflow")
+
+            result.source_call_id = call.id
+            supervisor.publish_external_result(result=result)
+
+        def release(task: asyncio.Task) -> None:
+            """Release task ownership and balance registration if execution never started"""
+            self.workers.background_tasks.discard(task)
+
+            if not started:
+                supervisor.finish_external_work()
+
+        supervisor.register_external_work()
+        job = asyncio.create_task(coro=deliver(), name=f"subagent-run-{run_id}")
+        self.workers.background_tasks.add(job)
+        job.add_done_callback(release)
+        return ToolResult(name="workflow", status="ok", command=call.command, exit_code=0, result_kind="workflow",
+                          output=f"Started workflow {workflow_id} ({run_id}) in background",
+                          data={"wait_for_background": True, "workflow_id": workflow_id, "run_id": run_id})
+
+    async def _run(self, *, call: ToolCall, prepared: WorkflowSource, workflow_id: str, run_id: str) -> ToolResult:
+        """Run Python, archive final progress and return the persisted report reference"""
         directory = self.repository.root / workflow_id / "results" / run_id
         store = WorkflowRunStore(directory=directory, workflow_id=workflow_id, run_id=run_id, source=prepared)
         _, timeout = subagent_budgets(task_count=100)
@@ -223,7 +270,7 @@ class WorkflowTool:
         job = asyncio.create_task(execute_script(), name=run_id)
         control.bind_task(task=job)
         self.workers.event_sink.emit(event=SubagentRunStarted(run_id=run_id, tasks=(), model_labels=(), controls=(),
-                                                             name=workflow_id, phased=True, run_control=control))
+                                                             name=prepared.filename.stem, phased=True, run_control=control))
         interrupted = False
         timed_out = False
         try:
@@ -240,7 +287,7 @@ class WorkflowTool:
             control.bind_task(task=None)
             orchestrator = run.orchestrator
             try:
-                orchestrator.close(cancelled=status == "cancelled" or timed_out)
+                await asyncio.to_thread(orchestrator.close, cancelled=status == "cancelled" or timed_out)
             except Exception as failure:
                 status, error = "error", f"Workflow cleanup failed: {failure}"
             git = None
@@ -286,11 +333,12 @@ async def execute_unbound(*, call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="workflow", description="Run a Python workflow from the project or by saved ID",
-        input_schema={"type": "object", "properties": {"workflow": {"type": "string", "minLength": 1, "pattern": r"\S",
+        input_schema={"type": "object", "properties": {"workflow": {"type": "string", "minLength": 1,
                       "description": "A saved workflow ID or a .py file under the project's .necli/workflow directory"}},
                       "required": ["workflow"], "additionalProperties": False},
         policy=ToolPolicy(allowed_modes=frozenset({AgentMode.SWARM}), scheduling="serial", stream_phase="after_stream", delegation=True),
         category="agent", result_kind="workflow",
+        nonblank_arguments=("workflow",),
     ),
     handler=execute_unbound, permission_assessor=assess_permission,
     requires_unrestricted_filesystem=True,

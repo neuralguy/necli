@@ -423,7 +423,6 @@ TOOL = RegisteredTool(
                 "command": {
                     "type": "string",
                     "minLength": 1,
-                    "pattern": r"\S",
                     "description": "Shell command",
                 },
                 "background": {
@@ -445,6 +444,7 @@ TOOL = RegisteredTool(
         ),
         category="process",
         result_kind="process",
+        nonblank_arguments=("command",),
     ),
     handler=execute_unbound_shell,
     permission_assessor=assess_permission,

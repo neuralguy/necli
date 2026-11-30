@@ -1,5 +1,5 @@
-from typing import ClassVar
 from functools import lru_cache
+from typing import ClassVar
 
 from pygments.lexer import using
 from pygments.lexers.css import CssLexer

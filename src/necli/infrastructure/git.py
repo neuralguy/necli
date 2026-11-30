@@ -7,6 +7,7 @@ from typing import cast
 
 from necli.core.models.git import GitCommit, GitError, GitFile, GitSnapshot, LineStats
 
+
 def _run(
     *args: str,
     workdir: str,

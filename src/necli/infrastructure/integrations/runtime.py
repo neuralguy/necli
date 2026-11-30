@@ -1,5 +1,5 @@
-from necli.infrastructure.configuration import mcp as mcp_config
 from necli.infrastructure.configuration import lsp as lsp_config
+from necli.infrastructure.configuration import mcp as mcp_config
 from necli.infrastructure.tools.lsp_client import LSPManager, init_lsp_from_config
 from necli.infrastructure.tools.mcp_client import MCPManager, register_mcp_tools
 from necli.infrastructure.tools.runtime.catalog import ToolRegistry

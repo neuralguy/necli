@@ -3,10 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from necli.core.models.skills import SkillInfo, SkillSummary
-from necli.core.ports.skills import SkillRepository
-from necli.core.ports.diagnostics import DiagnosticSink
 from necli.application.diagnostics import emit
+from necli.core.models.skills import SkillInfo, SkillSummary
+from necli.core.ports.diagnostics import DiagnosticSink
+from necli.core.ports.skills import SkillRepository
 
 
 @dataclass

@@ -1,19 +1,21 @@
 import asyncio
 from pathlib import Path
 
-from necli.core.models.mode import AgentMode
-from necli.core.ports.hooks import HookPort
-
-from necli.core.models.tools import ToolCall, ToolResult
-from necli.core.models.background import BackgroundTaskNotification
 from necli.application.agent.context import AgentContext
-from necli.core.models.agent_events import AgentNotice, StatusChanged, StatusRefreshRequested
-from necli.application.agent.messages import gather_proof, _truncate
-from necli.application.planning.service import strip_plan_progress
+from necli.application.agent.messages import _truncate, gather_proof
 from necli.application.agent.working import finish_working_round
-from necli.application.prompts.context import build_stop_hook_continuation, format_background_results
+from necli.application.planning.service import strip_plan_progress
+from necli.application.prompts.context import (
+    build_stop_hook_continuation,
+    format_background_results,
+)
 from necli.application.prompts.runtime_events import format_runtime_event
 from necli.application.tools.tool_calls import tool_call_identity
+from necli.core.models.agent_events import AgentNotice, StatusChanged, StatusRefreshRequested
+from necli.core.models.background import BackgroundTaskNotification
+from necli.core.models.mode import AgentMode
+from necli.core.models.tools import ToolCall, ToolResult
+from necli.core.ports.hooks import HookPort
 
 
 async def stop_background_subagent_tasks(ctx: AgentContext) -> None:

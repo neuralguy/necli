@@ -119,13 +119,17 @@ class TelegramPollInteraction:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    async def _settle(self, *, poll_id: str, pending: _PendingPoll, answer: str | list[str]) -> None:
+    async def _settle(self, *, poll_id: str, pending: _PendingPoll, answer: str | list[str], callback_query: Any = None) -> None:
         """Resolve one waiting poll step and report its answer"""
         self._pending.pop(poll_id, None)
-        await self._cancel_custom(pending=pending)
 
         if not pending.future.done():
             pending.future.set_result(answer)
+
+        await self._cancel_custom(pending=pending)
+
+        if callback_query is not None:
+            await self._bridge.answer_callback(callback_query=callback_query)
 
         shown = answer
 
@@ -224,8 +228,7 @@ class TelegramPollInteraction:
                 )
                 return
 
-            await self._bridge.answer_callback(callback_query=callback_query)
-            await self._settle(poll_id=poll_id, pending=pending, answer=pending.options[index])
+            await self._settle(poll_id=poll_id, pending=pending, answer=pending.options[index], callback_query=callback_query)
             return
 
         if action == "custom":
@@ -272,8 +275,7 @@ class TelegramPollInteraction:
 
         if action == "done":
             answers = [pending.options[index] for index in sorted(pending.checked)] or [_SKIPPED]
-            await self._bridge.answer_callback(callback_query=callback_query)
-            await self._settle(poll_id=poll_id, pending=pending, answer=answers)
+            await self._settle(poll_id=poll_id, pending=pending, answer=answers, callback_query=callback_query)
             return
 
         if action == "cancel":
@@ -282,8 +284,7 @@ class TelegramPollInteraction:
             if pending.multiple:
                 answer = [_CANCELLED]
 
-            await self._bridge.answer_callback(callback_query=callback_query)
-            await self._settle(poll_id=poll_id, pending=pending, answer=answer)
+            await self._settle(poll_id=poll_id, pending=pending, answer=answer, callback_query=callback_query)
             return
 
         await self._bridge.answer_callback(callback_query=callback_query)

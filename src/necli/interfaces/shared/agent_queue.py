@@ -23,6 +23,8 @@ class QueueItem:
     images: list[bytes] = field(default_factory=list)
     telegram_message_id: int | None = None
     documents: tuple[IncomingDocument, ...] = ()
+    submitted_while_waiting: bool = False
+    urgent: bool = False
 
 
 class AgentQueue:
@@ -63,9 +65,9 @@ class AgentQueue:
         """Enqueue one user message"""
         self._push(item=QueueItem(kind=KIND_USER, text=text))
 
-    def submit_slash(self, text: str) -> None:
-        """Enqueue one internal slash command"""
-        self._push(item=QueueItem(kind=KIND_SLASH, text=text))
+    def submit_slash(self, text: str, *, urgent: bool = False) -> None:
+        """Enqueue an internal command, placing urgent controls before waiting submissions"""
+        self._push(item=QueueItem(kind=KIND_SLASH, text=text, urgent=urgent))
 
     def submit_telegram(
         self, text: str, images: list[bytes] | None = None, message_id: int | None = None,
@@ -94,9 +96,14 @@ class AgentQueue:
     def _push(self, item: QueueItem) -> None:
         """Claim or queue one item and wake the worker"""
 
-        if not self.busy and self.current_kind is None and (not self.pending or self._is_waiting()):
+        waiting = self._is_waiting()
+        item.submitted_while_waiting = waiting and item.kind != KIND_SLASH
+
+        if not self.busy and self.current_kind is None and (not self.pending or waiting):
             self._claimed = [item]
             self.current_kind = item.kind
+        elif item.urgent:
+            self.pending.insert(0, item)
         else:
             self.pending.append(item)
 
@@ -165,12 +172,14 @@ class AgentQueue:
                 return batch
 
             if self.pending:
-                if not self._is_waiting():
-                    return [self.pending.pop(0)]
+                waiting = self._is_waiting()
 
                 for index, item in enumerate(self.pending):
-                    if item.kind == KIND_SLASH:
+                    if item.urgent or item.submitted_while_waiting or (waiting and item.kind == KIND_SLASH):
                         return [self.pending.pop(index)]
+
+                if not waiting:
+                    return [self.pending.pop(0)]
 
             self.busy = False
             self.current_kind = None

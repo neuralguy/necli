@@ -13,7 +13,12 @@ from typing import Any
 
 import necli.infrastructure.providers.model_catalog as app_models
 from necli.core.models.session import CompressionBoundary as CompressionRecord
-from necli.core.models.session import SessionSearchMatch, SessionSearchResult, SessionSnapshot, SubagentRunArchive
+from necli.core.models.session import (
+    SessionSearchMatch,
+    SessionSearchResult,
+    SessionSnapshot,
+    SubagentRunArchive,
+)
 from necli.core.models.usage import accumulate_usage, cache_cost_params, input_cost_with_cache
 from necli.core.ports.session_notes import SessionNotesSource
 from necli.core.ports.tokens import TokenCounter

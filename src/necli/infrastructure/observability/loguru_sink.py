@@ -2,7 +2,18 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
-from necli.infrastructure.configuration.logger import bind, correlation_scope, debug, error, info, log_api_agent, log_api_user, log_span, log_tool_call, warning
+from necli.infrastructure.configuration.logger import (
+    bind,
+    correlation_scope,
+    debug,
+    error,
+    info,
+    log_api_agent,
+    log_api_user,
+    log_span,
+    log_tool_call,
+    warning,
+)
 
 
 class LoguruDiagnosticSink:

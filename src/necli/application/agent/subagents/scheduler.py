@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from necli.core.models.subagents import SubagentResult, SubagentTask
 from necli.application.agent.subagents.changes import changed_block
+from necli.core.models.subagents import SubagentResult, SubagentTask
 
 MIN_SUBAGENT_NETWORK_TIMEOUT = 180
 

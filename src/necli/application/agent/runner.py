@@ -1,40 +1,40 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 
+from necli.application.agent import lifecycle_operations
 from necli.application.agent.context import AgentContext
-from necli.core.ports.model import ModelConversation
-from necli.core.models.agent import AgentMode, ModelSelection, TurnResult, TurnState
-from necli.core.models.agent_events import TurnCompleted
-from necli.core.models.archive import ArchiveReference
+from necli.application.agent.dependencies import RunToolServicesFactory
+from necli.application.agent.engine import AgentEngine, AgentEngineServices
+from necli.application.agent.executor import execute_and_show_async
+from necli.application.agent.loop_kernel import ModelToolLoop
+from necli.application.agent.main_lifecycle import MainLifecycle
+from necli.application.agent.main_policies import ContinuationFactory, ModelDelivery
+from necli.application.agent.requests import AgentRunRequest
 from necli.application.agent.runtime import AgentRuntime
 from necli.application.agent.turn import AgentTurn, use_agent_turn
-from necli.core.ports.events import CompositeEventSink, EventSink
-from necli.application.sessions.event_recorder import TypedEventRecorder
-from necli.core.ports.permission import PermissionPolicy
-from necli.core.ports.hooks import HookPort
-from necli.application.agent.dependencies import RunToolServicesFactory
-from necli.core.ports.result_cache import ResultCachePort
-from necli.core.ports.tokens import TokenCounter
-from necli.core.ports.session_notes import SessionNotesRepository
-from necli.core.ports.workspace import FileStateReader
+from necli.application.planning.service import PlanService
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
-from necli.application.planning.service import PlanService
+from necli.application.sessions.event_recorder import TypedEventRecorder
 from necli.application.sessions.service import SessionService
 from necli.application.sessions.session import Session
 from necli.application.skills.service import SkillService
+from necli.core.models.agent import AgentMode, ModelSelection, TurnResult, TurnState
+from necli.core.models.agent_events import TurnCompleted
+from necli.core.models.archive import ArchiveReference
+from necli.core.ports.events import CompositeEventSink, EventSink
+from necli.core.ports.hooks import HookPort
 from necli.core.ports.interaction import FileDeliveryPort, UserInteractionPort
-from necli.application.agent.requests import AgentRunRequest
-from necli.application.agent.engine import AgentEngine, AgentEngineServices
-from necli.application.agent.loop_kernel import ModelToolLoop
-from necli.application.agent.executor import execute_and_show_async
-from necli.application.agent.main_policies import ModelDelivery, ContinuationFactory
-from necli.application.agent.main_lifecycle import MainLifecycle
-from necli.application.agent import lifecycle_operations
+from necli.core.ports.model import ModelConversation
+from necli.core.ports.permission import PermissionPolicy
+from necli.core.ports.result_cache import ResultCachePort
+from necli.core.ports.session_notes import SessionNotesRepository
+from necli.core.ports.tokens import TokenCounter
+from necli.core.ports.workspace import FileStateReader
 
 
 class AgentRun:
@@ -136,7 +136,7 @@ class AgentRun:
             self.context.subagent_activity.bind_session(session=session)
             self.context.save_subagent_run = self.save_subagent_run
 
-        self._turn_lock = asyncio.Lock()
+        self.turn_lock = asyncio.Lock()
         self._closed = False
 
         if self.engine is None:
@@ -184,7 +184,7 @@ class AgentRun:
         if self._closed:
             raise RuntimeError("agent run is closed")
 
-        async with self._turn_lock:
+        async with self.turn_lock:
             if self._closed:
                 raise RuntimeError("agent run is closed")
 

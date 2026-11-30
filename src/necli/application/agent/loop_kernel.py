@@ -1,14 +1,14 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
-from typing import Protocol, Callable, Awaitable
+from typing import Protocol
 
+from necli.application.tools.tool_calls import native_tool_calls_to_calls
+from necli.core.models.provider_messages import AIMessage
 from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import Completed, Failed, ModelEvent
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolResult
 from necli.core.ports.model import ModelConversation
 from necli.core.ports.tools import ToolCatalog
-
-from necli.core.models.provider_messages import AIMessage, BaseMessage
-from necli.core.models.tools import ToolCall, ToolDescriptor, ToolResult
-from necli.application.tools.tool_calls import native_tool_calls_to_calls
 
 
 def has_work_calls(*, calls: list[ToolCall], catalog: ToolCatalog) -> bool:

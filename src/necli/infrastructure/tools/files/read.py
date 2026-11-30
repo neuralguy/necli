@@ -16,7 +16,6 @@ from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolRe
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.persistence.session_payloads import SessionPayloads
 from necli.infrastructure.tools.files.docx_tool import read_docx_compact
-from necli.infrastructure.tools.files.pptx_tool import read_pptx_compact
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 
@@ -224,7 +223,6 @@ _EXTRACTORS = {
     ".docx": read_docx_compact,
     ".ipynb": _read_notebook,
     ".pdf": _read_pdf,
-    ".pptx": read_pptx_compact,
     ".tsv": _read_csv,
     ".xlsm": _read_excel,
     ".xlsx": _read_excel,
@@ -443,11 +441,11 @@ def read(call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="read",
-        description="Read directories and supported files, including source code, images, DOCX, PPTX, Jupyter notebooks (.ipynb), CSV, TSV, .xlsx/.xlsm Excel workbooks, and PDF. Unknown formats return an error listing supported formats",
+        description="Read directories and supported files, including source code, images, DOCX, Jupyter notebooks (.ipynb), CSV, TSV, .xlsx/.xlsm Excel workbooks, and PDF. Unknown formats return an error listing supported formats",
         input_schema={
             "type": "object",
             "properties": {
-                "path": {"type": "string", "minLength": 1, "pattern": r"\S", "description": "Absolute or working-directory-relative file or directory path"},
+                "path": {"type": "string", "minLength": 1, "description": "Absolute or working-directory-relative file or directory path"},
                 "limit": {"type": "integer", "minimum": 1, "description": "Maximum lines to read with a default of 1000", "default": 1000},
                 "offset": {"type": "integer", "minimum": 0, "description": "Number of lines to skip with a default of 0. Output line numbers start at 1", "default": 0},
             },
@@ -457,6 +455,7 @@ TOOL = RegisteredTool(
         policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implement", "scout", "verify", "merge"})),
         category="files",
         result_kind="file_content",
+        nonblank_arguments=("path",),
     ),
     handler=read,
     permission_assessor=assess_permission,

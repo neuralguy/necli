@@ -10,6 +10,7 @@ from necli.bootstrap.terminal_entry import (
     deferred_terminal_invocation,
 )
 from necli.interfaces.cli.commands.interactive import interactive
+from necli.interfaces.cli.commands.theme_check import theme_check
 from necli.interfaces.headless.command import run_command
 from necli.interfaces.headless.server import serve_command
 from necli.interfaces.telegram.command import telegram_command
@@ -25,7 +26,7 @@ def cli(ctx: click.Context) -> None:
         if reconfigure is not None:
             reconfigure(encoding="utf-8", errors="replace")
 
-    if ctx.invoked_subcommand != "run":
+    if ctx.invoked_subcommand not in ("run", "theme-check"):
         initialize_process(cleanup_terminal=ctx.invoked_subcommand != "tg")
 
     if ctx.obj is None:
@@ -43,6 +44,7 @@ cli.add_command(interactive)
 cli.add_command(run_command)
 cli.add_command(serve_command)
 cli.add_command(telegram_command)
+cli.add_command(theme_check)
 
 
 if __name__ == "__main__":

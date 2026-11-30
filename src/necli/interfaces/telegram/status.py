@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-
 from necli.application.frontend.dependencies import FrontendServices
 from necli.application.frontend.runtime import FrontendRuntimeService
 from necli.interfaces.shared.formatting import format_tokens
@@ -10,7 +8,7 @@ from necli.interfaces.telegram.bridge import IncomingMessage, TelegramBridge
 from necli.interfaces.telegram.event_mirror import format_provider_status
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
 from necli.interfaces.telegram.projection import TelegramProjection
-from necli.interfaces.telegram.view_helpers import clip, escape_html
+from necli.interfaces.telegram.view_helpers import escape_html
 
 
 def _progress_bar(value: float, limit: float, width: int = 10) -> str:
@@ -22,6 +20,11 @@ def _progress_bar(value: float, limit: float, width: int = 10) -> str:
     ratio = max(0.0, min(1.0, value / limit))
     filled = round(ratio * width)
     return "▰" * filled + "▱" * (width - filled)
+
+
+def _token_line(*, cache_tokens: int, input_tokens: int, output_tokens: int) -> str:
+    """Show cached and uncached input separately from output"""
+    return f"♻{format_tokens(tokens=cache_tokens)} · ⬆️ {format_tokens(tokens=input_tokens - cache_tokens)} · ⬇️ {format_tokens(tokens=output_tokens)}"
 
 
 def format_status(*, services: FrontendServices, bridge: TelegramBridge, projection: TelegramProjection, localization: Localization) -> str:
@@ -47,45 +50,29 @@ def format_status(*, services: FrontendServices, bridge: TelegramBridge, project
 
     context_tokens = session.context_tokens
     api_id = provider_id or "—"
-    activity_marker = "🟢 " + localization.t(key="tgm.st_idle")
+    working = projection.working
+    state_key = "tgm.st_idle"
 
-    if bridge.agent_busy:
-        activity_marker = "⚙️ " + localization.t(key="tgm.st_working")
+    if working is not None and working.waiting:
+        state_key = "tgm.st_waiting_bg"
+    elif bridge.agent_busy:
+        state_key = "tgm.st_working"
 
-    lines = [
-        activity_marker,
-        f"{localization.t(key='tgm.st_mode')}: <code>{escape_html(value=runtime.mode)}</code>",
-        f"{localization.t(key='tgm.st_model')}: <code>{escape_html(value=runtime.model_label)}</code>",
-        f"{localization.t(key='tgm.st_provider')}: <code>{escape_html(value=api_id)}</code>",
-        f"{localization.t(key='tgm.st_workdir')}: <code>{escape_html(value=clip(text=str(runtime.working_directory), limit=40))}</code>",
+    lines = [f"⌛ {localization.t(key=state_key)}"]
+    provider_status = format_provider_status(providers=services.providers, provider=provider, model=selection, localization=localization, show_reset_times=True)
+
+    if provider_status:
+        lines.append(provider_status)
+
+    lines += [
+        f"🧠 {localization.t(key='tgm.st_context')}: <code>{_progress_bar(value=context_tokens, limit=ctx_limit)}</code> {format_tokens(tokens=context_tokens)}/{format_tokens(tokens=ctx_limit)}",
+        "",
+        f"🚀 {localization.t(key='tgm.st_mode')}: <code>{escape_html(value=runtime.mode)}</code>",
+        f"🤖 {localization.t(key='tgm.st_model')}: <code>{escape_html(value=runtime.model_label)}</code>",
+        f"🔌 {localization.t(key='tgm.st_provider')}: <code>{escape_html(value=api_id)}</code>",
+        f"📁 {localization.t(key='tgm.st_workdir')}: <code>{escape_html(value=str(runtime.working_directory))}</code>",
         "",
     ]
-
-    working = projection.working
-
-    if working is not None:
-        output_tokens = working.output_tokens + working.estimated_output_tokens + working.token_estimate
-        out_prefix = ""
-
-        if working.estimated_output_tokens or working.token_estimate:
-            out_prefix = "~"
-
-        activity = working.current
-
-        if working.waiting:
-            activity = localization.t(key="tgm.st_waiting_bg")
-
-        if working.retry_status:
-            activity = working.retry_status
-
-        lines += [
-            f"⏱ <b>{localization.t(key='tgm.st_round')}</b> · {localization.format_duration(seconds=working.elapsed)}",
-            f"{localization.t(key='tgm.st_requests')}: {working.ai_requests}",
-            f"{localization.t(key='tgm.st_calls')}: {working.call_count}",
-            f"♻{format_tokens(tokens=working.cache_read_tokens)} · {localization.t(key='tgm.st_tokens_in')}: {format_tokens(tokens=working.input_tokens - working.cache_read_tokens)} · {localization.t(key='tgm.st_tokens_out')}: {out_prefix}{format_tokens(tokens=output_tokens)}",
-            f"{localization.t(key='tgm.st_activity')}: {escape_html(value=clip(text=activity, limit=60))}",
-            "",
-        ]
 
     requests = 0
     tool_calls = 0
@@ -96,18 +83,37 @@ def format_status(*, services: FrontendServices, bridge: TelegramBridge, project
         elif message.role == "tool_call":
             tool_calls += len(message.tool_calls)
 
+    total_cost = session.total_cost
+    cost_label = localization.t(key="tgm.st_cost")
+    requests_label = localization.t(key="tgm.st_requests")
+    calls_label = localization.t(key="tgm.st_calls")
     lines += [
-        f"{localization.t(key='tgm.st_messages')}: {session.message_count}",
-        f"{localization.t(key='tgm.st_session_requests')}: {requests}",
-        f"{localization.t(key='tgm.st_session_calls')}: {tool_calls}",
-        f"{localization.t(key='tgm.st_cost')}: ≈${session.total_cost:.4f}",
+        f"📊 <b>{localization.t(key='tgm.st_session')}:</b>",
+        f"✉️ {localization.t(key='tgm.st_messages')}: {session.message_count}",
+        f"⚡ {requests_label}: {requests}",
+        f"🛠️ {calls_label}: {tool_calls}",
+        _token_line(
+            cache_tokens=session.cache_read_tokens + session.subagent_cache_read_tokens,
+            input_tokens=session.input_tokens + session.subagent_input_tokens,
+            output_tokens=session.output_tokens + session.subagent_output_tokens,
+        ),
+        f"💰 {cost_label}: {total_cost:.2f}$",
     ]
-    provider_status = format_provider_status(providers=services.providers, provider=provider, model=selection, localization=localization)
 
-    if provider_status:
-        lines.append(provider_status)
+    if working is not None:
+        round_end_cost = working.ended_cost
 
-    lines.append(f"{localization.t(key='tgm.st_context')}: <code>{_progress_bar(value=context_tokens, limit=ctx_limit)}</code> {format_tokens(tokens=context_tokens)}/{format_tokens(tokens=ctx_limit)}")
+        if round_end_cost is None:
+            round_end_cost = total_cost
+
+        lines += [
+            "",
+            f"📋 <b>{localization.t(key='tgm.st_round')}</b> · {localization.format_duration(seconds=working.elapsed)}",
+            f"⚡ {requests_label}: {working.ai_requests}",
+            f"🛠️ {calls_label}: {working.call_count}",
+            _token_line(cache_tokens=working.cache_read_tokens, input_tokens=working.input_tokens, output_tokens=working.output_tokens),
+            f"💰 {cost_label}: {max(0.0, round_end_cost - working.started_cost):.2f}$",
+        ]
 
     return "\n".join(lines)
 
@@ -161,7 +167,13 @@ def _interrupt_run(*, runtime: FrontendRuntimeService, bridge: TelegramBridge) -
 
 async def hard_stop(cb, *, runtime: FrontendRuntimeService, bridge: TelegramBridge, localization: Localization) -> None:
     """Escalate an active interruption to a hard stop"""
+    stop_background = runtime.agent_run.context.waiting_for_background or runtime.agent_run.context.has_running_subagents()
     _interrupt_run(runtime=runtime, bridge=bridge)
+
+    if stop_background:
+        queue_telegram_action(action="stop_background", bridge=bridge)
+
+    await bridge.answer_callback(callback_query=cb)
     await bridge.edit_inline_message(callback_query=cb, text=f"■ <b>{localization.t(key='tgm.stop_hard')}</b>", reply_markup=None)
 
 

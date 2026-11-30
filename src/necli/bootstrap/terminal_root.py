@@ -44,11 +44,11 @@ from necli.interfaces.cli.commands.maintenance_tasks import (
 )
 from necli.interfaces.cli.commands.permission_prompt import TerminalPermissionConfirmation
 from necli.interfaces.cli.commands.registry import COMMANDS
-from necli.interfaces.cli.commands.terminal_runtime import TerminalCallbacks
 from necli.interfaces.cli.commands.shell_command import run_shell_command
+from necli.interfaces.cli.commands.terminal_runtime import TerminalCallbacks
 from necli.interfaces.cli.commands.turn_execution import _run_turn
-from necli.interfaces.cli.ui.clipboard import cleanup_old_images
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
+from necli.interfaces.cli.ui.clipboard import cleanup_old_images
 
 
 def build_terminal_invocation():
@@ -100,6 +100,7 @@ def build_terminal_invocation():
 
         return create_telegram_frontend(
             services=services, diagnostics=diagnostics, user_prompts=user_prompts, pool=pool,
+            shell_processes=background,
         )
 
     bootstrap = TerminalBootstrap(
@@ -125,6 +126,7 @@ def build_terminal_invocation():
 
     def prepare_terminal(*, state, shell):
         """Bind terminal actions and optional mentor execution"""
+        shell.dictation.current_session = lambda: state.session
         state.mentor_session_factory = mentor_sessions
         state.mentor_control_factory = lambda: SubagentControl(cancellation_factory=cancel_factory)
         bind_terminal_actions(

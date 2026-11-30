@@ -1,19 +1,25 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from dataclasses import dataclass
+from functools import partial
 from uuid import uuid4
 
 from necli.application.frontend.dependencies import FrontendServices
 from necli.application.permissions.policy import ConfiguredPermissionPolicy
 from necli.application.telegram_pool import TelegramPoolService
+from necli.core.models.tools import ToolResult
+from necli.core.ports.background import BackgroundProcessControl
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.settings import SettingsPort
 from necli.core.ports.user_prompts import UserPromptRepository
 from necli.infrastructure.configuration.paths import BASE_DIR
 from necli.infrastructure.desktop import DesktopAdapter
 from necli.infrastructure.persistence.telegram_pool import SqliteTelegramPool
+from necli.infrastructure.providers.groq_transcription import transcribe_audio
 from necli.infrastructure.tools.files.telegram_documents import read_telegram_document
+from necli.infrastructure.tools.shell import shell_environment
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.commands import register_tg_menu
@@ -132,6 +138,22 @@ def create_telegram_pool(*, settings: SettingsPort, diagnostics: DiagnosticSink,
     return pool
 
 
+async def _run_shell(command: str, *, services: FrontendServices, processes: BackgroundProcessControl) -> ToolResult:
+    cwd = str(services.runtime.working_directory)
+    job_id = processes.start_background(
+        command=command, cwd=cwd, env=shell_environment(working_dir=cwd),
+        visible=False, deliver_result=False,
+    )
+    waiter = asyncio.create_task(coro=asyncio.to_thread(processes.wait_background_result, job_id=job_id))
+
+    try:
+        return await asyncio.shield(arg=waiter)
+    except asyncio.CancelledError:
+        processes.cancel_background(job_id=job_id)
+        await waiter
+        raise
+
+
 def create_telegram_frontend(
     *,
     services: FrontendServices,
@@ -139,12 +161,15 @@ def create_telegram_frontend(
     user_prompts: UserPromptRepository,
     pool: TelegramPoolService | None = None,
     desktop_control: bool = True,
+    shell_processes: BackgroundProcessControl | None = None,
 ) -> TelegramFrontend:
     """Create isolated transport, callbacks, event projection and owned tasks."""
     localization = Localization(settings=services.settings)
     bridge = TelegramBridge(
         services=services, localization=localization, diagnostics=diagnostics, pool=pool,
         read_document=read_telegram_document,
+        transcribe_voice=partial(transcribe_audio, settings=services.settings),
+        run_shell=partial(_run_shell, services=services, processes=shell_processes) if shell_processes is not None else None,
     )
     projection = TelegramProjection(current_session=lambda: services.runtime.session)
     menu = TelegramMenuState(

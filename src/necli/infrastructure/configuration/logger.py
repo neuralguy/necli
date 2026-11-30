@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
-from functools import cache, partial
+from functools import cache, lru_cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -31,11 +31,6 @@ def _resolve_log_dir() -> Path:
     override = os.environ.get("NECLI_LOG_DIR")
     if override:
         return Path(override).expanduser().resolve()
-
-    if getattr(sys, "frozen", False):
-        necli_home = os.environ.get("NECLI_HOME")
-        base = Path(necli_home).expanduser() if necli_home else Path.home() / ".necli"
-        return (base / "logs").resolve()
 
     checkout = Path(__file__).resolve().parents[4]
     if (checkout / "pyproject.toml").is_file() and (checkout / "src" / "necli").is_dir():
@@ -615,32 +610,15 @@ def _category_filter(category: str):
     return lambda record: record["extra"].get("log_category") == category
 
 
-def _package_name(record: Record) -> str:
-    """Return the most specific package that owns the record source."""
-    name = str(record.get("name") or "")
-    if not name or name == "__main__":
-        return "root"
-    parts = name.split(".")
-    # The last dotted component is normally the module itself. Walk outward and
-    # choose the deepest real Python package (directory containing __init__.py).
-    for size in range(len(parts), 0, -1):
-        candidate = _SRC_DIR.joinpath(*parts[:size])
-        if candidate.is_dir() and (candidate / "__init__.py").is_file():
-            return ".".join(parts[:size])
-    return "root"
-
-
-def _diagnostic_filter(package: str, levels: set[str], debug_only: bool = False):
+def _diagnostic_filter(
+    package: str, levels: set[str], package_name: Callable[[str | None], str], debug_only: bool = False,
+):
     def _filter(record: Record) -> bool:
-        if record["extra"].get("log_category"):
+        if record["level"].name not in levels or record["extra"].get("log_category"):
             return False
-        if _package_name(record) != package:
+        if package_name(record["name"]) != package:
             return False
-        if record["level"].name not in levels:
-            return False
-        if debug_only and not _debug_enabled():
-            return False
-        return True
+        return not debug_only or _debug_enabled()
 
     return _filter
 
@@ -786,17 +764,23 @@ def setup_logging() -> None:
         level="INFO",
     )
 
-    packages = sorted(
-        ".".join(path.relative_to(_SRC_DIR).parts)
-        for path in _SRC_DIR.rglob("*")
-        if path.is_dir()
-        and (path / "__init__.py").is_file()
-        and not any(part.endswith(".egg-info") for part in path.parts)
-    )
-    # The root entry module is not a Python package but needs a deterministic diagnostic destination
-    packages.append("root")
+    packages = {
+        ".".join(path.parent.relative_to(_SRC_DIR).parts)
+        for path in _SRC_DIR.rglob("__init__.py")
+        if not any(part.endswith(".egg-info") for part in path.parts) and path.is_file()
+    }
+    packages.discard("")
 
-    for package in packages:
+    @lru_cache(maxsize=1024)
+    def package_name(name: str | None) -> str:
+        """Route the source to its deepest discovered package or to root"""
+        while name:
+            if name in packages:
+                return name
+            name = name.rpartition(".")[0]
+        return "root"
+
+    for package in sorted(packages | {"root"}):
         if package == "root":
             package_dir = log_dir / "root"
         else:
@@ -805,21 +789,21 @@ def setup_logging() -> None:
         _add_rotating_sink(
             package_dir / "errors.log",
             fmt=_diagnostic_format,
-            filter_fn=_diagnostic_filter(package, {"ERROR", "CRITICAL"}),
+            filter_fn=_diagnostic_filter(package, {"ERROR", "CRITICAL"}, package_name),
             create_process_dir=create_process_dir,
             level="ERROR",
         )
         _add_rotating_sink(
             package_dir / "warnings.log",
             fmt=_diagnostic_format,
-            filter_fn=_diagnostic_filter(package, {"WARNING"}),
+            filter_fn=_diagnostic_filter(package, {"WARNING"}, package_name),
             create_process_dir=create_process_dir,
             level="WARNING",
         )
         _add_rotating_sink(
             package_dir / "debug.log",
             fmt=_diagnostic_format,
-            filter_fn=_diagnostic_filter(package, {"TRACE", "DEBUG", "INFO", "SUCCESS"}, debug_only=True),
+            filter_fn=_diagnostic_filter(package, {"TRACE", "DEBUG", "INFO", "SUCCESS"}, package_name, debug_only=True),
             create_process_dir=create_process_dir,
             level="TRACE",
         )

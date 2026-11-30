@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from typing import TYPE_CHECKING
 
 from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.filters import Condition
@@ -10,6 +11,9 @@ from necli.interfaces.cli.ui.clipboard_copy import copy_to_clipboard
 from necli.interfaces.cli.ui.keybindings import KeyboardBindings
 from necli.interfaces.cli.ui.submissions import SUBMIT_EOF, SUBMIT_INTERRUPT
 from necli.interfaces.cli.ui.text_layout import wrapped_cursor_position
+
+if TYPE_CHECKING:
+    from necli.interfaces.cli.ui.dictation import Dictation
 
 
 def _cycle_completion(buf, *, previous: bool) -> None:
@@ -36,9 +40,10 @@ def _cycle_completion(buf, *, previous: bool) -> None:
 class ShellKeyBindings:
     """Register keyboard behavior against the owning shell"""
 
-    def __init__(self, *, shell) -> None:
+    def __init__(self, *, shell, dictation: Dictation | None = None) -> None:
         """Store the shell that owns input and presentation state"""
         self.shell = shell
+        self.dictation = dictation
 
     def build(self) -> None:
         """Create keyboard handlers for shell input and overlays"""
@@ -65,8 +70,16 @@ class ShellKeyBindings:
 
             if shell.overlay is not None:
                 shell.overlay.finish(result=None)
+            elif self.dictation is not None:
+                self.dictation.cancel()
 
             shell.invalidate()
+
+        if self.dictation is not None:
+            @kb.action(name="dictation", keep_overlay=False)
+            def dictate(event) -> None:
+                """Toggle dictation only in the main editor"""
+                self.dictation.toggle()
 
         @kb.action(name="previous")
         def up(event) -> None:
@@ -172,6 +185,10 @@ class ShellKeyBindings:
                 return
 
             text = buf.text
+
+            if text.strip() and self.dictation is not None:
+                self.dictation.draft_submitted()
+
             shell._changing_queue_input = True
 
             try:

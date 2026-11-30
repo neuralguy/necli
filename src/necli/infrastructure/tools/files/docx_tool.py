@@ -5,14 +5,18 @@ import copy
 import json
 import math
 import mimetypes
-from dataclasses import asdict
 import os
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from PIL import Image
 
 from necli.application.workspace_context import checked_path, get_working_dir, resolve_path
+from necli.core.models.effects import ArtifactRef, ResourceEffect
+from necli.core.models.mode import AgentMode
+from necli.core.models.permission import PermissionRequest, RiskAssessment
+from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolResult
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import is_protected_path
 from necli.infrastructure.documents.docx.api import (
@@ -28,14 +32,11 @@ from necli.infrastructure.documents.docx.api import (
     save_docx,
 )
 from necli.infrastructure.documents.docx.mathml import math_paragraph_xml
+from necli.infrastructure.documents.docx.models import Run
 from necli.infrastructure.documents.docx.serialization import paragraph_format_to_json
 from necli.infrastructure.documents.docx.text_patch import patch_paragraph_texts
-from necli.core.models.effects import ArtifactRef, ResourceEffect
-from necli.core.models.mode import AgentMode
-from necli.core.models.permission import PermissionRequest, RiskAssessment
-from necli.core.models.tools import ToolDescriptor, ToolPolicy
+from necli.infrastructure.persistence.atomic import atomic_write_bytes
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
-from necli.core.models.tools import ToolCall, ToolResult
 
 
 def _one_line(value: Any | None, limit: int = 2000) -> str:
@@ -49,12 +50,23 @@ def _one_line(value: Any | None, limit: int = 2000) -> str:
 
 
 def _block_text(block) -> str:
-    """Return the visible text of a parsed block"""
+    """Render text with explicit revision boundaries and inline page breaks"""
+    if block.runs is None:
+        return block.preview_text or ""
 
-    if block.runs is not None:
-        return "".join(r.text for r in block.runs)
+    parts = []
 
-    return block.preview_text or ""
+    for run in block.runs:
+        text = run.text.replace("\f", " [page break] ")
+
+        if run.del_ is not None:
+            text = f"[del: {text}]"
+        elif run.ins is not None:
+            text = f"[ins: {text}]"
+
+        parts.append(text)
+
+    return "".join(parts)
 
 
 def _table_preview(table: dict | None, max_rows: int = 3, max_cols: int = 6) -> str:
@@ -133,10 +145,7 @@ def read_docx_compact(path: Path) -> str:
     parsed = parse_docx(path.read_bytes())
     visible = [b for b in parsed.blocks if not b.hidden]
     lines = [
-        "[DOCX blocks: "
-        + str(len(visible))
-        + ', edit with docx(action="edit") using current bN ids, '
-        'use docx(action="inspect") only when exact formatting/details are needed]'
+        f"[DOCX blocks: {len(visible)}]"
     ]
 
     for b in visible:
@@ -151,6 +160,10 @@ def read_docx_compact(path: Path) -> str:
         elif b.type == "paragraph":
             kind = "p"
             payload = _one_line(value=_block_text(block=b))
+
+            if b.runs and all(run.text == "\f" and not run.ins and not run.del_ for run in b.runs):
+                kind = "pageBreak"
+                payload = ""
         elif b.type == "table":
             rows = len((b.table or {}).get("rows") or [])
             cols = max((len(r) for r in ((b.table or {}).get("rows") or [])), default=0)
@@ -175,6 +188,9 @@ def read_docx_compact(path: Path) -> str:
             payload = _one_line(
                 value=b.preview_text or "".join((b.formula_display or {}).get("tokens") or [])
             )
+        elif b.field_display and b.field_display["kind"] == "tocLine":
+            kind = "toc"
+            payload = _one_line(value=" | ".join(filter(None, (b.label, b.field_display["left"], b.field_display["right"]))))
         else:
             kind = b.type or "object"
             payload = _one_line(value=b.label or b.preview_text or "")
@@ -547,7 +563,7 @@ def _simple_table_model(spec: dict) -> dict:
 
         model_rows.append(cells)
 
-    model: dict[str, Any] = {"rows": model_rows}
+    model: dict[str, Any] = {"rows": model_rows, "header": header}
 
     if spec.get("colWidthsPct") is not None:
         model["colWidthsPct"] = spec["colWidthsPct"]
@@ -745,11 +761,16 @@ def _block_spec_to_final(spec: Any, parsed, options: dict) -> list[dict]:
     if low in ("pagebreak", "page_break"):
         return [{"kind": "xml", "xml": '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'}]
 
+    if low == "sectionbreak":
+        settings = {**read_section_settings(parsed=parsed), **spec.get("section", {})}
+        return [{"kind": "sectionBreak", "section": settings}]
+
     if low == "toc":
-        entries = spec.get("entries") or []
+        entries = spec.get("entries", [])
         return [{"kind": "xml", "xml": x} for x in generate_toc_field_xml(entries=entries)]
 
     if low == "caption":
+        formatting = _normalize_run(run={key: spec[key] for key in ("font", "color", "size") if key in spec})
         return [
             {
                 "kind": "xml",
@@ -757,6 +778,13 @@ def _block_spec_to_final(spec: Any, parsed, options: dict) -> list[dict]:
                     label=str(spec.get("label") or "Figure"),
                     number=int(spec.get("number") or 1),
                     text=str(spec.get("text") or ""),
+                    keep_next=spec.get("keepNext", False),
+                    formatting=Run(
+                        text="",
+                        font=formatting.get("font"),
+                        color=formatting.get("color"),
+                        size_half_points=formatting.get("sizeHalfPoints"),
+                    ),
                 ),
             }
         ]
@@ -875,8 +903,10 @@ def _generated_from_source(block) -> dict:
         "hiddenBookmarks": block.hidden_bookmarks,
         "commentStarts": block.comment_starts,
         "commentEnds": block.comment_ends,
-        "sdtShell": block.sdt_shell,
     }
+
+    if block.sdt_shell and "group" not in block.sdt_shell:
+        model["sdtShell"] = block.sdt_shell
 
     for key, value in fields.items():
         if value is not None:
@@ -904,7 +934,7 @@ def _apply_set(item: dict, op: dict, *, parsed, options: dict) -> None:
     if has_text and has_runs:
         raise ValueError("set accepts either text or runs, not both")
 
-    if has_text and not has_format:
+    if has_text:
         if not block.original_xml or block.type not in (
             "paragraph",
             "heading",
@@ -914,10 +944,12 @@ def _apply_set(item: dict, op: dict, *, parsed, options: dict) -> None:
 
         runs = block.runs or []
 
-        if any(r.math or r.note_ref for r in runs):
-            raise ValueError(
-                "text-only set is ambiguous for paragraphs with math/notes. Use runs or replace"
-            )
+        if any(
+            r.math or r.note_ref or r.link or r.ruby or r.ref_field or r.instr_field
+            or r.xe_term or r.ins or r.del_ or "\f" in r.text
+            for r in runs
+        ):
+            raise ValueError("set(text) is ambiguous for structured or revised runs. Use runs or replace")
 
         signatures = []
 
@@ -928,21 +960,22 @@ def _apply_set(item: dict, op: dict, *, parsed, options: dict) -> None:
 
         if len(set(signatures)) > 1:
             raise ValueError(
-                "text-only set is ambiguous for mixed-format runs. Use runs or replace"
+                "set(text) is ambiguous for mixed-format runs. Use runs or replace"
             )
 
-        patched = patch_paragraph_texts(
-            entry_xml=block.original_xml,
-            new_text=str(op.get("text", "")),
-        )
-
-        if patched is None:
-            raise ValueError(
-                "cannot preserve this paragraph with a surgical text patch. Use replace with runs"
+        if not has_format and not any(key in op for key in ("styleId", "level", "list")):
+            patched = patch_paragraph_texts(
+                entry_xml=block.original_xml,
+                new_text=str(op["text"]),
             )
 
-        item["final"] = {"kind": "xml", "xml": patched}
-        return
+            if patched is None:
+                raise ValueError(
+                    "cannot preserve this paragraph with a surgical text patch. Use replace with runs"
+                )
+
+            item["final"] = {"kind": "xml", "xml": patched}
+            return
 
     model = _generated_from_source(block=block)
 
@@ -1003,7 +1036,17 @@ def _apply_edit_ops(parsed, ops: list[dict], options: dict) -> list[dict]:
             elif where in ("end", "append"):
                 pos = len(items)
             elif where in ("before", "after"):
-                idx = _find_item_indexes(items=items, target=op.get("target"))[0]
+                indexes = _find_item_indexes(items=items, target=op.get("target"))
+
+                if len(indexes) != 1:
+                    raise ValueError("insert before or after targets exactly one block")
+
+                idx = indexes[0]
+                source = items[idx]["sourceBlock"]
+
+                if source.sdt_shell and "group" in source.sdt_shell:
+                    for item in new:
+                        item["final"]["sdtAnchor"] = source.docx_index
 
                 if where == "before":
                     pos = idx
@@ -1024,6 +1067,15 @@ def _apply_edit_ops(parsed, ops: list[dict], options: dict) -> list[dict]:
                 {"sourceId": None, "sourceBlock": None, "final": fb}
                 for fb in _blocks_to_final(blocks=op.get("blocks"), parsed=parsed, options=options)
             ]
+            source = items[idx]["sourceBlock"]
+
+            if source.sdt_shell and "group" in source.sdt_shell:
+                for item in new:
+                    item["final"]["sdtAnchor"] = source.docx_index
+
+            if new:
+                new[0]["final"]["sourceIndex"] = source.docx_index
+
             items[idx : idx + 1] = new
 
         elif kind == "delete":
@@ -1038,7 +1090,9 @@ def _apply_edit_ops(parsed, ops: list[dict], options: dict) -> list[dict]:
             if len(idxs) != 1:
                 raise ValueError("set targets exactly one block")
 
-            _apply_set(item=items[idxs[0]], op=op, parsed=parsed, options=options)
+            item = items[idxs[0]]
+            _apply_set(item=item, op=op, parsed=parsed, options=options)
+            item["final"]["sourceIndex"] = item["sourceBlock"].docx_index
 
         else:
             raise ValueError("edit op must be insert, replace, delete, or set")
@@ -1057,15 +1111,14 @@ def _merge_options(base: dict | None) -> dict:
 
 def _write_result(path: Path, data: bytes, command: str, *, changed: str, resource: str) -> ToolResult:
     """Write a DOCX and return a result with a fresh block summary"""
+    parsed = parse_docx(data=data)
     existed = path.exists()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
+    atomic_write_bytes(path=path.resolve(), data=data)
     effect_kind = "create"
 
     if existed:
         effect_kind = "modify"
 
-    parsed = parse_docx(data)
     visible = [b for b in parsed.blocks if not b.hidden]
     return ToolResult(
         name="docx",
@@ -1078,51 +1131,6 @@ def _write_result(path: Path, data: bytes, command: str, *, changed: str, resour
         effects=(ResourceEffect(kind=effect_kind, resource=resource, metadata={"resource_type": "filesystem"}),),
         artifacts=(ArtifactRef(kind="office", path=str(path)),),
     )
-
-
-def _help_text(topic: str) -> str:
-    """Return help text for a DOCX topic"""
-    topic = (topic or "blocks").lower()
-    docs = {
-        "blocks": (
-            "DOCX blocks: p {text|runs,format?}, h1..h9 or heading {level,text|runs}, "
-            "li {list:'bullet'|'ordered',level?,text|runs}, "
-            "table {rows:[[cell,...]],header?}, cell = str | {text} | {paras:['str' | {text} | {runs:[…]}, latex allowed in runs]}, "
-            "math {latex,align?}, image {path,widthPx?,heightPx?,align?,wrap?}, "
-            "chart {kind,title?,categories,series}, pageBreak, toc {entries} (updateFields is set so Word fills page numbers on open), caption {label,number,text}. "
-            "Plain strings are paragraph shorthand. Raw OOXML is intentionally not accepted"
-        ),
-        "runs": (
-            "Run fields: text,bold,italic,underline,strike,color,font,size(points),highlight,vertAlign,link,latex, "
-            "noteRef:{kind:'footnote'|'endnote',id} anchors a note from options.footnotes/endnotes, bare kind/id on the run also work, "
-            "(string/partial values are rejected, never silently dropped), commentIds:[ids] attach comments from options.comments, "
-            "advanced pass-through fields: styleId,charSpacingTwips,charScalePct,em,rPrChange, "
-            "ins/del:{author,date?,id?} mark the run as tracked inserted/deleted text, "
-            "ruby is preservation-only from parsing ({rt,xml} with a raw <w:ruby> fragment) — do not hand-build, "
-            "Paragraph format uses camelCase: align,lineSpacing,lineRule,indentLeft,indentRight,indentFirstLine,spaceBefore,spaceAfter,"
-            "pageBreakBefore,keepNext,keepLines,widowControl,contextualSpacing,shadingFill,borders,bidi, "
-            "tabStops:[{pos:twips,val,leader?}] (leader skipped when 'none'), dropCap:{type:'drop'|'inMargin'|'bar'|'none',lines:int}"
-        ),
-        "edit": (
-            "Edit uses ids from the current read version. Batch independent ops: "
-            "insert {where:'start'|'end'|'before'|'after',target?,blocks}. Replace {target,blocks}. "
-            "delete {target:id|[ids]}, set {target,text? OR runs?,format?,styleId?,level?,list?}, "
-            "Targets accept 'bN' ids, numeric indexes, arrays of them, or {id}/{docxIndex} objects. "
-            "set(text) is for uniform text runs. Use runs/replace for mixed formatting, links, math, or notes. "
-            "Structural edits can shift bN ids, re-read only before a later call that needs fresh ids"
-        ),
-        "options": (
-            "Document options are the native engine options object. Common: "
-            "header:{text|paras}, footer:{text|paras,pageNumber?}, watermark:'TEXT', section:{orientation,pageWidth,pageHeight,marginTop,marginRight,marginBottom,marginLeft,...}, "
-            "comments:[{id,author,text,initials?,date?}], footnotes/endnotes:[{id,text}], sources:[...], themeFonts/themeColors, protection, numbering, savedAt, "
-            "Use inspect without target for current document metadata, prefer semantic fields, includeRaw/includeMedia only for diagnosis"
-        ),
-    }
-
-    if topic not in docs:
-        raise ValueError("help topic must be blocks, runs, edit, or options")
-
-    return docs[topic]
 
 
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
@@ -1152,19 +1160,9 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
 
 
 def docx(call: ToolCall) -> ToolResult:
-    """Create, edit, inspect, or explain native DOCX operations"""
+    """Create, edit, or inspect a DOCX document"""
     args = call.args
     action = args["action"].lower()
-
-    if action == "help":
-        return ToolResult(
-            name="docx",
-            status="ok",
-            output=_help_text(topic=args["topic"]),
-            exit_code=0,
-            command=call.command,
-            result_kind="office",
-        )
 
     path_str = args.get("path", "")
 
@@ -1235,7 +1233,9 @@ def docx(call: ToolCall) -> ToolResult:
                     )
 
                     if b is None:
-                        raise ValueError(f"DOCX target not found: {raw!r}")
+                        raise ValueError(
+                            f"DOCX target not found: {raw!r}. Re-read the document for current block ids"
+                        )
 
                     selected.append(b)
 
@@ -1273,7 +1273,7 @@ def docx(call: ToolCall) -> ToolResult:
             data = save_docx(parsed=parsed, final_blocks=final_blocks, options=options)
             return _write_result(path=path, data=data, command=call.command, changed="updated", resource=path_str)
 
-        raise ValueError("action must be create, edit, inspect, or help")
+        raise ValueError("action must be create, edit, or inspect")
     except Exception as exc:
         logger.opt(exception=True).warning(f"docx tool failed: {exc}")
         return ToolResult(
@@ -1289,13 +1289,12 @@ def docx(call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="docx",
-        description="Native DOCX tool. Use help for uncommon syntax",
+        description="Create, edit, or inspect DOCX. Load the docx-mastery skill for syntax and examples",
         input_schema={
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["create", "edit", "inspect", "help"]},
-                "path": {"type": "string", "minLength": 1, "pattern": r"\S"},
-                "topic": {"type": "string", "enum": ["blocks", "runs", "edit", "options"], "description": "help only.", "default": "blocks"},
+                "action": {"type": "string", "enum": ["create", "edit", "inspect"]},
+                "path": {"type": "string", "minLength": 1},
                 "blocks": {"type": "array", "items": {"anyOf": [{"type": "object"}, {"type": "string"}]}, "description": "Strings are paragraphs"},
                 "ops": {"type": "array", "items": {"type": "object"}, "description": "Targets use current bN ids."},
                 "target": {"description": "Block id/index or array; omit for metadata"},
@@ -1311,6 +1310,7 @@ TOOL = RegisteredTool(
         policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implement"}), streamed_write_capable=True),
         category="files",
         result_kind="office",
+        nonblank_arguments=("path",),
     ),
     handler=docx,
     permission_assessor=assess_permission,

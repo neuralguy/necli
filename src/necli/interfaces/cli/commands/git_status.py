@@ -8,9 +8,8 @@ import threading
 import time
 from collections.abc import Callable
 
-from necli.core.models.providers import ProviderCommand
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
-from necli.interfaces.cli.ui.provider_usage import format_provider_usage
+from necli.core.models.providers import ProviderCommand
 from necli.interfaces.cli.ui.formatting import (
     BAR_EMPTY_END,
     BAR_EMPTY_START,
@@ -20,6 +19,7 @@ from necli.interfaces.cli.ui.formatting import (
     format_tokens,
     progress_bar,
 )
+from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 from necli.interfaces.cli.ui.text_layout import visible_width
 
 _git_cache: dict[str, tuple[float, str]] = {}

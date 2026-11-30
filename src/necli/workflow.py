@@ -5,9 +5,10 @@ import inspect
 import json
 import socket
 import sys
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from types import ModuleType
-from typing import Literal, Sequence
+from typing import Literal
 
 
 class WorkflowFailed(RuntimeError):

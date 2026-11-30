@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 import shutil
 import sys
-from functools import partial
 from io import StringIO
 
 from rich import box
@@ -92,32 +90,30 @@ def _show_hero(step: int, total: int, title_key: str) -> None:
     print_static(renderable="")
 
 
-async def _step_language(start: int = 0, *, settings: SettingsPort, ui: OnboardingUi) -> tuple[bool, int]:
+async def _step_language(*, settings: SettingsPort, ui: OnboardingUi) -> bool:
     """Let the user choose the interface language"""
-    _show_hero(step=1, total=3, title_key="onboarding.title_lang")
+    _show_hero(step=1, total=2, title_key="onboarding.title_lang")
     current = settings.get(key="language", default="en")
     items = [
-        {
-            "label": LANG_DISPLAY.get(code, code),
-            "hint": code,
-            "active": code == current,
-        }
+        {"label": LANG_DISPLAY.get(code, code), "hint": code}
         for code in SUPPORTED_LANGS
     ]
+    selected = 0
+
+    if current in SUPPORTED_LANGS:
+        selected = SUPPORTED_LANGS.index(current)
+
     choice = await ui.select_menu(
         items=items,
-        current=start,
+        current=selected,
         title=tr(key="lang.subtitle"),
-        allow_forward=True,
     )
 
     if choice is None:
-        return False, start
+        return False
 
-    if choice >= 0:
-        settings.set_value(key="language", value=SUPPORTED_LANGS[choice])
-
-    return False, max(choice, 0)
+    settings.set_value(key="language", value=SUPPORTED_LANGS[choice])
+    return True
 
 
 def _theme_list_panel(
@@ -208,9 +204,9 @@ def _theme_list_panel(
     return buffer.getvalue()
 
 
-async def _step_theme(start: int = 0, *, settings: SettingsPort, ui: OnboardingUi) -> tuple[bool, int]:
+async def _step_theme(*, settings: SettingsPort, ui: OnboardingUi) -> bool:
     """Let the user preview and choose the active theme"""
-    _show_hero(step=2, total=3, title_key="onboarding.title_theme")
+    _show_hero(step=2, total=2, title_key="onboarding.title_theme")
     names = list_themes(settings=settings)
     current = get_active_theme_name(settings=settings)
     terminal = shutil.get_terminal_size(fallback=(100, 24))
@@ -252,22 +248,16 @@ async def _step_theme(start: int = 0, *, settings: SettingsPort, ui: OnboardingU
         render_fn=render_theme,
         hint_text=tr(key="themes.hint_apply"),
         total=len(names),
-        initial_selected=start,
-        allow_back=True,
-        allow_forward=True,
     )
 
     if choice is None:
-        return False, start
+        return False
 
-    if choice >= 0:
-        if names[choice] != current:
-            theme = settings.get(key="ui.themes")[names[choice]]
-            set_theme(name=names[choice], variant=theme["variants"][0], settings=settings)
+    if names[choice] != current:
+        theme = settings.get(key="ui.themes")[names[choice]]
+        set_theme(name=names[choice], variant=theme["variants"][0], settings=settings)
 
-        return False, choice
-
-    return True, -(choice + 2)
+    return True
 
 
 def _activate_provider(*, provider_id: str, providers: ProviderService, settings: SettingsPort) -> None:
@@ -287,131 +277,6 @@ def _activate_provider(*, provider_id: str, providers: ProviderService, settings
 
     settings.set_value(key="active_api", value=provider_id)
     settings.set_value(key="active_api_model", value=model_id)
-
-
-async def _step_provider(start: int = 0, *, providers: ProviderService, settings: SettingsPort, ui: OnboardingUi) -> tuple[bool, int]:
-    """Create the selected provider and request credentials when needed"""
-    _show_hero(step=3, total=3, title_key="onboarding.title_provider")
-    templates = sorted(
-        (template for template in providers.templates() if template.onboarding_order is not None),
-        key=lambda template: template.onboarding_order,
-    )
-    items = [
-        {"label": template.name, "hint": template.base_url}
-        for template in templates
-    ]
-    items.append(
-        {
-            "label": tr(key="onboarding.skip_provider"),
-            "hint": tr(key="onboarding.skip_hint"),
-        }
-    )
-    choice = await ui.select_menu(
-        items=items,
-        current=start,
-        title=tr(key="onboarding.pick_provider"),
-        allow_back=True,
-        allow_forward=True,
-    )
-
-    if choice is None:
-        _ensure_default_provider(providers=providers, settings=settings)
-        return False, start
-
-    if choice == len(templates):
-        _ensure_default_provider(providers=providers, settings=settings)
-        return False, choice
-
-    if choice <= -2:
-        return True, -(choice + 2)
-
-    template = templates[choice]
-    provider_id = template.id
-    name = template.name
-    providers.execute(
-        command=ProviderCommand(
-            provider_id=provider_id,
-            action="template_create",
-            values={"template_id": template.id},
-        )
-    )
-    print_static(
-        renderable=f"[{theme_color(role='success')}]{current_ui_settings().get(key='symbols.done')}[/{theme_color(role='success')}] "
-        f"{tr(key='api.added', name=name)}"
-    )
-
-    if template.capabilities.auth_kind == "oauth":
-        await _ask_oauth_login(provider_id=provider_id, providers=providers)
-    elif template.capabilities.auth_kind == "api_key":
-        await _ask_api_key(provider_id=provider_id, name=name, providers=providers, ui=ui)
-
-    _activate_provider(provider_id=provider_id, providers=providers, settings=settings)
-
-    if not providers.list_providers():
-        _ensure_default_provider(providers=providers, settings=settings)
-
-    return False, choice
-
-
-async def _ask_api_key(*, provider_id: str, name: str, providers: ProviderService, ui: OnboardingUi) -> None:
-    """Request and store an optional provider API key"""
-    print_static(renderable="")
-    print_static(renderable=f"[dim]{tr(key='onboarding.key_prompt_hint')}[/dim]")
-    key = await ui.ask_text(
-        label=f"{tr(key='api.field_api_key')} ({tr(key='onboarding.optional')}):",
-        password=True,
-    )
-
-    if key is None:
-        key = ""
-
-    key = key.strip()
-
-    if key:
-        providers.execute(
-            command=ProviderCommand(
-                provider_id=provider_id,
-                action="api_key",
-                values={"key": key},
-            )
-        )
-        print_static(
-            renderable=f"[{theme_color(role='success')}]{current_ui_settings().get(key='symbols.done')}[/{theme_color(role='success')}] "
-            f"{tr(key='api.key_set')}"
-        )
-        return
-
-    print_static(
-        renderable=f"  [{theme_color(role='warning')}]{current_ui_settings().get(key='symbols.warning')}[/{theme_color(role='warning')}] "
-        f"{tr(key='onboarding.key_skipped', name=name)}"
-    )
-
-
-async def _ask_oauth_login(*, provider_id: str, providers: ProviderService) -> None:
-    """Authenticate an OAuth provider and synchronize its model catalog"""
-    print_static(renderable="")
-    print_static(renderable=f"[dim]{tr(key='onboarding.chatgpt_browser_hint')}[/dim]")
-
-    try:
-        await providers.authenticate(provider_id=provider_id)
-    except RuntimeError as exc:
-        print_static(renderable=f"[{theme_color(role='warning')}]{current_ui_settings().get(key='symbols.warning')}[/{theme_color(role='warning')}] {exc}")
-    else:
-        print_static(
-            renderable=f"[{theme_color(role='success')}]{current_ui_settings().get(key='symbols.done')}[/{theme_color(role='success')}] "
-            f"{tr(key='api.chatgpt_connected')}"
-        )
-
-        try:
-            await asyncio.to_thread(
-                providers.sync_models,
-                provider_id=provider_id,
-                replace=True,
-            )
-        except Exception as exc:
-            print_static(
-                renderable=f"[{theme_color(role='warning')}]{current_ui_settings().get(key='symbols.warning')}[/{theme_color(role='warning')}] {exc}"
-            )
 
 
 def _ensure_default_provider(*, providers: ProviderService, settings: SettingsPort) -> None:
@@ -445,26 +310,19 @@ def _ensure_default_provider(*, providers: ProviderService, settings: SettingsPo
     _activate_provider(provider_id=provider_id, providers=providers, settings=settings)
 
 
-async def run_onboarding_async(*, providers: ProviderService, settings: SettingsPort, ui: OnboardingUi) -> None:
-    """Run all onboarding steps with backward navigation"""
-    steps = [partial(_step_language, settings=settings, ui=ui), partial(_step_theme, settings=settings, ui=ui), partial(_step_provider, providers=providers, settings=settings, ui=ui)]
-    cursors = [0] * len(steps)
-    index = 0
-
+async def run_onboarding_async(*, providers: ProviderService, settings: SettingsPort, ui: OnboardingUi) -> bool:
+    """Finish setup only after the user confirms language and theme"""
     try:
-        while index < len(steps):
-            go_back, cursor = await steps[index](start=cursors[index])
-            cursors[index] = cursor
+        if not await _step_language(settings=settings, ui=ui):
+            return False
 
-            if go_back and index > 0:
-                index -= 1
-            else:
-                index += 1
+        if not await _step_theme(settings=settings, ui=ui):
+            return False
     except (KeyboardInterrupt, EOFError):
-        print_static(renderable="")
-        _ensure_default_provider(providers=providers, settings=settings)
-    # A failed renderer, persistence operation, or provider setup must not
-    # permanently mark first-run configuration as finished.
-    mark_onboarded(settings=settings)
+        return False
+    finally:
+        _clear_screen()
 
-    _clear_screen()
+    _ensure_default_provider(providers=providers, settings=settings)
+    mark_onboarded(settings=settings)
+    return True

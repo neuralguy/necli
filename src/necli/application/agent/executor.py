@@ -1,9 +1,9 @@
 from pathlib import Path
 
 from necli.application.agent.context import AgentContext
+from necli.application.agent.turn import mark_tool_execution
 from necli.core.models.agent_events import ToolBatchFinished, ToolBatchStarted, ToolCheckpoint
 from necli.core.models.mode import AgentMode
-from necli.application.agent.turn import mark_tool_execution
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.events import EventSink
 

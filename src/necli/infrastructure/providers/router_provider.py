@@ -19,6 +19,7 @@ from necli.core.models.provider_messages import (
 )
 from necli.core.models.providers import ModelCapabilities
 from necli.infrastructure.configuration.logger import logger
+from necli.infrastructure.providers._retry import RouterRoutesUnavailable
 from necli.infrastructure.providers.base import BaseProvider
 
 
@@ -40,6 +41,7 @@ class RouterProvider(BaseProvider):
         self.routes = [dict(route) for route in routes]
         self.timeout_seconds = timeout_seconds
         self.mode = mode
+        self._sequential_start = 0
         self.decision_route = decision_route
         self.routing_hint = routing_hint
         self.decision_kind = decision_kind
@@ -205,6 +207,11 @@ class RouterProvider(BaseProvider):
                 if routing_state is not None:
                     routing_state[self.router_id] = routes
 
+        start = self._sequential_start
+
+        if self.mode == "sequential":
+            routes = routes[start:] + routes[:start]
+
         route_count = len(routes)
 
         if self.mode == "parallel":
@@ -212,7 +219,7 @@ class RouterProvider(BaseProvider):
         else:
             batches = [[route] for route in routes]
 
-        for routes in batches:
+        for offset, batch in enumerate(batches):
             tasks = [
                 asyncio.create_task(
                     coro=self._attempt(
@@ -221,7 +228,7 @@ class RouterProvider(BaseProvider):
                     ),
                     name=f"router:{route['provider_id']}/{route['model_id']}",
                 )
-                for route in routes
+                for route in batch
             ]
 
             winner = None
@@ -237,6 +244,9 @@ class RouterProvider(BaseProvider):
 
                     winner = result
 
+                    if self.mode == "sequential":
+                        self._sequential_start = (start + offset) % route_count
+
                     self._selection.get()[0] = (result[0], result[3])
                     return result
             finally:
@@ -251,6 +261,12 @@ class RouterProvider(BaseProvider):
                             await outcome[1].aclose()
 
         detail = "; ".join(errors)
+
+        if self.mode == "sequential":
+            raise RouterRoutesUnavailable(
+                f"Router '{self.router_id}': no routes available after trying all {route_count}: {detail}"
+            )
+
         raise RuntimeError(
             f"Router '{self.router_id}' exhausted all {route_count} route(s): {detail}"
         )

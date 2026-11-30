@@ -1,24 +1,34 @@
 import asyncio
-from necli.application.prompts.runtime_events import format_runtime_event
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
+from necli.application.agent.context import AgentContext
 from necli.application.agent.loop_kernel import LoopStop, ModelRequestPort, request_stream
-from necli.core.models.provider_messages import AIMessage
-from necli.core.models.request import ModelRequest
-from necli.core.models.streaming import Completed, ReasoningDelta, TextDelta, ToolCallDelta, UsageUpdate
-from necli.core.models.agent_events import AgentNotice, ModelResponseReceived, RoundProgressEvent
 from necli.application.agent.sanitizer import sanitize_response
 from necli.application.agent.stream import LiveStream, StreamEarlyAbort
+from necli.application.agent.stream_execution import StreamExecutionState
+from necli.application.agent.turn import (
+    current_agent_turn,
+    mark_model_request,
+    mark_response_processing,
+)
+from necli.application.agent.working import finish_working_round
+from necli.application.prompts.runtime_events import format_runtime_event
+from necli.application.sessions.session import Session
 from necli.core.models.agent import AgentMode
+from necli.core.models.agent_events import AgentNotice, ModelResponseReceived, RoundProgressEvent
+from necli.core.models.provider_messages import AIMessage
+from necli.core.models.request import ModelRequest
+from necli.core.models.streaming import (
+    Completed,
+    ReasoningDelta,
+    TextDelta,
+    ToolCallDelta,
+    UsageUpdate,
+)
 from necli.core.models.tools import ToolDescriptor
 from necli.core.ports.model import ModelConversation
-from necli.application.agent.context import AgentContext
-from necli.application.sessions.session import Session
-from collections.abc import Awaitable, Callable
-from necli.application.agent.stream_execution import StreamExecutionState
-from necli.application.agent.turn import current_agent_turn, mark_model_request, mark_response_processing
-from necli.application.agent.working import finish_working_round
 
 
 @dataclass
@@ -144,7 +154,10 @@ class StreamRequestAdapter(ModelRequestPort):
                 self.ctx.diagnostics.record(level="INFO", event_name="api.request.end", message="Model request completed", values={"duration": duration, "ttfb": ttfb, "input_tokens": input_tokens, "output_tokens": output_tokens, "tool_calls": len(native_calls), "finish_reason": finish_reason})
 
             await stream.on_text_complete(text=response)
-            self.ctx.event_handler.emit(event=ModelResponseReceived(text=response, usage=usage or None, reasoning=reasoning, calls=tuple(native_calls)))
+            self.ctx.event_handler.emit(event=ModelResponseReceived(
+                text=response, usage=usage or None, reasoning=reasoning, calls=tuple(native_calls),
+                incomplete=bool(metadata.get("stream_incomplete")),
+            ))
             await stream.drain_pending_executions()
             stream.stop(show_final=True)
 

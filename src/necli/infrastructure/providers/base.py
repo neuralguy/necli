@@ -56,7 +56,7 @@ async def _finish_http_body(
         logger.debug(f"Completed SSE stream could not release a reusable connection: {error!r}")
 
 
-def _normalize_proxy_value(proxy: str) -> str:
+def normalize_proxy_url(proxy: str) -> str:
     """Normalize a configured proxy URL to a scheme httpx understands"""
 
     value = (proxy or "").strip()
@@ -74,8 +74,7 @@ def _normalize_proxy_value(proxy: str) -> str:
             return value
 
     raise ValueError(
-        f"Invalid proxy URL {value!r}: supported schemes are "
-        f"{', '.join(_SUPPORTED_PROXY_SCHEMES)} (set via /proxy)"
+        f"Invalid proxy URL: supported schemes are {', '.join(_SUPPORTED_PROXY_SCHEMES)}"
     )
 
 
@@ -241,7 +240,7 @@ class BaseProvider:
             ),
             "trust_env": False,
         }
-        proxy = _normalize_proxy_value(self._get_proxy())
+        proxy = normalize_proxy_url(proxy=self._get_proxy())
 
         if proxy:
             kwargs["proxy"] = proxy

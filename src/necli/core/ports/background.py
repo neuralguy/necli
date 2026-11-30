@@ -2,7 +2,11 @@ import asyncio
 from collections.abc import Callable, Sequence
 from typing import Literal, Protocol
 
-from necli.core.models.background import BackgroundJobSnapshot, BackgroundJobState, BackgroundTaskNotification
+from necli.core.models.background import (
+    BackgroundJobSnapshot,
+    BackgroundJobState,
+    BackgroundTaskNotification,
+)
 from necli.core.models.tools import ToolResult
 from necli.core.ports.events import EventSink
 

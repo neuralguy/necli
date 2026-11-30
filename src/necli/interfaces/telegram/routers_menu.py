@@ -9,7 +9,7 @@ from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT, MODEL_PAGE_SIZE
 from necli.interfaces.telegram.input import ask_value
 from necli.interfaces.telegram.keyboards import back_row, build_inline_keyboard
-from necli.interfaces.telegram.menu_helpers import clamp_page, filter_entries
+from necli.interfaces.telegram.menu_helpers import clamp_page, filter_entries, show_inline_menu
 from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.models_menu import show_models
 from necli.interfaces.telegram.providers import activate_model_runtime
@@ -89,7 +89,7 @@ async def show_routers(cb, *, services: FrontendServices, bridge: TelegramBridge
         text += f"\n<i>{localization.t(key='tgm.filter_active', query=escape_html(value=state.router_filter))}</i>"
 
     text += f"\n\n{escape_html(value=localization.t(key='tgm.routers_guide'))}"
-    await bridge.edit_inline_message(callback_query=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
+    await show_inline_menu(bridge=bridge, cb=cb, text=text, reply_markup=build_inline_keyboard(rows=rows))
 
 
 async def show_router_detail(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
@@ -145,7 +145,7 @@ async def show_router_detail(cb, router_id: str, *, services: FrontendServices, 
         rows.insert(-1, [(f"🧠 {localization.t(key='routers.decision_model')}", f"rtrdecision:{router_id}")])
         rows.insert(-1, [(f"📝 {localization.t(key='routers.routing_hint')}", f"rtrhint:{router_id}")])
 
-    await bridge.edit_inline_message(callback_query=cb, text="\n".join(lines), reply_markup=build_inline_keyboard(rows=rows))
+    await show_inline_menu(bridge=bridge, cb=cb, text="\n".join(lines), reply_markup=build_inline_keyboard(rows=rows))
 
 
 async def show_routes(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
@@ -197,6 +197,7 @@ async def rename_router_flow(cb, router_id: str, *, services: FrontendServices, 
     raw = await ask_value(hint_html=f"<b>{localization.t(key='tgm.rename_btn')}</b>\n{localization.t(key='tgm.rename_hint')}", bridge=bridge, state=state, localization=localization)
 
     if raw is not None:
+        cb = None
         value = raw.strip()
         router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
 
@@ -217,9 +218,11 @@ async def delete_router(cb, router_id: str, *, services: FrontendServices, bridg
     if active_capabilities is not None and active_capabilities.composite:
         active_router = next((router for router in services.providers.routers() if router["id"] == active_model), None)
 
-    services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_remove"))
-
     if active_router is not None and active_router["id"] == router_id and active_router["routes"]:
+        if services.runtime.turn_active:
+            await bridge.send_immediate(text=localization.t(key="tgm.active_router_in_use"))
+            return
+
         route = active_router["routes"][0]
         provider = services.providers.get_provider(provider_id=route["provider_id"])
         display_name = route["model_id"]
@@ -232,6 +235,7 @@ async def delete_router(cb, router_id: str, *, services: FrontendServices, bridg
 
         await activate_model_runtime(provider_id=route["provider_id"], model_id=route["model_id"], display_name=display_name, services=services)
 
+    services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_remove"))
     _refresh_router_runtime(services=services)
 
     await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.router_deleted"))
@@ -248,6 +252,8 @@ async def router_timeout_flow(cb, router_id: str, *, services: FrontendServices,
 
         if raw is None or router is None:
             break
+
+        cb = None
 
         try:
             timeout_seconds = None
@@ -280,6 +286,8 @@ async def select_router_mode(cb, router_id: str, *, services: FrontendServices, 
         if raw is None:
             break
 
+        cb = None
+
         if raw.strip() not in {"1", "2", "3"}:
             hint = f"{localization.t(key='routers.invalid_choice')}\n{hint}"
             continue
@@ -296,6 +304,7 @@ async def router_guidance_flow(cb, router_id: str, *, services: FrontendServices
     raw = await ask_value(hint_html=localization.t(key="routers.routing_hint_prompt"), bridge=bridge, state=state, localization=localization)
 
     if raw is not None:
+        cb = None
         hint = raw.strip()
 
         if hint == "-":
@@ -329,6 +338,7 @@ async def router_decision_flow(cb, router_id: str, *, services: FrontendServices
         if raw is None:
             break
 
+        cb = None
         text = raw.strip()
 
         if not text.isdecimal() or not 0 <= int(text) <= len(available) + 1:
@@ -429,7 +439,7 @@ async def create_router_flow(cb, *, services: FrontendServices, bridge: Telegram
         await show_routers(cb=cb, services=services, bridge=bridge, state=state, localization=localization)
         return
 
-    await add_route_pick(cb=cb, target=("new", name.strip()), services=services, bridge=bridge, state=state, localization=localization)
+    await add_route_pick(cb=None, target=("new", name.strip()), services=services, bridge=bridge, state=state, localization=localization)
 
 
 async def flow_router_filter(cb, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
@@ -437,6 +447,7 @@ async def flow_router_filter(cb, *, services: FrontendServices, bridge: Telegram
     query = await ask_value(hint_html=f"<b>{localization.t(key='tgm.filter_btn')}</b>\n{localization.t(key='tgm.filter_hint')}", bridge=bridge, state=state, localization=localization)
 
     if query is not None:
+        cb = None
         normalized_query = query.strip()
         state.router_filter = normalized_query
 

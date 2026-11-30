@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 
 from necli.core.ports.frontend_settings import DisplaySettings
+from necli.core.ports.settings import SettingsPort
+from necli.infrastructure.audio_capture import record_microphone
 from necli.infrastructure.clipboard import read_pillow_clipboard_image
 from necli.infrastructure.latex import convert_latex_fragment
-from necli.core.ports.settings import SettingsPort
-from necli.interfaces.shared.localization import Localization
+from necli.infrastructure.providers.groq_transcription import transcribe_audio
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.shell import Shell
+from necli.interfaces.shared.localization import Localization
 
 
 def bind_terminal_shell(
@@ -30,6 +33,8 @@ def bind_terminal_shell(
         localization=Localization(settings=settings),
         clipboard_image_reader=read_pillow_clipboard_image,
         latex_converter=convert_latex_fragment,
+        record_audio=record_microphone,
+        transcribe_audio=partial(transcribe_audio, settings=settings),
     )
 
     def make_shell(*, working_dir: str) -> Shell:

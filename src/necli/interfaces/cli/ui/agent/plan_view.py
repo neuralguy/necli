@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import asyncio
 
-from necli.core.models.planning import Plan, StepStatus, plan_to_snapshot
 from rich.console import Console, Group
 from rich.text import Text
+
+from necli.core.models.planning import Plan, StepStatus, plan_to_snapshot
 from necli.interfaces.cli.ui.agent.projection_context import CliAgentProjection
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
 from necli.interfaces.cli.ui.shell import Shell
 from necli.interfaces.cli.ui.text_layout import clip_visible
+
 
 def render_plan_panel(plan: Plan, *, focus_index: int | None = None, full: bool = True, collapsed: bool = False, hint: str = "Ctrl+O", ui) -> Group:
     """Render the CLI projection of a neutral plan"""

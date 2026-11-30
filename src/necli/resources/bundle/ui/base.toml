@@ -36,7 +36,7 @@ bg_input = "#152633"
 bg_output = "#0b1520"
 bg_select = "#1c3547"
 bg_thinking = "#10202e"
-bg_code_highlight = "#274357"
+bg_code_highlight = "#203447"
 diff_del_fg = "#e88f97"
 diff_del_bg = "#2a1218"
 diff_add_fg = "#8fd3a4"
@@ -299,10 +299,6 @@ color_role = "info" # Informational semantic color role for the skills tool.
 label = "DOCX" # Label for the DOCX document tool.
 emoji = "▱" # Symbol for the DOCX document processing tool.
 color_role = "success" # Semantic color role for the DOCX document processing tool.
-[tools.pptx]
-label = "PPTX" # Label for the PPTX presentation tool.
-emoji = "▥" # Symbol for the PPTX presentation processing tool.
-color_role = "success" # Semantic color role for the presentation tool.
 [tools.expand_tool_result]
 label = "Expand" # Label for the result expansion tool.
 emoji = "⌕" # Icon for the result expansion tool.
@@ -378,6 +374,7 @@ kbd = "bold {info}"
 [activity_icons]
 idle = ""
 working = "⚒︎" # Icon for work in progress
+waiting = "◷"
 poll = "?" # Icon for waiting for a poll response.
 done = "✓" # Icon for successfully completed activity.
 

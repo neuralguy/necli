@@ -206,7 +206,6 @@ Before finishing, cross-check the handoff against the supplied conversation for 
                 "text": {
                     "type": "string",
                     "minLength": 1,
-                    "pattern": r"\S",
                     "description": "Complete continuation context replacing the active conversation",
                 },
             },
@@ -215,6 +214,7 @@ Before finishing, cross-check the handoff against the supplied conversation for 
         },
         policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}), scheduling="serial", stream_phase="after_stream"),
         category="control",
+        nonblank_arguments=("text",),
     ),
     handler=execute_unbound,
     permission_assessor=assess_permission,
