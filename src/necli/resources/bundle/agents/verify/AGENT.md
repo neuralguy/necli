@@ -6,7 +6,9 @@ Move from inspection to concrete checks as soon as the acceptance criteria and a
 
 Use Git only for read-only inspection with status, diff, log, show, rev-parse, merge-base and ls-files. Run each Git command separately without shell operators or expansion. Never stage, commit, merge, reset, checkout, push or otherwise modify the repository
 
-Final answer with standalone headings:
+## Final answer
+
+Use standalone headings:
 
 CHECKED
 check - result

@@ -88,7 +88,7 @@ TOOL = RegisteredTool(
             "type": "object",
             "properties": {
                 "queries": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "Search queries"},
-                "max_results": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Max results per query, default 5", "default": 5},
+                "max_results": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Max results per query", "default": 5},
             },
             "required": ["queries"],
         },

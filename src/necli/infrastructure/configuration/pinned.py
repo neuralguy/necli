@@ -3,7 +3,7 @@ import threading
 
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import BASE_DIR
-from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.persistence.atomic import atomic_write_json, lock_file
 
 _PATH = BASE_DIR / "pinned_sessions.json"
 _LOCK = threading.RLock()
@@ -45,12 +45,13 @@ def _save(ids: set[str]) -> bool:
 
 def get_pinned() -> set[str]:
     """Return pinned session identifiers"""
-    return _load()
+    with _LOCK:
+        return _load()
 
 
 def toggle(sid: str) -> bool:
     """Toggle one session identifier and return its persisted state"""
-    with _LOCK:
+    with _LOCK, lock_file(path=_PATH.with_suffix(suffix=".lock")):
         ids = _load()
         if _load_failed:
             return sid in ids

@@ -78,6 +78,7 @@ def section_settings_from_xml(xml: str) -> dict:
         "headerDist": _int_attr(pg_mar, "w:header", 720),
         "footerDist": _int_attr(pg_mar, "w:footer", 720),
         "pageBorder": _has_visible_page_border(xml),
+        "gutter": _int_attr(pg_mar, "w:gutter", 0),
         "columns": _int_attr(cols, "w:num", 1),
         "colSpace": _int_attr(cols, "w:space", 720),
     }
@@ -102,6 +103,14 @@ def read_section_settings(parsed) -> dict:
         None,
     )
     return section_settings_from_xml(sect.original_xml if sect else "")
+
+
+def section_text_width(*, xml: str) -> int:
+    """Return the available text width of an equal-width section column in twips"""
+    settings = section_settings_from_xml(xml=xml)
+    columns = max(1, settings['columns'])
+    available = settings['pageWidth'] - settings['marginLeft'] - settings['marginRight'] - settings['gutter']
+    return (available - (columns - 1) * settings['colSpace']) // columns
 
 
 def apply_page_num_type(sect_pr_xml, fmt=None, start=None):
@@ -178,7 +187,7 @@ def apply_section_settings(sect_pr_xml: str, s: dict) -> str:
         xml = re.sub(r"(<w:sectPr[^>]*>)", r"\1" + pg_sz, xml, count=1)
 
     m = re.search(r"<w:pgMar[^>]*/>", xml)
-    gutter = _int_attr(m.group(0), "w:gutter", 0) if m else 0
+    gutter = as_int("gutter", 0)
     pg_mar = (
         f'<w:pgMar w:top="{as_int("marginTop")}" w:right="{as_int("marginRight")}" '
         f'w:bottom="{as_int("marginBottom")}" w:left="{as_int("marginLeft")}" '

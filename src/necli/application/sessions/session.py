@@ -6,7 +6,7 @@ from datetime import datetime
 
 from necli.application.sessions.accounting import UsageAccounting
 from necli.application.sessions.transcript import serialize_tool_result
-from necli.core.models.archive import ArchivedMapping
+from necli.core.models.archive import ArchivedMapping, ArchiveReference
 from necli.core.models.session import CompressionBoundary as CompressionRecord
 from necli.core.models.session import Message
 from necli.core.models.tools import ToolCall, ToolResult
@@ -191,7 +191,7 @@ class Session:
         self.subagent_output_tokens: int = 0
         self.subagent_cache_read_tokens: int = 0
         self.task_runs: list[dict] = []
-        self.archive_payload: Callable[..., object] | None = None
+        self.archive_payloads: Callable[..., tuple[ArchiveReference, ...]] | None = None
         self.subagent_runs: list[dict] = []
         self.pending_subagent_runs: dict[str, dict] = {}
         self.subagent_activity: list[dict] = []
@@ -246,11 +246,6 @@ class Session:
 
         return ""
 
-    def _next_message_id(self) -> str:
-        """Return the next sequential archive message identifier"""
-        next_number = len(self.messages) + 1
-        return str(next_number)
-
     def add_user_message(
         self, content: str, model: str = "", attachments: list | None = None
     ) -> Message:
@@ -259,7 +254,6 @@ class Session:
             role="user",
             content=content,
             model=model,
-            id=self._next_message_id(),
             parent_id=self._last_message_id(),
             attachments=attachments,
             tokens=self.token_counter.count(text=content, model=model),
@@ -281,6 +275,8 @@ class Session:
         duration: float = 0.0,
         usage: dict | None = None,
         reasoning: str = "",
+        *,
+        intermediate: bool = False,
     ) -> Message:
         """Append an assistant message and reconcile provider usage"""
         msg = Message(
@@ -289,9 +285,9 @@ class Session:
             model=model,
             duration=duration,
             usage=usage,
-            id=self._next_message_id(),
             parent_id=self._last_message_id(),
             reasoning=reasoning,
+            intermediate=intermediate,
             tokens=int((usage or {}).get("output") or 0) or self.token_counter.count(text=content, model=model),
         )
 
@@ -365,7 +361,6 @@ class Session:
             content=content,
             tokens=self.token_counter.count(text=content, model=model),
             model=model,
-            id=self._next_message_id(),
         )
         self.messages.append(msg)
         self._cost_cache = None
@@ -386,7 +381,6 @@ class Session:
             synthetic=True,
             content=content,
             model=model,
-            id=self._next_message_id(),
             parent_id=self._last_message_id(),
             tokens=self.token_counter.count(text=content, model=model),
         )
@@ -408,7 +402,6 @@ class Session:
             role="tool_result",
             content=content,
             model=model,
-            id=self._next_message_id(),
             parent_id=self._last_message_id(),
             tool_results=tool_results,
             tokens=self.token_counter.count(text=content, model=model),
@@ -427,7 +420,6 @@ class Session:
         message = Message(
             role="background_result",
             content=result.output,
-            id=self._next_message_id(),
             tool_calls=[{"id": call.id, "name": call.tool_name, "args": call.args}],
             tool_results=[serialize_tool_result(result=result)],
             tokens=0,
@@ -447,7 +439,6 @@ class Session:
             content=content,
             tokens=self.token_counter.count(text=content, model=model),
             model=model,
-            id=self._next_message_id(),
         )
         self.messages.append(msg)
         self.updated_at = time.time()
@@ -465,7 +456,6 @@ class Session:
             tool_calls=tool_calls,
             tokens=self.token_counter.count(text=content, model=model),
             model=model,
-            id=self._next_message_id(),
         )
         self.messages.append(msg)
         self.updated_at = time.time()
@@ -787,19 +777,20 @@ class Session:
         return self.accounting.subagent_cost(usage=self.subagent_usage)
 
     @property
-    def total_cost(self) -> float:
-        """Return cost across legacy aggregates and full history"""
+    def agent_cost(self) -> float:
+        """Return the main agent cost across legacy aggregates and full history"""
 
         if self._compressed_stats:
             base = self._compressed_stats.get("total_cost", 0.0)
         else:
             base = 0.0
 
-        return (
-            base
-            + sum(s["total_cost"] for s in self._compute_cost().values())
-            + self.subagent_cost
-        )
+        return base + sum(s["total_cost"] for s in self._compute_cost().values())
+
+    @property
+    def total_cost(self) -> float:
+        """Return the combined cost of the main agent and subagents"""
+        return self.agent_cost + self.subagent_cost
 
     @property
     def total_duration(self) -> float:

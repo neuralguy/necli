@@ -12,9 +12,8 @@ from necli.application.sessions.transcript import (
 from necli.core.models.session import Message
 from necli.core.models.tools import ToolCall, ToolResult
 from necli.core.ports.tokens import TokenCounter
-from necli.interfaces.cli.ui.configuration.i18n import format_duration
-from necli.interfaces.cli.ui.configuration.i18n import t as tr
-from necli.interfaces.cli.ui.formatting import format_cost, format_tokens
+from necli.interfaces.shared.formatting import format_cost, format_tokens
+from necli.interfaces.shared.localization import DEFAULT_LANGUAGE, format_duration, t
 from necli.interfaces.shared.time import format_local
 
 
@@ -28,7 +27,7 @@ def _fence(text: str, language: str = "") -> str:
     return f"{marker}{language}\n{text}\n{marker}"
 
 
-def _assistant_meta(message: Message) -> str:
+def _assistant_meta(message: Message, *, language: str = DEFAULT_LANGUAGE) -> str:
     """Build the parenthesized assistant header metadata"""
     parts: list[str] = []
 
@@ -36,7 +35,7 @@ def _assistant_meta(message: Message) -> str:
         parts.append(message.model)
 
     if message.duration:
-        parts.append(format_duration(seconds=message.duration))
+        parts.append(format_duration(seconds=message.duration, language=language))
 
     if isinstance(message.usage, dict):
         usage = message.usage
@@ -49,13 +48,13 @@ def _assistant_meta(message: Message) -> str:
     token_parts: list[str] = []
 
     if cache_tokens:
-        token_parts.append(f"♻{format_tokens(n=cache_tokens)}")
+        token_parts.append(f"♻{format_tokens(tokens=cache_tokens)}")
 
     if input_tokens:
-        token_parts.append(f"↑{format_tokens(n=input_tokens - cache_tokens)}")
+        token_parts.append(f"↑{format_tokens(tokens=input_tokens - cache_tokens)}")
 
     if output_tokens:
-        token_parts.append(f"↓{format_tokens(n=output_tokens)}")
+        token_parts.append(f"↓{format_tokens(tokens=output_tokens)}")
 
     if token_parts:
         parts.append(" ".join(token_parts))
@@ -74,8 +73,8 @@ def _tool_block(
 ) -> str:
     """Build one Markdown tool block from a paired call and result"""
     input_json = json.dumps(call.args, ensure_ascii=False, indent=2, default=str)
-    input_tokens = format_tokens(n=token_counter.count(text=input_json, model=model))
-    output_tokens = format_tokens(n=token_counter.count(text=result.output, model=model))
+    input_tokens = format_tokens(tokens=token_counter.count(text=input_json, model=model))
+    output_tokens = format_tokens(tokens=token_counter.count(text=result.output, model=model))
     header = f"**Tool: {call.tool_name or result.name} · ↑{input_tokens} ↓{output_tokens}**"
 
     return "\n\n".join(
@@ -89,18 +88,18 @@ def _tool_block(
     )
 
 
-def _worked_block(content: str) -> str:
+def _worked_block(content: str, *, language: str) -> str:
     """Build a completed working-round summary from its saved metadata"""
     summary = json.loads(content)
     outcome = summary.get("outcome", "worked")
-    label = tr(key=f"status.{outcome}")
+    label = t(key=f"status.{outcome}", language=language)
     model = summary.get("model", "")
     model_label = ""
 
     if model:
         model_label = f" ({model})"
 
-    elapsed = format_duration(seconds=summary.get("elapsed", 0))
+    elapsed = format_duration(seconds=summary.get("elapsed", 0), language=language)
     lines = [f"**{label}{model_label} {elapsed}**"]
 
     for prefix, title in (("", "Main"), ("subagent_", "Subagents")):
@@ -119,24 +118,24 @@ def _worked_block(content: str) -> str:
             estimated = "~"
 
         lines.append(
-            f"{title}: {requests} requests · {calls} calls · ♻{format_tokens(n=cache)} "
-            f"↑{format_tokens(n=input_tokens - cache)} ↓{estimated}{format_tokens(n=output_tokens)}"
+            f"{title}: {requests} requests · {calls} calls · ♻{format_tokens(tokens=cache)} "
+            f"↑{format_tokens(tokens=input_tokens - cache)} ↓{estimated}{format_tokens(tokens=output_tokens)}"
         )
 
     return "  \n".join(lines)
 
 
-def build_export_markdown(session: Session) -> str:
+def build_export_markdown(session: Session, *, language: str = DEFAULT_LANGUAGE) -> str:
     """Build the complete Markdown transcript of one session"""
     sub_input = int(getattr(session, "subagent_input_tokens", 0) or 0)
     sub_output = int(getattr(session, "subagent_output_tokens", 0) or 0)
     sub_cache = int(getattr(session, "subagent_cache_read_tokens", 0) or 0)
     tokens_line = " · ".join(
         (
-            f"↑{format_tokens(n=session.input_tokens + sub_input - session.cache_read_tokens - sub_cache)} in",
-            f"↓{format_tokens(n=session.output_tokens + sub_output)} out",
-            f"♻{format_tokens(n=session.cache_read_tokens + sub_cache)} cache",
-            f"{format_tokens(n=session.total_tokens + sub_input + sub_output)} total",
+            f"↑{format_tokens(tokens=session.input_tokens + sub_input - session.cache_read_tokens - sub_cache)} in",
+            f"↓{format_tokens(tokens=session.output_tokens + sub_output)} out",
+            f"♻{format_tokens(tokens=session.cache_read_tokens + sub_cache)} cache",
+            f"{format_tokens(tokens=session.total_tokens + sub_input + sub_output)} total",
         )
     )
     header = "\n".join(
@@ -164,12 +163,12 @@ def build_export_markdown(session: Session) -> str:
             continue
 
         if message.role == "assistant":
-            meta = _assistant_meta(message=message)
+            meta = _assistant_meta(message=message, language=language)
             blocks.append((message.timestamp, message_index, f"## Assistant{meta}\n\n{message.content}"))
             continue
 
         if message.role == "worked":
-            blocks.append((message.timestamp, message_index, _worked_block(content=message.content)))
+            blocks.append((message.timestamp, message_index, _worked_block(content=message.content, language=language)))
             continue
 
         if message.role == "tool_call":
@@ -204,10 +203,13 @@ def build_export_markdown(session: Session) -> str:
     running_blocks: list[tuple[float, int, str]] = []
 
     for worker in session.subagent_activity:
-        meta = _assistant_meta(message=Message(
-            role="assistant", content="", model=worker["model"],
-            usage={"input": worker["input_tokens"], "output": worker["output_tokens"], "cache_read": worker.get("cache_read_tokens", 0)},
-        ))
+        meta = _assistant_meta(
+            message=Message(
+                role="assistant", content="", model=worker["model"],
+                usage={"input": worker["input_tokens"], "output": worker["output_tokens"], "cache_read": worker.get("cache_read_tokens", 0)},
+            ),
+            language=language,
+        )
 
         for activity in worker["calls"]:
             call = ToolCall(command="", tool_name=activity["name"], args=activity["args"], id=activity["id"])
@@ -216,7 +218,7 @@ def build_export_markdown(session: Session) -> str:
 
             if activity["finished_at"] is None:
                 input_json = json.dumps(call.args, ensure_ascii=False, indent=2, default=str)
-                input_tokens = format_tokens(n=session.token_counter.count(text=input_json, model=worker["model"]))
+                input_tokens = format_tokens(tokens=session.token_counter.count(text=input_json, model=worker["model"]))
                 block = "\n\n".join((
                     heading,
                     f"**Tool: {call.tool_name} · ↑{input_tokens} · running**",

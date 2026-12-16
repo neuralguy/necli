@@ -1,130 +1,110 @@
 from __future__ import annotations
 
-import threading
-from typing import Literal
+from threading import RLock
+from typing import cast
 
-from necli.infrastructure import configuration as config
-from necli.infrastructure.configuration._sync import synchronized
-
-Decision = Literal["ask", "allow", "deny"]
-Scope = Literal["session", "process", "forever"]
-
-_PROCESS: dict[str, Decision] = {}
-_SESSION: dict[str, Decision] = {}
-_LOCK = threading.RLock()
+from necli.core.ports.frontend_settings import PermissionDecisionValue, PermissionScope
+from necli.infrastructure.persistence import settings_store
 
 
+class PermissionSettingsAdapter:
+    """Keep temporary permission decisions with the runtime that granted them"""
 
+    def __init__(self) -> None:
+        """Start without any temporary decisions"""
+        self._session: dict[str, object] = {}
+        self._process: dict[str, object] = {}
+        self._lock = RLock()
 
-@synchronized(_LOCK)
-def _forever_all() -> dict[str, Decision]:
-    """Read valid permanent permission decisions"""
-    raw = config.get(key="tool_permissions", default={})
-    if not isinstance(raw, dict):
-        return {}
-    return {k: v for k, v in raw.items() if v in ("ask", "allow", "deny")}
+    def _lookup(self, *, tool: str) -> tuple[PermissionDecisionValue, PermissionScope] | None:
+        """Resolve the highest-priority explicit or wildcard decision"""
+        with self._lock:
+            forever = settings_store.get(key="tool_permissions", default={})
+            stores: tuple[tuple[PermissionScope, dict[str, object]], ...] = (
+                ("session", self._session), ("process", self._process), ("forever", forever or {}),
+            )
 
+            for scope, store in stores:
+                for name in (tool, "*"):
+                    decision = store.get(name)
 
-@synchronized(_LOCK)
-def _set_forever(tool: str, decision: Decision) -> None:
-    """Persist one permanent permission decision"""
-    all_ = _forever_all()
-    if decision == "ask":
-        all_.pop(tool, None)
-    else:
-        all_[tool] = decision
-    config.set_value(key="tool_permissions", value=all_)
+                    if decision in ("ask", "allow", "deny"):
+                        return cast(PermissionDecisionValue, decision), scope
 
-
-
-
-@synchronized(_LOCK)
-def _lookup(tool: str) -> tuple[Decision, Scope] | None:
-    """Resolve the highest-priority explicit or wildcard decision"""
-    stores: tuple[tuple[Scope, dict[str, Decision]], ...] = (
-        ("session", _SESSION),
-        ("process", _PROCESS),
-        ("forever", _forever_all()),
-    )
-
-    for scope, store in stores:
-        if tool in store:
-            return store[tool], scope
-        if "*" in store:
-            return store["*"], scope
-    return None
-
-
-@synchronized(_LOCK)
-def get_decision(tool: str) -> Decision:
-    """Return the effective decision for a tool"""
-    found = _lookup(tool=tool)
-
-    if found is None:
-        return "ask"
-
-    return found[0]
-
-
-@synchronized(_LOCK)
-def get_scope(tool: str) -> Scope | None:
-    """Return the scope providing a tool's effective decision"""
-    found = _lookup(tool=tool)
-
-    if found is None:
         return None
 
-    return found[1]
+    def get_decision(self, *, tool: str) -> PermissionDecisionValue:
+        """Return the effective decision for a tool"""
+        found = self._lookup(tool=tool)
 
+        if found is None:
+            return "ask"
 
-@synchronized(_LOCK)
-def set_decision(tool: str, decision: Decision, scope: Scope) -> None:
-    """Store or clear a decision in one scope"""
+        return found[0]
 
-    if decision == "ask":
-        if scope == "session":
-            _SESSION.pop(tool, None)
-        elif scope == "process":
-            _PROCESS.pop(tool, None)
-        else:
-            _set_forever(tool=tool, decision="ask")
-        return
+    def get_scope(self, *, tool: str) -> PermissionScope | None:
+        """Return the scope that provided the decision"""
+        found = self._lookup(tool=tool)
 
-    if scope == "session":
-        _SESSION[tool] = decision
-    elif scope == "process":
-        if tool == "*":
-            _SESSION.clear()
-        else:
-            _SESSION.pop(tool, None)
-        _PROCESS[tool] = decision
-    else:
-        if tool == "*":
-            _SESSION.clear()
-            _PROCESS.clear()
-        else:
-            _SESSION.pop(tool, None)
-            _PROCESS.pop(tool, None)
-        _set_forever(tool=tool, decision=decision)
+        if found is None:
+            return None
 
+        return found[1]
 
-@synchronized(_LOCK)
-def reset_tool(tool: str) -> None:
-    """Clear one tool from every permission scope"""
-    _SESSION.pop(tool, None)
-    _PROCESS.pop(tool, None)
-    _set_forever(tool=tool, decision="ask")
+    def set_decision(self, *, tool: str, decision: PermissionDecisionValue, scope: PermissionScope) -> None:
+        """Set or clear a decision in one scope"""
+        with self._lock:
+            if scope == "session":
+                if decision == "ask":
+                    self._session.pop(tool, None)
+                else:
+                    self._session[tool] = decision
 
+                return
 
-@synchronized(_LOCK)
-def reset_session() -> None:
-    """Clear session-scoped permission decisions"""
-    _SESSION.clear()
+            if scope == "process" and decision == "ask":
+                self._process.pop(tool, None)
+                return
 
+            if decision != "ask":
+                if tool == "*":
+                    self._session.clear()
+                else:
+                    self._session.pop(tool, None)
 
-@synchronized(_LOCK)
-def reset_all() -> None:
-    """Clear every permission scope"""
-    _SESSION.clear()
-    _PROCESS.clear()
-    config.set_value(key="tool_permissions", value={})
+            if scope == "process":
+                self._process[tool] = decision
+                return
+
+            if decision != "ask":
+                if tool == "*":
+                    self._process.clear()
+                else:
+                    self._process.pop(tool, None)
+
+            with settings_store.edit_object(key="tool_permissions") as forever:
+                if decision == "ask":
+                    forever.pop(tool, None)
+                else:
+                    forever[tool] = decision
+
+    def reset_tool(self, *, tool: str) -> None:
+        """Require confirmation for one tool even under an existing wildcard"""
+        with self._lock, settings_store.edit_object(key="tool_permissions") as forever:
+            for store in (self._session, self._process, forever):
+                if tool != "*" and "*" in store:
+                    store[tool] = "ask"
+                else:
+                    store.pop(tool, None)
+
+    def reset_session(self) -> None:
+        """Clear session decisions in this runtime"""
+        with self._lock:
+            self._session.clear()
+
+    def reset_all(self) -> None:
+        """Clear this runtime's temporary decisions and the shared permanent rules"""
+        with self._lock:
+            self._session.clear()
+            self._process.clear()
+            settings_store.set_value(key="tool_permissions", value={})

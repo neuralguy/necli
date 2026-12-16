@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from aiogram.exceptions import TelegramAPIError
+
 from necli.application.frontend.dependencies import FrontendServices
 from necli.core.ports.user_prompts import UserPromptRepository
 from necli.interfaces.shared.localization import LANG_DISPLAY, SUPPORTED_LANGS, Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
-from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT
+from necli.interfaces.telegram.constants import BUTTON_LABEL_LIMIT, MESSAGE_LIMIT
 from necli.interfaces.telegram.input import ask_value
 from necli.interfaces.telegram.keyboards import (
     back_row,
@@ -262,6 +264,22 @@ async def select_role_prompt(
     await show_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
 
 
+async def _send_role_text(*, name: str, text: str, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
+    """Send the saved prompt in one code block or as a complete text document"""
+    if len(text.encode(encoding="utf-16-le")) // 2 <= MESSAGE_LIMIT:
+        await bridge.send_immediate(text=f"<pre>{escape_html(value=text)}</pre>", split=False)
+        return
+
+    try:
+        await bridge.send_document(content=text.encode(encoding="utf-8"), filename=f"{name}.txt")
+    except (RuntimeError, TelegramAPIError) as error:
+        state.diagnostics.record(
+            level="warning", event_name="telegram.prompt_file.send_failed",
+            message="Не удалось отправить файл промпта в Telegram", values={"exception": error},
+        )
+        await bridge.send_immediate(text=escape_html(value=localization.t(key="tgm.prompt_file_send_failed")))
+
+
 async def edit_role_flow(
     cb, index: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState,
     localization: Localization, user_prompts: UserPromptRepository,
@@ -274,7 +292,14 @@ async def edit_role_flow(
         return
 
     prompt = prompts[index]
-    raw = await ask_value(hint_html=f"🎭 <b>{escape_html(value=prompt.name)}</b>\n{localization.t(key='tgm.role_edit_hint')}", bridge=bridge, state=state, localization=localization)
+
+    if prompt.text:
+        await _send_role_text(name=prompt.name, text=prompt.text, bridge=bridge, state=state, localization=localization)
+
+    raw = await ask_value(
+        hint_html=f"🎭 <b>{escape_html(value=prompt.name)}</b>\n{localization.t(key='tgm.role_edit_hint')}",
+        bridge=bridge, state=state, localization=localization, accept_text_file=True,
+    )
 
     if raw is None or not raw.strip():
         await show_role_prompt(cb=cb, index=index, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
@@ -305,29 +330,6 @@ async def create_role_flow(
     prompts = user_prompts.list_user_prompts()
     index = next(index for index, saved_prompt in enumerate(prompts) if saved_prompt.name == prompt.name)
     await edit_role_flow(cb=None, index=index, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
-
-
-async def delete_role_flow(
-    cb, index: int, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState,
-    localization: Localization, user_prompts: UserPromptRepository,
-) -> None:
-    """Confirm and delete a saved role prompt"""
-    prompts = user_prompts.list_user_prompts()
-
-    if not 0 <= index < len(prompts):
-        await show_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
-        return
-
-    prompt = prompts[index]
-    answer = await ask_value(hint_html=f"<b>{localization.t(key='tgm.role_delete_btn')}</b>\n{localization.t(key='tgm.role_delete_hint')}\n<code>{escape_html(value=prompt.name)}</code>", bridge=bridge, state=state, localization=localization)
-
-    if answer is not None:
-        cb = None
-
-        if answer == prompt.name:
-            user_prompts.delete_user_prompt(name=prompt.name)
-
-    await show_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
 
 
 async def show_language_settings(cb, *, bridge: TelegramBridge, localization: Localization) -> None:

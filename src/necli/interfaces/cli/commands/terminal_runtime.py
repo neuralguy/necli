@@ -17,6 +17,7 @@ from necli.interfaces.cli.commands.helpers import (
     _save_termios,
 )
 from necli.interfaces.cli.commands.mentor import Mentor, _resolve_saved_model
+from necli.interfaces.cli.commands.slash_handler import _handle_new_chat
 from necli.interfaces.cli.commands.terminal_input import InteractiveAdapter
 from necli.interfaces.cli.commands.update_ui import startup_check
 from necli.interfaces.cli.ui.agent.mentor_view import MentorView
@@ -48,7 +49,6 @@ class TerminalCallbacks:
     refresh_status: Callable
     activity: Callable
     replay: Callable
-    mirror_user: Callable
     task_done: Callable
     stop_recap: Callable
     stop_compression: Callable
@@ -58,7 +58,7 @@ class TerminalCallbacks:
     shell_command: Callable | None = None
 
 
-async def run_terminal(*, model, workdir, resume, console, callbacks, background_command, resume_command, lifecycle, initialize_state: Callable, make_shell: Callable, updates: UpdateService, history_start: int | None | Literal["tail"] = 0):
+async def run_terminal(*, model, workdir, resume, console, callbacks, background_command, resume_command, lifecycle, initialize_state: Callable, make_shell: Callable, updates: UpdateService, history_start: int | Literal["tail"] | None = 0):
     """Run a composed terminal session and release its owned resources"""
     initialized = None
     state = None
@@ -79,6 +79,16 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
         localization = Localization(settings=state.frontend_services.settings)
         bridge = state.telegram_bridge
         shell = None
+
+        if bridge is not None:
+            def topic_busy() -> bool:
+                """Prevent active topic removal while terminal work owns the session"""
+                queue = state.agent_queue
+                return bridge.agent_busy or state.agent_run.runtime.background.running() or (queue is not None and (queue.busy or bool(queue.pending)))
+
+            bridge.topic_busy = topic_busy
+            bridge.reset_active_topic = partial(_handle_new_chat, state=state)
+
         lsp_count, mcp_count = await lifecycle.start()
 
         providers = state.frontend_services.providers
@@ -183,9 +193,9 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
         telegram_start = None
 
         if bridge is not None:
-            telegram_start = bridge.clear_queued_message
+            telegram_start = bridge.begin_queued_message
 
-        queue = AgentQueue(on_telegram_start=telegram_start, run_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge), run_telegram_turn=lambda texts, images=None, documents=(): callbacks.turn(state=state, texts=texts, tg_bridge=bridge, from_telegram=True, images=images, documents=documents), run_slash=lambda text: callbacks.slash(state=state, text=text), on_change=lambda: callbacks.refresh_status(state=state), localization=localization, diagnostics=state.agent_run.runtime.diagnostics, is_waiting=lambda: state.agent_run.context.waiting_for_background and not state.background_resume_blocked, on_error=lambda exc: shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=t(role="error", settings=state.frontend_services.settings))))
+        queue = AgentQueue(on_telegram_start=telegram_start, run_turn=lambda texts: callbacks.turn(state=state, texts=texts, tg_bridge=bridge), run_telegram_turn=lambda texts, attachments=(): callbacks.turn(state=state, texts=texts, tg_bridge=bridge, from_telegram=True, attachments=attachments), run_slash=lambda text: callbacks.slash(state=state, text=text), on_change=lambda: callbacks.refresh_status(state=state), localization=localization, diagnostics=state.agent_run.runtime.diagnostics, is_waiting=lambda: state.agent_run.context.waiting_for_background, on_error=lambda exc: shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=t(role="error", settings=state.frontend_services.settings))))
         state.agent_queue = queue
 
         if bridge is not None:
@@ -228,17 +238,14 @@ async def run_terminal(*, model, workdir, resume, console, callbacks, background
                 queue.start()
                 slash_lock = asyncio.Lock()
 
-                def mirror_submission(*, text):
-                    """Mirror a terminal submission before serial execution"""
-                    if bridge is not None:
-                        callbacks.mirror_user(text=text, tg_bridge=bridge, state=state)
-
                 telegram_queued = None
+                telegram_may_resume = None
 
                 if bridge is not None:
                     telegram_queued = bridge.schedule_queue_notice
+                    telegram_may_resume = bridge.in_active_topic
 
-                adapter = InteractiveAdapter(shell=shell, queue=queue, background_command=background_command, run_immediate=lambda *, text: callbacks.immediate_slash(state=state, text=text, slash_lock=slash_lock), interrupt=state.interrupt_controller.escalate, mirror_user=mirror_submission, mark_working=lambda: callbacks.activity(state=state, status="working"), on_task_done=lambda task: callbacks.task_done(task, state=state), refresh_appearance=callbacks.refresh_appearance, on_telegram_queued=telegram_queued, run_shell=lambda *, command: callbacks.shell_command(state=state, command=command))
+                adapter = InteractiveAdapter(shell=shell, queue=queue, background_command=background_command, run_immediate=lambda *, text: callbacks.immediate_slash(state=state, text=text, slash_lock=slash_lock), interrupt=state.interrupt_controller.escalate, mark_working=lambda: callbacks.activity(state=state, status="working"), on_task_done=lambda task: callbacks.task_done(task, state=state), refresh_appearance=callbacks.refresh_appearance, on_telegram_queued=telegram_queued, telegram_may_resume=telegram_may_resume, run_shell=lambda *, command: callbacks.shell_command(state=state, command=command))
                 await adapter.run()
             finally:
                 for unsubscribe in unsubscribers:

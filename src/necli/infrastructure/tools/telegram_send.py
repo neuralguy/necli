@@ -26,6 +26,7 @@ def create_telegram_send_tool(*, delivery: FileDeliveryPort) -> RegisteredTool:
         outcomes = {}
         failed = False
         files = call.args["files"]
+        rich_text = call.args.get("rich_text", "")
         groups = groupby(enumerate(files), key=lambda item: item[1]["as"] == "photo")
 
         for as_photo, group in groups:
@@ -59,7 +60,13 @@ def create_telegram_send_tool(*, delivery: FileDeliveryPort) -> RegisteredTool:
                 batch = ready[offset:offset + batch_size]
 
                 try:
-                    message_ids = await delivery.send_files(paths=[path for _, _, path in batch], as_photo=as_photo)
+                    paths = [path for _, _, path in batch]
+
+                    if rich_text:
+                        message_ids = await delivery.send_files(paths=paths, as_photo=as_photo, rich_text=rich_text)
+                        rich_text = ""
+                    else:
+                        message_ids = await delivery.send_files(paths=paths, as_photo=as_photo)
                 except (OSError, RuntimeError, ValueError) as error:
                     for index, raw_path, _ in batch:
                         outcomes[index] = f"Failed {raw_path!r}: {error}"
@@ -83,6 +90,7 @@ def create_telegram_send_tool(*, delivery: FileDeliveryPort) -> RegisteredTool:
             input_schema={
                 "type": "object",
                 "properties": {
+                    "rich_text": {"type": "string", "maxLength": 4000, "description": "Optional report text for the first successful upload, with files embedded after the text when Rich Messages are available"},
                     "files": {
                         "type": "array",
                         "minItems": 1,

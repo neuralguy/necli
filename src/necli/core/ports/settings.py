@@ -9,3 +9,6 @@ class SettingsPort(Protocol):
 
     def set_value(self, *, key: str, value: object) -> None:
         """Persist one configured value"""
+
+    def set_values(self, *, values: dict[str, object]) -> None:
+        """Persist a group of related configuration values together"""

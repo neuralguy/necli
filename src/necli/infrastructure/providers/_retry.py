@@ -43,7 +43,7 @@ class PermanentAPIError(ValueError):
 
 
 class RouterRoutesUnavailable(RuntimeError):
-    """All routes in a sequential router failed within one circuit"""
+    """All configured rounds of a sequential router failed"""
 
 
 class ProxyResponseError(ConnectionError):

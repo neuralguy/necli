@@ -4,7 +4,7 @@ from typing import cast
 from necli.core.models.prompts import UserPrompt
 from necli.core.ports.settings import SettingsPort
 from necli.infrastructure.configuration.paths import safe_child_path
-from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.infrastructure.persistence.atomic import atomic_write_text, lock_file
 
 
 class FileUserPromptRepository:
@@ -56,7 +56,12 @@ class FileUserPromptRepository:
         prompts = []
 
         for path in sorted(self.directory.glob("*.md"), key=lambda item: item.name.casefold()):
-            prompts.append(UserPrompt(name=path.stem, path=path, text=path.read_text(encoding="utf-8").strip()))
+            try:
+                text = path.read_text(encoding="utf-8").strip()
+            except FileNotFoundError:
+                continue
+
+            prompts.append(UserPrompt(name=path.stem, path=path, text=text))
 
         return prompts
 
@@ -69,17 +74,16 @@ class FileUserPromptRepository:
 
         path = self._prompt_path(name=name)
 
-        if not path.exists():
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
             return None
 
-        return UserPrompt(name=path.stem, path=path, text=path.read_text(encoding="utf-8").strip())
+        return UserPrompt(name=path.stem, path=path, text=text)
 
     def create_user_prompt(self, *, name: str, text: str = "") -> UserPrompt:
         """Create and select a named prompt"""
         path = self._prompt_path(name=name)
-
-        if path.exists():
-            raise ValueError("Prompt already exists")
 
         normalized = text.strip()
         saved_text = normalized
@@ -87,36 +91,45 @@ class FileUserPromptRepository:
         if normalized:
             saved_text = f"{normalized}\n"
 
-        atomic_write_text(path=path, text=saved_text)
+        with lock_file(path=self.directory / ".prompts.lock"):
+            if path.exists():
+                raise ValueError("Prompt already exists")
+
+            atomic_write_text(path=path, text=saved_text)
+            self.settings.set_value(key="active_user_prompt", value=path.stem)
+
         prompt = UserPrompt(name=path.stem, path=path, text=normalized)
-        self.settings.set_value(key="active_user_prompt", value=prompt.name)
         return prompt
 
     def select_user_prompt(self, *, name: str) -> None:
         """Select an existing prompt"""
         path = self._prompt_path(name=name)
 
-        if not path.exists():
-            raise FileNotFoundError(path)
+        with lock_file(path=self.directory / ".prompts.lock"):
+            if not path.exists():
+                raise FileNotFoundError(path)
 
-        self.settings.set_value(key="active_user_prompt", value=path.stem)
+            self.settings.set_value(key="active_user_prompt", value=path.stem)
 
     def update_user_prompt(self, *, name: str, text: str) -> UserPrompt:
         """Update one existing prompt without changing its selection"""
         path = self._prompt_path(name=name)
 
-        if not path.exists():
-            raise FileNotFoundError(path)
-
         normalized = text.strip()
-        saved_text = f"{normalized}\n" if normalized else ""
-        atomic_write_text(path=path, text=saved_text)
+        saved_text = normalized
+
+        if normalized:
+            saved_text = f"{normalized}\n"
+
+        with lock_file(path=self.directory / ".prompts.lock"):
+            if not path.exists():
+                raise FileNotFoundError(path)
+
+            atomic_write_text(path=path, text=saved_text)
         return UserPrompt(name=path.stem, path=path, text=normalized)
 
     def delete_user_prompt(self, *, name: str) -> None:
-        """Delete a prompt and clear its selection"""
+        """Delete a shared prompt so selections of that name resolve to no role"""
         path = self._prompt_path(name=name)
-        path.unlink()
-
-        if self.settings.get(key="active_user_prompt", default="") == path.stem:
-            self.settings.set_value(key="active_user_prompt", value="")
+        with lock_file(path=self.directory / ".prompts.lock"):
+            path.unlink()

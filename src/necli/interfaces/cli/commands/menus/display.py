@@ -60,15 +60,50 @@ async def _choose_mode(*, compact: bool, services: FrontendServices, shell: Shel
         ui.display.set_full_blocks(compact=compact, blocks=selected)
 
 
-def toggle_patch_diff(*, services: FrontendServices) -> None:
-    """Toggle inline and side-by-side patch rendering"""
+async def patch_diff_interactive(*, shell: Shell, ui: UiDependencies) -> None:
+    """Configure diff layout and highlighting in the same menu"""
+    cursor = 0
 
-    if services.settings.get(key="diff.mode", default="inline") == "inline":
-        mode = "side_by_side"
-    else:
-        mode = "inline"
+    while True:
+        mode = ui.settings.get(key="diff.mode")
+        underline = ui.settings.get(key="diff.underline")
 
-    services.settings.set_value(key="diff.mode", value=mode)
+        if mode == "inline":
+            mode_label = "display.diff_inline"
+            next_mode = "side_by_side"
+        else:
+            mode_label = "display.diff_side_by_side"
+            next_mode = "inline"
+
+        if underline:
+            underline_label = "display.diff_underline_on"
+        else:
+            underline_label = "display.diff_underline_off"
+
+        choice = await card_menu(
+            current=cursor,
+            items=[
+                {"label": ui.localization.t(key="display.diff_layout"), "badge": ui.localization.t(key=mode_label)},
+                {
+                    "label": ui.localization.t(key="display.diff_underline"),
+                    "badge": ui.localization.t(key=underline_label),
+                },
+            ],
+            shell=shell,
+            ui=ui,
+            title=ui.localization.t(key="display.patch_diff"),
+            framed=True,
+        )
+
+        if choice is None:
+            return
+
+        cursor = choice
+
+        if choice == 0:
+            ui.settings.set_value(key="diff.mode", value=next_mode)
+        else:
+            ui.settings.set_value(key="diff.underline", value=not underline)
 
 
 async def full_blocks_interactive(*, services: FrontendServices, shell: Shell, ui: UiDependencies) -> None:

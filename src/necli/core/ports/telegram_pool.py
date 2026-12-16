@@ -21,6 +21,12 @@ class TelegramLease(Protocol):
 class TelegramPoolRepository(Protocol):
     """Persist the shared catalog and coordinate independent processes"""
 
+    def topics(self, *, bot_id: int, chat_id: int, workdir: str) -> dict[int, tuple[str, bool]]:
+        """Read session identities and automatic naming flags by thread"""
+
+    def bind_topic(self, *, bot_id: int, chat_id: int, workdir: str, thread: int, session_id: str | None, automatic: bool) -> None:
+        """Assign a session to a thread or remove the association"""
+
     def list_bots(self) -> list[TelegramPoolEntry]:
         """Read a fresh catalog with live ownership information"""
 

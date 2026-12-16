@@ -22,7 +22,7 @@ def _require_aiogram() -> None:
 
 _SESSIONS_BUTTON_KEY = "tgm.btn_sessions"
 _REPLY_BUTTONS = (
-    (("tgm.btn_new", "/new"), ("tgm.btn_stop", "/stop")),
+    (("tgm.btn_new", "/new"),),
     (("tgm.btn_settings", "/settings"), ("tgm.btn_status", "/status")),
     (("tgm.btn_mode", "/mode"), ("tgm.btn_compress", "/compress")),
 )
@@ -54,6 +54,11 @@ def build_inline_keyboard(rows: list):
             for row in rows
         ]
     )
+
+
+def topic_link(*, url: str, localization: Localization) -> InlineKeyboardMarkup:
+    """Open a native private chat topic without switching the running task"""
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=localization.t(key="tgm.topic_open"), url=url)]])
 
 
 def build_settings_keyboard(*, silent_enabled: bool, localization: Localization) -> InlineKeyboardMarkup:
@@ -98,11 +103,18 @@ def build_settings_keyboard(*, silent_enabled: bool, localization: Localization)
     )
 
 
-def bot_commands(*, localization: Localization) -> list[tuple[str, str]]:
-    return [
+def bot_commands(*, localization: Localization, threaded: bool = False) -> list[tuple[str, str]]:
+    """List the localized slash commands advertised by the bot"""
+    commands = [
         ("start", localization.t(key="tgm.cmd_start")),
-        ("plan", localization.t(key="tgm.cmd_plan")),
+        ("help", localization.t(key="tgm.cmd_help")),
+        ("export", localization.t(key="tgm.cmd_export")),
     ]
+
+    if threaded:
+        commands.insert(1, ("menu", localization.t(key="tgm.cmd_menu")))
+
+    return commands
 
 
 def back_row(target: str = "menu:settings", *, localization: Localization) -> list:
@@ -172,6 +184,37 @@ def build_reply_keyboard(*, localization: Localization, desktop_control: bool = 
     return _markup(rows=_reply_rows(desktop_control=desktop_control), localization=localization)
 
 
-def build_control_keyboard(*, localization: Localization) -> ReplyKeyboardMarkup:
-    """Build the persistent remote-control Telegram reply keyboard"""
+def _inline_controls(*, rows: tuple, localization: Localization) -> InlineKeyboardMarkup:
+    """Build buttons that dispatch commands from their own message thread"""
+    buttons = []
+
+    for row in rows:
+        items = []
+
+        for key, command in row:
+            callback = "home:sessions"
+
+            if command is not None:
+                callback = f"cmd:{command}"
+
+            items.append((localization.t(key=key), callback))
+
+        buttons.append(items)
+
+    return build_inline_keyboard(rows=buttons)
+
+
+def build_main_keyboard(*, localization: Localization, desktop_control: bool, threaded: bool) -> InlineKeyboardMarkup | ReplyKeyboardMarkup:
+    """Use message-bound main controls in threaded chats"""
+    if threaded:
+        return _inline_controls(rows=_reply_rows(desktop_control=desktop_control), localization=localization)
+
+    return build_reply_keyboard(localization=localization, desktop_control=desktop_control)
+
+
+def build_control_keyboard(*, localization: Localization, threaded: bool = False) -> InlineKeyboardMarkup | ReplyKeyboardMarkup:
+    """Use message-bound remote controls in threaded chats"""
+    if threaded:
+        return _inline_controls(rows=_CONTROL_BUTTONS, localization=localization)
+
     return _markup(rows=_CONTROL_BUTTONS, localization=localization)

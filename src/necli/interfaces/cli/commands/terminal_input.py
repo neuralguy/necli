@@ -15,19 +15,19 @@ from necli.interfaces.cli.ui.submissions import (
 class InteractiveAdapter:
     """Drive terminal submissions without owning domain workflows"""
 
-    def __init__(self, *, shell, queue, background_command, run_immediate, interrupt, mirror_user, mark_working, on_task_done, refresh_appearance, on_telegram_queued=None, run_shell=None):
+    def __init__(self, *, shell, queue, background_command, run_immediate, interrupt, mark_working, on_task_done, refresh_appearance, on_telegram_queued=None, run_shell=None, telegram_may_resume=None):
         """Store queue, shell, and terminal action dependencies"""
         self.shell = shell
         self.queue = queue
         self.background_command = background_command
         self.run_immediate = run_immediate
         self.interrupt = interrupt
-        self.mirror_user = mirror_user
         self.mark_working = mark_working
         self.on_task_done = on_task_done
         self.refresh_appearance = refresh_appearance
         self.immediate_tasks = set()
         self.on_telegram_queued = on_telegram_queued
+        self.telegram_may_resume = telegram_may_resume
         self.run_shell = run_shell
 
     async def run(self):
@@ -44,21 +44,24 @@ class InteractiveAdapter:
 
             if kind == SUBMIT_BG_RESUME:
                 if not any(item.text == self.background_command for item in self.queue.pending):
-                    self.queue.submit_slash(text=self.background_command)
+                    self.queue.submit_slash(text=self.background_command, urgent=True)
 
                 continue
 
             if kind in (SUBMIT_USER, SUBMIT_TG, SUBMIT_SLASH):
                 self.refresh_appearance()
 
-            if kind == SUBMIT_TG and isinstance(text, IncomingMessage) and not (text.images or text.documents) and text.text.startswith("/"):
+            if kind == SUBMIT_TG and isinstance(text, IncomingMessage) and not text.attachments and text.text.startswith("/"):
                 text = text.text
 
             if kind == SUBMIT_TG and isinstance(text, IncomingMessage):
-                self.mark_working()
+                resume_wait = self.telegram_may_resume is None or self.telegram_may_resume(message_id=text.message_id)
                 self.queue.submit_telegram(
-                    text=text.text, images=text.images, message_id=text.message_id, documents=text.documents,
+                    text=text.text, message_id=text.message_id, attachments=text.attachments, resume_wait=resume_wait,
                 )
+
+                if self.queue.busy:
+                    self.mark_working()
 
                 if self.on_telegram_queued is not None and text.message_id is not None:
                     await self.on_telegram_queued(message_id=text.message_id)
@@ -77,7 +80,7 @@ class InteractiveAdapter:
                 command_name = parts[0].lower()
 
                 if not is_immediate(name=command_name):
-                    self.queue.submit_slash(text=text)
+                    self.queue.submit_slash(text=text, interrupts_wait=command_name in ("/new", "/branch"))
                     continue
 
                 task = asyncio.create_task(coro=self.run_immediate(text=text), name="slash-now")
@@ -101,12 +104,10 @@ class InteractiveAdapter:
                 if not isinstance(text, str) or not text.strip():
                     continue
 
-                if kind == SUBMIT_USER:
-                    self.mirror_user(text=text)
-
-                self.mark_working()
-
                 if kind == SUBMIT_TG:
                     self.queue.submit_telegram(text=text)
                 else:
                     self.queue.submit_user(text=text)
+
+                if self.queue.busy:
+                    self.mark_working()

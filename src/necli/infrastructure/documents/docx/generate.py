@@ -3,6 +3,16 @@ from __future__ import annotations
 import json
 import re
 
+from necli.infrastructure.documents.docx.serialization import paragraph_format_from_json
+from necli.infrastructure.documents.docx.table_format import (
+    BORDER_SIDES,
+    border_xml,
+    row_properties_xml,
+    shading_xml,
+    table_look_xml,
+    table_width_properties,
+)
+
 from .models import GeneratedBlock, ParaFormat, Run, normalize_note_ref
 from .xml_utils import escape_xml_attr, escape_xml_text
 
@@ -141,7 +151,8 @@ def split_xml_children(xml: str) -> list[tuple[str, str]]:
     return out
 
 
-def _format_children(fmt: ParaFormat | None):
+def paragraph_format_children(fmt: ParaFormat | None):
+    """Serialize modeled paragraph properties as individual OOXML elements"""
     if not fmt:
         return []
     out = []
@@ -253,7 +264,7 @@ def merge_p_pr_format(raw_p_pr: str, fmt: ParaFormat | None) -> str:
     if fmt is None:
         return raw_p_pr
     m = re.match(r'<w:pPr(?=[\s>])(?:"[^"]*"|\'[^\']*\'|[^"\'>])*>' , raw_p_pr)
-    fresh = _format_children(fmt)
+    fresh = paragraph_format_children(fmt=fmt)
     fresh.sort(
         key=lambda c: PPR_CHILD_ORDER.index(c[0]) if c[0] in PPR_CHILD_ORDER else 99
     )
@@ -985,7 +996,7 @@ def generate_paragraph_xml(block: GeneratedBlock, ctx: dict | None = None) -> st
                 ),
             )
         )
-    children.extend(_format_children(block.format))
+    children.extend(paragraph_format_children(fmt=block.format))
     children.sort(
         key=lambda c: PPR_CHILD_ORDER.index(c[0]) if c[0] in PPR_CHILD_ORDER else 99
     )
@@ -1086,7 +1097,22 @@ def generate_table_xml(rows: int, cols: int, header_row: bool = False) -> str:
     )
 
 
-def generate_table_model_xml(model: dict, original_table_xml=None) -> str:
+def table_width_xml(*, tag: str, twips: int) -> str:
+    """Serialize a table distance in twentieths of a point"""
+    return f'<{tag} w:w="{int(twips)}" w:type="dxa"/>'
+
+
+def cell_margins_xml(*, tag: str, margins: dict[str, int]) -> str:
+    """Serialize explicit cell margins and leave omitted sides inherited"""
+    sides = "".join(
+        table_width_xml(tag=f"w:{side}", twips=margins[side])
+        for side in ("top", "left", "bottom", "right")
+        if side in margins
+    )
+    return f"<{tag}>{sides}</{tag}>"
+
+
+def generate_table_model_xml(model: dict, *, available_width: int = 9360) -> str:
     """Serialize a table with its cell content and optional repeating header"""
     rows = model.get("rows") or []
 
@@ -1100,42 +1126,47 @@ def generate_table_model_xml(model: dict, original_table_xml=None) -> str:
         [1, len(model.get("colWidthsPct") or [])]
         + [sum(span_of(c) for c in row) for row in rows]
     )
-    try:
-        pcts = (
-            [float(v) for v in model.get("colWidthsPct")]
-            if model.get("colWidthsPct") and len(model["colWidthsPct"]) == col_count
-            else [100 / col_count] * col_count
-        )
-        total_pct = sum(pcts) or 100
-        widths = (
-            [max(1, round(float(v))) for v in model["colWidthsTwips"]]
-            if model.get("colWidthsTwips") and len(model["colWidthsTwips"]) == col_count
-            else [max(1, round(v / total_pct * 9360)) for v in pcts]
-        )
-    except (TypeError, ValueError) as exc:
-        raise ValueError("table column widths must be numeric") from exc
-    if any(v < 0 for v in pcts) or total_pct <= 0:
-        raise ValueError(
-            "table percentage widths must be non-negative with positive total"
-        )
-    total_width = sum(widths)
+    preferred, layout, widths = table_width_properties(model=model, available=available_width, columns=[1] * col_count)
+    style_id = model.get("styleId")
 
-    def border(n):
-        return f'<w:{n} w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+    if model.get("style"):
+        style_id = f'Report{model["style"].title()}'
 
-    borders = (
-        "<w:tblBorders>"
-        + "".join(
-            border(n) for n in ("top", "left", "bottom", "right", "insideH", "insideV")
-        )
-        + "</w:tblBorders>"
-    )
+    style = ""
+    look = ""
+
+    if style_id:
+        style = f'<w:tblStyle w:val="{escape_xml_attr(text=style_id)}"/>'
+
+    if style_id or "look" in model:
+        look = table_look_xml(look={"header": bool(model.get("headerRows", model.get("header", False))), **model.get("look", {})})
+
+    spec = model.get("borders")
+
+    if spec is None and not style_id:
+        spec = {side: {} for side in BORDER_SIDES}
+
+    borders = ""
+
+    if spec:
+        borders = border_xml(tag="tblBorders", borders=spec)
+
+    alignment = ""
+
+    if "align" in model:
+        alignment = f'<w:jc w:val="{model["align"]}"/>'
     grid = (
         "<w:tblGrid>"
         + "".join(f'<w:gridCol w:w="{w}"/>' for w in widths)
         + "</w:tblGrid>"
     )
     rows_xml = []
+    row_formats = model.get("rowProperties", {})
+    header_rows = model.get("headerRows", int(model.get("header", False)))
+
+    if header_rows > len(rows) or any(int(index) >= len(rows) for index in row_formats):
+        raise ValueError("table row properties reference a missing row")
+
     for ri, row in enumerate(rows):
         gc, cells = 0, []
         for cell in row:
@@ -1144,24 +1175,31 @@ def generate_table_model_xml(model: dict, original_table_xml=None) -> str:
             gc += span
             normalized_cell = dict(cell)
             normalized_cell["colSpan"] = span
-            cells.append(_table_cell_xml(normalized_cell, width))
+            cells.append(table_cell_xml(cell=normalized_cell, width=width))
 
         row_properties = ""
 
-        if ri == 0 and model.get("header"):
-            row_properties = "<w:trPr><w:tblHeader/></w:trPr>"
+        row_spec = {**row_formats.get(str(ri), {})}
+
+        if ri < header_rows:
+            row_spec["repeatHeader"] = True
+
+        if row_spec:
+            row_properties = f'<w:trPr>{"".join(row_properties_xml(spec=row_spec).values())}</w:trPr>'
 
         rows_xml.append(f"<w:tr>{row_properties}{''.join(cells)}</w:tr>")
-    orig_tbl_pr = None
-    if original_table_xml:
-        m = re.search(
-            r"<w:tblPr(?:\s[^>]*)?>[\s\S]*?</w:tblPr>|<w:tblPr(?:\s[^>]*)?/>",
-            original_table_xml,
-        )
-        orig_tbl_pr = m.group(0) if m else None
-    tbl_pr = orig_tbl_pr or (
-        f'<w:tblPr><w:tblW w:w="{total_width}" w:type="dxa"/>{borders}'
-        '<w:tblLayout w:type="fixed"/></w:tblPr>'
+
+    spacing = ""
+    margins = ""
+
+    if model.get("cellSpacing") is not None:
+        spacing = table_width_xml(tag="w:tblCellSpacing", twips=model["cellSpacing"])
+
+    if model.get("cellMargins"):
+        margins = cell_margins_xml(tag="w:tblCellMar", margins=model["cellMargins"])
+
+    tbl_pr = (
+        f'<w:tblPr>{style}{preferred}{alignment}{spacing}{borders}{layout}{margins}{look}</w:tblPr>'
     )
     return f"<w:tbl>{tbl_pr}{grid}{''.join(rows_xml)}</w:tbl>"
 
@@ -1213,12 +1251,23 @@ def _coerce_cell_run(r, context: str) -> Run:
 
 
 def _cell_paragraph_xml(entry, cell: dict) -> str:
+    """Write a cell paragraph with its cell defaults and paragraph overrides"""
     align = cell.get("align")
+
     if align not in (None, "left", "center", "right", "justify", "both"):
         raise ValueError("table cell align must be left, center, right, or justify")
-    jc_val = "both" if align == "justify" else align
-    jc = f'<w:jc w:val="{escape_xml_attr(jc_val)}"/>' if jc_val else ""
-    p_pr = f"<w:pPr>{jc}</w:pPr>" if jc else ""
+
+    values = {"align": align, **(cell.get("format") or {})}
+
+    if isinstance(entry, dict) and entry.get("format"):
+        override = entry["format"]
+
+        if "lineSpacing" in override and "lineRawTwips" not in override:
+            values.pop("lineRawTwips", None)
+            values.pop("lineRule", None)
+
+        values.update(override)
+
     if isinstance(entry, str):
         runs = (
             []
@@ -1248,10 +1297,19 @@ def _cell_paragraph_xml(entry, cell: dict) -> str:
             "table cell paragraph must be a string or {'text': str} or "
             f"{{'runs': [run, ...]}}; got {entry!r}"
         )
-    return f"<w:p>{p_pr}{_runs_xml(runs, None)}</w:p>"
+
+    return generate_paragraph_xml(
+        block=GeneratedBlock(type="paragraph", runs=runs, format=paragraph_format_from_json(values=values)),
+    )
 
 
-def _table_cell_xml(cell: dict, width: int) -> str:
+def table_cell_paragraphs_xml(*, cell: dict, paragraphs: list) -> str:
+    """Write the editable paragraphs of a cell, including an empty paragraph if needed"""
+    return "".join(_cell_paragraph_xml(entry=paragraph, cell=cell) for paragraph in paragraphs or [""])
+
+
+def table_cell_xml(cell: dict, width: int) -> str:
+    """Write a cell with local properties followed by its paragraphs"""
     tc_pr = [f'<w:tcW w:w="{width}" w:type="dxa"/>']
     if cell.get("colSpan") and cell["colSpan"] > 1:
         tc_pr.append(f'<w:gridSpan w:val="{cell["colSpan"]}"/>')
@@ -1259,13 +1317,18 @@ def _table_cell_xml(cell: dict, width: int) -> str:
         tc_pr.append('<w:vMerge w:val="restart"/>')
     elif cell.get("vMerge") == "continue":
         tc_pr.append("<w:vMerge/>")
-    if cell.get("fill"):
-        tc_pr.append(
-            f'<w:shd w:val="clear" w:color="auto" w:fill="{escape_xml_attr(cell["fill"])}"/>'
-        )
+    if cell.get("borders"):
+        tc_pr.append(border_xml(tag="tcBorders", borders=cell["borders"]))
+
+    if "fill" in cell:
+        tc_pr.append(shading_xml(color=cell["fill"]))
+
+    if cell.get("margins"):
+        tc_pr.append(cell_margins_xml(tag="w:tcMar", margins=cell["margins"]))
+
     if cell.get("vAlign") not in (None, "top", "center", "bottom"):
         raise ValueError("table cell vAlign must be top, center, or bottom")
-    if cell.get("vAlign") and cell["vAlign"] != "top":
+    if cell.get("vAlign"):
         tc_pr.append(f'<w:vAlign w:val="{escape_xml_attr(cell["vAlign"])}"/>')
     if "paras" in cell:
         paras = cell["paras"]
@@ -1287,8 +1350,9 @@ def _table_cell_xml(cell: dict, width: int) -> str:
         raise ValueError(
             f"table cell 'paras' must be an array, got {type(paras).__name__}: {paras!r}"
         )
-    content = [_cell_paragraph_xml(p, cell) for p in paras]
-    return f"<w:tc><w:tcPr>{''.join(tc_pr)}</w:tcPr>{''.join(content)}</w:tc>"
+
+    content = table_cell_paragraphs_xml(cell=cell, paragraphs=paras)
+    return f"<w:tc><w:tcPr>{''.join(tc_pr)}</w:tcPr>{content}</w:tc>"
 
 
 _WRAP_RE = re.compile(

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
+from copy import copy
 from typing import TYPE_CHECKING
 
 from necli.application.history_mapper import restore_api_session_history
@@ -63,7 +65,7 @@ class FrontendSessionService:
         """Create and activate a new session"""
         session = self.session_service.create(working_dir=working_dir)
         self.session_service.save(session=session)
-        await self._activate(agent_run=agent_run, session=session)
+        await self.activate(agent_run=agent_run, session=session)
         return session
 
     async def switch_session(self, *, agent_run: FrontendAgentRun, session_id: str) -> Session:
@@ -73,7 +75,7 @@ class FrontendSessionService:
         if session is None:
             raise ValueError(f"Session not found: {session_id}")
 
-        await self._activate(agent_run=agent_run, session=session)
+        await self.activate(agent_run=agent_run, session=session)
         return session
 
     async def branch(self, *, agent_run: FrontendAgentRun, session: Session) -> Session:
@@ -86,7 +88,7 @@ class FrontendSessionService:
             self.session_service.rename(session=branch, user_text=first_user)
 
         self.session_service.save(session=branch)
-        await self._activate(agent_run=agent_run, session=branch)
+        await self.activate(agent_run=agent_run, session=branch)
         return branch
 
     async def compress(self, *, agent_run: FrontendAgentRun, session: Session, compressed_text: str, model: str = "", tail_index: int | None = None, pending_messages: tuple[BaseMessage, ...] = ()) -> Session:
@@ -104,48 +106,44 @@ class FrontendSessionService:
 
             compressed_text = "\n".join(lines)
 
-        compression = self.compression_service(session=session)
-        previous = {name: getattr(session, name) for name in ("compression_error", "_cost_cache", "last_provider_input", "updated_at")}
-        previous_compressions = list(session.compressions)
-        previous_messages = session.messages
-        conversation = agent_run.conversation
+        prepared = copy(agent_run.conversation.session)
+        prepared.messages = []
 
-        try:
+        def record_compression(detached: Session) -> None:
+            """Prepare the boundary and its model history without mutating the live run"""
+            compression = self.compression_service(session=detached)
+
             if tail_index is None:
                 compression.compress_reset(compressed_text=compressed_text, model=model)
             else:
                 compression.compress_reset_partial(compressed_text=compressed_text, tail_index=tail_index, model=model)
 
-            self.session_service.save(session=session)
+            restore_api_session_history(session=detached, api_session=prepared)
+            prepared.messages.extend(pending_messages)
 
+        async def publish() -> None:
+            """Finish switching context even if the caller is interrupted during disk I/O"""
             if self.invalidate_model_callback is not None:
                 self.invalidate_model_callback()
 
-            conversation.reset()
-            restore_api_session_history(session=session, api_session=conversation.session)
-            conversation.session.messages.extend(pending_messages)
-        except Exception:
-            session.compressions = previous_compressions
-            session.messages = previous_messages
+            await self.session_service.save_compression(session=session, apply=record_compression)
 
-            for name, value in previous.items():
-                setattr(session, name, value)
+            agent_run.conversation.session.messages[:] = prepared.messages
+            event_handler = getattr(agent_run.context, "event_handler", None)
 
-            self.session_service.save(session=session)
+            if event_handler is not None:
+                event_handler.emit(event=HistoryArchived())
 
-            conversation.reset()
-            restore_api_session_history(session=session, api_session=conversation.session)
-            conversation.session.messages.extend(pending_messages)
+                if plan is not None and not plan.is_complete:
+                    event_handler.emit(event=PlanUpdated(plan=plan))
 
+        commit = asyncio.create_task(coro=publish())
+
+        try:
+            await asyncio.shield(arg=commit)
+        except asyncio.CancelledError:
+            await asyncio.shield(arg=commit)
             raise
-
-        event_handler = getattr(agent_run.context, "event_handler", None)
-
-        if event_handler is not None:
-            event_handler.emit(event=HistoryArchived(session=session))
-
-        if plan is not None and not plan.is_complete:
-            agent_run.context.event_handler.emit(event=PlanUpdated(plan=plan))
 
         return session
 
@@ -153,7 +151,7 @@ class FrontendSessionService:
         """Build a recap transcript from active conversation history"""
         return self.compression_service(session=session).build_compress_text()
 
-    async def _activate(self, *, agent_run: FrontendAgentRun, session: Session) -> None:
+    async def activate(self, *, agent_run: FrontendAgentRun, session: Session) -> None:
         """Replace run session and restore its model conversation history"""
         agent_run.replace_session(session=session)
         agent_run.conversation.reset()

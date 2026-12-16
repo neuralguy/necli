@@ -75,6 +75,9 @@ class SqliteTelegramPool:
                 "bot_id INTEGER PRIMARY KEY, instance_id TEXT NOT NULL, pid INTEGER NOT NULL, "
                 "workdir TEXT NOT NULL, state TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);"
+                "CREATE TABLE IF NOT EXISTS topics (bot_id INTEGER, chat_id INTEGER, workdir TEXT, "
+                "thread INTEGER, session_id TEXT NOT NULL, automatic INTEGER NOT NULL, "
+                "PRIMARY KEY (bot_id, chat_id, workdir, thread), UNIQUE (bot_id, chat_id, workdir, session_id));"
             )
 
         if os.name == "nt":
@@ -95,6 +98,29 @@ class SqliteTelegramPool:
 
             with connection:
                 yield connection
+
+    def topics(self, *, bot_id: int, chat_id: int, workdir: str) -> dict[int, tuple[str, bool]]:
+        """Read the workspace's private topics under the bot lease"""
+        with closing(sqlite3.connect(database=self._database, timeout=10)) as connection:
+            rows = connection.execute(
+                "SELECT thread, session_id, automatic FROM topics WHERE bot_id=? AND chat_id=? AND workdir=?",
+                (bot_id, chat_id, workdir),
+            )
+            return {thread: (session_id, bool(automatic)) for thread, session_id, automatic in rows}
+
+    def bind_topic(self, *, bot_id: int, chat_id: int, workdir: str, thread: int, session_id: str | None, automatic: bool) -> None:
+        """Atomically move a session between topics or forget a deleted topic"""
+        with self.transaction() as connection:
+            if session_id is None:
+                connection.execute(
+                    "DELETE FROM topics WHERE bot_id=? AND chat_id=? AND workdir=? AND thread=?",
+                    (bot_id, chat_id, workdir, thread),
+                )
+            else:
+                connection.execute(
+                    "INSERT OR REPLACE INTO topics (bot_id,chat_id,workdir,thread,session_id,automatic) VALUES (?,?,?,?,?,?)",
+                    (bot_id, chat_id, workdir, thread, session_id, automatic),
+                )
 
     def _lock(self, *, bot_id: int) -> BinaryIO | None:
         """Try to lock a stable file without waiting for another instance"""

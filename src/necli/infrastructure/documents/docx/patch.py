@@ -10,6 +10,10 @@ import posixpath
 import re
 import zipfile
 
+from necli.infrastructure.documents.docx.serialization import paragraph_format_from_json
+from necli.infrastructure.documents.docx.table_format import table_styles_xml
+from necli.infrastructure.documents.docx.table_layout import patch_table
+
 from .blank import BLANK_NUMBERING_XML, abstract_num_xml
 from .chart import (
     CHART_WORKBOOK_REL_TYPE,
@@ -20,6 +24,7 @@ from .generate import (
     allocate_revision_id,
     apply_image_wrap,
     generate_paragraph_xml,
+    generate_table_model_xml,
     inline_runs_xml,
     merge_r_pr_model,
     revision_id,
@@ -38,7 +43,6 @@ from .models import (
     CommentInfo,
     GeneratedBlock,
     NoteInfo,
-    ParaFormat,
     RevisionInfo,
     Run,
     SourceInfo,
@@ -50,6 +54,7 @@ from .section import (
     apply_page_num_type,
     apply_section_settings,
     apply_section_start_type,
+    section_text_width,
 )
 from .sources import (
     CUSTOM_XML_REL_TYPE,
@@ -1185,9 +1190,6 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
 
     def embed_chart(chart):
         """Embed an editable chart using the requested drawing dimensions in pixels"""
-        if not isinstance(chart, dict) or "categories" not in chart or "series" not in chart:
-            raise ValueError("chart requires categories and series")
-
         try:
             width_px = float(chart.get("widthPx", 576))
             height_px = float(chart.get("heightPx", 336))
@@ -1213,7 +1215,7 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 "external": False,
             }
         )
-        wb_b64 = build_chart_workbook_xlsx(chart["categories"], chart["series"])
+        wb_b64 = build_chart_workbook_xlsx(categories=chart.get("categories", []), series=chart["series"], kind=chart.get("kind", "line"))
         wb_r_id = "rId1"
         chart_rels = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
@@ -1234,8 +1236,13 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
         )
         doc_pr_id = next_drawing_id[0]
         next_drawing_id[0] += 1
+        align = ""
+
+        if chart.get("align"):
+            align = f'<w:pPr><w:jc w:val="{escape_xml_attr(text=chart["align"])}"/></w:pPr>'
+
         return (
-            '<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+            f'<w:p>{align}<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
             f'<wp:extent cx="{max(1, round(width_px * EMU_PER_PX))}" cy="{max(1, round(height_px * EMU_PER_PX))}"/>'
             f'<wp:docPr id="{doc_pr_id}" name="Chart {doc_pr_id}"/>'
             '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
@@ -1489,16 +1496,27 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
 
     styles_path = "word/styles.xml"
     styles_out = None
-    if options.get("styleUpserts"):
+    styles_is_new = False
+    presets = {block['table']['style'] for block in final_blocks if block['kind'] in ('table', 'tablePatch') and block['table'].get('style')}
+
+    if options.get("styleUpserts") or presets:
         try:
             xml = zf.read(styles_path).decode("utf-8")
         except KeyError:
+            styles_is_new = True
+            nonlocal_holder[0] += 1
+            new_rels.append({
+                'rId': f'rId{nonlocal_holder[0]}',
+                'type': 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles',
+                'target': 'styles.xml',
+                'external': False,
+            })
             xml = (
                 '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
                 '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"></w:styles>'
             )
         xml = re.sub(r'<w:styles([^>]*)/\s*>', r'<w:styles\1></w:styles>', xml, count=1)
-        for up in options["styleUpserts"]:
+        for up in options.get("styleUpserts", []):
             style_xml = _build_style_xml(up)
             existing = re.compile(
                 rf'<w:style [^>]*w:styleId="{re.escape(up["styleId"])}"[\s\S]*?</w:style>'
@@ -1509,7 +1527,7 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 )
             else:
                 xml = xml.replace("</w:styles>", style_xml + "</w:styles>", 1)
-        styles_out = xml
+        styles_out = table_styles_xml(styles_xml=xml, presets=presets)
 
     comments_path = "word/comments.xml"
     comments_ext_path = "word/commentsExtended.xml"
@@ -1708,6 +1726,27 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
     }
     active_shell = None
     parts = []
+    widths = {}
+
+    if any(block['kind'] in ('table', 'tablePatch') for block in final_blocks):
+        section_xml = trailing_sect
+
+        if options.get('section'):
+            section_xml = apply_section_settings(sect_pr_xml=section_xml, s=options['section'])
+
+        available = section_text_width(xml=section_xml)
+        originals = {block.docx_index: block for block in parsed.blocks if not block.hidden}
+
+        for i in range(len(final_blocks) - 1, -1, -1):
+            block = final_blocks[i]
+
+            if block['kind'] == 'sectionBreak':
+                available = section_text_width(xml=apply_section_settings(sect_pr_xml='<w:sectPr/>', s=block['section']))
+            elif block['kind'] == 'original' and originals[block['docxIndex']].label == 'Section break paragraph':
+                available = section_text_width(xml=originals[block['docxIndex']].original_xml)
+            elif block['kind'] in ('table', 'tablePatch'):
+                widths[i] = available
+
     for i, fb in enumerate(final_blocks):
         source_index = fb.get("sourceIndex", fb.get("docxIndex"))
         shell = grouped_shells.get(fb.get("sdtAnchor", source_index))
@@ -1727,6 +1766,10 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 xml = blk.sdt_shell["openXml"] + xml + blk.sdt_shell["closeXml"]
         elif fb["kind"] == "xml":
             xml = fb["xml"]
+        elif fb['kind'] == 'table':
+            xml = generate_table_model_xml(model=fb['table'], available_width=widths[i])
+        elif fb['kind'] == 'tablePatch':
+            xml = patch_table(xml=fb['xml'], layout=fb['table'], available_width=widths[i])
         elif fb["kind"] == "sectionBreak":
             settings = fb["section"]
             section = apply_section_settings(sect_pr_xml="<w:sectPr/>", s=settings)
@@ -1925,6 +1968,7 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
         or comments_is_new
         or comments_ext_is_new
         or numbering_is_new
+        or styles_is_new
         or any(p["isNew"] for p in notes_parts)
         or (sources_part or {}).get("isNew")
         or (theme_part or {}).get("isNew")
@@ -1998,6 +2042,9 @@ def save_docx(parsed, final_blocks: list[dict], options: dict | None = None) -> 
                 "/word/numbering.xml",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
             )
+        if styles_is_new:
+            add_override('/word/styles.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml')
+
         for part in new_chart_parts:
             add_override("/" + part["path"], CHART_CONTENT_TYPE)
         for wb in new_chart_wbs:
@@ -2192,50 +2239,10 @@ def _coerce_generated_block(d: dict) -> GeneratedBlock:
                 )
             )
     fmt = d.get("format")
+
     if isinstance(fmt, dict):
-        mapping = {
-            "align": "align",
-            "line_spacing": "line_spacing",
-            "lineSpacing": "line_spacing",
-            "line_rule": "line_rule",
-            "lineRule": "line_rule",
-            "line_raw_twips": "line_raw_twips",
-            "lineRawTwips": "line_raw_twips",
-            "indent_left": "indent_left",
-            "indentLeft": "indent_left",
-            "indent_right": "indent_right",
-            "indentRight": "indent_right",
-            "indent_first_line": "indent_first_line",
-            "indentFirstLine": "indent_first_line",
-            "space_before": "space_before",
-            "spaceBefore": "space_before",
-            "space_after": "space_after",
-            "spaceAfter": "space_after",
-            "page_break_before": "page_break_before",
-            "pageBreakBefore": "page_break_before",
-            "keep_next": "keep_next",
-            "keepNext": "keep_next",
-            "keep_lines": "keep_lines",
-            "keepLines": "keep_lines",
-            "widow_control": "widow_control",
-            "widowControl": "widow_control",
-            "contextual_spacing": "contextual_spacing",
-            "contextualSpacing": "contextual_spacing",
-            "shading_fill": "shading_fill",
-            "shadingFill": "shading_fill",
-            "borders": "borders",
-            "tab_stops": "tab_stops",
-            "tabStops": "tab_stops",
-            "drop_cap": "drop_cap",
-            "dropCap": "drop_cap",
-            "bidi": "bidi",
-        }
-        kwargs = {}
-        for key, value in fmt.items():
-            dest = mapping.get(key)
-            if dest is not None and value is not None:
-                kwargs[dest] = value
-        fmt = ParaFormat(**kwargs)
+        fmt = paragraph_format_from_json(values=fmt)
+
     return GeneratedBlock(
         type=d.get("type", "paragraph"),
         runs=runs,

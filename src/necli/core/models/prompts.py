@@ -15,18 +15,6 @@ class UserPrompt:
 
 
 @dataclass(frozen=True, slots=True)
-class ExternalToolSummary:
-    """Describe one external MCP tool with its server metadata"""
-
-    full_name: str
-    description: str
-    server_id: str
-    server_status: str = ""
-    server_command: str = ""
-    server_args: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class PromptTemplates:
     """Hold immutable resource text supplied by composition"""
 
@@ -49,7 +37,6 @@ class PromptContext:
     git_branch: str = ""
     project_instructions: str = ""
     skills: tuple[SkillSummary, ...] = ()
-    mcp_tools: tuple[ExternalToolSummary, ...] = ()
     user_role: str | None = None
     proof: str = ""
     for_subagent: bool = False

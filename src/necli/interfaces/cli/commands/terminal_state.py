@@ -71,7 +71,6 @@ class InteractiveState:
         default_factory=lambda: {"mode": "agent"}
     )
     welcome_meta: dict = field(default_factory=dict)
-    compressed_at: float = 0.0
 
     # Per-run optional helper actions are wired by terminal necli.bootstrap.
     api_session: object = None

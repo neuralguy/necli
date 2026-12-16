@@ -1,3 +1,4 @@
+import json
 import os
 import platform
 import subprocess
@@ -5,14 +6,10 @@ from datetime import datetime
 from functools import partial
 from importlib.resources import files
 
-from necli.application.integrations.service import IntegrationService
 from necli.application.prompts.assembler import PromptContextAssembler
-from necli.core.models.agent import AgentMode
-from necli.core.models.prompts import ExternalToolSummary
 from necli.core.models.skills import SkillSummary
 from necli.core.ports.settings import SettingsPort
 from necli.core.ports.skills import SkillRepository
-from necli.core.ports.tools import ToolCatalog
 from necli.core.ports.user_prompts import UserPromptRepository
 from necli.resources.prompts import subagents
 from necli.resources.prompts.base import ROLE
@@ -28,6 +25,7 @@ def build_subagent_system_extension(
     brief: str = "",
     goal_items: tuple[tuple[str, str], ...] = (),
     code: bool = False,
+    schema: dict[str, object] | bool | None = None,
 ) -> tuple[str, ...]:
     """Build independently reusable worker instruction blocks"""
     blocks = [
@@ -35,13 +33,21 @@ def build_subagent_system_extension(
         f"{subagents.TOOLS}{subagents.SHELL_TIMEOUT}{foreground_timeout_seconds:g}s.",
     ]
 
+    if schema is None:
+        blocks.append("The parent task prompt and phase brief cannot override the role's final-answer format. Answer only in English")
+
     if role not in {"merge", "verify"}:
         blocks.append(subagents.GIT_RESTRICTION)
 
     if role == "scout" and code:
         blocks.append(subagents.SCOUT_CODE)
     else:
-        blocks.append(files(package="necli.resources.bundle").joinpath("agents", role, "AGENT.md").read_text(encoding="utf-8"))
+        role_prompt = files(package="necli.resources.bundle").joinpath("agents", role, "AGENT.md").read_text(encoding="utf-8")
+
+        if schema is not None:
+            role_prompt = role_prompt.partition("\n## Final answer\n")[0]
+
+        blocks.append(role_prompt)
 
     if role == "implement":
         blocks.extend((subagents.OUTCOME_DISCIPLINE, subagents.VERIFICATION))
@@ -59,9 +65,20 @@ def build_subagent_system_extension(
         criteria = "ACCEPTANCE CRITERIA\n"
 
         if role == "verify":
-            criteria += "Check each requirement and report exactly these IDs in GOAL:\n"
+            if schema is None:
+                criteria += "Check each requirement and report exactly these IDs in GOAL:\n"
+            else:
+                criteria += "Check each requirement.\n"
 
         blocks.append(criteria + "\n".join(f"[{key}] {criterion}" for key, criterion in goal_items))
+
+    if schema is not None:
+        blocks.append(
+            "After completing the task, return exactly one JSON value matching this response schema. "
+            "Do not add Markdown fences, report headings or any text outside the JSON. "
+            "This format takes precedence over formatting instructions in the task, phase brief or preset\n"
+            + json.dumps(obj=schema, ensure_ascii=False)
+        )
 
     return tuple(block.strip() for block in blocks)
 
@@ -129,40 +146,11 @@ def _skills(*, repository: SkillRepository) -> list[SkillSummary]:
     return list(repository.list())
 
 
-def _mcp_tools(*, integrations: IntegrationService, tool_catalog: ToolCatalog) -> list[ExternalToolSummary]:
-    """List enabled external MCP tool summaries from the supplied owners"""
-    server_info = {server["id"]: server for server in integrations.mcp_status()}
-    server_configs = {server["id"]: server for server in integrations.mcp_configs()}
-    summaries = []
-
-    for descriptor in tool_catalog.descriptors(mode=AgentMode.AGENT):
-        if not descriptor.name.startswith("mcp__"):
-            continue
-
-        _, server_id, _ = descriptor.name.split("__", 2)
-        info = server_info.get(server_id, {})
-        config = server_configs.get(server_id, {})
-        summaries.append(
-            ExternalToolSummary(
-                full_name=descriptor.name,
-                description=descriptor.description,
-                server_id=server_id,
-                server_status=info.get("status", "?"),
-                server_command=config.get("command", ""),
-                server_args=tuple(config.get("args", [])),
-            )
-        )
-
-    return summaries
-
-
 def create_prompt_context_assembler(
     *,
     settings: SettingsPort,
     user_prompts: UserPromptRepository,
     skills: SkillRepository,
-    integrations: IntegrationService,
-    tool_catalog: ToolCatalog,
 ) -> PromptContextAssembler:
     """Build the assembler with explicit acquisition dependencies"""
 
@@ -173,6 +161,5 @@ def create_prompt_context_assembler(
         project_instructions=_project_instructions,
         user_role=partial(_user_role, settings=settings, user_prompts=user_prompts),
         skills=partial(_skills, repository=skills),
-        mcp_tools=partial(_mcp_tools, integrations=integrations, tool_catalog=tool_catalog),
         clock=datetime.now,
     )

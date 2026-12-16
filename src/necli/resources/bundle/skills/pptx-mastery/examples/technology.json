@@ -1,0 +1,11 @@
+{"ops":[
+  {"op":"set_slide_background","slide_index":0,"color":"0D1D28"},
+  {"op":"add_text","slide_index":0,"text":"Orchard temperature","transform":{"x":685800,"y":2000250,"cx":4191000,"cy":609600},"style":{"font_size":24,"color":"C2D3DD"}},
+  {"op":"add_text","slide_index":0,"text":"−2 °C","transform":{"x":609600,"y":2667000,"cx":4572000,"cy":2095500},"style":{"font_size":92,"bold":true,"color":"82F6DA"}},
+  {"op":"add_connector","slide_index":0,"transform":{"x":5238750,"y":1714500,"cx":2952750,"cy":1714500,"flip_v":true},"stroke":{"width":57150,"fill":{"type":"solid","color":"82F6DA"},"tail_end":{"type":"triangle","w":"med","len":"med"}}},
+  {"op":"add_connector","slide_index":0,"transform":{"x":5238750,"y":3429000,"cx":2952750,"cy":1714500},"stroke":{"width":28575,"fill":{"type":"solid","color":"77909F"},"dash":"dash","tail_end":{"type":"triangle","w":"med","len":"med"}}},
+  {"op":"add_text","slide_index":0,"text":"Below 0 °C","transform":{"x":8382000,"y":1143000,"cx":3429000,"cy":476250},"style":{"font_size":20,"color":"C2D3DD"}},
+  {"op":"add_text","slide_index":0,"text":"Alert sent","transform":{"x":8382000,"y":1619250,"cx":3429000,"cy":838200},"style":{"font_size":40,"bold":true,"color":"82F6DA"}},
+  {"op":"add_text","slide_index":0,"text":"0 °C or warmer","transform":{"x":8382000,"y":4572000,"cx":3429000,"cy":476250},"style":{"font_size":20,"color":"C2D3DD"}},
+  {"op":"add_text","slide_index":0,"text":"No alert","transform":{"x":8382000,"y":5048250,"cx":3429000,"cy":838200},"style":{"font_size":32,"bold":true,"color":"A4B8C6"}}
+]}

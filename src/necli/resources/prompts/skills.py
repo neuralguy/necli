@@ -1,11 +1,11 @@
 from necli.application.prompts.runtime_events import format_runtime_event
 
 
-def format_skill_activation(name: str, body: str) -> str:
-    """Provide a newly activated skill as a runtime user event."""
+def format_skill_activation(*, instructions: str) -> str:
+    """Provide a newly activated skill as a runtime user event"""
     return format_runtime_event(
-        "skill_activated",
-        f"Skill: {name}\nFollow these instructions until deactivation:\n\n{body}",
+        kind="skill_activated",
+        content=f"Follow these instructions until deactivation:\n\n{instructions}",
     )
 
 

@@ -1,0 +1,6 @@
+{"ops":[
+  {"op":"set_slide_background","slide_index":0,"color":"231A1A"},
+  {"op":"add_text","slide_index":0,"text":"COFFEE TASTING  /  ETHIOPIA","transform":{"x":914400,"y":762000,"cx":6667500,"cy":457200},"style":{"font_size":16,"color":"E3B990","bold":true}},
+  {"op":"add_text","slide_index":0,"text":"A hint of jasmine","transform":{"x":914400,"y":2476500,"cx":10477500,"cy":1524000},"style":{"font_family":"Georgia","font_size":76,"color":"FFF5E3"}},
+  {"op":"add_text","slide_index":0,"text":"One harvest, two ways to brew it","transform":{"x":914400,"y":4000500,"cx":7620000,"cy":571500},"style":{"font_size":22,"color":"E3B990"}}
+]}

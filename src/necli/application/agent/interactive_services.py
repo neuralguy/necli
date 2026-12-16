@@ -8,7 +8,12 @@ from necli.application.agent.messages import _build_result_extras, build_structu
 from necli.application.agent.stream_execution import StreamAwareExecutor
 from necli.application.agent.stream_request import StreamRequestAdapter
 from necli.application.agent.turn import mark_tool_execution
-from necli.application.agent.working import finish_working_round, wait_for_background
+from necli.application.agent.working import (
+    background_work_pending,
+    begin_background_wait,
+    finish_working_round,
+    wait_for_background,
+)
 from necli.application.prompts.context import (
     FINISH_REQUIRED_CONTINUATION,
     OUTPUT_LIMIT_CONTINUATION,
@@ -99,7 +104,7 @@ class InteractiveServices:
         if text:
             self.final_text = text
 
-    def save_assistant(self, *, text):
+    def save_assistant(self, *, text, intermediate: bool = False):
         """Record one assistant message in the user-visible session"""
         session = self.adapter.session
 
@@ -113,7 +118,10 @@ class InteractiveServices:
             "cache_read": usage_metadata.get("cache_read_tokens", 0),
         }
 
-        return session.add_assistant_message(content=text, model=self.adapter.model or "", usage=usage, reasoning=self.response.response_metadata.get("reasoning_content", ""))
+        return session.add_assistant_message(
+            content=text, model=self.adapter.model or "", usage=usage,
+            reasoning=self.response.response_metadata.get("reasoning_content", ""), intermediate=intermediate,
+        )
 
     def next_request(self, *, text, images=(), tool_results=(), extras=None, background_notifications=()):
         """Replace follow-up fields on the adapter's single canonical request source"""
@@ -204,9 +212,17 @@ class InteractiveServices:
         return self.retry(text=FINISH_REQUIRED_CONTINUATION, detail="finish_required", save_text=self.clean(text=text).strip())
 
     def complete(self, *, text, explicit=True, already_shown=False):
-        """Apply stop hooks to a chat response or explicit completion"""
+        """Yield while background work remains or apply final-answer stop hooks"""
         ctx = self.adapter.ctx
         self.final_text = self.clean(text=text).strip()
+
+        if background_work_pending(ctx=ctx):
+            if self.final_text and not already_shown:
+                self.save_assistant(text=self.final_text, intermediate=True)
+
+            begin_background_wait(ctx=ctx, text=self.final_text)
+            return False
+
         blocked, continuation = self.stop_hooks(final_text=self.final_text, ctx=ctx, hooks=self.hooks, stop_hook_count=self.stop_hook_count)
 
         if blocked and self.stop_hook_count < self.stop_hook_limit:
@@ -315,6 +331,10 @@ class InteractiveServices:
 
             if not self.complete(text=text, already_shown=already_shown):
                 self.adapter.conversation.record_tool_results(results=self.adapter.canonical_request.tool_results)
+
+                if self.adapter.ctx.waiting_for_background:
+                    return LoopStop(reason="waiting_background")
+
                 response.content = self.final_text
                 return LoopStop(reason="complete")
 
@@ -322,7 +342,7 @@ class InteractiveServices:
 
     def finish(self, *, request, outcome) -> TurnResult:
         """Return the recorded continuation policy's final text"""
-        if outcome.stop_reason == "waiting_background":
+        if outcome.stop_reason == "waiting_background" or (outcome.stop_reason == "complete" and self.adapter.ctx.waiting_for_background):
             return TurnResult(text="", state=TurnState.WAITING_BACKGROUND)
 
         return TurnResult(text=self.final_text, state=TurnState.COMPLETED)

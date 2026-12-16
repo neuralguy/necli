@@ -5,13 +5,23 @@ import json
 import math
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from sys import float_info
 from typing import Any
 
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.infrastructure.configuration.logger import logger
-from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.persistence.atomic import atomic_write_json, lock_file
 from necli.infrastructure.providers.model_catalog import normalize_model_name
+
+DEFAULT_ROUND_DELAY_SECONDS = 2.0
+
+
+def _valid_round_delay(value: Any) -> bool:
+    """Check that the pause is a finite non-negative number of seconds"""
+    return type(value) in (int, float) and 0 <= value <= float_info.max
 
 
 def normalize_base_url(base_url: str) -> str:
@@ -127,8 +137,25 @@ class ApiConfiguration:
         self.file = file
         self._cache: dict | None = None
         self._load_failed = False
-        self._file_state: tuple[int, int] | None = None
+        self._file_state: tuple[int, int, int] | None = None
         self._lock = threading.RLock()
+        self._writing = False
+
+    @contextmanager
+    def _write_transaction(self) -> Iterator[None]:
+        """Keep nested provider edits in the same cross-process transaction"""
+        with self._lock:
+            if self._writing:
+                yield
+                return
+
+            with lock_file(path=self.file.with_suffix(suffix=".lock")):
+                self._writing = True
+
+                try:
+                    yield
+                finally:
+                    self._writing = False
 
     def reset_apis_cache(self) -> None:
         """Invalidate the cached file snapshot"""
@@ -141,7 +168,7 @@ class ApiConfiguration:
         with self._lock:
             try:
                 stat = self.file.stat()
-                state = (stat.st_mtime_ns, stat.st_size)
+                state = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
             except FileNotFoundError:
                 state = None
 
@@ -162,8 +189,6 @@ class ApiConfiguration:
                     data = {"providers": [], "keys": {}}
                     logger.warning(f"Failed to load APIs config {self.file}: {error}. Saving is disabled until the file is fixed")
 
-            changed = False
-
             for provider in data.get("providers", []):
                 if not isinstance(provider, dict):
                     continue
@@ -177,12 +202,6 @@ class ApiConfiguration:
 
                     if model_id and (not display_name or display_name == model_id) and model.get("context_window") in (128_000, "128000"):
                         model["context_window"] = DEFAULT_CONTEXT_LIMIT
-                        changed = True
-
-            if changed:
-                self._save_apis(data=data)
-                stat = self.file.stat()
-                state = (stat.st_mtime_ns, stat.st_size)
 
             self._cache = copy.deepcopy(data)
             self._file_state = state
@@ -198,7 +217,7 @@ class ApiConfiguration:
             atomic_write_json(path=self.file, data=data)
             stat = self.file.stat()
             self._cache = copy.deepcopy(data)
-            self._file_state = (stat.st_mtime_ns, stat.st_size)
+            self._file_state = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
     def list_api_configs(self) -> list[dict]:
         """Return configured provider records"""
@@ -245,7 +264,17 @@ class ApiConfiguration:
                 if item.get("parallel", False):
                     mode = "parallel"
 
-            routers.append({"id": router_id, "name": str(item.get("name") or router_id).strip() or router_id, "routes": routes, "enabled": bool(item.get("enabled", True)), "timeout_seconds": item.get("timeout_seconds"), "mode": mode, "decision_route": _normalize_router_route(route=item.get("decision_route")), "routing_hint": str(item.get("routing_hint", "")), "jev_api_key": str(item.get("jev_api_key", "")), "decision_kind": item.get("decision_kind", "model")})
+            rounds = item.get("rounds", 1)
+
+            if type(rounds) is not int or rounds < 1:
+                rounds = 1
+
+            round_delay_seconds = item.get("round_delay_seconds", DEFAULT_ROUND_DELAY_SECONDS)
+
+            if not _valid_round_delay(value=round_delay_seconds):
+                round_delay_seconds = DEFAULT_ROUND_DELAY_SECONDS
+
+            routers.append({"id": router_id, "name": str(item.get("name") or router_id).strip() or router_id, "routes": routes, "enabled": bool(item.get("enabled", True)), "timeout_seconds": item.get("timeout_seconds"), "rounds": rounds, "round_delay_seconds": round_delay_seconds, "mode": mode, "decision_route": _normalize_router_route(route=item.get("decision_route")), "routing_hint": str(item.get("routing_hint", ""))})
 
         return routers
 
@@ -270,7 +299,7 @@ class ApiConfiguration:
         if not normalized:
             raise ValueError("Router must contain at least one model")
 
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
             routers = data.get("routers")
 
@@ -278,11 +307,11 @@ class ApiConfiguration:
                 routers = []
                 data["routers"] = routers
 
-            entry = {"id": router_id, "name": name.strip() or router_id, "routes": normalized, "enabled": True, "timeout_seconds": None, "mode": "sequential", "decision_route": None, "routing_hint": "", "decision_kind": "model", "jev_api_key": ""}
+            entry = {"id": router_id, "name": name.strip() or router_id, "routes": normalized, "enabled": True, "timeout_seconds": None, "rounds": 1, "round_delay_seconds": DEFAULT_ROUND_DELAY_SECONDS, "mode": "sequential", "decision_route": None, "routing_hint": ""}
             existing = self.get_router(router_id=router_id)
 
             if existing is not None:
-                entry.update({key: existing[key] for key in ("enabled", "timeout_seconds", "mode", "decision_route", "routing_hint", "decision_kind", "jev_api_key")})
+                entry.update({key: existing[key] for key in ("enabled", "timeout_seconds", "rounds", "round_delay_seconds", "mode", "decision_route", "routing_hint")})
 
             for index, router in enumerate(routers):
                 if isinstance(router, dict) and router.get("id") == router_id:
@@ -296,7 +325,7 @@ class ApiConfiguration:
 
     def set_router_settings(self, *, router_id: str, **values: Any) -> bool:
         """Update supplied router execution settings without resetting other fields"""
-        if values.keys() - {"timeout_seconds", "mode", "decision_route", "routing_hint", "decision_kind", "jev_api_key"}:
+        if values.keys() - {"timeout_seconds", "rounds", "round_delay_seconds", "mode", "decision_route", "routing_hint"}:
             raise ValueError("Unknown router setting")
 
         timeout_seconds = values.get("timeout_seconds")
@@ -304,11 +333,16 @@ class ApiConfiguration:
         if timeout_seconds is not None and (not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
             raise ValueError("Timeout must be a positive finite number of seconds")
 
+        rounds = values.get("rounds", 1)
+
+        if type(rounds) is not int or rounds < 1:
+            raise ValueError("Round count must be a positive integer")
+
+        if "round_delay_seconds" in values and not _valid_round_delay(value=values["round_delay_seconds"]):
+            raise ValueError("Round delay must be a finite non-negative number of seconds")
+
         if "mode" in values and values["mode"] not in {"sequential", "parallel", "automatic"}:
             raise ValueError("Unknown router mode")
-
-        if "decision_kind" in values and values["decision_kind"] not in {"model", "jev"}:
-            raise ValueError("Unknown decision kind")
 
         if values.get("decision_route") is not None:
             route = _normalize_router_route(route=values["decision_route"])
@@ -321,14 +355,14 @@ class ApiConfiguration:
         if "routing_hint" in values:
             values["routing_hint"] = values["routing_hint"].strip()
 
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
 
             for router in data.get("routers", []):
                 if isinstance(router, dict) and router.get("id") == router_id:
                     normalized = self.get_router(router_id=router_id)
                     router.pop("parallel", None)
-                    router.update({key: normalized[key] for key in ("mode", "decision_route", "routing_hint", "decision_kind", "jev_api_key")})
+                    router.update({key: normalized[key] for key in ("mode", "decision_route", "routing_hint")})
                     router.update(values)
                     self._save_apis(data=data)
                     return True
@@ -337,7 +371,7 @@ class ApiConfiguration:
 
     def set_router_enabled(self, *, router_id: str, enabled: bool) -> bool:
         """Update router availability"""
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
 
             for router in data.get("routers", []):
@@ -350,7 +384,7 @@ class ApiConfiguration:
 
     def remove_router(self, *, router_id: str) -> bool:
         """Remove a router record"""
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
             routers = data.get("routers", [])
             filtered = [item for item in routers if not isinstance(item, dict) or item.get("id") != router_id]
@@ -364,7 +398,7 @@ class ApiConfiguration:
 
     def move_router_route(self, *, router_id: str, index: int, offset: int) -> bool:
         """Change route order without changing router execution settings"""
-        with self._lock:
+        with self._write_transaction():
             router = self.get_router(router_id=router_id)
 
             if router is None:
@@ -390,7 +424,7 @@ class ApiConfiguration:
 
     def add_api_config(self, *, provider_id: str, name: str, base_url: str, api_key: str = "", provider_type: str = "openai_compatible", api_format: str = "openai", models: list[dict] | None = None, default_model: str = "", streaming: bool | None = None, **extra: Any) -> dict:
         """Persist a provider and optional credentials atomically"""
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
             store = data.get("providers")
 
@@ -434,7 +468,7 @@ class ApiConfiguration:
 
     def remove_api_config(self, *, provider_id: str) -> bool:
         """Remove a provider and its credential records"""
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
             store = data.get("providers", [])
             filtered = [item for item in store if not isinstance(item, dict) or item.get("id") != provider_id]
@@ -475,7 +509,7 @@ class ApiConfiguration:
 
     def set_api_credentials(self, *, provider_id: str, credentials: list[dict[str, Any]]) -> None:
         """Replace credential records"""
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
             keys = data.setdefault("keys", {})
             entries = _normalize_api_credentials(entries=credentials)
@@ -489,14 +523,14 @@ class ApiConfiguration:
 
     def add_api_credential(self, *, provider_id: str, api_key: str, proxy: str = "", name: str = "") -> None:
         """Append one credential record"""
-        with self._lock:
+        with self._write_transaction():
             entries = self.get_api_credentials(provider_id=provider_id)
             entries.append({"key": api_key, "proxy": proxy, "name": name})
             self.set_api_credentials(provider_id=provider_id, credentials=entries)
 
     def update_api_credential_proxy(self, *, provider_id: str, index: int, proxy: str) -> None:
         """Change a credential proxy"""
-        with self._lock:
+        with self._write_transaction():
             entries = self.get_api_credentials(provider_id=provider_id)
 
             if index < 0 or index >= len(entries):
@@ -507,7 +541,7 @@ class ApiConfiguration:
 
     def set_main_api_credential(self, *, provider_id: str, index: int) -> None:
         """Select the primary credential"""
-        with self._lock:
+        with self._write_transaction():
             entries = self.get_api_credentials(provider_id=provider_id)
 
             if index < 0 or index >= len(entries):
@@ -520,7 +554,7 @@ class ApiConfiguration:
 
     def set_api_credential_name(self, *, provider_id: str, index: int, name: str) -> None:
         """Change a credential label"""
-        with self._lock:
+        with self._write_transaction():
             entries = self.get_api_credentials(provider_id=provider_id)
 
             if index < 0 or index >= len(entries):
@@ -531,7 +565,7 @@ class ApiConfiguration:
 
     def set_api_credential_balance(self, *, provider_id: str, index: int, balance: float) -> None:
         """Change a credential balance"""
-        with self._lock:
+        with self._write_transaction():
             entries = self.get_api_credentials(provider_id=provider_id)
 
             if index < 0 or index >= len(entries):
@@ -542,7 +576,7 @@ class ApiConfiguration:
 
     def set_api_credential_rpm(self, *, provider_id: str, index: int, rpm: float) -> None:
         """Change a credential rate limit"""
-        with self._lock:
+        with self._write_transaction():
             entries = self.get_api_credentials(provider_id=provider_id)
 
             if index < 0 or index >= len(entries):
@@ -556,7 +590,7 @@ class ApiConfiguration:
         if amount <= 0:
             return None
 
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
             raw = data.get("keys", {}).get(provider_id, [])
 
@@ -599,7 +633,7 @@ class ApiConfiguration:
 
     def remove_api_credential(self, *, provider_id: str, index: int) -> None:
         """Remove one credential by index"""
-        with self._lock:
+        with self._write_transaction():
             entries = self.get_api_credentials(provider_id=provider_id)
 
             if index < 0 or index >= len(entries):
@@ -610,7 +644,7 @@ class ApiConfiguration:
 
     def set_api_key(self, *, provider_id: str, key: str) -> None:
         """Persist pasted credential records"""
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
             keys = data.setdefault("keys", {})
             entries = _parse_api_key_entries(value=key)
@@ -624,7 +658,7 @@ class ApiConfiguration:
 
     def set_provider_prompt_cache(self, *, provider_id: str, enabled: bool) -> bool:
         """Update provider prompt caching"""
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
 
             for provider in data.get("providers", []):
@@ -643,7 +677,7 @@ class ApiConfiguration:
 
     def set_provider_streaming(self, *, provider_id: str, enabled: bool) -> bool:
         """Update provider streaming"""
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
 
             for provider in data.get("providers", []):
@@ -665,7 +699,7 @@ class ApiConfiguration:
 
     def add_model_to_provider(self, *, provider_id: str, model_id: str, display_name: str = "", context_window: int = DEFAULT_CONTEXT_LIMIT, input_price: float = 0.0, output_price: float = 0.0) -> bool:
         """Add or replace a configured model"""
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
             entry = {"id": model_id, "display_name": display_name or normalize_model_name(model_id=model_id), "context_window": context_window, "input_price": input_price, "output_price": output_price}
 
@@ -689,7 +723,7 @@ class ApiConfiguration:
 
     def remove_model_from_provider(self, *, provider_id: str, model_id: str) -> bool:
         """Remove a configured model"""
-        with self._lock:
+        with self._write_transaction():
             data = self._load_apis()
 
             for provider in data.get("providers", []):

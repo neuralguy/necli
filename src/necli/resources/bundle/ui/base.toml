@@ -217,6 +217,7 @@ frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] 
 
 [diff]
 mode = "inline" # Diff display mode: inline stacks changes vertically; side_by_side uses two columns.
+underline = true
 
 # Empty colors use the corresponding semantic diff color
 [diff_colors]
@@ -299,6 +300,10 @@ color_role = "info" # Informational semantic color role for the skills tool.
 label = "DOCX" # Label for the DOCX document tool.
 emoji = "▱" # Symbol for the DOCX document processing tool.
 color_role = "success" # Semantic color role for the DOCX document processing tool.
+[tools.pptx]
+label = "PPTX"
+emoji = "▱"
+color_role = "success"
 [tools.expand_tool_result]
 label = "Expand" # Label for the result expansion tool.
 emoji = "⌕" # Icon for the result expansion tool.

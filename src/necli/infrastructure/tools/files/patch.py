@@ -1064,8 +1064,21 @@ def patch_file(call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="patch_file",
-        description="Targeted file edits. FIND must match the current file exactly and be unique; a patch fails when FIND is absent or occurs more than once. Line endings in FIND and replace are converted automatically. Each patch is applied sequentially, and matching patches are written even if another patch fails. Failed patches are reported with their index and a short reason",
-        input_schema={"type": "object", "properties": {"path": {"type": "string", "minLength": 1}, "patches": {"type": "array", "minItems": 1, "description": "Each patch object MUST cover exactly one contiguous changed region. Use unchanged text only as minimal leading or trailing context. Any unchanged line between changes, including a blank line or setup code, requires separate patch objects. Never replace enclosing code to combine separated edits. But do NOT split patches when you need to just replace code. Just replace it in 1 patch, not 2 (add and delete)", "items": {"type": "object", "properties": {"find": {"type": "string", "minLength": 1}, "replace": {"type": "string"}}, "required": ["find", "replace"], "additionalProperties": False}}}, "required": ["path", "patches"], "additionalProperties": False},
+        description="Apply targeted file edits in order. Each patch changes one contiguous region. Use only enough surrounding context to make find an exact, unique match. Separate regions divided by unchanged lines, but keep a single replacement in one patch. Line endings are normalized. Failed patches do not prevent matching patches from being written",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "patches": {"type": "array", "minItems": 1, "items": {
+                    "type": "object",
+                    "properties": {"find": {"type": "string", "minLength": 1}, "replace": {"type": "string"}},
+                    "required": ["find", "replace"],
+                    "additionalProperties": False,
+                }},
+            },
+            "required": ["path", "patches"],
+            "additionalProperties": False,
+        },
         policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implement", "merge"}), streamed_write_capable=True),
         category="files",
         result_kind="file_change",

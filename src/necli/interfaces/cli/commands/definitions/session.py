@@ -3,11 +3,12 @@ import asyncio
 from rich.text import Text
 
 from necli.interfaces.cli.commands.definitions.contracts import CommandContext, SlashResult
-from necli.interfaces.cli.commands.export import build_export_markdown
 from necli.interfaces.cli.ui.clipboard_copy import copy_to_clipboard
+from necli.interfaces.cli.ui.configuration.i18n import get_lang
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.menu import select_session_menu
+from necli.interfaces.shared.session_export import build_export_markdown
 
 
 async def new(context: CommandContext) -> SlashResult:
@@ -58,7 +59,7 @@ async def export(context: CommandContext) -> SlashResult:
     if context.session.message_count == 0:
         return SlashResult()
 
-    error = copy_to_clipboard(text=build_export_markdown(session=context.session))
+    error = copy_to_clipboard(text=build_export_markdown(session=context.session, language=get_lang()))
 
     if error:
         context.shell.show_notice(renderable=Text(

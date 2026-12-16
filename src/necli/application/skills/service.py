@@ -9,6 +9,19 @@ from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.skills import SkillRepository
 
 
+def format_skill_instructions(*, skill: SkillInfo, arguments: str | None = None) -> str:
+    """Present a skill with the absolute base for its relative resource paths"""
+    body = skill.body
+
+    if arguments is not None:
+        if "$ARGUMENTS" in body:
+            body = body.replace("$ARGUMENTS", arguments).strip()
+        elif arguments:
+            body = f"{body}\n\n{arguments}".strip()
+
+    return f"Skill: {skill.name}\nSkill directory: {skill.path.resolve()}\n\n{body}"
+
+
 @dataclass
 class ActiveSkills:
     """Own one run's active skill names and pending model messages"""
@@ -76,7 +89,7 @@ class SkillService:
 
         emit(sink=self.diagnostics, level="info", event_name="skill.activate", values={"name": skill.name})
 
-        message = self.formatter.format_skill_activation(name=skill.name, body=skill.body)
+        message = self.formatter.format_skill_activation(instructions=format_skill_instructions(skill=skill))
         self.state.active.add(skill.name)
         self.state.pending_messages.append(message)
 

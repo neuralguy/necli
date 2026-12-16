@@ -1,6 +1,7 @@
 import shlex
 from functools import partial
 
+from necli.application.skills.service import format_skill_instructions
 from necli.interfaces.cli.commands.definitions.contracts import CommandContext, SlashResult
 from necli.interfaces.cli.commands.menus._style import CardMenu, card_menu, with_spinner
 from necli.interfaces.cli.ui.configuration.themes import ansi_style
@@ -35,7 +36,7 @@ async def _execute(*, context: CommandContext, arguments: list[str]) -> SlashRes
             raise ValueError(f"Plugin instruction not found: {arguments[1]}")
 
         user_arguments = shlex.join(split_command=arguments[2:])
-        return SlashResult(plugin_prompt=f"{skill.body.replace('$ARGUMENTS', user_arguments)}\n\n{user_arguments}".strip())
+        return SlashResult(skill_prompt=format_skill_instructions(skill=skill, arguments=user_arguments))
 
     if action == 'marketplace':
         if len(arguments) == 2 and arguments[1] == 'list':

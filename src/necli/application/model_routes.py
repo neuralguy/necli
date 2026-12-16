@@ -1,7 +1,7 @@
 from dataclasses import dataclass
-from typing import Any
 
 from necli.core.ports.providers import ProviderAdminPort
+from necli.core.ports.settings import SettingsPort
 
 
 @dataclass(frozen=True)
@@ -15,7 +15,7 @@ class ModelRoute:
 class ModelRouteResolver:
     """Resolve model routes through injected settings and provider administration"""
 
-    def __init__(self, settings: Any, providers: ProviderAdminPort) -> None:
+    def __init__(self, settings: SettingsPort, providers: ProviderAdminPort) -> None:
         """Create a resolver with injected settings and provider administration"""
         self._settings = settings
         self._providers = providers
@@ -61,8 +61,7 @@ class ModelRouteResolver:
 
     def set_route(self, kind: str, provider_id: str, model_id: str) -> None:
         """Persist an explicit helper or image route"""
-        self._settings.set_value(key=f"{kind}_provider", value=provider_id)
-        self._settings.set_value(key=f"{kind}_model", value=model_id)
+        self._settings.set_values(values={f"{kind}_provider": provider_id, f"{kind}_model": model_id})
 
     def clear_route(self, kind: str) -> None:
         """Clear an explicit route"""

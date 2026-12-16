@@ -306,12 +306,7 @@ class ProviderAdminAdapter:
 
     def routers(self) -> tuple[dict[str, Any], ...]:
         """Return configured composite routes"""
-        routers = self._configuration.list_routers()
-
-        for router in routers:
-            router["has_jev_api_key"] = bool(router.pop("jev_api_key"))
-
-        return tuple(routers)
+        return tuple(self._configuration.list_routers())
 
     def execute(self, command: ProviderCommand) -> Any:
         """Execute the requested provider configuration operation"""

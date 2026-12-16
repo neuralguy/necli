@@ -169,8 +169,10 @@ def _coerce_scalar_strings(value: Any, schema: dict[str, Any]) -> Any:
 def _apply_defaults(
     args: dict[str, Any],
     schema: dict[str, Any],
+    *,
+    validator: Validator | None,
 ) -> dict[str, Any]:
-    """Fill missing arguments from default values declared in the schema"""
+    """Fill missing arguments without inserting null defaults disallowed by the schema"""
     properties = schema.get("properties", {})
 
     if not isinstance(properties, dict):
@@ -184,14 +186,17 @@ def _apply_defaults(
 
         if key not in normalized:
             if "default" in property_schema:
-                normalized[key] = copy.deepcopy(x=property_schema["default"])
+                default = property_schema["default"]
+
+                if default is not None or validator is None or validator.evolve(schema=property_schema).is_valid(instance=None):
+                    normalized[key] = copy.deepcopy(x=default)
 
             continue
 
         value = normalized[key]
 
         if isinstance(value, dict) and isinstance(property_schema.get("properties"), dict):
-            normalized[key] = _apply_defaults(args=value, schema=property_schema)
+            normalized[key] = _apply_defaults(args=value, schema=property_schema, validator=validator)
         elif isinstance(value, list) and isinstance(property_schema.get("items"), dict):
             item_schema = property_schema["items"]
 
@@ -200,7 +205,7 @@ def _apply_defaults(
 
                 for item in value:
                     if isinstance(item, dict):
-                        filled_items.append(_apply_defaults(args=item, schema=item_schema))
+                        filled_items.append(_apply_defaults(args=item, schema=item_schema, validator=validator))
                     else:
                         filled_items.append(item)
 
@@ -317,6 +322,19 @@ def _prepare_validator(*, key: tuple) -> tuple[dict[str, Any], Validator | None,
     return _build_validator(schema=_schema_from_key(key=key))
 
 
+def validate_json_value(*, value: Any, schema: dict[str, Any], label: str) -> None:
+    """Validate data loaded from a file without applying model argument coercion"""
+    _, validator, schema_error = _prepare_validator(key=_schema_key(value=schema))
+
+    if validator is None:
+        raise ValueError(f"Invalid schema for {label}: {schema_error}")
+
+    error = best_match(errors=validator.iter_errors(instance=value))
+
+    if error is not None:
+        raise ValueError(f"Invalid {label} at {error.json_path}: {error.message}")
+
+
 def validate_and_normalize(
     tool_name: str,
     args: dict[str, Any],
@@ -349,7 +367,7 @@ def validate_and_normalize(
     normalized = _unwrap_stringified_json(args=args, schema=schema)
     normalized = _remove_optional_nulls(args=normalized, schema=schema)
     normalized = _coerce_scalar_strings(value=normalized, schema=schema)
-    normalized = _apply_defaults(args=normalized, schema=schema)
+    normalized = _apply_defaults(args=normalized, schema=schema, validator=validator)
 
     if validator is None:
         return normalized, f"Invalid argument schema for tool '{tool_name}': {schema_error}"
@@ -367,5 +385,8 @@ def validate_and_normalize(
             message += f" Description: {'. '.join(descriptions)}"
 
         return normalized, message
+
+    if descriptor.argument_error is not None:
+        return normalized, descriptor.argument_error(args=normalized)
 
     return normalized, None

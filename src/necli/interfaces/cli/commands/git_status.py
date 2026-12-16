@@ -15,12 +15,12 @@ from necli.interfaces.cli.ui.formatting import (
     BAR_EMPTY_START,
     BAR_FILLED_END,
     BAR_FILLED_START,
-    format_cost,
     format_tokens,
     progress_bar,
 )
 from necli.interfaces.cli.ui.provider_usage import format_provider_usage
 from necli.interfaces.cli.ui.text_layout import visible_width
+from necli.interfaces.shared.formatting import format_cost
 
 _git_cache: dict[str, tuple[float, str]] = {}
 _git_refreshing: set[str] = set()
@@ -249,25 +249,25 @@ def build_status_line(state, extra: str = "") -> str:
     provider_balance = ""
 
     if api_id and settings.get(key="statusline.balance", default=True):
-        if provider is not None and provider.descriptor.capabilities.usage_reporting and provider.authenticated:
-            usage = service.usage(provider_id=api_id).values
-            provider_balance = format_provider_usage(usage=usage)
+        if provider is not None and provider.descriptor.capabilities.usage_reporting:
+            if provider.authenticated:
+                usage = service.usage(provider_id=api_id).values
+                provider_balance = format_provider_usage(usage=usage)
         elif provider is not None and provider.descriptor.capabilities.composite:
-            router = next(router for router in service.routers() if router["id"] == api_model)
-            subscription_usage = []
+            route_provider = None
+            routed_provider = state.projection.routed_provider
 
-            for provider_id in dict.fromkeys(route["provider_id"] for route in router["routes"]):
-                route_provider = service.get_provider(provider_id=provider_id)
+            if routed_provider is not None and routed_provider[0] is session and routed_provider[1] == api_model:
+                provider_id = routed_provider[2]
+                router = next((router for router in service.routers() if router["id"] == api_model), None)
 
-                if route_provider is not None and route_provider.descriptor.capabilities.usage_reporting and route_provider.authenticated:
-                    subscription_usage.append(format_provider_usage(usage=service.usage(provider_id=provider_id).values))
+                if router is not None and any(route["provider_id"] == provider_id for route in router["routes"]):
+                    route_provider = service.get_provider(provider_id=provider_id)
 
-            if subscription_usage:
-                provider_balance = separator.join(subscription_usage)
+            if route_provider is not None and route_provider.descriptor.capabilities.usage_reporting and route_provider.authenticated:
+                provider_balance = format_provider_usage(usage=service.usage(provider_id=provider_id).values)
             else:
-                balance = service.execute(
-                    command=ProviderCommand(provider_id=api_id, action="router_balance")
-                )
+                balance = service.execute(command=ProviderCommand(provider_id=api_model, action="router_balance"))
                 provider_balance = f"{balance:g}$"
         elif provider is not None:
             balance = service.usage(provider_id=api_id).values["balance"]

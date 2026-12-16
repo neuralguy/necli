@@ -57,8 +57,9 @@ def format_tool_tokens(
         tool_name = call.tool_name
         args = call.args
 
-    if tool_name == "docx":
-        if str(args.get("action", "")).lower() == "inspect":
+    if tool_name in {"docx", "pptx"}:
+        action = args.get("action")
+        if action in {"inspect", "validate"} or (action == "render" and "out" not in args):
             read_tools.add(tool_name)
         else:
             write_tools.add(tool_name)
@@ -186,7 +187,7 @@ def compact_title_text(
     if is_background_shell:
         display_name = display_name.split(" ", 1)[-1]
 
-    if tool_name == "docx":
+    if tool_name in {"docx", "pptx"}:
         action = str(args.get("action", "")).strip().title()
 
         if action:

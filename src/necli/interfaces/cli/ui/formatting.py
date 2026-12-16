@@ -139,18 +139,6 @@ def format_tokens(n: int) -> str:
     return f"{n / 1_000_000:.2f}M"
 
 
-def format_cost(cost: float) -> str:
-    """Format a monetary cost with scale-appropriate precision"""
-
-    if cost < 0.001:
-        return f"${cost:.6f}"
-
-    if cost < 1:
-        return f"${cost:.4f}"
-
-    return f"${cost:.2f}"
-
-
 def progress_bar(current: int, total: int, width: int | None = None) -> str:
     """Build a threshold-based context bar colored by its filled fraction"""
     settings = current_ui_settings()

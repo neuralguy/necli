@@ -6,7 +6,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -194,7 +194,7 @@ class _AgentRequestHandler(BaseHTTPRequestHandler):
         if options.max_tokens is not None:
             invocation.services.settings_overrides["max_tokens"] = options.max_tokens
 
-        return HeadlessInvocation(services=invocation.services, selection=selection, permissions=invocation.permissions)
+        return replace(invocation, selection=selection)
 
     async def _execute(self, *, invocation: HeadlessInvocation, prompt: str, stream: bool) -> dict[str, Any]:
         """Execute one isolated turn and always close its application resources"""
@@ -210,10 +210,6 @@ class _AgentRequestHandler(BaseHTTPRequestHandler):
                 self._event(event="chunk", data={"text": chunk})
 
         started = time.monotonic()
-        agent_run = create_headless_run(
-            services=invocation.services, selection=invocation.selection,
-            event_sink=handler, permissions=invocation.permissions, workdir=options.workdir, allow_all=options.allow_all,
-        )
         task = asyncio.current_task()
 
         try:
@@ -223,16 +219,22 @@ class _AgentRequestHandler(BaseHTTPRequestHandler):
 
                 self.server.runs[task] = asyncio.get_running_loop()
 
-            outcome = await asyncio.wait_for(
-                fut=agent_run.execute(request=AgentRunRequest(request=UserRequest(text=prompt), on_chunk=send_chunk)),
-                timeout=options.timeout,
-            )
+            async with invocation.open_runtime():
+                agent_run = create_headless_run(
+                    services=invocation.services, selection=invocation.selection, event_sink=handler,
+                    permissions=invocation.permissions, workdir=options.workdir, allow_all=options.allow_all,
+                )
+
+                try:
+                    outcome = await asyncio.wait_for(
+                        fut=agent_run.execute(request=AgentRunRequest(request=UserRequest(text=prompt), on_chunk=send_chunk)),
+                        timeout=options.timeout,
+                    )
+                finally:
+                    await agent_run.close()
         finally:
-            try:
-                await agent_run.close()
-            finally:
-                with self.server.runs_lock:
-                    self.server.runs.pop(task, None)
+            with self.server.runs_lock:
+                self.server.runs.pop(task, None)
 
         return {
             "ok": True, "text": outcome.text, "model": invocation.selection.model_id,

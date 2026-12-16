@@ -46,7 +46,6 @@ TOOL = RegisteredTool(
         description=(
             "Ask the user one or more questions with options. "
             "Set multiple=true on a step to allow multiple selections. "
-            "Use up to 10 steps with up to 4 options each. "
             "A step without user activity for 30 seconds is skipped with a live countdown, "
             "any user input dismisses the countdown"
         ),
@@ -55,6 +54,7 @@ TOOL = RegisteredTool(
             "properties": {
                 "steps": {
                     "type": "array", "minItems": 1, "maxItems": 10,
+                    "description": "Up to ten questions, with up to four options each",
                     "items": {
                         "type": "object",
                         "properties": {

@@ -65,8 +65,6 @@ class TurnCompleted(AgentEvent):
 class HistoryArchived(AgentEvent):
     """Notify presentation owners after durable compression publication"""
 
-    session: object
-
 
 @dataclass(frozen=True, slots=True)
 class PlanUpdated(AgentEvent):
@@ -152,13 +150,15 @@ class RoundProgressEvent(AgentEvent):
     output_tokens: int = 0
     cache_read_tokens: int = 0
     outcome: str | None = None
+    router_id: str = ""
+    provider_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class StreamLifecycleEvent(AgentEvent):
     """Describe a stream lifecycle transition"""
 
-    kind: Literal["started", "preview_reset", "native_tools", "finished", "completed"]
+    kind: Literal["started", "restarted", "preview_reset", "native_tools", "finished", "completed"]
     model: str = ""
     index: int = 1
     text: str = ""
@@ -212,6 +212,16 @@ class SubagentRunStarted(AgentEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class WorkflowPhaseChanged(AgentEvent):
+    """Describe a named workflow phase opening or closing"""
+
+    run_id: str
+    index: int
+    name: str
+    active: bool
+
+
+@dataclass(frozen=True, slots=True)
 class SubagentWorkerRegistered(AgentEvent):
     """Register an orchestrator-created worker in the active subagent run."""
 
@@ -248,6 +258,8 @@ class SubagentRunFinished(AgentEvent):
 
     run_id: str
     results: tuple[SubagentResult, ...]
+    status: Literal["ok", "error", "cancelled"] = "ok"
+    error: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -211,7 +211,7 @@ class HeadlessTurnState:
 
     def next_request(self, *, text, images=(), tool_results=(), extras=None, background_notifications=()):
         """Replace canonical request state for the next shared-loop iteration"""
-        self.model.canonical_request = replace(self.model.canonical_request, messages=(ModelMessage(role="user", content=text),), system_prompt="", images=tuple(ImageInput(path=str(image)) for image in images), tool_results=tuple(tool_results), extras=extras or {}, background_notifications=tuple(background_notifications), persist_text=text or None)
+        self.model.canonical_request = replace(self.model.canonical_request, messages=(ModelMessage(role="user", content=text),), images=tuple(ImageInput(path=str(image)) for image in images), tool_results=tuple(tool_results), extras=extras or {}, background_notifications=tuple(background_notifications), persist_text=text or None)
 
     def cancel(self) -> TurnResult:
         """Close pending calls and propagate cancellation to the caller"""

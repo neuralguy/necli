@@ -484,18 +484,6 @@ def build_builtin_plugins(*, configuration: ApiConfiguration, route_resolver: Ca
             composite=True,
         ),
         ProviderPlugin(
-            provider_types=("anthropic",),
-            api_formats=("anthropic",),
-            factory=create_anthropic_provider,
-            prompt_cache_default=True,
-            discovery=discovery,
-            discovery_available=discovery_available,
-            sync_prices=sync_prices,
-            templates=(
-                ProviderTemplate(id="anthropic", name="Anthropic", provider_type="anthropic", api_format="anthropic", base_url="https://api.anthropic.com", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=False), format_label_key="api.type_anthropic", format_hint_key="api.type_anthropic_hint", onboarding_order=2),
-            ),
-        ),
-        ProviderPlugin(
             provider_types=("openai_compatible", "openai", "custom", ""),
             api_formats=("openai",),
             factory=create_openai_provider,
@@ -510,6 +498,18 @@ def build_builtin_plugins(*, configuration: ApiConfiguration, route_resolver: Ca
                 ProviderTemplate(id="xai", name="xAI Grok", provider_type="openai_compatible", api_format="openai", base_url="https://api.x.ai/v1", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True), onboarding_order=6),
                 ProviderTemplate(id="ollama", name="Ollama", provider_type="openai_compatible", api_format="openai", base_url="http://localhost:11434/v1", capabilities=ProviderCapabilities(auth_kind="none", model_discovery=True), defaults={"requires_auth": False}, onboarding_order=7),
                 ProviderTemplate(id="compatible", name="OpenAI-compatible", provider_type="openai_compatible", api_format="openai", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=True), format_label_key="api.type_openai", format_hint_key="api.type_openai_hint"),
+            ),
+        ),
+        ProviderPlugin(
+            provider_types=("anthropic",),
+            api_formats=("anthropic",),
+            factory=create_anthropic_provider,
+            prompt_cache_default=True,
+            discovery=discovery,
+            discovery_available=discovery_available,
+            sync_prices=sync_prices,
+            templates=(
+                ProviderTemplate(id="anthropic", name="Anthropic", provider_type="anthropic", api_format="anthropic", base_url="https://api.anthropic.com", capabilities=ProviderCapabilities(auth_kind="api_key", model_discovery=False), format_label_key="api.type_anthropic", format_hint_key="api.type_anthropic_hint", onboarding_order=2),
             ),
         ),
         ProviderPlugin(

@@ -100,7 +100,6 @@ class RichAgentPresenter:
     def _emit_bound(self, event: AgentEvent) -> None:
         """Render one event while its CLI projection is bound"""
         if isinstance(event, HistoryArchived):
-            self.projection.render_store.archive(session=event.session)
             self.projection.stream.text = ""
             self.projection.stream.reasoning = ""
             self.projection.stream.reasoning_item = None

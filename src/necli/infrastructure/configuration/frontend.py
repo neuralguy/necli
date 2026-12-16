@@ -1,34 +1,5 @@
-from necli.core.ports.frontend_settings import PermissionDecisionValue, PermissionScope
 from necli.core.ports.settings import SettingsPort
-from necli.infrastructure.configuration import display, permissions, pinned
-
-
-class PermissionSettingsAdapter:
-    """Manage existing scoped permission decisions"""
-
-    def get_decision(self, *, tool: str) -> PermissionDecisionValue:
-        """Read the effective tool decision"""
-        return permissions.get_decision(tool=tool)
-
-    def get_scope(self, *, tool: str) -> PermissionScope | None:
-        """Read the effective decision scope"""
-        return permissions.get_scope(tool=tool)
-
-    def set_decision(self, *, tool: str, decision: PermissionDecisionValue, scope: PermissionScope) -> None:
-        """Persist a scoped tool decision"""
-        permissions.set_decision(tool=tool, decision=decision, scope=scope)
-
-    def reset_tool(self, *, tool: str) -> None:
-        """Clear a tool from all scopes"""
-        permissions.reset_tool(tool=tool)
-
-    def reset_session(self) -> None:
-        """Clear session decisions"""
-        permissions.reset_session()
-
-    def reset_all(self) -> None:
-        """Clear all decisions"""
-        permissions.reset_all()
+from necli.infrastructure.configuration import display, pinned
 
 
 class PinnedSessionsAdapter:

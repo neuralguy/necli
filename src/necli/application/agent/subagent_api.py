@@ -29,6 +29,10 @@ from necli.application.agent.subagents.scheduler import (
     TaskWave,
     subagent_budgets,
 )
+from necli.application.agent.subagents.structured_output import (
+    StructuredOutputGuard,
+    response_validator,
+)
 from necli.application.context_pruner import prune_messages
 from necli.application.model_request_scope import model_request_scope
 from necli.application.model_routes import ModelRouteResolver
@@ -37,6 +41,7 @@ from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
 from necli.application.prompts.runtime_events import runtime_user_message
 from necli.application.providers.service import ProviderService
+from necli.application.tools.model_schemas import model_tool_schema
 from necli.core.models.agent import AgentMode, ModelSelection
 from necli.core.models.agent_events import SubagentProgressEvent
 from necli.core.models.provider_messages import (
@@ -262,7 +267,7 @@ class _ApiSubagentRunner:
         dep_context: str = "", brief: str = "", goal_items: tuple[tuple[str, str], ...] = (),
         preset=None, allowed_verify_cwds: tuple[str, ...] = (), max_context_tokens: int = 500_000,
         max_wall_sec: float = 3600.0, effort: str = "default", code: bool = False,
-        first_response: asyncio.Event | None = None,
+        first_response: asyncio.Event | None = None, schema: dict[str, object] | bool | None = None,
     ) -> None:
         """Store required model, prompt, tool, and cancellation collaborators"""
         self.index = index
@@ -297,6 +302,8 @@ class _ApiSubagentRunner:
         self.effort = effort
         self.code = code
         self.first_response = first_response
+        self.schema = schema
+        self.output: object = None
 
         if self.effort == "default" and preset is not None:
             self.effort = preset.effort
@@ -336,7 +343,7 @@ class _ApiSubagentRunner:
         extension = self.build_system_extension(
             preset_name=preset_name, preset_body=preset_body, dependency_context=self.dep_context,
             brief=self.brief, goal_items=self.goal_items, role=self.role,
-            foreground_timeout_seconds=self.foreground_timeout_seconds, code=self.code,
+            foreground_timeout_seconds=self.foreground_timeout_seconds, code=self.code, schema=self.schema,
         )
         environment, _, workspace = self.prompt_builder.build(context=context).rpartition("\n")
         return (*extension, environment, workspace)
@@ -353,7 +360,8 @@ class _ApiSubagentRunner:
             if not role_has_tool(role=self.role, name=descriptor.name, preset=self.preset):
                 continue
 
-            parameters = copy.deepcopy(x=dict(descriptor.input_schema))
+            schema = model_tool_schema(descriptor=descriptor)
+            parameters = schema["function"]["parameters"]
 
             if self.role == "verify" and descriptor.category == "process" and self.allowed_verify_cwds:
                 parameters.setdefault("properties", {})["cwd"] = {
@@ -367,9 +375,7 @@ class _ApiSubagentRunner:
                 if "background" in required:
                     required.remove("background")
 
-            schemas.append({"type": "function", "function": {
-                "name": descriptor.name, "description": descriptor.description, "parameters": parameters,
-            }})
+            schemas.append(schema)
 
         return schemas
 
@@ -400,8 +406,10 @@ class _ApiSubagentRunner:
     async def _call_model(self) -> tuple[str, list[dict]]:
         """Request one streamed response from the injected model access"""
         def on_chunk(text: str) -> None:
-            """Reject textual tool calls before publishing streamed prose"""
-            _reject_text_tool_calls(text=text)
+            """Publish streamed text and reject textual tool calls in role reports"""
+            if self.schema is None:
+                _reject_text_tool_calls(text=text)
+
             self.event_sink.emit(event=SubagentProgressEvent(
                 run_id=self.run_id, index=self.index, kind="chunk", text=text,
                 iteration=self.iterations - 1, model_label=self.model_id,
@@ -417,7 +425,9 @@ class _ApiSubagentRunner:
         if self.first_response is not None:
             self.first_response.set()
 
-        _reject_text_tool_calls(text=response.content)
+        if self.schema is None:
+            _reject_text_tool_calls(text=response.content)
+
         self._track_usage(usage=response.usage_metadata)
         return response.content, response.tool_calls
 
@@ -535,7 +545,7 @@ class _ApiSubagentRunner:
         if result.model_output is not None:
             return
 
-        if result.name == "read":
+        if result.name == "read" or result.full_content:
             content = result.output
         else:
             content = _ApiSubagentRunner._truncate_tool_output(text=result.output)
@@ -591,7 +601,10 @@ class _ApiSubagentRunner:
                 except (asyncio.TimeoutError, TimeoutError):
                     return LoopStop(reason="timeout")
 
-                return AIMessage(content=sanitize_response(text=text), tool_calls=native_calls)
+                if runner.schema is None:
+                    text = sanitize_response(text=text)
+
+                return AIMessage(content=text, tool_calls=native_calls)
 
             async def execute(self, *, calls: list[ToolCall]) -> list[ToolResult]:
                 """Execute tools and restore execution state on immediate cancellation"""
@@ -640,7 +653,7 @@ class _ApiSubagentRunner:
                 return None
 
             def should_continue(self, *, response: AIMessage, calls: list[ToolCall]) -> bool:
-                """Continue after tools or recoverable role final-answer violations"""
+                """Continue after tools or recoverable final-answer violations"""
                 if guard is not None:
                     return guard.should_continue(text=response.content, called_tools=bool(calls))
 
@@ -652,7 +665,7 @@ class _ApiSubagentRunner:
                     if runner._scout_tool_calls >= runner._scout_next_reminder_at:
                         runner.messages.append(runtime_user_message("scout_tool_limit", (
                             f"You have requested {runner._scout_tool_calls} tools. Stop investigating now "
-                            "and return your findings in the role-required format. Use the evidence "
+                            "and return your findings in the required final-answer format. Use the evidence "
                             "already collected; if anything remains uncertain, report that limitation "
                             "instead of expanding the search."
                         )))
@@ -664,7 +677,9 @@ class _ApiSubagentRunner:
 
         guard = None
 
-        if enforce_role_contract:
+        if self.schema is not None:
+            guard = StructuredOutputGuard(validator=response_validator(schema=self.schema))
+        elif enforce_role_contract:
             goal_ids = None
 
             if runner.role == "verify":
@@ -692,6 +707,8 @@ class _ApiSubagentRunner:
 
         if outcome.stop_reason in {"wall", "context", "timeout"}:
             error = f"budget:{outcome.stop_reason}"
+        elif isinstance(guard, StructuredOutputGuard):
+            self.output = guard.output
 
         if self.role == "scout" and self.code:
             final = await expand_scout_ranges(
@@ -755,11 +772,12 @@ async def run_api_subagents(
     previous_tasks: tuple[SubagentTask, ...] = (),
     previous_results: dict[int, SubagentResult] | None = None,
     workspace_sources: dict[int, list[WorkspaceLease]] | None = None,
+    cached_results: dict[int, SubagentResult] | None = None,
 ) -> list[SubagentResult]:
     """Run dependency waves with required model, store, prompt, and execution services"""
-    results: dict[int, SubagentResult] = {}
     incremental = previous_results is not None
     offset = len(previous_tasks)
+    results = {index - offset: result for index, result in (cached_results or {}).items()}
     all_tasks = (*previous_tasks, *tasks)
     workspace_sources = workspace_sources or {}
     # Resolve legacy direct-call presets once, before the first awaited wave.
@@ -828,8 +846,11 @@ async def run_api_subagents(
             except Exception as exc:
                 result.error = f"Workspace checkpoint failed: {type(exc).__name__}: {exc}"
                 result.status = "error"
-        if incremental and task.role == "verify" and (result.verdict is None or result.status != "ok"):
-            result.verdict = "inconclusive"
+        if result.status != "ok":
+            result.output = None
+
+        if incremental and task.role == "verify" and task.schema is None and (result.verdict is None or result.status != "ok"):
+            result.verdict = "fail"
 
         await store.append(result=result)
         return result
@@ -889,10 +910,10 @@ async def run_api_subagents(
             files_changed=sorted(runner.files_changed),
             elapsed=time.monotonic() - runner.activity_start_time,
             model_label=runner.model_id, phase=task.phase or "", label=task.label or "",
-            tokens=runner.spent_tokens,
+            tokens=runner.spent_tokens, output=runner.output,
         )
 
-        if incremental and task.role == "verify":
+        if incremental and task.role == "verify" and task.schema is None:
             result.verdict, result.criterion_results, _ = assess_verification(
                 response=text, criteria=runner.goal_items, observed_checks=runner.observed_checks,
                 execution_ok=status == "ok",
@@ -912,6 +933,9 @@ async def run_api_subagents(
         workers = []
 
         for index in wave.task_indexes:
+            if index in results:
+                continue
+
             task = tasks[index]
             global_index = offset + index
             if incremental:
@@ -1021,7 +1045,7 @@ async def run_api_subagents(
                 max_context_tokens=max_context_tokens,
                 max_wall_sec=max_wall_sec,
                 foreground_timeout_seconds=foreground_timeout_seconds, diagnostics=diagnostics,
-                first_response=first_response,
+                first_response=first_response, schema=task.schema,
             )
             if incremental:
                 runner.emit_terminal_event = False

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import html
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -243,19 +242,6 @@ def _ctrl_o_replay(state: InteractiveState) -> None:
             _refresh_status(state=state)
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.replay_failed", message="Tool preview replay failed", error=exc)
-
-
-def _mirror_user_to_tg(text: str, tg_bridge, *, state: InteractiveState) -> None:
-    """Mirror a submitted user message to the Telegram presenter when connected"""
-
-    try:
-        if tg_bridge.is_running:
-            if len(text) > 1500:
-                tail = max(0, 1500 - 750 - 20)
-                text = f"{text[:750]}\n…(truncated {len(text) - 1500} chars)…\n{text[-tail:]}"
-            tg_bridge.send(text=f"👤 <b>User</b>\n{html.escape(s=text, quote=False)}", bypass_silent=True)
-    except Exception as exc:
-        _diagnose(state=state, level="error", event_name="terminal.telegram_mirror_failed", message="Mirroring user submission failed", error=exc)
 
 
 def _turn_paused_for_background(agent_run: object | None, *, cancelled: bool) -> bool:

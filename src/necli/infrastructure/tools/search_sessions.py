@@ -9,6 +9,17 @@ from necli.core.ports.session import SessionRepository
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 
+def _date_range_error(*, args: dict) -> str | None:
+    """Reject reversed calendar bounds after both dates have passed format validation"""
+    start = args.get("date_from")
+    end = args.get("date_to")
+
+    if start is not None and end is not None and start > end:
+        return "date_from must not be later than date_to"
+
+    return None
+
+
 class SearchSessionsTool:
     """Search persisted conversations through an explicitly supplied repository"""
 
@@ -26,12 +37,6 @@ class SearchSessionsTool:
 
         if "date_to" in call.args:
             date_to = date.fromisoformat(call.args["date_to"])
-
-        if date_from is not None and date_to is not None and date_from > date_to:
-            return ToolResult(
-                name=call.tool_name, status="error", exit_code=1, command=call.command,
-                output="date_from must not be later than date_to",
-            )
 
         try:
             result = self.repository.search(
@@ -98,7 +103,7 @@ TOOL = RegisteredTool(
         input_schema={
             "type": "object",
             "properties": {
-                "query": {"type": "string", "minLength": 1},
+                "query": {"type": "string"},
                 "date_from": {"type": "string", "format": "date"},
                 "date_to": {"type": "string", "format": "date"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
@@ -113,6 +118,7 @@ TOOL = RegisteredTool(
         ),
         category="search",
         nonblank_arguments=("query",),
+        argument_error=_date_range_error,
     ),
     handler=execute_unbound,
     permission_assessor=assess_permission,

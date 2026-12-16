@@ -1,4 +1,4 @@
-from necli.application.skills.service import SkillService
+from necli.application.skills.service import SkillService, format_skill_instructions
 from necli.core.models.effects import ContextRetention, ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
@@ -28,7 +28,7 @@ class SkillTool:
 
         return ToolResult(
             name=call.tool_name, status="ok", command=call.command,
-            output=skill.body, exit_code=0, result_kind="instructions",
+            output=format_skill_instructions(skill=skill), exit_code=0, result_kind="instructions", full_content=True,
             data={"code": "skill.loaded", "name": skill.name},
             effects=(ResourceEffect(kind="read", resource=name, metadata={"resource_type": "skill"}),),
         )

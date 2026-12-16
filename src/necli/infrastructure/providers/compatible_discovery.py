@@ -122,18 +122,19 @@ async def discover_models(*, definition: ApiProviderDefinition, configuration: A
     local = definition.id in {"ollama", "lmstudio"} or any(host in definition.base_url for host in ("localhost", "127.0.0.1", "0.0.0.0"))
     headers = {"Content-Type": "application/json", **definition.default_headers}
 
-    if definition.requires_auth and not local:
+    if definition.requires_auth:
         api_key = configuration.get_api_key(provider_id=definition.id)
 
-        if not api_key:
+        if not api_key and not local:
             raise ValueError(f"API ключ для '{definition.id}' не установлен")
 
-        prefix = ""
+        if api_key:
+            prefix = ""
 
-        if definition.auth_prefix:
-            prefix = f"{definition.auth_prefix} "
+            if definition.auth_prefix:
+                prefix = f"{definition.auth_prefix} "
 
-        headers[definition.auth_header or "Authorization"] = f"{prefix}{api_key}"
+            headers[definition.auth_header or "Authorization"] = f"{prefix}{api_key}"
 
     try:
         return await fetch_openai_catalog(base_url=definition.base_url, headers=headers, timeout=timeout)

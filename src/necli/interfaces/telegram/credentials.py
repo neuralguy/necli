@@ -164,10 +164,13 @@ async def key_action_flow(cb, provider_id: str, index: int, action: str, *, serv
         return
 
     if action == "show":
-        await bridge.answer_callback(
-            callback_query=cb,
-            text=credentials[index]["key"],
-            show_alert=True,
+        await show_inline_menu(
+            bridge=bridge,
+            cb=cb,
+            text=f"<code>{escape_html(value=credentials[index]['key'])}</code>",
+            reply_markup=build_inline_keyboard(rows=[
+                back_row(target=f"prka:{provider_id}:{index}:menu", localization=localization),
+            ]),
         )
         return
 

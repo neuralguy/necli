@@ -15,7 +15,7 @@ class OnboardingUi(Protocol):
 
     async def panel_menu(
         self, *, render_fn: Callable[[int], str], hint_text: str,
-        total: int, initial_selected: int = 0,
+        total: int, background_fn: Callable[[int], str], initial_selected: int = 0,
     ) -> int | None:
         """Return the selected panel item or None on cancellation"""
         ...

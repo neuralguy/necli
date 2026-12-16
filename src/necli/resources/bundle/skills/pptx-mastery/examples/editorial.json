@@ -1,0 +1,7 @@
+{"ops":[
+  {"op":"set_slide_background","slide_index":0,"color":"F7F4EE"},
+  {"op":"add_picture","slide_index":0,"image_path":"coast.jpg","name":"Coastal architecture","transform":{"x":7620000,"y":0,"cx":4572000,"cy":6858000}},
+  {"op":"add_text","slide_index":0,"text":"Santorini, Greece","transform":{"x":762000,"y":762000,"cx":5715000,"cy":457200},"style":{"font_size":18,"italic":true,"font_family":"Georgia","color":"155A84"}},
+  {"op":"add_text","slide_index":0,"text":"The shape\nof the sea","transform":{"x":762000,"y":1714500,"cx":6096000,"cy":2571750},"style":{"font_size":68,"font_family":"Georgia","color":"102C42"}},
+  {"op":"add_text","slide_index":0,"text":"Follow the white steps downhill. Each turn frames a smaller piece of the Aegean","transform":{"x":762000,"y":4857750,"cx":5143500,"cy":1333500},"style":{"font_size":21,"color":"243E52"}}
+]}

@@ -1,0 +1,9 @@
+{"ops":[
+  {"op":"add_text","slide_index":0,"text":"Most of the time savings came in May","transform":{"x":666750,"y":457200,"cx":10858500,"cy":876300},"style":{"font_size":38,"bold":true,"color":"152C40"}},
+  {"op":"add_text","slide_index":0,"text":"Median processing time per request, minutes   /   Pilot data (illustrative)","transform":{"x":666750,"y":1333500,"cx":10858500,"cy":571500},"style":{"font_size":18,"color":"445B69"}},
+  {"op":"add_chart","slide_index":0,"kind":"column","categories":["April","May","June"],"series":[{"name":"Minutes","values":[45,21,15],"color":"00766C"}],"legend":false,"data_labels":true,"transform":{"x":762000,"y":2095500,"cx":10668000,"cy":4000500}},
+  {"op":"insert_blank_slide","slide_index":1},
+  {"op":"add_text","slide_index":1,"text":"30 min","transform":{"x":742950,"y":1352550,"cx":10668000,"cy":2362200},"style":{"font_size":112,"bold":true,"color":"00766C"}},
+  {"op":"add_text","slide_index":1,"text":"drop in median processing time","transform":{"x":762000,"y":3486150,"cx":10668000,"cy":1047750},"style":{"font_size":32,"bold":true,"color":"152C40"}},
+  {"op":"add_text","slide_index":1,"text":"April: 45 min   →   June: 15 min   /   Illustrative pilot","transform":{"x":762000,"y":5029200,"cx":10287000,"cy":838200},"style":{"font_size":18,"color":"445B69"}}
+]}

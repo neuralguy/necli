@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from necli.core.models.effects import ArtifactRef, ContextRetention, ResourceEffect, ToolMetrics
 from necli.core.models.mode import AgentMode
@@ -93,6 +93,14 @@ class ToolPolicy:
     delegation: bool = False
 
 
+class ToolArgumentCheck(Protocol):
+    """Check normalized tool arguments without runtime state"""
+
+    def __call__(self, *, args: dict[str, Any]) -> str | None:
+        """Return an error for an invalid argument combination"""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class ToolDescriptor:
     """Describes a tool's neutral semantic contract"""
@@ -104,6 +112,9 @@ class ToolDescriptor:
     category: str
     result_kind: str = "text"
     nonblank_arguments: tuple[str, ...] = ()
+    model_input_schema: Mapping[str, object] | None = None
+    compact_model_schema: bool = False
+    argument_error: ToolArgumentCheck | None = None
 
 
 @dataclass(frozen=True, slots=True)

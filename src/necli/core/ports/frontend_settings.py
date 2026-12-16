@@ -17,7 +17,7 @@ class PermissionSettings(Protocol):
         """Write one scoped permission decision"""
 
     def reset_tool(self, *, tool: str) -> None:
-        """Clear decisions for one tool"""
+        """Reset one tool to confirmation without changing other tools"""
 
     def reset_session(self) -> None:
         """Clear session-scoped decisions"""

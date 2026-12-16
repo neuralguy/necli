@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import httpx
 
 from necli.infrastructure.configuration import paths
-from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.persistence.atomic import atomic_write_json, lock_file
 from necli.infrastructure.persistence.windows_acl import secure_private_path
 from necli.infrastructure.providers.base import normalize_proxy_url
 
@@ -133,7 +133,7 @@ def load_chatgpt_auth(*, provider_id: str = "chatgpt") -> dict[str, Any] | None:
 
 def save_chatgpt_auth(data: dict[str, Any], *, provider_id: str = "chatgpt") -> None:
     """Atomically preserve all accounts while replacing one credential record"""
-    with _AUTH_LOCK:
+    with _AUTH_LOCK, lock_file(path=paths.CHATGPT_AUTH_FILE.with_suffix(suffix=".lock")):
         if os.name == "nt":
             paths.CHATGPT_AUTH_FILE.parent.mkdir(parents=True, exist_ok=True)
             secure_private_path(path=paths.CHATGPT_AUTH_FILE.parent, directory=True)
@@ -153,7 +153,7 @@ def save_chatgpt_auth(data: dict[str, Any], *, provider_id: str = "chatgpt") -> 
 
 def clear_chatgpt_auth(*, provider_id: str = "chatgpt") -> bool:
     """Remove only the selected account without affecting other subscriptions"""
-    with _AUTH_LOCK:
+    with _AUTH_LOCK, lock_file(path=paths.CHATGPT_AUTH_FILE.with_suffix(suffix=".lock")):
         if os.name == "nt" and paths.CHATGPT_AUTH_FILE.exists():
             secure_private_path(path=paths.CHATGPT_AUTH_FILE.parent, directory=True)
             secure_private_path(path=paths.CHATGPT_AUTH_FILE)

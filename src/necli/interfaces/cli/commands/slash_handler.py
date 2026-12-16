@@ -16,6 +16,7 @@ from necli.application.agent.working import finish_working_round
 from necli.application.history_mapper import restore_api_session_history
 from necli.application.prompts.runtime_events import format_runtime_event
 from necli.application.sessions.compression import CompressionService
+from necli.application.sessions.session import Session
 from necli.core.models.agent import UserRequest
 from necli.core.models.streaming import ModelRetryScheduled
 from necli.interfaces.cli.commands.activity_display import _busy
@@ -85,7 +86,7 @@ def _title(state: InteractiveState) -> None:
 async def handle_slash_result(act: SlashResult, state: InteractiveState) -> bool:
     """Dispatch one slash result to the requested state transition"""
 
-    if act.switch_session or act.do_new or act.do_branch or act.do_compress or act.do_reflect:
+    if act.switch_session or act.do_new or act.do_branch or act.do_reflect:
         reset_plan_panel(shell=state.shell, projection=state.projection)
 
     if act.switch_session:
@@ -320,7 +321,7 @@ async def _detach_previous_session_background(state: InteractiveState) -> None:
     finish_working_round(ctx=agent_run.context, force=True, outcome="stopped")
 
 
-async def _handle_switch_session(act: SlashResult, state: InteractiveState, *, history: Literal["ask", "tail"] = "ask") -> None:
+async def _handle_switch_session(act: SlashResult, state: InteractiveState, *, history: Literal["ask", "tail"] = "ask", target: Session | None = None) -> None:
     """Save the current session and activate the requested persisted session"""
     session_id = act.switch_session
 
@@ -352,10 +353,19 @@ async def _handle_switch_session(act: SlashResult, state: InteractiveState, *, h
 
     if agent_run is None:
         raise RuntimeError("Cannot switch sessions without an owned agent run")
-    new_session = await state.frontend_sessions.switch_session(agent_run=agent_run, session_id=session_id)
+    if target is None:
+        new_session = await state.frontend_sessions.switch_session(agent_run=agent_run, session_id=session_id)
+    else:
+        await state.frontend_sessions.activate(agent_run=agent_run, session=target)
+        state.permissions.reset_session()
+        agent_run.context.skills.reset()
+        new_session = target
 
     state._last_compress_round = new_session.compression_round_count
     state.session = new_session
+
+    if target is not None:
+        state.prompt_input.session = new_session
 
     state.pending_context = None
     state.msg_num = new_session.message_count
@@ -426,7 +436,7 @@ async def _apply_compression(*, state: InteractiveState, compressed_text: str, m
     state.msg_num = state.session.message_count
     state._last_compress_round = state.session.compression_round_count
     state._round_compress_rounds = state.session.compression_round_count
-    state.compressed_at = await print_compressed_marker(summary=compressed)
+    await print_compressed_marker(summary=compressed, session=state.session, projection=state.projection)
 
     return compressed
 
@@ -701,11 +711,11 @@ async def _handle_reflect(state: InteractiveState) -> None:
                 shell=state.shell,
                 controller=state.interrupt_controller,
                 diagnostics=state.agent_run.runtime.diagnostics,
-                colors=lambda *, role: t(role=role, settings=state.frontend_services.settings),
             )
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.reflect_failed", message="Reflection failed", error=exc)
-        _print(state, renderable=f"  [{t(role='error')}]{escape(str(exc))}[/{t(role='error')}]")
+        color = t(role="error", settings=state.frontend_services.settings)
+        _print(state=state, renderable=f"  [{color}]{escape(str(exc))}[/{color}]")
     finally:
         if previous_interactions is not None:
             agent_run.interaction_port, agent_context.permission_policy = previous_interactions
@@ -728,38 +738,24 @@ async def _handle_switch_api(act: SlashResult, state: InteractiveState) -> None:
 
     model_id = act.switch_api_model or ""
     _diagnose(state=state, level="info", event_name="terminal.switch_api_start", message="Switching model", provider=provider_id, model=model_id)
-    agent_run = state.agent_run
+    runtime = state.frontend_runtime
 
-    if agent_run is not None:
-        runtime = state.frontend_runtime
+    if runtime is None:
+        raise RuntimeError("Frontend runtime is not composed")
 
-        if runtime is None:
-            raise RuntimeError("Frontend runtime is not composed")
+    provider = state.frontend_services.providers.get_provider(provider_id=provider_id)
+    display_name = model_id
 
-        provider = state.frontend_services.providers.get_provider(provider_id=provider_id)
-        display_name = model_id
+    if provider is not None:
+        selected = next((model for model in provider.models if model.model_id == model_id), None)
 
-        if provider is not None:
-            selected = next((model for model in provider.models if model.model_id == model_id), None)
+        if selected is not None:
+            display_name = selected.display_name
 
-            if selected is not None:
-                display_name = selected.display_name
-
-        await runtime.activate_model(provider_id=provider_id, model_id=model_id, display_name=display_name)
-    if model_id:
-        provider = state.frontend_services.providers.get_provider(provider_id=provider_id)
-        model_info = None
-
-        if provider is not None:
-            model_info = next(
-                (model for model in provider.models if model.model_id == model_id),
-                None,
-            )
-
-        if model_info is not None:
-            state.cur_model = model_info.display_name
-        else:
-            state.cur_model = model_id
+    await runtime.activate_model(provider_id=provider_id, model_id=model_id, display_name=display_name)
+    settings = state.frontend_services.settings
+    settings.set_values(values={"active_api": provider_id, "active_api_model": model_id})
+    state.cur_model = display_name
 
     state._last_compress_round = getattr(
         state, "_last_compress_round", state.session.compression_round_count

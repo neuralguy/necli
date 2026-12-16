@@ -13,8 +13,7 @@ class ApiSession:
 
     def __init__(self, *, provider_id: str, model_id: str, gateway: ModelGateway, read_images: Callable[..., list[dict]] | None = None) -> None:
         """Create application conversation state with its required gateway"""
-        self.provider_id = provider_id
-        self.model_id = model_id
+        self.selection = ModelSelection(provider_id=provider_id, model_id=model_id)
         self.gateway = gateway
         self.read_images = read_images
         self.messages: list = []
@@ -22,11 +21,19 @@ class ApiSession:
         self.image_description_cache: dict[str, str] = {}
 
     @property
+    def provider_id(self) -> str:
+        """Return the provider selected for this conversation"""
+        return self.selection.provider_id
+
+    @property
+    def model_id(self) -> str:
+        """Return the model selected for this conversation"""
+        return self.selection.model_id
+
+    @property
     def capabilities(self) -> ModelCapabilities:
         """Return capabilities from a conversation opened for this selection"""
-        conversation = self.gateway.open(
-            selection=ModelSelection(provider_id=self.provider_id, model_id=self.model_id)
-        )
+        conversation = self.gateway.open(selection=self.selection)
         return conversation.capabilities
 
     def add_user(self, content: str, synthetic: bool = False) -> None:

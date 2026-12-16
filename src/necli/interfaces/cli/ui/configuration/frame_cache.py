@@ -30,6 +30,11 @@ class _FrameSettings:
         self._reads.clear()
         self.source.set_value(key=key, value=value)
 
+    def set_values(self, *, values: dict[str, object]) -> None:
+        """Apply a grouped change and discard any cached reads"""
+        self._reads.clear()
+        self.source.set_values(values=values)
+
     def __getattr__(self, name: str):
         return getattr(self.source, name)
 

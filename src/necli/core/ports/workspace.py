@@ -40,6 +40,9 @@ class WorkspaceProvisioner(Protocol):
                            base_sha: str | None = None) -> WorkspaceLease:
         """Create a dedicated integration branch/worktree, never in the user checkout."""
 
+    def has_snapshot(self, *, working_directory: Path, base_sha: str, snapshot_sha: str) -> bool:
+        """Check whether a previously recorded commit still descends from the execution base"""
+
     def create_integration_review(self, *, source: WorkspaceLease, slot: int) -> WorkspaceLease:
         """Create an independent disposable review tree at the integrated commit."""
 

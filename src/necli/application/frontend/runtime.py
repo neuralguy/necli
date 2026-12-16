@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from asyncio import Lock
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
     )
 
 from necli.core.models.agent import ModelSelection
+from necli.core.models.agent_events import RoundProgressEvent
 from necli.core.models.mode import AgentMode
 from necli.core.ports.model import ModelConversation
 
@@ -25,6 +27,8 @@ class FrontendRuntimeService:
     def __init__(self, *, agent_run: FrontendAgentRun, on_model_changed: ModelChangedCallback | None = None, on_mode_changed: ModeChangedCallback | None = None, invalidate_model_callback: Callable[[], None] | None = None):
         """Store a run and optional change callbacks"""
         self._agent_run = agent_run
+        self._model_change_lock = Lock()
+        self._replacing_conversation = False
         self._on_model_changed = on_model_changed
         self._on_mode_changed = on_mode_changed
         self._invalidate_model_callback = invalidate_model_callback
@@ -56,21 +60,41 @@ class FrontendRuntimeService:
 
     @property
     def turn_active(self) -> bool:
-        """Report whether the conversation is currently reserved for a turn or model change"""
+        """Report whether the conversation is reserved by a turn or model refresh"""
         return self._agent_run.turn_lock.locked()
 
-    async def activate_model(self, *, provider_id: str, model_id: str, display_name: str = ""):
-        """Activate a new model conversation after the active turn releases it"""
+    async def activate_model(self, *, provider_id: str, model_id: str, display_name: str = "") -> ModelConversation:
+        """Switch the live conversation or restore history into a new idle conversation"""
+        run = self._agent_run
         selection = ModelSelection(provider_id=provider_id, model_id=model_id, display_name=display_name)
 
-        async with self._agent_run.turn_lock:
-            previous = self._agent_run.conversation
-            conversation = self._agent_run.runtime.model_gateway.open(selection=selection)
-            await previous.close()
-            self._agent_run.replace_conversation(conversation=conversation)
+        async with self._model_change_lock:
+            if self.turn_active and not self._replacing_conversation:
+                conversation = run.conversation
+                ctx = run.context
+                api_session = ctx.api_session
+                changed_route = (api_session.provider_id, api_session.model_id) != (provider_id, model_id)
 
-            if self._agent_run.session is not None:
-                restore_api_session_history(session=self._agent_run.session, api_session=conversation.session)
+                if changed_route:
+                    api_session.gateway.open(selection=selection)
+                    api_session.selection = selection
+                    ctx.routing_state.clear()
+
+                    if ctx.restart_model_request is not None:
+                        ctx.restart_model_request()
+
+                run.model = selection
+                ctx.event_handler.emit(event=RoundProgressEvent(kind="model", model=self.model_label, provider_id=provider_id))
+            else:
+                async with run.turn_lock:
+                    previous = run.conversation
+                    conversation = run.runtime.model_gateway.open(selection=selection)
+
+                    if run.session is not None:
+                        restore_api_session_history(session=run.session, api_session=conversation.session)
+
+                    await previous.close()
+                    run.replace_conversation(conversation=conversation)
 
             if self._on_model_changed is not None:
                 self._on_model_changed(model_label=self.model_label)
@@ -84,14 +108,19 @@ class FrontendRuntimeService:
             selection = self._agent_run.model
             api_session = previous.session
             self.invalidate_model()
-            await previous.close()
-            conversation = self._agent_run.runtime.model_gateway.open(selection=selection)
-            conversation.session.messages = list(api_session.messages)
-            conversation.session.request_count = api_session.request_count
-            conversation.session.image_description_cache = dict(api_session.image_description_cache)
-            self._agent_run.replace_conversation(conversation=conversation)
-            self._agent_run.model = selection
-            return conversation
+            self._replacing_conversation = True
+
+            try:
+                await previous.close()
+                conversation = self._agent_run.runtime.model_gateway.open(selection=selection)
+                conversation.session.messages = list(api_session.messages)
+                conversation.session.request_count = api_session.request_count
+                conversation.session.image_description_cache = dict(api_session.image_description_cache)
+                self._agent_run.replace_conversation(conversation=conversation)
+                self._agent_run.model = selection
+                return conversation
+            finally:
+                self._replacing_conversation = False
 
     def invalidate_model(self) -> None:
         """Invalidate cached provider instances through the injected callback"""

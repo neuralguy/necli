@@ -11,17 +11,13 @@
 
 ## Features
 
-| Mechanism | How it works |
+| What sets necli apart | Why it matters |
 |---|---|
-| Providers, models, and routers | Connect any provider and model that supports an OpenAI-compatible or Anthropic Messages API, or sign in to multiple ChatGPT accounts via OAuth, each with its own quotas and optional proxy. Routers can combine subscription and API models, try routes in order on failure, run them in parallel and keep the first usable response, or choose a model based on task complexity. |
-| Agent, Plan, and Swarm modes | Agent executes tasks; Plan explores and plans without editing files or running shell commands. Swarm runs Python workflows with task dependencies, up to 100 tasks per run and 30 subagents in parallel. With Git worktree isolation enabled, selected changes are published only after a separate review of the combined result, leaving your checkout untouched. |
-| Automatic review and repair | A separately configured mentor model can review completed work and send it back for fixes, up to a configurable round limit. |
-| Telegram, HTTP server, and one-shot runs | Follow the same terminal session from Telegram or run the bot without a terminal via `necli tg`. Submit tasks and files, see live progress, answer questions, approve actions for chat-started tasks, and receive finished files. Use `necli serve` for an HTTP API with JSON and SSE responses, or `necli run` for one-off headless runs and CI. |
-| Native DOCX tool | Create, inspect, and precisely edit local `.docx` files, including tables, charts, sections, and formulas, without rebuilding the whole document or calling a cloud Office API. |
-| Skills, LSP, MCP, and plugins | Load reusable instructions as needed, connect language servers for diagnostics, and add external MCP tools over stdio or Streamable HTTP. Install plugins from local folders, Git repositories, or configured marketplaces. |
-| Context management | Configure what repeated reads and old tool output to prune from model requests, and when to compress conversation history into a summary. Compression can run manually, automatically, or on the agent's initiative; the original history and active plan are preserved. |
-| Customization | Customize light and dark themes, keyboard shortcuts, the status line, output detail, and interface language. Set your own prompts, subagent roles, tool permissions, and models for helper actions. |
-| Cross-platform support | Run necli on Linux, Windows, and macOS with Python 3.10+. Some optional features, such as shell sandboxing, depend on the platform. |
+| Cross-provider model routing | Put a ChatGPT subscription and API models in the same router. Pick a model by task complexity, reuse the last working route with circular fallback on failures or slow starts, or run candidates in parallel and keep the first usable response. |
+| Swarm with verified handoffs | Define task dependencies in Python and run implementations in separate Git worktrees. Only selected changes are combined and published after a separate verifier checks the combined result. The workflow leaves your checkout untouched. |
+| Automatic review and repair | A separately configured mentor model can review completed work and send it back for fixes, up to a configurable round limit. No need to run each review round by hand. |
+| Native Word editing | Create or update `.docx` files locally, including tables, charts, and formulas. Edit existing content without rebuilding the whole document or calling a cloud Office API. |
+| A live Telegram bridge | The bot shows progress from the running terminal session, not just the final reply. Submit tasks and files from your phone, approve actions for chat-started tasks, and receive the finished files in the same chat. |
 
 ## Install and run
 
@@ -34,6 +30,10 @@ python install.py
 ```
 
 Use `python3 install.py` or `py install.py` if your system uses one of those names for Python. If the installer updates your PATH, open a new terminal. Run `necli cli` from any directory, `necli run "Your task"` for a headless run, or `necli --help` for all commands
+
+On first launch, choose a language and theme. The three built-in themes (`necli`, `moss-paper`, and `observatory`) each offer dark and light variants in `/ui`. Sign in with ChatGPT or add a provider in `/api`, then select a model in `/models`
+
+Ask the agent to design a custom Necli theme, for example: “Make a theme inspired by an old observatory.” The built-in `theme-design` skill creates dark and light variants for the full terminal interface.
 
 ## Documentation
 

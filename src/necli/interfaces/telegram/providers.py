@@ -61,41 +61,19 @@ async def activate_model_runtime(
         model_id=model_id,
         display_name=display_name,
     )
-    services.settings.set_value(key="active_api", value=provider_id)
-    services.settings.set_value(key="active_api_model", value=model_id)
+    services.settings.set_values(values={"active_api": provider_id, "active_api_model": model_id})
 
 
 async def request_model_switch(*, cb, provider_id: str, model_id: str, display_name: str, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization, render: Callable[[], Awaitable[None]]) -> None:
-    """Accept the latest model choice and apply it at the next conversation boundary"""
-    previous = state.model_switch
-
-    if previous is not None and not previous.done():
-        previous.cancel()
-
-    if not services.runtime.turn_active:
-        try:
-            await activate_model_runtime(provider_id=provider_id, model_id=model_id, display_name=display_name, services=services)
-        except Exception as error:
-            state.diagnostics.record(level="warning", event_name="telegram_model_switch_failed", message=str(error), values={"exception": error})
-            await bridge.answer_callback(callback_query=cb, text=f"{localization.t(key='common.error')}: {error}", show_alert=True)
-        else:
-            await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.model_chosen", name=display_name))
-            await render()
-
-        return
-
-    async def apply() -> None:
-        """Report the outcome of the queued switch without overwriting the current menu"""
-        try:
-            await activate_model_runtime(provider_id=provider_id, model_id=model_id, display_name=display_name, services=services)
-        except Exception as error:
-            state.diagnostics.record(level="warning", event_name="telegram_model_switch_failed", message=str(error), values={"exception": error})
-            await bridge.send_immediate(text=escape_html(value=f"{localization.t(key='common.error')}: {error}"))
-        else:
-            await bridge.send_immediate(text=escape_html(value=localization.t(key="tgm.model_chosen", name=display_name)))
-
-    state.model_switch = state.spawn(coro=apply())
-    await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.model_switch_pending"), show_alert=True)
+    """Apply the model choice and acknowledge it in the current menu"""
+    try:
+        await activate_model_runtime(provider_id=provider_id, model_id=model_id, display_name=display_name, services=services)
+    except Exception as error:
+        state.diagnostics.record(level="warning", event_name="telegram_model_switch_failed", message=str(error), values={"exception": error})
+        await bridge.answer_callback(callback_query=cb, text=f"{localization.t(key='common.error')}: {error}", show_alert=True)
+    else:
+        await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.model_chosen", name=display_name))
+        await render()
 
 
 async def show_providers(

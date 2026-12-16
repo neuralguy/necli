@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 class SlashResult:
     """Store state transitions requested by one slash command"""
 
-    plugin_prompt: str | None = None
+    skill_prompt: str | None = None
     do_new: bool = False
     delete_current: bool = False
     do_branch: bool = False

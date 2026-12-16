@@ -17,7 +17,7 @@ class SessionRepository(Protocol):
         """Estimate stored history bytes without loading message contents"""
         ...
 
-    def save(self, snapshot: SessionSnapshot) -> SessionSnapshot | None:
+    def save(self, *, snapshot: SessionSnapshot) -> SessionSnapshot | None:
         """Persists a snapshot"""
         ...
 
@@ -25,8 +25,8 @@ class SessionRepository(Protocol):
         """Read one immutable archived payload without caching it"""
         ...
 
-    def archive_payload(self, *, session_id: str, payload: dict) -> str:
-        """Durably store one immutable payload and return its address"""
+    def archive_payloads(self, *, session_id: str, payloads: tuple[dict, ...]) -> tuple[str, ...]:
+        """Durably store immutable payloads and return their addresses in order"""
         ...
 
     def append_events(self, *, session_id: str, events: tuple[dict, ...]) -> int:

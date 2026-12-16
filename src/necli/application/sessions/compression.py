@@ -30,6 +30,8 @@ class CompressionService:
         elif session.legacy_compression_summary:
             parts.append(f"SUMMARY:\n{session.legacy_compression_summary}")
 
+        paths: dict[str, None] = {}
+
         for message in session.messages[start:end]:
             if message.role not in ("user", "assistant"):
                 continue
@@ -39,12 +41,20 @@ class CompressionService:
             if message.role == "user":
                 label = "USER"
 
+                for attachment in message.attachments:
+                    if attachment.get("path"):
+                        paths[attachment["path"]] = None
+
             parts.append(f"{label}:\n{message.content}")
 
         text = "\n\n---\n\n".join(parts)
 
         if len(text) > 150_000:
             text = text[:75_000] + "\n\n[... middle truncated ...]\n\n" + text[-75_000:]
+
+        if paths:
+            uploaded_files = "\n".join(f"- {path}" for path in paths)
+            text = f"{text}\n\n## Attached files\n{uploaded_files}"
 
         return text
 

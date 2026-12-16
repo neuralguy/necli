@@ -110,8 +110,7 @@ async def resolve_startup(*, model, workdir, api_provider, console, lifecycle, b
             console.print(f"[{t(role='error', settings=bootstrap.settings)}]{localize(key='boot.no_models_for', name=api_provider)}[/{t(role='error', settings=bootstrap.settings)}]")
             return None
 
-        settings.set_value(key="active_api", value=api_provider)
-        settings.set_value(key="active_api_model", value=api_model)
+        settings.set_values(values={"active_api": api_provider, "active_api_model": api_model})
 
     if needs_onboarding(settings=settings):
         if not await run_onboarding_async(providers=bootstrap.providers, settings=settings, ui=onboarding_ui):
@@ -268,7 +267,7 @@ def initialize_state(*, model, workdir, resume, console, lifecycle, bootstrap: T
             """Reject switching while the terminal has active or queued submissions"""
             queue = getattr(state, "agent_queue", None)
 
-            if queue is not None and queue.busy:
+            if queue is not None and (queue.busy or queue.pending):
                 return False
 
             return frontend_can_switch()

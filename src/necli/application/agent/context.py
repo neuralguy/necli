@@ -55,6 +55,7 @@ class AgentContext:
     tool_cancel_scope: CancellationSource | None = None
     api_session: ApiSession | None = None
     conversation: ModelConversation | None = None
+    restart_model_request: Callable[[], None] | None = None
     result_cache: ResultCachePort | None = None
     tool_catalog: ToolCatalog | None = None
     tool_executor: ToolExecutor | None = None

@@ -5,7 +5,10 @@ from collections.abc import Awaitable, Callable
 from necli.application.frontend.dependencies import FrontendServices
 from necli.core.ports.user_prompts import UserPromptRepository
 from necli.interfaces.cli.commands.menus._style import card_menu
-from necli.interfaces.cli.commands.menus.display import full_blocks_interactive, toggle_patch_diff
+from necli.interfaces.cli.commands.menus.display import (
+    full_blocks_interactive,
+    patch_diff_interactive,
+)
 from necli.interfaces.cli.commands.menus.helpers import helpers_interactive
 from necli.interfaces.cli.commands.menus.keybinds import keybinds_interactive
 from necli.interfaces.cli.commands.menus.lang import lang_interactive
@@ -51,7 +54,7 @@ async def _open_action(
     elif action == "display_blocks":
         await full_blocks_interactive(services=services, ui=ui, shell=shell)
     elif action == "patch_diff":
-        toggle_patch_diff(services=services)
+        await patch_diff_interactive(ui=ui, shell=shell)
     elif action == "themes":
         await themes_interactive(services=services, ui=ui, shell=shell)
     elif action == "statusline":
@@ -86,7 +89,6 @@ async def settings_interactive(
         ("notifications", "notifications.title", "help.notifications"),
         ("display_blocks", "display.title", "display.hint"),
         ("patch_diff", "display.patch_diff", "display.patch_diff_hint"),
-        ("keybinds", "keybinds.title", "help.keybinds"),
     )
 
     cursor = 0
@@ -97,7 +99,7 @@ async def settings_interactive(
         else:
             notifications_label = "notifications.off"
 
-        if services.settings.get(key="diff.mode", default="inline") == "inline":
+        if ui.settings.get(key="diff.mode") == "inline":
             diff_label = "display.diff_inline"
         else:
             diff_label = "display.diff_side_by_side"

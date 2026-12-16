@@ -4,6 +4,36 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [3.44.0] — 2026-12-16
+
+### Added
+
+- Native PowerPoint creation, editing, inspection and validation, with editable charts, tables, connectors, speaker notes, PNG and SVG previews, and PDF export through LibreOffice. The bundled `pptx-mastery` skill includes design guides and editable examples
+- DOCX and PPTX tools can create files from JSON and export existing documents to JSON. Word editing now supports individual table cells, cell margins and spacing, and more chart options
+- Telegram private topics keep sessions and controls separate in both the terminal bridge and standalone mode. Task cards show live worker activity and tool history, and let users export the session
+- Telegram accepts prompt files in `.txt` format and can send local files by path. Attachments are stored with the session
+- Swarm workflows support structured worker responses validated against JSON Schema and reuse of completed task results
+- MCP tool search, the Copper Tide theme, configurable highlighting of changes within patch lines, and SubQ key management under `/helpers`
+
+### Changed
+
+- **Session retention:** startup cleanup removes sessions older than 14 days except pinned sessions and the 100 most recent. Pin older conversations with Ctrl+P in `/sessions` to keep them
+- Sequential routers accept a single route and support configurable retry rounds and pauses. The default remains one pass
+- `/api` lists OpenAI first and loads models automatically when a new provider exposes a model catalog
+- Swarm delegates multi-part work to workers and returns the workflow's result directly to the coordinator
+- Telegram uses rich task messages and the global proxy, reconnecting when the proxy changes
+
+### Fixed
+
+- Preserved system instructions in headless runs and isolated active settings across instances
+- Fixed model switching during active work, router menu lockups and status display for signed-out ChatGPT accounts
+- Fixed terminal stalls while saving compressed history, background command timers and the first-run theme preview
+- Fixed Telegram session history, voice transcription, file previews and final replies when the agent completes without a `finish` call
+
+### Removed
+
+- Removed the `theme-check` command and the dedicated `jev` selector. Automatic routers can use a helper or a selected decision model
+
 ## [3.43.0] — 2026-11-30
 
 ### Added

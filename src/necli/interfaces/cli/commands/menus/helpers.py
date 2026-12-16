@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from necli.application.frontend.dependencies import FrontendServices
 from necli.application.model_routes import ModelRouteResolver
 from necli.core.models.providers import ModelConfigurationView
+from necli.core.ports.decisions import SUBQ_API_KEY_SETTING
 from necli.interfaces.cli.commands.menus._style import card_menu
 from necli.interfaces.cli.ui import overlays
 from necli.interfaces.cli.ui.dependencies import UiDependencies
@@ -197,18 +198,23 @@ async def helpers_interactive(*, services: FrontendServices, ui: UiDependencies,
                 }
             )
 
-        transcription_key_index = len(items)
-        transcription_key = services.settings.get(key="groq_transcription_api_key", default="")
-        status = "helpers.transcription_unset"
+        credential_start = len(items)
+        credentials = (
+            ("transcription", "groq_transcription_api_key"),
+            ("subq", SUBQ_API_KEY_SETTING),
+        )
 
-        if transcription_key:
-            status = "helpers.transcription_configured"
+        for name, setting in credentials:
+            status = "helpers.api_key_unset"
 
-        items.append({
-            "label": tr(key="helpers.transcription"),
-            "hint": tr(key="helpers.transcription_hint"),
-            "badge": tr(key=status),
-        })
+            if services.settings.get(key=setting, default=""):
+                status = "helpers.api_key_configured"
+
+            items.append({
+                "label": tr(key=f"helpers.{name}"),
+                "hint": tr(key=f"helpers.{name}_hint"),
+                "badge": tr(key=status),
+            })
 
         choice = await card_menu(
             current=cursor,
@@ -231,15 +237,15 @@ async def helpers_interactive(*, services: FrontendServices, ui: UiDependencies,
             await _choose_route(services=services, kind="image", ui=ui, shell=shell)
         elif choice == 2:
             await _choose_image_mode(services=services, ui=ui, shell=shell)
-        elif choice == transcription_key_index:
-            value = await overlays.ask_text(label=tr(key="helpers.transcription_key"), password=True, ui=ui, shell=shell)
+        elif choice >= credential_start:
+            name, setting = credentials[choice - credential_start]
+            value = await overlays.ask_text(label=tr(key=f"helpers.{name}_key"), password=True, ui=ui, shell=shell)
+            value = (value or "").strip()
 
-            if value is not None and value.strip():
-                value = value.strip()
-
+            if value:
                 if value.casefold() == "off":
                     value = ""
 
-                services.settings.set_value(key="groq_transcription_api_key", value=value)
+                services.settings.set_value(key=setting, value=value)
         else:
             await _choose_action_route(services=services, action=HELPER_ACTIONS[choice - 3], ui=ui, shell=shell)

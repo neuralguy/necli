@@ -68,6 +68,10 @@ State the overall task and the current focus.
 
 Describe the current implementation state in detail. Use specific subheadings or bullets for important files or subsystems, preserving ownership, call paths, data flow, interfaces, and dependencies established during the session. Distinguish implemented behavior from proposals, partial work, and unverified assumptions
 
+## Attached files
+
+When the source lists files supplied by the user, preserve each exact path in this separate section. Retain paths from the previous summary as well. Deduplicate identical paths, do not include file contents, and omit this section if there are no attachment paths
+
 ## Rules / constraints
 
 Preserve project rules and user-specific coding constraints that materially affect future work.

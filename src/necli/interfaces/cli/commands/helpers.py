@@ -294,7 +294,7 @@ async def _run_with_interrupt(
     coroutine: Awaitable[Any],
     session: Session,
     agent_context: AgentContext | None = None,
-    *, session_service: FrontendSessionService, shell: Shell | None, colors: Callable[..., str], controller: InterruptController, diagnostics: DiagnosticSink,
+    *, session_service: FrontendSessionService, shell: Shell | None, controller: InterruptController, diagnostics: DiagnosticSink,
 ) -> tuple[float, bool]:
     """Run one agent task with Ctrl+C escalation and session persistence"""
     started = time.monotonic()
@@ -305,51 +305,23 @@ async def _run_with_interrupt(
         invalidate = shell.invalidate
 
     controller.begin(task=task, context=agent_context, invalidate=invalidate, diagnostics=diagnostics)
-    cancelled = False
 
     try:
         try:
             await task
-        except asyncio.CancelledError:
-            if controller.level == 0:
-                raise
-        except Exception:
+        except (asyncio.CancelledError, Exception):
             if controller.level == 0:
                 raise
         finally:
             controller.end(task=task)
-
-        cancelled = controller.level > 0
-        duration = time.monotonic() - started
-        await asyncio.to_thread(session_service.save, session=session)
-        return duration, cancelled
-    except (BrokenPipeError, ConnectionError, OSError):
-        controller.end(task=task)
-
-        if not cancelled:
-            _notice(
-                shell=shell, markup=(
-                    f"\n  [{colors(role='error')}]{current_ui_settings().get(key='symbols.error')} API connection error"
-                    f"[/{colors(role='error')}]"
-                )
-            )
-
+    except Exception:
         await asyncio.to_thread(session_service.save, session=session)
         raise
-    except Exception as exc:
-        controller.end(task=task)
-        _diagnose(diagnostics=diagnostics, event_name="terminal.agent_run_failed", error=exc, level="error")
 
-        if not cancelled:
-            _notice(
-                shell=shell, markup=(
-                    f"\n  [{colors(role='error')}]{current_ui_settings().get(key='symbols.error')} {escape(str(exc))}"
-                    f"[/{colors(role='error')}]"
-                )
-            )
-
-        await asyncio.to_thread(session_service.save, session=session)
-        raise
+    cancelled = controller.level > 0
+    duration = time.monotonic() - started
+    await asyncio.to_thread(session_service.save, session=session)
+    return duration, cancelled
 
 
 def _resolve_or_exit(

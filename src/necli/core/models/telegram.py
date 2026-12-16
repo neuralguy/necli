@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -31,13 +32,19 @@ class TelegramPoolEntry:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class IncomingDocument:
-    """Carry an uploaded file's extracted text or model-ready image"""
+class IncomingAttachment:
+    """Identify a Telegram file already saved in the receiving session"""
 
+    path: Path
     name: str
-    text: str = ""
-    image: bytes | None = None
-    image_suffix: str = ""
+    is_image: bool = False
+
+    def to_history(self) -> dict:
+        """Store a photo or file reference without embedding its contents"""
+        if self.is_image:
+            return {"name": self.name, "path": str(self.path), "is_image": True}
+
+        return {"name": self.name, "path": str(self.path), "uploaded_file": True}
 
 
 @dataclass(slots=True)
@@ -48,6 +55,5 @@ class IncomingMessage:
     chat_id: int
     user_id: int
     username: str
-    images: list[bytes] = field(default_factory=list)
     message_id: int | None = None
-    documents: tuple[IncomingDocument, ...] = ()
+    attachments: tuple[IncomingAttachment, ...] = ()

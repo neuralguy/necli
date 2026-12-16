@@ -6,8 +6,29 @@ import os
 import stat
 import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
+
+@contextlib.contextmanager
+def lock_file(*, path: Path) -> Iterator[None]:
+    """Serialize writers across processes using a stable lock file"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    with path.open(mode="a+b") as stream:
+        if os.name == "nt":
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+
+        yield
 
 
 def sync_directory(*, directory: Path) -> None:

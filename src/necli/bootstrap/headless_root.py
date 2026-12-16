@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 
@@ -31,7 +32,6 @@ from necli.core.models.mode import AgentMode
 from necli.core.models.prompts import PromptTemplates
 from necli.core.ports.events import NullEventSink
 from necli.core.ports.settings import SettingsPort
-from necli.infrastructure.configuration.frontend import PermissionSettingsAdapter
 from necli.infrastructure.configuration.paths import (
     APIS_FILE,
     BASE_DIR,
@@ -40,6 +40,7 @@ from necli.infrastructure.configuration.paths import (
     USER_PROMPTS_DIR,
     resource_path,
 )
+from necli.infrastructure.configuration.permissions import PermissionSettingsAdapter
 from necli.infrastructure.configuration.settings import SettingsAdapter
 from necli.infrastructure.filesystem.images import read_images
 from necli.infrastructure.filesystem.watcher import WorkspaceFileStateReader
@@ -48,6 +49,7 @@ from necli.infrastructure.persistence.user_prompts import FileUserPromptReposito
 from necli.infrastructure.providers.config import ApiConfiguration
 from necli.infrastructure.providers.model_gateway import ProviderModelGateway
 from necli.infrastructure.providers.pricing import FrontendModelStatistics
+from necli.infrastructure.providers.subq import SubQDecisionService
 from necli.infrastructure.session.notes import FileSessionNotesRepository
 from necli.infrastructure.session.token_counter import LocalTokenCounter
 from necli.infrastructure.skills.filesystem import FilesystemSkillRepository
@@ -111,7 +113,7 @@ def create_runtime_composition(*, settings: SettingsPort) -> RuntimeComposition:
     ))
     assembler_factory = partial(
         create_prompt_context_assembler, settings=settings, user_prompts=user_prompts,
-        skills=skills, integrations=lifecycle.integrations, tool_catalog=catalog,
+        skills=skills,
     )
     routes = create_model_route_resolver(settings=settings, providers=providers)
 
@@ -155,7 +157,7 @@ def create_runtime_composition(*, settings: SettingsPort) -> RuntimeComposition:
     runtime = AgentRuntime(
         model_gateway=ApplicationModelGateway(gateway=gateway, invoker_factory=make_invoker, schema_provider=model_tool_schemas),
         background=background, event_sink=events, tool_catalog=catalog, tool_executor=baseline_executor,
-        diagnostics=diagnostics, telemetry=telemetry,
+        diagnostics=diagnostics, telemetry=telemetry, decisions=SubQDecisionService(settings=settings),
     )
     subagent_dependencies = dict(
         registry=registry, settings=settings, hooks=hooks, diagnostics=diagnostics,
@@ -189,8 +191,20 @@ def create_runtime_composition(*, settings: SettingsPort) -> RuntimeComposition:
 def build_headless_invocation() -> HeadlessInvocation:
     """Construct a headless run with production adapters and no terminal frontend"""
     settings_overrides: dict[str, object] = {}
-    composition = create_runtime_composition(settings=SettingsAdapter(overrides=settings_overrides))
-    composition.lifecycle.initialize_data()
+    composition = create_runtime_composition(settings=SettingsAdapter.for_invocation(overrides=settings_overrides))
+    lifecycle = composition.lifecycle
+    lifecycle.initialize_data()
+
+    @asynccontextmanager
+    async def open_runtime():
+        """Keep integrations and shared runtime resources alive for one headless invocation"""
+        try:
+            lifecycle.attach_runtime(runtime=composition.container.runtime)
+            await lifecycle.start(monitor_stalls=False)
+            yield
+        finally:
+            await lifecycle.close()
+
     return HeadlessInvocation(
         services=HeadlessRunDependencies(
             providers=composition.provider_bundle.providers, settings=composition.settings,
@@ -201,6 +215,7 @@ def build_headless_invocation() -> HeadlessInvocation:
             model_id=composition.settings.get(key="active_api_model", default=""),
         ),
         permissions=composition.permissions,
+        open_runtime=open_runtime,
     )
 
 

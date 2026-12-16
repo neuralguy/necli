@@ -138,9 +138,11 @@ class ModelInvocationService:
         if tool_results is None:
             transcript_user(sink=self._diagnostics, payload=text or "", request_id=request_id)
 
-        selected_model = model or session.model_id
-        conversation = session.gateway.open(selection=ModelSelection(provider_id=session.provider_id, model_id=selected_model))
-        emit(sink=self._diagnostics, level="info", event_name="api.request.start", values={"provider": session.provider_id, "model": selected_model, "request": request_id, "preview": (text or "")[:2000]})
+        selection = session.selection
+        provider_id = selection.provider_id
+        selected_model = model or selection.model_id
+        conversation = session.gateway.open(selection=ModelSelection(provider_id=provider_id, model_id=selected_model))
+        emit(sink=self._diagnostics, level="info", event_name="api.request.start", values={"provider": provider_id, "model": selected_model, "request": request_id, "preview": (text or "")[:2000]})
         description_block = ""
         images = [str(object=Path(path)) for path in images or []]
 
@@ -315,7 +317,8 @@ class ModelInvocationService:
 
         except asyncio.CancelledError:
             partial = self._sanitize(text=raw_text).strip()
-            if partial:
+
+            if partial and session.selection is selection:
                 session.add_assistant(content=partial)
                 session.add_user(
                     content=format_runtime_event("response_interrupted", "Interrupted by user"),
@@ -335,7 +338,7 @@ class ModelInvocationService:
         reasoning = str(result.get("reasoning_content", reasoning))
         session.add_assistant(content=self._sanitize(text=raw_text), tool_calls=result.get("tool_calls") or None, reasoning_content=reasoning)
         usage = result.get("usage") or {}
-        transcript_agent(sink=self._diagnostics, payload=raw_text, cache_tokens=int(usage.get("cache_read") or 0), input_tokens=int(usage.get("input") or 0), tools_num=len(result.get("tool_calls") or []), request_id=request_id, provider=session.provider_id, model=selected_model)
+        transcript_agent(sink=self._diagnostics, payload=raw_text, cache_tokens=int(usage.get("cache_read") or 0), input_tokens=int(usage.get("input") or 0), tools_num=len(result.get("tool_calls") or []), request_id=request_id, provider=provider_id, model=selected_model)
 
         result.setdefault("text", raw_text)
         result.setdefault("raw_text", raw_text)
@@ -345,7 +348,7 @@ class ModelInvocationService:
         result.setdefault("finish_reason", None)
         result.setdefault("stream_incomplete", False)
         result["autoprune"] = prune_stats.get("features", {})
-        emit(sink=self._diagnostics, level="info", event_name="api.request.complete", values={"provider": session.provider_id, "model": selected_model, "request": request_id})
+        emit(sink=self._diagnostics, level="info", event_name="api.request.complete", values={"provider": provider_id, "model": selected_model, "request": request_id})
         return result
 
 
@@ -361,7 +364,7 @@ class ApplicationModelConversation:
     @property
     def selection(self) -> ModelSelection:
         """Return the selection owned by application conversation state"""
-        return ModelSelection(provider_id=self._session.provider_id, model_id=self._session.model_id, display_name=self._session.model_id)
+        return self._session.selection
 
     @property
     def capabilities(self):
@@ -527,6 +530,7 @@ class ApplicationModelGateway:
     def open(self, *, selection: ModelSelection) -> ApplicationModelConversation:
         """Create application conversation state for the selected model"""
         session = ApiSession(provider_id=selection.provider_id, model_id=selection.model_id, gateway=self.gateway)
+        session.selection = selection
         return ApplicationModelConversation(session=session, invoker=self._invoker_factory(session=session), schema_provider=self._schema_provider)
 
     async def close(self) -> None:

@@ -1,16 +1,16 @@
 import asyncio
 from datetime import datetime
 from pathlib import Path
-from uuid import uuid4
 
 from rich.text import Text
 
 from necli.application.agent.context import get_current_context, set_current_context
 from necli.application.agent.lifecycle_operations import partition_background_results
 from necli.application.agent.requests import AgentRunRequest
-from necli.application.attachment_context import append_attachment_context
+from necli.application.agent.working import finish_working_round
+from necli.application.attachment_context import append_attachment_context, sync_image_descriptions
 from necli.core.models.agent import AgentMode, UserRequest
-from necli.core.models.telegram import IncomingDocument
+from necli.core.models.telegram import IncomingAttachment
 from necli.core.ports.events import CompositeEventSink
 from necli.interfaces.cli.commands.activity_display import (
     _diagnose,
@@ -20,7 +20,8 @@ from necli.interfaces.cli.commands.activity_display import (
     _turn_paused_for_background,
 )
 from necli.interfaces.cli.commands.agent_presentation import create_run_presenter
-from necli.interfaces.cli.commands.git_status import build_status_line
+from necli.interfaces.cli.commands.definitions.contracts import SlashResult
+from necli.interfaces.cli.commands.event_queue import _queue_background_resume
 from necli.interfaces.cli.commands.helpers import _print_response_separator, _run_with_interrupt
 from necli.interfaces.cli.commands.maintenance_tasks import (
     _apply_pending_round_compress,
@@ -30,14 +31,13 @@ from necli.interfaces.cli.commands.maintenance_tasks import (
 )
 from necli.interfaces.cli.commands.mentor import MentorEvaluation
 from necli.interfaces.cli.commands.mentor_review import _evaluate_completed_mentor
+from necli.interfaces.cli.commands.slash_handler import _handle_switch_session
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.ui.agent.projection_context import use_cli_projection
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
 from necli.interfaces.cli.ui.file_context import expand_at_references
-from necli.interfaces.cli.ui.submissions import SUBMIT_BG_RESUME
 from necli.interfaces.cli.ui.terminal_title import set_session_terminal_title
 from necli.interfaces.shared.localization import Localization
-from necli.interfaces.shared.telegram_documents import save_telegram_documents
 
 
 async def _save_image_descriptions(*, state: InteractiveState) -> None:
@@ -47,20 +47,7 @@ async def _save_image_descriptions(*, state: InteractiveState) -> None:
     if api_sess is None:
         return
 
-    descriptions_updated = False
-
-    for message in state.session.active_messages:
-        for attachment in message.attachments:
-            if not attachment.get("is_image"):
-                continue
-
-            description = api_sess.image_description_cache.get(attachment.get("path", ""))
-
-            if description and attachment.get("description") != description:
-                attachment["description"] = description
-                descriptions_updated = True
-
-    if descriptions_updated:
+    if sync_image_descriptions(messages=state.session.active_messages, descriptions=api_sess.image_description_cache):
         await asyncio.to_thread(state.frontend_services.sessions.save, session=state.session)
 
 
@@ -69,8 +56,7 @@ async def _run_turn(
     texts: list[str],
     tg_bridge,
     from_telegram: bool = False,
-    images: list[bytes] | None = None,
-    documents: tuple[IncomingDocument, ...] = (),
+    attachments: tuple[IncomingAttachment, ...] = (),
 ) -> None:
     """Execute one queued user turn and present its output through active sinks"""
     await _apply_pending_round_compress(state=state)
@@ -81,7 +67,6 @@ async def _run_turn(
     except Exception as exc:
         _diagnose(state=state, level="debug", event_name="terminal.mascot_start_failed", message="Mascot start hook failed", error=exc)
 
-    status = build_status_line(state=state)
     submitted_at = datetime.now().strftime("%H:%M:%S")
 
     input_prefix = ""
@@ -92,8 +77,22 @@ async def _run_turn(
     user = "\n".join(texts)
     preview = user
 
-    if not preview and documents:
-        preview = ", ".join(document.name for document in documents)
+    if not preview and attachments:
+        preview = ", ".join(attachment.name for attachment in attachments)
+
+    topics = None
+
+    if from_telegram and tg_bridge is not None:
+        topics = tg_bridge.topics
+
+    if topics is not None:
+        thread = topics.thread.get()
+
+        async with topics.lock:
+            target = topics.prepare(thread=thread, preview=preview)
+
+        if target.id != state.session.id:
+            await _handle_switch_session(act=SlashResult(switch_session=target.id), state=state, history="tail", target=target)
 
     if user:
         for text in texts:
@@ -128,26 +127,19 @@ async def _run_turn(
     state.msg_num += 1
     _maybe_launch_recap(state=state)
 
-    if images:
-        session_images = state.frontend_services.sessions.location(session=state.session, create=True) / "telegram_images"
-        session_images.mkdir(parents=True, exist_ok=True)
-        message_images = []
-
-        for image in images:
-            image_path = session_images / f"{uuid4()}.jpg"
-            image_path.write_bytes(data=image)
-            message_images.append(image_path)
-    elif documents:
-        message_images = []
+    if from_telegram:
+        message_images = [attachment.path for attachment in attachments if attachment.is_image]
     else:
         message_images = state.prompt_input.get_and_clear_images()
 
-    if state.session.message_count == 0:
+    first_message = state.session.message_count == 0
+
+    if first_message and topics is None:
         state.frontend_services.sessions.rename(session=state.session, user_text=preview)
 
-    attachments = []
+    references = [attachment.to_history() for attachment in attachments]
 
-    if message_images:
+    if message_images and not from_telegram:
         session_images = state.frontend_services.sessions.location(session=state.session, create=True) / "clipboard_images"
         fixed_images = []
 
@@ -155,26 +147,21 @@ async def _run_turn(
             image_path = Path(image_path)
             candidate = session_images / image_path.name
 
-            if not images and candidate.exists():
+            if candidate.exists():
                 fixed_images.append(candidate)
             else:
                 fixed_images.append(image_path)
 
         message_images = fixed_images
-        attachments = [
+        references.extend(
             {"path": str(image_path), "name": image_path.name, "mime": f"image/{image_path.suffix.lstrip('.').replace('jpg', 'jpeg')}", "is_image": True}
             for image_path in message_images
-        ]
-
-    if documents:
-        uploaded, document_paths = save_telegram_documents(
-            documents=documents,
-            directory=state.frontend_services.sessions.location(session=state.session, create=True) / "telegram_images",
         )
-        attachments.extend(uploaded)
-        message_images.extend(document_paths)
 
-    user_message = state.session.add_user_message(content=user, model=state.cur_model, attachments=attachments)
+    user_message = state.session.add_user_message(content=user, model=state.cur_model, attachments=references)
+
+    if first_message and topics is not None:
+        await topics.name_first_turn(thread=thread, session=state.session, preview=preview)
 
     try:
         set_session_terminal_title(session=state.session, localization=Localization(settings=state.frontend_services.settings), diagnostics=state.agent_run.runtime.diagnostics)
@@ -188,12 +175,12 @@ async def _run_turn(
         set_current_context(context=context)
         state.projection.context = context
         state.projection.session = state.session
-        state.projection.render_store.add_user(text=preview, status=status, time_str=submitted_at)
+        state.projection.render_store.add_user(text=preview, time_str=submitted_at)
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.render_user_failed", message="Rendering user message failed", error=exc)
 
     _refresh_status(state=state)
-    agent_message = append_attachment_context(text=user, attachments=attachments)
+    agent_message = append_attachment_context(text=user, attachments=references)
     runtime_events = []
     background_notifications = []
 
@@ -221,7 +208,11 @@ async def _run_turn(
     sinks = [presenter]
 
     if tg_bridge is not None and tg_bridge.is_running:
-        tg_bridge.begin_turn()
+        if from_telegram:
+            tg_bridge.begin_turn()
+        else:
+            await tg_bridge.begin_terminal_turn(session=state.session, preview=preview)
+
         await tg_bridge.begin_user_task(text=preview, session=state.session, message_id=user_message.id, model=state.agent_run.model)
 
         if state.telegram_events is None:
@@ -231,20 +222,14 @@ async def _run_turn(
     event_sink = CompositeEventSink(sinks=sinks)
     agent_run = state.agent_run
 
-    if state.telegram_interactions is not None:
-        if from_telegram:
-            agent_run.interaction_port, agent_run.context.permission_policy = state.telegram_interactions()
-        else:
-            agent_run.interaction_port = state.interaction_port
-            agent_run.context.permission_policy = state.permission_policy
+    if from_telegram and state.telegram_interactions is not None:
+        agent_run.interaction_port, agent_run.context.permission_policy = state.telegram_interactions()
+    else:
+        agent_run.interaction_port = state.interaction_port
+        agent_run.context.permission_policy = state.permission_policy
 
     agent_run.replace_session(session=state.session)
     agent_run.mode = AgentMode(state.mode_state["mode"])
-    agent_run.model = agent_run.model.__class__(
-        provider_id=agent_run.model.provider_id,
-        model_id=agent_run.model.model_id,
-        display_name=state.cur_model,
-    )
     coro = agent_run.execute(
         request=AgentRunRequest(
             request=UserRequest(text=agent_message, images=tuple(message_images or ())),
@@ -257,10 +242,11 @@ async def _run_turn(
         )
     )
     cancelled = False
+    turn_failed = False
 
     try:
         with use_cli_projection(projection=state.projection):
-            state.last_elapsed, cancelled = await _run_with_interrupt(coroutine=coro, session=state.session, agent_context=agent_run.context, session_service=state.frontend_services.sessions, shell=state.shell, controller=state.interrupt_controller, diagnostics=state.agent_run.runtime.diagnostics, colors=lambda *, role: theme_color(role=role, settings=state.frontend_services.settings))
+            state.last_elapsed, cancelled = await _run_with_interrupt(coroutine=coro, session=state.session, agent_context=agent_run.context, session_service=state.frontend_services.sessions, shell=state.shell, controller=state.interrupt_controller, diagnostics=state.agent_run.runtime.diagnostics)
 
         if cancelled:
             state.background_resume_blocked = True
@@ -278,11 +264,8 @@ async def _run_turn(
         if not cancelled:
             await _evaluate_completed_mentor(state=state, continue_work=_continue_mentor_work)
 
-        if not cancelled and not state.background_resume_blocked and state.agent_run.runtime.background.has_pending_finished():
-            shell = state.shell
-
-            if shell is not None:
-                shell.submissions.put_nowait(item=(SUBMIT_BG_RESUME, None))
+        if not cancelled:
+            _queue_background_resume(state=state)
 
         try:
             if state.mascot_hooks is not None:
@@ -290,6 +273,7 @@ async def _run_turn(
         except Exception as exc:
             _diagnose(state=state, level="debug", event_name="terminal.mascot_done_failed", message="Mascot done hook failed", error=exc)
     except Exception as exc:
+        turn_failed = True
         _set_activity_status(state=state, status="idle")
         _diagnose(state=state, level="error", event_name="terminal.turn_failed", message="Interactive turn failed", error=exc)
 
@@ -300,14 +284,17 @@ async def _run_turn(
             state.shell.print_block(renderable=Text(f"Agent error: {type(exc).__name__}: {exc}", style=theme_color(role="error", settings=state.frontend_services.settings)))
     finally:
         if tg_bridge is not None and tg_bridge.is_running:
-            await tg_bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled))
+            await tg_bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled or turn_failed))
 
         await _save_image_descriptions(state=state)
 
     _print_response_separator(shell=state.shell)
     _schedule_recap_output(state=state)
     await _maybe_auto_compress(state=state)
-    await _apply_pending_round_compress(state=state)
+
+    if not agent_run.context.waiting_for_background:
+        await _apply_pending_round_compress(state=state)
+
     _refresh_status(state=state)
 
 
@@ -348,7 +335,7 @@ async def _continue_mentor_work(state: InteractiveState, evaluation: MentorEvalu
 
     try:
         with use_cli_projection(projection=state.projection):
-            state.last_elapsed, cancelled = await _run_with_interrupt(coroutine=coroutine, session=state.session, agent_context=agent_run.context, session_service=state.frontend_services.sessions, shell=state.shell, controller=state.interrupt_controller, diagnostics=state.agent_run.runtime.diagnostics, colors=lambda *, role: theme_color(role=role, settings=state.frontend_services.settings))
+            state.last_elapsed, cancelled = await _run_with_interrupt(coroutine=coroutine, session=state.session, agent_context=agent_run.context, session_service=state.frontend_services.sessions, shell=state.shell, controller=state.interrupt_controller, diagnostics=state.agent_run.runtime.diagnostics)
     finally:
         if bridge is not None and bridge.is_running:
             await bridge.end_turn(waiting=_turn_paused_for_background(agent_run=agent_run, cancelled=cancelled))
@@ -365,6 +352,7 @@ async def _continue_mentor_work(state: InteractiveState, evaluation: MentorEvalu
 
 async def _resume_agent_for_background(state: InteractiveState) -> bool:
     """Run a continuation turn for newly completed background work"""
+
     if state.agent_run.context.has_running_subagents():
         return False
 
@@ -373,6 +361,11 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
     notice, background_notifications = partition_background_results(results=state.agent_run.runtime.background.drain(), context=state.agent_run.context)
 
     if not notice and not background_notifications:
+        finish_working_round(ctx=state.agent_run.context)
+
+        if not state.agent_run.context.waiting_for_background and state.telegram_bridge is not None and state.telegram_bridge.is_running:
+            await state.telegram_bridge.end_turn()
+
         return False
 
     _set_activity_status(state=state, status="working")
@@ -412,6 +405,7 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
     agent_run = state.agent_run
     agent_run.replace_session(session=state.session)
     agent_run.mode = AgentMode(state.mode_state["mode"])
+
     coro = agent_run.execute(
         request=AgentRunRequest(
             request=UserRequest(text=""),
@@ -429,7 +423,7 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
 
     try:
         with use_cli_projection(projection=state.projection):
-            state.last_elapsed, cancelled = await _run_with_interrupt(coroutine=coro, session=state.session, agent_context=agent_context, session_service=state.frontend_services.sessions, shell=state.shell, controller=state.interrupt_controller, diagnostics=state.agent_run.runtime.diagnostics, colors=lambda *, role: theme_color(role=role, settings=state.frontend_services.settings))
+            state.last_elapsed, cancelled = await _run_with_interrupt(coroutine=coro, session=state.session, agent_context=agent_context, session_service=state.frontend_services.sessions, shell=state.shell, controller=state.interrupt_controller, diagnostics=state.agent_run.runtime.diagnostics)
 
         if cancelled:
             state.background_resume_blocked = True
@@ -445,11 +439,8 @@ async def _resume_agent_for_background(state: InteractiveState) -> bool:
         if not cancelled:
             await _evaluate_completed_mentor(state=state, continue_work=_continue_mentor_work)
 
-        if not cancelled and not state.background_resume_blocked and state.agent_run.runtime.background.has_pending_finished():
-            shell = state.shell
-
-            if shell is not None:
-                shell.submissions.put_nowait(item=(SUBMIT_BG_RESUME, None))
+        if not cancelled:
+            _queue_background_resume(state=state)
     except Exception as exc:
         resume_failed = True
         state.background_resume_blocked = True

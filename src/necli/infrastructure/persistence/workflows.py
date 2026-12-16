@@ -5,14 +5,13 @@ import os
 import re
 import stat
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 
 from necli.core.models.subagents import SubagentResult, SubagentTask
-from necli.infrastructure.persistence.atomic import atomic_write_bytes, atomic_write_json
-from necli.infrastructure.persistence.session_journal import lock_file
+from necli.infrastructure.persistence.atomic import atomic_write_bytes, atomic_write_json, lock_file
 
 
 def _read_source(*, root: Path, source: Path) -> bytes:
@@ -95,8 +94,8 @@ class WorkflowRepository:
 
         return WorkflowSource(project=project, filename=source, content=content, workflow_id=workflow_id)
 
-    def register(self, *, source: WorkflowSource) -> str:
-        """Reuse the canonical source identity and atomically replace changed bytes"""
+    def register(self, *, source: WorkflowSource) -> tuple[str, str]:
+        """Reuse the workflow ID and open a fresh cache generation on source changes"""
         self.root.mkdir(parents=True, exist_ok=True)
 
         with lock_file(path=self.root / ".registration.lock"):
@@ -110,28 +109,39 @@ class WorkflowRepository:
                         workflow_id = record["workflow_id"]
                         break
 
-            if workflow_id is not None:
-                destination = self.root / workflow_id / "workflow.py"
+            if workflow_id is None:
+                workflow_id = f"wf-{uuid.uuid4().hex[:16]}"
+                (self.root / workflow_id).mkdir()
 
-                if not destination.is_file() or destination.read_bytes() != source.content:
-                    atomic_write_bytes(path=destination, data=source.content)
-
-                return workflow_id
-
-            workflow_id = f"wf-{uuid.uuid4().hex[:16]}"
             directory = self.root / workflow_id
-            directory.mkdir()
-            atomic_write_bytes(path=directory / "workflow.py", data=source.content)
-            atomic_write_json(path=directory / "manifest.json", data={"workflow_id": workflow_id, "source_path": str(source.filename)})
-            return workflow_id
+            manifest = directory / "manifest.json"
+            destination = directory / "workflow.py"
+            script_hash = sha256(source.content).hexdigest()
+
+            if manifest.is_file():
+                record = json.loads(s=manifest.read_text(encoding="utf-8"))
+
+                if record.get("script_sha256") == script_hash and destination.is_file() and destination.read_bytes() == source.content:
+                    return workflow_id, record["cache_generation"]
+
+            generation = uuid.uuid4().hex
+            atomic_write_bytes(path=destination, data=source.content)
+            atomic_write_json(path=manifest, data={
+                "workflow_id": workflow_id, "source_path": str(source.filename),
+                "script_sha256": script_hash, "cache_generation": generation,
+            })
+            return workflow_id, generation
 
 
 class WorkflowRunStore:
     """Persist run metadata and finished tasks independently of subagent archives"""
 
-    def __init__(self, *, directory: Path, workflow_id: str, run_id: str, source: WorkflowSource) -> None:
+    def __init__(self, *, directory: Path, cache: Path, workflow_id: str, run_id: str, source: WorkflowSource) -> None:
         """Write the running record before starting the interpreter"""
         self.run_directory = directory
+        self.cache = cache
+        self.cache_keys: dict[int, str] = {}
+        self.origins: dict[int, str] = {}
         self.progress_path = directory / "progress.md"
         self.shared_path = directory / "shared.md"
         self.tasks: dict[int, tuple[str, SubagentTask, dict]] = {}
@@ -155,21 +165,50 @@ class WorkflowRunStore:
         task_id, task, _ = self.tasks[result.task_index]
         return {
             "task_id": task_id, "status": result.status, "report": result.response, "error": result.error,
+            "output": result.output,
             "verdict": result.verdict, "criterion_results": result.criterion_results, "acceptance": task.acceptance,
             "files_changed": result.files_changed, "changed_ranges": result.changed_ranges,
             "branch": result.branch, "worktree_path": result.worktree_path, "commit_sha": result.commit_sha,
             "commits_count": result.commits_count, "diff_stat": result.diff_stat, "has_changes": result.has_changes,
         }
 
-    async def append(self, *, result: SubagentResult) -> None:
-        """Write a durable worker record before returning its result to Python"""
-        task_id, task, dependencies = self.tasks[result.task_index]
+    def lookup(self, *, index: int, task: SubagentTask, settings: tuple[bool, str], base: str,
+               workspace_from: tuple[int, ...]) -> tuple[SubagentResult, str] | None:
+        """Match a task by its specification, workspace base and exact predecessor executions"""
+        inputs = [number - 1 for number in task.depends_on]
+        key = sha256(json.dumps(obj={
+            "version": 1, "project": self.metadata["project"], "index": index, "task": asdict(obj=task),
+            "settings": settings, "base": base, "workspace_from": workspace_from,
+            "inputs": [self.origins[number] for number in dict.fromkeys([*inputs, *workspace_from])],
+        }, sort_keys=True, default=str).encode()).hexdigest()
+        self.cache_keys[index] = key
+
+        try:
+            record = json.loads(s=(self.cache / f"{key}.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+
+        result = SubagentResult(**record["result"])
+        result.changed_ranges = {path: tuple(ranges) for path, ranges in result.changed_ranges.items()}
+        return replace(result, elapsed=0, iterations=0, tokens=0), record["origin"]
+
+    async def append(self, *, result: SubagentResult, cached_from: str | None = None) -> None:
+        """Persist a worker record and immediately checkpoint successful executions"""
+        index = result.task_index
+        task_id, task, dependencies = self.tasks[index]
         atomic_write_json(path=self.run_directory / "tasks" / f"{task_id}.json", data={
             **self.result_payload(result=result), **dependencies, "role": task.role, "preset": task.preset,
             "phase": task.phase, "phase_index": task.phase_index, "brief": task.brief, "label": task.label,
             "model": result.model_label, "iterations": result.iterations, "elapsed": result.elapsed,
+            "cached_from": cached_from,
         })
-        self.results[result.task_index] = result
+        self.results[index] = result
+        self.origins[index] = cached_from or task_id
+
+        if cached_from is None and result.status == "ok":
+            atomic_write_json(path=self.cache / f"{self.cache_keys[index]}.json", data={
+                "origin": task_id, "result": asdict(obj=result),
+            })
 
     def finish(self, *, status: str, summary: object, error: str | None, git: dict | None) -> None:
         """Atomically publish the final run state"""

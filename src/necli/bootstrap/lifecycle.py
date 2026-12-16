@@ -30,12 +30,12 @@ class ApplicationLifecycle:
         """Start integrations under the lifecycle registry"""
         return self.integrations.start()
 
-    async def start(self) -> tuple[int, int]:
-        """Start configured integrations on a worker thread"""
+    async def start(self, *, monitor_stalls: bool = True) -> tuple[int, int]:
+        """Start integrations on a worker thread and optionally monitor the frontend loop"""
         if self._close_task is not None:
             raise RuntimeError("Lifecycle is closed")
 
-        if not self._stall_monitor_started:
+        if monitor_stalls and not self._stall_monitor_started:
             runtime_logger.start_stall_monitor()
             self._stall_monitor_started = True
 

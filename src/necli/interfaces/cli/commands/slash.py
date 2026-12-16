@@ -12,6 +12,7 @@ from rich.text import Text
 
 from necli.application.diagnostics import emit
 from necli.application.frontend.dependencies import FrontendServices
+from necli.application.skills.service import format_skill_instructions
 from necli.interfaces.cli.commands.definitions.catalog import COMMAND_DEFINITIONS
 from necli.interfaces.cli.commands.definitions.contracts import CommandContext, SlashResult
 from necli.interfaces.cli.commands.definitions.registry import COMMAND_ACTIONS
@@ -41,13 +42,12 @@ async def _handle_slash(cmd: str, model: str, session, *, skills, services: Fron
 
     definition = next((definition for definition in COMMAND_DEFINITIONS if definition.name == head), None)
 
-    if definition is None and ":" in head:
+    if definition is None:
         skill = skills.load(name=head.removeprefix("/"))
 
         if skill is not None:
-            return SlashResult(plugin_prompt=f"{skill.body.replace('$ARGUMENTS', rest)}\n\n{rest}".strip())
+            return SlashResult(skill_prompt=format_skill_instructions(skill=skill, arguments=rest))
 
-    if definition is None:
         if shell is not None:
             shell.show_notice(renderable=Text(text=tr(key="slash.unknown_command", command=head), style=shell.ui.settings.get(key="styles.secondary")))
         return SlashResult()

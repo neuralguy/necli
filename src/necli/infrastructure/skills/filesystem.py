@@ -36,7 +36,7 @@ class FilesystemSkillRepository(SkillRepository):
 
     def __init__(self) -> None:
         """Store the bundled and user skill directories"""
-        self.bundled_dir = paths.resource_path("_bundle", "skills", "default")
+        self.bundled_dir = paths.resource_path("_bundle", "skills")
         self.user_dir = paths.USER_SKILLS_DIR
 
     @property

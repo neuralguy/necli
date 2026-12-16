@@ -43,13 +43,19 @@ def _models_view(page: int, *, services: FrontendServices, state: TelegramMenuSt
         query=state.model_filter,
         haystack_of=lambda item: f"{item[0]} {item[1].model_id} {item[1].display_name}",
     )
-    state.model_entries = entries
-    state.model_generation = secrets.token_hex(8)
     state.model_purpose = "m"
 
-    if state.route_pick_for is not None:
+    if state.route_pick_for is None:
+        pinned_models = {
+            tuple(identity)
+            for identity in services.settings.get(key="pinned_models", default=[])
+        }
+        entries.sort(key=lambda item: (item[0], item[1].model_id) not in pinned_models)
+    else:
         state.model_purpose = "r"
 
+    state.model_entries = entries
+    state.model_generation = secrets.token_hex(8)
     total_pages = max(1, math.ceil(len(entries) / MODEL_PAGE_SIZE))
     return clamp_page(page=page, total_pages=total_pages), total_pages
 
@@ -84,9 +90,11 @@ def models_keyboard(page: int, total_pages: int, *, services: FrontendServices, 
     if state.model_filter:
         filter_label += f": {clip(text=state.model_filter, limit=12)}"
 
-    if state.route_pick_for is not None:
-        rows = [[(_(key="tgm.back"), "mdlback")]]
-    else:
+    rows = []
+    back = "mdlback"
+
+    if state.route_pick_for is None:
+        back = "menu:settings"
         rows = [
             [
                 (filter_label, "mdlfilter"),
@@ -130,6 +138,7 @@ def models_keyboard(page: int, total_pages: int, *, services: FrontendServices, 
     if arrows:
         rows.append(arrows)
 
+    rows.append([(_(key="tgm.back"), back)])
     return build_inline_keyboard(rows=rows)
 
 

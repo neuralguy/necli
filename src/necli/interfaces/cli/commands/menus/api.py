@@ -1087,8 +1087,6 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             if not model_id:
                 continue
 
-            services.settings.set_value(key="active_api", value=pid)
-            services.settings.set_value(key="active_api_model", value=model_id)
             r.switch_api = pid
             r.switch_api_model = model_id
             return r
@@ -1115,8 +1113,7 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
                     _refresh_active_api_session(pid=pid, active_api=active_api, services=services)
 
                     if is_active:
-                        services.settings.set_value(key="active_api", value="")
-                        services.settings.set_value(key="active_api_model", value="")
+                        services.settings.set_values(values={"active_api": "", "active_api_model": ""})
                         r.switch_api = ""
                         return r
 
@@ -1125,7 +1122,7 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
                 continue
 
             if choice == 5:
-                await _edit_oauth_proxy(provider_service=service, command=ProviderCommand(provider_id=pid), shell=shell, ui=ui)
+                await _edit_oauth_proxy(provider_service=service, provider_id=pid, shell=shell, ui=ui)
 
                 continue
 
@@ -1161,8 +1158,7 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
         if choice == 7:
             if await confirm_delete(question=_(key="api.delete_provider_q", name=pid), shell=shell, ui=ui):
                 if is_active:
-                    services.settings.set_value(key="active_api", value="")
-                    services.settings.set_value(key="active_api_model", value="")
+                    services.settings.set_values(values={"active_api": "", "active_api_model": ""})
                     r.switch_api = ""
 
                 service.execute(command=ProviderCommand(provider_id=pid, action="remove"))
@@ -1173,8 +1169,8 @@ async def _api_provider_detail(provider, active_api: str, *, services: FrontendS
             return None
 
 
-async def _api_add_menu(*, services: FrontendServices, shell: "Shell", ui: UiDependencies):
-    """Add a custom provider with an explicit API family choice"""
+async def _api_add_menu(*, services: FrontendServices, shell: "Shell", ui: UiDependencies) -> None:
+    """Create a custom provider and import its available models"""
 
     name = await overlays.ask_text(label=f"{_(key='api.field_name')}:", shell=shell, ui=ui)
 
@@ -1199,16 +1195,39 @@ async def _api_add_menu(*, services: FrontendServices, shell: "Shell", ui: UiDep
 
     base_url = await overlays.ask_text(label=url_label, shell=shell, ui=ui)
 
-    if base_url is None:
-        return
-
     if not base_url:
         return
 
-    service.create_custom_provider(name=name, template_id=template.id, base_url=base_url)
+    api_key = await overlays.ask_text(label=_(key="api.add_key_prompt"), password=True, shell=shell, ui=ui)
+
+    if api_key is None:
+        return
+
+    provider = service.create_custom_provider(name=name, template_id=template.id, base_url=base_url, api_key=api_key)
+
+    if not provider.descriptor.capabilities.model_discovery:
+        return
+
+    try:
+        await with_spinner(
+            label=_(key="api.fetching", provider=provider.descriptor.name),
+            fn=partial(service.sync_models, provider_id=provider.descriptor.id),
+            shell=shell,
+            ui=ui,
+        )
+    except Exception as error:
+        await card_menu(
+            items=[{"label": _(key="common.ok")}],
+            title=_(key="api.add_models_failed"),
+            facts=[str(error)],
+            wrap_facts=True,
+            framed=True,
+            shell=shell,
+            ui=ui,
+        )
 
 
-async def _edit_oauth_proxy(*, provider_service, command: ProviderCommand, shell: "Shell", ui: UiDependencies) -> bool:
+async def _edit_oauth_proxy(*, provider_service, provider_id: str, shell: "Shell", ui: UiDependencies) -> None:
     """Save a masked proxy URL or return without changes on cancellation"""
     prompt = _(key="api.chatgpt_proxy_prompt")
     label = prompt
@@ -1217,14 +1236,14 @@ async def _edit_oauth_proxy(*, provider_service, command: ProviderCommand, shell
         proxy = await overlays.ask_text(label=label, password=True, shell=shell, ui=ui)
 
         if proxy is None:
-            return False
+            return
 
         try:
-            provider_service.execute(command=ProviderCommand(provider_id=command.provider_id, action=command.action, values={**command.values, "proxy": proxy}))
+            provider_service.update_provider(command=ProviderCommand(provider_id=provider_id, values={"proxy": proxy}))
         except ValueError:
             label = f"{_(key='proxy.invalid')}\n{prompt}"
         else:
-            return True
+            return
 
 
 async def _connect_oauth_provider(provider_service, *, shell: "Shell", ui: UiDependencies) -> None:
@@ -1241,10 +1260,9 @@ async def _connect_oauth_provider(provider_service, *, shell: "Shell", ui: UiDep
         provider_id = f"{template.id}-{suffix}"
         suffix += 1
 
-    command = ProviderCommand(provider_id=provider_id, action="template_create", values={"template_id": template.id, "name": provider_id})
-
-    if not await _edit_oauth_proxy(provider_service=provider_service, command=command, shell=shell, ui=ui):
-        return
+    provider_service.execute(command=ProviderCommand(
+        provider_id=provider_id, action="template_create", values={"template_id": template.id, "name": provider_id},
+    ))
 
     try:
         auth = await provider_service.authenticate(provider_id=provider_id)

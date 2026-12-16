@@ -16,6 +16,7 @@ from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolRe
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.persistence.session_payloads import SessionPayloads
 from necli.infrastructure.tools.files.docx_tool import read_docx_compact
+from necli.infrastructure.tools.files.pptx_tool import read_pptx_compact
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 
@@ -100,12 +101,23 @@ def _read_notebook(path: Path) -> str:
     return "\n\n".join(blocks)
 
 
+def _keep_pdf_font_diagnostic(record: Any) -> bool:
+    """Keep font diagnostics other than the handled FontBBox fallback warning"""
+    return record.levelname != "WARNING" or record.msg != (
+        "Could not get FontBBox from font descriptor because %r cannot be parsed as 4 floats"
+    )
+
+
 def _read_pdf(path: Path) -> str:
     """Read PDF text with PyMuPDF and extracted tables with pdfplumber"""
     import pdfplumber
     import pymupdf
+    from pdfminer import pdffont
+
+    pdffont.log.addFilter(filter=_keep_pdf_font_diagnostic)
 
     parts: list[str] = []
+
     with pymupdf.open(path) as document, pdfplumber.open(path) as table_document:
         metadata = document.metadata
         if metadata is None:
@@ -223,6 +235,7 @@ _EXTRACTORS = {
     ".docx": read_docx_compact,
     ".ipynb": _read_notebook,
     ".pdf": _read_pdf,
+    ".pptx": read_pptx_compact,
     ".tsv": _read_csv,
     ".xlsm": _read_excel,
     ".xlsx": _read_excel,
@@ -441,13 +454,13 @@ def read(call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="read",
-        description="Read directories and supported files, including source code, images, DOCX, Jupyter notebooks (.ipynb), CSV, TSV, .xlsx/.xlsm Excel workbooks, and PDF. Unknown formats return an error listing supported formats",
+        description="Read directories and supported files, including source code, images, DOCX, PPTX, Jupyter notebooks (.ipynb), CSV, TSV, .xlsx/.xlsm Excel workbooks, and PDF. Unknown formats return an error listing supported formats",
         input_schema={
             "type": "object",
             "properties": {
-                "path": {"type": "string", "minLength": 1, "description": "Absolute or working-directory-relative file or directory path"},
-                "limit": {"type": "integer", "minimum": 1, "description": "Maximum lines to read with a default of 1000", "default": 1000},
-                "offset": {"type": "integer", "minimum": 0, "description": "Number of lines to skip with a default of 0. Output line numbers start at 1", "default": 0},
+                "path": {"type": "string", "description": "Absolute or working-directory-relative file or directory path"},
+                "limit": {"type": "integer", "minimum": 1, "description": "Maximum lines to read", "default": 1000},
+                "offset": {"type": "integer", "minimum": 0, "description": "Number of lines to skip. Output line numbers start at 1", "default": 0},
             },
             "required": ["path"],
             "additionalProperties": False,

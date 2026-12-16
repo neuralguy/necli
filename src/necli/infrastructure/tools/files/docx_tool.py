@@ -5,10 +5,11 @@ import copy
 import json
 import math
 import mimetypes
-import os
 from dataclasses import asdict
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from zipfile import ZipFile
 
 from PIL import Image
 
@@ -24,18 +25,37 @@ from necli.infrastructure.documents.docx.api import (
     BLANK_ORDERED_NUM_ID,
     build_blank_docx,
     generate_caption_xml,
-    generate_table_model_xml,
     generate_toc_field_xml,
     latex_to_omml,
     parse_docx,
     read_section_settings,
     save_docx,
 )
+from necli.infrastructure.documents.docx.chart_edit import edit_chart_parts, patch_chart_drawing
 from necli.infrastructure.documents.docx.mathml import math_paragraph_xml
 from necli.infrastructure.documents.docx.models import Run
 from necli.infrastructure.documents.docx.serialization import paragraph_format_to_json
 from necli.infrastructure.documents.docx.text_patch import patch_paragraph_texts
+from necli.infrastructure.documents.office_json import package_from_json
 from necli.infrastructure.persistence.atomic import atomic_write_bytes
+from necli.infrastructure.tools.files.docx_schema import (
+    CELL_STYLE,
+    CHART_CREATE_SCHEMA,
+    CHART_PATCH_SCHEMA,
+    NONNEGATIVE_TWIPS,
+    POSITIVE_TWIPS,
+    TABLE_CONFLICTS,
+    TABLE_PROPERTIES,
+    indexed_schema,
+    object_schema,
+    structure_schema,
+)
+from necli.infrastructure.tools.files.office_json import (
+    document_json_schema,
+    export_document_json,
+    load_document_json,
+    resolve_json_asset,
+)
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 
@@ -82,7 +102,15 @@ def _table_preview(table: dict | None, max_rows: int = 3, max_cols: int = 6) -> 
         vals = []
 
         for cell in row[:max_cols]:
-            vals.append(" / ".join(str(x) for x in (cell.get("paras") or [""])))
+            paras = []
+
+            for paragraph in cell["paras"]:
+                if isinstance(paragraph, dict):
+                    paras.append(paragraph["text"])
+                else:
+                    paras.append(paragraph)
+
+            vals.append(" / ".join(paras))
 
         if len(row) > max_cols:
             vals.append("…")
@@ -182,7 +210,7 @@ def read_docx_compact(path: Path) -> str:
         elif b.chart_display:
             c = b.chart_display or {}
             kind = "chart"
-            payload = _one_line(value=c.get("title") or c.get("type") or "chart")
+            payload = _one_line(value=c.get("title") or c["kind"])
         elif b.formula_display:
             kind = "math"
             payload = _one_line(
@@ -545,6 +573,9 @@ def _simple_table_model(spec: dict) -> dict:
             else:
                 cell = {"paras": [str(raw)]}
 
+            if cell.get("vMerge") == "continue" and "paras" not in cell:
+                cell["paras"] = [""]
+
             if "paras" not in cell:
                 keys = ", ".join(sorted(cell)) or "empty object"
                 raise ValueError(
@@ -555,7 +586,7 @@ def _simple_table_model(spec: dict) -> dict:
 
             cell["paras"] = [_normalize_cell_para(entry=paragraph) for paragraph in cell["paras"]]
 
-            if header and ri == 0:
+            if not (spec.get("style") or spec.get("styleId")) and ri < spec.get("headerRows", int(header)):
                 cell.setdefault("bold", True)
                 cell.setdefault("fill", "D9EAF7")
 
@@ -565,11 +596,9 @@ def _simple_table_model(spec: dict) -> dict:
 
     model: dict[str, Any] = {"rows": model_rows, "header": header}
 
-    if spec.get("colWidthsPct") is not None:
-        model["colWidthsPct"] = spec["colWidthsPct"]
-
-    if spec.get("colWidthsTwips") is not None:
-        model["colWidthsTwips"] = spec["colWidthsTwips"]
+    for key in ("colWidthsPct", "colWidthsTwips", "cellMargins", "cellSpacing", "width", "layout", "style", "styleId", "look", "align", "borders", "headerRows", "rowProperties"):
+        if spec.get(key) is not None:
+            model[key] = spec[key]
 
     return model
 
@@ -583,14 +612,17 @@ def _image_size(path: Path) -> tuple[int, int]:
     return size
 
 
-def _image_block(spec: dict) -> dict:
+def _image_block(spec: dict, *, json_source: Path | None) -> dict:
     """Convert an image block specification to an engine block"""
     raw_path = spec.get("path", "")
 
     if not raw_path:
         raise ValueError("image block requires path")
 
-    p = resolve_path(path=raw_path)
+    if json_source is None:
+        p = resolve_path(path=raw_path)
+    else:
+        p = resolve_json_asset(source=json_source, asset=raw_path)
 
     if not p.is_file():
         raise ValueError(f"image file not found: {raw_path}")
@@ -644,7 +676,7 @@ def _image_block(spec: dict) -> dict:
     return {"kind": "image", "image": image}
 
 
-def _block_spec_to_final(spec: Any, parsed, options: dict) -> list[dict]:
+def _block_spec_to_final(spec: Any, parsed, options: dict, *, json_source: Path | None) -> list[dict]:
     """Convert one friendly block specification to an engine block"""
 
     if isinstance(spec, str):
@@ -723,8 +755,7 @@ def _block_spec_to_final(spec: Any, parsed, options: dict) -> list[dict]:
         return [{"kind": "generated", "block": block}]
 
     if low == "table":
-        model = _simple_table_model(spec=spec)
-        return [{"kind": "xml", "xml": generate_table_model_xml(model=model)}]
+        return [{"kind": "table", "table": _simple_table_model(spec=spec)}]
 
     if low in ("math", "equation"):
         latex = str(spec.get("latex", ""))
@@ -743,7 +774,7 @@ def _block_spec_to_final(spec: Any, parsed, options: dict) -> list[dict]:
         ]
 
     if low == "image":
-        return [_image_block(spec=spec)]
+        return [_image_block(spec=spec, json_source=json_source)]
 
     if low == "chart":
         chart_value = spec.get("chart")
@@ -752,9 +783,6 @@ def _block_spec_to_final(spec: Any, parsed, options: dict) -> list[dict]:
             chart = chart_value
         else:
             chart = {k: v for k, v in spec.items() if k != "type"}
-
-        if not chart.get("categories") or not chart.get("series"):
-            raise ValueError("chart requires categories and series")
 
         return [{"kind": "chart", "chart": chart}]
 
@@ -792,7 +820,7 @@ def _block_spec_to_final(spec: Any, parsed, options: dict) -> list[dict]:
     raise ValueError(f"unsupported DOCX block type: {typ}")
 
 
-def _blocks_to_final(blocks: Any | None, parsed, options: dict) -> list[dict]:
+def _blocks_to_final(blocks: Any | None, parsed, options: dict, *, json_source: Path | None = None) -> list[dict]:
     """Convert a block collection to engine blocks"""
 
     if blocks is None:
@@ -804,7 +832,7 @@ def _blocks_to_final(blocks: Any | None, parsed, options: dict) -> list[dict]:
     out: list[dict] = []
 
     for block in blocks:
-        out.extend(_block_spec_to_final(spec=block, parsed=parsed, options=options))
+        out.extend(_block_spec_to_final(spec=block, parsed=parsed, options=options, json_source=json_source))
 
     return out
 
@@ -927,6 +955,68 @@ def _apply_set(item: dict, op: dict, *, parsed, options: dict) -> None:
             "a block may be set only once per docx call. Combine desired changes in one set op"
         )
 
+    if "chart" in op:
+        if block.chart_display is None:
+            raise ValueError("set.chart requires a supported chart target")
+
+        changes = op["chart"]
+        part = block.chart_display["partPath"]
+        parts = options.setdefault("partXml", {})
+
+        if part in parts:
+            raise ValueError("the same chart part cannot be edited twice in one call")
+
+        with ZipFile(file=BytesIO(parsed.internal["originalBytes"])) as package:
+            xml, workbooks = edit_chart_parts(package=package, path=part, changes=changes)
+
+        parts[part] = xml
+
+        if workbooks:
+            binaries = options.setdefault("partBinary", {})
+
+            if binaries.keys() & workbooks.keys():
+                raise ValueError("the same embedded chart workbook cannot be edited twice in one call")
+
+            binaries.update(workbooks)
+
+        item["final"] = {"kind": "xml", "xml": patch_chart_drawing(xml=block.original_xml, changes=changes)}
+        return
+
+    if "table" in op:
+        if block.type != "table":
+            raise ValueError("set.table requires a table target")
+
+        table = op["table"]
+        cells = []
+
+        for cell in table.get("cells", []):
+            if "paras" in cell:
+                cell = {
+                    **cell,
+                    "paras": [_normalize_cell_para(entry=paragraph) for paragraph in cell["paras"]],
+                }
+
+            cells.append(cell)
+
+        structure = []
+
+        for change in table.get('structure', []):
+            if 'cells' in change:
+                contents = []
+
+                for cell in change['cells']:
+                    if cell is not None:
+                        cell = _simple_table_model(spec={'rows': [[cell]]})['rows'][0][0]
+
+                    contents.append(cell)
+
+                change = {**change, 'cells': contents}
+
+            structure.append(change)
+
+        item["final"] = {"kind": "tablePatch", "xml": block.original_xml, "table": {**table, "cells": cells, "structure": structure}}
+        return
+
     has_text = "text" in op
     has_runs = "runs" in op
     has_format = "format" in op
@@ -1019,9 +1109,6 @@ def _apply_edit_ops(parsed, ops: list[dict], options: dict) -> list[dict]:
     items = _original_items(parsed=parsed)
 
     for op in ops:
-        if not isinstance(op, dict):
-            raise ValueError("each edit op must be an object")
-
         kind = str(op.get("op", "")).lower()
 
         if kind == "insert":
@@ -1133,62 +1220,80 @@ def _write_result(path: Path, data: bytes, command: str, *, changed: str, resour
     )
 
 
+def _document_path(*, path: str) -> Path:
+    """Resolve the path used for both DOCX execution and permission checks"""
+    target = resolve_path(path=path, extensions=(".docx",))
+
+    if target.suffix.lower() != ".docx":
+        target = checked_path(path=target.with_suffix(".docx"))
+
+    return target
+
+
 def assess_permission(*, call: ToolCall) -> PermissionRequest:
     """Assess the filesystem risk of a requested DOCX operation"""
-    action = call.args.get("action", "")
+    args = call.args
+    action = args["action"]
+    path = _document_path(path=args["path"])
+    paths = [path]
+
+    if "jsonPath" in args:
+        source = resolve_path(path=args["jsonPath"], extensions=(".json",))
+        paths.extend((source, source.resolve().parent))
+
+    if action == "export_json":
+        paths.append(checked_path(path=path.with_suffix(".json")))
+
     risk = "read_only"
 
-    paths = ()
-
-    if call.args.get("path"):
-        paths = (call.args["path"],)
-
-    if action in ("create", "edit"):
+    if action in {"create", "edit", "export_json"}:
         risk = "tool"
-        working_dir = os.path.realpath(get_working_dir())
-        full_path = os.path.realpath(str(resolve_path(path=paths[0])))
+        workspace = Path(get_working_dir()).resolve()
 
-        if is_protected_path(path=full_path) or (full_path != working_dir and not full_path.startswith(f"{working_dir}{os.sep}")):
-            risk = "destructive"
+        for resource in paths:
+            resolved = resource.resolve()
+
+            if not resolved.is_relative_to(workspace) or is_protected_path(path=resolved):
+                risk = "destructive"
+                break
 
     return PermissionRequest(
         risk=RiskAssessment(level=risk, facts=(f"DOCX action: {action}",)),
         operation="docx",
-        resources=paths,
+        resources=tuple(str(resource) for resource in paths),
         parameters={"action": action},
     )
 
 
 def docx(call: ToolCall) -> ToolResult:
-    """Create, edit, or inspect a DOCX document"""
+    """Create, edit, inspect, or export a DOCX document"""
     args = call.args
-    action = args["action"].lower()
-
-    path_str = args.get("path", "")
-
-    if not path_str:
-        return ToolResult(
-            name="docx",
-            status="error",
-            output="path is required for create/edit/inspect",
-            exit_code=1,
-            command=call.command,
-        )
-
-    path = resolve_path(path=path_str, extensions=(".docx",))
-
-    if path.suffix.lower() != ".docx":
-        path = checked_path(path=path.with_suffix(".docx"))
+    action = args["action"]
+    path_str = args["path"]
 
     try:
+        path = _document_path(path=path_str)
+
         if action == "create":
-            if path.exists() and args["overwrite"] is False:
+            if path.exists() and not args.get("overwrite", True):
                 raise ValueError(f"file already exists: {path}")
 
-            parsed = parse_docx(build_blank_docx(east_asia_font=args.get("eastAsiaFont")))
+            source = None
+
+            if "jsonPath" in args:
+                source = resolve_path(path=args["jsonPath"], extensions=(".json",))
+                args = load_document_json(source=source, destination=path, schema=_DOCX_JSON_SCHEMA)
+
+                if "parts" in args:
+                    return _write_result(
+                        path=path, data=package_from_json(parts=args["parts"]), command=call.command,
+                        changed="created", resource=path_str,
+                    )
+
+            parsed = parse_docx(data=build_blank_docx(east_asia_font=args.get("eastAsiaFont")))
             options = _merge_options(base=args.get("options"))
             blocks = _blocks_to_final(
-                blocks=args.get("blocks") or [], parsed=parsed, options=options
+                blocks=args.get("blocks") or [], parsed=parsed, options=options, json_source=source,
             )
 
             if not blocks:
@@ -1200,7 +1305,11 @@ def docx(call: ToolCall) -> ToolResult:
         if not path.is_file():
             raise ValueError(f"DOCX file not found: {path_str}")
 
-        parsed = parse_docx(path.read_bytes())
+        data = path.read_bytes()
+        parsed = parse_docx(data=data)
+
+        if action == "export_json":
+            return export_document_json(call=call, source=path, data=data)
 
         if action == "inspect":
             target = args.get("target")
@@ -1266,14 +1375,10 @@ def docx(call: ToolCall) -> ToolResult:
                 effects=(ResourceEffect(kind="read", resource=str(path), metadata={"resource_type": "filesystem"}),),
             )
 
-        if action == "edit":
-            ops = args["ops"]
-            options = _merge_options(base=args.get("options"))
-            final_blocks = _apply_edit_ops(parsed=parsed, ops=ops, options=options)
-            data = save_docx(parsed=parsed, final_blocks=final_blocks, options=options)
-            return _write_result(path=path, data=data, command=call.command, changed="updated", resource=path_str)
-
-        raise ValueError("action must be create, edit, or inspect")
+        options = _merge_options(base=args.get("options"))
+        final_blocks = _apply_edit_ops(parsed=parsed, ops=args["ops"], options=options)
+        data = save_docx(parsed=parsed, final_blocks=final_blocks, options=options)
+        return _write_result(path=path, data=data, command=call.command, changed="updated", resource=path_str)
     except Exception as exc:
         logger.opt(exception=True).warning(f"docx tool failed: {exc}")
         return ToolResult(
@@ -1286,31 +1391,158 @@ def docx(call: ToolCall) -> ToolResult:
         )
 
 
+_CELL_MARGINS_SCHEMA = {
+    "type": "object",
+    "properties": {side: NONNEGATIVE_TWIPS for side in ("top", "left", "bottom", "right")},
+    "additionalProperties": False,
+}
+_CELL_FORMAT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "align": {"type": "string", "enum": ["left", "center", "right", "justify", "both"]},
+        "spaceBefore": NONNEGATIVE_TWIPS,
+        "spaceAfter": NONNEGATIVE_TWIPS,
+        "lineSpacing": {"type": "number", "exclusiveMinimum": 0},
+        "lineRawTwips": {"type": "integer", "minimum": 1},
+        "lineRule": {"type": "string", "enum": ["auto", "exact", "atLeast"]},
+        **{key: {"type": "integer"} for key in ("indentLeft", "indentRight", "indentFirstLine")},
+    },
+    "additionalProperties": False,
+    "if": {"required": ["lineRule"], "properties": {"lineRule": {"enum": ["exact", "atLeast"]}}},
+    "then": {"required": ["lineRawTwips"]},
+}
+_CELL_PARAGRAPHS_SCHEMA = {
+    "type": "array",
+    "items": {
+        "anyOf": [{"type": "object"}, {"type": "string"}],
+        "properties": {
+            "text": {"type": "string"},
+            "runs": {"type": "array", "items": {"anyOf": [{"type": "object"}, {"type": "string"}]}},
+            "format": _CELL_FORMAT_SCHEMA,
+        },
+        "if": {"type": "object"},
+        "then": {"oneOf": [{"required": ["text"]}, {"required": ["runs"]}]},
+    },
+}
+_TABLE_LAYOUT_PROPERTIES = {
+    **TABLE_PROPERTIES,
+    "cellMargins": _CELL_MARGINS_SCHEMA,
+    "cellSpacing": NONNEGATIVE_TWIPS,
+}
+_CELL_FORMAT_PROPERTIES = {**CELL_STYLE, 'margins': _CELL_MARGINS_SCHEMA, 'format': _CELL_FORMAT_SCHEMA}
+_CELL_CONTENT = {'text': {'type': 'string'}, 'paras': _CELL_PARAGRAPHS_SCHEMA}
+_CELL_CREATE = {
+    'anyOf': [
+        {'type': 'string'},
+        {'type': 'object', 'properties': {
+            **_CELL_FORMAT_PROPERTIES, **_CELL_CONTENT, 'colSpan': POSITIVE_TWIPS,
+            'vMerge': {'enum': ['restart', 'continue']},
+        }, 'oneOf': [{'required': ['text']}, {'required': ['paras']}, {
+            'required': ['vMerge'], 'properties': {'vMerge': {'const': 'continue'}},
+            'not': {'anyOf': [{'required': ['text']}, {'required': ['paras']}]},
+        }]},
+    ],
+}
+_TABLE_PATCH = object_schema(properties={
+    **_TABLE_LAYOUT_PROPERTIES,
+    'rowFormats': indexed_schema(entry=object_schema(properties=_CELL_FORMAT_PROPERTIES)),
+    'columnFormats': indexed_schema(entry=object_schema(properties=_CELL_FORMAT_PROPERTIES)),
+    'structure': structure_schema(cell=_CELL_CREATE),
+    'cells': {'type': 'array', 'items': object_schema(properties={
+        'row': NONNEGATIVE_TWIPS, 'column': NONNEGATIVE_TWIPS, **_CELL_FORMAT_PROPERTIES, **_CELL_CONTENT,
+    }, required=['row', 'column'], **{'not': {'required': ['text', 'paras']}})},
+}, **TABLE_CONFLICTS)
+_DOCX_BLOCKS = {"type": "array", "items": {"anyOf": [{"type": "object"}, {"type": "string"}]}}
+_DOCX_EDIT_OPS = {
+    "type": "array",
+    "description": "Required for edit. Targets use current bN ids",
+    "items": {
+        "type": "object",
+        "properties": {"blocks": _DOCX_BLOCKS, "table": {"type": "object"}, "chart": {"type": "object"}},
+    },
+}
+_DOCX_MODEL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "action": {"type": "string", "enum": ["create", "edit", "inspect", "export_json"]},
+        "path": {"type": "string"},
+        "jsonPath": {"type": "string"},
+        "blocks": {**_DOCX_BLOCKS, "description": "Strings are paragraphs"},
+        "ops": _DOCX_EDIT_OPS,
+        "target": {"description": "Block id/index or array; omit for metadata"},
+        "options": {"type": "object", "description": "Document options"},
+        "includeRaw": {"type": "boolean", "description": "Expensive raw OOXML inspection", "default": False},
+        "includeMedia": {"type": "boolean", "description": "Expensive media inspection", "default": False},
+        "includeMeta": {"type": "boolean", "description": "Include metadata"},
+        "overwrite": {"type": "boolean"},
+        "eastAsiaFont": {"type": "string"},
+    },
+    "required": ["action", "path"],
+}
+_DOCX_BLOCKS_SCHEMA = {
+    **_DOCX_BLOCKS,
+    'items': {
+        **_DOCX_BLOCKS['items'],
+        'properties': {'path': {'type': 'string'}},
+        'allOf': [
+            {'if': {'type': 'object', 'required': ['type'], 'properties': {'type': {'const': 'table'}}}, 'then': {
+                'required': ['rows'], **TABLE_CONFLICTS,
+                'properties': {
+                    **_TABLE_LAYOUT_PROPERTIES, 'header': {'type': 'boolean'},
+                    'rows': {'type': 'array', 'minItems': 1, 'items': {'type': 'array', 'minItems': 1, 'items': _CELL_CREATE}},
+                },
+            }},
+            {'if': {'type': 'object', 'required': ['type'], 'properties': {'type': {'const': 'chart'}}}, 'then': CHART_CREATE_SCHEMA},
+        ],
+    },
+}
+
+
+_DOCX_JSON_SCHEMA = document_json_schema(format_name="docx", recipe={
+    "blocks": _DOCX_BLOCKS_SCHEMA,
+    "options": _DOCX_MODEL_SCHEMA["properties"]["options"],
+    "eastAsiaFont": _DOCX_MODEL_SCHEMA["properties"]["eastAsiaFont"],
+})
+
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="docx",
-        description="Create, edit, or inspect DOCX. Load the docx-mastery skill for syntax and examples",
+        description="Create, edit, inspect, or export DOCX to JSON. Load the docx-mastery skill for syntax and examples",
+        model_input_schema=_DOCX_MODEL_SCHEMA,
         input_schema={
-            "type": "object",
+            **_DOCX_MODEL_SCHEMA,
+            "allOf": [
+                {"if": {"properties": {"action": {"const": "edit"}}}, "then": {"required": ["ops"]}},
+                {"if": {"required": ["jsonPath"]}, "then": {"properties": {
+                    "action": {"const": "create"}, "blocks": False, "options": False, "eastAsiaFont": False, "ops": False,
+                }}},
+            ],
             "properties": {
-                "action": {"type": "string", "enum": ["create", "edit", "inspect"]},
-                "path": {"type": "string", "minLength": 1},
-                "blocks": {"type": "array", "items": {"anyOf": [{"type": "object"}, {"type": "string"}]}, "description": "Strings are paragraphs"},
-                "ops": {"type": "array", "items": {"type": "object"}, "description": "Targets use current bN ids."},
-                "target": {"description": "Block id/index or array; omit for metadata"},
-                "options": {"type": "object", "description": "Document options"},
-                "includeRaw": {"type": "boolean", "description": "Expensive raw OOXML inspection", "default": False},
-                "includeMedia": {"type": "boolean", "description": "Expensive media inspection", "default": False},
-                "includeMeta": {"type": "boolean", "description": "Include metadata"},
-                "overwrite": {"type": "boolean", "default": True},
-                "eastAsiaFont": {"type": "string"},
+                **_DOCX_MODEL_SCHEMA["properties"],
+                "blocks": {**_DOCX_MODEL_SCHEMA["properties"]["blocks"], **_DOCX_BLOCKS_SCHEMA},
+                "ops": {
+                    **_DOCX_EDIT_OPS,
+                    "items": {
+                        **_DOCX_EDIT_OPS["items"],
+                        "properties": {
+                            "blocks": _DOCX_BLOCKS_SCHEMA,
+                            'table': _TABLE_PATCH,
+                            'chart': CHART_PATCH_SCHEMA,
+                        },
+                        'if': {'anyOf': [{'required': ['table']}, {'required': ['chart']}] },
+                        "then": {
+                            "properties": {"op": {"const": "set"}},
+                            "required": ["op"],
+                            'not': {'anyOf': [{'required': ['table', 'chart']}, *[{'required': [key]} for key in ('text', 'runs', 'format', 'styleId', 'level', 'list', 'blocks')]]},
+                        },
+                    },
+                },
             },
-            "required": ["action"],
         },
         policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implement"}), streamed_write_capable=True),
         category="files",
         result_kind="office",
-        nonblank_arguments=("path",),
+        nonblank_arguments=("path", "jsonPath"),
     ),
     handler=docx,
     permission_assessor=assess_permission,

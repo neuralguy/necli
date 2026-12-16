@@ -18,6 +18,11 @@ class _UnboundSettings:
         return default
 
     def set_value(self, *, key: str, value: Any) -> None:
+        """Reject a write without an invocation"""
+        self.set_values(values={key: value})
+
+    def set_values(self, *, values: dict[str, object]) -> None:
+        """Reject a grouped update without an invocation"""
         raise RuntimeError("UI settings writes require an explicitly bound invocation")
 
 

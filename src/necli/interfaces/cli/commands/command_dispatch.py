@@ -1,5 +1,6 @@
 import asyncio
 import html
+from contextlib import nullcontext
 
 from rich.text import Text
 
@@ -7,11 +8,15 @@ from necli.interfaces.cli.commands.activity_display import _diagnose, _refresh_s
 from necli.interfaces.cli.commands.definitions.contracts import SlashResult
 from necli.interfaces.cli.commands.event_queue import (
     BACKGROUND_COMMAND,
+    COMPRESSION_COMMAND,
     TELEGRAM_ACTION_PREFIX,
     _queue_background_resume,
 )
 from necli.interfaces.cli.commands.helpers import _print_response_separator
-from necli.interfaces.cli.commands.maintenance_tasks import _schedule_recap_output
+from necli.interfaces.cli.commands.maintenance_tasks import (
+    _apply_pending_round_compress,
+    _schedule_recap_output,
+)
 from necli.interfaces.cli.commands.slash import _handle_slash
 from necli.interfaces.cli.commands.slash_handler import (
     _handle_compress,
@@ -25,16 +30,12 @@ from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.themes import t
 
 
-async def _run_immediate_slash(*, state: InteractiveState, text: str, slash_lock: asyncio.Lock, console) -> None:
-    """Run one immediate slash command while holding the overlay lock"""
-    async with slash_lock:
-        await _run_slash(state=state, text=text, console=console)
-
-
-async def _run_slash(*, state: InteractiveState, text: str, console) -> None:
-    """Execute one queued slash or internal queue command"""
+async def _run_slash(*, state: InteractiveState, text: str, console, slash_lock: asyncio.Lock | None = None) -> None:
+    """Run a command, serializing immediate overlays separately from model activation"""
     if text == BACKGROUND_COMMAND:
-        if state.background_resume_blocked or state.agent_run.context.hard_interrupted:
+        context = state.agent_run.context
+
+        if state.background_resume_blocked or context.hard_interrupted or not context.waiting_for_background:
             _refresh_status(state=state)
             return
 
@@ -45,6 +46,12 @@ async def _run_slash(*, state: InteractiveState, text: str, console) -> None:
         _refresh_status(state=state)
         return
 
+    if text == COMPRESSION_COMMAND:
+        await _apply_pending_round_compress(state=state)
+        _refresh_status(state=state)
+        _queue_background_resume(state=state)
+        return
+
     if text.startswith(TELEGRAM_ACTION_PREFIX):
         await _apply_tg_action(state=state, action=text[len(TELEGRAM_ACTION_PREFIX):])
         _refresh_status(state=state)
@@ -52,33 +59,26 @@ async def _run_slash(*, state: InteractiveState, text: str, console) -> None:
         return
 
     try:
-        with console.capture() as capture:
-            if state.shell is None:
-                raise RuntimeError("Slash command shell is not bound to the current run")
-            action = await _handle_slash(cmd=text, model=state.cur_model, session=state.session, skills=state.agent_run.context.skills, services=state.frontend_services, shell=state.shell, insights_tasks=state.insights_tasks, insights_generate=state.insights_generate, settings_action=state.settings_action, telegram_bridge=state.telegram_bridge, projection=state.projection)
+        async with slash_lock or nullcontext():
+            with console.capture() as capture:
+                if state.shell is None:
+                    raise RuntimeError("Slash command shell is not bound to the current run")
+
+                action = await _handle_slash(cmd=text, model=state.cur_model, session=state.session, skills=state.agent_run.context.skills, services=state.frontend_services, shell=state.shell, insights_tasks=state.insights_tasks, insights_generate=state.insights_generate, settings_action=state.settings_action, telegram_bridge=state.telegram_bridge, projection=state.projection)
+
+                if not action.switch_api:
+                    await handle_slash_result(act=action, state=state)
+
+            output = capture.get()
+
+            if output and state.shell is not None:
+                state.shell.print_block_raw(text=output)
+
+        if action.switch_api:
             await handle_slash_result(act=action, state=state)
 
-        output = capture.get() or ""
-        if output and state.shell is not None:
-            state.shell.print_block_raw(text=output)
-
-        try:
-            store = state.projection.render_store
-
-            if getattr(action, "do_new", False):
-                store.clear()
-            elif getattr(action, "do_compress", False):
-                compression = state.session.latest_compression
-                if compression is None:
-                    summary = ""
-                else:
-                    summary = compression.summary
-                store.add("compressed", {"timestamp": float(getattr(state, "compressed_at", 0.0) or 0.0), "summary": summary})
-        except Exception as exc:
-            _diagnose(state=state, level="debug", event_name="terminal.slash_render_failed", message="Rendering slash output failed", error=exc)
-
-        if action.plugin_prompt is not None:
-            state.agent_queue.submit_user(text=action.plugin_prompt)
+        if action.skill_prompt is not None:
+            state.agent_queue.submit_user(text=action.skill_prompt)
 
     except Exception as exc:
         _diagnose(state=state, level="error", event_name="terminal.slash_failed", message="Slash command failed", error=exc, command=text.split(maxsplit=1)[0])
@@ -113,6 +113,13 @@ async def _apply_tg_action(*, state: InteractiveState, action: str) -> None:
             if bridge is not None and bridge.is_running:
                 bridge.send_session_history(session=state.session)
         elif name == "compress":
+            if bridge is not None and bridge.topics is not None:
+                thread, _, placeholder = placeholder.partition(":")
+
+                if bridge.topics.find(session_id=state.session.id) != int(thread):
+                    await bridge.replace_message_text(message_id=int(placeholder), text=bridge.localization.t(key="tgm.topic_inactive"))
+                    return
+
             summary = await _handle_compress(state=state)
 
             if bridge is None or not bridge.is_running:

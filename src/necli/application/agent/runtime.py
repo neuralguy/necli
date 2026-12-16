@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from necli.application.agent.telemetry import RunTelemetry
 from necli.core.ports.background import BackgroundManager
+from necli.core.ports.decisions import DecisionService
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.events import EventSink
 from necli.core.ports.model import ModelGateway
@@ -21,6 +22,7 @@ class AgentRuntime:
     tool_executor: ToolExecutor
     diagnostics: DiagnosticSink
     telemetry: RunTelemetry
+    decisions: DecisionService
     _closed: bool = field(default=False, init=False)
 
     async def close(self) -> None:

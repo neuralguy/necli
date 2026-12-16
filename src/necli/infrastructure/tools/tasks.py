@@ -101,10 +101,10 @@ TOOL = RegisteredTool(
         input_schema={
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["inspect", "cancel"], "description": "Operation to perform, default inspect"},
-                "worker_index": {"type": "integer", "minimum": 1, "description": "Public worker index within the specified subagent run to cancel, omit to cancel the entire run"},
-                "id": {"type": "string", "minLength": 1, "description": "Shell job or subagent run ID for full details, including completed work"},
-                "include_finished": {"type": "boolean", "description": "Include retained completed jobs and runs, default false"},
+                "action": {"type": "string", "enum": ["inspect", "cancel"], "description": "Defaults to inspect"},
+                "worker_index": {"type": "integer", "minimum": 1, "description": "1-based worker index for cancel only. Omit to cancel the entire run"},
+                "id": {"type": "string", "minLength": 1, "description": "Shell job or subagent run ID. Required for cancel"},
+                "include_finished": {"type": "boolean", "description": "Include retained completed jobs and runs"},
             },
             "additionalProperties": False,
             "allOf": [

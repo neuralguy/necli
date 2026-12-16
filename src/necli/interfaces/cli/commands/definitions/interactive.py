@@ -117,8 +117,6 @@ async def _run_model_menu(*, result: SlashResult, services: FrontendServices, sh
         provider_id = provider_ids[choice]
 
         if provider_id != active_provider or selected.model_id != services.settings.get(key="active_api_model", default=""):
-            services.settings.set_value(key="active_api", value=provider_id)
-            services.settings.set_value(key="active_api_model", value=selected.model_id)
             result.switch_api = provider_id
             result.switch_api_model = selected.model_id
 

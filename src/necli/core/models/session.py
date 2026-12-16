@@ -21,6 +21,7 @@ class Message:
         "content",
         "duration",
         "id",
+        "intermediate",
         "model",
         "parent_id",
         "reasoning",
@@ -49,10 +50,12 @@ class Message:
         tool_results: list[dict] | None = None,
         tool_calls: list[dict] | None = None,
         synthetic: bool = False,
+        intermediate: bool = False,
     ):
         """Initialize a message with supplied token accounting"""
         self.role = role
         self.synthetic = bool(synthetic)
+        self.intermediate = intermediate
         self.content = content
         self.model = model
 
@@ -63,7 +66,7 @@ class Message:
 
         self.duration = duration
         self.usage = usage or None
-        self.id = id or uuid.uuid4().hex[:12]
+        self.id = id or uuid.uuid4().hex
         self.parent_id = parent_id
         self.attachments = list(attachments or [])
         self.reasoning = reasoning or ""
@@ -88,6 +91,9 @@ class Message:
 
         if self.synthetic:
             d["synthetic"] = True
+
+        if self.intermediate:
+            d["intermediate"] = True
 
         if self.parent_id:
             d["parent_id"] = self.parent_id
@@ -184,6 +190,7 @@ class Message:
             tool_results=tool_results,
             tool_calls=tool_calls,
             synthetic=d.get("synthetic") is True,
+            intermediate=d.get("intermediate") is True,
         )
 
 

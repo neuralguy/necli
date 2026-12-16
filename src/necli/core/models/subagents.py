@@ -23,6 +23,7 @@ class SubagentTask:
     brief: str = ""
     effort: str = "default"
     code: bool = False
+    schema: dict[str, object] | bool | None = None
 
 
 @dataclass(slots=True)
@@ -49,3 +50,4 @@ class SubagentResult:
     tokens: int = 0
     verdict: str | None = None
     criterion_results: dict[str, str] = field(default_factory=dict)
+    output: object = None

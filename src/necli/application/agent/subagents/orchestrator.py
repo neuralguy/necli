@@ -117,11 +117,12 @@ class SubagentOrchestrator:
             text=error or response, model_label=worker.model_id,
         ))
 
-    async def _create_workspace(self, *, slot: int, register: Callable[[WorkspaceLease], None]) -> WorkspaceLease:
+    async def _create_workspace(self, *, slot: int, register: Callable[[WorkspaceLease], None],
+                                base_sha: str | None = None) -> WorkspaceLease:
         """Record a Git checkout even if the workflow was cancelled while creating it"""
         job = asyncio.create_task(coro=asyncio.to_thread(
             self._provisioner.create_integration, working_directory=Path(self._working_dir), run_id=self._run_id,
-            slot=slot, base_sha=self._base_sha,
+            slot=slot, base_sha=base_sha or self._base_sha,
         ))
 
         try:
@@ -584,6 +585,7 @@ class SubagentOrchestrator:
         offset = len(previous_tasks)
         self._next_worker_index = offset + len(tasks)
         leases: list[WorkspaceLease | None] = [None] * len(tasks)
+        cached_results = {}
 
         for index, task in enumerate(tasks, start=offset):
             self._event_sink.emit(event=SubagentWorkerRegistered(
@@ -592,11 +594,35 @@ class SubagentOrchestrator:
             ))
 
         try:
-            if self._isolate:
-                for local_index, task in enumerate(tasks):
-                    index = offset + local_index
-                    if any(previous_results[number - 1].status != "ok" for number in task.depends_on):
+            for local_index, task in enumerate(tasks):
+                index = offset + local_index
+                hit = self._store.lookup(index=index, task=task, settings=(self._isolate, self._start_from),
+                                         base=self._base_sha or "", workspace_from=workspace_from[index])
+
+                if hit is not None:
+                    result, origin = hit
+
+                    if self._isolate:
+                        if not result.commit_sha or not await asyncio.to_thread(
+                            self._provisioner.has_snapshot, working_directory=Path(self._working_dir),
+                            base_sha=self._base_sha, snapshot_sha=result.commit_sha,
+                        ):
+                            hit = None
+                        else:
+                            lease = await self._create_workspace(slot=index, base_sha=result.commit_sha,
+                                                                 register=partial(self._task_leases.__setitem__, index))
+                            result = replace(result, branch=lease.branch, worktree_path=str(lease.path))
+
+                    if hit is not None:
+                        await self._store.append(result=result, cached_from=origin)
+                        cached_results[index] = result
+                        self._event_sink.emit(event=SubagentProgressEvent(
+                            run_id=self._run_id, index=index, kind="done", text=result.response,
+                            model_label=result.model_label,
+                        ))
                         continue
+
+                if self._isolate and all(previous_results[number - 1].status == "ok" for number in task.depends_on):
                     leases[local_index] = await self._create_workspace(slot=index, register=partial(self._task_leases.__setitem__, index))
 
             sources = {
@@ -606,13 +632,18 @@ class SubagentOrchestrator:
             return await self._execute_workers(
                 tasks=tasks, controls=controls, leases=leases,
                 previous_tasks=previous_tasks, previous_results=previous_results, workspace_sources=sources,
+                cached_results=cached_results,
             )
         except WorkspaceSetupError as error:
             results = []
             for index, task in enumerate(tasks, start=offset):
+                if index in cached_results:
+                    results.append(cached_results[index])
+                    continue
+
                 result = SubagentResult(task_index=index, response="", error=str(error), status="error", phase=task.phase or "", label=task.label or "")
-                if task.role == "verify":
-                    result.verdict = "inconclusive"
+                if task.role == "verify" and task.schema is None:
+                    result.verdict = "fail"
                 self._event_sink.emit(event=SubagentProgressEvent(run_id=self._run_id, index=index, kind="error", text=result.error))
                 await self._store.append(result=result)
                 results.append(result)

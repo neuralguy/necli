@@ -1,7 +1,7 @@
 import json
 import os
 from collections.abc import Iterable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import BinaryIO
 
@@ -9,26 +9,9 @@ from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.persistence.atomic import (
     atomic_write_json,
     atomic_write_text,
+    lock_file,
     sync_directory,
 )
-
-if os.name == "nt":
-    import msvcrt
-else:
-    import fcntl
-
-
-@contextmanager
-def lock_file(*, path: Path) -> Iterator[None]:
-    """Serialize cross-process writers using a dedicated lock file"""
-    with path.open(mode="a+b") as stream:
-        if os.name == "nt":
-            stream.seek(0)
-            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-
-        yield
 
 
 def lock_journal(*, directory: Path) -> AbstractContextManager[None]:
@@ -202,10 +185,45 @@ def unapplied_progress(*, events: Iterable[dict], position: int) -> Iterator[dic
     return (event for event in events if event["kind"] in {"subagent_tool_started", "subagent_tool_finished", "subagent_usage"} and event["position"] > position)
 
 
+def _repair_message_ids(*, messages: list[dict]) -> None:
+    """Give colliding archive messages distinct IDs and preserve links to preceding messages"""
+    reserved_ids = {str(message["id"]) for message in messages if message.get("id")}
+    latest_ids: dict[str, str] = {}
+
+    for index, message in enumerate(messages):
+        parent_id = message.get("parent_id")
+
+        if parent_id and str(parent_id) in latest_ids:
+            message["parent_id"] = latest_ids[str(parent_id)]
+
+        message_id = message.get("id")
+
+        if not message_id:
+            continue
+
+        message_id = str(message_id)
+
+        if message_id not in latest_ids:
+            latest_ids[message_id] = message_id
+            continue
+
+        number = index + 1
+        repaired_id = f"{message_id}-recovered-{number}"
+
+        while repaired_id in reserved_ids:
+            number += 1
+            repaired_id = f"{message_id}-recovered-{number}"
+
+        message["id"] = repaired_id
+        latest_ids[message_id] = repaired_id
+        reserved_ids.add(repaired_id)
+
+
 def recover_history(*, events: list[dict], data: dict) -> dict:
     """Merge incremental messages and interrupted activity into the stored archive"""
     messages = list(data.get("messages", []))
     by_id = {message.get("id"): message for message in messages}
+    recorded = {(message.get("id"), message.get("role"), message.get("timestamp")) for message in messages}
     position = data.get("journal_position", 0)
 
     for event in events:
@@ -213,15 +231,25 @@ def recover_history(*, events: list[dict], data: dict) -> dict:
             continue
 
         message = event["message"]
+        message_id = message["id"]
+        event_position = event.get("position", 0)
 
-        if event.get("position", 0) > position:
-            for message_id, tokens in event.get("token_updates", {}).items():
-                by_id[message_id]["tokens"] = tokens
+        if 0 < event_position <= position and message_id in by_id:
+            continue
 
-        if message["id"] not in by_id:
-            messages.append(message)
-            by_id[message["id"]] = message
-            data.update(event["metadata"])
+        if event_position > position:
+            for updated_id, tokens in event.get("token_updates", {}).items():
+                by_id[updated_id]["tokens"] = tokens
+
+        identity = (message_id, message["role"], message.get("timestamp"))
+
+        if identity in recorded:
+            continue
+
+        messages.append(message)
+        by_id[message_id] = message
+        recorded.add(identity)
+        data.update(event["metadata"])
 
     stream, pending = unresolved_events(events=events)
     results = {result.get("source_call_id", result.get("execution_record", {}).get("call", {}).get("id")) for message in messages for result in message.get("tool_results", [])}
@@ -253,5 +281,6 @@ def recover_history(*, events: list[dict], data: dict) -> dict:
         messages.append({"id": f"recovered-call-{call_id}", "role": "tool_call", "content": "", "tool_calls": [call], "timestamp": event["timestamp"]})
         messages.append({"id": f"recovered-result-{call_id}", "role": "tool_result", "content": "", "tool_results": [result], "timestamp": event["timestamp"]})
 
+    _repair_message_ids(messages=messages)
     data["messages"] = messages
     return data

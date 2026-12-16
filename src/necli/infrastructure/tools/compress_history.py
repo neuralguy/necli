@@ -87,6 +87,10 @@ State the overall task and the current focus
 
 Describe the current implementation state in detail. Use specific subheadings or bullets for important files or subsystems, preserving ownership, call paths, data flow, interfaces, and dependencies established during the session. Distinguish implemented behavior from proposals, partial work, and unverified assumptions
 
+## Attached files
+
+When the conversation identifies files supplied by the user, list their exact paths here, including paths from the previous summary. Deduplicate identical paths, do not include file contents, and omit this section if there are no attachment paths
+
 ## Rules / constraints
 
 Preserve project rules and user-specific coding constraints that materially affect future work
@@ -205,7 +209,6 @@ Before finishing, cross-check the handoff against the supplied conversation for 
             "properties": {
                 "text": {
                     "type": "string",
-                    "minLength": 1,
                     "description": "Complete continuation context replacing the active conversation",
                 },
             },

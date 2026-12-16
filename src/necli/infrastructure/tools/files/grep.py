@@ -133,7 +133,7 @@ def execute_grep(call: ToolCall) -> ToolResult:
                         number += 1
 
                         if regex.search(string=line):
-                            lines.append(f"  Line {number}: {line}")
+                            lines.append(f"  {number}: {line}")
 
                             if sum(len(group) for _relative, group in file_matches) + len(lines) >= limit:
                                 break
@@ -224,8 +224,19 @@ def execute_grep(call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="grep",
-        description="Search file contents with a regular expression or list files by include globs. Path may be a file or directory. Directories are searched recursively while automatically excluding hidden directories, dependencies, caches, build output, and other project junk",
-        input_schema={"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "description": "Python regular expression to find in file contents"}, "path": {"type": "string", "minLength": 1, "description": "File or directory to search", "default": "."}, "include": {"oneOf": [{"type": "string", "minLength": 1}, {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}], "description": "File glob(s), such as '*.py' or 'src/**/*.ts'. This can also specify a file path"}, "case_sensitive": {"type": "boolean", "description": "Match case exactly, default false", "default": False}, "max_results": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum results, default 100", "default": 100}}, "anyOf": [{"required": ["pattern"]}, {"required": ["include"]}], "additionalProperties": False},
+        description="Search file contents by pattern or list files by include glob. Supply pattern, include, or both. Directory searches are recursive and skip hidden directories, dependencies, caches, and build output",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "pattern": {"type": "string", "description": "Python regular expression to find in file contents"},
+                "path": {"type": "string", "description": "File or directory to search", "default": "."},
+                "include": {"oneOf": [{"type": "string"}, {"type": "array", "minItems": 1, "items": {"type": "string"}}], "description": "File glob(s), such as '*.py' or 'src/**/*.ts'. This can also specify a file path"},
+                "case_sensitive": {"type": "boolean", "description": "Match case exactly", "default": False},
+                "max_results": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum results", "default": 100},
+            },
+            "anyOf": [{"required": ["pattern"]}, {"required": ["include"]}],
+            "additionalProperties": False,
+        },
         policy=ToolPolicy(allowed_modes=frozenset(AgentMode), scheduling="parallel_safe", stream_phase="inline", read_only=True, allowed_roles=frozenset({"implement", "scout", "verify", "merge"})),
         category="files",
         result_kind="search_results",

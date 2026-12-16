@@ -8,6 +8,7 @@ import select
 import sys
 import time
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ class HeadlessInvocation:
     selection: ModelSelection
     permissions: PermissionSettings
     api_session: ApiSession | None = None
+    open_runtime: Callable[[], AbstractAsyncContextManager] = nullcontext
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -237,8 +239,13 @@ def run_command(ctx: click.Context, prompt: tuple[str, ...], model: str | None, 
 
     handler = _HeadlessEventHandler(quiet=quiet, collect_details=full_json)
 
+    async def execute() -> tuple[str, dict[str, Any]]:
+        """Run the command inside the composed resource lifetime"""
+        async with invocation.open_runtime():
+            return await _run_once(services=services, selection=selection, permissions=invocation.permissions, prompt=full_prompt, workdir=resolved_workdir, handler=handler, timeout=timeout, api_session=api_session, mode=mode)
+
     try:
-        text, metadata = asyncio.run(_run_once(services=services, selection=selection, permissions=invocation.permissions, prompt=full_prompt, workdir=resolved_workdir, handler=handler, timeout=timeout, api_session=api_session, mode=mode))
+        text, metadata = asyncio.run(main=execute())
     except click.ClickException as exc:
         if json_output or full_json:
             _fail(message=exc.format_message(), json_output=True, code=exc.exit_code)

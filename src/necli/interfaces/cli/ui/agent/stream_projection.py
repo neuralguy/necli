@@ -63,7 +63,7 @@ class StreamProjection:
     def emit(self, event) -> None:
         """Apply one stream event to presentation state and output"""
         if isinstance(event, StreamLifecycleEvent):
-            if event.kind in {"started", "preview_reset"}:
+            if event.kind in {"started", "restarted", "preview_reset"}:
                 self._start(preserve_reasoning=event.kind == "preview_reset")
                 self._message_index = event.index
             elif event.kind == "native_tools":

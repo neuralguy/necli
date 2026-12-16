@@ -1,5 +1,5 @@
 from necli.core.models.agent import AgentMode
-from necli.core.models.prompts import ExternalToolSummary, PromptContext, PromptTemplates
+from necli.core.models.prompts import PromptContext, PromptTemplates
 
 
 class PromptBuilder:
@@ -40,7 +40,6 @@ class PromptBuilder:
         text += _build_project_instructions_block(instructions=context.project_instructions)
 
         text += _build_skills_block(skills=context.skills)
-        text += _build_mcp_tools_block(tools=context.mcp_tools)
 
         return text
 
@@ -94,50 +93,10 @@ def _build_skills_block(*, skills: tuple) -> str:
         "Skills are specialized instruction sets that extend your abilities.",
         "Before starting work that needs a skill, use its instructions if they are already in the current conversation context",
         "Call `skill` only if the task needs the skill and its instructions are missing from the current context. A new user message is not a reason to reload it",
+        "Resolve relative resource paths from the skill directory shown with the instructions, not from the working directory. Load only the files needed for the task",
         "Available skills:",
     ]
     lines.extend(entries)
-    lines.append("")
-
-    return "\n".join(lines)
-
-
-def _build_mcp_tools_block(*, tools: tuple[ExternalToolSummary, ...]) -> str:
-    """Build the enabled MCP tools block"""
-    if not tools:
-        return ""
-
-    by_server: dict[str, list[ExternalToolSummary]] = {}
-
-    for tool in tools:
-        by_server.setdefault(tool.server_id, []).append(tool)
-
-    lines = [
-        "\n# MCP tools",
-        "In addition to built-in tools, MCP tools from external servers are available.",
-        "Call them like any other tool, with name prefixed mcp__<server>__<tool>",
-        "Pass arguments according to the tool's description.",
-        "",
-    ]
-
-    for server_id, items in by_server.items():
-        first = items[0]
-        args_text = " ".join(first.server_args)
-        lines.append(
-            f"• {server_id} [{first.server_status}] — {first.server_command} {args_text}".rstrip()
-        )
-
-        for tool in items:
-            desc = tool.description.strip().replace("\n", " ")
-
-            if len(desc) > 200:
-                desc = desc[:200] + "…"
-
-            if desc:
-                lines.append(f"    - {tool.full_name} — {desc}")
-            else:
-                lines.append(f"    - {tool.full_name}")
-
     lines.append("")
 
     return "\n".join(lines)

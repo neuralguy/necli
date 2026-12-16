@@ -1,5 +1,7 @@
 import re
 import textwrap
+from difflib import SequenceMatcher
+from itertools import accumulate, groupby
 
 from rich.console import Group
 from rich.text import Text
@@ -669,6 +671,36 @@ def _compact_read_preview(result: ToolResult, args: dict | None = None) -> list 
     return None
 
 
+def _patch_line_tokens(*, line: str) -> list[str]:
+    """Keep words, identifiers and numbers whole while comparing punctuation and spaces individually"""
+    tokens = []
+
+    for is_word, chars in groupby(line, key=lambda char: char.isalnum() or char == "_"):
+        if is_word:
+            tokens.append("".join(chars))
+        else:
+            tokens.extend(chars)
+
+    return tokens
+
+
+def _underline_patch_edits(*, old_line: Text, new_line: Text) -> None:
+    """Underline changed spans on both sides without overriding their colors"""
+    old_tokens = _patch_line_tokens(line=old_line.plain)
+    new_tokens = _patch_line_tokens(line=new_line.plain)
+    old_offsets = list(accumulate(map(len, old_tokens), initial=0))
+    new_offsets = list(accumulate(map(len, new_tokens), initial=0))
+
+    for tag, old_start, old_end, new_start, new_end in SequenceMatcher(
+        a=old_tokens, b=new_tokens, autojunk=False,
+    ).get_opcodes():
+        if tag == "equal":
+            continue
+
+        old_line.stylize(style="underline", start=old_offsets[old_start], end=old_offsets[old_end])
+        new_line.stylize(style="underline", start=new_offsets[new_start], end=new_offsets[new_end])
+
+
 def _compact_patch_preview(args: dict, result: ToolResult) -> list:
     """Build a patch_file diff preview that preserves each applied hunk as a unit"""
     out: list = []
@@ -796,10 +828,15 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
         if not hunk["failed"]
     )
 
+    remaining_chars = None
+
     if is_block_expanded(block_name="patch_file"):
         limit = None
     else:
         limit = _preview_limit()
+        remaining_chars = int(ui_for_render().get(path="limits.compact_preview_chars"))
+
+        remaining_chars -= sum(len(row) for row in out)
 
     if limit is None:
         remaining = total_rows
@@ -814,6 +851,7 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
     prefix_add = str(ui_for_render().get(path="diff_colors.prefix_add"))
     hunk_separator = str(ui_for_render().get(path="symbols.patch_hunk_separator"))
     mode = ui_for_render().get(path="diff.mode")
+    underline = ui_for_render().get(path="diff.underline")
 
     if mode == "side_by_side":
         hunk_separator = ui_for_render().get(path="symbols.ellipsis")
@@ -997,8 +1035,17 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
 
         return rows
 
+    def _emit_rows(*, rows: list[Text]) -> None:
+        """Append preview rows and track the character budget before final clipping"""
+        nonlocal remaining_chars
+        out.extend(rows)
+
+        if remaining_chars is not None and remaining_chars > 0:
+            remaining_chars -= sum(len(row) for row in rows)
+
     shown_rows = 0
     rendered_hunks = 0
+    old_body_offset = old_prefix_width + len(prefix_del)
 
     for _hunk_index, hunk in enumerate(hunks):
         old_lines = hunk["old_old_lines_styled"]
@@ -1016,21 +1063,19 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
             else:
                 marker = f"{' ' * (old_prefix_width + add_width)}{hunk_separator}"
 
-            out.append(Text(marker, style=t(role="dim_text")))
+            _emit_rows(rows=[Text(marker, style=t(role="dim_text"))])
 
         rendered_hunks += 1
 
         if hunk["failed"]:
-            out.append(
-                Text(
-                    f"{gutter}{_i18n(key='patch.find_not_found', index=hunk['patch_index'])}",
-                    style=t(role="error"),
-                )
-            )
+            _emit_rows(rows=[Text(
+                f"{gutter}{_i18n(key='patch.find_not_found', index=hunk['patch_index'])}",
+                style=t(role="error"),
+            )])
             continue
 
         for offset in range(len(before_lines)):
-            out.extend(_context_row(
+            _emit_rows(rows=_context_row(
                 old_number=hunk["before_start"] + offset,
                 new_number=hunk["before_new_start"] + offset,
                 old_line=hunk["old_before_lines_styled"][offset],
@@ -1060,8 +1105,14 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                     new_number = None
                     new_line = None
 
-                out.extend(
-                    _side_row(
+                if (
+                    underline and old_line is not None and new_line is not None
+                    and (remaining_chars is None or remaining_chars > old_body_offset)
+                ):
+                    _underline_patch_edits(old_line=old_line, new_line=new_line)
+
+                _emit_rows(
+                    rows=_side_row(
                         old_number=old_number,
                         old_line=old_line,
                         new_number=new_number,
@@ -1075,8 +1126,14 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                 if remaining <= 0:
                     break
 
-                out.extend(
-                    _inline_row(number=hunk["old_start"] + offset, line=line, sign=prefix_del, fg=fg_del, bg=bg_del)
+                if (
+                    underline and offset < len(new_lines)
+                    and (remaining_chars is None or remaining_chars > old_body_offset)
+                ):
+                    _underline_patch_edits(old_line=line, new_line=new_lines[offset])
+
+                _emit_rows(
+                    rows=_inline_row(number=hunk["old_start"] + offset, line=line, sign=prefix_del, fg=fg_del, bg=bg_del)
                 )
                 remaining -= 1
                 shown_rows += 1
@@ -1085,14 +1142,14 @@ def _compact_patch_preview(args: dict, result: ToolResult) -> list:
                 if remaining <= 0:
                     break
 
-                out.extend(
-                    _inline_row(number=hunk["new_start"] + offset, line=line, sign=prefix_add, fg=fg_add, bg=bg_add)
+                _emit_rows(
+                    rows=_inline_row(number=hunk["new_start"] + offset, line=line, sign=prefix_add, fg=fg_add, bg=bg_add)
                 )
                 remaining -= 1
                 shown_rows += 1
 
         for offset in range(len(after_lines)):
-            out.extend(_context_row(
+            _emit_rows(rows=_context_row(
                 old_number=hunk["after_old_start"] + offset,
                 new_number=hunk["after_new_start"] + offset,
                 old_line=hunk["old_after_lines_styled"][offset],

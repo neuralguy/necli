@@ -1,0 +1,10 @@
+{"ops":[
+  {"op":"add_text","slide_index":0,"text":"Only Studio supports shared editing","transform":{"x":762000,"y":762000,"cx":10668000,"cy":914400},"style":{"font_size":38,"bold":true,"color":"222222"}},
+  {"op":"add_text","slide_index":0,"text":"Solo","transform":{"x":762000,"y":2667000,"cx":4572000,"cy":914400},"style":{"font_size":36,"color":"494949"}},
+  {"op":"add_text","slide_index":0,"text":"One editor\nPrivate drafts only\n$8 per month","transform":{"x":762000,"y":3714750,"cx":4572000,"cy":1905000},"style":{"font_size":22,"color":"222222"}},
+  {"op":"add_text","slide_index":0,"text":"Studio","transform":{"x":6286500,"y":2667000,"cx":4572000,"cy":914400},"style":{"font_size":36,"bold":true,"color":"B62D16"}},
+  {"op":"add_text","slide_index":0,"text":"Five editors\nShared drafts\n$24 per month","transform":{"x":6286500,"y":3714750,"cx":4572000,"cy":1905000},"style":{"font_size":22,"color":"222222"}},
+  {"op":"insert_blank_slide","slide_index":1},
+  {"op":"add_text","slide_index":1,"text":"Try Studio for one month","transform":{"x":762000,"y":2324100,"cx":10668000,"cy":1295400},"style":{"font_size":54,"bold":true,"color":"B62D16"}},
+  {"op":"add_text","slide_index":1,"text":"Renew only if all five editors can work from one draft","transform":{"x":762000,"y":3924300,"cx":10668000,"cy":1238250},"style":{"font_size":23,"color":"222222"}}
+]}

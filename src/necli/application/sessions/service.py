@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 from copy import deepcopy
 from threading import RLock
 
@@ -19,7 +20,7 @@ def snapshot_session(*, session: Session) -> SessionSnapshot:
     metadata.pop("token_counter")
     metadata.pop("_cost_cache")
     metadata.pop("on_message")
-    metadata.pop("archive_payload")
+    metadata.pop("archive_payloads")
     metadata.pop("notes_dirty")
     metadata.pop("pending_subagent_runs")
     return SessionSnapshot(session_id=session.id, messages=tuple(deepcopy(x=session.messages)), metadata=deepcopy(x=metadata))
@@ -45,6 +46,7 @@ class SessionService:
         self.token_counter = token_counter
         self._lock = RLock()
         self._pending_subagent_events: dict[Session, list[dict]] = {}
+        self._compression_saves: set[Session] = set()
 
     def create(self, *, working_dir: str = "") -> Session:
         """Create a new aggregate"""
@@ -62,7 +64,7 @@ class SessionService:
 
         session = restore_session(snapshot=snapshot, pricing=self.pricing, token_counter=self.token_counter)
         session.on_message = self.record_message
-        session.archive_payload = lambda *, payload: self.archive_payload(session=session, payload=payload)
+        session.archive_payloads = lambda *, payloads: self.archive_payloads(session_id=session.id, payloads=payloads)
         return session
 
     def history_size(self, *, session_id: str) -> int:
@@ -78,7 +80,7 @@ class SessionService:
             self.save(session=session)
 
         session.on_message = self.record_message
-        session.archive_payload = lambda *, payload: self.archive_payload(session=session, payload=payload)
+        session.archive_payloads = lambda *, payloads: self.archive_payloads(session_id=session.id, payloads=payloads)
 
     def _commit_events(self, *, session: Session, events: tuple[dict, ...] = ()) -> None:
         """Commit pending worker events followed by any new dialogue events under the session lock"""
@@ -130,9 +132,31 @@ class SessionService:
             self.append_event(session=session, event=event)
             session.notes_dirty = True
 
+    def _apply_saved_snapshot(self, *, session: Session, snapshot: SessionSnapshot, persisted: SessionSnapshot | None) -> None:
+        """Release persisted payloads without replacing newer journaled activity"""
+        if persisted is None:
+            return
+
+        archived = {message.id: message for message in persisted.messages if isinstance(message, ArchivedMessage)}
+        session.messages[:] = [archived.get(message.id, message) for message in session.messages]
+        task_runs = {run["id"]: run for run in persisted.metadata["task_runs"]}
+        session.task_runs[:] = [task_runs.get(run["id"], run) for run in session.task_runs]
+        session.subagent_runs[:len(snapshot.metadata["subagent_runs"])] = persisted.metadata["subagent_runs"]
+
+        if session.journal_position == snapshot.metadata["journal_position"] and session not in self._pending_subagent_events:
+            finished = {
+                (worker["run_id"], worker["index"]): worker
+                for worker in persisted.metadata["subagent_activity"] if worker.get("finished", False)
+            }
+            session.subagent_activity[:] = [finished.get((worker["run_id"], worker["index"]), worker) for worker in session.subagent_activity]
+
     def save(self, *, session: Session) -> None:
         """Persist an aggregate and compact its incremental messages"""
         with self._lock:
+            if session in self._compression_saves:
+                self._commit_events(session=session)
+                return
+
             self._commit_events(session=session)
             snapshot = snapshot_session(session=session)
             session.notes_dirty = False
@@ -143,18 +167,47 @@ class SessionService:
                 session.notes_dirty = True
                 raise
 
-            if isinstance(persisted, SessionSnapshot):
-                archived = {
-                    message.id: message
-                    for message in persisted.messages
-                    if isinstance(message, ArchivedMessage)
-                }
-                session.messages[:] = [archived.get(message.id, message) for message in session.messages]
-                session.subagent_runs = persisted.metadata["subagent_runs"]
-                session.task_runs = persisted.metadata["task_runs"]
+            self._apply_saved_snapshot(session=session, snapshot=snapshot, persisted=persisted)
+
+    async def save_compression(self, *, session: Session, apply: Callable[[Session], None]) -> None:
+        """Persist a detached compression snapshot before publishing its active context"""
+        with self._lock:
+            self._commit_events(session=session)
+            snapshot = snapshot_session(session=session)
+            self._compression_saves.add(session)
+
+        def persist() -> tuple[Session, SessionSnapshot | None]:
+            """Validate the new boundary and write its snapshot without live mutations"""
+            compressed = restore_session(snapshot=snapshot, pricing=self.pricing, token_counter=self.token_counter)
+            apply(compressed)
+
+            try:
+                persisted = self.repository.save(snapshot=snapshot_session(session=compressed))
+            except Exception as error:
+                try:
+                    self.repository.save(snapshot=snapshot)
+                except Exception as rollback_error:
+                    raise error from rollback_error
+
+                raise
+            return compressed, persisted
+
+        try:
+            compressed, persisted = await asyncio.to_thread(persist)
+
+            with self._lock:
+                self._apply_saved_snapshot(session=session, snapshot=snapshot, persisted=persisted)
+                session.compressions = compressed.compressions
+                session.compression_error = compressed.compression_error
+                session._cost_cache = None
+                session.last_provider_input = compressed.last_provider_input
+                session.updated_at = max(session.updated_at, compressed.updated_at)
 
                 if session.journal_position == snapshot.metadata["journal_position"]:
-                    session.subagent_activity = persisted.metadata["subagent_activity"]
+                    session.notes_dirty = False
+        finally:
+            with self._lock:
+                self._compression_saves.remove(session)
 
     async def save_subagent_run(self, *, session: Session, run_id: str) -> tuple[ArchiveReference, ...]:
         """Checkpoint detached completion details without blocking the event loop on archival I/O"""
@@ -170,11 +223,12 @@ class SessionService:
 
         return archive.telegram
 
-    def archive_payload(self, *, session: Session, payload: dict) -> ArchiveReference:
-        """Commit an immutable detail payload through the repository boundary"""
-        with self._lock:
-            key = self.repository.archive_payload(session_id=session.id, payload=payload)
-            return ArchiveReference(session_id=session.id, key=key, read=self.repository.read_payload)
+    def archive_payloads(self, *, session_id: str, payloads: tuple[dict, ...]) -> tuple[ArchiveReference, ...]:
+        """Commit immutable details without holding the live journal lock"""
+        return tuple(
+            ArchiveReference(session_id=session_id, key=key, read=self.repository.read_payload)
+            for key in self.repository.archive_payloads(session_id=session_id, payloads=payloads)
+        )
 
     def rename(self, *, session: Session, user_text: str) -> None:
         """Rename a new session through repository-owned identity"""

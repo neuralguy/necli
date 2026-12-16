@@ -5,7 +5,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, aclosing
 from contextvars import Context, ContextVar, copy_context
 
-import httpx
 import tiktoken
 
 from necli.application.model_request_scope import network_timeout
@@ -21,6 +20,7 @@ from necli.core.models.providers import ModelCapabilities
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.providers._retry import RouterRoutesUnavailable
 from necli.infrastructure.providers.base import BaseProvider
+from necli.infrastructure.providers.config import DEFAULT_ROUND_DELAY_SECONDS
 
 
 class RouterProvider(BaseProvider):
@@ -29,9 +29,9 @@ class RouterProvider(BaseProvider):
     def __init__(
         self, router_id: str, routes: list[dict], *,
         route_resolver: Callable[..., BaseProvider],
-        timeout_seconds: float | None = None, mode: str = "sequential",
+        timeout_seconds: float | None = None, mode: str = "sequential", rounds: int = 1,
+        round_delay_seconds: float = DEFAULT_ROUND_DELAY_SECONDS,
         decision_route: dict | None = None, routing_hint: str = "",
-        decision_kind: str = "model", jev_api_key: str = "",
         decision_resolver: Callable[..., tuple[BaseProvider, int]] | None = None,
         **provider_kwargs,
     ) -> None:
@@ -41,11 +41,11 @@ class RouterProvider(BaseProvider):
         self.routes = [dict(route) for route in routes]
         self.timeout_seconds = timeout_seconds
         self.mode = mode
+        self.rounds = rounds
+        self.round_delay_seconds = round_delay_seconds
         self._sequential_start = 0
         self.decision_route = decision_route
         self.routing_hint = routing_hint
-        self.decision_kind = decision_kind
-        self.jev_api_key = jev_api_key
         self.decision_resolver = decision_resolver
         self.route_resolver = route_resolver
         self.provider_kwargs = dict(provider_kwargs)
@@ -66,35 +66,6 @@ class RouterProvider(BaseProvider):
     async def _automatic_routes(self, *, messages: list[BaseMessage]) -> list[dict]:
         """Choose one turn-wide candidate with the strongest model as decision fallback"""
         try:
-            if self.decision_kind == "jev":
-                conversation = "\n".join(
-                    f"{message.role}: {content_to_text(content=message.content)}"
-                    for message in messages if message.role != "system"
-                )
-                encoding = tiktoken.get_encoding(encoding_name="cl100k_base")
-                conversation = encoding.decode(tokens=encoding.encode(text=conversation, disallowed_special=())[-3000:])
-                criteria = {
-                    str(index + 1): f"{route['provider_id']}/{route['model_id']}, strength rank {index + 1} of {len(self.routes)}"
-                    for index, route in enumerate(self.routes)
-                }
-                async with httpx.AsyncClient(**self._http_client_kwargs(dynamic_timeout=network_timeout(seconds=self.timeout_seconds or 30))) as client:
-                    response = await client.post(
-                        url="https://api.typesafe.ai/v1/systemone",
-                        headers={"Authorization": f"Bearer {self.jev_api_key}"},
-                        json={"model": "jev-latest", "state": conversation, "questions": {"route": {
-                            "type": "choice",
-                            "instructions": f"Choose the best model for the task. Candidates are ranked strongest to weakest. {self.routing_hint}",
-                            "criteria": criteria,
-                        }}},
-                    )
-                    response.raise_for_status()
-                    answer = response.json()["answers"]["route"]
-
-                if answer["type"] != "choice" or answer["choice"] not in criteria:
-                    raise ValueError("Invalid Jev decision")
-
-                return [self.routes[int(answer["choice"]) - 1]]
-
             if self.decision_resolver is None:
                 raise ValueError("Router decision resolver is unavailable")
 
@@ -154,10 +125,7 @@ class RouterProvider(BaseProvider):
             logger.debug(f"Router {self.router_id} selected candidate {index + 1}")
             return [self.routes[index]]
         except Exception as error:
-            if self.decision_kind == "jev":
-                logger.warning(f"Router {self.router_id} Jev decision failed, using strongest model")
-            else:
-                logger.warning(f"Router {self.router_id} decision failed, using strongest model: {error!r}")
+            logger.warning(f"Router {self.router_id} decision failed, using strongest model: {error!r}")
             return self.routes[:1]
 
     async def _attempt(
@@ -219,7 +187,18 @@ class RouterProvider(BaseProvider):
         else:
             batches = [[route] for route in routes]
 
-        for offset, batch in enumerate(batches):
+        rounds = 1
+
+        if self.mode == "sequential":
+            rounds = self.rounds
+
+        for index in range(len(batches) * rounds):
+            offset = index % len(batches)
+
+            if index and offset == 0 and self.round_delay_seconds:
+                await asyncio.sleep(delay=self.round_delay_seconds)
+
+            batch = batches[offset]
             tasks = [
                 asyncio.create_task(
                     coro=self._attempt(
@@ -263,9 +242,12 @@ class RouterProvider(BaseProvider):
         detail = "; ".join(errors)
 
         if self.mode == "sequential":
-            raise RouterRoutesUnavailable(
-                f"Router '{self.router_id}': no routes available after trying all {route_count}: {detail}"
-            )
+            summary = f"Router '{self.router_id}': no routes available after trying all {route_count}"
+
+            if rounds > 1:
+                summary += f" routes in each of {rounds} rounds"
+
+            raise RouterRoutesUnavailable(f"{summary}: {detail}")
 
         raise RuntimeError(
             f"Router '{self.router_id}' exhausted all {route_count} route(s): {detail}"
@@ -342,6 +324,16 @@ class RouterProvider(BaseProvider):
 
         if selection is not None and selection[0] is not None:
             return selection[0][0].model
+
+        return ""
+
+    @property
+    def selected_provider_id(self) -> str:
+        """Return the winning provider account in the current request context"""
+        selection = self._selection.get()
+
+        if selection is not None and selection[0] is not None:
+            return selection[0][0]._provider_id
 
         return ""
 

@@ -71,8 +71,8 @@ class RegistryRunToolServicesFactory:
         if file_delivery is not None and file_delivery.can_send_files():
             registry.register(tool=create_telegram_send_tool(delivery=file_delivery))
 
-        catalog = RegistryToolCatalog(registry=registry, settings=self.settings)
         mode = AgentMode(value=context.mode)
+        catalog = RegistryToolCatalog(registry=registry, settings=self.settings, turn_mode=mode)
         executor = RegistryToolExecutor(
             registry=registry,
             catalog=catalog,

@@ -1,359 +1,230 @@
 from __future__ import annotations
 
-import asyncio
-
-from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
-from necli.interfaces.telegram.bridge import TelegramBridge
-from necli.interfaces.telegram.constants import VIEW_OUTPUT_BUDGET
-from necli.interfaces.telegram.keyboards import build_inline_keyboard
-from necli.interfaces.telegram.view_helpers import clip, escape_html, fit_head
+from necli.interfaces.telegram.event_mirror import format_task_status
+from necli.interfaces.telegram.projection import TelegramSubagentBuffer, TelegramSubagentRun
+from necli.interfaces.telegram.view_helpers import clip, escape_html
 
 
-def _buffer_response(buffer) -> str:
-    """Return the latest non-empty response for a subagent buffer"""
+def _excerpt(*, text: str, limit: int) -> str:
+    """Bound the escaped HTML even if every input character needs escaping"""
+    text = clip(text=text, limit=limit)
+    escaped = escape_html(value=text)
 
-    if buffer.streaming_text.strip():
-        return buffer.streaming_text
+    if len(escaped) <= limit:
+        return escaped
 
-    for text in reversed(buffer.response_history.values()):
+    size = 0
 
-        if text.strip():
-            return text
+    for index, character in enumerate(text):
+        size += len(escape_html(value=character))
 
-    return ""
+        if size >= limit:
+            return f"{escape_html(value=text[:index])}…"
 
-
-def _tool_log(buffer, limit: int = 6) -> list[str]:
-    """Render recent tool events for a subagent buffer"""
-    lines = []
-
-    for event in buffer.tool_events[-limit:]:
-        mark = {"done": "✓", "error": "✗"}.get(event.status, "⏳")
-        lines.append(
-            f"{mark} {escape_html(value=event.emoji)} {escape_html(value=clip(text=event.command, limit=60))}"
-        )
-
-    return lines
+    return escaped
 
 
-class _SubsView:
-    """Manage one navigable subagent run Telegram card"""
+def _buffer_response(*, buffer: TelegramSubagentBuffer) -> str:
+    """Return the latest non-empty response for a subagent"""
+    text = buffer.streaming_text.strip()
 
-    def __init__(self, *, owner: TelegramSubagentViews, tracker) -> None:
-        """Initialize a navigable view for one subagent tracker"""
-        self.owner = owner
+    if text:
+        return text
+
+    return next((text for text in reversed(buffer.response_history.values()) if text.strip()), "")
+
+
+class SubagentView:
+    """Render the selected delegation overview or worker"""
+
+    columns = 4
+    rows_per_page = 3
+
+    def __init__(self, *, localization: Localization, tracker: TelegramSubagentRun) -> None:
+        """Start on the overview or the standalone worker"""
+        self.localization = localization
         self.tracker = tracker
-        self.message_id: int | None = None
-        self.agent_index = 0
-        self.last_text = ""
-        self.finalized = False
+        self.agent_index: int | None = None
+        self.page = 0
 
-    def _buffers(self) -> list:
-        """Collect tracker buffers through its phase interface"""
-        buffers = []
+    @property
+    def label(self) -> str:
+        """Describe this delegation on the task preview keyboard"""
+        name = self.tracker.name or ", ".join(buffer.label for buffer in self.tracker.buffers)
+        return f"🤖 {clip(text=name, limit=42)}"
 
-        for phase in self.tracker.phase_names():
-            buffers.extend(self.tracker.phase_buffers(phase=phase))
+    @property
+    def overview_available(self) -> bool:
+        """Return whether the run shows navigation and an overview"""
+        return self.tracker.phased or len(self.tracker.buffers) != 1
 
-        return buffers
+    @property
+    def page_size(self) -> int:
+        """Return the number of workers per keyboard page"""
+        return self.rows_per_page * self.columns
 
-    def _phase_pos(self) -> int:
-        """Return the phase position for the selected subagent"""
-        phases = self.tracker.phase_names()
-        buffers = self._buffers()
+    @property
+    def last_page(self) -> int:
+        """Return the last page index, including for runs without workers"""
+        return max(0, (len(self.tracker.buffers) - 1) // self.page_size)
 
-        if self.agent_index >= len(buffers):
-            return len(phases) - 1
+    def _render_worker(self, *, buffer: TelegramSubagentBuffer) -> str:
+        """Use the task preview format for a worker's live or final state"""
+        localization = self.localization
+        label = _excerpt(text=buffer.label, limit=80)
 
-        phase = buffers[self.agent_index].phase
+        if self.overview_available:
+            label = f"{buffer.index + 1}. {label}"
 
-        if not phase:
-            phase = phases[0]
+        status = localization.t(key=f"tgm.sub_status_{buffer.status}")
+        duration = localization.format_duration(seconds=buffer.duration)
+        header = f"<b>{localization.t(key='tgm.sub_title')}: {label}</b>\n{status} · {duration}"
 
-        if phase in phases:
-            return phases.index(phase)
+        if buffer.model_label:
+            header += f" · {_excerpt(text=buffer.model_label, limit=80)}"
 
-        return 0
-
-    def _jump_phase(self, offset: int) -> None:
-        """Move the selected subagent to an adjacent phase"""
-        phases = self.tracker.phase_names()
-        pos = max(0, min(len(phases) - 1, self._phase_pos() + offset))
-        target_phase = phases[pos]
-        phase_buffers = self.tracker.phase_buffers(phase=target_phase)
-
-        if phase_buffers:
-            first = phase_buffers[0].index
-            buffers = self._buffers()
-            matching_buffer = next(buffer for buffer in buffers if buffer.index == first)
-            self.agent_index = buffers.index(matching_buffer)
-
-    def _render(self) -> str:
-        """Render the selected subagent state as Telegram HTML"""
-        tracker = self.tracker
-        buffers = self._buffers()
-        total = len(buffers)
-        done = sum(1 for b in buffers if b.status in ("done", "error"))
-        failed = sum(1 for b in buffers if b.status == "error")
-        phases = tracker.phase_names()
-        pos = self._phase_pos()
-        agent_index = max(0, min(self.agent_index, total - 1))
-        self.agent_index = agent_index
-        buffer = buffers[agent_index]
-
-        header = (
-            f"<b>{self.owner.localization.t(key='tgm.sub_pinned')}</b> · {escape_html(value=tracker.name)} · {done}/{total}"
-        )
-
-        if failed:
-            header += f" · ✗{failed}"
-
-        phase_label = self.owner.localization.t(key="tgm.sub_phase_n", i=pos + 1, n=len(phases))
-        agent_no = next(i + 1 for i, b in enumerate(buffers) if b.index == buffer.index)
-        lines = [
-            header,
-            (
-                f"{phase_label} · <b>{self.owner.localization.t(key='tgm.sub_agent_n', i=agent_no, n=total)}</b>: "
-                f"{escape_html(value=buffer.label or f'Sub{buffer.index + 1}')}"
-            ),
-            (
-                f"{self.owner.localization.t(key=f'tgm.sub_status_{buffer.status}')} · "
-                f"{self.owner.localization.format_duration(seconds=buffer.elapsed)} · {buffer.total_tokens} tok"
-            ),
-        ]
+        if buffer.phase:
+            header += f"\n{localization.t(key='tgm.sub_phase')}: {_excerpt(text=buffer.phase, limit=80)}"
 
         if buffer.prompt:
-            lines.append(
-                f"<blockquote>{escape_html(value=clip(text=buffer.prompt, limit=300))}</blockquote>"
-            )
+            header += f"\n<blockquote>{_excerpt(text=buffer.prompt, limit=240)}</blockquote>"
 
-        log = _tool_log(buffer=buffer)
-
-        if log:
-            lines.append("<i>" + "<br>".join(log) + "</i>")
+        tools = buffer.tool_events[-8:]
+        summary = format_task_status(
+            header=header, requests=buffer.requests, tool_count=buffer.call_count, input_tokens=buffer.input_tokens,
+            cache_tokens=buffer.cache_read_tokens, output_tokens=buffer.output_tokens,
+            history=[clip(text=event.entry, limit=50) for event in tools], history_offset=buffer.call_count - len(tools),
+            localization=localization, failed_tools=buffer.failed_calls,
+        )
 
         if buffer.error:
-            lines.append(f"✗ <b>{escape_html(value=clip(text=buffer.error, limit=300))}</b>")
+            summary += f"\n<b>{_excerpt(text=buffer.error, limit=240)}</b>"
 
         response = _buffer_response(buffer=buffer)
 
-        if response.strip():
+        if response:
+            summary += f"\n<blockquote>{_excerpt(text=response, limit=600)}</blockquote>"
+
+        return summary
+
+    def _render_overview(self) -> str:
+        """Render run-wide metrics and the workers on the current page"""
+        run = self.tracker
+        buffers = run.buffers
+        localization = self.localization
+        title_key = "tgm.sub_group"
+
+        if run.phased:
+            title_key = "tgm.sub_workflow"
+
+        header = f"<b>{localization.t(key=title_key)}</b>"
+
+        if run.name:
+            header += f" · {_excerpt(text=run.name, limit=100)}"
+
+        header += f"\n{localization.t(key=f'tgm.sub_run_{run.status}')} · {localization.format_duration(seconds=run.elapsed)}"
+        completed = sum(buffer.terminal for buffer in buffers)
+        failed = sum(buffer.status == "error" for buffer in buffers)
+        header += f"\n{localization.t(key='tgm.sub_workers', done=completed, total=len(buffers))}"
+
+        if failed:
+            header += f" · {localization.t(key='tgm.sub_failed', count=failed)}"
+
+        if run.phased:
+            header += f"\n{localization.t(key='tgm.sub_phases', count=len(run.phases))}"
+
+            for index in list(run.phases)[-5:]:
+                phase = [buffer for buffer in buffers if buffer.phase_index == index]
+                phase_label = f"{localization.t(key='tgm.sub_phase')} {index}"
+
+                if index == run.active_phase:
+                    phase_label = f"<b>{phase_label}</b>"
+
+                header += (
+                    f"\n{phase_label}: {_excerpt(text=run.phases[index], limit=75)}"
+                    f" · {sum(buffer.terminal for buffer in phase)}/{len(phase)}"
+                    f" · {localization.t(key='tgm.st_calls')}: {sum(buffer.call_count for buffer in phase)}"
+                )
+
+        if run.error:
+            header += f"\n<b>{_excerpt(text=run.error, limit=240)}</b>"
+
+        lines = [format_task_status(
+            header=header, requests=sum(buffer.requests for buffer in buffers),
+            tool_count=sum(buffer.call_count for buffer in buffers), input_tokens=sum(buffer.input_tokens for buffer in buffers),
+            cache_tokens=sum(buffer.cache_read_tokens for buffer in buffers),
+            output_tokens=sum(buffer.output_tokens for buffer in buffers), history=[], localization=localization,
+            failed_tools=sum(buffer.failed_calls for buffer in buffers),
+        )]
+
+        if self.last_page:
+            lines.extend(("", localization.t(key="tgm.sub_page", page=self.page + 1, total=self.last_page + 1)))
+        elif buffers:
+            lines.append("")
+
+        start = self.page * self.page_size
+
+        for buffer in buffers[start:start + self.page_size]:
+            label = _excerpt(text=buffer.label, limit=45)
+            status = localization.t(key=f"tgm.sub_status_{buffer.status}")
             lines.append(
-                f"<pre>{escape_html(value=fit_head(text=response, budget=VIEW_OUTPUT_BUDGET - 600, localization=self.owner.localization))}</pre>"
+                f"{buffer.index + 1}. <b>{label}</b> · {status} · "
+                f"{localization.format_duration(seconds=buffer.duration)} · "
+                f"{buffer.total_tokens} tok · {localization.t(key='tgm.st_calls')}: {buffer.call_count}"
             )
 
         return "\n".join(lines)
 
-    def _keyboard(self):
-        """Build navigation buttons for the subagent card"""
-        return build_inline_keyboard(
-            rows=[
-                [
-                    (self.owner.localization.t(key="tgm.sub_prev_agent"), "subv:pa"),
-                    (self.owner.localization.t(key="tgm.sub_next_agent"), "subv:na"),
-                ],
-                [
-                    (self.owner.localization.t(key="tgm.sub_prev_phase"), "subv:pp"),
-                    (self.owner.localization.t(key="tgm.sub_next_phase"), "subv:np"),
-                ],
-            ]
-        )
+    def render(self) -> str:
+        """Render the selected worker or the run overview"""
+        if not self.overview_available:
+            return self._render_worker(buffer=self.tracker.buffers[0])
 
-    def _revision(self) -> tuple:
-        """Return the state markers used to detect card changes"""
-        return tuple(buffer.revision for buffer in self._buffers()), self.tracker.running
+        if self.agent_index is not None:
+            return self._render_worker(buffer=self.tracker.buffers[self.agent_index])
 
-    def _release(self) -> None:
-        """Clear this view from active navigation"""
-        if self.owner._view is self:
-            self.owner._view = None
+        return self._render_overview()
 
-    async def _setup(self) -> None:
-        """Create and pin the initial subagent card"""
-        bridge = self.owner.bridge
+    def keyboard_rows(self, *, prefix: str) -> list[list[tuple[str, str]]]:
+        """Build numbered worker controls and a separate navigation row"""
+        if not self.overview_available:
+            return []
 
-        if not bridge.is_running:
-            return
+        start = self.page * self.page_size
+        buttons = [(str(index + 1), f"{prefix}agent:{index}") for index in range(start, min(start + self.page_size, len(self.tracker.buffers)))]
+        rows = [buttons[index:index + self.columns] for index in range(0, len(buttons), self.columns)]
+        overview = (self.localization.t(key="tgm.sub_overview"), f"{prefix}overview")
 
-        if bridge.is_silent_turn:
-            self.owner._spawn(coro=self._poll())
-            return
+        if self.last_page:
+            previous = max(0, self.page - 1)
+            following = min(self.last_page, self.page + 1)
+            rows.append([("←", f"{prefix}page:{previous}"), overview, ("→", f"{prefix}page:{following}")])
+        elif self.agent_index is not None:
+            rows.append([overview])
 
-        self.last_text = self._render()
-        self.message_id = await bridge.send_immediate(
-            text=self.last_text,
-            reply_markup=self._keyboard(),
-        )
+        return rows
 
-        if self.message_id is not None:
-            await bridge.pin_message_by_id(message_id=self.message_id)
-            self.owner._spawn(coro=self._poll())
+    def navigate(self, *, action: str) -> bool:
+        """Select the overview, a page of workers or an individual worker"""
+        target, _, value = action.partition(":")
 
-    async def _poll(self) -> None:
-        """Refresh the subagent card until the tracker finishes"""
-        bridge = self.owner.bridge
-        seen = self._revision()
+        if target == "overview" and not value:
+            self.agent_index = None
+            return True
 
-        while self.tracker.running:
-            await asyncio.sleep(delay=1.2)
+        if not self.overview_available or not value.isascii() or not value.isdecimal():
+            return False
 
-            if not bridge.is_running:
-                self._release()
-                return
+        index = int(value)
 
-            current = self._revision()
-
-            if current != seen:
-                seen = current
-                await self._refresh()
-
-        await self._finalize()
-
-    async def _refresh(self) -> None:
-        """Edit the card when the selected subagent state changes"""
-
-        if self.message_id is None:
-            return
-
-        text = self._render()
-
-        if text == self.last_text:
-            return
-
-        self.last_text = text
-        await self.owner.bridge.edit_message_text_by_id(
-            message_id=self.message_id,
-            text=text,
-            reply_markup=self._keyboard(),
-        )
-
-    async def navigate(self, action: str) -> None:
-        """Apply a navigation action and refresh the card"""
-
-        if action == "pa":
-            self.agent_index = max(0, self.agent_index - 1)
-        elif action == "na":
-            self.agent_index = min(len(self._buffers()) - 1, self.agent_index + 1)
-        elif action == "pp":
-            self._jump_phase(offset=-1)
-        elif action == "np":
-            self._jump_phase(offset=1)
-
-        await self._refresh()
-
-    async def _finalize(self) -> None:
-        """Unpin the final card and send the subagent summary"""
-
-        if self.finalized:
-            return
-
-        self.finalized = True
-        bridge = self.owner.bridge
-        buffers = self._buffers()
-        failed = any(buffer.status == "error" for buffer in buffers)
-
-        if failed:
-            title = "tgm.sub_finished_fail"
-            glyph = "❌"
+        if target == "agent" and index < len(self.tracker.buffers):
+            self.agent_index = index
+            self.page = index // self.page_size
+        elif target == "page" and index <= self.last_page:
+            self.page = index
+            self.agent_index = None
         else:
-            title = "tgm.sub_finished_ok"
-            glyph = "✅"
+            return False
 
-        if self.message_id is not None:
-            await bridge.edit_message_text_by_id(
-                message_id=self.message_id,
-                text=self._render(),
-                reply_markup=self._keyboard(),
-            )
-            await bridge.unpin_message_by_id(message_id=self.message_id)
-
-        self._release()
-
-        if not bridge.is_running:
-            return
-
-        lines = [
-            (
-                f"{glyph} <b>{self.owner.localization.t(key=title)}</b> · {escape_html(value=self.tracker.name)} · "
-                f"{self.owner.localization.format_duration(seconds=self.tracker._total_elapsed())}"
-            )
-        ]
-
-        for buffer in buffers:
-            name = buffer.label or f"Sub{buffer.index + 1}"
-
-            if buffer.status == "error":
-                lines.append(
-                    f"  ✗ <b>{escape_html(value=name)}</b>: "
-                    f"{escape_html(value=clip(text=buffer.error, limit=200))}"
-                )
-            else:
-                preview = clip(
-                    text=_buffer_response(buffer=buffer),
-                    limit=160,
-                )
-                suffix = ""
-
-                if preview:
-                    suffix = f" — <i>{escape_html(value=preview)}</i>"
-                lines.append(
-                    f"  ✓ {escape_html(value=name)} · {self.owner.localization.format_duration(seconds=buffer.elapsed)}{suffix}"
-                )
-
-        bridge.send(text="\n".join(lines))
-
-
-class TelegramSubagentViews:
-    """Own navigation and refresh tasks for Telegram subagent cards"""
-
-    def __init__(self, *, bridge: TelegramBridge, localization: Localization, diagnostics: DiagnosticSink) -> None:
-        """Initialize injected dependencies and empty instance-owned state"""
-        self.bridge = bridge
-        self.localization = localization
-        self.diagnostics = diagnostics
-        self._view: _SubsView | None = None
-        self._tasks: set[asyncio.Task] = set()
-        self._closed = False
-
-    def _spawn(self, *, coro) -> asyncio.Task:
-        """Schedule and retain a task owned by this view instance"""
-        if self._closed:
-            coro.close()
-            raise RuntimeError("Telegram subagent views are closed")
-
-        task = asyncio.create_task(coro=coro)
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-        return task
-
-    async def close(self) -> None:
-        """Cancel and await this instance's refresh tasks"""
-        self._closed = True
-        tasks = tuple(self._tasks)
-
-        for task in tasks:
-            task.cancel()
-
-        if tasks:
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-
-            for result in results:
-                if isinstance(result, Exception):
-                    self.diagnostics.record(level="ERROR", event_name="telegram_subagent_view", message=str(result), values={})
-
-    def on_subagent_run(self, *, tracker) -> None:
-        """Handle a newly started subagent run"""
-        if not self.bridge.is_running:
-            return
-
-        self._view = _SubsView(owner=self, tracker=tracker)
-        self._spawn(coro=self._view._setup())
-
-    async def handle_callback(self, *, data: str, callback_query) -> None:
-        """Handle navigation callbacks for this instance's active card"""
-        if self._view is None:
-            await self.bridge.answer_callback(callback_query=callback_query, text=self.localization.t(key="tgm.sub_none"))
-            return
-
-        await self._view.navigate(action=data.split(":", 1)[1])
+        return True

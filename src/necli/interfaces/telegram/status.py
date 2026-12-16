@@ -7,7 +7,7 @@ from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import IncomingMessage, TelegramBridge
 from necli.interfaces.telegram.event_mirror import format_provider_status
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
-from necli.interfaces.telegram.projection import TelegramProjection
+from necli.interfaces.telegram.projection import TelegramProjection, TelegramSubagentUsage
 from necli.interfaces.telegram.view_helpers import escape_html
 
 
@@ -25,6 +25,12 @@ def _progress_bar(value: float, limit: float, width: int = 10) -> str:
 def _token_line(*, cache_tokens: int, input_tokens: int, output_tokens: int) -> str:
     """Show cached and uncached input separately from output"""
     return f"♻{format_tokens(tokens=cache_tokens)} · ⬆️ {format_tokens(tokens=input_tokens - cache_tokens)} · ⬇️ {format_tokens(tokens=output_tokens)}"
+
+
+def _subagent_line(*, usage: TelegramSubagentUsage, label: str) -> str:
+    """Render subagent tokens and cost together"""
+    tokens = _token_line(cache_tokens=usage.cache_read_tokens, input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
+    return f"{label}: {tokens} · {usage.cost:.2f}$"
 
 
 def format_status(*, services: FrontendServices, bridge: TelegramBridge, projection: TelegramProjection, localization: Localization) -> str:
@@ -59,7 +65,11 @@ def format_status(*, services: FrontendServices, bridge: TelegramBridge, project
         state_key = "tgm.st_working"
 
     lines = [f"⌛ {localization.t(key=state_key)}"]
-    provider_status = format_provider_status(providers=services.providers, provider=provider, model=selection, localization=localization, show_reset_times=True)
+    provider_status = format_provider_status(
+        providers=services.providers, provider=provider, model=selection, localization=localization,
+        routed_provider_id=projection.routed_provider(session=session, router_id=selection.model_id),
+        show_reset_times=True, refresh_usage=True,
+    )
 
     if provider_status:
         lines.append(provider_status)
@@ -83,8 +93,10 @@ def format_status(*, services: FrontendServices, bridge: TelegramBridge, project
         elif message.role == "tool_call":
             tool_calls += len(message.tool_calls)
 
-    total_cost = session.total_cost
+    agent_cost = session.agent_cost
+    subagent_usage = TelegramSubagentUsage.from_session(session=session)
     cost_label = localization.t(key="tgm.st_cost")
+    subagents_label = localization.t(key="tgm.st_subagents")
     requests_label = localization.t(key="tgm.st_requests")
     calls_label = localization.t(key="tgm.st_calls")
     lines += [
@@ -92,19 +104,20 @@ def format_status(*, services: FrontendServices, bridge: TelegramBridge, project
         f"✉️ {localization.t(key='tgm.st_messages')}: {session.message_count}",
         f"⚡ {requests_label}: {requests}",
         f"🛠️ {calls_label}: {tool_calls}",
-        _token_line(
-            cache_tokens=session.cache_read_tokens + session.subagent_cache_read_tokens,
-            input_tokens=session.input_tokens + session.subagent_input_tokens,
-            output_tokens=session.output_tokens + session.subagent_output_tokens,
-        ),
-        f"💰 {cost_label}: {total_cost:.2f}$",
+        _token_line(cache_tokens=session.cache_read_tokens, input_tokens=session.input_tokens, output_tokens=session.output_tokens),
+        f"💰 {cost_label}: {agent_cost:.2f}$",
+        _subagent_line(usage=subagent_usage, label=subagents_label),
     ]
 
     if working is not None:
         round_end_cost = working.ended_cost
+        round_end_subagent_usage = working.ended_subagent_usage
 
         if round_end_cost is None:
-            round_end_cost = total_cost
+            round_end_cost = agent_cost
+
+        if round_end_subagent_usage is None:
+            round_end_subagent_usage = subagent_usage
 
         lines += [
             "",
@@ -113,9 +126,28 @@ def format_status(*, services: FrontendServices, bridge: TelegramBridge, project
             f"🛠️ {calls_label}: {working.call_count}",
             _token_line(cache_tokens=working.cache_read_tokens, input_tokens=working.input_tokens, output_tokens=working.output_tokens),
             f"💰 {cost_label}: {max(0.0, round_end_cost - working.started_cost):.2f}$",
+            _subagent_line(usage=round_end_subagent_usage.since(start=working.started_subagent_usage), label=subagents_label),
         ]
 
     return "\n".join(lines)
+
+
+async def show_status(
+    *,
+    services: FrontendServices,
+    bridge: TelegramBridge,
+    projection: TelegramProjection,
+    localization: Localization,
+    message_id: int | None = None,
+) -> None:
+    """Send the current status or refresh an existing status message"""
+    text = format_status(services=services, bridge=bridge, projection=projection, localization=localization)
+    reply_markup = build_inline_keyboard(rows=[[(localization.t(key="tgm.btn_refresh_status"), "status:refresh")]])
+
+    if message_id is None:
+        await bridge.send_immediate(text=text, reply_markup=reply_markup)
+    else:
+        await bridge.edit_message_text_by_id(message_id=message_id, text=text, reply_markup=reply_markup)
 
 
 def mode_view(*, runtime: FrontendRuntimeService, localization: Localization) -> tuple[str, list]:

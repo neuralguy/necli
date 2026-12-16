@@ -122,12 +122,13 @@ def _theme_list_panel(
     current: str,
     width: int,
     settings: SettingsPort,
+    variant: dict,
 ) -> str:
     """Render the selectable theme list for the theme step"""
-    background = theme_color(role="bg_select")
+    palette = variant["colors"]
     table = Table(
         show_header=False,
-        border_style=settings.get(key="styles.onboarding_border"),
+        border_style=variant["styles"]["onboarding_border"],
         padding=tuple(settings.get(key="paddings.onboarding")),
         show_edge=False,
         show_lines=False,
@@ -149,11 +150,11 @@ def _theme_list_panel(
         name_style = ""
 
         if current_item and selected_item:
-            name_style = f"{current_ui_settings().get(key='styles.strong')} {theme_color(role='success')}"
+            name_style = f"{variant['styles']['strong']} {palette['success']}"
         elif current_item:
-            name_style = theme_color(role="success")
+            name_style = palette["success"]
         elif selected_item:
-            name_style = f"{current_ui_settings().get(key='styles.strong')} {theme_color(role='fg_primary')}"
+            name_style = f"{variant['styles']['strong']} {palette['fg_primary']}"
 
         suffix = ""
 
@@ -178,7 +179,7 @@ def _theme_list_panel(
         row_style = RichStyle.null()
 
         if selected_item:
-            row_style = RichStyle(bgcolor=background)
+            row_style = RichStyle(bgcolor=palette["bg_select"])
 
         table.add_row(name_cell, swatches, style=row_style)
 
@@ -189,7 +190,8 @@ def _theme_list_panel(
         title_align="left",
         subtitle=f"{selected + 1}/{len(names)}",
         subtitle_align="right",
-        border_style=settings.get(key="styles.onboarding_border"),
+        style=f"{palette['fg_primary']} on {palette['bg_output']}",
+        border_style=variant["styles"]["onboarding_border"],
         padding=tuple(settings.get(key="paddings.onboarding")),
         width=width,
     )
@@ -223,20 +225,30 @@ async def _step_theme(*, settings: SettingsPort, ui: OnboardingUi) -> bool:
         terminal.lines - settings.get(key="limits.onboarding_vertical_reserve"),
     )
 
+    def theme_variant(*, selected: int) -> dict:
+        """Read the highlighted theme's first offered variant"""
+        theme = settings.get(key="ui.themes")[names[selected]]
+        return theme[theme["variants"][0]]
+
+    def background(selected: int) -> str:
+        """Return the highlighted theme's terminal background"""
+        return theme_variant(selected=selected)["colors"]["bg_output"]
+
     def render_theme(selected: int) -> str:
         """Render the theme list and preview for one selected index"""
-        theme = settings.get(key="ui.themes")[names[selected]]
-        variant = theme[theme["variants"][0]]
+        variant = theme_variant(selected=selected)
         output = _theme_list_panel(
             names=names,
             selected=selected,
             current=current,
             width=list_width,
             settings=settings,
+            variant=variant,
         ) + render_theme_preview(
             colors=variant["colors"],
             width=preview_width,
             configuration=variant,
+            paint_background=True,
         )
 
         if get_shell() is None:
@@ -248,6 +260,7 @@ async def _step_theme(*, settings: SettingsPort, ui: OnboardingUi) -> bool:
         render_fn=render_theme,
         hint_text=tr(key="themes.hint_apply"),
         total=len(names),
+        background_fn=background,
     )
 
     if choice is None:
@@ -275,8 +288,7 @@ def _activate_provider(*, provider_id: str, providers: ProviderService, settings
     if not model_id:
         return
 
-    settings.set_value(key="active_api", value=provider_id)
-    settings.set_value(key="active_api_model", value=model_id)
+    settings.set_values(values={"active_api": provider_id, "active_api_model": model_id})
 
 
 def _ensure_default_provider(*, providers: ProviderService, settings: SettingsPort) -> None:

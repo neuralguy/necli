@@ -131,13 +131,17 @@ async def show_router_detail(cb, router_id: str, *, services: FrontendServices, 
 
     rows = [[(localization.t(key=toggle_key), f"rttgl:{router_id}"), (localization.t(key="tgm.rename_btn"), f"rtren:{router_id}")], [(clip(text=f"🔀 {routes_label}", limit=BUTTON_LABEL_LIMIT), f"rtroutes:{router_id}")], [(f"⏱️ {localization.t(key='routers.timeout')}: {timeout_label}", f"rtrtime:{router_id}")], [(f"🧩 {localization.t(key=mode_key)}", f"rtrmode:{router_id}")], [(localization.t(key="tgm.delete_btn"), f"rtrdel:{router_id}")], back_row(target="menu:routers", localization=localization)]
 
+    if router["mode"] == "sequential":
+        rows[-1:-1] = [
+            [(f"{localization.t(key='routers.rounds')}: {router['rounds']}", f"rtrrounds:{router_id}")],
+            [(f"{localization.t(key='routers.round_delay_seconds')}: {router['round_delay_seconds']:g} s", f"rtrdelay:{router_id}")],
+        ]
+
     if router["mode"] == "automatic":
         lines.append(escape_html(value=localization.t(key="routers.strength_order")))
         decision_label = localization.t(key="routers.use_helper")
 
-        if router.get("decision_kind") == "jev":
-            decision_label = "Jev"
-        elif router["decision_route"] is not None:
+        if router["decision_route"] is not None:
             decision_label = _route_title(route=router["decision_route"], services=services)
 
         lines.append(f"{localization.t(key='routers.decision_model')}: {escape_html(value=decision_label)}")
@@ -157,9 +161,6 @@ async def show_routes(cb, router_id: str, *, services: FrontendServices, bridge:
         return
 
     lines = [f"🔀 <b>{localization.t(key='tgm.routes_title', name=escape_html(value=router['name']))}</b>"]
-
-    if len(router["routes"]) < 2:
-        lines.append(f"<i>{localization.t(key='tgm.needs_two_routes')}</i>")
 
     rows = []
 
@@ -275,6 +276,42 @@ async def router_timeout_flow(cb, router_id: str, *, services: FrontendServices,
     await show_router_detail(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
 
 
+async def router_round_settings_flow(cb, router_id: str, *, setting: str, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
+    """Read and persist the sequential round count or delay"""
+    if setting == "rounds":
+        parse = int
+    else:
+        parse = float
+
+    hint = localization.t(key=f"routers.{setting}_hint")
+
+    while True:
+        router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
+
+        if router is None or router["mode"] != "sequential":
+            break
+
+        raw = await ask_value(hint_html=hint, bridge=bridge, state=state, localization=localization)
+
+        if raw is None:
+            break
+
+        cb = None
+
+        try:
+            services.providers.execute(command=ProviderCommand(
+                provider_id=router_id, action="router_settings", values={setting: parse(raw)},
+            ))
+        except ValueError:
+            hint = localization.t(key=f"routers.{setting}_invalid")
+            continue
+
+        _refresh_router_runtime(services=services)
+        break
+
+    await show_router_detail(cb=cb, router_id=router_id, services=services, bridge=bridge, state=state, localization=localization)
+
+
 async def select_router_mode(cb, router_id: str, *, services: FrontendServices, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization) -> None:
     """Select the router execution mode from an explicit menu"""
     modes = ("sequential", "parallel", "automatic")
@@ -329,7 +366,6 @@ async def router_decision_flow(cb, router_id: str, *, services: FrontendServices
 
     labels = [localization.t(key="routers.decision_pick_prompt"), f"0. {localization.t(key='routers.use_helper')}"]
     labels.extend(f"{index + 1}. {escape_html(value=_route_title(route=route, services=services))}" for index, route in enumerate(available))
-    labels.append(f"{len(available) + 1}. Jev")
     hint = "\n".join(labels)
 
     while True:
@@ -341,25 +377,16 @@ async def router_decision_flow(cb, router_id: str, *, services: FrontendServices
         cb = None
         text = raw.strip()
 
-        if not text.isdecimal() or not 0 <= int(text) <= len(available) + 1:
+        if not text.isdecimal() or not 0 <= int(text) <= len(available):
             hint = f"{localization.t(key='routers.invalid_choice')}\n{hint}"
             continue
 
         route = None
-        values = {"decision_route": route, "decision_kind": "model"}
 
-        if int(text) == len(available) + 1:
-            router = next((item for item in services.providers.routers() if item["id"] == router_id), None)
+        if int(text):
+            route = available[int(text) - 1]
 
-            if router is None or not router.get("has_jev_api_key"):
-                hint = f"{localization.t(key='routers.jev_key_terminal')}\n{hint}"
-                continue
-
-            values = {"decision_kind": "jev"}
-        elif int(text):
-            values["decision_route"] = available[int(text) - 1]
-
-        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values=values))
+        services.providers.execute(command=ProviderCommand(provider_id=router_id, action="router_settings", values={"decision_route": route}))
         _refresh_router_runtime(services=services)
         break
 

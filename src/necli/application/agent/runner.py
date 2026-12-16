@@ -16,6 +16,7 @@ from necli.application.agent.main_policies import ContinuationFactory, ModelDeli
 from necli.application.agent.requests import AgentRunRequest
 from necli.application.agent.runtime import AgentRuntime
 from necli.application.agent.turn import AgentTurn, use_agent_turn
+from necli.application.conversation import ApiSession
 from necli.application.planning.service import PlanService
 from necli.application.prompts.assembler import PromptContextAssembler
 from necli.application.prompts.builder import PromptBuilder
@@ -26,7 +27,8 @@ from necli.application.skills.service import SkillService
 from necli.core.models.agent import AgentMode, ModelSelection, TurnResult, TurnState
 from necli.core.models.agent_events import TurnCompleted
 from necli.core.models.archive import ArchiveReference
-from necli.core.ports.events import CompositeEventSink, EventSink
+from necli.core.models.events import AgentEvent, BackgroundJobEvent
+from necli.core.ports.events import EventSink
 from necli.core.ports.hooks import HookPort
 from necli.core.ports.interaction import FileDeliveryPort, UserInteractionPort
 from necli.core.ports.model import ModelConversation
@@ -35,6 +37,28 @@ from necli.core.ports.result_cache import ResultCachePort
 from necli.core.ports.session_notes import SessionNotesRepository
 from necli.core.ports.tokens import TokenCounter
 from necli.core.ports.workspace import FileStateReader
+
+
+class _RecordedRunEvents:
+    """Record run events and deliver them to the frontend"""
+
+    def __init__(self, *, recorder: TypedEventRecorder, frontend: EventSink) -> None:
+        """Bind recording and presentation to the same run"""
+        self.recorder = recorder
+        self.frontend = frontend
+
+    def emit(self, *, event: AgentEvent) -> None:
+        """Finalize background presentation even when recording fails"""
+        if isinstance(event, BackgroundJobEvent) and event.kind == "updated" and event.job.status != "running":
+            try:
+                self.recorder.emit(event=event)
+            finally:
+                self.frontend.emit(event=event)
+
+            return
+
+        self.recorder.emit(event=event)
+        self.frontend.emit(event=event)
 
 
 class AgentRun:
@@ -83,6 +107,9 @@ class AgentRun:
 
         self.conversation = conversation
 
+        if isinstance(conversation.session, ApiSession):
+            conversation.session.selection = model
+
         if event_sink is None:
             event_sink = runtime.event_sink
 
@@ -97,7 +124,7 @@ class AgentRun:
         self.event_sink = event_sink
 
         if session_service is not None:
-            self.event_sink = CompositeEventSink(sinks=(self._recorder, event_sink))
+            self.event_sink = _RecordedRunEvents(recorder=self._recorder, frontend=event_sink)
 
         runtime.background.bind_event_sink(event_sink=self.event_sink)
         self.run_tools = run_tools
@@ -192,7 +219,7 @@ class AgentRun:
                 self.event_sink = event_sink
 
                 if self.session_service is not None:
-                    self.event_sink = CompositeEventSink(sinks=(self._recorder, event_sink))
+                    self.event_sink = _RecordedRunEvents(recorder=self._recorder, frontend=event_sink)
 
                 self.context.event_handler = self.event_sink
                 self.runtime.background.bind_event_sink(event_sink=self.event_sink)

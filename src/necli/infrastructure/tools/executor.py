@@ -103,8 +103,9 @@ class RegistryToolExecutor:
         """Execute a canonical call after effective-schema validation and lifecycle checks"""
         tool = self.registry.get(name=call.tool_name)
 
-        if tool is None:
-            error = f"Unknown tool '{call.tool_name}'. Available tools: {', '.join(self.registry.names())}"
+        if tool is None or not self.catalog.is_visible(tool=tool, mode=self.mode):
+            names = self.catalog.available_names(mode=self.mode)
+            error = f"Unknown tool '{call.tool_name}'. Available tools: {', '.join(names)}"
             return ToolResult(name=call.tool_name, status="error", output=error, exit_code=1, command=call.command, source_call_id=call.id)
 
         if not self.catalog.is_enabled(name=call.tool_name):
@@ -119,8 +120,8 @@ class RegistryToolExecutor:
         descriptor = self.catalog.available_descriptor(tool=tool, mode=self.mode)
 
         if descriptor is None:
-            effective = self.catalog.descriptors(mode=self.mode, exclude=call.tool_name)
-            error = f"Tool '{call.tool_name}' is not available in {self.mode.value} mode. Available tools: {', '.join(item.name for item in effective)}"
+            names = self.catalog.available_names(mode=self.mode, exclude=call.tool_name)
+            error = f"Tool '{call.tool_name}' is not available in {self.mode.value} mode. Available tools: {', '.join(names)}"
             return ToolResult(name=call.tool_name, status="error", output=error, exit_code=1, command=call.command, source_call_id=call.id)
 
         normalized, error = validate_and_normalize(tool_name=call.tool_name, args=call.args, descriptor=descriptor)

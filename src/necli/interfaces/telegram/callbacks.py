@@ -14,14 +14,13 @@ from necli.interfaces.telegram.integration_settings import show_integrations
 from necli.interfaces.telegram.keyboards import (
     bot_commands,
     build_inline_keyboard,
-    build_reply_keyboard,
+    build_main_keyboard,
 )
 from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.model_settings import show_autoprune, show_helpers
 from necli.interfaces.telegram.models_menu import flow_model_filter, select_model, show_models
 from necli.interfaces.telegram.parameters import (
     create_role_flow,
-    delete_role_flow,
     edit_role_flow,
     flow_param_input,
     select_role_prompt,
@@ -66,6 +65,7 @@ from necli.interfaces.telegram.routers_menu import (
     rename_router_flow,
     router_decision_flow,
     router_guidance_flow,
+    router_round_settings_flow,
     router_timeout_flow,
     select_router_mode,
     show_router_detail,
@@ -76,16 +76,22 @@ from necli.interfaces.telegram.routers_menu import (
 from necli.interfaces.telegram.sessions_menu import handle_session_callback
 from necli.interfaces.telegram.settings_panel import SettingsPanel, run_settings_action
 from necli.interfaces.telegram.skill_settings import show_skills
-from necli.interfaces.telegram.status import apply_mode, hard_stop, queue_telegram_action, show_mode
-from necli.interfaces.telegram.subagent_views import TelegramSubagentViews
+from necli.interfaces.telegram.status import (
+    apply_mode,
+    hard_stop,
+    queue_telegram_action,
+    show_mode,
+    show_status,
+)
 from necli.interfaces.telegram.tool_settings import show_permissions, show_tools
+from necli.interfaces.telegram.view_helpers import escape_html
 
 
-async def _confirm_removal(*, cb, kind, target, identity, bridge, state, localization):
+async def _confirm_removal(*, cb, kind, target, identity, bridge, state, localization, text=None, confirm_label=None):
     """Bind a removal confirmation to a snapshot of its target"""
     token = secrets.token_hex(8)
     state.confirmation = (token, kind, target, deepcopy(identity))
-    await bridge.edit_inline_message(callback_query=cb, text=localization.t(key="tgm.confirm_removal"), reply_markup=build_inline_keyboard(rows=[[(localization.t(key="tgm.confirm_btn"), f"confirm:yes:{token}"), (localization.t(key="tgm.cancel_btn"), f"confirm:no:{token}")]]))
+    await bridge.edit_inline_message(callback_query=cb, text=text or localization.t(key="tgm.confirm_removal"), reply_markup=build_inline_keyboard(rows=[[(confirm_label or localization.t(key="tgm.confirm_btn"), f"confirm:yes:{token}"), (localization.t(key="tgm.cancel_btn"), f"confirm:no:{token}")]]))
 
 
 async def route_callback(
@@ -96,13 +102,20 @@ async def route_callback(
     state: TelegramMenuState,
     services: FrontendServices,
     localization: Localization,
-    subagent_views: TelegramSubagentViews,
     poll: TelegramPollInteraction,
     user_prompts: UserPromptRepository,
     desktop_control: bool = False,
 ) -> None:
     """Dispatch a Telegram inline callback to its menu handler"""
     if data == "noop":
+        return
+
+    if data.startswith("taskv:"):
+        await bridge.navigate_task_preview(data=data, callback_query=cb)
+        return
+
+    if data == "status:refresh":
+        await show_status(services=services, bridge=bridge, projection=state.projection, localization=localization, message_id=cb.message.message_id)
         return
 
     if data in ("compress:confirm", "compress:cancel"):
@@ -117,7 +130,12 @@ async def route_callback(
 
         if data == "compress:confirm":
             await bridge.edit_message_text_by_id(message_id=message_id, text=localization.t(key="tgm.compress_started"))
-            queue_telegram_action(action="compress", placeholder_id=message_id, bridge=bridge)
+            action = "compress"
+
+            if bridge.topics is not None:
+                action = f"compress:{bridge.topics.thread.get()}"
+
+            queue_telegram_action(action=action, placeholder_id=message_id, bridge=bridge)
         else:
             await bridge.delete_message(message_id=message_id)
 
@@ -157,6 +175,18 @@ async def route_callback(
                 await delete_provider_model(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
             else:
                 await show_provider_model_actions(cb=cb, provider_id=provider_id, index=index, services=services, bridge=bridge, state=state, localization=localization)
+        elif kind == "role":
+            prompts = user_prompts.list_user_prompts()
+
+            if identity not in prompts:
+                await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+                return
+
+            if parts[1] == "yes":
+                user_prompts.delete_user_prompt(name=identity.name)
+                await show_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
+            else:
+                await show_role_prompt(cb=cb, index=prompts.index(identity), services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
         else:
             provider_id, index = target
             credentials = services.providers.credentials(provider_id=provider_id)
@@ -257,11 +287,12 @@ async def route_callback(
 
         await bridge.answer_callback(callback_query=cb)
         await show_language_settings(cb=cb, bridge=bridge, localization=localization)
+        threaded = bridge.topics is not None
         await bridge.send_immediate(
             text=localization.t(key="lang.changed", name=LANG_DISPLAY[language]),
-            reply_markup=build_reply_keyboard(localization=localization, desktop_control=desktop_control),
+            reply_markup=build_main_keyboard(localization=localization, desktop_control=desktop_control, threaded=threaded),
         )
-        await bridge.set_bot_commands(commands=bot_commands(localization=localization))
+        await bridge.set_bot_commands(commands=bot_commands(localization=localization, threaded=threaded))
         return
 
     if data in ("settings:silent", "silent:toggle", "silent:tools", "silent:answer"):
@@ -346,6 +377,16 @@ async def route_callback(
 
     if data.startswith("rtrtime:"):
         state.spawn(coro=router_timeout_flow(cb=cb, router_id=data.split(":", 1)[1], services=services, bridge=bridge, state=state, localization=localization))
+        return
+
+    if data.startswith(("rtrrounds:", "rtrdelay:")):
+        prefix, router_id = data.split(":", 1)
+        setting = "rounds"
+
+        if prefix == "rtrdelay":
+            setting = "round_delay_seconds"
+
+        state.spawn(coro=router_round_settings_flow(cb=cb, router_id=router_id, setting=setting, services=services, bridge=bridge, state=state, localization=localization))
         return
 
     if data.startswith("rtrmode:"):
@@ -592,7 +633,19 @@ async def route_callback(
         return
 
     if data.startswith("role:delete:"):
-        state.spawn(coro=delete_role_flow(cb=cb, index=int(data.rsplit(":", 1)[1]), services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts))
+        index = int(data.rsplit(":", 1)[1])
+        prompts = user_prompts.list_user_prompts()
+
+        if not 0 <= index < len(prompts):
+            await show_role(cb=cb, services=services, bridge=bridge, state=state, localization=localization, user_prompts=user_prompts)
+            return
+
+        prompt = prompts[index]
+        await _confirm_removal(
+            cb=cb, kind="role", target=(), identity=prompt, bridge=bridge, state=state, localization=localization,
+            text=escape_html(value=localization.t(key="prompt.delete_q", name=prompt.name)),
+            confirm_label=f"🗑 {localization.t(key='api.delete')}",
+        )
         return
 
     if data.startswith("modeset:"):
@@ -618,11 +671,7 @@ async def route_callback(
         await hard_stop(cb=cb, runtime=runtime, bridge=bridge, localization=localization)
         return
 
-    if data.startswith("subv:"):
-        await subagent_views.handle_callback(data=data, callback_query=cb)
-        return
-
     await bridge.answer_callback(
         callback_query=cb,
-        text=f"Unknown: {data}",
+        text=localization.t(key="tgm.stale_menu"),
     )

@@ -5,12 +5,15 @@ import json
 import numbers
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TypeVar, overload
 
 from loguru import logger
 
-from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.core.ports.decisions import SUBQ_API_KEY_SETTING
+from necli.infrastructure.persistence.atomic import atomic_write_json, lock_file
 
 T = TypeVar("T")
 
@@ -44,6 +47,7 @@ _DEFAULT_CONFIG: dict[str, object] = {
     "image_model": "",
     "image_model_mode": "fallback",
     "groq_transcription_api_key": "",
+    SUBQ_API_KEY_SETTING: "",
     "helper_compress": True,
     "helper_autoprune": True,
     "helper_recap": True,
@@ -88,38 +92,50 @@ _DEFAULT_CONFIG: dict[str, object] = {
 }
 
 _config_cache: dict | None = None
+_config_revision: tuple[Path, tuple[int, int] | None] | None = None
 _config_load_failed = False
 _CONFIG_LOCK = threading.RLock()
 
 
 def _load_config() -> dict:
     """Load and cache defaults overlaid by the persisted configuration"""
-    global _config_cache, _config_load_failed
+    global _config_cache, _config_revision, _config_load_failed
     with _CONFIG_LOCK:
-        if _config_cache is not None:
-            return _config_cache
-
+        revision = (CONFIG_FILE, None)
         data: dict = {}
-        _config_load_failed = False
-        if CONFIG_FILE.exists():
+
+        try:
             try:
-                loaded = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+                info = CONFIG_FILE.stat()
+            except FileNotFoundError:
+                pass
+            else:
+                revision = (CONFIG_FILE, (info.st_ino, info.st_mtime_ns))
+
+            if _config_cache is not None and revision == _config_revision:
+                return _config_cache
+
+            _config_load_failed = False
+
+            if revision[1] is not None:
+                loaded = json.loads(s=CONFIG_FILE.read_text(encoding="utf-8"))
+
                 if not isinstance(loaded, dict):
-                    logger.warning(
-                        f"Config load failed for {CONFIG_FILE}: root must be a JSON object"
-                    )
-                    _config_load_failed = True
-                    data = {}
-                else:
-                    data = loaded
-            except (json.JSONDecodeError, OSError) as error:
-                logger.warning(f"Config load failed for {CONFIG_FILE}: {error}")
-                _config_load_failed = True
-                data = {}
+                    raise ValueError("root must be a JSON object")
+
+                data = loaded
+        except (ValueError, OSError) as error:
+            logger.warning(f"Config load failed for {CONFIG_FILE}: {error}")
+            _config_load_failed = True
+
+            if _config_cache is not None:
+                _config_revision = revision
+                return _config_cache
 
         merged = copy.deepcopy(_DEFAULT_CONFIG)
         merged.update(data)
         _config_cache = merged
+        _config_revision = revision
         return merged
 
 
@@ -131,9 +147,8 @@ def _save_config(data: dict) -> bool:
             logger.warning(f"Refusing to overwrite unreadable config file: {CONFIG_FILE}")
             return False
         try:
-            atomic_write_json(CONFIG_FILE, data)
-            # Publish an isolated snapshot only after persistence succeeds
-            _config_cache = copy.deepcopy(data)
+            atomic_write_json(path=CONFIG_FILE, data=data)
+            _config_cache = None
             return True
         except OSError as error:
             logger.error(f"Config save failed for {CONFIG_FILE}: {error}")
@@ -154,19 +169,25 @@ def get(key: str, default: T) -> T:
 
 def get(key: str, default: object = None) -> object:
     """Return an isolated setting compatible with the supplied default"""
+    return read_value(data=_load_config(), key=key, default=default)
 
-    with _CONFIG_LOCK:
-        value = _load_config().get(key, default)
 
-        if default is not None and value is not None and not _type_ok(
-            value=value, default=default
-        ):
-            value = default
+def snapshot() -> dict[str, object]:
+    """Capture the saved defaults from a single configuration revision"""
+    return copy.deepcopy(_load_config())
 
-        if isinstance(value, (dict, list, set)):
-            return copy.deepcopy(value)
 
-        return value
+def read_value(*, data: dict[str, object], key: str, default: object = None) -> object:
+    """Return a typed value without exposing mutable settings"""
+    value = data.get(key, default)
+
+    if default is not None and value is not None and not _type_ok(value=value, default=default):
+        value = default
+
+    if isinstance(value, (dict, list, set)):
+        return copy.deepcopy(value)
+
+    return value
 
 
 def _type_ok(value: object, default: object) -> bool:
@@ -178,14 +199,35 @@ def _type_ok(value: object, default: object) -> bool:
     return isinstance(value, type(default))
 
 
-def set_value(key: str, value: object) -> None:
-    """Persist one setting without exposing mutable cached state"""
+@contextmanager
+def edit_object(*, key: str) -> Iterator[dict]:
+    """Merge edits to one shared settings object with concurrent writers"""
+    with _CONFIG_LOCK, lock_file(path=CONFIG_FILE.with_suffix(suffix=".lock")):
+        cfg = _load_config().copy()
+        value = cfg.get(key)
 
-    with _CONFIG_LOCK:
-        # Preserve the published snapshot until persistence succeeds
-        cfg = copy.deepcopy(_load_config())
-        cfg[key] = copy.deepcopy(value)
+        if isinstance(value, dict):
+            value = copy.deepcopy(value)
+        else:
+            value = {}
+
+        cfg[key] = value
+        yield value
+        _save_config(data=cfg)
+
+
+def set_values(*, values: dict[str, object]) -> bool:
+    """Commit related defaults together without overwriting independent writes"""
+    with _CONFIG_LOCK, lock_file(path=CONFIG_FILE.with_suffix(suffix=".lock")):
+        cfg = {**_load_config(), **copy.deepcopy(values)}
         saved = _save_config(data=cfg)
 
     if saved:
-        logger.debug(f"Config set: {key}")
+        logger.debug(f"Config set: {', '.join(values)}")
+
+    return saved
+
+
+def set_value(key: str, value: object) -> None:
+    """Persist one setting"""
+    set_values(values={key: value})

@@ -9,7 +9,7 @@ from necli.infrastructure.configuration._sync import set_enabled as _set_enabled
 from necli.infrastructure.configuration._sync import synchronized
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import BASE_DIR
-from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.persistence.atomic import atomic_write_json, lock_file
 from necli.infrastructure.plugins import FilesystemPluginManager
 
 MCP_FILE = BASE_DIR / "mcp_servers.json"
@@ -106,39 +106,45 @@ def validate_server(*, cfg: dict) -> None:
 @synchronized(_LOCK)
 def add_server(cfg: dict) -> None:
     """Add or replace one supported server configuration"""
-    data = _load()
-    servers = data.setdefault("servers", [])
     sid = cfg.get("id")
+
     if not sid:
         raise ValueError("server config must have 'id'")
 
     validate_server(cfg=cfg)
 
-    servers[:] = [s for s in servers if s.get("id") != sid]
-    servers.append(copy.deepcopy(cfg))
-    _save(data=data)
+    with lock_file(path=MCP_FILE.with_suffix(suffix=".lock")):
+        data = _load()
+        servers = data.setdefault("servers", [])
+        servers[:] = [s for s in servers if s.get("id") != sid]
+        servers.append(copy.deepcopy(cfg))
+        _save(data=data)
 
 
 @synchronized(_LOCK)
 def remove_server(server_id: str) -> bool:
     """Remove one server configuration"""
-    data = _load()
-    servers = data.get("servers", [])
-    new = [s for s in servers if s.get("id") != server_id]
-    if len(new) == len(servers):
-        return False
-    data["servers"] = new
-    _save(data=data)
-    return True
+    with lock_file(path=MCP_FILE.with_suffix(suffix=".lock")):
+        data = _load()
+        servers = data.get("servers", [])
+        new = [s for s in servers if s.get("id") != server_id]
+
+        if len(new) == len(servers):
+            return False
+
+        data["servers"] = new
+        _save(data=data)
+        return True
 
 
 @synchronized(_LOCK)
 def set_enabled(server_id: str, enabled: bool) -> bool:
     """Change whether one server may connect"""
-    data = _load()
-    if not _set_enabled(
-        items=data.get("servers", []), item_id=server_id, enabled=enabled
-    ):
-        return False
-    _save(data=data)
-    return True
+    with lock_file(path=MCP_FILE.with_suffix(suffix=".lock")):
+        data = _load()
+
+        if not _set_enabled(items=data.get("servers", []), item_id=server_id, enabled=enabled):
+            return False
+
+        _save(data=data)
+        return True

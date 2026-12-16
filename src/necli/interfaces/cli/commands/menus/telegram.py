@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
-import urllib.request
 from typing import TYPE_CHECKING
 
 from rich.text import Text
@@ -153,30 +151,18 @@ class TelegramPoolMenu(CardMenu):
         return None
 
 
-async def _discover_chat_id(token: str, *, shell: Shell, ui: UiDependencies) -> int | None:
+async def _discover_chat_id(token: str, *, bridge, shell: Shell, ui: UiDependencies) -> int | None:
     """Select a chat while the caller holds an idle bot reservation"""
-
-    def fetch() -> dict:
-        """Fetch recent Telegram updates without running a polling dispatcher"""
-
-        with urllib.request.urlopen(url=f"https://api.telegram.org/bot{token}/getUpdates", timeout=10) as response:
-            return json.loads(s=response.read().decode(encoding="utf-8"))
-
-    data = await asyncio.to_thread(fetch)
-
-    if not data.get("ok"):
-        raise RuntimeError("Telegram chat discovery failed")
-
     chats = {}
 
-    for update in data.get("result", []):
-        message = update.get("message") or update.get("edited_message") or update.get("channel_post")
+    for update in await bridge.recent_updates(token=token):
+        message = update.message or update.edited_message or update.channel_post
 
-        if not message:
+        if message is None:
             continue
 
-        chat = message["chat"]
-        chats[chat["id"]] = str(chat.get("title") or chat.get("username") or chat.get("first_name") or "")
+        chat = message.chat
+        chats[chat.id] = chat.title or chat.username or chat.first_name or ""
 
     if not chats:
         shell.print_block(renderable=Text(ui.localization.t(key="tg.no_updates")))
@@ -267,7 +253,7 @@ async def _bot_menu(*, bot_id: int, bridge, shell: Shell, ui: UiDependencies) ->
             raise RuntimeError(ui.localization.t(key="tg.pool_other"))
 
         try:
-            chat_id = await _discover_chat_id(token=lease.bot.token, shell=shell, ui=ui)
+            chat_id = await _discover_chat_id(token=lease.bot.token, bridge=bridge, shell=shell, ui=ui)
 
             if chat_id is not None:
                 lease.set_chat_id(chat_id=chat_id)

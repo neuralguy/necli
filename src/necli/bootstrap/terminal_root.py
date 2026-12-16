@@ -32,11 +32,10 @@ from necli.infrastructure.update import RepositoryUpdateService
 from necli.interfaces.cli.commands.activity_display import (
     _ctrl_o_replay,
     _log_task_error,
-    _mirror_user_to_tg,
     _refresh_status,
     _set_activity_status,
 )
-from necli.interfaces.cli.commands.command_dispatch import _run_immediate_slash, _run_slash
+from necli.interfaces.cli.commands.command_dispatch import _run_slash
 from necli.interfaces.cli.commands.event_queue import BACKGROUND_COMMAND, _bg_pump, _tg_pump
 from necli.interfaces.cli.commands.maintenance_tasks import (
     _stop_recap_tasks,
@@ -53,7 +52,7 @@ from necli.interfaces.cli.ui.clipboard import cleanup_old_images
 
 def build_terminal_invocation():
     """Construct interactive adapters over the shared production runtime"""
-    settings = UiSettingsAdapter(general=SettingsAdapter(), file=UI_FILE)
+    settings = UiSettingsAdapter(general=SettingsAdapter.for_invocation(), file=UI_FILE)
     composition = create_runtime_composition(settings=settings)
     container = composition.container
     lifecycle = composition.lifecycle
@@ -146,10 +145,10 @@ def build_terminal_invocation():
     callbacks = TerminalCallbacks(
         cleanup_images=partial(cleanup_old_images, directory=BASE_DIR / "clipboard_images"),
         turn=_run_turn, slash=partial(_run_slash, console=console),
-        immediate_slash=partial(_run_immediate_slash, console=console),
+        immediate_slash=partial(_run_slash, console=console),
         telegram_pump=_tg_pump, background_pump=_bg_pump,
         refresh_status=_refresh_status, activity=_set_activity_status,
-        replay=_ctrl_o_replay, mirror_user=_mirror_user_to_tg,
+        replay=_ctrl_o_replay,
         task_done=_log_task_error, stop_recap=_stop_recap_tasks,
         stop_compression=_stop_round_compress_task,
         refresh_appearance=settings.refresh_appearance, prepare=prepare_terminal,

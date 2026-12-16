@@ -21,9 +21,12 @@ from necli.infrastructure.tools.shell_process import (
 
 def _python_environment() -> dict[str, str]:
     """Pass only basic OS, locale and temporary-directory settings to Python"""
-    return {key: value for key, value in os.environ.items() if key.upper() in {
-        "PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
-    }}
+    return {
+        **{key: value for key, value in os.environ.items() if key.upper() in {
+            "PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+        }},
+        "PYTHONHASHSEED": "0",
+    }
 
 
 async def run_python(*, source, directory: Path, dispatch) -> None:
@@ -37,6 +40,7 @@ async def run_python(*, source, directory: Path, dispatch) -> None:
         raise RuntimeError("Could not load the Python workflow SDK")
 
     bootstrap = (
+        "import sys; sys.path.pop(0)\n"
         "import asyncio,marshal,sys,types\n"
         "package=types.ModuleType('necli'); package.__path__=[]; sys.modules['necli']=package\n"
         "sdk=types.ModuleType('necli.workflow'); sys.modules[sdk.__name__]=sdk; package.workflow=sdk\n"
@@ -86,7 +90,7 @@ async def run_python(*, source, directory: Path, dispatch) -> None:
         flags = windows_suspended_creation_flags()
         with (directory / "stdout.log").open(mode="wb") as stdout, (directory / "stderr.log").open(mode="wb") as stderr:
             process = subprocess.Popen(
-                [sys.executable, "-I", "-B", "-u", "-c", bootstrap, str(port)],
+                [sys.executable, "-s", "-B", "-u", "-c", bootstrap, str(port)],
                 cwd=source.project, env=env, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
                 start_new_session=os.name != "nt", creationflags=flags,
             )

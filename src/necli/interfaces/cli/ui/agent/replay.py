@@ -49,7 +49,6 @@ from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
 from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style
 from necli.interfaces.cli.ui.configuration.themes import t as theme
 from necli.interfaces.cli.ui.formatting import format_tokens
-from necli.interfaces.cli.ui.prompt import separator_fragments
 from necli.interfaces.cli.ui.terminal import color_system_for, detect_color_depth
 from necli.interfaces.cli.ui.text_layout import visible_width
 from necli.interfaces.shared.time import format_local
@@ -383,7 +382,6 @@ def _replay_item(
 
             _print_user_line(
                 text=text,
-                status=p.get("status", ""),
                 time_str=p.get("time", ""),
             )
 
@@ -578,21 +576,28 @@ def _render_compression_marker(*, summary: str, timestamp: float, width: int, co
     return buffer.getvalue()
 
 
-async def print_compressed_marker(*, summary: str) -> float:
-    """Prepare live compression scrollback off the terminal event loop"""
+async def print_compressed_marker(*, summary: str, session: Session, projection: CliAgentProjection) -> None:
+    """Archive replay and prepare the saved summary off the terminal event loop"""
     timestamp = time.time()
+    store = projection.render_store
+    store.items.append(RenderItem(kind="compressed", payload={"summary": summary}, ts=timestamp))
+
+    try:
+        await store.archive(session=session)
+    except OSError as error:
+        _diagnose(event_name="ui.replay.archive_failed", message="Could not archive terminal replay", error=error, diagnostics=projection.diagnostics)
+
     shell = get_shell()
 
     if shell is None:
         tool_view.print_block(renderable=_compression_marker(summary=summary, timestamp=timestamp, width=_term_width()))
-        return timestamp
+        return
 
     rendered = await asyncio.to_thread(
         _render_compression_marker, summary=summary, timestamp=timestamp,
         width=_term_width(), color_system=_replay_color_system(),
     )
     shell.print_block_raw(text=rendered)
-    return timestamp
 
 
 def print_session_history(
@@ -874,7 +879,7 @@ def _replay_welcome() -> None:
     _raw(text=capture)
 
 
-def _print_user_line(text: str, status: str = "", time_str: str = "") -> None:
+def _print_user_line(text: str, time_str: str = "") -> None:
     """Render one submitted user input line"""
     try:
         width = os.get_terminal_size().columns
@@ -884,25 +889,6 @@ def _print_user_line(text: str, status: str = "", time_str: str = "") -> None:
     def _vw(s: str) -> int:
         """Return the visible terminal-cell width of one string"""
         return visible_width(s=s)
-
-    if status:
-        styles = {
-            "class:separator": theme(role="muted"),
-            "class:status-text": theme(role="fg_primary"),
-            "class:bar-filled": theme(role="accent"),
-            "class:bar-empty": theme(role="muted"),
-        }
-        line = Text()
-
-        for style_class, fragment in separator_fragments(status_text=status):
-            line.append(
-                fragment,
-                style=styles.get(style_class, theme(role="muted")),
-            )
-
-        _out().print(line)
-    else:
-        _out().print(Text(ui_for_render().get(path="symbols.horizontal") * width, style=theme(role="muted")))
 
     mode_prefix = ui_for_render().get(path="symbols.mode_agent") + ui_for_render().get(path="symbols.echo_suffix")
     bg = theme(role="bg_input")

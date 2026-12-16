@@ -19,7 +19,7 @@ from wcwidth import width as terminal_width
 
 from necli.core.ports.settings import SettingsPort
 from necli.infrastructure.configuration.paths import resource_path
-from necli.infrastructure.persistence.atomic import atomic_write_text
+from necli.infrastructure.persistence.atomic import atomic_write_text, lock_file
 
 
 def _merge(*, base: dict, override: dict) -> dict:
@@ -89,6 +89,7 @@ class UiSettingsAdapter(SettingsPort):
         """Store configuration ownership without reading or creating files"""
         self._general = general
         self._file = file
+        self._lock_path = file.with_name(name=f"{file.name}.lock")
         self._documents: dict[Path, tuple[int, int, dict]] = {}
         self._resolved: dict | None = None
         self._revision = 0
@@ -305,8 +306,14 @@ class UiSettingsAdapter(SettingsPort):
 
         return self._checked(local={**local, "variant": variant}, require_hex_colors=True)
 
+    def _ensure_local(self) -> None:
+        """Create the shared UI document once before reading its settings"""
+        if not self._file.exists():
+            with lock_file(path=self._lock_path):
+                self._local()
+
     def _local(self) -> tomlkit.TOMLDocument:
-        """Load local overrides or migrate legacy JSON without overwriting the backup"""
+        """Load local overrides or migrate legacy JSON while holding the UI file lock"""
         if self._file.exists():
             return tomlkit.parse(string=self._file.read_text(encoding="utf-8"))
 
@@ -359,7 +366,7 @@ class UiSettingsAdapter(SettingsPort):
     def _appearance(self) -> dict:
         """Reuse validated appearance without filesystem checks during rendering"""
         if self._resolved is None:
-            self._local()
+            self._ensure_local()
             self._documents.clear()
             self._resolved = self._checked(local=self._read(file=self._file))
             self._resolved_stamps = {
@@ -408,7 +415,7 @@ class UiSettingsAdapter(SettingsPort):
             return themes
 
         if key in ("mascot.first_run_shown", "subagent.max_concurrency"):
-            self._local()
+            self._ensure_local()
             return self._general.get(key=key, default=default)
 
         roots = self._default_template()
@@ -430,7 +437,7 @@ class UiSettingsAdapter(SettingsPort):
         return _value(data=resolved, key=key, default=default)
 
     def set_value(self, *, key: str, value: object) -> None:
-        """Validate and atomically update only the owned local override"""
+        """Validate and write one local override or general setting"""
         roots = self._default_template()
 
         if key in ("mascot.first_run_shown", "subagent.max_concurrency") or (
@@ -439,17 +446,39 @@ class UiSettingsAdapter(SettingsPort):
             self._general.set_value(key=key, value=value)
             return
 
-        document = self._local()
-        current = document
-        parts = key.split(".")
+        self.set_values(values={key: value})
 
-        for part in parts[:-1]:
-            if part not in current:
-                current[part] = tomlkit.table()
+    def set_values(self, *, values: dict[str, object]) -> None:
+        """Update a group of settings owned by the same document"""
+        roots = self._default_template()
+        appearance_locs = {
+            key for key in values if key not in ("mascot.first_run_shown", "subagent.max_concurrency")
+            and (key in ("extend", "variant") or key.split(".")[0] in roots)
+        }
 
-            current = current[part]
+        if not appearance_locs:
+            self._general.set_values(values=values)
+            return
 
-        current[parts[-1]] = value
-        self._checked(local=document.unwrap())
-        atomic_write_text(path=self._file, text=tomlkit.dumps(data=document))
+        if appearance_locs != values.keys():
+            raise ValueError("An update cannot mix appearance and general settings")
+
+        with lock_file(path=self._lock_path):
+            document = self._local()
+
+            for key, value in values.items():
+                current = document
+                parts = key.split(".")
+
+                for part in parts[:-1]:
+                    if part not in current:
+                        current[part] = tomlkit.table()
+
+                    current = current[part]
+
+                current[parts[-1]] = value
+
+            self._checked(local=document.unwrap())
+            atomic_write_text(path=self._file, text=tomlkit.dumps(data=document))
+
         self._resolved = None

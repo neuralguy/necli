@@ -8,7 +8,7 @@ from necli.infrastructure.configuration._sync import set_enabled as _set_enabled
 from necli.infrastructure.configuration._sync import synchronized
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.paths import BASE_DIR
-from necli.infrastructure.persistence.atomic import atomic_write_json
+from necli.infrastructure.persistence.atomic import atomic_write_json, lock_file
 
 LSP_FILE = BASE_DIR / "lsp_servers.json"
 _load_failed = False
@@ -118,26 +118,30 @@ def list_servers() -> list[dict]:
 @synchronized(_LOCK)
 def remove_server(server_id: str) -> bool:
     """Remove one language-server configuration"""
-    data = _load()
-    servers = data.get("servers", [])
-    new = [s for s in servers if s.get("id") != server_id]
-    if len(new) == len(servers):
-        return False
-    data["servers"] = new
-    _save(data=data)
-    return True
+    with lock_file(path=LSP_FILE.with_suffix(suffix=".lock")):
+        data = _load()
+        servers = data.get("servers", [])
+        new = [s for s in servers if s.get("id") != server_id]
+
+        if len(new) == len(servers):
+            return False
+
+        data["servers"] = new
+        _save(data=data)
+        return True
 
 
 @synchronized(_LOCK)
 def set_enabled(server_id: str, enabled: bool) -> bool:
     """Change whether one language server may start"""
-    data = _load()
-    if not _set_enabled(
-        items=data.get("servers", []), item_id=server_id, enabled=enabled
-    ):
-        return False
-    _save(data=data)
-    return True
+    with lock_file(path=LSP_FILE.with_suffix(suffix=".lock")):
+        data = _load()
+
+        if not _set_enabled(items=data.get("servers", []), item_id=server_id, enabled=enabled):
+            return False
+
+        _save(data=data)
+        return True
 
 
 @synchronized(_LOCK)
@@ -150,6 +154,7 @@ def get_auto_diagnostics() -> bool:
 @synchronized(_LOCK)
 def set_auto_diagnostics(enabled: bool) -> None:
     """Persist whether file changes trigger automatic diagnostics"""
-    data = _load()
-    data["auto_diagnostics"] = enabled
-    _save(data=data)
+    with lock_file(path=LSP_FILE.with_suffix(suffix=".lock")):
+        data = _load()
+        data["auto_diagnostics"] = enabled
+        _save(data=data)

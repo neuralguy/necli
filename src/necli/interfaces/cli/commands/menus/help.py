@@ -59,13 +59,13 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/new": "Начать новый диалог с пустым контекстом и очистить экран и историю прокрутки терминала. Текущая сессия сохранится и останется доступной через /sessions",
             "/branch": "Создать отдельную копию текущего диалога. Подходит для эксперимента, который не должен менять дальнейшую историю исходной сессии",
             "/git": "Открыть просмотр изменений Git. Здесь можно выбрать файлы, посмотреть diff, создать коммит, убрать изменения в stash или выполнить reset. Ctrl+B скрывает или показывает дерево файлов. Режим diff берётся из /ui",
-            "/sessions": "Открыть каталог с поиском по названиям сессий. Ctrl+A переключает проекты, Ctrl+P закрепляет, Ctrl+R переименовывает, двойное Ctrl+D удаляет",
+            "/sessions": "Открыть каталог с поиском по названиям сессий. Ctrl+A переключает проекты, Ctrl+P закрепляет, Ctrl+R переименовывает, двойное Ctrl+D удаляет. При очистке сессий старше 14 дней сохраняются закреплённые и 100 последних сессий",
             "/export": "Скопировать текущий диалог целиком в буфер обмена как Markdown с общим количеством токенов и оценочной стоимостью сессии, включая субагентов: сообщения, ответы ассистента с моделью, временем и токенами, итоги работы с моделью и статистикой, а также вызовы инструментов с их входными данными и выводом, включая результаты фоновых команд и субагентов: завершённые вызовы по времени окончания, вызовы без записанного результата — в конце",
-            "/compress": "Сжать старую часть контекста для модели, когда диалог стал слишком длинным. Полная история на диске не удаляется",
+            "/compress": "Сжать старую часть контекста для модели, не удаляя полную историю. Во время сохранения терминал принимает ввод, а агент ждёт",
             "/reflect": "Вывести полный промпт рефлексии в историю терминала и попросить модель найти полезные выводы из текущей сессии для AGENTS.md",
             "/mentor": "Включить режим наставника, выбрать его модель и автоматически проверять каждое завершённое задание до принятия результата",
-            "/api": "Открыть полноэкранный каталог провайдеров с поиском и столбцами Base URL, ключей, моделей и баланса. Настроить адрес, формат запросов, ключи, модели, стриминг и кэширование промпта или подключить ChatGPT OAuth",
-            "/models": "Выбрать модель, закрепить её по Ctrl+P в группе Pinned без удаления из списка провайдера, обновить каталоги API или настроить роутеры с таймером, одновременными запросами или автоматическим выбором модели",
+            "/api": "Открыть полноэкранный каталог провайдеров с поиском и столбцами Base URL, ключей, моделей и баланса. При добавлении провайдера модели загружаются автоматически, если его сервер отдаёт список. Ключ можно ввести сразу или пропустить для сервера без авторизации. Настроить адрес, формат запросов, ключи, модели, стриминг и кэширование промпта или подключить ChatGPT OAuth",
+            "/models": "Выбрать модель, закрепить её по Ctrl+P в группе Pinned без удаления из списка провайдера, обновить каталоги API или настроить роутеры с таймером, одновременными запросами или автоматическим выбором модели. Для последовательного роутера можно задать число кругов и паузу между ними",
             "/autoprune": "Настроить автоматическую экономию контекста: повторные чтения файлов, старые результаты инструментов и сжатие истории",
             "/proxy": "Открыть настройку общего прокси, сразу установить HTTP или SOCKS URL либо отключить прокси командой /proxy off",
             "/permissions": "Открыть полноэкранный список разрешений и настроить, какие действия инструментов разрешать, запрещать или подтверждать",
@@ -74,7 +74,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/plugin": "Открывается сразу, даже во время ответа агента. Установка плагинов из Git и локальных каталогов, маркетплейсы, включение, обновление и удаление. Space включает или отключает выбранный установленный плагин, Enter открывает его действия. Инструкции плагинов выполняются через очередь агента",
             "/skills": "Посмотреть и настроить пользовательские навыки. Можно создавать свои навыки и отключать ненужные",
             "/agents": "Системные и пользовательские роли: инструменты, модель и effort. Инструкции системных ролей защищены, пользовательские роли можно создавать, менять и удалять",
-            "/ui": "Открыть компактную панель настроек темы, уведомлений, полных блоков, вида изменений файлов и сочетаний клавиш",
+            "/ui": "Открыть компактную панель настроек темы, уведомлений, полных блоков и вида изменений файлов",
             "/keybinds": "Переназначить клавиши основного ввода с проверкой конфликтов и немедленным сохранением в config.json. Пустое значение восстанавливает стандартное сочетание, off отключает действие. Можно сбросить все сочетания. Клавиши меню не меняются",
             "/statusline": "Выбрать элементы строки статуса: провайдер, модель, баланс и лимиты, сообщения, токены и стоимость агентов, контекст, Git и очередь. Enter переключает и сохраняет элемент в ui.toml, предпросмотр над меню сразу показывает результат на фиктивных данных. Можно скрыть всю строку, сохранив отдельные настройки",
             "/plan": "Свернуть или развернуть панель текущего плана. Сами шаги и их состояния команда не меняет",
@@ -82,27 +82,27 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/poke": "Задать маскоту побочный вопрос вне истории диалога. Без вопроса показать подсказку",
             "/mcp": "Управление MCP-серверами stdio и HTTP",
             "/lsp": "Управление LSP-серверами",
-            "/helpers": "Выбор вспомогательных моделей и назначение их отдельным задачам",
+            "/helpers": "Выбрать модели-хелперы и их задачи, настроить API-ключи Groq и SubQ",
             "/prompts": "Управление постоянными пользовательскими инструкциями модели",
             "/params": "Параметры генерации и таймауты",
             "/lang": "Выбор языка интерфейса",
             "/stats": "Открыть обзор расходов, контекста и использования токенов по агентам. Ходы и история оформлены как обзор, со сводкой и таблицей. Стрелки выбирают строку, p меняет период истории. Число после команды ограничивает историю последними N днями",
             "/insights": "Создать HTML-отчёт по сохранённым диалогам или открыть управление готовыми отчётами",
             "/copy": "Скопировать последние ответы ассистента в системный буфер обмена. Число после команды задаёт количество ответов",
-            "/tg": "Настроить Telegram-бота, проверить подключение и включить или отключить управление текущей сессией через Telegram. Ожидающее сообщение можно удалить из очереди кнопкой «Отменить» в ответе бота",
+            "/tg": "Настроить Telegram-бота, проверить подключение и включить или отключить управление текущей сессией через Telegram. Ожидающее сообщение можно удалить из очереди кнопкой «Отменить» в ответе бота. Команда /export в боте отправляет историю текущей сессии файлом Markdown",
         }
     else:
         descriptions = {
             "/new": "Start a clean conversation and clear the terminal screen and scrollback. The current session remains saved and can be reopened through /sessions",
             "/branch": "Create an independent copy of the current conversation before exploring a different direction",
             "/git": "Review Git changes, select files, inspect diffs, create a commit, stash changes, or run reset. Ctrl+B hides or shows the file tree. Diff layout follows /ui",
-            "/sessions": "Search session titles in a full-screen catalog. Ctrl+A toggles projects, Ctrl+P pins, Ctrl+R renames, and pressing Ctrl+D twice deletes",
+            "/sessions": "Search session titles in a full-screen catalog. Ctrl+A toggles projects, Ctrl+P pins, Ctrl+R renames, and pressing Ctrl+D twice deletes. Cleanup removes sessions older than 14 days except pinned sessions and the 100 most recent",
             "/export": "Copy the complete current conversation to the clipboard as Markdown with total tokens and estimated session cost, including subagents: messages, assistant replies with model, duration, and tokens, working summaries with model and statistics, plus tool calls with their inputs and outputs, including background command results and subagents: completed calls by completion time and calls without a recorded result at the end",
-            "/compress": "Summarize old active context when a conversation becomes too long without deleting the complete stored history",
+            "/compress": "Summarize old active context without deleting stored history. The terminal accepts input while the agent waits for the save",
             "/reflect": "Print the full reflection prompt to terminal scrollback, then analyze the current session and propose reusable project guidance for AGENTS.md",
             "/mentor": "Enable mentor mode, choose its model, and review every completed task automatically until accepted",
             "/api": "Open the full-screen provider catalog with search and separate Base URL, key-count, model-count, and balance columns to configure endpoints, API formats, credentials, models, streaming, prompt caching, and multiple ChatGPT OAuth accounts",
-            "/models": "Select a model, pin or unpin it with Ctrl+P in the Pinned group with the provider ID after its label while keeping it under its provider, refresh API catalogs, or configure router timers, simultaneous requests or automatic model selection once per user turn",
+            "/models": "Select a model, pin or unpin it with Ctrl+P in the Pinned group with the provider ID after its label while keeping it under its provider, refresh API catalogs, or configure router timers, simultaneous requests or automatic model selection once per user turn. For sequential routers, set the number of rounds and the pause between them",
             "/autoprune": "Control repeated-read deduplication, old tool-result folding, context compaction, and history compression",
             "/proxy": "Open proxy settings, set an HTTP or SOCKS URL directly, or disable the proxy with /proxy off",
             "/permissions": "Open the full-screen permission list to choose which tool actions run automatically, are denied, or require confirmation",
@@ -111,7 +111,7 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/plugin": "Opens immediately even during an active agent turn. Plugin instructions enter the sequential agent queue. Switch searchable Plugins and Marketplaces tabs with left/right arrows. Plugins show their marketplace and each tab has an add action below the list. Space enables or disables the selected installed plugin, while Enter opens its actions. Browse plugin descriptions and repository links before installing, with animated progress. Manage local or Git plugins, marketplaces, enablement, updates and removal",
             "/skills": "Browse and manage user skills or create your own instruction packages",
             "/agents": "Separate system and user roles with tools, model and effort settings. System instructions are protected, user roles support creation, editing and deletion",
-            "/ui": "Open the compact settings panel to choose a theme and configure notifications, full blocks, patch diffs, and keyboard shortcuts",
+            "/ui": "Open the compact settings panel to choose a theme and configure notifications, full blocks, and patch diffs",
             "/keybinds": "Remap input shortcuts with conflict validation and immediate persistence in config.json. Empty input restores the default, off disables an action, and reset restores all shortcuts. Menu keys stay unchanged",
             "/statusline": "Choose status-line elements: provider, model, balance and limits, messages, agent tokens and costs, context, Git, and queue. Enter toggles and saves each element in ui.toml, and the fictional preview above the menu updates immediately. Hide the whole line without resetting individual choices",
             "/plan": "Expand or collapse the current task-plan panel without changing its steps",
@@ -119,14 +119,14 @@ def _command_description(name: str, *, localization: Localization) -> str:
             "/poke": "Ask the mascot a side question outside the conversation history, or show a usage hint without a question",
             "/mcp": "Manage stdio and HTTP MCP servers",
             "/lsp": "Manage LSP servers",
-            "/helpers": "Select helper models and route supported actions",
+            "/helpers": "Select helper models and action routes, or configure Groq and SubQ API keys",
             "/prompts": "Manage persistent user instructions for the model",
             "/params": "Configure generation parameters and timeouts",
             "/lang": "Choose the interface language",
             "/stats": "Open the responsive cost, context, and agent-usage overview. Turns and history share its summary and table layout. Use arrows to select rows and p to change the history period. Add a number to limit history to the latest N days",
             "/insights": "Generate an HTML report from saved conversations or manage existing reports",
             "/copy": "Copy recent assistant responses to the system clipboard. Add a number to choose how many",
-            "/tg": "Configure a Telegram bot, test the connection, and enable or disable remote session control. Waiting messages can be removed from the queue using Cancel in the bot's reply",
+            "/tg": "Configure a Telegram bot, test the connection, and enable or disable remote session control. Waiting messages can be removed from the queue using Cancel in the bot's reply. Use /export in the bot to download the current session history as a Markdown file",
         }
 
     # Keep the reference usable when a new command is registered before the
@@ -181,7 +181,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Настройка клавиш",
-                        "Ниже указаны стандартные сочетания. /keybinds или соответствующий пункт /ui меняет клавиши основного ввода с немедленным сохранением. Клавиши меню и Esc не меняются",
+                        "Ниже указаны стандартные сочетания. /keybinds меняет клавиши основного ввода с немедленным сохранением. Клавиши меню и Esc не меняются",
                     ),
                     _item(
                         "Отправить или перенести строку",
@@ -197,7 +197,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Писать, пока агент работает",
-                        "Поле ввода не блокируется во время ответа. Сообщения ставятся в очередь, а команды быстрого доступа, включая /tools, выполняются сразу. Над вводом видны до четырёх ожидающих сообщений с номерами. Накопленная очередь не отправляется в waiting и продолжается по порядку после завершения задачи. Новое сообщение во время waiting может разбудить агента, не отправляя накопленную очередь",
+                        "Поле ввода не блокируется во время ответа. Сообщения ставятся в очередь, а команды быстрого доступа, включая /tools, выполняются сразу. Над вводом видны до четырёх ожидающих сообщений с номерами. Сообщения, отправленные во время ответа, и обычные команды, включая /compress, ждут окончательного завершения работы агента и всех фоновых задач и субагентов. Если отправить обычное сообщение уже во время ожидания фона, оно уйдёт агенту без ожидания старой очереди",
                     ),
                     _item(
                         "Очистить ввод или выйти",
@@ -265,7 +265,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Swarm — Python-сценарии для нескольких работников",
-                        "Модель может выполнять обычные инструменты и запускать workflow из .necli/workflow/ по пути или ID. В обоих случаях запускается актуальный исходный файл. Скрипт задаёт фазы, зависимости и повторы. В Agent вместо workflow доступен одиночный subagent",
+                        "По умолчанию модель координирует работу через workflow. Напрямую отвечает на простые вопросы, уточняет объём задачи и делает точечные правки с очевидной проверкой. По пути или ID запускается актуальный скрипт из .necli/workflow/. В Agent вместо workflow доступен одиночный subagent",
                     ),
                     _item(
                         "Переключение",
@@ -290,7 +290,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Проект и команды",
                     _item(
                         "read",
-                        "Читает текстовые файлы и каталоги, а также PDF, изображения, таблицы и DOCX. В блокнотах Jupyter (.ipynb) показывает исходный текст ячеек под заголовками Cell N: без результатов выполнения. offset задаёт число пропускаемых строк с нуля, limit — число возвращаемых строк полного содержимого или списка каталога. По умолчанию offset=0 и limit=1000. Номера строк в результате начинаются с 1. Выбранный диапазон передаётся агентам без вырезания середины",
+                        "Читает текстовые файлы и каталоги, а также PDF, изображения, таблицы, DOCX и PPTX. В блокнотах Jupyter (.ipynb) показывает исходный текст ячеек под заголовками Cell N: без результатов выполнения. offset задаёт число пропускаемых строк с нуля, limit — число возвращаемых строк полного содержимого или списка каталога. По умолчанию offset=0 и limit=1000. Номера строк в результате начинаются с 1. Выбранный диапазон передаётся агентам без вырезания середины",
                     ),
                     _item(
                         "grep",
@@ -298,7 +298,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "patch_file и create_file",
-                        "patch_file точечно заменяет найденные участки существующего файла. create_file создаёт новый файл или полностью перезаписывает существующий",
+                        "patch_file точечно заменяет найденные участки существующего файла. По умолчанию изменённые фрагменты в заменённых строках подчёркиваются в обеих раскладках. create_file создаёт новый файл или полностью перезаписывает существующий",
                     ),
                     _item(
                         "shell",
@@ -314,8 +314,9 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "docx",
-                        "Создаёт и редактирует документы Word, а также показывает их структуру",
+                        "Создаёт, редактирует и показывает структуру документов Word. Настраивает таблицы и диаграммы. Принимает jsonPath при создании и сохраняет JSON рядом с документом через export_json",
                     ),
+                    _item("pptx", "Создаёт, редактирует, изучает, отрисовывает и проверяет презентации PowerPoint. Поддерживает редактируемые диаграммы и таблицы, печатные страницы заметок, ссылки, альтернативный текст и переходы между слайдами. Принимает jsonPath при создании и сохраняет JSON рядом с презентацией через export_json. Экспорт PDF требует LibreOffice. Синтаксис — в скилле pptx-mastery"),
                     _item(
                         "poll",
                         "Shows questions in a framed card with a question counter. Use Up/Down to select options and Left/Right to browse questions while preserving selections. Enter confirms an answer. For multiple selections, mark options with Space and activate Continue. The poll finishes when every question has a confirmed answer",
@@ -329,7 +330,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "/permissions",
-                        "Позволяет разрешить, запретить или каждый раз подтверждать действия инструментов. Правило действует до конца сессии, до выхода из программы или постоянно",
+                        "Позволяет разрешить, запретить или каждый раз подтверждать действия инструментов. Правило действует до конца сессии, до выхода из программы или постоянно. Сброс в ask возвращает подтверждение для выбранного инструмента, даже если включено «Разрешить всё»",
                     ),
                     _item(
                         "/sandbox",
@@ -361,14 +362,15 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "Последовательные этапы",
                         "Фазы выполняются по порядку, задачи внутри фазы могут идти параллельно. depends_on автоматически передаёт результаты указанных задач из предыдущих фаз",
                     ),
+                    _item("Ответ по JSON Schema", "В Swarm задайте Task(schema=...), чтобы получить проверенное значение в result.output. Без схемы остаётся отчёт роли. Для verify со схемой скрипт сам оценивает ответ"),
                     _item(
-                        "Когда не использовать",
-                        "В Agent и Swarm модель может читать, редактировать и проверять сама. Для небольших правок отдельный работник или workflow не нужен",
+                        "Как Swarm распределяет работу",
+                        "До начала разработки координатор задаёт общие интерфейсы и распределяет независимые части параллельно. По умолчанию действуют модели ролей: scout выясняет недостающее, implement отвечает за изменения и локальные проверки, verify проверяет совместную работу частей. На доработку возвращаются только нерешённые пункты",
                     ),
                 ),
                 _page(
                     "Пресеты и изоляция",
-                    _item("Независимая проверка", "В Swarm depends_on передаёт отчёт implement и критерии, а workspace_from отдельно передаёт снимок файлов в изоляции. Скрипт решает, что делать с verdict: pass, fail или inconclusive"),
+                    _item("Независимая проверка", "В Swarm depends_on передаёт отчёт implement и критерии, а workspace_from — снимок файлов. В изоляции verify должен указать одни и те же реализации в обоих полях. Скрипт решает, что делать с verdict: pass или fail"),
                     _item(
                         "/agents",
                         "Разделяет защищённые системные и редактируемые пользовательские роли. Для каждой настраиваются инструменты, модель и effort. Пользовательские роли наследуют конвейер и формат ответа scout, implement или verify. Пара model=default и provider=default использует настройки роли, конкретные ID переопределяют модель. Поле effort задачи переопределяет effort роли, default не передаётся провайдеру. Настройки verify применяются и к интеграционной проверке",
@@ -383,7 +385,7 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "Панель выполнения",
-                        "Панель показывает имя файла сценария без .py и ход выполнения. В ней можно остановить весь прогон или отдельного работника. После запуска workflow главный агент переходит в ожидание и продолжает работу после получения результата. В headless вызов ждёт завершения скрипта. Результат содержит ID сценария, ID прогона и путь к отчёту",
+                        "Панель показывает имя файла сценария без .py и ход выполнения. В ней можно остановить весь прогон или отдельного работника. После запуска workflow главный агент переходит в ожидание и продолжает работу после получения результата. В headless вызов ждёт завершения скрипта. При успехе агент получает только значение из return или summary при публикации. Полные отчёты сохраняются отдельно",
                     ),
                 ),
             ),
@@ -465,18 +467,18 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "/models",
-                        "Выбирает активную модель среди включённых провайдеров. Внизу списка можно одновременно обновить каталоги всех API-провайдеров с добавлением новых моделей или заменой списка, а также настроить роутеры с таймером ответа и последовательными, одновременными запросами или автоматическим выбором модели через helper либо отдельную модель решений с подсказкой выбора. Последовательный режим начинает с последнего рабочего маршрута и при сбое перебирает варианты по кругу. Если агент работает, модель переключится после завершения хода или перехода к ожиданию фоновых задач",
+                        "Выбирает активную модель среди включённых провайдеров. Внизу списка можно одновременно обновить каталоги всех API-провайдеров с добавлением новых моделей или заменой списка, а также настроить роутеры с таймером ответа и последовательными, одновременными запросами или автоматическим выбором модели через helper либо отдельную модель решений с подсказкой выбора. Последовательный режим начинает с последнего рабочего маршрута. Число кругов и пауза между ними настраиваются в карточке роутера. По умолчанию — один круг и пауза 2 секунды, если есть следующий круг. Значение 0 отключает паузу. Модель переключается сразу, даже если агент работает. Незавершённый запрос без запущенных инструментов повторяется на новой модели, а результаты уже запущенных инструментов передаются ей в следующем запросе",
                     ),
                     _item(
                         "/proxy",
-                        "Задаёт общий HTTP или SOCKS-прокси для API-трафика. Прокси отдельного ключа, если он указан, относится только к этому ключу",
+                        "Задаёт общий HTTP или SOCKS-прокси для API провайдеров и Telegram. Прокси отдельного ключа, если он указан, относится только к этому ключу",
                     ),
                 ),
                 _page(
                     "Общие настройки",
                     _item(
                         "/helpers, /params, /prompts",
-                        "Выбор вспомогательных моделей, параметров генерации и постоянных пользовательских инструкций",
+                        "Выбор вспомогательных моделей, настройка ключей Groq и SubQ, параметры генерации и пользовательские инструкции. Выбранная модель, параметры и активная роль меняются только в текущем экземпляре и сохраняются как значения по умолчанию для новых запусков. Библиотека сохранённых ролей общая для одного каталога данных",
                     ),
                     _item(
                         "/lsp, /mcp",
@@ -484,11 +486,11 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     ),
                     _item(
                         "/ui, /keybinds, /lang",
-                        "Темы, уведомления, блоки, вид изменений файлов и сочетания клавиш находятся в /ui. /keybinds переназначает клавиши основного ввода без изменения клавиш меню. Enter переключает уведомления и вид изменений прямо в строке с текущим значением. Оба уровня выбора блоков оформлены компактными рамками. Enter сразу переключает и сохраняет блок без Space и отдельного подтверждения. Оформление редактируется в ui.toml. Язык меняется в /lang",
+                        "Темы, уведомления, блоки и вид изменений файлов находятся в /ui. /keybinds переназначает клавиши основного ввода без изменения клавиш меню. Enter переключает уведомления и вид изменений прямо в строке с текущим значением. Оба уровня выбора блоков оформлены компактными рамками. Enter сразу переключает и сохраняет блок без Space и отдельного подтверждения. Оформление редактируется в ui.toml. Язык меняется в /lang",
                     ),
                     _item(
                         "/statusline",
-                        "Enter переключает видимость провайдера, модели, баланса и лимитов, сообщений, токенов и стоимости основного агента и субагентов, контекста, Git и сводки очереди. Настройки сохраняются в секции statusline файла ui.toml. Предпросмотр над меню использует фиктивные данные и обновляется сразу после каждого переключения. Десять сегментов индикатора контекста включаются на 0%, 5%, 10%, 15%, 30%, 50%, 65%, 80%, 90% и 100%. Первый виден даже при нулевом использовании, пять сегментов заполнены при 30%. Общий цвет заполненных сегментов зависит от их количества: половина бара жёлтая, полный бар красный. Между порогами цвет не меняется. Все включённые секции видны даже в пустой сессии. На узком терминале предпросмотр переносится, а не скрывает секции. За пределами меню отображаются настоящие данные. Отключение всей строки сохраняет выбор отдельных элементов. Скрытые элементы не возвращаются при уменьшении ширины терминала. Уведомления и управление очередью остаются доступны",
+                        "Enter переключает видимость провайдера, модели, баланса и лимитов, сообщений, токенов и стоимости основного агента и субагентов, контекста, Git и сводки очереди. Настройки сохраняются в секции statusline файла ui.toml. Предпросмотр над меню использует фиктивные данные и обновляется сразу после каждого переключения. Десять сегментов индикатора контекста включаются на 0%, 5%, 10%, 15%, 30%, 50%, 65%, 80%, 90% и 100%. Первый виден даже при нулевом использовании, пять сегментов заполнены при 30%. Общий цвет заполненных сегментов зависит от их количества: половина бара жёлтая, полный бар красный. Между порогами цвет не меняется. Все включённые секции видны даже в пустой сессии. На узком терминале предпросмотр переносится, а не скрывает секции. За пределами меню отображаются настоящие данные. Для роутера показываются лимиты только того аккаунта, который последним ответил через него в текущем чате. Отключение всей строки сохраняет выбор отдельных элементов. Скрытые элементы не возвращаются при уменьшении ширины терминала. Уведомления и управление очередью остаются доступны",
                     ),
                     _item(
                         "/poke, /insights",
@@ -499,15 +501,19 @@ def _russian_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Внешний вид и Telegram",
                     _item(
                         "/ui",
-                        "Выбирает встроенную или пользовательскую тему без перезапуска, меняя extend в ui.toml. У трёх встроенных тем (necli, moss-paper и observatory) есть светлый и тёмный варианты. Пользовательские TOML-файлы из папки themes рядом с ui.toml обнаруживаются при открытии меню и отображаются как themes/имя. Цвета, символы и остальные параметры оформления редактируются вручную в TOML-секциях. Палитра задаётся в colors, стили Markdown — в markdown_styles, а оформление кода — в styles.inline_code и syntax. Правый отступ блоков Create и Patch задаётся через spacing.file_preview_right_margin. Личные переопределения сохраняются при смене темы",
+                        "Выбирает встроенную или пользовательскую тему без перезапуска, меняя extend в ui.toml. У трёх встроенных тем (necli, moss-paper и observatory) есть светлый и тёмный варианты. Пользовательские TOML-файлы из папки themes рядом с ui.toml обнаруживаются при открытии меню и отображаются как themes/имя. Цвета, символы и остальные параметры оформления редактируются вручную в TOML-секциях. Палитра задаётся в colors, стили Markdown — в markdown_styles, а оформление кода — в styles.inline_code и syntax. В подменю «Отображение diff» можно отдельно переключить раскладку и подчёркивание изменений в патчах. Подчёркивание не меняет цвет текста. Правый отступ блоков Create и Patch задаётся через spacing.file_preview_right_margin. Личные переопределения сохраняются при смене темы",
                     ),
                     _item(
                         "/tg",
-                        "Настраивает Telegram-бота и chat ID, проверяет соединение и включает мост. При каждом подключении сообщения и нажатия кнопок за время отключения отбрасываются. После подключения события текущей сессии зеркалируются в Telegram. Бот сообщает о запуске и штатной остановке агента на выбранном языке. Можно отправлять фото и файлы, которые поддерживает read. Содержимое файла передаётся как вложение после подписи. Попросите агента из терминала или чата отправить файл в Telegram без отдельного подтверждения",
+                        "Настраивает Telegram-бота и chat ID, проверяет соединение и включает мост. При каждом подключении сообщения и нажатия кнопок за время отключения отбрасываются. После подключения события текущей сессии зеркалируются в Telegram. Бот сообщает о запуске и штатной остановке агента на выбранном языке. Фото, отправленные как фото, агент получает как изображения. Файлы, включая изображения, отправленные как документы, сохраняются в папку attachments сессии и передаются агенту по пути. Голосовые сообщения расшифровываются через Groq. Попросите агента из терминала или чата отправить файл в Telegram без отдельного подтверждения",
                     ),
                     _item(
                         "Telegram как удалённый интерфейс",
                         "Из Telegram можно отправлять сообщения, менять модель и режим, останавливать работу и следить за фоновыми задачами и субагентами. Статус и настройки не ждут очереди ответов. В паузе workflow модель меняется сразу. Во время активного хода бот подтверждает выбор и применяет его после завершения или паузы без остановки задачи. Кнопка «Прервать» останавливает активный ход или ожидающий workflow. Если клиент разделил длинное задание, бот собирает части в одну задачу и закрепляет карточку-превью. Откройте «Настройки» в боте: там объясняется, для чего нужен каждый раздел и с чего начать. Кнопка «Сессии» открывает каталог рабочей папки с поиском по названию и дате, закреплением и статистикой сессий. При продолжении бот показывает до пяти превью задач в формате живого статуса с нумерацией вызовов инструментов, каждое с финальным ответом",
+                    ),
+                    _item(
+                        "Фоновые запуски в превью задачи Telegram",
+                        "В любом режиме, включая тихий, запуски workflow, субагентов и фоновых команд появляются под превью задачи: одна кнопка в ряду, до трёх запусков на странице. Кнопки переключают содержимое того же сообщения. В workflow откройте работника по номеру и вернитесь к списку через «Сводка». Первая кнопка в деталях возвращает к превью задачи. После завершения открытая карточка показывает итог и остаётся на экране, пока вы не вернётесь к превью задачи",
                     ),
                     _item(
                         "HTTP-сервер",
@@ -539,9 +545,9 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                         "!command",
                         "Start input with ! to run all remaining text as a shell command in the workspace without calling the model or mirroring it to Telegram. Spaces, quotes, |, &&, &, redirections, and newlines retain their shell meaning. Submission starts execution immediately even while the agent is busy. A bare ! does nothing. Commands stay in input history, not model context. Each process is independent: cd and environment changes do not persist across submissions. Enter on the task row opens the live output menu, Ctrl+X stops the process. Final output uses a shell block. Model-tool permissions do not apply to direct commands",
                     ),
-                    _item("Custom shortcuts", "The shortcuts below are defaults. Change main-input keys through /keybinds or /ui with immediate persistence. Menu keys and Escape stay unchanged"),
+                    _item("Custom shortcuts", "The shortcuts below are defaults. Change main-input keys through /keybinds with immediate persistence. Menu keys and Escape stay unchanged"),
                     _item("Send or add a line", "Enter sends the message. Esc+Enter or a trailing backslash inserts a newline without sending"),
-                    _item("Keep typing during a run", "New messages and non-immediate commands enter the queue while the current response continues. Immediate commands, including /tools, open without waiting. Numbered message previews appear above the input. Existing queued messages stay pending during waiting and resume in order after the task finishes. Fresh input during waiting can wake the agent without releasing the backlog"),
+                    _item("Keep typing during a run", "New messages and non-immediate commands enter the queue while the current response continues. Immediate commands, including /tools, open without waiting. Numbered message previews appear above the input. Messages submitted during a response and ordinary commands such as /compress stay queued until the agent finishes and no background jobs or subagents remain. New messages submitted during a background pause go to the agent without waiting for the earlier queue"),
                     _item("Edit a queued message", "Press Up on an empty input field to bring the newest waiting message back into the editor"),
                     _item("Recent commands", "Up and Down browse input history outside completions and overlays. The lower frame beneath the input shows position/total, such as 13/100, counting from the newest entry. Returning to the current draft hides the counter"),
                     _item("Stop work", "In menus and editors, Ctrl+C works like Esc. Outside overlays, it interrupts work without changing input. Press again to force cancellation and wait for cleanup without an automatic exit. Further presses during cleanup are ignored and never force process exit. In task detail overlays, Ctrl+X cancels the displayed task without waking the main agent. One-time interruption markers are prepended to the next user message sent to the model"),
@@ -567,7 +573,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     "Modes",
                     _item("Agent", "The default mode for inspecting the project, changing files, running commands, and checking the result"),
                     _item("Planning", "A read-only mode for investigation and planning before any project changes are made"),
-                    _item("Swarm", "Use the usual tools or run a Python workflow from .necli/workflow/ by path or ID. Both use the current source file. Python controls phases, dependencies and retries. Agent uses one subagent at a time instead"),
+                    _item("Swarm", "The coordinator uses workflows by default. Simple questions, scoping and localized edits with an obvious check can be handled directly. A path or ID runs the current script in .necli/workflow/. Identical runs reuse successful tasks, including from interrupted runs. Editing the script resets reuse. Keep the script deterministic: random generators are not allowed"),
                     _item("Switch modes", "Tab cycles through modes and applies the selected mode to the next submitted message"),
                 ),
                 _page(
@@ -584,7 +590,7 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Project tools",
                     _item("read and grep", "Read supported files and sorted directories with a zero-based offset counting skipped lines and a limit counting returned lines. Unknown file formats return an error listing supported formats. Jupyter notebooks (.ipynb) show cell sources under Cell N: headings without execution outputs. Defaults are offset=0 and limit=1000, while output line numbers start at 1. Preserve the entire selected range for main agents and subagents. Search project text and paths without scanning dependencies and caches"),
-                    _item("patch_file and create_file", "Apply exact edits to an existing file or create and fully overwrite a file"),
+                    _item("patch_file and create_file", "Apply exact edits to an existing file or create and fully overwrite a file. By default, patch previews underline changed fragments within replacement lines in both layouts"),
                     _item("shell", "Run commands in the working directory using Bash on POSIX and PowerShell on Windows, with UTF-8 input/output and background execution for long builds and test suites"),
                     _item("tasks", "Inspect background jobs and current-session subagent runs. Use include_finished for history or id for details. Use action: cancel with id to stop a job or run, optionally selecting a public 1-based worker_index"),
                     _item("expand_tool_result", "Retrieve the complete text of a result that was shortened to protect the active context"),
@@ -592,10 +598,11 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                 _page(
                     "Web, office, and access",
                     _item("Web", "Search for current sources or fetch specific pages"),
-                    _item("DOCX", "Create, edit, and inspect Word documents"),
+                    _item("DOCX", "Create, edit, and inspect Word documents. Customize tables and charts. Pass jsonPath to create from JSON or use export_json to save JSON next to the document"),
+                    _item("PPTX", "Create, edit, inspect, render, and validate PowerPoint presentations with editable charts and tables, printable speaker notes, links, alternative text, and slide transitions. Pass jsonPath to create from JSON or use export_json to save JSON next to the presentation. PDF export requires LibreOffice. See the pptx-mastery skill for syntax"),
                     _item("poll", "Shows questions in a framed card with a question counter. Use Up/Down to select options and Left/Right to browse questions while preserving selections. Enter confirms an answer. For multiple selections, mark options with Space and activate Continue. The poll finishes when every question has a confirmed answer"),
                     _item("/tools", "Only tools with configurable availability are listed. Toggle the selected tool with Enter. A disabled tool cannot be called by the model"),
-                    _item("/permissions", "Choose which tools run automatically, are denied, or require confirmation for the session, process, or permanently. Excludes finish, compress_history and poll, which need no permission checks"),
+                    _item("/permissions", "Choose which tools run automatically, are denied, or require confirmation for the session, process, or permanently. Resetting one tool to ask restores confirmation even after Allow all. Excludes finish, compress_history and poll, which need no permission checks"),
                     _item("/sandbox", "Allow all folders, only the current folder, or a semicolon-separated list. Permission grants cannot override this limit. Restricted shell requires Linux with Bubblewrap"),
                 ),
             ),
@@ -607,14 +614,14 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Delegation",
-                    _item("Use them for large scopes", "Delegate a broad investigation or independent areas of work, not a small edit in one place"),
+                    _item("How Swarm divides work", "Before implementation the coordinator defines shared interfaces and assigns independent parts in parallel. Tasks use configured role models by default. Scouts find missing facts, implementers make and check changes, and a verifier tests the combined behavior. Only unresolved findings go back to their owners"),
                     _item("Parallel tasks", "Each run supports up to 100 tasks with at most 30 running simultaneously. subagent.max_concurrency defaults to 30 and can lower this cap. Tasks in the same wave must own different files because they write directly to the shared working directory by default"),
-                    _item("Phases and dependencies", "Phases run in order. depends_on transfers reports and criteria from earlier phases. workspace_from separately inherits committed files in isolation"),
+                    _item("Phases and dependencies", "Phases run in order. depends_on transfers reports and criteria from earlier phases. workspace_from inherits committed files. In isolation, verify must list the same implementations in both fields"),
                     _item("Scout limits", "Scout stays within the assigned scope. Tools remain available without a cumulative call cap. Repeated identical calls are rejected, and a scout that repeatedly makes no new executable calls is stopped. Wall-clock and context budgets still apply"),
-                    _item("Final-answer reminders", "Workers use their role's report contract. In Swarm, verify returns an inconclusive verdict when evidence or the expected report is missing instead of automatically retrying the task. Cancellation, API failures and resource budgets remain active"),
+                    _item("Final answers", "Workers use their role's report unless a Swarm task supplies Task(schema=...). The validated JSON value is returned in result.output. With a schema, the script interprets verify output itself"),
                     _item("Research progress", "Workers have no research-call limit or research-progress stop condition. Only scouts receive reminders to return findings. Implement, verify and merge receive no progress reminders. Wall-clock and context budgets still apply"),
-                    _item("Tool protocol", "Textual XML tool calls and JSON batch envelopes are stopped before their arguments enter worker output. Workers receive up to two native-call corrections, then fail with a protocol error rather than a final-answer heading error"),
-                    _item("Independent verification", "In Swarm, verify returns a verdict independently of execution status. Python decides whether to retry, stop or continue. A separate review gates isolated publication"),
+                    _item("Tool protocol", "For standard role reports, textual XML tool calls and JSON batch envelopes are stopped before their arguments enter worker output. Workers receive up to two native-call corrections, then fail with a protocol error"),
+                    _item("Independent verification", "Without a custom schema, Swarm verify returns pass or fail independently of execution status. Python decides whether to retry, stop or continue. A separate review gates isolated publication"),
                     _item("Presets", "/agents separates protected system roles from editable user roles. Configure tools, default model and effort for each role. Role models use the searchable /models catalog with pinning and a default routing option. User roles inherit a scout, implement or verify pipeline and answer contract. Use model=default and provider=default for role routing, or concrete IDs to override it. Task effort overrides role effort. Default effort is omitted from provider requests. Verify settings also apply to integration review"),
                 ),
                 _page(
@@ -622,8 +629,8 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
                     _item("workflow.configure(isolate=True)", "Use a separate Git worktree for each task. Return workflow.complete with selected implementation results to publish only those changes after final review"),
                     _item("Shared mode", "Without isolation, completed edits already exist in the current working directory and must not overlap"),
                     _item("Live panel", "Phase and label names identify each task and let you inspect waiting, active, and completed work. Invalid arguments appear on the second line of the tool block"),
-                    _item("Workflow reports", "The final result includes the workflow and run IDs and the report path. Live progress shows the source filename without .py and lets you cancel the workflow or individual workers"),
-                    _item("Automatic waiting", "Interactive Agent and Swarm pause the main agent while delegation runs. New messages submitted during the pause reach the main agent without releasing older queued messages. Headless workflows wait for the final result in the tool call"),
+                    _item("Workflow reports", "On success the agent receives only the script's return value or publication summary. Full reports are archived separately. Live progress shows the source filename without .py and lets you cancel the workflow or individual workers"),
+                    _item("Automatic waiting", "Interactive Agent and Swarm pause the main agent while delegation runs. New messages submitted during the pause go to the agent without stopping background work or releasing the earlier queue. Headless workflows wait for the final result in the tool call"),
                 ),
             ),
         ),
@@ -656,20 +663,21 @@ def _english_sections(*, localization: Localization) -> tuple[HelpSection, ...]:
             pages=(
                 _page(
                     "Providers and models",
-                    _item("/api", "Manage provider endpoints, API formats, credentials, models, streaming, prompt caching, and separate ChatGPT OAuth accounts selectable in /models"),
+                    _item("/api", "Manage provider endpoints, API formats, credentials, models, streaming, prompt caching, and separate ChatGPT OAuth accounts selectable in /models. Adding a provider imports available models automatically. Enter its API key or skip it for an endpoint that does not require authentication"),
                     _item("Multiple credentials", "Give each credential a name, proxy, balance, and RPM limit, then choose the primary credential"),
-                    _item("/models", "Select the active model, refresh API catalogs, and configure routers with response timers, sequential or simultaneous requests, or automatic selection using a helper, separate decision model or Jev with a masked TypeSafe API key and optional routing guidance. Sequential mode starts with the last working route and cycles through alternatives on failure. If the agent is working, the model switches when the active turn finishes or pauses for background work"),
-                    _item("/proxy", "Set the global HTTP or SOCKS proxy used for API traffic"),
+                    _item("/models", "Select the active model, refresh API catalogs, and configure routers with response timers, sequential or simultaneous requests, or automatic selection using a helper or separate decision model with optional routing guidance. Sequential mode starts with the last working route. Set the maximum number of passes and the pause between them in the router details. The defaults are one pass and a two-second pause if another pass remains. Set the pause to 0 to skip it. The selection takes effect immediately, even during an active turn. An unfinished request without started tools restarts on the new model. Results from tools that already started are sent to the new model in the next request"),
+                    _item("/proxy", "Set the global HTTP or SOCKS proxy for provider and Telegram API requests"),
                 ),
                 _page(
                     "Interface and integrations",
-                    _item("/helpers, /params, /prompts", "Configure helper models, generation parameters, and persistent model instructions"),
+                    _item("/helpers, /params, /prompts", "Configure helper models, Groq and SubQ API keys, generation parameters, and model instructions. Model selection, generation parameters, and the active role change only in this invocation and are saved as defaults for future launches. Saved roles share a library within the same data root"),
                     _item("/lsp, /mcp", "Enter toggles a server directly in the list. Space marks servers for the bottom Delete selected action. Round icons indicate state without on/off text or square checkboxes. Servers selected for deletion have a right-aligned checkmark. Row labels share the same indentation. LSP auto-diagnostics, stop-all, and deletion share one section. MCP addition and deletion share one section without a reconnect-all button"),
-                    _item("/ui, /lang", "Choose a built-in or custom theme and configure notifications, blocks, and patch diffs in /ui. The three built-in themes (necli, moss-paper, and observatory) each have dark and light variants. Set palette roles in colors, Markdown styles in markdown_styles, and code styling in styles.inline_code and syntax. Notifications and diff layout show their current values and toggle with Enter without submenus. Both levels of block selection use compact frames. Enter immediately toggles and saves each block without Space or a separate confirmation. Edit appearance sections in ui.toml, with one parent file in extend. Menu icons, panel borders, spacing, animations, and text styles have dedicated TOML sections. ANSI emphasis reads styles.strong and styles.secondary. Preview widths, tool and subagent summary widths, reasoning gutter, and progress-bar width are in limits. Task-history indentation and plan indentation are in spacing. Use spacing.file_preview_right_margin for the right margin of Create and Patch blocks. Git and patch previews share colors.diff_add_fg, colors.diff_add_bg, colors.diff_del_fg and colors.diff_del_bg. Supported terminals use colors.bg_output for the terminal background after reporting their original color, which is restored on exit. Nonresponsive terminals are left unchanged. Theme selection preserves local overrides and applies without restarting. Appearance is cached during each response, and manual TOML edits apply on the next message or slash command. The menu rescans user TOML files in the themes directory next to ui.toml and lists them as themes/name. Choose the language in /lang"),
-                    _item("/keybinds", "Customize input shortcuts here or through /ui. Use ctrl+j, alt+enter, function keys or navigation keys. Empty input restores the default, off disables an action, and reset restores all defaults. Conflicts are rejected, changes apply immediately and persist in config.json, and menu keys stay unchanged"),
-                    _item("/statusline", "Use Enter to toggle provider, model, balance and limits, messages, main-agent and subagent tokens and costs, context, Git, and the queue summary. Choices are saved under statusline in ui.toml. The preview above the menu uses fictional data and updates immediately after each toggle. The ten context-bar segments activate at 0%, 5%, 10%, 15%, 30%, 50%, 65%, 80%, 90%, and 100% usage. The first is visible even at zero usage, and five segments are filled at 30%. All filled segments share one color based on the filled fraction: half-filled bars are yellow and fully filled bars are red. The color stays unchanged between segment thresholds. Every enabled section is visible even in an empty session. Narrow terminals wrap the preview instead of omitting sections. Real data remains in use outside the menu. Hiding the whole line preserves individual choices. Hidden elements stay hidden in narrow terminals. Notices and queue controls remain available"),
+                    _item("/ui, /lang", "Choose a built-in or custom theme and configure notifications, blocks, and patch diffs in /ui. The three built-in themes (necli, moss-paper, and observatory) each have dark and light variants. Set palette roles in colors, Markdown styles in markdown_styles, and code styling in styles.inline_code and syntax. Enter toggles notifications directly. The Diff display submenu has separate toggles for layout and underlining changed patch fragments. Underlining preserves the existing text colors. Both levels of block selection use compact frames. Enter immediately toggles and saves each block without Space or a separate confirmation. Edit appearance sections in ui.toml, with one parent file in extend. Menu icons, panel borders, spacing, animations, and text styles have dedicated TOML sections. ANSI emphasis reads styles.strong and styles.secondary. Preview widths, tool and subagent summary widths, reasoning gutter, and progress-bar width are in limits. Task-history indentation and plan indentation are in spacing. Use spacing.file_preview_right_margin for the right margin of Create and Patch blocks. Git and patch previews share colors.diff_add_fg, colors.diff_add_bg, colors.diff_del_fg and colors.diff_del_bg. Supported terminals use colors.bg_output for the terminal background after reporting their original color, which is restored on exit. Nonresponsive terminals are left unchanged. Theme selection preserves local overrides and applies without restarting. Appearance is cached during each response, and manual TOML edits apply on the next message or slash command. The menu rescans user TOML files in the themes directory next to ui.toml and lists them as themes/name. Choose the language in /lang"),
+                    _item("/keybinds", "Customize input shortcuts. Use ctrl+j, alt+enter, function keys or navigation keys. Empty input restores the default, off disables an action, and reset restores all defaults. Conflicts are rejected, changes apply immediately and persist in config.json, and menu keys stay unchanged"),
+                    _item("/statusline", "Use Enter to toggle provider, model, balance and limits, messages, main-agent and subagent tokens and costs, context, Git, and the queue summary. Choices are saved under statusline in ui.toml. The preview above the menu uses fictional data and updates immediately after each toggle. The ten context-bar segments activate at 0%, 5%, 10%, 15%, 30%, 50%, 65%, 80%, 90%, and 100% usage. The first is visible even at zero usage, and five segments are filled at 30%. All filled segments share one color based on the filled fraction: half-filled bars are yellow and fully filled bars are red. The color stays unchanged between segment thresholds. Every enabled section is visible even in an empty session. Narrow terminals wrap the preview instead of omitting sections. Real data remains in use outside the menu. For a router, subscription limits come only from the account that last served it in the current chat. Hiding the whole line preserves individual choices. Hidden elements stay hidden in narrow terminals. Notices and queue controls remain available"),
                     _item("/poke, /insights", "Ask the mascot questions and generate or manage reports"),
-                    _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking. Status and settings bypass queued agent output. Model selection applies immediately during a workflow wait. During an active turn the bot acknowledges the choice and applies it when the turn finishes or pauses. Interrupt stops the active turn or the workflow it is waiting for. Each connection discards messages and button interactions accumulated while offline. The bot announces agent startup and graceful shutdown in the configured language. Send photos or files supported by read, with or without captions. File contents are attached after the caption. Ask the agent from the terminal or the chat to send a file to Telegram without a separate confirmation. When the client splits a long task, the bot combines its parts and pins the task preview card. Open Settings in the bot for an explanation of each section and how to get started. Use the Sessions button to search the current workspace by title or date, pin sessions, and view their statistics. Continuing replays up to five task previews in the live status layout with numbered tool calls, each followed by the final answer"),
+                    _item("Background runs in the Telegram task preview", "In every delivery mode, including Silent mode, running workflows, subagents and background commands appear as buttons below their task preview, one per row and up to three per page. Each button shows the task or workflow name after 🤖, or the command after ⏳. The buttons switch views in the same message. Select a workflow worker by number and choose Overview to go back to the worker list. The first button in details returns to the task preview. When an entry finishes, its button disappears from the task preview. Open details show the final status and stay on screen until you go back"),
+                    _item("/tg", "Connect a Telegram bot, test the connection, and mirror the current session for remote control and progress tracking. Status and settings bypass queued agent output. Model selection applies immediately during a workflow wait. During an active turn the bot acknowledges the choice and applies it when the turn finishes or pauses. Interrupt stops the active turn or the workflow it is waiting for. Each connection discards messages and button interactions accumulated while offline. The bot announces agent startup and graceful shutdown in the configured language. Photos sent as photos reach the agent as images. Files, including images sent as documents, are saved in the receiving session's attachments directory and passed to the agent by path. Telegram voice notes are transcribed through Groq. Ask the agent from the terminal or the chat to send a file to Telegram without a separate confirmation. When the client splits a long task, the bot combines its parts and pins the task preview card. Open Settings in the bot for an explanation of each section and how to get started. Use the Sessions button to search the current workspace by title or date, pin sessions, and view their statistics. Continuing replays up to five task previews in the live status layout with numbered tool calls, each followed by the final answer"),
                     _item("HTTP server", "The serve command starts a separate HTTP API on 127.0.0.1:8080. GET /health checks liveness. POST /run accepts a JSON prompt and optional stream flag for SSE. Each request starts an isolated conversation. Use --token or NECLI_SERVE_TOKEN for Bearer authentication, required outside loopback. Tools requiring confirmation are denied unless configured rules or --allow-all permit them"),
                     _item("Runtime data", "Configuration, sessions, skills, agent presets, and other persistent state live under .data"),
                 ),

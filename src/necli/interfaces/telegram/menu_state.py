@@ -16,10 +16,12 @@ class PendingInput:
     """Store one pending user input future and its hint message identifier"""
 
     future: asyncio.Future
+    thread: int = 0
     hint_message_id: int | None = None
     callbacks: dict[str, str | None] = field(default_factory=dict)
     accepts_text: bool = True
-    secret: bool = False
+    accepts_text_file: bool = False
+    delete_reply: bool = False
 
 
 @dataclass
@@ -33,10 +35,10 @@ class TelegramMenuState:
     model_entries: list = field(default_factory=list)
     model_generation: str = ""
     model_purpose: str = ""
-    model_switch: asyncio.Task | None = None
     stopped_generation: int | None = None
     session_entries: list[dict] = field(default_factory=list)
     session_generation: str = ""
+    topic_confirmation: tuple[str, str, int, int] | None = None
     session_page: int = 0
     session_title_query: str = ""
     session_date: date | None = None

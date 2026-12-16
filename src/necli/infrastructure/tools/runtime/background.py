@@ -31,21 +31,32 @@ from necli.infrastructure.tools.shell_process import (
 
 
 class _OutputBuffer:
-    """Retain bounded head and tail portions of command output"""
+    """Retain complete output or bounded head and tail portions"""
 
-    def __init__(self, *, limit: int = 1_000_000) -> None:
-        """Initialize retained output limits"""
-        self._head_limit = limit // 2
-        self._tail_limit = limit - self._head_limit
+    def __init__(self, *, limit: int | None = 1_000_000) -> None:
+        """Initialize the output buffer"""
+        self._head_limit: int | None = None
+        self._tail_limit = 0
+
+        if limit is not None:
+            self._head_limit = limit // 2
+            self._tail_limit = limit - self._head_limit
+
         self._head: list[str] = []
         self._tail: deque[str] = deque()
         self._tail_chars = 0
         self.total_chars = 0
 
     def write(self, *, text: str) -> None:
-        """Append bounded output"""
-        remaining = self._head_limit - self.total_chars
+        """Append command output"""
+        previous_total = self.total_chars
         self.total_chars += len(text)
+
+        if self._head_limit is None:
+            self._head.append(text)
+            return
+
+        remaining = self._head_limit - previous_total
 
         if remaining > 0:
             self._head.append(text[:remaining])
@@ -68,7 +79,11 @@ class _OutputBuffer:
     def snapshot(self, *, max_chars: int | None = None) -> str:
         """Return retained output with truncation markers"""
         marker = ""
-        retained_chars = min(self.total_chars, self._head_limit) + self._tail_chars
+        retained_chars = self.total_chars
+
+        if self._head_limit is not None:
+            retained_chars = min(self.total_chars, self._head_limit) + self._tail_chars
+
         skipped = self.total_chars - retained_chars
 
         if skipped > 0:
@@ -111,6 +126,7 @@ class _Job:
     deliver_result: bool
     visible: bool
     timeout: float
+    buffer: _OutputBuffer
     status: str = "running"
     output: str = ""
     exit_code: int = 0
@@ -123,7 +139,6 @@ class _Job:
     open_pipes: int = 0
     changed: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
-    buffer: _OutputBuffer = field(default_factory=_OutputBuffer)
     finished: threading.Event = field(default_factory=threading.Event)
 
 
@@ -163,7 +178,8 @@ class BackgroundSupervisor:
             self._loop = loop
             self._finish_event = asyncio.Event()
 
-        self.signal_finish()
+            if self._pending_locked():
+                self._finish_event.set()
 
     def get_finish_event(self) -> asyncio.Event | None:
         """Return the owner completion event"""
@@ -172,25 +188,17 @@ class BackgroundSupervisor:
 
     def _pending_locked(self) -> bool:
         """Report protected undelivered completions"""
-        return bool(self._external_results) or any(job.finished.is_set() and not job.delivered for job in self._jobs.values())
-
-    def _refresh_event(self) -> None:
-        """Set or clear the event from current protected state"""
-        with self._lock:
-            if self._finish_event is not None:
-                if self._pending_locked():
-                    self._finish_event.set()
-                else:
-                    self._finish_event.clear()
+        return bool(self._external_results) or any(job.deliver_result and job.finished.is_set() and not job.delivered for job in self._jobs.values())
 
     def signal_finish(self) -> None:
-        """Schedule a pending-state refresh on the bound loop"""
+        """Wake the frontend after work ends, even when there is no result to deliver"""
         with self._lock:
             loop = self._loop
+            event = self._finish_event
 
-        if loop is not None and not loop.is_closed():
+        if loop is not None and event is not None and not loop.is_closed():
             try:
-                loop.call_soon_threadsafe(self._refresh_event)
+                loop.call_soon_threadsafe(event.set)
             except RuntimeError:
                 if not loop.is_closed():
                     raise
@@ -226,6 +234,8 @@ class BackgroundSupervisor:
         with self._lock:
             self._external_running = max(0, self._external_running - 1)
 
+        self.signal_finish()
+
     def publish_external_result(self, *, result: ToolResult) -> None:
         """Queue an external result without changing identity"""
         with self._lock:
@@ -260,8 +270,6 @@ class BackgroundSupervisor:
             for job in self._jobs.values():
                 job.deliver_result = False
                 job.delivered = True
-
-        self.signal_finish()
 
     def _job_metadata_locked(self, *, job: _Job) -> dict:
         """Read job metadata shared by progress and full snapshots"""
@@ -558,18 +566,29 @@ class BackgroundSupervisor:
                 self._emit(snapshot=snapshot, kind="updated", lifecycle="finished")
             finally:
                 with self._lock:
+                    notify = not job.delivered
+
+                    if not job.deliver_result:
+                        job.delivered = True
+
                     job.finished.set()
 
-                self.signal_finish()
+                if notify:
+                    self.signal_finish()
 
-    def start_background(self, *, command: str, cwd: str, env: dict[str, str], source_tool_call_id: str = "", visible: bool = True, deliver_result: bool = True, timeout: float = 3600, argv: tuple[str, ...] | None = None) -> str:
+    def start_background(self, *, command: str, cwd: str, env: dict[str, str], source_tool_call_id: str = "", visible: bool = True, deliver_result: bool = True, timeout: float = 3600, argv: tuple[str, ...] | None = None, retain_full_output: bool = False) -> str:
         """Start an owned job and return its identifier"""
         with self._lock:
             if self._closed:
                 raise RuntimeError("Background supervisor is closed")
 
             self._counter += 1
-            job = _Job(id=f"bg-{self._counter}", command=command, cwd=cwd, source_tool_call_id=source_tool_call_id, visible=visible, deliver_result=deliver_result, delivered=not deliver_result, timeout=timeout)
+            if retain_full_output:
+                buffer = _OutputBuffer(limit=None)
+            else:
+                buffer = _OutputBuffer()
+
+            job = _Job(id=f"bg-{self._counter}", command=command, cwd=cwd, source_tool_call_id=source_tool_call_id, visible=visible, deliver_result=deliver_result, delivered=not deliver_result, timeout=timeout, buffer=buffer)
             self._jobs[job.id] = job
             snapshot = self._snapshot_locked(job=job)
 
@@ -621,7 +640,6 @@ class BackgroundSupervisor:
 
             job.cancel_requested = True
             job.deliver_result = False
-            job.delivered = True
             job.revision += 1
             job.changed.set()
             event = None
@@ -654,7 +672,6 @@ class BackgroundSupervisor:
             snapshot = self._snapshot_locked(job=job)
 
         self._emit(snapshot=snapshot, kind="detached")
-        self.signal_finish()
         status = "error"
         output = job.output
 
@@ -674,7 +691,7 @@ class BackgroundSupervisor:
             self._external_results.clear()
 
             for job in tuple(self._jobs.values()):
-                if not job.finished.is_set() or job.delivered:
+                if not job.deliver_result or not job.finished.is_set() or job.delivered:
                     continue
 
                 job.delivered = True
@@ -686,7 +703,6 @@ class BackgroundSupervisor:
         for snapshot in detached:
             self._emit(snapshot=snapshot, kind="detached")
 
-        self.signal_finish()
         return results
 
     def close(self) -> None:

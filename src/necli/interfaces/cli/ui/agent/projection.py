@@ -35,6 +35,7 @@ class CliAgentProjection:
         self.plan_panel = None
         self.context = None
         self.session = None
+        self.routed_provider: tuple[object, str, str] | None = None
         self.refresh_status = None
         self.refresh_activity = None
         self.working = None
@@ -50,6 +51,15 @@ class CliAgentProjection:
     def emit(self, event) -> None:
         """Apply round-progress and subagent events to CLI presentation state"""
         if isinstance(event, RoundProgressEvent):
+            if event.kind == "model" and event.router_id and event.provider_id:
+                routed_provider = (self.session, event.router_id, event.provider_id)
+
+                if self.routed_provider != routed_provider:
+                    self.routed_provider = routed_provider
+
+                    if self.refresh_status is not None:
+                        self.refresh_status()
+
             if event.kind in {"start", "continue"}:
                 if self.working is None or not self.working.active:
                     self.working = WorkingRound(projection=self, model=event.model, index=event.index)

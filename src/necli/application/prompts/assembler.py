@@ -4,12 +4,12 @@ from collections.abc import Callable
 from datetime import datetime
 
 from necli.core.models.agent import AgentMode
-from necli.core.models.prompts import ExternalToolSummary, PromptContext
+from necli.core.models.prompts import PromptContext
 from necli.core.models.skills import SkillSummary
 
 
 class PromptContextAssembler:
-    """Collect environment, instructions, skills, and MCP inputs"""
+    """Collect environment, instructions, and skill inputs"""
 
     def __init__(
         self,
@@ -20,7 +20,6 @@ class PromptContextAssembler:
         project_instructions: Callable[[str], str],
         user_role: Callable[[], str | None],
         skills: Callable[[], list[SkillSummary]],
-        mcp_tools: Callable[[], list[ExternalToolSummary]],
         clock: Callable[[], datetime],
     ) -> None:
         """Store the acquisition dependencies"""
@@ -30,7 +29,6 @@ class PromptContextAssembler:
         self._project_instructions = project_instructions
         self._user_role = user_role
         self._skills = skills
-        self._mcp_tools = mcp_tools
         self._clock = clock
 
     def assemble(
@@ -52,7 +50,6 @@ class PromptContextAssembler:
             git_branch=self._git_branch(working_directory),
             project_instructions=self._project_instructions(project_dir or working_directory),
             skills=tuple(self._skills()),
-            mcp_tools=tuple(self._mcp_tools()),
             user_role=self._user_role(),
             proof=proof,
             for_subagent=False,

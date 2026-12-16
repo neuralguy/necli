@@ -5,27 +5,34 @@ from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.ui.submissions import SUBMIT_BG_RESUME, SUBMIT_TG
 
 BACKGROUND_COMMAND = '\x00bg-resume'
+COMPRESSION_COMMAND = '\x00apply-compression'
 TELEGRAM_ACTION_PREFIX = '\x00tg-action:'
 
 
 def _queue_background_resume(state: InteractiveState) -> None:
-    """Queue an agent continuation when background work finished during a queued command"""
+    """Queue delivery of background results or close a wait with no results"""
 
-    pending_finished = state.agent_run.runtime.background.has_pending_finished()
+    shell = state.shell
+    context = state.agent_run.context
 
     if (
-        state.background_resume_blocked
-        or state.agent_run.context.hard_interrupted
-        or not state.agent_run.context.waiting_for_background
-        or not state.frontend_services.settings.get(key="background_autoresume", default=True)
-        or not pending_finished
+        shell is None
+        or state.background_resume_blocked
+        or not context.waiting_for_background
+        or context.hard_interrupted
+        or context.has_running_subagents()
     ):
         return
 
-    shell = state.shell
+    background = state.agent_run.runtime.background
 
-    if shell is not None:
-        shell.submissions.put_nowait(item=(SUBMIT_BG_RESUME, None))
+    if background.has_pending_finished():
+        if not state.frontend_services.settings.get(key="background_autoresume", default=True):
+            return
+    elif background.running():
+        return
+
+    shell.submissions.put_nowait(item=(SUBMIT_BG_RESUME, None))
 
 
 async def _tg_pump(state: InteractiveState, tg_bridge) -> None:
@@ -51,7 +58,7 @@ async def _tg_pump(state: InteractiveState, tg_bridge) -> None:
 
         text = msg.text.strip()
 
-        if not text and not msg.documents:
+        if not text and not msg.attachments:
             continue
 
         if msg.message_id is None and text.startswith("__tg_action__:"):
@@ -59,7 +66,7 @@ async def _tg_pump(state: InteractiveState, tg_bridge) -> None:
 
             if queue_obj is not None:
                 action = text.split(":", 1)[1]
-                queue_obj.submit_slash(text=f"{TELEGRAM_ACTION_PREFIX}{action}", urgent=action == "stop_background")
+                queue_obj.submit_slash(text=f"{TELEGRAM_ACTION_PREFIX}{action}", urgent=action in ("stop_background", "new_chat"))
 
             continue
 
@@ -86,15 +93,5 @@ async def _bg_pump(state: InteractiveState) -> None:
 
         await event.wait()
 
-        if (
-            state.background_resume_blocked
-            or state.agent_run.context.hard_interrupted
-            or not state.agent_run.context.waiting_for_background
-            or not state.frontend_services.settings.get(key="background_autoresume", default=True)
-            or not background.has_pending_finished()
-        ):
-            background.clear_finish_event(force=True)
-            continue
-
         background.clear_finish_event(force=True)
-        shell.submissions.put_nowait(item=(SUBMIT_BG_RESUME, None))
+        _queue_background_resume(state=state)

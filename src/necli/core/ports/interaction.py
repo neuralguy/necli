@@ -18,5 +18,5 @@ class FileDeliveryPort(Protocol):
     def can_send_files(self) -> bool:
         """Report whether the frontend can deliver files now"""
 
-    async def send_files(self, *, paths: list[Path], as_photo: bool) -> list[int]:
-        """Deliver one document or a batch of photos and return the confirmed message IDs in order"""
+    async def send_files(self, *, paths: list[Path], as_photo: bool, rich_text: str = "") -> list[int]:
+        """Deliver files with optional rich context and return confirmed message IDs in order"""

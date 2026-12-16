@@ -81,7 +81,7 @@ TOOL = RegisteredTool(
         input_schema={
             "type": "object",
             "properties": {
-                "path": {"type": "string", "minLength": 1},
+                "path": {"type": "string"},
                 "content": {"type": "string"},
             },
             "required": ["path", "content"],

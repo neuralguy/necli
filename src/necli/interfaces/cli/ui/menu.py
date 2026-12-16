@@ -7,13 +7,15 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TextIO
 
+from prompt_toolkit.input import create_input
+from prompt_toolkit.keys import Keys
+from prompt_toolkit.output import create_output
 from rich.console import Console
 
 from necli.core.ports.frontend_settings import PinnedSessions
 from necli.interfaces.cli.ui._keyreader import drain_keys as _drain_keys
-from necli.interfaces.cli.ui._keyreader import drain_text_keys as _drain_text_keys
 from necli.interfaces.cli.ui._keyreader import raw_mode
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import ui_for_render
@@ -38,6 +40,7 @@ from necli.interfaces.cli.ui.overlays import (
     section,
     two_column,
 )
+from necli.interfaces.cli.ui.terminal import bind_terminal_background
 from necli.interfaces.shared.time import format_relative
 
 if TYPE_CHECKING:
@@ -1445,12 +1448,21 @@ async def select_api_model_menu(
 
             if identity in pinned_models:
                 pinned_models.remove(identity)
+                keep = sel
+
+                if sel >= pinned_count:
+                    keep -= 1
             else:
                 pinned_models.add(identity)
+                keep = None
 
             ui.settings.set_value(key="pinned_models", value=[list(identity) for identity in sorted(pinned_models)])
             _rebuild()
-            return (True, order.index(orig), total)
+
+            if keep is None:
+                keep = order.index(orig)
+
+            return (True, keep, total)
 
         if len(key) == 1 and key.isprintable():
             query += key
@@ -1499,32 +1511,21 @@ async def select_api_model_menu(
     return order[min(result_pos, len(order) - 1)]
 
 
-def _panel_menu_direct(
-    render_fn,
-    stream,
+async def _panel_menu_direct(
+    *,
+    render_fn: Callable[[int], str],
+    stream: TextIO,
     hint_text: str,
     total: int,
     initial_selected: int,
-    on_key=None,
-    text_input: bool = False,
-    allow_back: bool = False,
-    allow_forward: bool = False,
+    background_fn: Callable[[int], str],
 ) -> int | None:
-    """Run a panel menu directly in a terminal stream"""
-    if allow_back and allow_forward:
-        nav_suffix = f"{ui_for_render().get(path='symbols.separator')}←→ steps"
-    elif allow_back:
-        nav_suffix = f"{ui_for_render().get(path='symbols.separator')}← step"
-    elif allow_forward:
-        nav_suffix = f"{ui_for_render().get(path='symbols.separator')}→ step"
-    else:
-        nav_suffix = ""
-
-    hint_line = f"  {ansi_style(name='secondary')}{hint_text}{nav_suffix}{RESET}"
-
+    """Run a standalone panel menu with a temporary terminal background"""
+    terminal_input = create_input()
+    background = bind_terminal_background(input=terminal_input, output=create_output(stdout=stream))
+    input_ready = asyncio.Event()
     selected = initial_selected
-    panel_str = render_fn(selected)
-    content = f"{panel_str}\n{hint_line}"
+    content = f"{render_fn(selected)}\n  {hint_text}"
     term_width = Console().size.width
     rendered_count = sum(
         _physical_rows(line=line, term_width=term_width) for line in content.split("\n")
@@ -1534,67 +1535,63 @@ def _panel_menu_direct(
     stream.flush()
 
     try:
-        with raw_mode():
-            while True:
-                if text_input:
-                    key = _drain_text_keys()
+        with terminal_input.raw_mode(), terminal_input.attach(input_ready_callback=input_ready.set):
+            if background is not None:
+                background.update(color=background_fn(selected))
+
+            timeout = None
+
+            while not terminal_input.closed:
+                try:
+                    await asyncio.wait_for(input_ready.wait(), timeout=timeout)
+                except asyncio.TimeoutError:
+                    keys = terminal_input.flush_keys()
+                    timeout = None
                 else:
-                    key = _drain_keys()
+                    input_ready.clear()
+                    keys = terminal_input.read_keys()
+                    timeout = 0.5
 
-                if key == "up":
-                    if total > 0:
-                        selected = (selected - 1) % total
-                elif key == "down":
-                    if total > 0:
-                        selected = (selected + 1) % total
-                elif key == "enter":
-                    if total <= 0:
-                        continue
+                previous = selected
 
-                    return selected
-                elif key == "ctrl-c":
-                    return None
-                elif key == "left" and allow_back:
-                    return -(selected + 2)
-                elif key == "right" and allow_forward:
-                    return selected
-                elif key == "home":
-                    if total > 0:
-                        selected = 0
-                elif key == "end":
-                    if total > 0:
-                        selected = total - 1
-                elif key == "pageup":
-                    if total > 0:
-                        selected = max(0, selected - 5)
-                elif key == "pagedown":
-                    if total > 0:
-                        selected = min(total - 1, selected + 5)
-                else:
-                    if on_key is not None:
-                        res = on_key(key, selected)
+                for press in keys:
+                    key = press.key
 
-                        if res is not None:
-                            _handled, selected, total = res
-                            selected = min(selected, max(0, total - 1))
-
-                            if not _handled:
-                                return None
-                        else:
-                            continue
-                    elif key == "escape":
+                    if key in (Keys.Escape, Keys.ControlC, Keys.ControlD, "q", "Q"):
                         return None
-                    else:
-                        continue
 
-                panel_str = render_fn(selected)
-                new_content = f"{panel_str}\n{hint_line}"
-                rendered_count = _move_up_and_overwrite(
-                    stream=stream,
-                    new_content=new_content,
-                    prev_lines=rendered_count,
-                )
+                    if key in (Keys.ControlM, Keys.ControlJ):
+                        return selected
+
+                    if key in (Keys.Up, "k"):
+                        selected = (selected - 1) % total
+                    elif key in (Keys.Down, "j"):
+                        selected = (selected + 1) % total
+                    elif key == Keys.Home:
+                        selected = 0
+                    elif key == Keys.End:
+                        selected = total - 1
+                    elif key == Keys.PageUp:
+                        selected = max(0, selected - 5)
+                    elif key == Keys.PageDown:
+                        selected = min(total - 1, selected + 5)
+
+                if background is not None:
+                    background.update(color=background_fn(selected))
+
+                if selected != previous:
+                    rendered_count = _move_up_and_overwrite(
+                        stream=stream,
+                        new_content=f"{render_fn(selected)}\n  {hint_text}",
+                        prev_lines=rendered_count,
+                    )
     finally:
+        if background is not None:
+            background.restore()
+
+        terminal_input.close()
         _clear_stream_lines(stream=stream, n=rendered_count)
         stream.write("\x1b[?25h")
         stream.flush()
+
+    return None

@@ -5,6 +5,7 @@ from rich.markup import escape
 from necli.application.autoprune_policy import AutoprunePolicy
 from necli.core.models.constants import DEFAULT_CONTEXT_LIMIT
 from necli.interfaces.cli.commands.activity_display import _busy, _diagnose, _log_task_error
+from necli.interfaces.cli.commands.event_queue import COMPRESSION_COMMAND
 from necli.interfaces.cli.commands.terminal_state import InteractiveState
 from necli.interfaces.cli.ui.agent.replay import print_compressed_marker
 from necli.interfaces.cli.ui.agent.shell_scope import ensure_static_blank
@@ -199,11 +200,9 @@ async def _generate_round_compress(
             "compressed": compressed,
             "model": compression_model,
         }
-        await asyncio.sleep(0)
-        queue = getattr(state, "agent_queue", None)
+        queue = state.agent_queue
 
-        if queue is None or not queue.busy:
-            await _apply_pending_round_compress(state=state)
+        queue.submit_slash(text=COMPRESSION_COMMAND)
     except asyncio.CancelledError:
         raise
     except Exception as exc:
@@ -254,7 +253,7 @@ async def _apply_pending_round_compress(state: InteractiveState) -> bool:
         state.pending_context = None
         state._last_compress_round = sess.compression_round_count
         state._round_compress_rounds = sess.compression_round_count
-        state.compressed_at = await print_compressed_marker(summary=sess.latest_compression.summary)
+        await print_compressed_marker(summary=sess.latest_compression.summary, session=sess, projection=state.projection)
         _diagnose(state=state, level="info", event_name="terminal.compress_applied", message="Round compression applied", rounds=sess.compression_round_count, context_tokens=sess.context_tokens)
 
         try:

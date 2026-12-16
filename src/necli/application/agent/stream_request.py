@@ -17,7 +17,12 @@ from necli.application.agent.working import finish_working_round
 from necli.application.prompts.runtime_events import format_runtime_event
 from necli.application.sessions.session import Session
 from necli.core.models.agent import AgentMode
-from necli.core.models.agent_events import AgentNotice, ModelResponseReceived, RoundProgressEvent
+from necli.core.models.agent_events import (
+    AgentNotice,
+    ModelResponseReceived,
+    RoundProgressEvent,
+    StreamLifecycleEvent,
+)
 from necli.core.models.provider_messages import AIMessage
 from necli.core.models.request import ModelRequest
 from necli.core.models.streaming import (
@@ -46,6 +51,7 @@ class StreamRequestAdapter(ModelRequestPort):
     on_status_refresh: Callable[[], None] | None = None
     execution_state: StreamExecutionState | None = None
     on_prepare_request: Callable[[], Awaitable[str]] | None = None
+    live_model_label: Callable[[], str] | None = None
     cancelled: bool = False
 
     async def request(self, *, schemas: list[ToolDescriptor], iteration: int) -> AIMessage | LoopStop:
@@ -60,20 +66,30 @@ class StreamRequestAdapter(ModelRequestPort):
             routing_state = turn.routing_state
 
         request = replace(self.canonical_request, tools=tuple(schemas), routing_state=routing_state)
-        response, state = await self._process(request=request, iteration=iteration)
-        self.execution_state = state
-        return response
+        return await self._request_response(request=request, iteration=iteration)
 
     async def send(self) -> tuple:
         """Stream one response while retaining the current interactive round contract"""
         schemas = self.ctx.tool_catalog.descriptors(mode=AgentMode(value=self.ctx.mode))
 
         request = replace(self.canonical_request, tools=tuple(schemas))
-        response, state = await self._process(request=request, iteration=self.message_num)
-        self.execution_state = state
+        response = await self._request_response(request=request, iteration=self.message_num)
+        state = self.execution_state
         return response.content, state.inline_results, state.inline_call_keys, response.usage_metadata, response.tool_calls, response.response_metadata.get("reasoning_content", ""), response.response_metadata.get("finish_reason", ""), bool(response.response_metadata.get("stream_incomplete", False))
 
-    async def _process(self, *, request: ModelRequest, iteration: int) -> tuple[AIMessage, StreamExecutionState]:
+    async def _request_response(self, *, request: ModelRequest, iteration: int) -> AIMessage:
+        """Retry the same logical request after a live model switch"""
+        while True:
+            if self.live_model_label is not None:
+                self.model = self.live_model_label()
+
+            result = await self._process(request=request, iteration=iteration)
+
+            if result is not None:
+                response, self.execution_state = result
+                return response
+
+    async def _process(self, *, request: ModelRequest, iteration: int) -> tuple[AIMessage, StreamExecutionState] | None:
         """Process one canonical request through the live stream and return its response and execution state"""
         self.cancelled = False
         mark_model_request()
@@ -95,6 +111,7 @@ class StreamRequestAdapter(ModelRequestPort):
         api_sys = ""
 
         async def on_event(*, event):
+            """Project one model event into the live response"""
             nonlocal usage, reasoning, finish_reason, metadata
 
             if isinstance(event, TextDelta):
@@ -119,20 +136,74 @@ class StreamRequestAdapter(ModelRequestPort):
         try:
             api_sys = request.system_prompt
             self.ctx.diagnostics.record(level="INFO", event_name="api.request.start", message="Model request started", values={"model": self.model, "tools": len(request.tools)})
-            outcome = await request_stream(conversation=self.conversation, request=replace(request, event_sink=self.ctx.event_handler), on_event=on_event)
+            request = replace(request, event_sink=self.ctx.event_handler)
 
-            if outcome.response is None:
-                if outcome.stop is not None and outcome.stop.error is not None:
-                    raise outcome.stop.error
+            if self.live_model_label is None:
+                outcome = await request_stream(conversation=self.conversation, request=request, on_event=on_event)
+            else:
+                session = self.conversation.session
+                history = list(session.messages)
+                task = asyncio.create_task(coro=request_stream(conversation=self.conversation, request=request, on_event=on_event))
+                restart_requested = False
 
-                raise RuntimeError("Model response stream ended without a completed response")
+                def restart() -> None:
+                    """Cancel the unfinished provider response without cancelling live tools"""
+                    nonlocal restart_requested
 
-            response = outcome.response.content
-            native_calls = outcome.response.tool_calls
+                    if not restart_requested and finish_reason is None and not task.done():
+                        restart_requested = True
+                        task.cancel()
+
+                self.ctx.restart_model_request = restart
+
+                try:
+                    await asyncio.wait(fs=(task,))
+                finally:
+                    self.ctx.restart_model_request = None
+
+                    if not task.done():
+                        if not restart_requested:
+                            task.cancel()
+
+                        await asyncio.gather(task, return_exceptions=True)
+
+                if restart_requested and task.cancelled():
+                    await stream.drain_pending_executions()
+
+                    if not stream.inline_calls:
+                        session.messages[:] = history
+                        self.ctx.event_handler.emit(event=StreamLifecycleEvent(kind="restarted", model=self.model, index=iteration))
+                        self.ctx.event_handler.emit(event=RoundProgressEvent(kind="retry_cleared"))
+
+                        if stats is not None:
+                            stats.end_round(round_time=time.monotonic() - round_start)
+
+                        return None
+
+                    if len(session.messages) > len(history) and isinstance(session.messages[-1], AIMessage):
+                        session.messages.pop()
+
+                    response = stream.buffer
+                    native_calls = [{"id": call.id, "name": call.tool_name, "args": call.args} for call in stream.inline_calls]
+                    session.add_assistant(content=sanitize_response(response), tool_calls=native_calls, reasoning_content=reasoning)
+                    outcome = None
+                else:
+                    outcome = task.result()
+
+            if outcome is not None:
+                if outcome.response is None:
+                    if outcome.stop is not None and outcome.stop.error is not None:
+                        raise outcome.stop.error
+
+                    raise RuntimeError("Model response stream ended without a completed response")
+
+                response = outcome.response.content
+                native_calls = outcome.response.tool_calls
+                usage = usage or outcome.response.usage_metadata
+                metadata = dict(outcome.response.response_metadata) | metadata
+
             metadata["text"] = response
             metadata["finish_reason"] = finish_reason
-            usage = usage or outcome.response.usage_metadata
-            metadata = dict(outcome.response.response_metadata) | metadata
             metadata["reasoning_content"] = reasoning
             self.ctx.event_handler.emit(event=RoundProgressEvent(kind="retry_cleared"))
 

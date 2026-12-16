@@ -171,8 +171,8 @@ def render_theme_preview(
             header(tool="grep", argument="value"),
             summary(text="2 matches:"),
             Text(text=f"{summary_gutter}test.py:", style=colors["info"]),
-            Text(text=f"{summary_gutter}  Line 1: value = 42", style=colors["info"]),
-            Text(text=f"{summary_gutter}  Line 2: value += 1", style=colors["info"]),
+            Text(text=f"{summary_gutter}  1: value = 42", style=colors["info"]),
+            Text(text=f"{summary_gutter}  2: value += 1", style=colors["info"]),
         ),
         Group(
             header(tool="create_file", argument="app.py"),

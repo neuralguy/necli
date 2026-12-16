@@ -241,16 +241,26 @@ class ProviderModelConversation:
         if request.system_prompt and not request.native_messages:
             messages.insert(0, SystemMessage(content=request.system_prompt))
 
-        displayed_model = ""
+        displayed_route = ("", "")
 
         def publish_model() -> None:
-            """Publish a changed request model before its visible output"""
-            nonlocal displayed_model
-            model = self._provider.selected_model
+            """Publish a changed request model and routed account before visible output"""
+            nonlocal displayed_route
 
-            if request.report_round_model and sink is not None and model != displayed_model:
-                displayed_model = model
-                sink.emit(event=RoundProgressEvent(kind="model", model=model))
+            if not request.report_round_model or sink is None:
+                return
+
+            model = self._provider.selected_model
+            router_id = ""
+            provider_id = ""
+
+            if isinstance(self._provider, RouterProvider):
+                router_id = self._provider.router_id
+                provider_id = self._provider.selected_provider_id
+
+            if (model, provider_id) != displayed_route:
+                displayed_route = (model, provider_id)
+                sink.emit(event=RoundProgressEvent(kind="model", model=model, router_id=router_id, provider_id=provider_id))
 
         closing = False
 

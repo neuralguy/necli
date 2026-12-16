@@ -23,7 +23,10 @@ class TelegramPermissionBroker:
             return PermissionDecision(allowed=False, reason="Telegram approval is unavailable")
 
         resources = ", ".join(request.resources)
-        description = f"Allow {request.operation} on {resources}? Risk: {request.risk.level}"
+        description = self._bridge.localization.t(
+            key="tgm.permission_request", operation=request.operation, resources=resources, risk=request.risk.level,
+        )
+
         if request.risk.facts:
             description += "\n" + "\n".join(request.risk.facts)
         answer = await self._bridge.request_approval(text=escape_html(value=description))

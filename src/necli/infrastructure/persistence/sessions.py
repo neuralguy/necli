@@ -263,24 +263,28 @@ def _decode_subagent_run(*, payloads: SessionPayloads, session_id: str, event: d
     )
 
 
-def _save_history(session: Any, *, directory: Path) -> list[dict]:
-    """Write a session's complete history to its storage directory"""
+def _prepare_history(*, session: Any, directory: Path) -> dict:
+    """Store immutable details before taking the journal publication lock"""
     payloads = SessionPayloads(root=directory.parent)
     start = session.active_start_index
     runs = []
 
-    for run in session.subagent_runs:
-        runs.append({**run, "buffers": [payloads.encode_mapping(session_id=session.id, data=buffer, fields={"prompt", "streaming_text", "response_history", "tool_events", "error"}) for buffer in run.get("buffers", [])]})
-
     activity = []
 
-    for worker in session.subagent_activity:
-        if worker.get("finished", False):
-            activity.append(payloads.encode_mapping(session_id=session.id, data=worker, fields={"calls"}))
-        else:
-            activity.append(worker)
+    with payloads.batch():
+        for run in session.subagent_runs:
+            runs.append({**run, "buffers": [payloads.encode_mapping(session_id=session.id, data=buffer, fields={"prompt", "streaming_text", "response_history", "tool_events", "error"}) for buffer in run.get("buffers", [])]})
 
-    data = {
+        for worker in session.subagent_activity:
+            if worker.get("finished", False):
+                activity.append(payloads.encode_mapping(session_id=session.id, data=worker, fields={"calls"}))
+            else:
+                activity.append(worker)
+
+        messages = [payloads.encode_message(session_id=session.id, message=message, archive=index < start) for index, message in enumerate(session.messages)]
+        tasks = [payloads.encode_mapping(session_id=session.id, data=run, fields={"workers", "results", "phases"}) for run in session.task_runs]
+
+    return {
         "id": session.id,
         "title": session.title,
         "working_dir": session.working_dir,
@@ -288,7 +292,7 @@ def _save_history(session: Any, *, directory: Path) -> list[dict]:
         "created": format_local(ts=session.created_at),
         "updated_at": session.updated_at,
         "updated": format_local(ts=session.updated_at),
-        "messages": [payloads.encode_message(session_id=session.id, message=message, archive=index < start) for index, message in enumerate(session.messages)],
+        "messages": messages,
         "compressions": [compression.to_dict() for compression in session.compressions],
         "compressed_stats": session._compressed_stats,
         # Preserve the provider's exact context estimate across resumed sessions
@@ -300,19 +304,22 @@ def _save_history(session: Any, *, directory: Path) -> list[dict]:
         ),
         "subagent_runs": runs,
         "subagent_activity": activity,
-        "task_runs": [payloads.encode_mapping(session_id=session.id, data=run, fields={"workers", "results", "phases"}) for run in session.task_runs],
+        "task_runs": tasks,
         "subagent_usage": session.subagent_usage,
         "journal_position": session.journal_position,
     }
-    path = directory / "history.json"
-    atomic_write_json(path=path, data=data)
+
+
+def _save_history(*, session: Any, directory: Path, data: dict) -> None:
+    """Publish the manifest and release payloads from the detached aggregate"""
+    atomic_write_json(path=directory / "history.json", data=data)
     sync_directory(directory=directory)
     sync_directory(directory=directory.parent)
+    payloads = SessionPayloads(root=directory.parent)
     session.messages = [payloads.decode_message(session_id=session.id, data=message) for message in data["messages"]]
-    session.subagent_runs = [{**run, "buffers": [payloads.decode_mapping(session_id=session.id, data=buffer) for buffer in run["buffers"]]} for run in runs]
-    session.subagent_activity = [payloads.decode_mapping(session_id=session.id, data=worker) for worker in activity]
+    session.subagent_runs = [{**run, "buffers": [payloads.decode_mapping(session_id=session.id, data=buffer) for buffer in run["buffers"]]} for run in data["subagent_runs"]]
+    session.subagent_activity = [payloads.decode_mapping(session_id=session.id, data=worker) for worker in data["subagent_activity"]]
     session.task_runs = [payloads.decode_mapping(session_id=session.id, data=run) for run in data["task_runs"]]
-    return data["messages"]
 
 
 def _save_summary(*, session: Any, directory: Path) -> None:
@@ -324,18 +331,19 @@ def _save_summary(*, session: Any, directory: Path) -> None:
     atomic_write_json(path=directory / "summary.json", data={**session.summary(), "journal_position": session.journal_position, "latest_worker_usage": latest_worker_usage})
 
 
-def _save_session(session: Any, *, directory: Path) -> None:
+def _save_session(session: Any, *, directory: Path, history: dict) -> None:
     """Publish a snapshot and compact only the journal prefix represented in it"""
     try:
+        (directory / "attachments").mkdir(exist_ok=True)
         events = list(read_events(directory=directory, include_checkpoint=True))
-        messages = _save_history(session=session, directory=directory)
+        _save_history(session=session, directory=directory, data=history)
         _save_summary(session=session, directory=directory)
 
         if not any(event["kind"] == "message" and event.get("position", 0) > session.journal_position for event in events):
             save_session_notes(session=session, directory=directory)
 
         sync_directory(directory=directory)
-        compact_events(directory=directory, events=events, messages=messages, position=session.journal_position, saved_subagent_runs={run["id"] for run in session.task_runs})
+        compact_events(directory=directory, events=events, messages=history["messages"], position=session.journal_position, saved_subagent_runs={run["id"] for run in session.task_runs})
         logger.debug(
             f"session.save: {session.id[:16]} messages={len(session.messages)} "
             f"cost=${session.total_cost:.4f}"
@@ -1438,7 +1446,7 @@ class JsonSessionRepository:
                     continue
 
                 if session.message_count:
-                    _save_session(session=session, directory=directory)
+                    _save_session(session=session, directory=directory, history=_prepare_history(session=session, directory=directory))
 
                 return self.snapshot_factory(session=session)
 
@@ -1469,7 +1477,9 @@ class JsonSessionRepository:
         session = self.aggregate_factory(snapshot=snapshot, pricing=ModelPricingCatalog(), token_counter=self.token_counter)
         directory = self.location(session_id=snapshot.session_id)
         if not session.message_count:
-            if directory.exists():
+            attachments = directory / "attachments"
+
+            if directory.exists() and not (attachments.is_dir() and any(attachments.iterdir())):
                 shutil.rmtree(path=directory, ignore_errors=False)
                 logger.debug(f"session.save: removed empty session dir {session.id[:16]}")
 
@@ -1477,8 +1487,10 @@ class JsonSessionRepository:
 
         directory.mkdir(parents=True, exist_ok=True)
 
+        history = _prepare_history(session=session, directory=directory)
+
         with lock_journal(directory=directory):
-            _save_session(session=session, directory=directory)
+            _save_session(session=session, directory=directory, history=history)
 
         return self.snapshot_factory(session=session)
 
@@ -1500,9 +1512,12 @@ class JsonSessionRepository:
         """Read one complete archive detail without retaining it"""
         return SessionPayloads(root=self.root).read(session_id=session_id, key=key)
 
-    def archive_payload(self, *, session_id: str, payload: dict) -> str:
-        """Commit an immutable archive detail before releasing live owners"""
-        return SessionPayloads(root=self.root).write(session_id=session_id, payload=payload)
+    def archive_payloads(self, *, session_id: str, payloads: tuple[dict, ...]) -> tuple[str, ...]:
+        """Publish immutable archive details before releasing live owners"""
+        archive = SessionPayloads(root=self.root)
+
+        with archive.batch():
+            return tuple(archive.write(session_id=session_id, payload=payload) for payload in payloads)
 
     def append_events(self, *, session_id: str, events: tuple[dict, ...]) -> int:
         """Commit a batch to the session journal and return its last sequence"""

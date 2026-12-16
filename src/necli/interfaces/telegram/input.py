@@ -4,10 +4,15 @@ import asyncio
 import secrets
 from enum import Enum
 
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import Document
+from aiohttp import ClientError
+
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.keyboards import build_inline_keyboard
 from necli.interfaces.telegram.menu_state import PendingInput, TelegramMenuState
+from necli.interfaces.telegram.view_helpers import escape_html
 
 
 class InputAction(str, Enum):
@@ -26,11 +31,18 @@ async def ask_value(
     optional: bool = False,
     choices: dict[str, str] | None = None,
     back_value: InputAction | None = None,
-    secret: bool = False,
+    delete_reply: bool = False,
+    accept_text_file: bool = False,
 ) -> str | None:
-    """Wait for text or an inline choice until the input is answered or canceled"""
+    """Wait for text, an allowed text file, or an inline choice until answered or canceled"""
     future: asyncio.Future = asyncio.get_running_loop().create_future()
-    pending = PendingInput(future=future, accepts_text=choices is None, secret=secret)
+    pending = PendingInput(
+        future=future, accepts_text=choices is None, accepts_text_file=accept_text_file, delete_reply=delete_reply,
+    )
+
+    if bridge.topics is not None:
+        pending.thread = bridge.topics.thread.get()
+
     previous = state.pending
 
     if previous is not None and not previous.future.done():
@@ -88,10 +100,13 @@ async def text_listener(
     state: TelegramMenuState,
     localization: Localization,
     menu_button: bool = False,
-    message_id: int | None = None,
+    message_ids: tuple[int, ...] = (),
 ) -> bool:
     """Route commands onward and deliver ordinary text to pending menu input"""
     pending = state.pending
+
+    if pending is not None and bridge.topics is not None and pending.thread != bridge.topics.thread.get():
+        return False
 
     if menu_button or text.startswith("/"):
         if pending is not None and not pending.future.done():
@@ -111,9 +126,52 @@ async def text_listener(
     if pending.accepts_text:
         pending.future.set_result(text.strip())
 
-        if pending.secret and message_id is not None:
-            state.spawn(coro=bridge.delete_message(message_id=message_id))
+        if pending.delete_reply:
+            for message_id in message_ids:
+                state.spawn(coro=bridge.delete_message(message_id=message_id))
 
+    return True
+
+
+async def document_listener(
+    *, document: Document, bridge: TelegramBridge, state: TelegramMenuState, localization: Localization,
+) -> bool:
+    """Read a UTF-8 text file only while the menu is waiting for one"""
+    pending = state.pending
+
+    if pending is None or pending.future.done() or not pending.accepts_text_file:
+        return False
+
+    if bridge.topics is not None and pending.thread != bridge.topics.thread.get():
+        return False
+
+    if document.file_name is None or not document.file_name.lower().endswith(".txt"):
+        await bridge.send_immediate(text=escape_html(value=localization.t(key="tgm.prompt_file_invalid")))
+        return True
+
+    try:
+        content = await bridge.download_document(document=document)
+    except (TelegramAPIError, ClientError, asyncio.TimeoutError, OSError, ValueError) as error:
+        state.diagnostics.record(
+            level="warning", event_name="telegram.prompt_file.download_failed",
+            message="Не удалось загрузить файл промпта из Telegram", values={"exception": error},
+        )
+        await bridge.send_immediate(text=escape_html(value=localization.t(key="tgm.attachment_download_failed")))
+        return True
+
+    if state.pending is not pending or pending.future.done():
+        return True
+
+    try:
+        text = content.decode(encoding="utf-8-sig").strip()
+    except UnicodeDecodeError:
+        text = ""
+
+    if not text:
+        await bridge.send_immediate(text=escape_html(value=localization.t(key="tgm.prompt_file_invalid")))
+        return True
+
+    pending.future.set_result(text)
     return True
 
 

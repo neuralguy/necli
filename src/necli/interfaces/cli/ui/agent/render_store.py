@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import time
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from necli.application.sessions.transcript import deserialize_tool_call as deserialize_tool_call
@@ -49,18 +51,18 @@ class RenderStore:
     def add(self, kind: str, payload: dict) -> RenderItem:
         """Append one typed render event"""
         if self.archive_session is not None:
-            reference = self.archive_session.archive_payload(payload=payload)
+            reference, = self.archive_session.archive_payloads(payloads=(payload,))
             payload = ArchivedMapping(metadata={}, reference=reference)
 
         item = RenderItem(kind=kind, payload=payload)
         self.items.append(item)
         return item
 
-    def add_user(self, text: str, status: str = "", time_str: str = "") -> RenderItem:
+    def add_user(self, text: str, time_str: str = "") -> RenderItem:
         """Append one user-message render event"""
         return self.add(
             kind="user",
-            payload={"text": text, "status": status, "time": time_str},
+            payload={"text": text, "time": time_str},
         )
 
     def add_assistant_block(
@@ -142,10 +144,10 @@ class RenderStore:
     def update_reasoning(self, item: RenderItem, text: str) -> None:
         """Replace raw reasoning content in an existing event"""
         if isinstance(item.payload, ArchivedMapping):
-            reference = self.archive_session.archive_payload(payload={"text": text})
+            reference, = self.archive_session.archive_payloads(payloads=({"text": text},))
             item.payload = ArchivedMapping(metadata={}, reference=reference)
         else:
-            item.payload["text"] = text
+            item.payload = {"text": text}
 
     def to_dict(self) -> dict:
         """Serialize the complete render store"""
@@ -165,19 +167,18 @@ class RenderStore:
 
         return store
 
-    def archive(self, *, session) -> None:
-        """Release derived render payloads after their archive writes succeed"""
-        pending = []
+    async def archive(self, *, session) -> None:
+        """Persist a batch of render payloads off-loop and then release their live copies"""
+        pending = [(item, item.payload) for item in self.items if not isinstance(item.payload, ArchivedMapping)]
 
-        for item in self.items:
-            if isinstance(item.payload, ArchivedMapping):
-                continue
+        if pending:
+            references = await asyncio.to_thread(
+                session.archive_payloads, payloads=tuple(deepcopy(x=payload) for _, payload in pending),
+            )
 
-            reference = session.archive_payload(payload=item.payload)
-            pending.append((item, ArchivedMapping(metadata={}, reference=reference)))
-
-        for item, payload in pending:
-            item.payload = payload
+            for (item, payload), reference in zip(pending, references, strict=True):
+                if item.payload is payload:
+                    item.payload = ArchivedMapping(metadata={}, reference=reference)
 
         self.archive_session = session
 

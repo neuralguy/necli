@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
 from necli.application.agent.subagents.control import SubagentControl
 from necli.application.agent.subagents.scheduler import subagent_budgets
 from necli.application.agent.subagents.specs import build_subagent_task
-from necli.core.models.agent_events import SubagentRunFinished, SubagentRunStarted
+from necli.application.agent.subagents.structured_output import response_validator
+from necli.core.models.agent_events import (
+    SubagentRunFinished,
+    SubagentRunStarted,
+    WorkflowPhaseChanged,
+)
 from necli.core.models.effects import ResourceEffect
 from necli.core.models.mode import AgentMode
 from necli.core.models.permission import PermissionRequest, RiskAssessment
@@ -24,6 +30,11 @@ from necli.infrastructure.tools.subagent import TOOL as SUBAGENT
 from necli.infrastructure.tools.subagent import SubagentTool
 from necli.infrastructure.tools.workflow_process import run_python
 
+_WORKFLOW_TASK = replace(SUBAGENT.descriptor, input_schema={
+    **SUBAGENT.descriptor.input_schema,
+    "properties": {**SUBAGENT.descriptor.input_schema["properties"], "schema": {"type": ["object", "boolean"]}},
+})
+
 
 class WorkflowRun:
     """Validate requests and own all worker, phase, dependency and publication state"""
@@ -32,6 +43,7 @@ class WorkflowRun:
                  control: SubagentControl, timeout: float) -> None:
         """Open a private orchestration session for one Python invocation"""
         self.workers = workers
+        self.run_id = run_id
         self.store = store
         self.orchestrator = workers.orchestrator(run_id=run_id, controls=[])
         self.control = control
@@ -97,21 +109,42 @@ class WorkflowRun:
             if not isinstance(item, dict) or not isinstance(item.get("task"), dict):
                 raise ValueError("Invalid workflow task request")
 
-            raw, error = validate_and_normalize(tool_name="workflow task", args=item["task"], descriptor=SUBAGENT.descriptor)
+            raw, error = validate_and_normalize(tool_name="workflow task", args=item["task"], descriptor=_WORKFLOW_TASK)
             if error:
                 raise ValueError(error)
 
             task = build_subagent_task(raw=raw, location=f"task {index + 1}", phase=name,
                                        phase_index=self.phase_count, brief=brief, presets=presets)
+            task.schema = raw.get("schema")
+
+            if task.schema is not None:
+                if task.code:
+                    raise ValueError(f"task {index + 1}: schema cannot be combined with code=True")
+
+                try:
+                    response_validator(schema=task.schema)
+                except ValueError as failure:
+                    raise ValueError(f"task {index + 1}: invalid response schema: {failure}") from failure
+
             self.workers.validate_task(task=task, index=index + 1)
             dependencies = self._references(ids=item.get("depends_on"), earlier=True, workspace=False)
             task.depends_on = [dep + 1 for dep in dependencies]
             workspace_from[index] = tuple(self._references(ids=item.get("workspace_from"), earlier=True, workspace=True))
+
+            if task.role == "verify" and self.settings is not None and self.settings[0]:
+                implementations = {dep for dep in dependencies if self.store.tasks[dep][1].role == "implement"}
+
+                if implementations != set(workspace_from[index]):
+                    raise ValueError(
+                        f"task {index + 1}: isolated verify must reference the same implementations "
+                        "in depends_on and workspace_from"
+                    )
+
             task_specs.append(task)
             records.append({"depends_on": item["depends_on"], "workspace_from": item["workspace_from"]})
 
         previous_tasks = tuple(record[1] for record in self.store.tasks.values())
-        for index, (task, record) in enumerate(zip(task_specs, records), start=offset):
+        for index, (task, record) in enumerate(zip(task_specs, records, strict=True), start=offset):
             task_id = f"task-{uuid4().hex}"
             self.indexes[task_id] = index
             self.store.append_task(index=index, task_id=task_id, task=task, dependencies=record)
@@ -153,11 +186,18 @@ class WorkflowRun:
                     raise ValueError("A phase requires a name and an optional string brief")
                 self.phase_count += 1
                 self.phase = name.strip(), brief
+                self.workers.event_sink.emit(event=WorkflowPhaseChanged(
+                    run_id=self.run_id, index=self.phase_count, name=self.phase[0], active=True,
+                ))
                 return self.phase_count
             case "end":
                 if self.phase is None or type(request.get("phase")) is not int or request["phase"] != self.phase_count:
                     raise ValueError("No matching active phase to close")
+                name, _ = self.phase
                 self.phase = None
+                self.workers.event_sink.emit(event=WorkflowPhaseChanged(
+                    run_id=self.run_id, index=self.phase_count, name=name, active=False,
+                ))
             case "tasks":
                 return await self._tasks(payload=request)
             case "finish":
@@ -206,11 +246,11 @@ class WorkflowTool:
 
     async def execute(self, *, call: ToolCall, prepared: WorkflowSource) -> ToolResult:
         """Start the approved workflow and return its result or a waiting marker"""
-        workflow_id = self.repository.register(source=prepared)
+        workflow_id, generation = self.repository.register(source=prepared)
         run_id = f"run-{uuid4().hex}"
 
         if not self.workers.background:
-            return await self._run(call=call, prepared=prepared, workflow_id=workflow_id, run_id=run_id)
+            return await self._run(call=call, prepared=prepared, workflow_id=workflow_id, run_id=run_id, generation=generation)
 
         supervisor = self.workers.background_supervisor
         started = False
@@ -221,7 +261,7 @@ class WorkflowTool:
             started = True
 
             try:
-                result = await self._run(call=call, prepared=prepared, workflow_id=workflow_id, run_id=run_id)
+                result = await self._run(call=call, prepared=prepared, workflow_id=workflow_id, run_id=run_id, generation=generation)
             except asyncio.CancelledError:
                 supervisor.finish_external_work()
                 raise
@@ -248,10 +288,12 @@ class WorkflowTool:
                           output=f"Started workflow {workflow_id} ({run_id}) in background",
                           data={"wait_for_background": True, "workflow_id": workflow_id, "run_id": run_id})
 
-    async def _run(self, *, call: ToolCall, prepared: WorkflowSource, workflow_id: str, run_id: str) -> ToolResult:
-        """Run Python, archive final progress and return the persisted report reference"""
-        directory = self.repository.root / workflow_id / "results" / run_id
-        store = WorkflowRunStore(directory=directory, workflow_id=workflow_id, run_id=run_id, source=prepared)
+    async def _run(self, *, call: ToolCall, prepared: WorkflowSource, workflow_id: str, run_id: str, generation: str) -> ToolResult:
+        """Run Python, archive worker reports and deliver the script's selected output"""
+        workflow_directory = self.repository.root / workflow_id
+        directory = workflow_directory / "results" / run_id
+        store = WorkflowRunStore(directory=directory, cache=workflow_directory / "cache" / generation,
+                                 workflow_id=workflow_id, run_id=run_id, source=prepared)
         _, timeout = subagent_budgets(task_count=100)
         control = SubagentControl(cancellation_factory=self.workers.cancellation_factory)
         run = WorkflowRun(workers=self.workers, store=store, run_id=run_id, control=control, timeout=timeout)
@@ -297,7 +339,9 @@ class WorkflowTool:
                        "published_revision": orchestrator.integration_revision,
                        "branch": orchestrator.integration_branch, "worktree": orchestrator.integration_worktree}
             store.finish(status=status, summary=run.summary, error=error, git=git)
-            self.workers.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=tuple(store.results.values())))
+            self.workers.event_sink.emit(event=SubagentRunFinished(
+                run_id=run_id, results=tuple(store.results.values()), status=status, error=error or "",
+            ))
             try:
                 await self.workers.archive(run_id=run_id)
             except Exception as failure:
@@ -313,9 +357,20 @@ class WorkflowTool:
             result["error"] = error.splitlines()[0][:500]
 
         effects = tuple(ResourceEffect(kind="modify", resource=path, metadata={"resource_type": "filesystem"})
-                        for worker in store.results.values() if worker.worktree_path is None for path in worker.files_changed)
-        tool_status = "error" if status != "ok" else "ok"
-        return ToolResult(name="workflow", status=tool_status, output=json.dumps(obj=result, ensure_ascii=False),
+                        for index, worker in store.results.items() if worker.worktree_path is None and store.origins[index] == store.tasks[index][0]
+                        for path in worker.files_changed)
+        if status != "ok":
+            tool_status = "error"
+            output = json.dumps(obj=result, ensure_ascii=False)
+        else:
+            tool_status = "ok"
+
+            if isinstance(run.summary, str):
+                output = run.summary
+            else:
+                output = json.dumps(obj=run.summary, ensure_ascii=False)
+
+        return ToolResult(name="workflow", status=tool_status, output=output,
                           command=call.command, exit_code=int(tool_status == "error"), result_kind="workflow", data=result, effects=effects)
 
 
@@ -333,7 +388,7 @@ async def execute_unbound(*, call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="workflow", description="Run a Python workflow from the project or by saved ID",
-        input_schema={"type": "object", "properties": {"workflow": {"type": "string", "minLength": 1,
+        input_schema={"type": "object", "properties": {"workflow": {"type": "string",
                       "description": "A saved workflow ID or a .py file under the project's .necli/workflow directory"}},
                       "required": ["workflow"], "additionalProperties": False},
         policy=ToolPolicy(allowed_modes=frozenset({AgentMode.SWARM}), scheduling="serial", stream_phase="after_stream", delegation=True),

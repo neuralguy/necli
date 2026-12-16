@@ -118,7 +118,7 @@ class SettingsPanel:
         if self.state.settings_actions is not self._actions:
             return None
 
-        value = await ask_value(hint_html=escape_html(value=prompt), bridge=self.bridge, state=self.state, localization=self.localization, inline=True, optional=optional, secret=secret)
+        value = await ask_value(hint_html=escape_html(value=prompt), bridge=self.bridge, state=self.state, localization=self.localization, inline=True, optional=optional, delete_reply=secret)
 
         if value is not None:
             self._callback.set(None)

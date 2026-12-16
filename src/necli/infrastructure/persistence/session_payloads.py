@@ -3,6 +3,8 @@ import json
 import os
 import shutil
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from necli.core.models.archive import ArchivedMapping, ArchiveReference
@@ -17,6 +19,30 @@ class SessionPayloads:
     def __init__(self, *, root: Path):
         """Store the repository root without keeping payload caches"""
         self.root = root
+        self._pending_directories: set[Path] | None = None
+
+    @contextmanager
+    def batch(self) -> Iterator[None]:
+        """Synchronize payload directory entries before returning a batch of references"""
+        directories: set[Path] = set()
+        self._pending_directories = directories
+
+        try:
+            yield
+
+            for directory in sorted(directories):
+                sync_directory(directory=directory)
+                sync_directory(directory=directory.parent)
+        finally:
+            self._pending_directories = None
+
+    def _sync_payload_directory(self, *, directory: Path) -> None:
+        """Synchronize this directory now or at the end of the current batch"""
+        if self._pending_directories is None:
+            sync_directory(directory=directory)
+            sync_directory(directory=directory.parent)
+        else:
+            self._pending_directories.add(directory)
 
     def path(self, *, session_id: str, key: str) -> Path:
         """Resolve a payload within its owning session directory"""
@@ -42,12 +68,10 @@ class SessionPayloads:
         key = f"{hashlib.sha256(string=serialized.encode(encoding='utf-8')).hexdigest()}.json"
         path = self.path(session_id=session_id, key=key)
 
-        if path.exists():
-            return key
+        if not path.exists():
+            atomic_write_json(path=path, data=payload)
 
-        atomic_write_json(path=path, data=payload)
-        sync_directory(directory=path.parent)
-        sync_directory(directory=path.parent.parent)
+        self._sync_payload_directory(directory=path.parent)
         return key
 
     def reference(self, *, session_id: str, key: str) -> ArchiveReference:
@@ -73,11 +97,10 @@ class SessionPayloads:
                     os.fsync(stream.fileno())
 
                 os.replace(src=temporary, dst=target)
-                sync_directory(directory=target.parent)
-                sync_directory(directory=target.parent.parent)
             finally:
                 temporary.unlink(missing_ok=True)
 
+        self._sync_payload_directory(directory=target.parent)
         return reference.key
 
     def encode_message(self, *, session_id: str, message: Message, archive: bool) -> dict:

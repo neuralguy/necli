@@ -17,7 +17,7 @@ from necli.interfaces.cli.ui.configuration.i18n import format_duration
 from necli.interfaces.cli.ui.configuration.i18n import t as tr
 from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import ansi_style
-from necli.interfaces.cli.ui.formatting import format_cost, format_tokens
+from necli.interfaces.cli.ui.formatting import format_tokens
 from necli.interfaces.cli.ui.overlay import Overlay
 from necli.interfaces.cli.ui.overlays import (
     RESET,
@@ -32,6 +32,7 @@ from necli.interfaces.cli.ui.overlays import (
     scroll_window,
     strip_ansi,
 )
+from necli.interfaces.shared.formatting import format_cost
 
 if TYPE_CHECKING:
     from necli.interfaces.cli.ui.shell import Shell

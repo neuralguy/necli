@@ -9,7 +9,7 @@ from necli.interfaces.shared.localization import Localization
 from necli.interfaces.shared.time import format_local
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.input import ask_value
-from necli.interfaces.telegram.keyboards import build_inline_keyboard
+from necli.interfaces.telegram.keyboards import build_inline_keyboard, topic_link
 from necli.interfaces.telegram.menu_state import TelegramMenuState
 from necli.interfaces.telegram.status import queue_telegram_action
 from necli.interfaces.telegram.view_helpers import clip, escape_html
@@ -92,7 +92,7 @@ def _session_statistics(*, session_id: str, services: FrontendServices, localiza
     )
 
 
-def _session_details(*, state: TelegramMenuState, index: int, statistics: str, services: FrontendServices, localization: Localization):
+def _session_details(*, bridge: TelegramBridge, state: TelegramMenuState, index: int, statistics: str, services: FrontendServices, localization: Localization):
     """Offer actions and show statistics for the selected session"""
     entry = state.session_entries[index]
     prefix = f"sessions:{state.session_generation}"
@@ -102,11 +102,19 @@ def _session_details(*, state: TelegramMenuState, index: int, statistics: str, s
         pin_key = "tgm.session_unpin"
 
     title = escape_html(value=clip(text=entry["title"], limit=200))
-    rows = [
-        [(localization.t(key=pin_key), f"{prefix}:pin:{index}"),
-         (localization.t(key="tgm.session_continue"), f"{prefix}:continue:{index}")],
-        [(localization.t(key="tgm.back"), f"{prefix}:page:{state.session_page}")],
-    ]
+    key = "tgm.session_continue"
+    thread = None
+
+    if bridge.topics is not None:
+        key = "tgm.topic_open"
+        thread = bridge.topics.find(session_id=entry["id"])
+
+    rows = [[(localization.t(key=pin_key), f"{prefix}:pin:{index}"), (localization.t(key=key), f"{prefix}:continue:{index}")]]
+
+    if thread:
+        rows.append([(localization.t(key="tgm.topic_delete"), f"{prefix}:delete:{index}")])
+
+    rows.append([(localization.t(key="tgm.back"), f"{prefix}:page:{state.session_page}")])
     return f"<b>{title}</b>\n\n{statistics}", build_inline_keyboard(rows=rows)
 
 
@@ -187,10 +195,59 @@ async def handle_session_callback(*, data: str, cb, bridge: TelegramBridge, stat
             state.session_date = None
 
         text, keyboard = _session_page(state=state, page=index, services=services, localization=localization)
-    elif index < len(state.session_entries) and action in ("open", "pin", "continue"):
+    elif index < len(state.session_entries) and action in ("open", "pin", "continue", "delete", "remove"):
         session_id = state.session_entries[index]["id"]
 
-        if action == "continue":
+        topics = bridge.topics
+        title = state.session_entries[index]["title"]
+
+        if action in ("delete", "remove"):
+            if topics is None:
+                await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+                return
+
+            thread = topics.find(session_id=session_id)
+            prefix = f"sessions:{state.session_generation}"
+
+            if not thread:
+                await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+                return
+
+            if action == "delete":
+                state.topic_confirmation = (state.session_generation, session_id, thread, cb.message.message_id)
+                text = localization.t(key="tgm.topic_confirm", title=escape_html(value=clip(text=title, limit=200)))
+                keyboard = build_inline_keyboard(rows=[[
+                    (localization.t(key="tgm.topic_delete"), f"{prefix}:remove:{index}"),
+                    (localization.t(key="tgm.back"), f"{prefix}:open:{index}"),
+                ]])
+            else:
+                if state.topic_confirmation != (state.session_generation, session_id, thread, cb.message.message_id):
+                    await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
+                    return
+
+                if bridge.topic_busy():
+                    await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.topic_busy"), show_alert=True)
+                    return
+
+                state.topic_confirmation = None
+
+                if await topics.delete(session_id=session_id, thread=thread, busy=bridge.topic_busy, reset_active=bridge.reset_active_topic):
+                    await bridge.answer_callback(callback_query=cb)
+                    state.session_generation = ""
+                    state.session_entries.clear()
+
+                    if topics.thread.get() != thread:
+                        await bridge.edit_inline_message(callback_query=cb, text=localization.t(key="tgm.topic_deleted"), reply_markup=None)
+                else:
+                    await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.topic_busy"), show_alert=True)
+
+                return
+        elif action == "continue" and topics is not None:
+            await bridge.answer_callback(callback_query=cb)
+            url = await topics.open(title=title, session_id=session_id)
+            await bridge.edit_inline_message(callback_query=cb, text=escape_html(value=clip(text=title, limit=200)), reply_markup=topic_link(url=url, localization=localization))
+            return
+        elif action == "continue":
             queue_telegram_action(action=f"switch_session:{session_id}", bridge=bridge)
             state.session_generation = ""
             state.session_entries.clear()
@@ -206,7 +263,8 @@ async def handle_session_callback(*, data: str, cb, bridge: TelegramBridge, stat
             if action == "pin":
                 services.pinned.toggle(sid=session_id)
 
-            text, keyboard = _session_details(state=state, index=index, statistics=statistics, services=services, localization=localization)
+            state.topic_confirmation = None
+            text, keyboard = _session_details(bridge=bridge, state=state, index=index, statistics=statistics, services=services, localization=localization)
     else:
         await bridge.answer_callback(callback_query=cb, text=localization.t(key="tgm.stale_menu"), show_alert=True)
         return

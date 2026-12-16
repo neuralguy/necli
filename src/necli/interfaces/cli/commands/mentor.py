@@ -373,8 +373,7 @@ async def configure_mentor(*, services: FrontendServices, shell, ui) -> Mentor |
     model_id = models[model_choice].model_id
     model_label = f"{services.providers.get_provider(provider_id=provider_id).descriptor.name} / {models[model_choice].display_name}"
 
-    services.settings.set_value(key="mentor_provider", value=provider_id)
-    services.settings.set_value(key="mentor_model", value=model_id)
+    services.settings.set_values(values={"mentor_provider": provider_id, "mentor_model": model_id})
     return Mentor(
         provider_id=provider_id,
         model_id=model_id,

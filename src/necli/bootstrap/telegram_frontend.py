@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import os
 from dataclasses import dataclass
 from functools import partial
@@ -9,7 +8,7 @@ from uuid import uuid4
 from necli.application.frontend.dependencies import FrontendServices
 from necli.application.permissions.policy import ConfiguredPermissionPolicy
 from necli.application.telegram_pool import TelegramPoolService
-from necli.core.models.tools import ToolResult
+from necli.bootstrap.messenger_shell import run_owned_shell
 from necli.core.ports.background import BackgroundProcessControl
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.core.ports.settings import SettingsPort
@@ -18,8 +17,6 @@ from necli.infrastructure.configuration.paths import BASE_DIR
 from necli.infrastructure.desktop import DesktopAdapter
 from necli.infrastructure.persistence.telegram_pool import SqliteTelegramPool
 from necli.infrastructure.providers.groq_transcription import transcribe_audio
-from necli.infrastructure.tools.files.telegram_documents import read_telegram_document
-from necli.infrastructure.tools.shell import shell_environment
 from necli.interfaces.shared.localization import Localization
 from necli.interfaces.telegram.bridge import TelegramBridge
 from necli.interfaces.telegram.commands import register_tg_menu
@@ -29,7 +26,6 @@ from necli.interfaces.telegram.poll import TelegramPollInteraction
 from necli.interfaces.telegram.presenter import TelegramEventHandler
 from necli.interfaces.telegram.projection import TelegramProjection
 from necli.interfaces.telegram.remote_control import TelegramRemoteControl
-from necli.interfaces.telegram.subagent_views import TelegramSubagentViews
 
 
 @dataclass(slots=True)
@@ -40,7 +36,6 @@ class TelegramFrontend:
     menu: TelegramMenuState
     poll: TelegramPollInteraction
     remote: TelegramRemoteControl | None
-    subagents: TelegramSubagentViews
     presenter: TelegramEventHandler
     permission_policy: ConfiguredPermissionPolicy
     services: FrontendServices
@@ -59,7 +54,6 @@ class TelegramFrontend:
             state=self.menu,
             services=self.services,
             localization=self.localization,
-            subagent_views=self.subagents,
             poll=self.poll,
             remote=self.remote,
             user_prompts=self.user_prompts,
@@ -77,7 +71,6 @@ class TelegramFrontend:
         """Finish the previous bot's collaborators and create fresh interaction state"""
         await self.menu.close()
         await self.poll.close()
-        await self.subagents.close()
 
         if self.remote is not None:
             await self.remote.close()
@@ -95,11 +88,6 @@ class TelegramFrontend:
                 desktop=self.remote.desktop, diagnostics=self.diagnostics,
             )
 
-        self.subagents = TelegramSubagentViews(
-            bridge=self.bridge, localization=self.localization, diagnostics=self.diagnostics,
-        )
-        self.presenter.on_subagent_run = self.subagents.on_subagent_run
-
     async def close(self) -> None:
         """Release all owned work, including an incompletely started bridge."""
         self.bridge.on_disconnect = None
@@ -111,13 +99,10 @@ class TelegramFrontend:
                 await self.poll.close()
             finally:
                 try:
-                    await self.subagents.close()
+                    if self.remote is not None:
+                        await self.remote.close()
                 finally:
-                    try:
-                        if self.remote is not None:
-                            await self.remote.close()
-                    finally:
-                        await self.bridge.stop()
+                    await self.bridge.stop()
 
 
 def create_telegram_pool(*, settings: SettingsPort, diagnostics: DiagnosticSink, workdir: str) -> TelegramPoolService:
@@ -138,22 +123,6 @@ def create_telegram_pool(*, settings: SettingsPort, diagnostics: DiagnosticSink,
     return pool
 
 
-async def _run_shell(command: str, *, services: FrontendServices, processes: BackgroundProcessControl) -> ToolResult:
-    cwd = str(services.runtime.working_directory)
-    job_id = processes.start_background(
-        command=command, cwd=cwd, env=shell_environment(working_dir=cwd),
-        visible=False, deliver_result=False,
-    )
-    waiter = asyncio.create_task(coro=asyncio.to_thread(processes.wait_background_result, job_id=job_id))
-
-    try:
-        return await asyncio.shield(arg=waiter)
-    except asyncio.CancelledError:
-        processes.cancel_background(job_id=job_id)
-        await waiter
-        raise
-
-
 def create_telegram_frontend(
     *,
     services: FrontendServices,
@@ -165,13 +134,13 @@ def create_telegram_frontend(
 ) -> TelegramFrontend:
     """Create isolated transport, callbacks, event projection and owned tasks."""
     localization = Localization(settings=services.settings)
+    projection = TelegramProjection(current_session=lambda: services.runtime.session, localization=localization)
     bridge = TelegramBridge(
-        services=services, localization=localization, diagnostics=diagnostics, pool=pool,
-        read_document=read_telegram_document,
+        services=services, localization=localization, diagnostics=diagnostics, pool=pool, projection=projection,
+        processes=shell_processes,
         transcribe_voice=partial(transcribe_audio, settings=services.settings),
-        run_shell=partial(_run_shell, services=services, processes=shell_processes) if shell_processes is not None else None,
+        run_shell=partial(run_owned_shell, services=services, processes=shell_processes) if shell_processes is not None else None,
     )
-    projection = TelegramProjection(current_session=lambda: services.runtime.session)
     menu = TelegramMenuState(
         runtime=services.runtime, projection=projection, diagnostics=diagnostics,
     )
@@ -186,12 +155,8 @@ def create_telegram_frontend(
             desktop=DesktopAdapter(), diagnostics=diagnostics,
         )
 
-    subagents = TelegramSubagentViews(
-        bridge=bridge, localization=localization, diagnostics=diagnostics,
-    )
     presenter = TelegramEventHandler(
-        bridge=bridge, projection=projection, settings=services.settings,
-        localization=localization, on_subagent_run=subagents.on_subagent_run,
+        bridge=bridge, projection=projection, settings=services.settings, localization=localization,
     )
     permission_policy = ConfiguredPermissionPolicy(
         decision_lookup=services.permissions.get_decision,
@@ -199,7 +164,7 @@ def create_telegram_frontend(
     )
     frontend = TelegramFrontend(
         bridge=bridge, menu=menu, poll=poll, remote=remote,
-        subagents=subagents, presenter=presenter, permission_policy=permission_policy, services=services,
+        presenter=presenter, permission_policy=permission_policy, services=services,
         localization=localization, user_prompts=user_prompts, diagnostics=diagnostics,
     )
     if desktop_control:

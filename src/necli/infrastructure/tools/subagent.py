@@ -136,11 +136,6 @@ class SubagentTool:
         started = SubagentRunStarted(run_id=run_id, tasks=tuple(tasks), model_labels=tuple(task_models), controls=tuple(controls))
         orchestrator = self.orchestrator(run_id=run_id, controls=controls)
 
-        async def finish_run(*, results: tuple[SubagentResult, ...]) -> None:
-            """Project completion then await durable publication before delivery"""
-            self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=results))
-            await self.archive(run_id=run_id)
-
         async def run_and_emit() -> list[SubagentResult]:
             """Run orchestration and publish its terminal event"""
             self.event_sink.emit(event=started)
@@ -151,7 +146,8 @@ class SubagentTool:
                 for control in controls:
                     control.request_cancel()
 
-                await finish_run(results=())
+                self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=(), status="cancelled"))
+                await self.archive(run_id=run_id)
                 raise
             except Exception as error:
                 for index, _task in enumerate(tasks):
@@ -159,10 +155,12 @@ class SubagentTool:
                         run_id=run_id, index=index, kind="error", text=f"{type(error).__name__}: {error}",
                     ))
 
-                await finish_run(results=())
+                self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=(), status="error"))
+                await self.archive(run_id=run_id)
                 raise
 
-            await finish_run(results=tuple(results))
+            self.event_sink.emit(event=SubagentRunFinished(run_id=run_id, results=tuple(results)))
+            await self.archive(run_id=run_id)
             return results
 
         return await self._deliver(call=call, tasks=tasks, controls=controls, run_id=run_id, summary=summary, run_and_emit=run_and_emit)
@@ -318,15 +316,15 @@ def assess_permission(*, call: ToolCall) -> PermissionRequest:
 def _subagent_task_schema() -> dict:
     """Expose the shared public worker task contract"""
     properties = {
-        "label": {"type": "string", "minLength": 1,
+        "label": {"type": "string",
                   "description": "Required short name for this task, not the whole run"},
         "role": {"type": "string", "minLength": 1, "description": "Built-in scout, implement, verify or a user role based on them from /agents"},
         "effort": {"type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"], "default": "default", "description": "Reasoning effort"},
-        "prompt": {"type": "string", "minLength": 1},
+        "prompt": {"type": "string"},
         "code": {"type": "boolean", "default": False, "description": "Scout only. True returns all source ranges and imports needed for implementation. False returns a detailed textual answer"},
-        "acceptance": {"type": "array", "items": {"type": "string", "minLength": 1}},
-        "model": {"type": "string", "minLength": 1, "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},
-        "provider": {"type": "string", "minLength": 1, "default": "default", "description": "Use concrete model and provider IDs together only when the user specifies them, otherwise use default"},
+        "acceptance": {"type": "array", "items": {"type": "string"}},
+        "model": {"type": "string", "default": "default"},
+        "provider": {"type": "string", "minLength": 1, "default": "default"},
     }
     return {
         "type": "object", "properties": properties,
@@ -347,9 +345,7 @@ async def execute_unbound_subagent(*, call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="subagent",
-        description=(
-            "Delegate work to subagents"
-        ),
+        description="Delegate work to a subagent. Use concrete model and provider IDs together only when the user specifies them. Otherwise use the default route",
         input_schema=_subagent_task_schema(),
         policy=ToolPolicy(
             allowed_modes=frozenset({AgentMode.AGENT}),

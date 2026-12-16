@@ -123,7 +123,7 @@ def _clean_sessions() -> int:
         entries.append((mtime, child))
     entries.sort(key=lambda x: x[0], reverse=True)
     protected_recent = {p for _, p in entries[:100]}
-    cutoff = time.time() - 30 * DAY  # Session retention cutoff in seconds
+    cutoff = time.time() - 14 * DAY  # Session retention cutoff in seconds
     freed = 0
     for mtime, path in entries:
         if path in protected_recent:

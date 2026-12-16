@@ -198,6 +198,12 @@ class GitWorktreeProvisioner(WorkspaceProvisioner):
         self._project_roots[run_id] = root
         return self._create_worktree(root=root, index=slot, run_id=run_id, base_sha=base)
 
+    def has_snapshot(self, *, working_directory: Path, base_sha: str, snapshot_sha: str) -> bool:
+        """Check whether the saved commit is still present and descends from the execution base"""
+        code, _, _ = _run_git(args=["merge-base", "--is-ancestor", base_sha, snapshot_sha],
+                              cwd=str(working_directory), check=False)
+        return code == 0
+
     def create_integration_review(self, *, source: WorkspaceLease, slot: int) -> WorkspaceLease:
         """Create a disposable, independent worktree at the merged commit."""
         if self.has_uncommitted_changes(lease=source):

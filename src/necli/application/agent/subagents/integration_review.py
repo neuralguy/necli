@@ -57,10 +57,10 @@ def assess_verification(*, response: str, criteria: Sequence[tuple[str, str]],
     outstanding = [line for line in sections.get("OUTSTANDING", []) if line]
     if outstanding != ["none"]:
         issues.append("OUTSTANDING is not exactly 'none'")
-    verdict = "inconclusive"
-    if execution_ok and "fail" in verdicts.values():
-        verdict = "fail"
-    elif execution_ok and not issues:
+
+    verdict = "fail"
+
+    if execution_ok and not issues:
         verdict = "pass"
 
-    return verdict, {key: verdicts.get(key, "inconclusive") for key in expected}, "; ".join(dict.fromkeys(issues)) or "all integration criteria accepted"
+    return verdict, {key: verdicts.get(key, "fail") for key in expected}, "; ".join(dict.fromkeys(issues)) or "all integration criteria accepted"

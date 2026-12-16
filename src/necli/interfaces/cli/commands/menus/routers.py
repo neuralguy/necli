@@ -87,7 +87,7 @@ async def _pick_routes(*, services: FrontendServices, ui: UiDependencies, shell:
         if index in checked
     ]
 
-    if len(routes) < 2:
+    if not routes:
         return None
 
     return routes
@@ -202,12 +202,16 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
             ]
         )
 
+        if router["mode"] == "sequential":
+            items.extend([
+                {"label": translate(key="routers.rounds"), "badge": str(router["rounds"]), "action": True},
+                {"label": translate(key="routers.round_delay_seconds"), "badge": f"{router['round_delay_seconds']:g} s", "action": True},
+            ])
+
         if router["mode"] == "automatic":
             decision_label = translate(key="routers.use_helper")
 
-            if router.get("decision_kind") == "jev":
-                decision_label = "Jev"
-            elif router["decision_route"] is not None:
+            if router["decision_route"] is not None:
                 decision_label = _route_title(route=router["decision_route"], services=services, ui=ui)[0]
 
             items.extend([
@@ -274,8 +278,8 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
                     services.settings.get(key="active_api", default="") == "routers"
                     and services.settings.get(key="active_api_model", default="") == router_id
                 ):
-                    services.settings.set_value(key="active_api", value=router["routes"][0]["provider_id"])
-                    services.settings.set_value(key="active_api_model", value=router["routes"][0]["model_id"])
+                    route = router["routes"][0]
+                    services.settings.set_values(values={"active_api": route["provider_id"], "active_api_model": route["model_id"]})
 
                 _reload_routes(services=services)
                 return
@@ -329,10 +333,36 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
 
             continue
 
+        if router["mode"] == "sequential" and choice in (route_count + 4, route_count + 5):
+            if choice == route_count + 4:
+                setting, parse = "rounds", int
+            else:
+                setting, parse = "round_delay_seconds", float
+
+            label = translate(key=f"routers.{setting}_hint")
+
+            while True:
+                raw = await overlays.ask_text(label=label, shell=shell, ui=ui)
+
+                if raw is None:
+                    break
+
+                try:
+                    services.providers.execute(command=ProviderCommand(
+                        provider_id=router_id, values={setting: parse(raw)}, action="router_settings",
+                    ))
+                except ValueError:
+                    label = translate(key=f"routers.{setting}_invalid")
+                    continue
+
+                _reload_routes(services=services)
+                break
+
+            continue
+
         if choice == route_count + 4:
-            available = _available_routes(services=services)
             selected = await card_menu(
-                items=[{"label": translate(key="routers.use_helper")}, {"label": translate(key="routers.choose_decision_model")}, {"label": "Jev"}],
+                items=[{"label": translate(key="routers.use_helper")}, {"label": translate(key="routers.choose_decision_model")}],
                 title=translate(key="routers.decision_model"), framed=True, shell=shell, ui=ui,
             )
 
@@ -342,6 +372,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
             decision_route = None
 
             if selected == 1:
+                available = _available_routes(services=services)
                 model_index = await card_menu(
                     items=[{"label": f"{model.display_name} · {provider} · {model.model_id}"} for _, model, provider in available],
                     title=translate(key="routers.decision_model"), framed=True, shell=shell, ui=ui,
@@ -352,20 +383,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
 
                 decision_route = available[model_index][0]
 
-            values = {"decision_route": decision_route, "decision_kind": "model"}
-
-            if selected == 2:
-                key = await overlays.ask_text(label=translate(key="routers.jev_key"), password=True, shell=shell, ui=ui)
-
-                if key is None or (not key.strip() and not router.get("has_jev_api_key")):
-                    continue
-
-                values = {"decision_kind": "jev"}
-
-                if key.strip():
-                    values["jev_api_key"] = key.strip()
-
-            services.providers.execute(command=ProviderCommand(provider_id=router_id, values=values, action="router_settings"))
+            services.providers.execute(command=ProviderCommand(provider_id=router_id, values={"decision_route": decision_route}, action="router_settings"))
             _reload_routes(services=services)
             continue
 
@@ -381,16 +399,16 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
 
             continue
 
+        actions = [
+            {"label": translate(key="routers.move_up"), "action": True},
+            {"label": translate(key="routers.move_down"), "action": True},
+        ]
+
+        if route_count > 1:
+            actions.append({"label": translate(key="routers.remove_model"), "role": "error", "action": True})
+
         action = await card_menu(
-            items=[
-                {"label": translate(key="routers.move_up"), "action": True},
-                {"label": translate(key="routers.move_down"), "action": True},
-                {
-                    "label": translate(key="routers.remove_model"),
-                    "role": "error",
-                    "action": True,
-                },
-            ],
+            items=actions,
             title=_route_title(services=services, route=router["routes"][choice], ui=ui)[0],
             facts=[
                 facts_line(
@@ -414,7 +432,7 @@ async def _router_detail(*, router_id: str, services: FrontendServices, ui: UiDe
                 ProviderCommand(provider_id=router_id, values={"index": choice, "offset": 1}, action="router_move")
             )
             _reload_routes(services=services)
-        elif action == 2 and route_count > 2:
+        elif action == 2:
             routes = list(router["routes"])
             del routes[choice]
             services.providers.execute(

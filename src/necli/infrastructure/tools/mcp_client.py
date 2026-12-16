@@ -15,6 +15,7 @@ from necli.core.models.tools import ToolCall, ToolDescriptor, ToolPolicy, ToolRe
 from necli.core.ports.tools import DynamicToolSource
 from necli.infrastructure.configuration.logger import logger
 from necli.infrastructure.configuration.mcp import validate_server
+from necli.infrastructure.tools.mcp_search import MCPToolRegistration
 from necli.infrastructure.tools.runtime.catalog import RegisteredTool
 
 MCP_TOOL_PREFIX = "mcp__"
@@ -52,6 +53,7 @@ class MCPServer:
     id: str
     config: dict
     tools: list[MCPTool] = field(default_factory=list)
+    description: str = ""
     status: str = "disconnected"  # disconnected | connected | error
     error: str = ""
     _exit_stack: Any = None
@@ -210,9 +212,10 @@ class MCPManager:
 
             read, write = await stack.enter_async_context(transport)
             session = await stack.enter_async_context(mcp.ClientSession(read_stream=read, write_stream=write))
-            await session.initialize()
+            initialized = await session.initialize()
             tools_resp = await session.list_tools()
             server._exit_stack = stack
+            server.description = initialized.server_info.description or ""
             server.tools = [
                 MCPTool(
                     server_id=server.id,
@@ -449,14 +452,15 @@ def init_mcp_from_config(*, manager: MCPManager, configs: list[dict]) -> int:
 
 def register_mcp_tools(*, manager: MCPManager, registry: DynamicToolSource[RegisteredTool]) -> None:
     """Register manager-owned MCP tools in the supplied runtime registry"""
-    source: DynamicToolSource[RegisteredTool] = registry
-
     for tool in manager.list_tools():
-        source.register(
-            tool=RegisteredTool(
+        server = manager.servers[tool.server_id]
+        registry.register(
+            tool=MCPToolRegistration(
+                server_id=server.id,
+                server_description=server.description,
                 descriptor=ToolDescriptor(
                     name=tool.full_name,
-                    description=tool.description or f"MCP tool '{tool.name}' from server '{tool.server_id}'",
+                    description=tool.description,
                     input_schema=tool.input_schema or {"type": "object", "properties": {}},
                     policy=ToolPolicy(allowed_modes=frozenset({AgentMode.AGENT, AgentMode.SWARM}), scheduling="serial", stream_phase="inline", allowed_roles=frozenset({"implement"})),
                     category="mcp",
@@ -464,9 +468,12 @@ def register_mcp_tools(*, manager: MCPManager, registry: DynamicToolSource[Regis
                 handler=_make_handler(manager=manager, full_name=tool.full_name),
                 permission_assessor=lambda *, call: PermissionRequest(risk=RiskAssessment(level="unknown"), operation=call.tool_name, parameters=call.args),
                 strict_schema=False,
+                available=lambda server=server: server.status == "connected",
                 requires_unrestricted_filesystem=True,
             )
         )
+
+
 def _make_handler(*, manager: MCPManager, full_name: str) -> Callable[[ToolCall], ToolResult]:
     """Bind a tool name to the supplied MCP manager"""
 

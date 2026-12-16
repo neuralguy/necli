@@ -50,17 +50,17 @@ def execute_unbound_plan(call: ToolCall) -> ToolResult:
 TOOL = RegisteredTool(
     descriptor=ToolDescriptor(
         name="plan",
-        description="Use only when the task is genuinely multi-step. For unfamiliar code, inspect first and base the plan on evidence. Do not create a plan for a simple task. Each step should state what will change and how it will be done, including exact paths when known. Do not force a fixed number of steps; use only as many as the task needs.",
+        description="Create or update a task plan and track progress",
         input_schema={
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["create", "update", "add_step", "remove_step"]},
-                "goal": {"type": "string", "minLength": 1, "description": "Single line — the goal of the entire task (for create)"},
-                "steps": {"type": "array", "minItems": 3, "items": {"type": "object", "properties": {"title": {"type": "string", "description": "Concrete step"}, "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped"]}}, "required": ["title"], "additionalProperties": False}, "description": "Full list of concrete outcome-level steps for create"},
-                "index": {"oneOf": [{"type": "integer", "minimum": 1}, {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1}], "description": "1-based step index/list for update. Single index also selects remove_step position"},
-                "title": {"type": "string", "minLength": 1, "description": "Step title: for add_step or finding a step in update"},
-                "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped"], "description": "New step status (for update/add_step)"},
-                "updates": {"type": "array", "items": {"type": "object", "properties": {"index": {"type": "integer", "minimum": 1, "description": "1-based step index"}, "title": {"type": "string", "minLength": 1, "description": "Step title"}, "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped"], "description": "New status"}}, "required": ["status"], "anyOf": [{"required": ["index"]}, {"required": ["title"]}], "additionalProperties": False}, "description": "List of changes for batch update"},
+                "goal": {"type": "string", "minLength": 1, "description": "Required for create. State the goal on one line"},
+                "steps": {"type": "array", "minItems": 3, "items": {"type": "object", "properties": {"title": {"type": "string", "description": "Concrete step"}, "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped"]}}, "required": ["title"], "additionalProperties": False}, "description": "Required for create, with at least three concrete steps"},
+                "index": {"oneOf": [{"type": "integer", "minimum": 1}, {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1}], "description": "1-based index. Required for remove_step, optional for add_step, and may be a list only for update"},
+                "title": {"type": "string", "minLength": 1, "description": "Required for add_step. In update, selects a step by title"},
+                "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped"], "description": "New step status. Update requires status or updates"},
+                "updates": {"type": "array", "items": {"type": "object", "properties": {"index": {"type": "integer", "minimum": 1, "description": "1-based step index"}, "title": {"type": "string", "minLength": 1, "description": "Step title"}, "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped"], "description": "New status"}}, "required": ["status"], "anyOf": [{"required": ["index"]}, {"required": ["title"]}], "additionalProperties": False}, "description": "Batch update. Each change needs an index or a title"},
             },
             "required": ["action"],
             "additionalProperties": False,

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import ast
 import asyncio
 import inspect
 import json
+import os
+import random
 import socket
 import sys
+import threading
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from types import ModuleType
@@ -33,7 +37,7 @@ class TaskResult:
     status: Literal["ok", "error", "skipped", "cancelled"]
     report: str
     error: str | None
-    verdict: Literal["pass", "fail", "inconclusive"] | None
+    verdict: Literal["pass", "fail"] | None
     criterion_results: dict[str, str]
     acceptance: tuple[str, ...]
     files_changed: tuple[str, ...]
@@ -44,6 +48,7 @@ class TaskResult:
     commits_count: int
     diff_stat: str
     has_changes: bool
+    output: object = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -57,12 +62,13 @@ class Task:
     code: bool = False
     depends_on: Sequence[TaskResult] = ()
     workspace_from: Sequence[TaskResult] = ()
+    schema: dict[str, object] | bool | None = None
 
     def _request(self) -> dict:
         """Convert Python objects to the worker task and reference contracts"""
         return {
             "task": {**asdict(obj=self.agent), "label": self.label, "prompt": self.prompt,
-                     "acceptance": list(self.acceptance), "code": self.code},
+                     "acceptance": list(self.acceptance), "code": self.code, "schema": self.schema},
             "depends_on": [result.task_id for result in self.depends_on],
             "workspace_from": [result.task_id for result in self.workspace_from],
         }
@@ -167,6 +173,30 @@ class Workflow:
             self._pending = False
 
 
+def _random_module(*, name: str) -> bool:
+    """Identify modules dedicated to generating random values"""
+    return name in {"random", "_random", "secrets", "numpy.random"} or name.startswith("numpy.random.")
+
+
+def _compile_workflow(*, source: bytes, filename: str):
+    """Reject explicit randomness imports before executing any workflow statements"""
+    tree = ast.parse(source=source, filename=filename)
+
+    for node in ast.walk(node=tree):
+        names = []
+
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            names = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
+
+        for name in names:
+            if _random_module(name=name):
+                raise WorkflowFailed(f"Workflow scripts must be deterministic: {name} is not allowed at line {node.lineno}")
+
+    return compile(tree, filename, "exec")
+
+
 async def _run_child(*, port: int) -> None:
     """Execute the host's immutable source snapshot and return only a completion envelope"""
     token = sys.stdin.buffer.readline().strip()
@@ -182,17 +212,70 @@ async def _run_child(*, port: int) -> None:
             module.__file__ = filename
             sys.modules[module.__name__] = module
             sys.argv[:] = [filename]
-            exec(compile(source, filename, "exec"), module.__dict__)
-            entry = getattr(module, "run", None)
-            if not inspect.iscoroutinefunction(entry):
-                raise WorkflowFailed("Workflow must define async def run(workflow)")
+            code = _compile_workflow(source=source, filename=filename)
+            violation = None
+            running = True
+            getrandom = getattr(os, "getrandom", None)
+
+            def reject(*, name: str) -> None:
+                """Reject entropy use even if the script catches the first exception"""
+                nonlocal violation
+                violation = f"Workflow scripts must be deterministic: {name} is not allowed"
+                raise WorkflowFailed(violation)
+
+            def audit(event, args) -> None:
+                """Reject direct reads of system entropy devices"""
+                if running and event == "open" and args[0] in {"/dev/random", "/dev/urandom", b"/dev/random", b"/dev/urandom"}:
+                    reject(name=os.fsdecode(args[0]))
+
+            def reject_random(frame, event, arg) -> None:
+                """Stop calls to random generators and OS entropy, including through aliases"""
+                if not running:
+                    return
+
+                name = None
+
+                if event == "call":
+                    module_name = frame.f_globals.get("__name__", "")
+                    function_name = frame.f_code.co_name
+
+                    if _random_module(name=module_name) or (module_name == "uuid" and function_name in {"uuid1", "uuid4", "uuid6", "uuid7", "uuid8"}):
+                        name = f"{module_name}.{function_name}"
+                elif event == "c_call":
+                    owner = getattr(arg, "__self__", None)
+                    module_name = getattr(arg, "__module__", None) or type(owner).__module__
+
+                    if arg is os.urandom or arg is getrandom or isinstance(owner, random.Random) or _random_module(name=module_name):
+                        name = f"{module_name}.{arg.__name__}"
+
+                if name is not None:
+                    reject(name=name)
+
+            sys.addaudithook(audit)
+            threading.setprofile(func=reject_random)
+            sys.setprofile(reject_random)
 
             try:
-                inspect.signature(obj=entry).bind(workflow)
-            except TypeError as error:
-                raise WorkflowFailed("Workflow entry point must accept one workflow argument") from error
+                exec(code, module.__dict__)
+                entry = getattr(module, "run", None)
 
-            outcome = await entry(workflow)
+                if not inspect.iscoroutinefunction(entry):
+                    raise WorkflowFailed("Workflow must define async def run(workflow)")
+
+                try:
+                    inspect.signature(obj=entry).bind(workflow)
+                except TypeError as error:
+                    raise WorkflowFailed("Workflow entry point must accept one workflow argument") from error
+
+                outcome = await entry(workflow)
+            finally:
+                running = False
+                sys.setprofile(None)
+                threading.setprofile(func=None)
+
+                if violation is not None:
+                    raise WorkflowFailed(violation)
+
             if not isinstance(outcome, _Completion):
                 outcome = _Completion(publish=(), summary=outcome)
 

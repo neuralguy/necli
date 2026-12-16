@@ -2,6 +2,7 @@ import asyncio
 from functools import partial
 
 from necli.application.frontend.dependencies import FrontendServices
+from necli.application.skills.service import format_skill_instructions
 from necli.core.models.telegram import IncomingMessage
 from necli.interfaces.telegram.settings_panel import Action, Button, SettingsPanel
 from necli.interfaces.telegram.view_helpers import escape_html
@@ -106,11 +107,7 @@ async def show_plugins(*, panel: SettingsPanel, services: FrontendServices, page
                 if skill is None or queue is None or chat_id is None:
                     raise ValueError(instruction)
 
-                text = skill.body.replace("$ARGUMENTS", "").strip()
-
-                if not text:
-                    raise ValueError(instruction)
-
+                text = format_skill_instructions(skill=skill, arguments="")
                 message_id = await panel.bridge.send_immediate(text=f"▶ {escape_html(value=instruction)}")
                 queue.put_nowait(IncomingMessage(text=text, chat_id=chat_id, user_id=0, username="", message_id=message_id))
                 await reopen()

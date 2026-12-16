@@ -422,7 +422,6 @@ TOOL = RegisteredTool(
             "properties": {
                 "command": {
                     "type": "string",
-                    "minLength": 1,
                     "description": "Shell command",
                 },
                 "background": {

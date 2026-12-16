@@ -3,9 +3,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from necli.core.models.telegram import IncomingDocument
+from necli.core.models.telegram import IncomingAttachment
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.interfaces.shared.localization import Localization
 
@@ -20,11 +20,11 @@ class QueueItem:
 
     kind: str
     text: str
-    images: list[bytes] = field(default_factory=list)
-    telegram_message_id: int | None = None
-    documents: tuple[IncomingDocument, ...] = ()
-    submitted_while_waiting: bool = False
+    source_message_id: int | None = None
+    attachments: tuple[IncomingAttachment, ...] = ()
     urgent: bool = False
+    interrupts_wait: bool = False
+    submitted_while_waiting: bool = False
 
 
 class AgentQueue:
@@ -65,49 +65,49 @@ class AgentQueue:
         """Enqueue one user message"""
         self._push(item=QueueItem(kind=KIND_USER, text=text))
 
-    def submit_slash(self, text: str, *, urgent: bool = False) -> None:
-        """Enqueue an internal command, placing urgent controls before waiting submissions"""
-        self._push(item=QueueItem(kind=KIND_SLASH, text=text, urgent=urgent))
+    def submit_slash(self, text: str, *, urgent: bool = False, interrupts_wait: bool = False) -> None:
+        """Enqueue a command with optional priority or permission to interrupt a wait"""
+        self._push(item=QueueItem(kind=KIND_SLASH, text=text, urgent=urgent, interrupts_wait=interrupts_wait))
 
     def submit_telegram(
-        self, text: str, images: list[bytes] | None = None, message_id: int | None = None,
-        documents: tuple[IncomingDocument, ...] = (),
+        self, text: str, message_id: int | None = None,
+        attachments: tuple[IncomingAttachment, ...] = (), *, resume_wait: bool = True,
     ) -> None:
         """Enqueue one Telegram user message with its attachments and source identity"""
         self._push(item=QueueItem(
-            kind=KIND_TELEGRAM, text=text, images=images or [], telegram_message_id=message_id, documents=documents,
-        ))
+            kind=KIND_TELEGRAM, text=text, source_message_id=message_id, attachments=attachments,
+        ), resume_wait=resume_wait)
 
     def is_telegram_pending(self, *, message_id: int) -> bool:
         """Report whether a Telegram message is still waiting for execution"""
-        return any(item.telegram_message_id == message_id for item in self.pending)
+        return any(item.kind == KIND_TELEGRAM and item.source_message_id == message_id for item in self.pending)
 
     def cancel_telegram(self, *, message_id: int) -> bool:
         """Remove one waiting Telegram message without changing the order of its neighbors"""
 
         for index, item in enumerate(self.pending):
-            if item.telegram_message_id == message_id:
+            if item.kind == KIND_TELEGRAM and item.source_message_id == message_id:
                 self.pending.pop(index)
                 self._notify()
                 return True
 
         return False
 
-    def _push(self, item: QueueItem) -> None:
+    def _push(self, item: QueueItem, *, resume_wait: bool = True) -> None:
         """Claim or queue one item and wake the worker"""
 
         waiting = self._is_waiting()
-        item.submitted_while_waiting = waiting and item.kind != KIND_SLASH
+        item.submitted_while_waiting = waiting and resume_wait and item.kind in (KIND_USER, KIND_TELEGRAM)
 
-        if not self.busy and self.current_kind is None and (not self.pending or waiting):
+        if not self.busy and not self.pending and (item.urgent or item.interrupts_wait or item.submitted_while_waiting or not waiting):
             self._claimed = [item]
+            self.busy = True
             self.current_kind = item.kind
         elif item.urgent:
             self.pending.insert(0, item)
         else:
             self.pending.append(item)
 
-        self.busy = True
         self._wake.set()
         self._notify()
 
@@ -128,7 +128,7 @@ class AgentQueue:
             if item.text.startswith("\x00"):
                 continue
 
-            texts.append(item.text or ", ".join(document.name for document in item.documents))
+            texts.append(item.text or ", ".join(attachment.name for attachment in item.attachments))
 
         return texts
 
@@ -136,7 +136,7 @@ class AgentQueue:
         """Remove and return the next queued user message or command for editing"""
 
         for index in range(len(self.pending) - 1, -1, -1):
-            if self.pending[index].documents or self.pending[index].text.startswith("\x00"):
+            if self.pending[index].attachments or self.pending[index].text.startswith("\x00"):
                 continue
 
             text = self.pending.pop(index).text
@@ -172,19 +172,17 @@ class AgentQueue:
                 return batch
 
             if self.pending:
-                waiting = self._is_waiting()
+                if self.pending[0].urgent or not self._is_waiting():
+                    return [self.pending.pop(0)]
 
                 for index, item in enumerate(self.pending):
-                    if item.urgent or item.submitted_while_waiting or (waiting and item.kind == KIND_SLASH):
+                    if item.interrupts_wait or item.submitted_while_waiting:
                         return [self.pending.pop(index)]
-
-                if not waiting:
-                    return [self.pending.pop(0)]
 
             self.busy = False
             self.current_kind = None
-            self._notify()
             self._wake.clear()
+            self._notify()
             await self._wake.wait()
 
     async def worker(self) -> None:
@@ -207,17 +205,13 @@ class AgentQueue:
                     texts = [item.text for item in batch]
 
                     if batch[0].kind == KIND_TELEGRAM:
-                        if self._on_telegram_start is not None and batch[0].telegram_message_id is not None:
-                            await self._on_telegram_start(message_id=batch[0].telegram_message_id)
+                        if self._on_telegram_start is not None and batch[0].source_message_id is not None:
+                            await self._on_telegram_start(message_id=batch[0].source_message_id)
 
-                        images = [image for item in batch for image in item.images]
+                        attachments = tuple(attachment for item in batch for attachment in item.attachments)
 
-                        documents = tuple(document for item in batch for document in item.documents)
-
-                        if documents:
-                            await self._run_telegram_turn(texts=texts, images=images, documents=documents)
-                        elif images:
-                            await self._run_telegram_turn(texts=texts, images=images)
+                        if attachments:
+                            await self._run_telegram_turn(texts=texts, attachments=attachments)
                         else:
                             await self._run_telegram_turn(texts)
                     else:

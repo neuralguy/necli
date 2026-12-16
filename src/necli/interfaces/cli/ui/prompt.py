@@ -7,7 +7,6 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout.processors import Processor, Transformation
 from prompt_toolkit.layout.utils import explode_text_fragments
@@ -15,15 +14,8 @@ from prompt_toolkit.layout.utils import explode_text_fragments
 from necli.core.ports.diagnostics import DiagnosticSink
 from necli.infrastructure.clipboard import read_windows_clipboard_text
 from necli.interfaces.cli.ui.clipboard import grab_image_from_clipboard
-from necli.interfaces.cli.ui.configuration.legacy_read import current_ui_settings
 from necli.interfaces.cli.ui.configuration.themes import ansi_24bit, ansi_style
 from necli.interfaces.cli.ui.configuration.themes import t as theme_color
-from necli.interfaces.cli.ui.constants import (
-    BAR_EMPTY_END,
-    BAR_EMPTY_START,
-    BAR_FILLED_END,
-    BAR_FILLED_START,
-)
 from necli.interfaces.cli.ui.dependencies import UiDependencies
 from necli.interfaces.cli.ui.terminal_title import (
     set_activity_status as set_terminal_activity_status,
@@ -99,59 +91,6 @@ def _get_term_width() -> int:
 def _vw(s: str) -> int:
     """Return visible terminal-cell width for text"""
     return visible_width(s=s)
-
-
-def separator_fragments(status_text: str | None = None):
-    """Build styled separator fragments for replay rendering"""
-    width = _get_term_width()
-    has_complete_bar = (
-        status_text
-        and BAR_FILLED_START in status_text
-        and BAR_FILLED_END in status_text
-        and BAR_EMPTY_START in status_text
-        and BAR_EMPTY_END in status_text
-    )
-
-    if has_complete_bar:
-        parts = []
-        rest = status_text
-        before, rest = rest.split(BAR_FILLED_START, 1)
-        filled, rest = rest.split(BAR_FILLED_END, 1)
-        _empty_part, rest = rest.split(BAR_EMPTY_START, 1)
-        empty, after = rest.split(BAR_EMPTY_END, 1)
-        prefix = current_ui_settings().get(key="symbols.status_prefix")
-        suffix = " "
-        visible_len = (
-            _vw(s=prefix)
-            + _vw(s=before)
-            + _vw(s=filled)
-            + _vw(s=empty)
-            + _vw(s=after)
-            + _vw(s=suffix)
-        )
-        remaining = max(0, width - visible_len)
-        tail = current_ui_settings().get(key="symbols.horizontal") * remaining
-        parts.append(("class:separator", prefix))
-        parts.append(("class:status-text", before))
-        parts.extend(to_formatted_text(value=ANSI(value=filled), style="class:bar-filled"))
-        parts.append(("class:bar-empty", empty))
-        parts.append(("class:status-text", after))
-        parts.append(("class:separator", suffix + tail))
-        return parts
-
-    if status_text:
-        prefix = current_ui_settings().get(key="symbols.status_prefix")
-        suffix = " "
-        inner_len = _vw(s=prefix) + _vw(s=status_text) + _vw(s=suffix)
-        remaining = max(0, width - inner_len)
-        tail = current_ui_settings().get(key="symbols.horizontal") * remaining
-        return [
-            ("class:separator", prefix),
-            ("class:status-text", status_text),
-            ("class:separator", suffix + tail),
-        ]
-
-    return [("class:separator", current_ui_settings().get(key="symbols.horizontal") * width)]
 
 
 class _PasteMarkerDisplay(Processor):
@@ -427,7 +366,7 @@ class InputPrompt:
 
     def _insert_pasted_text(self, buf, text: str) -> None:
         """Insert short text or a collapsible marker for long text"""
-        if len(text) <= 500:
+        if len(text) < 1000:
             buf.insert_text(text)
             return
 

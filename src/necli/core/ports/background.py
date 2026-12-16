@@ -33,7 +33,7 @@ class BackgroundManager(Protocol):
         """Bind the asynchronous completion loop"""
 
     def get_finish_event(self) -> asyncio.Event | None:
-        """Return the bound completion event"""
+        """Return the event for finished work, including cancellation without a result"""
 
     def clear_finish_event(self, *, force: bool = False) -> None:
         """Clear completion notification when safe or forced"""
@@ -60,7 +60,7 @@ class BackgroundManager(Protocol):
 class BackgroundProcessControl(Protocol):
     """Control managed shell processes without exposing process objects"""
 
-    def start_background(self, *, command: str, cwd: str, env: dict[str, str], source_tool_call_id: str = "", visible: bool = True, deliver_result: bool = True, timeout: float = 3600, argv: tuple[str, ...] | None = None) -> str:
+    def start_background(self, *, command: str, cwd: str, env: dict[str, str], source_tool_call_id: str = "", visible: bool = True, deliver_result: bool = True, timeout: float = 3600, argv: tuple[str, ...] | None = None, retain_full_output: bool = False) -> str:
         """Start a managed shell command and return its job identifier"""
 
     def wait_background_result(self, *, job_id: str) -> ToolResult:

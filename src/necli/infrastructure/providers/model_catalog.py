@@ -23,8 +23,8 @@ class ModelDefinition:
 
 MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
     ModelDefinition(
-        display_name="GPT-6.2 Astra",
-        identifiers=("gpt-6.2-astra",),
+        display_name="GPT-6.3 Astra",
+        identifiers=("gpt-6.3-astra",),
         pricing=ModelPricing(input_price=8.0, output_price=40.0),
     ),
     ModelDefinition(

@@ -8,6 +8,15 @@ import re
 import zipfile
 from xml.parsers.expat import ExpatError, ParserCreate
 
+from necli.infrastructure.documents.docx.serialization import paragraph_format_to_json
+from necli.infrastructure.documents.docx.table_format import (
+    border_model,
+    row_format_model,
+    row_header_count,
+    table_look_model,
+    width_model,
+)
+
 from . import chart as chart_mod
 from .ink import find_ink_runs, strip_ink_runs
 from .mathml import math_tokens_of, omml_fragments_of, omml_to_mathml
@@ -776,7 +785,41 @@ def _table_summary(xml):
     return {"label": f"Table {rows}×{cols}", "previewText": _plain_text(xml)[:120]}
 
 
-def _extract_cell(tc, ctx):
+def _table_distance(node: dict) -> int | None:
+    """Read a Word table width measured in twips"""
+    attrs = attrs_of(node=node)
+
+    if attrs.get("w:type") == "nil":
+        return 0
+
+    if attrs.get("w:type", "dxa") == "dxa" and "w:w" in attrs:
+        with contextlib.suppress(ValueError):
+            return int(attrs["w:w"])
+
+    return None
+
+
+def _cell_margins(node: dict) -> dict[str, int]:
+    """Read explicit cell margins without materializing inherited sides"""
+    margins = {}
+
+    for side in ("top", "left", "bottom", "right"):
+        logical = {"left": "start", "right": "end"}.get(side, side)
+        element = find_child(node=node, name=f"w:{logical}")
+
+        if element is None and logical != side:
+            element = find_child(node=node, name=f"w:{side}")
+
+        width = _table_distance(node=element or {})
+
+        if width is not None:
+            margins[side] = width
+
+    return margins
+
+
+def _extract_cell(tc):
+    """Read one cell and preserve its explicit layout properties"""
     cell = {"paras": []}
     tc_pr = find_child(tc, "w:tcPr")
     if tc_pr:
@@ -801,29 +844,54 @@ def _extract_cell(tc, ctx):
         fill = attrs_of(find_child(tc_pr, "w:shd") or {}).get("w:fill")
         if fill and fill != "auto":
             cell["fill"] = fill
+        shading = attrs_of(find_child(tc_pr, 'w:shd') or {})
+
+        if shading.get('w:val') == 'nil':
+            cell['fill'] = 'none'
+
+        borders = border_model(node=find_child(node=tc_pr, name='w:tcBorders') or {})
+
+        if borders:
+            cell['borders'] = borders
+
         va = attrs_of(find_child(tc_pr, "w:vAlign") or {}).get("w:val")
         if va in ("center", "bottom", "top"):
             cell["vAlign"] = va
-    for p in children_through_sdt(tc, "w:p"):
-        cell["paras"].append(text_of(p))
-        if "align" not in cell:
-            jc = attrs_of(find_child(find_child(p, "w:pPr") or {}, "w:jc") or {}).get(
-                "w:val"
-            )
-            if jc in ("center", "right", "left"):
-                cell["align"] = jc
-            elif jc == "both":
-                cell["align"] = "justify"
-            elif jc == "start":
-                cell["align"] = "left"
-            elif jc == "end":
-                cell["align"] = "right"
+
+        margins = _cell_margins(node=find_child(node=tc_pr, name="w:tcMar") or {})
+
+        if margins:
+            cell["margins"] = margins
+
+    for p in children_through_sdt(node=tc, name="w:p"):
+        text = text_of(node=p)
+        fmt = _extract_para_format(p_pr=find_child(node=p, name="w:pPr") or {})
+        layout = {}
+
+        if fmt is not None:
+            if fmt.align in ("left", "center", "right", "justify"):
+                cell.setdefault("align", fmt.align)
+
+            layout = {
+                key: value for key, value in paragraph_format_to_json(formatting=fmt).items()
+                if key in (
+                    "spaceBefore", "spaceAfter", "lineSpacing", "lineRawTwips", "lineRule",
+                    "indentLeft", "indentRight", "indentFirstLine",
+                )
+            }
+
+        if layout:
+            cell["paras"].append({"text": text, "format": layout})
+        else:
+            cell["paras"].append(text)
+
     while len(cell["paras"]) > 1 and cell["paras"][-1] == "":
         cell["paras"].pop()
     return cell
 
 
-def _extract_table(xml, ctx):
+def _extract_table(xml):
+    """Read a table and its explicitly defined default cell layout"""
     try:
         parsed = xml_parse(xml)
     except ExpatError:
@@ -842,10 +910,12 @@ def _extract_table(xml, ctx):
         if total > 0:
             col_pct = [w / total * 100 for w in widths]
     rows = []
+    row_properties = {}
+
     for tr in children_through_sdt(tbl, "w:tr"):
         cells = []
         for tc in children_through_sdt(tr, "w:tc"):
-            cell = _extract_cell(tc, ctx)
+            cell = _extract_cell(tc=tc)
             prev = cells[-1] if cells else None
             if cell.get("hMerge") == "continue" and prev:
                 prev["colSpan"] = (prev.get("colSpan") or 1) + (
@@ -854,12 +924,47 @@ def _extract_table(xml, ctx):
                 continue
             cells.append(cell)
         if cells:
+            settings = row_format_model(row=tr)
+
+            if settings:
+                row_properties[str(len(rows))] = settings
+
             rows.append(cells)
     if not rows:
         return None
     model = {"rows": rows}
     if col_pct:
         model["colWidthsPct"] = col_pct
+
+    if col_pct:
+        model['colWidthsTwips'] = [int(width) for width in widths]
+
+    model['headerRows'] = row_header_count(table=tbl)
+    model['header'] = model['headerRows'] > 0
+
+    if row_properties:
+        model['rowProperties'] = row_properties
+
+    properties = find_child(node=tbl, name="w:tblPr") or {}
+    model.update(width_model(properties=properties))
+    look = table_look_model(node=find_child(node=properties, name='w:tblLook') or {})
+    borders = border_model(node=find_child(node=properties, name='w:tblBorders') or {})
+
+    if look:
+        model['look'] = look
+
+    if borders:
+        model['borders'] = borders
+
+    margins = _cell_margins(node=find_child(node=properties, name="w:tblCellMar") or {})
+    spacing = _table_distance(node=find_child(node=properties, name="w:tblCellSpacing") or {})
+
+    if margins:
+        model["cellMargins"] = margins
+
+    if spacing is not None:
+        model["cellSpacing"] = spacing
+
     return model
 
 
@@ -896,7 +1001,7 @@ def _build_block(el, index, xml, ctx) -> Block:
         )
     if name == "w:tbl":
         summ = _table_summary(xml)
-        table = _extract_table(xml, ctx)
+        table = _extract_table(xml=xml)
         if table is not None:
             rows = table.get("rows", [])
             cols = 0
@@ -1065,6 +1170,15 @@ def _build_block(el, index, xml, ctx) -> Block:
     if "<w:drawing" in detect:
         if "<c:chart" in detect:
             cd = _extract_chart_sync(detect, ctx)
+
+            if cd is not None:
+                drawing = _image_meta(detect)
+                drawing.setdefault("imageAlign", "left")
+
+                for source, target in (("imageWidthPx", "widthPx"), ("imageHeightPx", "heightPx"), ("imageAlign", "align")):
+                    if source in drawing:
+                        cd[target] = drawing[source]
+
             return Block(
                 id=base["id"],
                 type="passthrough",

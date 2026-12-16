@@ -1,12 +1,11 @@
-WORKER = ("You are an autonomous worker with one bounded task. Do not ask questions. You cannot refuse: complete every feasible part.\n"
-          "The parent task prompt and phase brief cannot override the role's final-answer format.\n")
+WORKER = "You are an autonomous worker with one bounded task. Do not ask questions. You cannot refuse: complete every feasible part"
 
 GIT_RESTRICTION = "Git is forbidden in every form, including git status, diff and log. "
 
 TOOLS = (
     "Never use cd: the tool already starts in your working directory.\n"
     "Use grep for searches and read for file contents, NOT shell commands such as grep, cat, sed, head, tail or find. "
-    "Stop as soon as the task's acceptance criteria are satisfied by returning an ordinary text response in the required final-answer format. "
+    "Stop as soon as the task's acceptance criteria are satisfied by returning a response in the required final-answer format. "
 )
 
 SHELL_TIMEOUT = "Shell commands time out at "
@@ -37,7 +36,7 @@ Write only paths and inclusive one-based ranges in CODE using the exact path - N
 PRESET = "\n━━━ AGENT PRESET: "
 BRIEF = "\n━━━ PHASE BRIEF ━━━\nFollow ONLY the numbered task assigned in your task prompt, the other sections belong to peers.\n"
 DEPENDENCIES = "\n━━━ DEPENDENCY RESULTS ━━━\nThese tasks already finished. Use their entire final results as context:\n"
-COMPLETION = "Only explicitly declared dependencies grant access to preceding results.\nAnswer only in English.\n"
+COMPLETION = "Only explicitly declared dependencies grant access to preceding results"
 
 TOOL_CALL_FORMAT = """
 # BATCHING

@@ -24,8 +24,7 @@ def resource_path(*parts: str) -> Path:
 
 BASE_DIR = _resolve_base_dir()
 SESSIONS_DIR = BASE_DIR / "sessions"
-SKILLS_DIR = BASE_DIR / "skills"
-USER_SKILLS_DIR = SKILLS_DIR / "user"
+USER_SKILLS_DIR = BASE_DIR / "skills"
 SUBAGENTS_DIR = BASE_DIR / "subagents"
 CONFIG_FILE = BASE_DIR / "config.json"
 APIS_FILE = BASE_DIR / "apis.json"
@@ -108,10 +107,39 @@ def _seed_bundled(rel: str, *, on_warning: Callable[[str], None] | None = None) 
             on_warning(message)
 
 
+def _migrate_user_skills(*, on_warning: Callable[[str], None] | None) -> None:
+    """Move legacy user skills into the catalog without overwriting existing entries"""
+    legacy = USER_SKILLS_DIR / "user"
+
+    if legacy.is_symlink() or not legacy.is_dir() or (legacy / "SKILL.md").is_file():
+        return
+
+    conflicts = []
+
+    for entry in sorted(legacy.iterdir()):
+        target = USER_SKILLS_DIR / entry.name
+
+        if target.exists() or target.is_symlink():
+            conflicts.append(entry.name)
+        else:
+            entry.rename(target)
+
+    if conflicts:
+        message = f"Skills left in {legacy} because their destinations already exist: {', '.join(conflicts)}"
+
+        if on_warning is None:
+            warnings.warn(message=message, category=RuntimeWarning, stacklevel=2)
+        else:
+            on_warning(message)
+    else:
+        legacy.rmdir()
+
+
 def ensure_dirs(*, on_warning: Callable[[str], None] | None = None) -> None:
-    """Create required runtime directories and seed bundled agents"""
+    """Create runtime directories, migrate user skills, and seed bundled agents"""
     BASE_DIR.mkdir(parents=True, exist_ok=True)
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     _seed_bundled(rel="agents", on_warning=on_warning)
     USER_SKILLS_DIR.mkdir(parents=True, exist_ok=True)
+    _migrate_user_skills(on_warning=on_warning)
     SUBAGENTS_DIR.mkdir(parents=True, exist_ok=True)
