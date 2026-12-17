@@ -1,33 +1,10 @@
-# LibreOffice lock files
-.~lock.*#
+# Cargo build outputs. Keep Cargo.lock under version control.
+/target/
 
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-*.spec
-wheels/
-*.egg-info
-.testmondata
-.testmondata-shm
-.testmondata-wal
-
-# Virtual environments
-.venv
-*.txt
-.env
-.data/*
-.ruff_cache/
-.pytest_cache/
-pytest.ini
-
-logs/
-dist/
-*.zip
-scripts/
+# Local runtime state and development secrets.
+/.necli/
+/.data/
+/logs/
+/.env
 AGENTS.md
-observer
-test.py
-*.docx
-rust/
+todo.txt

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+while read -r local_ref commit remote_ref remote_commit; do
+    [[ $remote_ref == refs/heads/main && $local_ref != '(delete)' ]] || continue
+
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    git archive "$commit" | tar -x -C "$tmp"
+    test -f "$tmp/.github/workflows/release.yml" || { echo 'Missing release workflow' >&2; exit 1; }
+    if [[ ! -f $tmp/crates/necli/tests/ported.rs ]]; then
+        git archive refs/heads/dev crates/necli/tests | tar -x -C "$tmp"
+        printf '\n[[test]]\nname = "ported"\npath = "tests/ported.rs"\n' >> "$tmp/crates/necli/Cargo.toml"
+    fi
+
+    export NECLI_HOME="$tmp/profile" NECLI_LOG_DIR="$tmp/logs"
+    cargo test --manifest-path "$tmp/Cargo.toml" --target-dir "$PWD/target" --jobs 1 --locked --workspace --all-targets </dev/null
+    rm -rf "$tmp"
+    trap - EXIT
+done

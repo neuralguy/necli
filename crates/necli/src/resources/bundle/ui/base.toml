@@ -1,0 +1,453 @@
+display_full_blocks_compact = ["compress_history", "patch_file", "create_file"] # Blocks shown in full in compact mode; [] means no blocks are shown in full.
+display_full_blocks_full = ["*"] # Blocks shown in full in full mode; * means all blocks are shown in full.
+
+[statusline]
+enabled = true
+provider = true
+model = true
+balance = true
+messages = true
+main_usage = true
+subagent_usage = true
+context = true
+git = true
+queue = true
+
+# Semantic colors used throughout the terminal interface
+[colors]
+accent = "#58c9b4"
+success = "#82ca8f"
+warning = "#d6bd72"
+error = "#e58089"
+info = "#6bb8e8"
+subagent = "#cf93cf"
+mentor = "#cf93cf"
+mcp = "#cf93cf"
+diff_meta = "#9f9be8"
+syntax_keyword = "#9f9be8"
+syntax_decorator = "#cf93cf"
+muted = "#425565"
+dim_text = "#92a3b0"
+fg_primary = "#dce5ec"
+dim_alt = "#a6b5bf"
+bar_filled = "#58c9b4"
+bg_code = "#122230"
+bg_input = "#152633"
+bg_output = "#0b1520"
+bg_select = "#1c3547"
+bg_thinking = "#10202e"
+bg_code_highlight = "#203447"
+diff_del_fg = "#e88f97"
+diff_del_bg = "#2a1218"
+diff_add_fg = "#8fd3a4"
+diff_add_bg = "#0e2418"
+
+[mascot]
+enabled = true # Enables the mascot in the interface.
+sleep_after_min = 5 # Mascot sleep interval in minutes.
+
+# Widths are measured in terminal cells, heights in lines
+[limits]
+max_width = 100 # Maximum interface width in terminal cells.
+plan_goal_width = 60 # Maximum width of the plan goal text.
+retry_reason_width = 80 # Maximum width of the retry reason text.
+progress_bar_width = 10 # Progress bar width in terminal cells.
+tool_argument_width = 120 # Maximum width of displayed tool arguments.
+subagent_response_width = 200 # Maximum width of subagent response or error text.
+compact_preview_chars = 1000
+compact_replay_chars = 100000
+expanded_replay_chars = 500000
+compact_preview_lines = 8 # Maximum number of lines in a compact preview of tool content.
+compact_preview_lines_shell = 5 # Maximum number of lines in a compact preview of shell command output.
+patch_side_by_side_min_width = 72 # Minimum terminal width for a two-column patch preview.
+reasoning_gutter_width = 2 # Width of the left gutter beside the displayed reasoning text.
+tool_summary_error_width = 80 # Maximum width of a tool error summary.
+tool_summary_url_width = 120 # Maximum width of a tool URL summary.
+tool_summary_output_width = 100 # Maximum width of a tool output summary.
+compact_head_lines = 10 # Number of leading lines retained in compact output.
+compact_tail_lines = 10 # Number of trailing lines retained in compact output.
+partial_lang_bypass_threshold = 50000 # Size threshold above which partial language parsing is bypassed.
+subagent_hint_item_width = 60 # Maximum width of a single subagent hint item.
+subagent_hint_width = 80 # Maximum width of a standalone subagent hint.
+subagent_error_width = 80 # Maximum width of subagent error text.
+subagent_command_width = 48 # Maximum width of the displayed subagent command.
+theme_preview_width = 76 # Maximum width of the theme preview panel in characters.
+theme_preview_horizontal_margin = 6 # Margin subtracted from terminal width for the theme preview panel.
+theme_list_extra_width = 4 # Extra width of the theme list relative to the preview panel.
+onboarding_vertical_reserve = 5 # Terminal lines reserved when calculating onboarding content height.
+
+[spacing]
+stats_gutter = 5 # Width of the left gutter for statistics.
+dynamic_gap_rows = 1 # Number of blank rows in the dynamic gap.
+menu_indent = 2 # Indentation of menu content from its edge.
+menu_row_indent = 4 # Indentation of menu row items.
+menu_column_gap = 2 # Horizontal gap between menu columns.
+plan_indent = 3 # Indentation of plan content.
+tool_summary_indent = 2 # Cells before the tool summary marker.
+tool_summary_gap = 1 # Cells between the tool summary marker and its text.
+file_preview_line_number_gap = 1 # Cells between the line number and source in create and patch previews.
+file_preview_right_margin = 4 # Unstyled cells to the right of create and patch previews.
+tool_task_indent = 2 # Indentation of the tool task.
+tool_task_section_indent = 4 # Indentation of tool task section headings.
+tool_task_detail_indent = 6 # Indentation of tool task details.
+
+[paddings]
+subagent_panel = [0, 1] # Subagent panel padding: 0 vertically and 1 horizontally.
+code = [0, 0] # Code block padding: none on either axis.
+markdown_table = [0, 1] # Markdown table content padding: 0 vertically and 1 horizontally.
+subagent_frame = [0, 0] # Subagent content frame padding: 0 vertically and horizontally.
+subagent_grid = [0, 1] # Spacing between subagent grid cells: 0 vertically and 1 horizontally.
+welcome = [1, 2] # Welcome panel padding: 1 line vertically and 2 spaces horizontally.
+onboarding = [0, 1] # Onboarding panel padding: 0 vertically and 1 horizontally.
+notice = [0, 1] # Notice block padding and margin: 0 vertically and 1 horizontally.
+stream = [0, 0] # Streaming output content padding: none on either axis.
+
+[borders]
+welcome = "ROUNDED" # Rounded border for the welcome panel.
+onboarding = "ROUNDED" # Rounded border for onboarding panels.
+notice = "ROUNDED" # Rounded border for the notice block.
+subagent = "SIMPLE" # Simple border for the subagent panel.
+markdown_table = "SQUARE" # Square border for Markdown tables.
+
+[menu_icons]
+overview = "≡" # Icon for the overview menu item.
+add = "+" # Icon for the add command.
+delete = "×" # Icon for the delete command.
+balance = "$" # Icon for the balance section.
+rate = "#" # Icon for the rates or rating section.
+enabled = "●" # Icon for an enabled or selected state.
+disabled = "○" # Icon for a disabled or unselected state.
+allow = "✓" # Icon for permission granted.
+deny = "✗" # Icon for permission denied.
+unknown = "·" # Icon for an unknown or unrecognized state.
+edit = "✎" # Icon for the edit action.
+refresh = "↻" # Icon for the refresh action.
+checked = "☑" # Icon for a checked item.
+theme_dark = "●" # Icon marking the dark variant of a theme.
+theme_light = "○" # Icon marking the light variant of a theme.
+unchecked = "☐" # Icon for an unchecked item.
+partial = "◐" # Icon for a partially completed or selected state.
+collapsed = "▶" # Icon for a collapsed item with children.
+expanded = "▼" # Icon for an expanded item with children.
+cursor = "❯" # Indicator of the current cursor position in the menu.
+back = "◄" # Icon for returning to the previous screen.
+favorite = "★" # Icon for a favorite item.
+pinned = "✱" # Icon for a pinned item.
+provider = "◉" # Icon for the providers menu item.
+models = "▦" # Icon for the models menu item.
+router = "◆" # Icon for the router menu item.
+switch = "⇄" # Icon for switching modes or options.
+limits = "≋" # Icon for the limits section.
+plan = "☷" # Icon for the plans and subscriptions menu item.
+keyboard = "⌨" # Icon for the keyboard shortcuts menu item.
+modes = "◈" # Icon for the modes menu item.
+commands = "⌘" # Icon for the commands menu item.
+skill = "◇" # Icon for the skills menu item.
+context = "▰" # Icon for the context menu item.
+settings = "⚙" # Icon for the settings menu item.
+search = "⌕" # Icon for the search menu item.
+swatch = "█" # Symbol for a filled color swatch in the menu.
+bar_filled = "█" # Symbol for the filled portion of a bar or indicator in the menu.
+bar_empty = "░" # Symbol for the empty portion of a bar or indicator in the menu.
+
+[menu_permission_roles]
+ask = "dim" # Semantic color for the permission role requiring confirmation.
+allow = "success" # Semantic color for the permission role allowing an action.
+deny = "error" # Semantic color for the permission role denying an action.
+
+[symbols]
+separator = " · " # Separator for visually distinguishing interface elements.
+bullet = "•" # Bullet marker for interface lists.
+multiplier = "×" # Multiplication sign used to display a multiplier.
+metric_separator = "  ·  " # Metric separator with spaces for visual spacing.
+provider = "⌁" # Icon for the model provider or source.
+estimate = "≈" # Icon for an approximate estimate.
+progress_filled = "▮" # Symbol for the filled portion of a progress indicator.
+progress_empty = "▯" # Symbol for the empty portion of a progress indicator.
+poll_checked = "[x]" # Marker for a selected poll option.
+poll_unchecked = "[ ]" # Marker for an unselected poll option.
+input_edge = "▎" # Vertical marker for the edge of the input area.
+input_cursor = "▌" # Cursor symbol in the input area.
+password = "•" # Symbol used to mask password input.
+warning = "⚠" # Warning icon.
+compressed = "🗜" # Data compression icon.
+mentor = "🎓" # Mentor icon.
+timer = "⏱" # Timer icon.
+question = "❓" # Question icon.
+answer = "→" # Arrow indicating an answer.
+hourglass = "⌛︎" # Icon for waiting or remaining time.
+vertical = "│" # Vertical separator line.
+horizontal = "─" # Horizontal separator line.
+status_prefix = "─── " # Separator line prefix in status rows.
+requests = "⟳" # Symbol for the model or service request counter.
+calls = "⚒︎" # Symbol for the tool call counter.
+input_tokens = "↑" # Symbol for the counter of input tokens sent to the model.
+output_tokens = "↓" # Symbol for the counter of output tokens generated by the model.
+cache_tokens = "♻" # Icon for tokens read from the cache.
+summary_branch = "  ├ " # Branch prefix in a tree-structured summary.
+summary_last = "  └ " # Prefix for the last item in a tree-structured summary.
+dependency = "↷" # Icon for a dependency link in the summary.
+echo_suffix = " > " # Suffix separating input text from echoed output.
+mode_planning = "◈ plan" # Icon and label for planning mode.
+mode_swarm = "◊ swarm" # Label for swarm mode, where multiple agents work simultaneously.
+mode_agent = "⇢ agent" # Label for single-agent mode.
+tree_branch = "├─ " # Tree branch prefix for an item followed by other items.
+tree_last = "└─ " # Prefix for the last tree branch in a group of items.
+summary_prefix = "⎿ " # Line prefix for a brief explanation or summary.
+diff_separator = "  │  " # Separator between columns in the diff view.
+patch_hunk_separator = "︙" # Separator for omitted sections in a patch.
+ellipsis = "…" # Ellipsis indicating truncated text.
+thinking_emoji = "◌" # Icon for the reasoning block.
+prompt = "❯" # Command-line prompt.
+active = "●" # Icon for the active state.
+done = "✓" # Icon for successful completion.
+error = "✗" # Icon for the error state.
+stopped = "■" # Icon for the stopped state.
+waiting = "⧖" # Icon for the waiting state.
+pending = "◯" # Icon for pending execution.
+plan_pending = "[ ]" # Marker for a plan item that has not started.
+plan_active = "[•]" # Marker for a plan item in progress.
+phase_active = "›" # Icon for the active phase.
+plan_done = "[✓]" # Marker for a completed plan item.
+plan_skipped = "[–]" # Marker for a skipped plan item.
+
+[spinner]
+rich_name = "dots" # Name of the spinner animation from the Rich library.
+frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] # Symbol sequence for frame-by-frame spinner animation.
+
+[diff]
+mode = "side_by_side" # Diff display mode: inline stacks changes vertically; side_by_side uses two columns.
+underline = true
+
+# Empty colors use the corresponding semantic diff color
+[diff_colors]
+bg_delete = "" # Background color override for deleted lines; empty uses the semantic diff color.
+bg_add = "" # Background color for added lines in the diff view; empty uses the semantic addition color.
+fg_delete = "" # Text color for deleted lines; empty uses the semantic deletion color.
+fg_add = "" # Text color for added lines; empty uses the semantic addition color.
+prefix_delete = "- " # Prefix "- " before a deleted line in inline mode.
+prefix_add = "+ " # Prefix "+ " before an added line in inline mode.
+
+[live_stream]
+refresh_per_second = 8 # Stream refresh rate in frames per second.
+
+[subagent]
+max_width = 0 # Maximum subagent panel width; 0 means no explicit limit.
+header_emoji = "◉" # Icon in the subagent panel header.
+done_emoji = "✓" # Icon for subagent completion.
+error_emoji = "×" # Icon for subagent errors.
+tools_emoji = "⚒︎" # Icon for the subagent tool-call counter.
+prompt_lines = 2 # Number of lines allocated to the subagent prompt.
+
+# Tool labels, symbols and semantic color roles
+[tools._default]
+label = "Tool" # Label used for a tool without a dedicated configuration.
+emoji = "●" # Default tool icon.
+color_role = "warning" # Default semantic color role for tools.
+[tools._mcp]
+label = "{server}.{tool}" # Formats the MCP tool label using the server and tool names.
+emoji = "⌁" # MCP tool icon.
+color_role = "mcp" # Semantic color role for the MCP tool label.
+[tools.poll]
+label = "Poll" # Label for the status or result polling tool.
+emoji = "?" # Symbol for the polling tool.
+color_role = "accent" # Semantic color role for the polling tool.
+[tools.shell]
+label = "Shell" # Label for the shell command execution tool.
+emoji = "●" # Icon for the shell command execution tool.
+color_role = "warning" # Semantic color role for the shell tool.
+[tools.read]
+label = "Read" # Label for the file content reading tool.
+emoji = "≡" # Icon for the file content reading tool.
+color_role = "info" # Semantic color role for the reading tool.
+[tools.grep]
+label = "Grep" # Label for the file content search tool.
+emoji = "⌕" # Symbol for the file content search tool.
+color_role = "info" # Semantic color role for the tool icon.
+[tools.patch_file]
+label = "Patch" # Label for the file modification tool.
+emoji = "⚒︎" # Icon for the tool that makes targeted file changes.
+color_role = "warning" # Semantic color role for the tool icon.
+[tools.create_file]
+label = "Create" # Label for the file creation tool.
+emoji = "✦" # Icon for the file creation tool.
+color_role = "success" # Color role for the file creation tool.
+[tools.web_search]
+label = "Search" # Label for the web search tool.
+emoji = "◎" # Icon for the web search tool.
+color_role = "accent" # Semantic accent color role for the web search tool.
+[tools.web_fetch]
+label = "Fetch" # Label for the web page retrieval tool.
+emoji = "◎" # Icon for the web page retrieval tool.
+color_role = "accent" # Semantic accent color role for the web page retrieval tool.
+[tools.subagent]
+label = "Subagent" # Label for the subagent tool.
+emoji = "◉" # Icon for the subagent tool.
+color_role = "subagent" # Semantic color for the subagent tool.
+[tools.workflow]
+label = "Workflow"
+emoji = "◉"
+color_role = "subagent"
+[tools.plan]
+label = "Plan" # Display label for the plan management tool.
+emoji = "☷" # Icon for the plan management tool.
+color_role = "accent" # Semantic accent color for the plan management tool.
+[tools.skill]
+label = "Skill" # Label for the skills tool.
+emoji = "◇" # Icon for the skills tool.
+color_role = "info" # Informational semantic color role for the skills tool.
+[tools.docx]
+label = "DOCX" # Label for the DOCX document tool.
+emoji = "▱" # Symbol for the DOCX document processing tool.
+color_role = "success" # Semantic color role for the DOCX document processing tool.
+[tools.pptx]
+label = "PPTX"
+emoji = "▱"
+color_role = "success"
+[tools.expand_tool_result]
+label = "Expand" # Label for the result expansion tool.
+emoji = "⌕" # Icon for the result expansion tool.
+color_role = "info" # Informational semantic color role for the tool.
+[tool_categories.filesystem]
+emoji = "≡" # Symbol for the filesystem tools category.
+color_role = "info" # Semantic color role for filesystem tools.
+[tool_categories.files]
+emoji = "≡" # Symbol for the file tools category.
+color_role = "info" # Semantic color role for file tools.
+[tool_categories.network]
+emoji = "◎" # Symbol for the network tools category.
+color_role = "accent" # Accent color role for network tools.
+[tool_categories.process]
+emoji = "●" # Symbol for the process tools category.
+color_role = "warning" # Warning color role for process tools.
+[tool_categories.interaction]
+emoji = "?" # Symbol for the interaction tools category.
+color_role = "accent" # Semantic color role for the interaction tools category.
+[tool_categories.agent]
+emoji = "◉" # Symbol for the agent tools category.
+color_role = "subagent" # Semantic color role for the agent tools category.
+[tool_categories.context]
+emoji = "◇" # Symbol for the context tools category.
+color_role = "info" # Semantic color role for the context tools category.
+[tool_categories.planning]
+emoji = "☷" # Symbol for the planning tools category.
+color_role = "accent" # Semantic color role for the planning tools category.
+[tool_categories.mcp]
+emoji = "⌁" # Symbol for the MCP tools category.
+color_role = "mcp" # Semantic color role for the MCP tools category.
+
+[animation]
+preview_brightness = [1.0, 0.92, 0.70, 0.45, 0.60, 0.84, 1.0] # Sequence of preview brightness levels.
+error_brightness = 0.70 # Brightness used to display errors in the animation.
+shimmer_padding = 6 # Number of spaces used to pad the shimmer effect.
+shimmer_offset = 3 # Shimmer effect offset from its initial position.
+shimmer_step_seconds = 0.275 # Interval between shimmer animation steps in seconds.
+shimmer_radius = 2.1 # Radius of the shimmer effect area.
+shimmer_depth = 0.75 # Depth (intensity) of the shimmer effect.
+shimmer_dim_threshold = 0.45 # Dimming threshold for the shimmer effect.
+
+[styles]
+inline_code = "{info}" # Style for inline code snippets.
+plain = "{fg_primary}" # Plain text style.
+secondary = "{dim_text}" # Muted style for secondary text.
+strong = "bold" # Bold style for highlighted text.
+file_link = "bold underline" # Bold underlined style for file links.
+emphasis = "italic" # Italic style for emphasized text.
+thought = "italic {dim_text}" # Muted italic style for agent thoughts.
+maintenance = "italic {dim_alt}" # Style for maintenance messages.
+timer = "{dim_text}" # Style for time display.
+onboarding_border = "{muted}" # Border style for the onboarding interface.
+plan_skipped = "strike" # Strikethrough style for skipped plan items.
+
+[markdown_styles]
+h1 = "bold {accent}"
+h2 = "bold {accent}"
+h3 = "bold {fg_primary}"
+h4 = "bold {fg_primary}"
+h5 = "bold {fg_primary}"
+h6 = "bold {dim_alt}"
+block_quote = "{dim_text}"
+"item.bullet" = "{accent}"
+"item.number" = "{accent}"
+hr = "{muted}"
+link = "underline {accent}"
+link_url = "underline {accent}"
+kbd = "bold {info}"
+"table.border" = "{muted}"
+"table.header" = "bold {accent}"
+
+[activity_icons]
+idle = ""
+working = "⚒︎" # Icon for work in progress
+waiting = "◷"
+poll = "?" # Icon for waiting for a poll response.
+done = "✓" # Icon for successfully completed activity.
+
+# Prompt-toolkit styles reference semantic colors using braces
+[terminal_styles]
+frame = "{muted}" # Interface frame color.
+status = "{fg_primary}"
+mode = "bold {accent}" # Bold accent color for the mode name.
+arrow = "bold {success}" # Bold success color for arrows.
+hint = "{dim_text}" # Muted style for hint text.
+"queue.card" = "{fg_primary} bg:{bg_select}" # Primary queue card color on a selection background.
+"queue.number" = "{dim_text}" # Muted color for the queue item number.
+"queue.summary" = "italic {dim_text}" # Muted italic style for the queue summary.
+"queue.hint" = "{dim_text}" # Muted style for queue hints.
+row = "{accent}" # Accent color for a queue list row.
+"row.sel" = "bold {fg_primary} bg:{bg_select}" # Selected queue row style: bold light text on a selection background.
+"row.summary" = "italic {dim_text}" # Queue row summary style: muted italic text.
+mentor = "{dim_text}" # Muted text color for a mentor item.
+"mentor.sel" = "bold {fg_primary} bg:{bg_select}" # Selected mentor item style: bold light text on a selection background.
+"mentor.checking" = "{fg_primary} bg:{bg_output}" # Mentor checking row style: primary text color on the output background.
+"mentor.checking.sel" = "bold {fg_primary} bg:{bg_select}" # Selected checking row style: bold primary text on a selection background.
+"mentor.pass" = "{success} bg:{bg_output}" # Style for a successful mentor check row.
+"mentor.pass.sel" = "bold {success} bg:{bg_select}" # Selected successful check style: bold text in the success color.
+"mentor.fail" = "{error} bg:{bg_output}" # Style for a failed mentor check row.
+"mentor.fail.sel" = "bold {error} bg:{bg_select}" # Selected failed check style: bold error text on a selection background.
+"bar-filled" = "{bar_filled}" # Style for the filled portion of the progress bar.
+"bar-empty" = "{muted}" # Muted style for the empty portion of the progress bar.
+"auto-suggestion" = "{dim_alt}" # Muted text color for suggested autocompletion.
+mascot = "{accent}" # Accent color for the mascot.
+"mascot.hint" = "italic {dim_alt}" # Italic style for mascot hints in a muted color.
+"mascot.answer" = "{dim_text}" # Muted text style for mascot answers.
+"mascot.answer.bold" = "bold {fg_primary}" # Bold mascot answer style in the primary text color.
+"completion-menu" = "bg:default noinherit" # Completion menu style with the default background and no inheritance.
+"completion-menu.completion" = "bg:default {dim_alt} noinherit" # Style for a regular completion option with muted text.
+"completion-menu.completion.current" = "bg:default {accent} noinherit" # Style for the selected completion list item.
+"completion-menu.meta.completion" = "bg:default {dim_alt} noinherit" # Style for completion option metadata.
+"completion-menu.meta.completion.current" = "bg:default {accent} noinherit" # Style for the selected completion option's metadata.
+"scrollbar.background" = "bg:default noinherit" # Scrollbar background style.
+"scrollbar.button" = "bg:default noinherit" # Scrollbar thumb style.
+
+# Pygments token styles, inherited by descendant token types
+[syntax]
+background = "{bg_code}" # Background color for syntax highlighting.
+highlight = "{bg_code_highlight}" # Color for highlighted syntax fragments.
+[syntax.tokens]
+"Token" = "{fg_primary}"
+"Token.Error" = "{diff_del_fg} bg:{diff_del_bg}"
+"Token.Comment" = "italic {dim_text}"
+"Token.Keyword" = "{syntax_keyword}"
+"Token.Operator" = "{accent}"
+"Token.Punctuation" = "{dim_text}"
+"Token.Name.Attribute" = "{info}"
+"Token.Name.Builtin" = "{info}"
+"Token.Name.Class" = "{warning}"
+"Token.Name.Constant" = "{warning}"
+"Token.Name.Decorator" = "{syntax_decorator}"
+"Token.Name.Exception" = "{error}"
+"Token.Name.Function" = "{info}"
+"Token.Name.Other" = "{info}"
+"Token.Name.Tag" = "{syntax_keyword}"
+"Token.Literal" = "{warning}" # Color for literals in syntax highlighting.
+"Token.Literal.String" = "{success}" # Color for string literals.
+"Token.Literal.String.Escape" = "{syntax_decorator}" # Color for escape sequences in strings.
+"Token.Generic.Deleted" = "{diff_del_fg}" # Color for deleted text.
+"Token.Generic.Emph" = "italic" # Italic style for emphasized text.
+"Token.Generic.Inserted" = "{diff_add_fg}"
+"Token.Generic.Output" = "{info}"
+"Token.Generic.Prompt" = "bold {accent}"
+"Token.Generic.Strong" = "bold" # Bold style for strong emphasis.
+"Token.Generic.EmphStrong" = "bold italic" # Bold italic style for stronger emphasis.
+"Token.Generic.Subheading" = "{dim_text}" # Text color for subheadings in formatted output.

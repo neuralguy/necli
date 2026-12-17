@@ -1,0 +1,99 @@
+name: Test and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run workspace tests
+        run: cargo test --locked --workspace --all-targets --jobs 1
+      - name: Check release version
+        id: version
+        if: github.event_name == 'push'
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "necli") | .version')
+          test "$(grep -m1 '^## ' CHANGELOG.md | cut -d' ' -f2)" = "[$version]"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: test
+    if: github.event_name == 'push'
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            asset: necli-linux-x86_64
+            binary: necli
+          - os: windows-latest
+            asset: necli-windows-x86_64.exe
+            binary: necli.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --release --bin necli
+      - name: Prepare executable
+        shell: bash
+        run: |
+          target/release/${{ matrix.binary }} --help
+          mv target/release/${{ matrix.binary }} ${{ matrix.asset }}
+      - name: Test Windows installer with the built executable
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:LOCALAPPDATA = $env:RUNNER_TEMP
+          $assetPath = (Resolve-Path '${{ matrix.asset }}').Path
+          function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile) {
+            if ($Uri.EndsWith('/${{ matrix.asset }}.sha256')) {
+              (Get-FileHash $assetPath).Hash | Set-Content -Encoding ascii $OutFile
+            } elseif ($Uri.EndsWith('/${{ matrix.asset }}')) {
+              Copy-Item $assetPath $OutFile
+            } else { throw "Unexpected URL: $Uri" }
+          }
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          necli --help
+          if ($LASTEXITCODE -ne 0) { throw 'Installed executable failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish both binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.test.outputs.tag }}
+        run: |
+          for asset in dist/necli-linux-x86_64 dist/necli-windows-x86_64.exe; do
+            sha256sum "$asset" | cut -d' ' -f1 > "$asset.sha256"
+          done
+          awk '/^## / { if (++section == 2) exit; next } section == 1' CHANGELOG.md > notes.md
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md \
+            dist/necli-linux-x86_64 dist/necli-windows-x86_64.exe dist/*.sha256

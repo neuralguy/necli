@@ -1,2 +1,0 @@
-graft src/necli/resources/bundle/skills
-global-exclude __pycache__ *.py[cod]

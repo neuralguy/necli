@@ -2,39 +2,59 @@
 
 [Русский](README.ru.md) | **English**
 
-**necli** is a terminal AI agent for code and Word documents. Use one client across model providers, hand off changes between agents without touching your checkout, and follow the same terminal session from Telegram.
+**necli** is a terminal AI agent for code, Word documents and PowerPoint presentations. The same session is accessible from the terminal and Telegram.
 
-<img src="docs/img/1.jpg" width="800" />
-<img src="docs/img/2.jpg" width="800" />
-<img src="docs/img/3.jpg" width="800" />
-<img src="docs/img/4.jpg" width="800" />
+<img src="docs/img/1.jpg" width="800" alt="necli terminal preview 1" />
+<img src="docs/img/2.jpg" width="800" alt="necli terminal preview 2" />
+<img src="docs/img/3.jpg" width="800" alt="necli terminal preview 3" />
+<img src="docs/img/4.jpg" width="800" alt="necli terminal preview 4" />
 
 ## Features
 
-| What sets necli apart | Why it matters |
+| Feature | Description |
 |---|---|
-| Cross-provider model routing | Put a ChatGPT subscription and API models in the same router. Pick a model by task complexity, reuse the last working route with circular fallback on failures or slow starts, or run candidates in parallel and keep the first usable response. |
-| Swarm with verified handoffs | Define task dependencies in Python and run implementations in separate Git worktrees. Only selected changes are combined and published after a separate verifier checks the combined result. The workflow leaves your checkout untouched. |
-| Automatic review and repair | A separately configured mentor model can review completed work and send it back for fixes, up to a configurable round limit. No need to run each review round by hand. |
-| Native Word editing | Create or update `.docx` files locally, including tables, charts, and formulas. Edit existing content without rebuilding the whole document or calling a cloud Office API. |
-| A live Telegram bridge | The bot shows progress from the running terminal session, not just the final reply. Submit tasks and files from your phone, approve actions for chat-started tasks, and receive the finished files in the same chat. |
+| Model routing | A single router can combine a ChatGPT subscription with models from other providers. It can select a model by task, switch providers on failure or send requests in parallel. |
+| Swarm | Rust workflows define task dependencies. Agents can work in separate Git worktrees. A verifier checks the combined changes before publication. |
+| Code review | A second model reviews the agent’s work and requests corrections. `/mentor` sets the reviewer and the maximum number of rounds. |
+| Word and PowerPoint | Local tools create and edit `.docx` and `.pptx` files, including tables, charts, formulas and speaker notes. |
+| Telegram | The bot shows task progress, accepts messages and attachments, and sends completed files back to the chat. |
 
-## Install and run
+## Quick start
 
-Requires Python 3.10+. The installer supports Linux, macOS, and Windows and installs uv if needed
+Prebuilt binaries are available for Linux and Windows on [GitHub Releases](https://github.com/neuralguy/necli/releases/latest). The same command installs or updates necli.
 
-```bash
-git clone https://github.com/neuralguy/necli.git
-cd necli
-python install.py
+### Linux (x86-64, glibc 2.35+) — Bash or Zsh
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/neuralguy/necli/main/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Use `python3 install.py` or `py install.py` if your system uses one of those names for Python. If the installer updates your PATH, open a new terminal. Run `necli cli` from any directory, `necli run "Your task"` for a headless run, or `necli --help` for all commands
+### Windows (x86-64) — PowerShell
 
-On first launch, choose a language and theme. The three built-in themes (`necli`, `moss-paper`, and `observatory`) each offer dark and light variants in `/ui`. Sign in with ChatGPT or add a provider in `/api`, then select a model in `/models`
+```powershell
+irm https://raw.githubusercontent.com/neuralguy/necli/main/install.ps1 | iex
+```
 
-Ask the agent to design a custom Necli theme, for example: “Make a theme inspired by an old observatory.” The built-in `theme-design` skill creates dark and light variants for the full terminal interface.
+### Build from source
+
+Requires Git and a current stable Rust toolchain with Cargo.
+
+```sh
+git clone https://github.com/neuralguy/necli.git
+cd necli
+cargo install --locked --path crates/necli
+```
+
+### Run
+
+```sh
+necli cli
+```
+
+The current directory is the workspace. On first launch, necli prompts for a language and theme. `/api` handles ChatGPT sign-in and provider setup. `/models` lists available models and routers.
+
+`necli run "Summarize this project"` runs a single task without opening the interactive terminal. `necli --help` lists all commands.
 
 ## Documentation
 
-See [DOCS.md](DOCS.md) for commands, configuration, and architecture
+[User guide and architecture](DOCS.md) · [Changelog](CHANGELOG.md)

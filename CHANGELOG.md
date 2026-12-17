@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.0.0] — 2026-12-18
+
+### Added
+
+- Native Linux and Windows x86-64 executables with [one-command installation and updates](https://github.com/neuralguy/necli/blob/main/DOCS.md#installation-and-updates) and SHA-256 checksums
+- `/web` lets you reorder search sources and manage Exa and Tavily keys
+
+### Changed
+
+- The client now runs as a single Rust executable without a Python runtime. Source builds use a Cargo workspace with `necli` and `necli-core`
+- Swarm runs native Rust workflows. Port existing Python workflows before using them with this release
+- Session history loads progressively. Terminal menus keep errors in the active menu, and balances and costs display two decimal places
+
+### Fixed
+
+- A double Ctrl+C cancels the active request without restarting it and losing the partial response
+- The activity panel keeps the routed model visible between requests
+- Sending a message during a subagent or workflow run keeps its activity row and worker statistics visible
+- Replaying session history reads each user message once while preserving clipboard links
+- Arrow key handling in the Windows console and workflow launch by filename
+
 ## [3.44.0] — 2026-12-16
 
 ### Added

@@ -1,8 +1,0 @@
-from necli.core.ports.workspace import WorkspaceProvisioner
-from necli.infrastructure.workspace.git import GitWorktreeProvisioner
-
-
-def create_workspace_provisioner() -> WorkspaceProvisioner:
-    """Build the Git worktree workspace provisioner"""
-
-    return GitWorktreeProvisioner()

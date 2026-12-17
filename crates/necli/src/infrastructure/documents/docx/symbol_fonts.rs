@@ -1,0 +1,146 @@
+pub fn is_symbol_font(font: &str) -> bool {
+    matches!(
+        font.trim().to_ascii_lowercase().as_str(),
+        "symbol" | "wingdings" | "wingdings 2" | "wingdings 3" | "webdings"
+    )
+}
+pub fn decode_symbol_char(font: &str, code: u32) -> Option<char> {
+    let low = if (0xf000..=0xf0ff).contains(&code) {
+        code - 0xf000
+    } else {
+        code
+    };
+    match (font.trim().to_ascii_lowercase().as_str(), low) {
+        ("symbol", 0x41) => Some('Α'),
+        ("symbol", 0x42) => Some('Β'),
+        ("symbol", 0x43) => Some('Χ'),
+        ("symbol", 0x44) => Some('Δ'),
+        ("symbol", 0x45) => Some('Ε'),
+        ("symbol", 0x46) => Some('Φ'),
+        ("symbol", 0x47) => Some('Γ'),
+        ("symbol", 0x48) => Some('Η'),
+        ("symbol", 0x49) => Some('Ι'),
+        ("symbol", 0x4a) => Some('ϑ'),
+        ("symbol", 0x4b) => Some('Κ'),
+        ("symbol", 0x4c) => Some('Λ'),
+        ("symbol", 0x4d) => Some('Μ'),
+        ("symbol", 0x4e) => Some('Ν'),
+        ("symbol", 0x4f) => Some('Ο'),
+        ("symbol", 0x50) => Some('Π'),
+        ("symbol", 0x51) => Some('Θ'),
+        ("symbol", 0x52) => Some('Ρ'),
+        ("symbol", 0x53) => Some('Σ'),
+        ("symbol", 0x54) => Some('Τ'),
+        ("symbol", 0x55) => Some('Υ'),
+        ("symbol", 0x56) => Some('ς'),
+        ("symbol", 0x57) => Some('Ω'),
+        ("symbol", 0x58) => Some('Ξ'),
+        ("symbol", 0x59) => Some('Ψ'),
+        ("symbol", 0x5a) => Some('Ζ'),
+        ("symbol", 0x61) => Some('α'),
+        ("symbol", 0x62) => Some('β'),
+        ("symbol", 0x63) => Some('χ'),
+        ("symbol", 0x64) => Some('δ'),
+        ("symbol", 0x65) => Some('ε'),
+        ("symbol", 0x66) => Some('φ'),
+        ("symbol", 0x67) => Some('γ'),
+        ("symbol", 0x68) => Some('η'),
+        ("symbol", 0x69) => Some('ι'),
+        ("symbol", 0x6a) => Some('ϕ'),
+        ("symbol", 0x6b) => Some('κ'),
+        ("symbol", 0x6c) => Some('λ'),
+        ("symbol", 0x6d) => Some('μ'),
+        ("symbol", 0x6e) => Some('ν'),
+        ("symbol", 0x6f) => Some('ο'),
+        ("symbol", 0x70) => Some('π'),
+        ("symbol", 0x71) => Some('θ'),
+        ("symbol", 0x72) => Some('ρ'),
+        ("symbol", 0x73) => Some('σ'),
+        ("symbol", 0x74) => Some('τ'),
+        ("symbol", 0x75) => Some('υ'),
+        ("symbol", 0x76) => Some('ϖ'),
+        ("symbol", 0x77) => Some('ω'),
+        ("symbol", 0x78) => Some('ξ'),
+        ("symbol", 0x79) => Some('ψ'),
+        ("symbol", 0x7a) => Some('ζ'),
+        ("symbol", 0x22) => Some('∀'),
+        ("symbol", 0x24) => Some('∃'),
+        ("symbol", 0xa3) => Some('≤'),
+        ("symbol", 0xa5) => Some('∞'),
+        ("symbol", 0xab) => Some('↔'),
+        ("symbol", 0xac) => Some('←'),
+        ("symbol", 0xad) => Some('↑'),
+        ("symbol", 0xae) => Some('→'),
+        ("symbol", 0xaf) => Some('↓'),
+        ("symbol", 0xb0) => Some('°'),
+        ("symbol", 0xb1) => Some('±'),
+        ("symbol", 0xb3) => Some('≥'),
+        ("symbol", 0xb4) => Some('×'),
+        ("symbol", 0xb6) => Some('∂'),
+        ("symbol", 0xb7) => Some('•'),
+        ("symbol", 0xb8) => Some('÷'),
+        ("symbol", 0xb9) => Some('≠'),
+        ("symbol", 0xba) => Some('≡'),
+        ("symbol", 0xbb) => Some('≈'),
+        ("symbol", 0xbc) => Some('…'),
+        ("symbol", 0xc4) => Some('⊗'),
+        ("symbol", 0xc5) => Some('⊕'),
+        ("symbol", 0xc6) => Some('∅'),
+        ("symbol", 0xc7) => Some('∩'),
+        ("symbol", 0xc8) => Some('∪'),
+        ("symbol", 0xc9) => Some('⊃'),
+        ("symbol", 0xcc) => Some('⊂'),
+        ("symbol", 0xce) => Some('∈'),
+        ("symbol", 0xd1) => Some('∇'),
+        ("symbol", 0xd5) => Some('∏'),
+        ("symbol", 0xd6) => Some('√'),
+        ("symbol", 0xd7) => Some('⋅'),
+        ("symbol", 0xd8) => Some('¬'),
+        ("symbol", 0xd9) => Some('∧'),
+        ("symbol", 0xda) => Some('∨'),
+        ("symbol", 0xe5) => Some('∑'),
+        ("symbol", 0xf2) => Some('∫'),
+        ("wingdings", 0x21) => Some('✏'),
+        ("wingdings", 0x22) => Some('✂'),
+        ("wingdings", 0x28) => Some('☎'),
+        ("wingdings", 0x2a) => Some('✉'),
+        ("wingdings", 0x45) => Some('☜'),
+        ("wingdings", 0x46) => Some('☞'),
+        ("wingdings", 0x47) => Some('☝'),
+        ("wingdings", 0x48) => Some('☟'),
+        ("wingdings", 0x4a) => Some('☺'),
+        ("wingdings", 0x4b) => Some('😐'),
+        ("wingdings", 0x4c) => Some('☹'),
+        ("wingdings", 0x6c) => Some('●'),
+        ("wingdings", 0x6d) => Some('❍'),
+        ("wingdings", 0x6e) => Some('■'),
+        ("wingdings", 0x6f) => Some('❑'),
+        ("wingdings", 0x70) => Some('❒'),
+        ("wingdings", 0x75) => Some('◆'),
+        ("wingdings", 0x76) => Some('❖'),
+        ("wingdings", 0x78) => Some('⌧'),
+        ("wingdings", 0xa7) => Some('▪'),
+        ("wingdings", 0xa8) => Some('□'),
+        ("wingdings", 0xab) => Some('★'),
+        ("wingdings", 0xd8) => Some('➢'),
+        ("wingdings", 0xfb) => Some('✗'),
+        ("wingdings", 0xfc) => Some('✓'),
+        ("wingdings", 0xfd) => Some('☒'),
+        ("wingdings", 0xfe) => Some('☑'),
+        _ => None,
+    }
+}
+pub fn decode_symbol_text(font: &str, text: &str) -> Option<String> {
+    if !is_symbol_font(font) {
+        return None;
+    }
+    text.chars()
+        .map(|c| {
+            if (c as u32) <= 0x20 || c as u32 == 0xa0 {
+                Some(c)
+            } else {
+                decode_symbol_char(font, c as u32)
+            }
+        })
+        .collect()
+}
