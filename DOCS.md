@@ -33,6 +33,12 @@ The installer adds `%LOCALAPPDATA%\Programs\NeCLI` to the current and user `Path
 
 Start a session in your project directory with `necli cli`.
 
+On Windows, use Windows Terminal for full-window theme previews in `/ui`. On exit, the background and cursor return to the terminal profile colors. In other Windows consoles, the theme background is limited to the interface area.
+
+Installed Linux and Windows x86-64 executables check GitHub for a newer stable release at interactive startup, at most once every six hours per profile. Choose Update now, Skip or Skip until next version. Set `update_check_enabled` to `false` in `config.json` to disable checks.
+
+After confirmation, the updater tries a Zstandard delta for the exact installed file. If unavailable or invalid, it downloads the full executable. It checks the size and SHA-256 against GitHub release metadata and runs `--help` before replacing the file. The installation directory must be writable. Restart the CLI to use the new version. Cargo build directories use Git updates instead.
+
 ### Build from source
 
 Run the following commands from the directory containing `Cargo.lock`. Use a current stable Rust toolchain with Cargo and a working system linker. The first build downloads dependencies. Once they are cached, add `--offline` to prevent Cargo from accessing the network.
@@ -225,6 +231,8 @@ necli tg --workdir .
 
 Standalone mode uses the saved provider and model. Processes sharing a bot pool should use the same `NECLI_HOME`. Each running instance claims a free bot; if none is free, the terminal can still run without one. Check for an existing connection before starting another instance.
 
+Consecutive plain text messages from the same sender in the same topic are joined with line breaks into one request. Each message restarts the 500 ms wait, regardless of text length. Commands and button actions are handled separately.
+
 Files sent as documents are saved in the receiving session's attachments directory and passed to the agent by path. Photos sent as photos are passed as images. Voice transcription requires Groq configuration. If delivery fails, check the chat ID, bot ownership and `/proxy` settings.
 
 ## Development
@@ -262,7 +270,7 @@ The terminal, Telegram, headless runs and HTTP API use the same agent engine. To
 
 In a development clone, run `git config --local core.hooksPath .githooks` to enable the pre-push check. Keep `.githooks/pre-push` and `.github/workflows/release.yml` in the release tree. The hook tests the outgoing `main` commit in a temporary directory, adding the integration suite from local `dev` when omitted from the release. A failure stops the push. Hooks are local and can be bypassed.
 
-GitHub Actions runs the tests present in the checkout for pull requests to `main` and pushes to `main`. For a push, the package version must match the first changelog entry. Use a new version for each release. After the tests and both native x86-64 builds pass, Actions creates a GitHub Release tagged `v<version>` at the pushed commit with the changelog entry and both executables. On Linux, run `chmod +x necli-linux-x86_64` after downloading.
+GitHub Actions runs the tests present in the checkout for pull requests to `main` and pushes to `main`. For a push, the package version must match the first changelog entry. Use a new version for each release. After the tests and both native x86-64 builds pass, Actions creates a GitHub Release tagged `v<version>` at the pushed commit with the changelog entry and both executables. Smaller verified patches from the previous release are hosted separately under the `update-deltas` prerelease. On Linux, run `chmod +x necli-linux-x86_64` after downloading.
 
 ### Checks
 

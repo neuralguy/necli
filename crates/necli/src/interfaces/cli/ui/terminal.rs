@@ -15,7 +15,7 @@ use ratatui::{
 };
 use std::{
     collections::BTreeSet,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     time::{Duration, Instant},
 };
 
@@ -821,6 +821,7 @@ impl<W: Write> TerminalApplication<W> {
 /// Own terminal background and cursor colors for one session.
 pub struct TerminalBackground<W: Write> {
     output: W,
+    reset_to_profile: bool,
     original: IndexMap<&'static str, String>,
     applied: IndexMap<&'static str, Option<String>>,
     requested: BTreeSet<&'static str>,
@@ -835,6 +836,7 @@ impl<W: Write> TerminalBackground<W> {
     pub fn new(output: W) -> Self {
         Self {
             output,
+            reset_to_profile: false,
             original: IndexMap::new(),
             applied: IndexMap::new(),
             requested: BTreeSet::new(),
@@ -863,7 +865,7 @@ impl<W: Write> TerminalBackground<W> {
         if self.closed {
             return Ok(());
         }
-        if self.deadline.is_none() {
+        if !self.reset_to_profile && self.deadline.is_none() {
             self.deadline = Some(now + Duration::from_secs(1));
             self.requested = if cursor.is_some() {
                 BTreeSet::from(["11", "12"])
@@ -876,7 +878,7 @@ impl<W: Write> TerminalBackground<W> {
         }
         for (code, v) in [("11", Some(color)), ("12", cursor)] {
             if let Some(value) = v {
-                if self.original.contains_key(code)
+                if (self.reset_to_profile || self.original.contains_key(code))
                     && self.applied.get(code).and_then(Option::as_deref) != Some(value)
                 {
                     // A writer can accept bytes and then fail to flush; still
@@ -963,6 +965,10 @@ impl<W: Write> TerminalBackground<W> {
     /// ESC as its own key. Reassemble only potential OSC replies, keeping the
     /// original key events to replay verbatim if a prefix does not match.
     pub(crate) fn filter_event(&mut self, event: Event, mut forward: impl FnMut(Event)) {
+        if self.reset_to_profile {
+            forward(event);
+            return;
+        }
         let Event::Key(key) = event else {
             // Resize and focus notifications can occur between reply bytes.
             if matches!(event, Event::Paste(_)) {
@@ -1030,8 +1036,12 @@ impl<W: Write> TerminalBackground<W> {
         self.closed = true;
         let mut first_error = None;
         for code in self.applied.keys().copied().collect::<Vec<_>>() {
-            let original = self.original[code].clone();
-            if let Err(error) = self.write(code, &original) {
+            let result = if self.reset_to_profile {
+                write!(self.output, "\x1b]1{code}\x1b\\").and_then(|_| self.output.flush())
+            } else {
+                self.write(code, &self.original[code].clone())
+            };
+            if let Err(error) = result {
                 first_error.get_or_insert(error);
             } else {
                 self.applied.shift_remove(code);
@@ -1049,13 +1059,40 @@ impl<W: Write> Drop for TerminalBackground<W> {
     }
 }
 
+pub(super) fn windows_vt() -> bool {
+    #[cfg(windows)]
+    return crossterm::ansi_support::supports_ansi();
+    #[cfg(not(windows))]
+    false
+}
+
+pub(super) fn windows_terminal() -> bool {
+    windows_vt() && std::env::var_os("WT_SESSION").is_some()
+}
+
+pub(super) fn console_background() -> Option<TerminalBackground<io::Stdout>> {
+    let interactive = io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+        && !std::env::var("TERM").is_ok_and(|term| term.eq_ignore_ascii_case("dumb"));
+    bind_terminal_background(
+        io::stdout(),
+        interactive,
+        cfg!(unix),
+        cfg!(unix) || windows_terminal(),
+    )
+}
+
 pub fn bind_terminal_background<W: Write>(
     output: W,
     output_is_tty: bool,
     vt_input: bool,
     vt_output: bool,
 ) -> Option<TerminalBackground<W>> {
-    (output_is_tty && vt_input && vt_output).then(|| TerminalBackground::new(output))
+    (output_is_tty && vt_output).then(|| {
+        let mut background = TerminalBackground::new(output);
+        background.reset_to_profile = !vt_input;
+        background
+    })
 }
 
 pub fn term_size() -> (u16, u16) {
@@ -1075,10 +1112,16 @@ pub fn detect_color_depth() -> ColorDepth {
         std::env::var("UI_COLOR_DEPTH").unwrap_or_default().as_str(),
         std::env::var("COLORTERM").unwrap_or_default().as_str(),
         std::env::var("TERM").unwrap_or_default().as_str(),
+        windows_vt(),
     )
 }
 
-pub fn detect_color_depth_from(override_value: &str, colorterm: &str, term: &str) -> ColorDepth {
+fn detect_color_depth_from(
+    override_value: &str,
+    colorterm: &str,
+    term: &str,
+    windows_vt: bool,
+) -> ColorDepth {
     match override_value.trim().to_ascii_lowercase().as_str() {
         "1" | "mono" => return ColorDepth::Mono,
         "4" | "16" => return ColorDepth::Ansi16,
@@ -1093,7 +1136,9 @@ pub fn detect_color_depth_from(override_value: &str, colorterm: &str, term: &str
         return ColorDepth::Truecolor;
     }
     let term = term.to_ascii_lowercase();
-    if term.contains("256") || term.contains("direct") {
+    if windows_vt && term != "dumb" {
+        ColorDepth::Truecolor
+    } else if term.contains("256") || term.contains("direct") {
         ColorDepth::Ansi256
     } else if term.is_empty() || term == "dumb" {
         ColorDepth::Mono
@@ -1443,6 +1488,20 @@ mod terminal_transaction_tests {
 #[cfg(test)]
 mod prompt_palette_tests {
     use super::*;
+
+    #[test]
+    fn windows_vt_uses_rgb_without_term_and_respects_overrides() {
+        for (setting, term, vt, expected) in [
+            ("", "", true, ColorDepth::Truecolor),
+            ("", "", false, ColorDepth::Mono),
+            ("", "dumb", true, ColorDepth::Mono),
+            ("16", "", true, ColorDepth::Ansi16),
+            ("mono", "", true, ColorDepth::Mono),
+        ] {
+            assert_eq!(detect_color_depth_from(setting, "", term, vt), expected);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn cursor_query_respects_opt_out_without_shortening_normal_reads() {

@@ -45,6 +45,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Test Windows binary updates
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p necli --lib infrastructure::update::binary
       - run: cargo build --locked --release --bin necli
       - name: Prepare executable
         shell: bash
@@ -57,10 +60,11 @@ jobs:
         run: |
           $env:LOCALAPPDATA = $env:RUNNER_TEMP
           $assetPath = (Resolve-Path '${{ matrix.asset }}').Path
+          function Invoke-RestMethod($Uri) {
+            @{ assets = @(@{ name = '${{ matrix.asset }}'; digest = "sha256:$((Get-FileHash $assetPath).Hash)"; browser_download_url = 'https://example.org/${{ matrix.asset }}' }) }
+          }
           function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile) {
-            if ($Uri.EndsWith('/${{ matrix.asset }}.sha256')) {
-              (Get-FileHash $assetPath).Hash | Set-Content -Encoding ascii $OutFile
-            } elseif ($Uri.EndsWith('/${{ matrix.asset }}')) {
+            if ($Uri.EndsWith('/${{ matrix.asset }}')) {
               Copy-Item $assetPath $OutFile
             } else { throw "Unexpected URL: $Uri" }
           }
@@ -91,9 +95,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.test.outputs.tag }}
         run: |
-          for asset in dist/necli-linux-x86_64 dist/necli-windows-x86_64.exe; do
-            sha256sum "$asset" | cut -d' ' -f1 > "$asset.sha256"
-          done
+          previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$previous" && "$previous" != "$TAG" ]]; then
+            mkdir old
+            for asset in necli-linux-x86_64 necli-windows-x86_64.exe; do
+              if ! gh release download "$previous" -p "$asset" -D old; then
+                echo "::warning::No previous $asset available"
+                continue
+              fi
+              patch="$asset.$TAG.$(sha256sum "old/$asset" | cut -d' ' -f1).zst"
+              zstd -10 --patch-from="old/$asset" "dist/$asset" -o "$patch"
+              zstd -dc --patch-from="old/$asset" -M512MB "$patch" | cmp - "dist/$asset"
+              if [[ $(stat -c%s "$patch") -lt $(stat -c%s "dist/$asset") ]]; then
+                if ! gh release view update-deltas >/dev/null 2>&1; then
+                  gh release create update-deltas --prerelease --latest=false --target "$GITHUB_SHA" --title 'Binary update deltas' --notes 'Optional Zstandard patches for the built-in updater'
+                fi
+                gh release upload update-deltas "$patch" --clobber
+              fi
+            done
+          fi
           awk '/^## / { if (++section == 2) exit; next } section == 1' CHANGELOG.md > notes.md
           gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md \
-            dist/necli-linux-x86_64 dist/necli-windows-x86_64.exe dist/*.sha256
+            dist/necli-linux-x86_64 dist/necli-windows-x86_64.exe

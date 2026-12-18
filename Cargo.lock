@@ -2378,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "necli"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "arboard",
  "async-stream",
@@ -2421,6 +2421,7 @@ dependencies = [
  "rustpython-parser",
  "rustybuzz",
  "scraper",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -2449,11 +2450,12 @@ dependencies = [
  "woff2-patched",
  "x11rb",
  "zip 8.6.0",
+ "zstd",
 ]
 
 [[package]]
 name = "necli-core"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "chrono",
  "futures-core",

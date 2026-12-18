@@ -19,7 +19,9 @@ pub(crate) fn rich_color_depth() -> ColorDepth {
         .to_ascii_lowercase();
     if matches!(term.as_str(), "dumb" | "unknown") {
         ColorDepth::Mono
-    } else if matches!(color.as_str(), "truecolor" | "24bit") {
+    } else if matches!(color.as_str(), "truecolor" | "24bit")
+        || super::super::terminal::windows_vt()
+    {
         ColorDepth::Truecolor
     } else if matches!(term.rsplit('-').next(), Some("256color" | "kitty")) {
         ColorDepth::Ansi256

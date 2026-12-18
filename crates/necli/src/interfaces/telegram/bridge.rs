@@ -5,7 +5,7 @@ use super::{
     constants::MESSAGE_LIMIT,
     event_mirror::{self as mirror, tr, Failure},
     input::InputBridge,
-    keyboards::{build_inline_keyboard, Rows},
+    keyboards::{build_inline_keyboard, sessions_button_labels, Rows},
     menu_helpers::InlineMenuBridge,
     permissions::ApprovalBridge,
     projection::TelegramProjection,
@@ -359,7 +359,7 @@ pub struct Transport {
     pub typing_requested: bool,
     pub typing_scopes: IndexMap<u64, Option<i64>>,
     pub typing_retry_at: Option<Instant>,
-    pub text_parts: Vec<Value>,
+    text_parts: Vec<Value>,
     pub media_groups: HashMap<String, Vec<Value>>,
     pub task_status_message_id: Option<i64>,
     pub task_previews: IndexMap<i64, Arc<TelegramTaskPreview>>,
@@ -376,7 +376,7 @@ pub struct Transport {
     sender: Option<JoinHandle<()>>,
     typing: Option<JoinHandle<()>>,
     typing_flight: Arc<AsyncMutex<()>>,
-    text_parts_task: Option<JoinHandle<()>>,
+    text_parts_task: Option<(Instant, JoinHandle<()>)>,
     pub task_preview_updates: HashMap<i64, JoinHandle<()>>,
     workers: Vec<JoinHandle<()>>,
 }
@@ -1040,7 +1040,10 @@ impl TelegramBridge {
         let discarded = {
             let mut d = self.state.lock();
             d.running = false;
-            tasks.extend(d.text_parts_task.take());
+            if let Some((_, task)) = d.text_parts_task.take() {
+                tasks.push(task);
+                d.text_parts.clear();
+            }
             tasks.extend(d.task_preview_updates.drain().map(|(_, task)| task));
             tasks.append(&mut d.workers);
             d.silent_buffer.len() + usize::from(d.buffered_answer.is_some())
@@ -1207,62 +1210,59 @@ impl TelegramBridge {
                 text = format!("{text}\n\n{quote}").trim().into()
             }
         }
+        let label = text.to_lowercase();
         let plain = message["text"].is_string()
             && message["quote"].is_null()
             && message["forward_origin"].is_null()
             && message["via_bot"].is_null()
             && !text.is_empty()
             && !text.starts_with('/')
-            && !self
-                .state
-                .lock()
-                .handlers
-                .aliases
-                .contains_key(&text.to_lowercase());
-        let likely = plain && raw.chars().count() >= 2048;
-        let (parts, joined) = {
+            && !self.state.lock().handlers.aliases.contains_key(&label)
+            && !sessions_button_labels().contains(&label);
+        let shell = self.run_shell.is_some() && text.starts_with('!');
+        let buffer = plain && (!shell || raw.chars().count() >= MESSAGE_LIMIT / 2);
+        let mut previous = Vec::new();
+        let immediate = {
             let mut d = self.state.lock();
-            if let Some(task) = d.text_parts_task.take() {
+            let now = Instant::now();
+            if let Some((deadline, task)) = d.text_parts_task.take() {
                 task.abort();
-                let joined = d.text_parts.last().is_some_and(|prev| {
-                    plain
-                        && !(self.run_shell.is_some() && text.starts_with('!'))
-                        && id(&message) == id(prev) + 1
-                        && user(&message) == user(prev)
-                        && thread(&message) == thread(prev)
-                });
-                if joined {
-                    d.text_parts.push(message.clone());
-                    if likely {
-                        self.arm_parts(&mut d);
-                        return Ok(());
-                    }
+                let first = &d.text_parts[0];
+                if !buffer
+                    || shell
+                    || now > deadline
+                    || user(&message)["id"] != user(first)["id"]
+                    || thread(&message) != thread(first)
+                {
+                    previous = std::mem::take(&mut d.text_parts);
                 }
-                (std::mem::take(&mut d.text_parts), joined)
+            }
+            if buffer {
+                d.text_parts.push(message);
+                self.arm_parts(&mut d, now + Duration::from_millis(500));
+                None
             } else {
-                (vec![], false)
+                Some(message)
             }
         };
-        if !parts.is_empty() {
-            self.flush_text_parts(parts).await?
+        self.flush_text_parts(previous).await?;
+        if let Some(message) = immediate {
+            self.accept_message(message, text, vec![]).await?;
         }
-        if joined {
-            return Ok(());
-        }
-        if likely {
-            let mut d = self.state.lock();
-            d.text_parts.push(message);
-            self.arm_parts(&mut d);
-            return Ok(());
-        }
-        self.accept_message(message, text, vec![]).await
+        Ok(())
     }
-    fn arm_parts(&self, d: &mut Transport) {
+    fn arm_parts(&self, d: &mut Transport, deadline: Instant) {
         let this = self.clone();
-        d.text_parts_task = Some(tokio::spawn(super::topics::inherit(async move {
-            sleep(Duration::from_millis(400)).await;
+        let task = tokio::spawn(super::topics::inherit(async move {
+            tokio::time::sleep_until(deadline).await;
             let parts = {
                 let mut d = this.state.lock();
+                if d.text_parts_task
+                    .as_ref()
+                    .is_none_or(|(_, task)| task.id() != tokio::task::id())
+                {
+                    return;
+                }
                 d.text_parts_task = None;
                 std::mem::take(&mut d.text_parts)
             };
@@ -1274,31 +1274,24 @@ impl TelegramBridge {
                     json!({"exception":e}),
                 )
             }
-        })));
+        }));
+        d.text_parts_task = Some((deadline, task));
     }
-    async fn flush_text_parts(&self, parts: Vec<Value>) -> Response<()> {
-        if parts.is_empty() {
+    async fn flush_text_parts(&self, mut parts: Vec<Value>) -> Response<()> {
+        parts.sort_by_key(id);
+        let mut parts = parts.into_iter();
+        let Some(first) = parts.next() else {
             return Ok(());
-        }
-        let text = parts
-            .iter()
-            .map(|message| field(message, "text"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if parts.len() > 1 && text.chars().count() > MESSAGE_LIMIT {
-            return self
-                .accept_message(
-                    parts[0].clone(),
-                    text,
-                    parts.iter().skip(1).map(id).collect(),
-                )
-                .await;
-        }
+        };
+        let mut text = field(&first, "text").trim_start().to_owned();
+        let mut continuations = Vec::new();
         for part in parts {
-            let text = field(&part, "text").trim().into();
-            self.accept_message(part, text, vec![]).await?
+            text.push('\n');
+            text.push_str(field(&part, "text"));
+            continuations.push(id(&part));
         }
-        Ok(())
+        text.truncate(text.trim_end().len());
+        self.accept_message(first, text, continuations).await
     }
     async fn accept_message(
         &self,

@@ -22,7 +22,11 @@ pub async fn offer_update(
             .t(key, data.as_object().unwrap())
             .unwrap_or_else(|_| key.into())
     };
-    let short: String = info.remote_sha.chars().take(7).collect();
+    let short = if info.remote_sha.starts_with('v') {
+        &info.remote_sha
+    } else {
+        info.remote_sha.get(..7).unwrap_or(&info.remote_sha)
+    };
     let icon = settings.get("menu_icons.unknown", "·".into());
     for line in &info.commits {
         ui.print_static(format!("  {} {line}", icon.as_str().unwrap_or_default()));

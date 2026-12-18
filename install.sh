@@ -7,15 +7,20 @@ main() {
         exit 1
     fi
 
-    base=https://github.com/neuralguy/necli/releases/latest/download
+    base=https://github.com/neuralguy/necli/releases/download
     asset=necli-linux-x86_64
     bin=$HOME/.local/bin
     mkdir -p "$bin"
     tmp=$(mktemp -d "$bin/.necli.XXXXXXXX")
     trap 'rm -rf "$tmp"' EXIT
-    curl -fsSL "$base/$asset" -o "$tmp/necli"
-    curl -fsSL "$base/$asset.sha256" -o "$tmp/checksum"
-    expected=$(cat "$tmp/checksum")
+    curl -fsSL https://api.github.com/repos/neuralguy/necli/releases/latest -o "$tmp/release"
+    tag=$(awk -v RS='[,{]' -F'"' '$2 == "tag_name" { print $4; exit }' "$tmp/release")
+    expected=$(awk -v RS='[,{]' -F'"' -v asset="$asset" '
+        $2 == "name" { found = ($4 == asset) }
+        found && $2 == "digest" { sub(/^sha256:/, "", $4); print $4; exit }
+    ' "$tmp/release")
+    test -n "$tag" && test -n "$expected" || { echo 'Missing release metadata' >&2; exit 1; }
+    curl -fsSL "$base/$tag/$asset" -o "$tmp/necli"
     actual=$(sha256sum < "$tmp/necli")
     if [ "$expected" != "${actual%% *}" ]; then
         echo 'SHA-256 mismatch. Installation cancelled' >&2

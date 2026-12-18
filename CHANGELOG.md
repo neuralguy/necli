@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.0.1] — 2026-12-18
+
+### Added
+
+- Installed Linux and Windows x86-64 builds can download a smaller update for the exact installed executable. If the patch is missing or invalid, the updater downloads the full executable
+
+### Changed
+
+- Installers and the built-in updater verify SHA-256 using GitHub release metadata instead of separate checksum files
+- Telegram joins consecutive text messages from the same sender in the same topic into one request after 500 ms of silence. Commands and button actions stay separate
+
+### Fixed
+
+- Windows Terminal applies theme backgrounds and cursor colors during preview and restores profile colors on exit. Windows consoles with virtual terminal support use RGB colors even when `TERM` is unset
+
 ## [4.0.0] — 2026-12-18
 
 ### Added

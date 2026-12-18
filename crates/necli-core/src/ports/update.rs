@@ -8,6 +8,6 @@ pub trait UpdateService: Send + Sync {
     fn should_prompt(&self, info: &UpdateInfo) -> bool;
     /// Defer another offer until the remote revision changes.
     fn mark_skipped_until_next(&self, remote_sha: &str);
-    /// Fast-forward the current repository and synchronize dependencies.
-    fn apply_update(&self, branch: &str) -> (bool, String);
+    /// Install the selected release or fast-forward the development checkout
+    fn apply_update(&self, target: &str) -> (bool, String);
 }

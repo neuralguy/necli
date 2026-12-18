@@ -1779,7 +1779,7 @@ pub async fn select_session_menu(
 use super::{
     _keyreader::{wait_for_key, RawMode},
     configuration::legacy_read::current_ui_settings,
-    terminal::{bind_terminal_background, TerminalBackground},
+    terminal::{console_background, TerminalBackground},
 };
 use crossterm::event::KeyEvent;
 use std::{
@@ -1937,9 +1937,7 @@ impl DirectScreen {
         let screen = Self {
             output,
             rows,
-            background: with_bg
-                .then(|| bind_terminal_background(io::stdout(), true, true, true))
-                .flatten(),
+            background: with_bg.then(console_background).flatten(),
         };
         // The direct panel runs in raw mode, where LF alone does not imply CR.
         write!(&screen.output, "{}", content.replace('\n', "\r\n"))?;

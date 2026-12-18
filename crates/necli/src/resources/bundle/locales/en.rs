@@ -1425,7 +1425,7 @@ pub static EN: &[(&str, &str)] = &[
     ("tgm.cmd_start", "Start the bot"),
     ("tgm.cmd_menu", "Open controls in the current topic"),
     ("tgm.cmd_help", "How to use the bot"),
-    ("tgm.help_text", "Send a task as a message or attach a file. Use the bot's buttons to manage the session.\n\n/start — show the active model and controls\n/export — download the active session as Markdown, or use Export on a task card to download its session\n\n/settings → Prompts — create or edit a prompt by sending its text or a UTF-8 .txt file. When editing a long prompt, the bot sends the current text as a .txt file"),
+    ("tgm.help_text", "Send a task as a message or attach a file. The bot combines consecutive plain text messages into one request if the gap between them is at most 500 ms. Use the bot's buttons to manage the session.\n\n/start — show the active model and controls\n/export — download the active session as Markdown, or use Export on a task card to download its session\n\n/settings → Prompts — create or edit a prompt by sending its text or a UTF-8 .txt file. When editing a long prompt, the bot sends the current text as a .txt file"),
     ("tgm.btn_export", "📥 Export"),
     ("tgm.cmd_export", "Export session history as Markdown"),
     ("tgm.export_empty", "No session history to export"),

@@ -1,5 +1,4 @@
-//! Check one repository for fast-forward updates. State and diagnostics belong
-//! to the service's own profile, never the process or current directory.
+mod binary;
 use super::persistence::atomic::atomic_write_json;
 use crate::core::{
     model_mapper::truthy,
@@ -134,19 +133,22 @@ impl RepositoryUpdateService {
         state.insert("last_check".into(), json!(time()));
         self.save_state(state)
     }
-    pub fn check_with(&self, mut git: impl FnMut(&[&str]) -> CommandResult) -> UpdateInfo {
-        let mut info = UpdateInfo::default();
+    fn due(&self) -> Option<JsonMap> {
         if !truthy(&self.settings.get("update_check_enabled", json!(true))) {
-            return info;
+            return None;
         }
-        let mut state = self.load_state();
+        let state = self.load_state();
         let last = state
             .get("last_check")
             .and_then(Value::as_f64)
             .unwrap_or_default();
-        if time() - last < 6. * 3600. {
+        (time() - last >= Duration::from_hours(6).as_secs_f64()).then_some(state)
+    }
+    pub fn check_with(&self, mut git: impl FnMut(&[&str]) -> CommandResult) -> UpdateInfo {
+        let mut info = UpdateInfo::default();
+        let Some(mut state) = self.due() else {
             return info;
-        }
+        };
         let probe = git(&["rev-parse", "--is-inside-work-tree"]);
         if probe.returncode != 0 || probe.stdout.trim() != "true" {
             self.record_check(&mut state);
@@ -259,7 +261,18 @@ impl RepositoryUpdateService {
 }
 impl UpdateService for RepositoryUpdateService {
     fn check(&self) -> UpdateInfo {
-        self.check_with(|args| self.git(args, 20).unwrap_or_else(command_error))
+        if super::persistence::settings_store::developer_checkout_dir().is_some() {
+            return self.check_with(|args| self.git(args, 20).unwrap_or_else(command_error));
+        }
+        let Some(mut state) = self.due() else {
+            return UpdateInfo::default();
+        };
+        let result = binary::check();
+        self.record_check(&mut state);
+        result.unwrap_or_else(|error| {
+            log::warn!("Release check failed: {error}");
+            UpdateInfo::default()
+        })
     }
     fn should_prompt(&self, info: &UpdateInfo) -> bool {
         info.available
@@ -276,6 +289,12 @@ impl UpdateService for RepositoryUpdateService {
         self.save_state(&state)
     }
     fn apply_update(&self, branch: &str) -> (bool, String) {
+        if super::persistence::settings_store::developer_checkout_dir().is_none() {
+            return match binary::install(branch) {
+                Ok(()) => (true, String::new()),
+                Err(error) => (false, error.to_string()),
+            };
+        }
         self.apply_update_with(branch, |program, args, timeout| {
             self.run(program, args, timeout)
         })

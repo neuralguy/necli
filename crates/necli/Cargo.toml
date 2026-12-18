@@ -12,7 +12,7 @@ default = ["tiktoken"]
 tiktoken = ["dep:tiktoken-rs"]
 
 [dependencies]
-necli-core = { path = "../necli-core" }
+necli-core = { version = "4.0.1", path = "../necli-core" }
 chrono.workspace = true
 futures-core.workspace = true
 indexmap.workspace = true
@@ -21,6 +21,8 @@ parking_lot.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+semver = "1"
+zstd = { version = "0.14", default-features = false }
 tokio = { workspace = true, features = ["full"] }
 unicode-general-category.workspace = true
 uuid.workspace = true

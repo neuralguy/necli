@@ -15,7 +15,7 @@ use super::{
     shell_layout::FixedLayout,
     shell_output::{DynamicValue, MascotResponse, MascotUpdate, ShellOutput},
     submissions::{AttachedDraft, SUBMIT_ATTACHED, SUBMIT_EOF, SUBMIT_SLASH, SUBMIT_USER},
-    terminal::{bind_terminal_background, term_size, TerminalApplication, TerminalBackground},
+    terminal::{console_background, term_size, TerminalApplication, TerminalBackground},
 };
 use crate::core::{models::primitives::JsonMap, ports::diagnostics::DiagnosticSink};
 #[cfg(test)]
@@ -767,7 +767,7 @@ impl Shell {
             // In the live shell unstyled cells inherit the terminal's
             // background. Painting an inline rectangle leaves a visible
             // block on terminals which decline OSC queries.
-            if !managed {
+            if !managed || (cfg!(windows) && !super::terminal::windows_terminal()) {
                 let rgb = crate::infrastructure::configuration::ui::rgb;
                 let overlay_bg = self
                     .overlay
@@ -1462,7 +1462,6 @@ impl Shell {
     }
 
     /// Only write validated colors, never unchecked configuration text.
-    /// The terminal guard will apply each channel after its own capture.
     fn update_terminal_colors(
         &self,
         colors: &mut Option<TerminalBackground<io::Stdout>>,
@@ -1518,10 +1517,7 @@ impl Shell {
         // reader. The Windows Crossterm backend reads native console events,
         // not a VT byte stream, and cannot reliably capture OSC responses.
         let mut input = EventStream::new();
-        let vt = cfg!(unix)
-            && io::stdin().is_terminal()
-            && !std::env::var("TERM").is_ok_and(|term| term == "dumb");
-        let mut colors = bind_terminal_background(io::stdout(), true, vt, vt);
+        let mut colors = console_background();
         self.update_terminal_colors(&mut colors)?;
         let mut next_tick = tokio::time::Instant::now();
         let mut pending_updates = 0usize;
