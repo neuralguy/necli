@@ -4,7 +4,7 @@ default-members = ["crates/necli"]
 resolver = "2"
 
 [workspace.package]
-version = "4.0.1"
+version = "4.0.2"
 edition = "2021"
 license = "LicenseRef-Undeclared"
 

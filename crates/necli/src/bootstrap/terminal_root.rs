@@ -341,7 +341,7 @@ pub async fn run_terminal_invocation_with_session_observer(
                 hooks: composition.container.hooks.clone(), diagnostics: diagnostics.clone(),
                 cancellation_factory: composition.cancellation_factory.clone(),
                 background_process_control: composition.background.clone(),
-                model_gateway: composition.container.runtime.model_gateway.clone(),
+                model_gateway: composition.provider_gateway.clone(),
                 prompt_assembler_factory: composition.container.prompt_assembler_factory.clone(),
                 prompt_builder: composition.container.prompt_builder.clone(),
                 scratch_root: composition.scratch_root.clone()

@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.0.2] — 2026-12-19
+
+### Changed
+
+- When `compress_history` is available, the model gets a reminder at 200,000 active context tokens and every 50,000 thereafter to finish the current task before considering compression
+- Release tests run only in GitHub Actions, without local checks during release preparation or push
+
+### Fixed
+
+- `necli run` now waits for pending background work after `finish` and resumes the same conversation within the original timeout
+- Mentor reviews now send the review messages to the selected provider
+- Local MCP servers no longer print diagnostic output over the terminal interface
+- Shell commands no longer inherit the client's own Cargo package and build paths when launched through Cargo
+
 ## [4.0.1] — 2026-12-18
 
 ### Added

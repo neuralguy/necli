@@ -22,7 +22,7 @@ use crate::{
         },
     },
     core::{
-        model_mapper::{content_to_text, truthy},
+        model_mapper::{content_to_text, truthy, value_text},
         models::{
             agent_events::{
                 AgentNotice, ModelResponseReceived, RoundProgressEvent, StreamLifecycleEvent,
@@ -218,9 +218,12 @@ impl ModelRequestPort for StreamRequestAdapter {
                 request.routing_state = Some(turn.routing_state)
             }
             request.tools = schemas;
-            self._request_response(request, iteration)
-                .await
-                .map(LoopResponse::Assistant)
+            let reminder = self.compression_reminder(&mut request)?;
+            let response = self._request_response(request, iteration).await?;
+            if let (Some(session), Some(threshold)) = (&self.session, reminder) {
+                session.lock().last_compression_reminder = threshold;
+            }
+            Ok(LoopResponse::Assistant(response))
         })
     }
 }
@@ -261,6 +264,42 @@ impl StreamRequestAdapter {
         if let Some(d) = diagnostics {
             d.record(level, event, message, values.as_object().unwrap())
         }
+    }
+    fn compression_reminder(&self, request: &mut ModelRequest) -> LoopResult<Option<(usize, i64)>> {
+        let Some(session) = &self.session else {
+            return Ok(None);
+        };
+        if !request.tools.iter().any(|t| t.name == "compress_history")
+            || request.tool_results.iter().any(|result| {
+                result.get("name").is_some_and(|v| v == "compress_history")
+                    && result.get("status").is_some_and(|v| v == "ok")
+            })
+        {
+            return Ok(None);
+        }
+
+        let session = session.lock();
+        let tokens = session.context_tokens()?;
+        let threshold = (session.compressions.len(), tokens / 50_000);
+        if tokens < 200_000 || threshold <= session.last_compression_reminder {
+            return Ok(None);
+        }
+        drop(session);
+
+        let reminder = format_runtime_event(
+            "compression_reminder",
+            &format!(
+                "Active context: {tokens} tokens. Finish the current task first. \
+                 If substantial work remains, consider calling compress_history before the next task, \
+                 then continue automatically. Otherwise skip compression"
+            ),
+        )?;
+        request.extras = if truthy(&request.extras) {
+            format!("{}\n\n{reminder}", value_text(&request.extras)).into()
+        } else {
+            reminder.into()
+        };
+        Ok(Some(threshold))
     }
     pub async fn send(&self) -> LoopResult<SendResult> {
         let request = ModelRequest {

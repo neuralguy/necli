@@ -113,7 +113,7 @@ Replace uppercase placeholders with your saved provider, model or session identi
 
 `/new` saves the current conversation and starts a clean one. `/branch` creates an independent copy to explore another approach. `/sessions` searches titles; **Ctrl+A** switches project scope, **Ctrl+P** pins a session, **Ctrl+R** renames it and **Ctrl+D** twice deletes it. Startup cleanup removes sessions older than 14 days, except pinned sessions and the 100 most recent. Pin important sessions to keep them longer.
 
-`/compress` summarizes earlier context for the model without replacing the complete saved history. `/autoprune` controls repeated reads, older tool results and automatic compression. `/copy 2` copies the last two assistant replies. `/export` copies the conversation as Markdown, including tool inputs and outputs. `/stats` shows usage and cost; `/insights` generates a local HTML report.
+`/compress` summarizes earlier context for the model without replacing the complete saved history. `/autoprune` controls repeated reads, older tool results and automatic compression. When `compress_history` is available, the next model request at 200,000 active context tokens and each additional 50,000 carries a private reminder to finish the current task first and consider compression only if substantial work remains. `/copy 2` copies the last two assistant replies. `/export` copies the conversation as Markdown, including tool inputs and outputs. `/stats` shows usage and cost; `/insights` generates a local HTML report.
 
 ### Appearance
 
@@ -165,6 +165,8 @@ See the [workflow SDK](crates/necli/src/workflow.rs) for task dependencies, resu
 ## Headless runs
 
 `necli run` accepts a prompt as arguments, standard input or both. Configure the provider once in the terminal or supply settings for a single invocation.
+
+If the agent calls `finish` while background work is pending, `run` waits for results and resumes the same conversation. The overall timeout includes this wait.
 
 ```sh
 necli run --workdir . --timeout 120 "Explain the current test failures"
@@ -268,9 +270,9 @@ The terminal, Telegram, headless runs and HTTP API use the same agent engine. To
 
 ### Release automation
 
-In a development clone, run `git config --local core.hooksPath .githooks` to enable the pre-push check. Keep `.githooks/pre-push` and `.github/workflows/release.yml` in the release tree. The hook tests the outgoing `main` commit in a temporary directory, adding the integration suite from local `dev` when omitted from the release. A failure stops the push. Hooks are local and can be bypassed.
+Release tests run only in GitHub Actions, with no local test run during release preparation or push. For pull requests and pushes to `main`, Actions runs the tests included in the checkout. The development-only `ported` integration suite is not part of the release checkout.
 
-GitHub Actions runs the tests present in the checkout for pull requests to `main` and pushes to `main`. For a push, the package version must match the first changelog entry. Use a new version for each release. After the tests and both native x86-64 builds pass, Actions creates a GitHub Release tagged `v<version>` at the pushed commit with the changelog entry and both executables. Smaller verified patches from the previous release are hosted separately under the `update-deltas` prerelease. On Linux, run `chmod +x necli-linux-x86_64` after downloading.
+For a push, the package version must match the first changelog entry. Use a new version for each release. After the tests and both native x86-64 builds pass, Actions creates a GitHub Release tagged `v<version>` at the pushed commit with the changelog entry and both executables. Smaller verified patches from the previous release are hosted separately under the `update-deltas` prerelease. On Linux, run `chmod +x necli-linux-x86_64` after downloading.
 
 ### Checks
 

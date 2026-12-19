@@ -14,7 +14,7 @@ use super::{
     requests::AgentRunRequest,
     sanitizer::sanitize_response,
     turn::{mark_model_request, mark_response_processing, mark_tool_execution},
-    working::wait_for_background,
+    working::{background_work_pending, begin_background_wait, wait_for_background},
 };
 use crate::{
     application::{
@@ -371,6 +371,12 @@ impl LoopPolicy for HeadlessTurnState {
         if let Some(mut text) = finish_text(results) {
             if text.is_empty() {
                 text = self.state.lock().finished.clone()
+            }
+            if background_work_pending(&self.context.lock()) {
+                begin_background_wait(&self.context, &text)?;
+                self.conversation
+                    .record_tool_results(self.model.canonical_request().tool_results);
+                return Ok(Some(LoopStop::new("waiting_background")));
             }
             if !self.complete(&text) {
                 self.conversation

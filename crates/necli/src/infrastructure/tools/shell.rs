@@ -68,6 +68,18 @@ pub fn shell_environment_with(
     working_dir: &str,
     mut env: IndexMap<String, String>,
 ) -> IndexMap<String, String> {
+    if env.get("CARGO_PKG_NAME").map(String::as_str) == Some(env!("CARGO_PKG_NAME"))
+        && env.get("CARGO_MANIFEST_DIR").map(String::as_str) == Some(env!("CARGO_MANIFEST_DIR"))
+    {
+        env.retain(|key, _| {
+            !key.starts_with("CARGO_PKG_")
+                && !matches!(
+                    key.as_str(),
+                    "CARGO_MANIFEST_DIR" | "CARGO_MANIFEST_PATH" | "OUT_DIR"
+                )
+        });
+    }
+
     let bin = if cfg!(windows) { "Scripts" } else { "bin" };
     let inherited = env.shift_remove("VIRTUAL_ENV");
     let path = env.get("PATH").map(String::as_str).unwrap_or_default();

@@ -457,11 +457,12 @@ use super::{
 };
 use crate::{
     application::{
-        agent::requests::AgentRunRequest, conversation::SharedApiSession,
+        agent::{lifecycle_operations::partition_background_results, requests::AgentRunRequest},
+        conversation::SharedApiSession,
         frontend::contracts::FrontendAgentRun,
     },
     core::{
-        models::agent::{ModelSelection, UserRequest},
+        models::agent::{ModelSelection, TurnState, UserRequest},
         ports::{events::EventSink, frontend_settings::PermissionSettings},
     },
 };
@@ -659,15 +660,58 @@ impl PreparedHeadless {
                 let _ = send.send(HeadlessEvent::Chunk(s.into()));
             }
         });
-        let request = AgentRunRequest {
-            request: UserRequest {
-                text: prompt.into(),
+        let execution = async {
+            let mut request = AgentRunRequest {
+                request: UserRequest {
+                    text: prompt.into(),
+                    ..Default::default()
+                },
+                on_chunk: Some(on_chunk.clone()),
                 ..Default::default()
-            },
-            on_chunk: Some(on_chunk),
-            ..Default::default()
+            };
+            loop {
+                let turn = run.execute(request).await.map_err(|e| e.to_string())?;
+                if turn.state != TurnState::WAITING_BACKGROUND {
+                    return Ok::<_, String>(turn.text);
+                }
+
+                let context = run.context();
+                let background = context
+                    .lock()
+                    .background_manager
+                    .clone()
+                    .ok_or("Background manager not configured")?;
+                let event = background
+                    .get_finish_event()
+                    .ok_or("Background completion loop not registered")?;
+                request = loop {
+                    background.clear_finish_event(true);
+                    if !context.lock().has_running_subagents() {
+                        let (notice, notifications) =
+                            partition_background_results(background.drain(), &mut context.lock())?;
+                        if !notice.is_empty() || !notifications.is_empty() {
+                            break AgentRunRequest {
+                                is_continuation: true,
+                                background_resume: true,
+                                user_initiated: false,
+                                on_chunk: Some(on_chunk.clone()),
+                                background_notifications: Some(notifications),
+                                runtime_events: if notice.is_empty() {
+                                    vec![]
+                                } else {
+                                    vec![notice]
+                                },
+                                ..Default::default()
+                            };
+                        }
+                        if !background.running() {
+                            return Ok(turn.text);
+                        }
+                    }
+                    event.wait().await;
+                };
+            }
         };
-        let execution = run.execute(request);
         tokio::pin!(execution);
         let mut channel_open = true;
         let result = loop {
@@ -683,9 +727,7 @@ impl PreparedHeadless {
         while let Ok(event) = receive.try_recv() {
             target.emit(event).await?;
         }
-        result
-            .map(|turn| turn.text)
-            .map_err(|e| ServerError::Execution(e.to_string()))
+        result.map_err(ServerError::Execution)
     }
 
     fn begin_close(&mut self) -> Shutdown {

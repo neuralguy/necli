@@ -87,6 +87,7 @@ pub struct RuntimeComposition {
     pub lifecycle: Arc<ApplicationLifecycle>,
     pub settings: Arc<dyn SettingsPort>,
     pub provider_bundle: ProviderServices,
+    pub provider_gateway: Arc<dyn ModelGateway>,
     pub permissions: Arc<PermissionSettingsAdapter>,
     pub user_prompts: Arc<FileUserPromptRepository>,
     pub routes: Arc<ModelRouteResolver>,
@@ -265,7 +266,7 @@ pub fn create_runtime_composition_with_session_observer(
         ))
     });
     let model_gateway = Arc::new(ApplicationModelGateway::new(
-        gateway,
+        gateway.clone(),
         {
             let make_invoker = make_invoker.clone();
             Arc::new(move |session| make_invoker(session, None))
@@ -335,6 +336,7 @@ pub fn create_runtime_composition_with_session_observer(
         lifecycle,
         settings,
         provider_bundle,
+        provider_gateway: gateway,
         permissions,
         user_prompts,
         routes,
