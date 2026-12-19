@@ -306,15 +306,16 @@ mod tests {
     #[test]
     fn replaces_running_program_only_after_successful_smoke_check() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("app");
-        fs::copy("/bin/cat", &path).unwrap();
+        let path = dir.path().join("sh");
+        fs::copy("/bin/sh", &path).unwrap();
         let mut running = Command::new(&path).stdin(Stdio::piped()).spawn().unwrap();
-        let bad = b"invalid";
+        let bad = b"#!/bin/sh\nexit 1\n";
         assert!(replace(&path, asset(bad).stage(dir.path(), &bad[..]).unwrap()).is_err());
-        assert_eq!(fs::read(&path).unwrap(), fs::read("/bin/cat").unwrap());
-        let new = fs::read("/bin/true").unwrap();
-        replace(&path, asset(&new).stage(dir.path(), &new[..]).unwrap()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), fs::read("/bin/sh").unwrap());
+        let new = b"#!/bin/sh\n[ \"$1\" = --help ]\n";
+        replace(&path, asset(new).stage(dir.path(), &new[..]).unwrap()).unwrap();
         assert_eq!(fs::read(&path).unwrap(), new);
+        assert!(running.try_wait().unwrap().is_none());
         assert!(running.wait().unwrap().success());
     }
 }
