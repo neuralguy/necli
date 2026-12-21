@@ -2,8 +2,8 @@ use crate::core::{
     models::{
         primitives::JsonMap,
         providers::{
-            AuthFlow, ModelConfigurationView, ProviderCapabilities, ProviderCommand,
-            ProviderTemplate, ProviderView, UsageSnapshot,
+            AuthFlow, LimitResetOutcome, ModelConfigurationView, ProviderCapabilities,
+            ProviderCommand, ProviderTemplate, ProviderView, UsageSnapshot,
         },
     },
     ports::providers::ProviderAdminPort,
@@ -133,6 +133,12 @@ impl ProviderService {
         force: bool,
     ) -> Result<UsageSnapshot, String> {
         self.admin.refresh_usage(provider_id, force).await
+    }
+    pub async fn available_resets(&self, provider_id: &str) -> Result<u64, String> {
+        self.admin.available_resets(provider_id).await
+    }
+    pub async fn reset_limits(&self, provider_id: &str) -> Result<LimitResetOutcome, String> {
+        self.admin.reset_limits(provider_id).await
     }
     pub fn subscribe_usage(
         &self,

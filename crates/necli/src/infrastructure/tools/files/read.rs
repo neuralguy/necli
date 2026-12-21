@@ -28,6 +28,7 @@ use std::{
     sync::LazyLock,
 };
 
+const DEFAULT_MAX_CHARS: usize = 100_000;
 const IMAGE_SUFFIXES: &[&str] = &[
     ".bmp", ".gif", ".ico", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp",
 ];
@@ -297,6 +298,7 @@ pub struct LineSlice {
     pub end: usize,
     pub total: usize,
     pub full_content: bool,
+    pub clipped: bool,
 }
 
 impl LineSlice {
@@ -307,15 +309,54 @@ impl LineSlice {
     }
 }
 
+fn append_line(
+    body: &mut String,
+    remaining: &mut usize,
+    line: &str,
+    number: Option<usize>,
+    newline: bool,
+    first: bool,
+) -> bool {
+    use std::fmt::Write;
+    let before = body.len();
+    if newline {
+        body.push('\n');
+    }
+    if let Some(number) = number {
+        write!(body, "{number}: ").unwrap();
+    }
+    let prefix = body.len() - before;
+    if prefix > *remaining {
+        body.truncate(before + *remaining);
+    } else {
+        let available = *remaining - prefix;
+        let count = line.chars().take(available.saturating_add(1)).count();
+        if count <= available {
+            body.push_str(line);
+            *remaining = available - count;
+            return true;
+        }
+        if first {
+            body.extend(line.chars().take(available));
+        }
+    }
+    if !first {
+        body.truncate(before);
+    }
+    false
+}
+
 pub fn slice_lines<R: BufRead>(
     source: R,
     offset: usize,
     limit: usize,
     numbering: Numbering,
     universal_newlines: bool,
+    max_chars: usize,
 ) -> Result<LineSlice, String> {
-    let end_limit = offset.saturating_add(limit);
-    use std::fmt::Write;
+    let mut end_limit = offset.saturating_add(limit);
+    let mut remaining = max_chars;
+    let mut clipped = false;
     let mut body = String::new();
     let mut total = 0;
     let preserve = numbering == Numbering::Partial && offset == 0;
@@ -324,21 +365,26 @@ pub fn slice_lines<R: BufRead>(
         if total <= offset || total > end_limit {
             return true;
         }
-        if preserve {
-            if universal_newlines && (line.ends_with('\r') || line.ends_with("\r\n")) {
-                body.push_str(line.trim_end_matches(['\r', '\n']));
-                body.push('\n');
+        let normalized;
+        let line =
+            if preserve && universal_newlines && (line.ends_with('\r') || line.ends_with("\r\n")) {
+                normalized = format!("{}\n", line.trim_end_matches(['\r', '\n']));
+                &normalized
             } else {
-                body.push_str(line);
-            }
-        } else {
-            if total > offset + 1 {
-                body.push('\n');
-            }
-            if numbering != Numbering::None {
-                write!(body, "{total}: ").unwrap();
-            }
-            body.push_str(line);
+                line
+            };
+        let number = (!preserve && numbering != Numbering::None).then_some(total);
+        let first = total == offset + 1;
+        if !append_line(
+            &mut body,
+            &mut remaining,
+            line,
+            number,
+            !preserve && !first,
+            first,
+        ) {
+            clipped = first;
+            end_limit = if first { total } else { total - 1 };
         }
         true
     })
@@ -350,6 +396,7 @@ pub fn slice_lines<R: BufRead>(
             end: 0,
             total: 0,
             full_content: true,
+            clipped: false,
         });
     }
     if offset >= total {
@@ -358,15 +405,24 @@ pub fn slice_lines<R: BufRead>(
         ));
     }
     let start = offset + 1;
-    let end = end_limit.min(total);
-    let full_content = offset == 0 && end == total;
+    let mut end = end_limit.min(total);
+    let full_content = offset == 0 && end == total && !clipped;
     if preserve && !full_content {
         let selected = std::mem::take(&mut body);
-        for (i, line) in split_keep_ends(&selected).enumerate() {
-            if i > 0 {
-                body.push('\n');
+        remaining = max_chars;
+        for (i, line) in split_keep_ends(&selected).take(end).enumerate() {
+            if !append_line(
+                &mut body,
+                &mut remaining,
+                line.trim_end_matches(is_eol),
+                Some(i + 1),
+                i > 0,
+                i == 0,
+            ) {
+                clipped = i == 0;
+                end = i.max(1);
+                break;
             }
-            write!(body, "{}: {}", i + 1, line.trim_end_matches(is_eol)).unwrap();
         }
     }
     Ok(LineSlice {
@@ -375,6 +431,7 @@ pub fn slice_lines<R: BufRead>(
         end,
         total,
         full_content,
+        clipped,
     })
 }
 
@@ -1067,7 +1124,10 @@ fn effect(path: &str, range: Option<(usize, usize)>) -> ResourceEffect {
     }
 }
 
-fn range_result(path: &str, command: &str, output: String, range: &LineSlice) -> ToolResult {
+fn range_result(path: &str, command: &str, mut output: String, range: &LineSlice) -> ToolResult {
+    if range.clipped {
+        output.push_str("\n[Line truncated. Increase max_chars to read the full line]");
+    }
     let count = range.line_count();
     ToolResult {
         name: "read".into(),
@@ -1092,6 +1152,7 @@ pub fn read_path(
     limit: usize,
     command: &str,
     display_path: &str,
+    max_chars: usize,
 ) -> ToolResult {
     if !path.exists() {
         logger.debug(&format!("read: file not found path={path_str}"));
@@ -1117,8 +1178,14 @@ pub fn read_path(
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let range = match slice_lines(Cursor::new(names), offset, limit, Numbering::Partial, false)
-        {
+        let range = match slice_lines(
+            Cursor::new(names),
+            offset,
+            limit,
+            Numbering::Partial,
+            false,
+            max_chars,
+        ) {
             Ok(range) => range,
             Err(e) => return error(command, format!("Read error: {e}")),
         };
@@ -1203,7 +1270,14 @@ pub fn read_path(
                 .map_err(|e| e.to_string())?;
             let value = SessionPayloads::new(root).materialize(session_id, &value)?;
             let encoded = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-            slice_lines(Cursor::new(encoded), 0, limit, Numbering::Partial, false)
+            slice_lines(
+                Cursor::new(encoded),
+                offset,
+                limit,
+                Numbering::Partial,
+                false,
+                max_chars,
+            )
         } else if EXTRACTORS.contains(&suffix.as_str()) {
             if matches!(suffix.as_str(), ".xlsx" | ".xlsm") {
                 file_format = "excel";
@@ -1214,10 +1288,24 @@ pub fn read_path(
             } else {
                 Numbering::Always
             };
-            slice_lines(Cursor::new(content), offset, limit, numbering, false)
+            slice_lines(
+                Cursor::new(content),
+                offset,
+                limit,
+                numbering,
+                false,
+                max_chars,
+            )
         } else {
             let file = File::open(path).map_err(|e| e.to_string())?;
-            slice_lines(BufReader::new(file), offset, limit, Numbering::Always, true)
+            slice_lines(
+                BufReader::new(file),
+                offset,
+                limit,
+                Numbering::Always,
+                true,
+                max_chars,
+            )
         }
     })();
     let range = match selection {
@@ -1277,6 +1365,10 @@ pub fn read(call: &ToolCall) -> Result<ToolResult, String> {
         limit,
         &call.command,
         &path.to_string_lossy(),
+        call.args
+            .get("max_chars")
+            .and_then(Value::as_u64)
+            .map_or(DEFAULT_MAX_CHARS, |n| n as usize),
     );
     super::terminal_file::note_completed_file(call, &result, &path);
     Ok(result)
@@ -1288,6 +1380,7 @@ pub static TOOL: LazyLock<RegisteredTool> = LazyLock::new(|| {
     input_schema:json!({"type":"object","properties":{
         "path":{"type":"string","description":"Absolute or working-directory-relative file or directory path"},
         "limit":{"type":"integer","minimum":1,"description":"Maximum lines to read","default":1000},
+        "max_chars":{"type":"integer","minimum":1,"description":"Maximum characters in the returned content, including line numbers and newlines","default":DEFAULT_MAX_CHARS},
         "offset":{"type":"integer","minimum":0,"description":"Number of lines to skip. Output line numbers start at 1","default":0}
     },"required":["path"],"additionalProperties":false}).as_object().unwrap().clone(),
     policy:ToolPolicy{allowed_modes:[AgentMode::Agent,AgentMode::Planning,AgentMode::Swarm].into_iter().collect(),
@@ -1306,7 +1399,15 @@ mod tests {
         let file = tmp.path().join("rows.txt");
         std::fs::write(&file, "first\nsecond\n").unwrap();
         for offset in [0, 1] {
-            let result = read_path(&file, "rows.txt", offset, 0, "read", "rows.txt");
+            let result = read_path(
+                &file,
+                "rows.txt",
+                offset,
+                0,
+                "read",
+                "rows.txt",
+                DEFAULT_MAX_CHARS,
+            );
             assert_eq!(result.status, "ok");
             assert_eq!(result.output, "Read file rows.txt, 0 lines of 2:\n");
             assert_eq!(result.data["line_count"], 0);
@@ -1321,6 +1422,7 @@ mod tests {
             2,
             Numbering::Always,
             true,
+            DEFAULT_MAX_CHARS,
         )
         .unwrap();
         assert_eq!(
@@ -1330,7 +1432,8 @@ mod tests {
                 start: 2,
                 end: 3,
                 total: 4,
-                full_content: false
+                full_content: false,
+                clipped: false
             }
         );
     }

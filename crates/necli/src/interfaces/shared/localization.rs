@@ -258,7 +258,7 @@ mod tests {
     use super::*;
     #[test]
     fn translation_tables_retain_equal_key_sets() {
-        const EXPECTED_KEYS: usize = 1_700;
+        const EXPECTED_KEYS: usize = 1_720;
         assert_eq!(EN.len(), EXPECTED_KEYS);
         assert_eq!(RU.len(), EXPECTED_KEYS);
         assert_eq!(EN_INDEX.len(), EN.len());

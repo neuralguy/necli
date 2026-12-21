@@ -102,6 +102,16 @@ pub fn create_chatgpt_plugin_with_usage(
         })
     }));
     let source = usage.clone();
+    plugin.available_resets = Some(Arc::new(move |id, proxy| {
+        let source = source.clone();
+        Box::pin(async move { source.available_resets(&id, &proxy).await })
+    }));
+    let source = usage.clone();
+    plugin.reset_limits = Some(Arc::new(move |id, proxy| {
+        let source = source.clone();
+        Box::pin(async move { source.reset_limits(&id, &proxy).await })
+    }));
+    let source = usage.clone();
     plugin.subscribe_usage = Some(Arc::new(move |id, listener| {
         source.subscribe_chatgpt_usage(id, listener)
     }));

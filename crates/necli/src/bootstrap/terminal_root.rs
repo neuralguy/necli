@@ -482,12 +482,8 @@ pub async fn run_terminal_invocation_with_session_observer(
                 settings: settings.clone(),
                 diagnostics: diagnostics.clone(),
             });
-        let update_check = {
-            let service = repositories.clone();
-            tokio::task::spawn_blocking(move || service.check())
-        };
         let probe = tokio::spawn(crate::interfaces::cli::commands::update_ui::startup_check(
-            Some(update_check), repositories, settings.clone(), actions.ui.clone(), diagnostics.clone()
+            repositories, settings.clone(), actions.ui.clone(), diagnostics.clone()
         ));
         let insights_tasks = Arc::new(crate::interfaces::cli::commands::menus::insights::InsightsTasks::default());
         let insight_actions = {

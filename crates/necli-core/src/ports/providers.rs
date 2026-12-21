@@ -1,6 +1,7 @@
 use crate::models::primitives::JsonMap;
 use crate::models::primitives::JsonValue;
 use crate::models::providers::AuthFlow;
+use crate::models::providers::LimitResetOutcome;
 use crate::models::providers::ModelConfigurationView;
 use crate::models::providers::ProviderCommand;
 use crate::models::providers::ProviderTemplate;
@@ -61,6 +62,18 @@ pub trait ProviderAdminPort: Send + Sync {
         provider_id: &'a str,
         force: bool,
     ) -> Pin<Box<dyn Future<Output = Result<UsageSnapshot, String>> + Send + 'a>>;
+    fn available_resets<'a>(
+        &'a self,
+        _provider_id: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, String>> + Send + 'a>> {
+        Box::pin(async { Ok(0) })
+    }
+    fn reset_limits<'a>(
+        &'a self,
+        _provider_id: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<LimitResetOutcome, String>> + Send + 'a>> {
+        Box::pin(async { Err("Limit resets are not supported".into()) })
+    }
     /// Subscribe to provider usage updates
     fn subscribe_usage(
         &self,

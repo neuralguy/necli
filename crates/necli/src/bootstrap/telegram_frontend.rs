@@ -12,7 +12,8 @@ use crate::{
         },
     },
     infrastructure::{
-        configuration::paths::BASE_DIR, persistence::telegram_pool::SqliteTelegramPool,
+        configuration::paths::BASE_DIR, desktop::DesktopAdapter,
+        persistence::telegram_pool::SqliteTelegramPool,
         providers::groq_transcription::transcribe_audio,
     },
     interfaces::telegram::{
@@ -316,9 +317,9 @@ pub(crate) fn compose_terminal_telegram(
         composition.user_prompts.clone(),
         TelegramFrontendOptions {
             pool: Some(pool),
+            desktop: Some(Arc::new(DesktopAdapter::new())),
             bot_factory,
             shell_processes: Some(composition.background.clone()),
-            ..Default::default()
         },
     );
     let _ = frontend.terminal_run.set(Arc::downgrade(&run));

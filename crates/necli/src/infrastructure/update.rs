@@ -3,7 +3,11 @@ use super::persistence::atomic::atomic_write_json;
 use crate::core::{
     model_mapper::truthy,
     models::{primitives::JsonMap, update::UpdateInfo},
-    ports::{diagnostics::DiagnosticSink, settings::SettingsPort, update::UpdateService},
+    ports::{
+        diagnostics::DiagnosticSink,
+        settings::SettingsPort,
+        update::{UpdateService, UPDATE_CHECK_TIMEOUT},
+    },
 };
 use serde_json::{json, Value};
 use std::{
@@ -11,7 +15,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use wait_timeout::ChildExt;
 pub struct RepositoryUpdateService {
@@ -25,12 +29,6 @@ pub struct CommandResult {
     pub returncode: i32,
     pub stdout: String,
     pub stderr: String,
-}
-fn time() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64()
 }
 fn read_output(mut reader: impl Read) -> io::Result<String> {
     let mut data = Vec::new();
@@ -121,37 +119,17 @@ impl RepositoryUpdateService {
         }
         JsonMap::new()
     }
-    fn save_state(&self, state: &JsonMap) {
-        if let Err(err) = atomic_write_json(&self.state_file, state) {
-            self.diagnose(
-                "repository.update.state_write_failed",
-                Some(("OSError", err.to_string())),
-            )
-        }
-    }
-    fn record_check(&self, state: &mut JsonMap) {
-        state.insert("last_check".into(), json!(time()));
-        self.save_state(state)
-    }
-    fn due(&self) -> Option<JsonMap> {
-        if !truthy(&self.settings.get("update_check_enabled", json!(true))) {
-            return None;
-        }
-        let state = self.load_state();
-        let last = state
-            .get("last_check")
-            .and_then(Value::as_f64)
-            .unwrap_or_default();
-        (time() - last >= Duration::from_hours(6).as_secs_f64()).then_some(state)
+    fn check_enabled(&self) -> bool {
+        truthy(&self.settings.get("update_check_enabled", json!(true)))
     }
     pub fn check_with(&self, mut git: impl FnMut(&[&str]) -> CommandResult) -> UpdateInfo {
         let mut info = UpdateInfo::default();
-        let Some(mut state) = self.due() else {
+        if !self.check_enabled() {
             return info;
-        };
+        }
+
         let probe = git(&["rev-parse", "--is-inside-work-tree"]);
         if probe.returncode != 0 || probe.stdout.trim() != "true" {
-            self.record_check(&mut state);
             return info;
         }
         let remote = git(&["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]);
@@ -163,13 +141,11 @@ impl RepositoryUpdateService {
             .unwrap_or("main")
             .to_owned();
         if git(&["fetch", "origin", &info.branch]).returncode != 0 {
-            self.record_check(&mut state);
             return info;
         }
         let head = git(&["rev-parse", "HEAD"]);
         let remote_ref = format!("origin/{}", info.branch);
         let remote = git(&["rev-parse", "--verify", &format!("{remote_ref}^{{commit}}")]);
-        self.record_check(&mut state);
         if head.returncode != 0 || remote.returncode != 0 {
             return info;
         }
@@ -262,14 +238,16 @@ impl RepositoryUpdateService {
 impl UpdateService for RepositoryUpdateService {
     fn check(&self) -> UpdateInfo {
         if super::persistence::settings_store::developer_checkout_dir().is_some() {
-            return self.check_with(|args| self.git(args, 20).unwrap_or_else(command_error));
+            return self.check_with(|args| {
+                self.git(args, UPDATE_CHECK_TIMEOUT.as_secs())
+                    .unwrap_or_else(command_error)
+            });
         }
-        let Some(mut state) = self.due() else {
+        if !self.check_enabled() {
             return UpdateInfo::default();
-        };
-        let result = binary::check();
-        self.record_check(&mut state);
-        result.unwrap_or_else(|error| {
+        }
+
+        binary::check().unwrap_or_else(|error| {
             log::warn!("Release check failed: {error}");
             UpdateInfo::default()
         })
@@ -284,9 +262,12 @@ impl UpdateService for RepositoryUpdateService {
                 != info.remote_sha
     }
     fn mark_skipped_until_next(&self, remote_sha: &str) {
-        let mut state = self.load_state();
-        state.insert("offered_sha".into(), json!(remote_sha));
-        self.save_state(&state)
+        if let Err(err) = atomic_write_json(&self.state_file, &json!({"offered_sha": remote_sha})) {
+            self.diagnose(
+                "repository.update.state_write_failed",
+                Some(("OSError", err.to_string())),
+            )
+        }
     }
     fn apply_update(&self, branch: &str) -> (bool, String) {
         if super::persistence::settings_store::developer_checkout_dir().is_none() {

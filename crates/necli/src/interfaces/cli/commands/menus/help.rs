@@ -476,7 +476,7 @@ const DESCRIPTIONS_RU: &[(&str, &str)] = &[
 ("/compress", "Сжать старую часть контекста для модели, не удаляя полную историю. Во время сохранения терминал принимает ввод, а агент ждёт"),
 ("/reflect", "Вывести полный промпт рефлексии в историю терминала и попросить модель найти полезные выводы из текущей сессии для AGENTS.md"),
 ("/mentor", "Включить режим наставника, выбрать его модель и автоматически проверять каждое завершённое задание до принятия результата"),
-("/api", "Открыть полноэкранный каталог провайдеров с поиском и столбцами Base URL, ключей, моделей и баланса. При добавлении провайдера модели загружаются автоматически, если его сервер отдаёт список. Ключ можно ввести сразу или пропустить для сервера без авторизации. Настроить адрес, формат запросов, ключи, модели, стриминг и кэширование промпта или подключить ChatGPT OAuth"),
+("/api", "Открыть полноэкранный каталог провайдеров с поиском и столбцами Base URL, ключей, моделей и баланса. При добавлении провайдера модели загружаются автоматически, если его сервер отдаёт список. Ключ можно ввести сразу или пропустить для сервера без авторизации. Настроить адрес, формат запросов, ключи, модели, стриминг и кэширование промпта или подключить ChatGPT OAuth. В карточке аккаунта можно проверить число доступных сбросов лимитов и использовать один после подтверждения"),
 ("/models", "Выбрать модель, закрепить её по Ctrl+P в группе Pinned без удаления из списка провайдера, обновить каталоги API или настроить роутеры с таймером, одновременными запросами или автоматическим выбором модели"),
 ("/autoprune", "Настроить автоматическую экономию контекста: повторные чтения файлов, старые результаты инструментов и сжатие истории"),
 ("/proxy", "Открыть настройку общего прокси, сразу установить HTTP или SOCKS URL либо отключить прокси командой /proxy off"),
@@ -502,7 +502,7 @@ const DESCRIPTIONS_RU: &[(&str, &str)] = &[
 ("/stats", "Открыть обзор расходов, контекста и использования токенов по агентам. Ходы и история оформлены как обзор, со сводкой и таблицей. Стрелки выбирают строку, p меняет период истории. Число после команды ограничивает историю последними N днями"),
 ("/insights", "Создать HTML-отчёт по сохранённым диалогам или открыть управление готовыми отчётами"),
 ("/copy", "Скопировать последние ответы ассистента в системный буфер обмена. Число после команды задаёт количество ответов"),
-("/tg", "Настроить Telegram-бота, проверить подключение и включить или отключить управление текущей сессией через Telegram. Ожидающее сообщение можно удалить из очереди кнопкой «Отменить» в ответе бота. Команда /export в боте отправляет историю текущей сессии файлом Markdown"),
+("/tg", "Настроить Telegram-бота, проверить подключение и включить или отключить управление текущей сессией через Telegram. Если бот подключён к терминалу, отправьте ему /control или нажмите «Управление» после /start, чтобы увидеть экран и управлять мышью и клавиатурой. Ожидающее сообщение можно удалить из очереди кнопкой «Отменить» в ответе бота. Команда /export в боте отправляет историю текущей сессии файлом Markdown"),
 ];
 
 const DESCRIPTIONS_EN: &[(&str, &str)] = &[
@@ -514,7 +514,7 @@ const DESCRIPTIONS_EN: &[(&str, &str)] = &[
 ("/compress", "Summarize old active context without deleting stored history. The terminal accepts input while the agent waits for the save"),
 ("/reflect", "Print the full reflection prompt to terminal scrollback, then analyze the current session and propose reusable project guidance for AGENTS.md"),
 ("/mentor", "Enable mentor mode, choose its model, and review every completed task automatically until accepted"),
-("/api", "Open the full-screen provider catalog with search and separate Base URL, key-count, model-count, and balance columns to configure endpoints, API formats, credentials, models, streaming, prompt caching, and multiple ChatGPT OAuth accounts"),
+("/api", "Open the full-screen provider catalog with search and separate Base URL, key-count, model-count, and balance columns to configure endpoints, API formats, credentials, models, streaming, prompt caching, and multiple ChatGPT OAuth accounts. Open an account to check available limit resets and confirm before using one"),
 ("/models", "Select a model, pin or unpin it with Ctrl+P in the Pinned group with the provider ID after its label while keeping it under its provider, refresh API catalogs, or configure router timers, simultaneous requests or automatic model selection once per user turn"),
 ("/autoprune", "Control repeated-read deduplication, old tool-result folding, context compaction, and history compression"),
 ("/proxy", "Open proxy settings, set an HTTP or SOCKS URL directly, or disable the proxy with /proxy off"),
@@ -540,7 +540,7 @@ const DESCRIPTIONS_EN: &[(&str, &str)] = &[
 ("/stats", "Open the responsive cost, context, and agent-usage overview. Turns and history share its summary and table layout. Use arrows to select rows and p to change the history period. Add a number to limit history to the latest N days"),
 ("/insights", "Generate an HTML report from saved conversations or manage existing reports"),
 ("/copy", "Copy recent assistant responses to the system clipboard. Add a number to choose how many"),
-("/tg", "Configure a Telegram bot, test the connection, and enable or disable remote session control. Waiting messages can be removed from the queue using Cancel in the bot's reply. Use /export in the bot to download the current session history as a Markdown file"),
+("/tg", "Configure a Telegram bot, test the connection, and enable or disable remote session control. When the bot is connected to the terminal, send /control or choose Control after /start to view the screen and use the mouse and keyboard. Waiting messages can be removed from the queue using Cancel in the bot's reply. Use /export in the bot to download the current session history as a Markdown file"),
 ];
 
 fn russian_sections(
@@ -642,7 +642,7 @@ item("/copy [N]", "Копирует последние N ответов асси
 ]),
 section("Настройка", &icon("menu_icons.settings"), "Провайдеры, модели, интерфейс и внешние подключения", vec![
 page("Провайдеры и модели", vec![
-item("/api", "Добавляет и редактирует API-провайдеры, их адреса, формат запросов, ключи и модели. Здесь же подключаются отдельные аккаунты ChatGPT через OAuth с переключением в /models"),
+item("/api", "Добавляет и редактирует API-провайдеры, их адреса, формат запросов, ключи и модели. Здесь же подключаются отдельные аккаунты ChatGPT через OAuth с переключением в /models. В карточке аккаунта можно проверить число сбросов лимитов и подтвердить сброс"),
 item("Несколько API-ключей", "Для одного провайдера можно хранить несколько ключей. У каждого настраиваются название, прокси, баланс и лимит RPM, а один ключ выбирается основным"),
 item("/models", "Выбирает активную модель среди включённых провайдеров. Внизу списка можно одновременно обновить каталоги всех API-провайдеров с добавлением новых моделей или заменой списка, а также настроить роутеры с таймером ответа и последовательными, одновременными запросами или автоматическим выбором модели через helper либо отдельную модель решений с подсказкой выбора. Последовательный режим начинает с последнего рабочего маршрута. Число кругов и пауза между ними настраиваются в карточке роутера. По умолчанию — один круг и пауза 2 секунды, если есть следующий круг. Значение 0 отключает паузу. Модель переключается сразу, даже если агент работает. Незавершённый запрос без запущенных инструментов повторяется на новой модели, а результаты уже запущенных инструментов передаются ей в следующем запросе"),
 item("/proxy", "Задаёт общий HTTP или SOCKS-прокси для API провайдеров и Telegram. Прокси отдельного ключа, если он указан, относится только к этому ключу"),
@@ -757,7 +757,7 @@ item("/copy [N]", "Copy the latest N assistant responses to the system clipboard
 ]),
 section("Settings", &icon("menu_icons.settings"), "Providers, models, interface options, and integrations", vec![
 page("Providers and models", vec![
-item("/api", "Manage provider endpoints, API formats, credentials, models, streaming, prompt caching, and separate ChatGPT OAuth accounts selectable in /models. Adding a provider imports available models automatically. Enter its API key or skip it for an endpoint that does not require authentication"),
+item("/api", "Manage provider endpoints, API formats, credentials, models, streaming, prompt caching, and separate ChatGPT OAuth accounts selectable in /models. Open an account to check available limit resets and confirm before using one. Adding a provider imports available models automatically. Enter its API key or skip it for an endpoint that does not require authentication"),
 item("Multiple credentials", "Give each credential a name, proxy, balance, and RPM limit, then choose the primary credential"),
 item("/models", "Select the active model, refresh API catalogs, and configure routers with response timers, sequential or simultaneous requests, or automatic selection using a helper or separate decision model with optional routing guidance. Sequential mode starts with the last working route. Set the maximum number of passes and the pause between them in the router details. The defaults are one pass and a two-second pause if another pass remains. Set the pause to 0 to skip it. The selection takes effect immediately, even during an active turn. An unfinished request without started tools restarts on the new model. Results from tools that already started are sent to the new model in the next request"),
 item("/proxy", "Set the global HTTP or SOCKS proxy for provider and Telegram API requests"),

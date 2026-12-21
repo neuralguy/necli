@@ -35,7 +35,7 @@ Start a session in your project directory with `necli cli`.
 
 On Windows, use Windows Terminal for full-window theme previews in `/ui`. On exit, the background and cursor return to the terminal profile colors. In other Windows consoles, the theme background is limited to the interface area.
 
-Installed Linux and Windows x86-64 executables check GitHub for a newer stable release at interactive startup, at most once every six hours per profile. Choose Update now, Skip or Skip until next version. Set `update_check_enabled` to `false` in `config.json` to disable checks.
+Installed Linux and Windows x86-64 executables check GitHub for a newer stable release in the background on every interactive startup. The check has a 20-second timeout and does not delay input or exit. The update prompt waits for an idle terminal. Choose Update now, Skip to be reminded at the next startup, or Skip until next version. Set `update_check_enabled` to `false` in `config.json` to disable checks.
 
 After confirmation, the updater tries a Zstandard delta for the exact installed file. If unavailable or invalid, it downloads the full executable. It checks the size and SHA-256 against GitHub release metadata and runs `--help` before replacing the file. The installation directory must be writable. Restart the CLI to use the new version. Cargo build directories use Git updates instead.
 
@@ -113,7 +113,7 @@ Replace uppercase placeholders with your saved provider, model or session identi
 
 `/new` saves the current conversation and starts a clean one. `/branch` creates an independent copy to explore another approach. `/sessions` searches titles; **Ctrl+A** switches project scope, **Ctrl+P** pins a session, **Ctrl+R** renames it and **Ctrl+D** twice deletes it. Startup cleanup removes sessions older than 14 days, except pinned sessions and the 100 most recent. Pin important sessions to keep them longer.
 
-`/compress` summarizes earlier context for the model without replacing the complete saved history. `/autoprune` controls repeated reads, older tool results and automatic compression. When `compress_history` is available, the next model request at 200,000 active context tokens and each additional 50,000 carries a private reminder to finish the current task first and consider compression only if substantial work remains. `/copy 2` copies the last two assistant replies. `/export` copies the conversation as Markdown, including tool inputs and outputs. `/stats` shows usage and cost; `/insights` generates a local HTML report.
+`/compress` summarizes earlier context for the model without replacing the complete saved history. `/autoprune` controls repeated reads, older tool results and automatic compression. When `compress_history` is available, the next model request at 100,000 active context tokens and each additional 50,000 carries a private reminder to finish the current task first and consider compression only if substantial work remains. `/copy 2` copies the last two assistant replies. `/export` copies the conversation as Markdown, including tool inputs and outputs. `/stats` shows usage and cost; `/insights` generates a local HTML report.
 
 ### Appearance
 
@@ -122,6 +122,8 @@ Use `/lang` for language, `/ui` for theme, notifications and patch display, and 
 ## Providers and routing
 
 Open `/api` to add an endpoint or sign in with ChatGPT. Enter a key if the endpoint requires one. NeCLI imports models when the provider exposes a catalog. Open `/models` to refresh it, select a model or define a router.
+
+Opening a connected ChatGPT OAuth account in `/api` checks how many limit resets are available. When the count is positive, select **Reset limits** and confirm to use one reset for that account. The default choice is **No**.
 
 | Strategy | Behavior |
 | --- | --- |
@@ -136,6 +138,8 @@ Use `/helpers` for auxiliary models and service keys, `/params` for generation s
 Use `/web` to set the search order and add, replace or remove API keys in the active profile. In Source order, select a source and choose Move up or Move down. Each move is saved immediately. The default order is Exa MCP (key optional), Tavily (skipped without a key), then free web parsers (Yandex and DuckDuckGo, then Bing and Yahoo). The next source receives the query only if the previous sources fail or return too few unique links. Exa uses https://mcp.exa.ai/mcp without separate `/mcp` setup. A saved Exa key is sent in the `x-api-key` header. Keyless access is rate-limited. Changing the order or keys takes effect on the next search.
 
 `/tools` controls the tools available to the agent. `/permissions` manages decisions for actions such as file writes and shell commands. `/sandbox` limits accessible directories. Approving an action does not expand the directory list. Restricted shell execution requires Linux with Bubblewrap.
+
+Terminal confirmations preview the proposed file content, replacements, shell command or other tool parameters. Use PgUp/PgDn to scroll and Tab to expand the preview or return to the choices. Expanded previews do not accept decisions. Overwrites compare against a snapshot of the existing regular UTF-8 file up to 1 MiB when available. Only a one-time approval is limited to the displayed call. Longer approvals cover all calls to that tool within the chosen scope.
 
 For unattended use, configure narrow permissions in the same profile first. A server request cannot answer an interactive confirmation. `--allow-all` skips tool confirmations for the invocation; use it only in a workspace where that is intended.
 
@@ -159,6 +163,8 @@ Source workflows require `rustc` on an absolute PATH entry or an absolute `NECLI
 Approval applies to the selected snapshot. Native workflow code runs with your OS permissions. Use isolated workspaces for implementations when you want to review the combined change before publication. Shared workspace edits are not rolled back automatically. Identical runs can reuse completed tasks; changing the workflow bytes starts a new cache generation.
 
 In the CLI, an open workflow panel stays on screen after the run ends. Press **Esc** or **q** to return from worker details to the overview, then press again to close the panel.
+
+In Telegram, the workflow overview shows the name, elapsed time and token totals for the whole run. Workers are grouped by phase with elapsed time, status and token counts. Select a worker by number for details.
 
 See the [workflow SDK](crates/necli/src/workflow.rs) for task dependencies, result schemas, compilation and publication.
 
@@ -225,7 +231,9 @@ Read server-sent events as `event:` and JSON `data:` lines separated by blank li
 
 ## Telegram
 
-Open `/tg` in the terminal, add a bot token and authorize the intended chat IDs. Connect the bot to follow the current terminal session. Use `/menu` in Telegram for controls. A configured bot can also run without the terminal interface:
+Open `/tg` in the terminal, add a bot token and authorize the intended chat IDs. Connect the bot to follow the current terminal session. In Telegram, send `/start` and choose **Control**, or send `/control` to view the screen and use the mouse and keyboard. In a private topic, `/menu` also opens the controls. Desktop control is available only while the bot is connected to the terminal.
+
+A configured bot can also run without the terminal interface:
 
 ```sh
 necli tg --workdir .

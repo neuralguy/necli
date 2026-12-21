@@ -1,6 +1,6 @@
 use super::base::{duration, normalize_proxy_url};
 use crate::core::{
-    model_mapper::{value_text, truthy},
+    model_mapper::{truthy, value_text},
     models::{decisions::*, primitives::JsonMap},
     ports::{
         decisions::{DecisionService, SUBQ_API_KEY_SETTING},
@@ -174,13 +174,27 @@ pub type SubQTransport = Arc<
 pub struct SubQDecisionService {
     settings: Arc<dyn SettingsPort>,
     transport: Option<SubQTransport>,
+    client: parking_lot::Mutex<Option<(String, reqwest::Client)>>,
+    private: bool,
+    retry_transient: bool,
 }
 impl SubQDecisionService {
     pub fn new(settings: Arc<dyn SettingsPort>) -> Self {
         Self {
             settings,
             transport: None,
+            client: parking_lot::Mutex::new(None),
+            private: false,
+            retry_transient: false,
         }
+    }
+    pub fn without_storage(mut self) -> Self {
+        self.private = true;
+        self
+    }
+    pub fn retry_transient_once(mut self) -> Self {
+        self.retry_transient = true;
+        self
     }
     pub fn with_transport(mut self, transport: SubQTransport) -> Self {
         self.transport = Some(transport);
@@ -241,22 +255,35 @@ impl DecisionService for SubQDecisionService {
                     None,
                 ));
             }
-            let payload = Self::payload(&state, &questions, &images);
+            let mut payload = Self::payload(&state, &questions, &images);
+            if self.private {
+                payload["store"] = false.into();
+            }
             let proxy = normalize_proxy_url(&self.setting("proxy"))
                 .map_err(|_| DecisionError::new("Could not send SubQ decision request", None))?;
             let options = SubQTransportOptions {
                 timeout: duration(60.),
                 proxy,
             };
-            let mut builder = reqwest::Client::builder()
-                .no_proxy()
-                .timeout(options.timeout)
-                .redirect(reqwest::redirect::Policy::none());
-            if !options.proxy.is_empty() {
-                builder = builder
-                    .proxy(reqwest::Proxy::all(options.proxy.as_str()).map_err(transport_error)?);
-            }
-            let client = builder.build().map_err(transport_error)?;
+            let client = {
+                let mut cached = self.client.lock();
+                if let Some((_, client)) = cached.as_ref().filter(|(p, _)| p == &options.proxy) {
+                    client.clone()
+                } else {
+                    let mut builder = reqwest::Client::builder()
+                        .no_proxy()
+                        .timeout(options.timeout)
+                        .redirect(reqwest::redirect::Policy::none());
+                    if !options.proxy.is_empty() {
+                        builder = builder.proxy(
+                            reqwest::Proxy::all(options.proxy.as_str()).map_err(transport_error)?,
+                        );
+                    }
+                    let client = builder.build().map_err(transport_error)?;
+                    *cached = Some((options.proxy.clone(), client.clone()));
+                    client
+                }
+            };
             let request = client
                 .post("https://api.subq.ai/v1/systemone")
                 .bearer_auth(key)
@@ -278,7 +305,25 @@ impl DecisionService for SubQDecisionService {
                 check_status(response.status)?;
                 serde_json::from_slice(&response.body)
             } else {
-                let response = client.execute(request).await.map_err(transport_error)?;
+                let retry = self.retry_transient.then(|| request.try_clone()).flatten();
+                let mut response = client.execute(request).await.map_err(transport_error)?;
+                if let Some(retry) = retry {
+                    let delay = match response.status().as_u16() {
+                        429 => response
+                            .headers()
+                            .get(reqwest::header::RETRY_AFTER)
+                            .and_then(|value| value.to_str().ok())
+                            .and_then(|value| value.parse::<u64>().ok())
+                            .filter(|seconds| *seconds <= 60)
+                            .map(std::time::Duration::from_secs),
+                        500..=599 => Some(std::time::Duration::from_millis(300)),
+                        _ => None,
+                    };
+                    if let Some(delay) = delay {
+                        tokio::time::sleep(delay).await;
+                        response = client.execute(retry).await.map_err(transport_error)?;
+                    }
+                }
                 check_status(response.status().as_u16())?;
                 let bytes = response.bytes().await.map_err(transport_error)?;
                 serde_json::from_slice(&bytes)

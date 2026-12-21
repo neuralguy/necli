@@ -110,7 +110,7 @@ pub fn _archived_task(
                     {
                         completion_saved = true
                     }
-                    if !matches!(result.name.as_str(), "finish" | "compress_history") {
+                    if result.name != "finish" {
                         tools.push((call, result))
                     }
                 }

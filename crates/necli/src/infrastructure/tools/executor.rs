@@ -322,7 +322,8 @@ impl RegistryToolExecutor {
                     .push(format!("Snapshot SHA-256: {}", snapshot.sha256()));
             }
             let (allowed, reason) = if let Some(policy) = &self.permission_policy {
-                let decision = policy.try_decide(request).await?;
+                let decision =
+                    use_working_dir_async(working_directory, policy.try_decide(request)).await?;
                 (decision.allowed, decision.reason)
             } else {
                 (false, "Tool execution denied".into())

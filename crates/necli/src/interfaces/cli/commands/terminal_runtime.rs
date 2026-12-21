@@ -135,58 +135,19 @@ pub(crate) async fn run_terminal_with_startup(
         hooks,
     );
     let _ = display_owner.set(queue.downgrade());
-    // Theme changes redraw the existing session without toggling Ctrl+O
-    // expansion, starting another turn or persisting a second history.
-    shell.on_theme_change = Some(Arc::new({
+    shell.on_new_session_welcome = Some(Arc::new({
         let state = state.clone();
-        let queue = queue.downgrade();
         let updates = updates.clone();
-        move |meta, new_session| {
+        move |meta| {
             use super::helpers::{send_welcome, Welcome};
-            use crate::interfaces::cli::ui::agent::replay::build_session_render_store_with_time;
 
             let run = &state.slash_state.run;
             let Some(session) = run.session() else {
-                return Ok(());
+                return;
             };
             let model = run.model();
             let directory = run.working_directory();
             let api = state.settings.get("active_api", "".into());
-            let presenter = if !new_session && queue.upgrade().is_some_and(|queue| queue.busy()) {
-                state
-                    .slash_state
-                    .active_preview
-                    .lock()
-                    .as_ref()
-                    .and_then(std::sync::Weak::upgrade)
-            } else {
-                None
-            };
-            let mut store = if new_session {
-                Default::default()
-            } else {
-                build_session_render_store_with_time(&session.lock(), 0, terminal_started)?
-            };
-            let replay = if let Some(presenter) = &presenter {
-                let (committed, guard) = presenter.begin_stream_replay()?;
-                store.items.extend(committed.items);
-                Some(guard)
-            } else {
-                None
-            };
-            let expanded = state
-                .slash_state
-                .expanded_preview
-                .load(std::sync::atomic::Ordering::Acquire);
-            let width = crate::interfaces::cli::ui::terminal::term_size().0 as usize;
-            let blocks = if store.is_empty() {
-                Vec::new()
-            } else {
-                state.preview_replay_owned(&store, expanded, width)
-            };
-            if !new_session {
-                let _ = updates.send(ShellUpdate::ReplaceTranscript(Vec::new()));
-            }
             send_welcome(
                 &Welcome {
                     model: if model.display_name.is_empty() {
@@ -203,19 +164,8 @@ pub(crate) async fn run_terminal_with_startup(
                 },
                 state.settings.as_ref(),
                 &updates,
-                !new_session,
+                false,
             );
-            if !new_session {
-                let _ = updates.send(ShellUpdate::EnsureStaticBlank);
-            }
-            for block in blocks {
-                let _ = updates.send(ShellUpdate::append_history_block(block));
-            }
-            drop(replay);
-            if let Some(presenter) = presenter {
-                presenter.refresh_preview();
-            }
-            Ok(())
         }
     }));
     shell.on_welcome_refresh = Some(Arc::new({

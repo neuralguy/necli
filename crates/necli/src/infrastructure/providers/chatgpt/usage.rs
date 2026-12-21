@@ -9,11 +9,15 @@ use super::{
 };
 use crate::core::{
     model_mapper::truthy,
-    models::{primitives::JsonMap, provider_definitions::ApiProviderDefinition, usage::int_value},
+    models::{
+        primitives::JsonMap, provider_definitions::ApiProviderDefinition,
+        providers::LimitResetOutcome, usage::int_value,
+    },
 };
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use indexmap::IndexMap;
 use parking_lot::Mutex;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -236,11 +240,16 @@ impl ChatGPTUsage {
             }
         }
     }
-    async fn fetch(
+    async fn request(
         &self,
         id: &str,
         proxy: &str,
-    ) -> Result<Option<(CredentialTag, JsonMap)>, String> {
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(CredentialTag, Value), String> {
+        let url = reqwest::Url::parse(&self.url)
+            .and_then(|url| url.join(path))
+            .map_err(|e| e.to_string())?;
         let proxy = normalize_proxy_url(proxy)?;
         let mut builder = reqwest::Client::builder()
             .no_proxy()
@@ -251,34 +260,69 @@ impl ChatGPTUsage {
             builder = builder.proxy(reqwest::Proxy::all(&proxy).map_err(|e| e.to_string())?);
         }
         let client = builder.build().map_err(|e| e.to_string())?;
-        for refresh in [false, true] {
+        let mut refresh = false;
+        loop {
             let (token, account) = self
                 .auth
                 .get_chatgpt_access(id, refresh, &proxy)
                 .await
                 .map_err(|e| e.to_string())?;
             let credential = tag(&token, &account);
-            let mut request = client
-                .get(&self.url)
-                .bearer_auth(token)
-                .header("Accept", "application/json")
-                .header("Originator", "necli")
-                .header("User-Agent", "necli/1.0");
+            let mut request = match &body {
+                Some(body) => client.post(url.clone()).json(body),
+                None => client.get(url.clone()),
+            }
+            .bearer_auth(token)
+            .header("Accept", "application/json")
+            .header("Originator", "necli")
+            .header("User-Agent", "necli/1.0");
             if !account.is_empty() {
                 request = request.header("ChatGPT-Account-Id", account);
             }
             let response = request.send().await.map_err(|e| e.to_string())?;
             if !refresh && response.status() == 401 {
+                refresh = true;
                 continue;
             }
             if !response.status().is_success() {
                 return Err(format!("HTTP {}", response.status()));
             }
             let data = response.json::<Value>().await.map_err(|e| e.to_string())?;
-            return Ok(parse_chatgpt_weekly_usage(&data).map(|values| (credential, values)));
+            return Ok((credential, data));
         }
-        Ok(None)
     }
+
+    pub(in super::super) async fn available_resets(
+        &self,
+        id: &str,
+        proxy: &str,
+    ) -> Result<u64, String> {
+        let (_, data) = self
+            .request(id, proxy, "rate-limit-reset-credits", None)
+            .await?;
+        data["available_count"]
+            .as_u64()
+            .ok_or_else(|| "Invalid reset credit count".into())
+    }
+
+    pub(in super::super) async fn reset_limits(
+        &self,
+        id: &str,
+        proxy: &str,
+    ) -> Result<LimitResetOutcome, String> {
+        let body = json!({"redeem_request_id": uuid::Uuid::new_v4()});
+        let (_, data) = self
+            .request(id, proxy, "rate-limit-reset-credits/consume", Some(body))
+            .await?;
+        let outcome = LimitResetOutcome::deserialize(&data["code"]).map_err(|e| e.to_string())?;
+        if outcome == LimitResetOutcome::Reset {
+            let _lock = self.refresh_lock.lock().await;
+            self.clear_chatgpt_usage_cache(id);
+            self.fetch_usage(id, proxy).await;
+        }
+        Ok(outcome)
+    }
+
     pub async fn refresh_chatgpt_usage(
         &self,
         id: &str,
@@ -296,14 +340,20 @@ impl ChatGPTUsage {
         {
             return Some(snapshot);
         }
-        match self.fetch(id, proxy).await {
-            Ok(Some((credential, snapshot))) if self.credential_tag(id) == Some(credential) => {
-                self.store_snapshot(id, snapshot, Some(credential));
+        self.fetch_usage(id, proxy).await;
+        self.cached(id, None, true, false)
+    }
+
+    async fn fetch_usage(&self, id: &str, proxy: &str) {
+        match self.request(id, proxy, "", None).await {
+            Ok((credential, data)) if self.credential_tag(id) == Some(credential) => {
+                if let Some(snapshot) = parse_chatgpt_weekly_usage(&data) {
+                    self.store_snapshot(id, snapshot, Some(credential));
+                }
             }
             Ok(_) => (),
             Err(e) => log::debug!("ChatGPT usage refresh failed: {e}"),
         }
-        self.cached(id, None, true, false)
     }
     pub fn cache_snapshot(&self, id: &str, snapshot: JsonMap) {
         self.store_snapshot(id, snapshot, self.credential_tag(id));

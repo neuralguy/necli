@@ -45,6 +45,32 @@ pub struct ShellCommands {
     pub settings: Arc<dyn SettingsPort>,
     pub updates: mpsc::UnboundedSender<ShellUpdate>,
 }
+impl ShellCommands {
+    fn request_choice(
+        &self,
+        title: String,
+        subtitle: String,
+        items: Vec<MenuItem>,
+        selected: usize,
+        search: bool,
+        present: fn(ChoiceRequest) -> ShellUpdate,
+    ) -> BoxFuture<'_, Option<usize>> {
+        Box::pin(async move {
+            let (response, receive) = oneshot::channel();
+            self.updates
+                .send(present(ChoiceRequest {
+                    title,
+                    subtitle,
+                    items,
+                    selected,
+                    search,
+                    response,
+                }))
+                .ok()?;
+            receive.await.ok().flatten()
+        })
+    }
+}
 impl CommandUi for ShellCommands {
     fn print_static(&self, text: String) {
         let _ = self.updates.send(ShellUpdate::Append(text));
@@ -68,20 +94,28 @@ impl CommandUi for ShellCommands {
         selected: usize,
         search: bool,
     ) -> BoxFuture<'_, Option<usize>> {
-        Box::pin(async move {
-            let (response, receive) = oneshot::channel();
-            self.updates
-                .send(ShellUpdate::Choice(ChoiceRequest {
-                    title,
-                    subtitle,
-                    items,
-                    selected,
-                    search,
-                    response,
-                }))
-                .ok()?;
-            receive.await.ok().flatten()
-        })
+        self.request_choice(
+            title,
+            subtitle,
+            items,
+            selected,
+            search,
+            ShellUpdate::Choice,
+        )
+    }
+    fn choose_when_idle(
+        &self,
+        title: String,
+        items: Vec<MenuItem>,
+    ) -> BoxFuture<'_, Option<usize>> {
+        self.request_choice(
+            title,
+            String::new(),
+            items,
+            0,
+            false,
+            ShellUpdate::IdleChoice,
+        )
     }
     fn choose_local(
         &self,

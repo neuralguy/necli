@@ -38,6 +38,7 @@ pub fn tool_emoji(tool_name: &str, call: Option<&ToolCall>) -> &'static str {
         return "🔌";
     }
     match tool_name {
+        "compress_history" => "🗜️",
         "poll" => "📊",
         "shell" => "💻",
         "read" => "🔎",
@@ -239,10 +240,10 @@ pub fn task_tool_entry(
     l: Option<&Localization<'_>>,
 ) -> String {
     let emoji = tool_emoji(&result.name, call);
-    let details = if result.name == "plan" {
-        first(&result.output).into()
-    } else {
-        call.map(|c| _summarize_call_args(c, l)).unwrap_or_default()
+    let details = match result.name.as_str() {
+        "compress_history" => tr(l, "tgm.tool_compress_history", json!({})),
+        "plan" => first(&result.output).into(),
+        _ => call.map(|c| _summarize_call_args(c, l)).unwrap_or_default(),
     };
     let stats = if result.status == "ok" {
         line_stats(result, l)
@@ -411,6 +412,22 @@ pub fn format_provider_status(
         balance.as_f64().ok_or("Balance is not numeric")?
     ))
 }
+pub(super) fn token_counts(input: i64, cache: i64, output: i64, separator: &str) -> String {
+    [("♻️", cache), ("⬆️", input - cache), ("⬇️", output)]
+        .into_iter()
+        .map(|(icon, count)| {
+            let value = format_tokens(count);
+            if let Some(number) = value.strip_suffix('M') {
+                let number = number.trim_end_matches('0').trim_end_matches('.');
+                format!("{icon}{number}M")
+            } else {
+                format!("{icon}{}", value.replace(".0K", "K"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn format_task_status(
     header: &str,
@@ -427,22 +444,7 @@ pub fn format_task_status(
     failed_tools: i64,
     agent_messages: Option<&IndexMap<usize, Vec<String>>>,
 ) -> String {
-    let tokens = [
-        ("♻️", cache_tokens),
-        ("⬆️", input_tokens - cache_tokens),
-        ("⬇️", output_tokens),
-    ]
-    .iter()
-    .map(|(icon, count)| {
-        format!(
-            "{icon}{}",
-            format_tokens(*count)
-                .replace(".0K", "K")
-                .replace(".00M", "M")
-        )
-    })
-    .collect::<Vec<_>>()
-    .join(" · ");
+    let tokens = token_counts(input_tokens, cache_tokens, output_tokens, " · ");
     let label = |key: &str| tr(Some(l), key, json!({}));
     let title = if provider_status.is_empty() {
         header.into()

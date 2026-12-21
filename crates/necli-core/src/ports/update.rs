@@ -1,8 +1,11 @@
 use crate::models::update::UpdateInfo;
+use std::time::Duration;
+
+pub const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Own update state, remote revision checks and explicit user actions.
 pub trait UpdateService: Send + Sync {
-    /// Check the remote when the configured interval has elapsed.
+    /// Check the remote on each interactive startup unless disabled
     fn check(&self) -> UpdateInfo;
     /// Decide whether the remote revision should be shown to this user.
     fn should_prompt(&self, info: &UpdateInfo) -> bool;

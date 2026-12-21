@@ -2378,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "necli"
-version = "4.0.2"
+version = "4.1.0"
 dependencies = [
  "arboard",
  "async-stream",
@@ -2455,7 +2455,7 @@ dependencies = [
 
 [[package]]
 name = "necli-core"
-version = "4.0.2"
+version = "4.1.0"
 dependencies = [
  "chrono",
  "futures-core",

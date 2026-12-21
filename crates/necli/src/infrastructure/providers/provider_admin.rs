@@ -391,6 +391,25 @@ impl ProviderAdminPort for ProviderAdminAdapter {
             self.try_get_usage(id)
         })
     }
+    fn available_resets<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<u64, String>> {
+        Box::pin(async move {
+            let (d, plugin) = self.lookup(id)?;
+            let Some(available) = &plugin.available_resets else {
+                return Ok(0);
+            };
+            available(id.into(), self.registry.effective_proxy(&d)).await
+        })
+    }
+    fn reset_limits<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<LimitResetOutcome, String>> {
+        Box::pin(async move {
+            let (d, plugin) = self.lookup(id)?;
+            let reset = plugin
+                .reset_limits
+                .as_ref()
+                .ok_or("Limit resets are not supported")?;
+            reset(id.into(), self.registry.effective_proxy(&d)).await
+        })
+    }
     fn subscribe_usage(
         &self,
         id: &str,

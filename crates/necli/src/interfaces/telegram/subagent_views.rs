@@ -1,5 +1,5 @@
 use super::{
-    event_mirror::{format_task_status, tr},
+    event_mirror::{format_task_status, token_counts, tr},
     keyboards::{label, Rows},
     projection::{TelegramProjection, TelegramSubagentBuffer, TelegramSubagentRun},
     view_helpers::{clip, escape_html},
@@ -158,18 +158,73 @@ impl SubagentView {
         }
         Ok(summary)
     }
+    fn render_workflow(&self, run: &TelegramSubagentRun, l: &Localization<'_>) -> String {
+        let mut chars = run.name.chars();
+        let name = match chars.next() {
+            Some(first) => _excerpt(&format!("{}{}", first.to_uppercase(), chars.as_str()), 100),
+            None => label(l, "tgm.sub_workflow"),
+        };
+        let duration = |seconds| l.format_duration(seconds, false, false);
+        let tokens = |input, cache, output| token_counts(input, cache, output, "  ");
+        let sum = |f: fn(&TelegramSubagentBuffer) -> i64| run.buffers.iter().map(f).sum();
+        let mut lines = vec![format!(
+            "<b>{name}</b> · {} · {}",
+            duration(run.elapsed()),
+            tokens(
+                sum(|b| b.input_tokens),
+                sum(|b| b.cache_read_tokens),
+                sum(|b| b.output_tokens),
+            )
+        )];
+        if !run.error.is_empty() {
+            lines.push(format!("<b>{}</b>", _excerpt(&run.error, 240)));
+        } else if !run.running() {
+            lines.push(label(l, &format!("tgm.sub_run_{}", run.status)));
+        }
+
+        let mut previous = None;
+        for worker in run
+            .buffers
+            .iter()
+            .skip(self.page * Self::PAGE_SIZE)
+            .take(Self::PAGE_SIZE)
+        {
+            let index = worker.phase_index;
+            if previous != Some(index) {
+                let mut title = format!("{} {index}", label(l, "tgm.sub_phase"));
+                if let Some(phase) = run.phases.get(&index) {
+                    title.push_str(&format!(" · {}", duration(phase.elapsed())));
+                }
+                lines.push(format!("\n<b>{title}:</b>"));
+                previous = Some(index);
+            }
+            let status = match worker.status.as_str() {
+                "done" => "✅",
+                "error" | "cancelled" | "skipped" => "❌",
+                _ => "🛠️",
+            };
+            lines.push(format!(
+                "{}. {status} <b>{}</b> · {} · {}",
+                worker.index + 1,
+                _excerpt(&worker.label, 45),
+                tokens(
+                    worker.input_tokens,
+                    worker.cache_read_tokens,
+                    worker.output_tokens
+                ),
+                duration(worker.duration())
+            ));
+        }
+        lines.join("\n")
+    }
     fn _render_overview(&self, run: &TelegramSubagentRun) -> String {
         let buffers = &run.buffers;
         let l = Localization::new(&*self.settings);
         let t = |key: &str| label(&l, key);
-        let mut header = format!(
-            "<b>{}</b>",
-            t(if run.phased {
-                "tgm.sub_workflow"
-            } else {
-                "tgm.sub_group"
-            })
-        );
+        if run.phased {
+            return self.render_workflow(run, &l);
+        }
+        let mut header = format!("<b>{}</b>", t("tgm.sub_group"));
         if !run.name.is_empty() {
             header.push_str(&format!(" · {}", _excerpt(&run.name, 100)))
         }
@@ -193,34 +248,6 @@ impl SubagentView {
                 " · {}",
                 tr(Some(&l), "tgm.sub_failed", json!({"count":failed}))
             ))
-        }
-        if run.phased {
-            header.push_str(&format!(
-                "\n{}",
-                tr(
-                    Some(&l),
-                    "tgm.sub_phases",
-                    json!({"count":run.phases.len()})
-                )
-            ));
-            for (&index, name) in run.phases.iter().skip(run.phases.len().saturating_sub(5)) {
-                let phase = buffers
-                    .iter()
-                    .filter(|b| b.phase_index == index)
-                    .collect::<Vec<_>>();
-                let mut phase_label = format!("{} {index}", t("tgm.sub_phase"));
-                if run.active_phase == Some(index) {
-                    phase_label = format!("<b>{phase_label}</b>")
-                }
-                header.push_str(&format!(
-                    "\n{phase_label}: {} · {}/{} · {}: {}",
-                    _excerpt(name, 75),
-                    phase.iter().filter(|b| b.terminal()).count(),
-                    phase.len(),
-                    t("tgm.st_calls"),
-                    phase.iter().map(|b| b.call_count).sum::<i64>()
-                ));
-            }
         }
         if !run.error.is_empty() {
             header.push_str(&format!("\n<b>{}</b>", _excerpt(&run.error, 240)))

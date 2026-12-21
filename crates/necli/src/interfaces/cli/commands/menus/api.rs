@@ -1,7 +1,7 @@
 //! API provider catalog, credentials, model metadata and discovery.
 use super::{
     super::definitions::contracts::{CommandUi, MenuItem, SlashResult, TextValidator},
-    _style::{confirm_delete, facts_line},
+    _style::{confirm_delete, confirm_reset, facts_line},
 };
 use crate::{
     application::{frontend::runtime::FrontendRuntimeService, providers::service::ProviderService},
@@ -11,8 +11,8 @@ use crate::{
             constants::DEFAULT_CONTEXT_LIMIT,
             primitives::JsonMap,
             providers::{
-                ModelConfigurationView, ProviderCommand, ProviderTemplate, ProviderView,
-                UsageSnapshot,
+                LimitResetOutcome, ModelConfigurationView, ProviderCommand, ProviderTemplate,
+                ProviderView, UsageSnapshot,
             },
         },
         ports::settings::SettingsPort,
@@ -845,6 +845,18 @@ pub async fn _api_keys_menu(id: &str, active: &str, menu: &ProviderMenu) -> Resu
         }
     }
 }
+fn add_limit_reset(menu: &ProviderMenu, items: &mut Vec<MenuItem>, count: &Result<u64>) -> String {
+    match count {
+        Ok(0) => menu.tr("api.reset_count", json!({"n":0})),
+        Ok(n) => {
+            let value = menu.tr("api.reset_count", json!({"n":n}));
+            items.push(menu.item("api.reset_limits", "", value));
+            String::new()
+        }
+        Err(_) => menu.t("api.reset_count_failed"),
+    }
+}
+
 pub async fn _api_provider_detail(
     pid: &str,
     active_api: &str,
@@ -852,6 +864,7 @@ pub async fn _api_provider_detail(
 ) -> Result<Option<SlashResult>> {
     let service = &menu.providers;
     let mut cursor = 0;
+    let mut resets = None;
     loop {
         let Some(provider) = service.get_provider(pid) else {
             return Ok(None);
@@ -930,7 +943,7 @@ pub async fn _api_provider_detail(
         let models_action = menu.item("api.manage_models", "", provider.models.len().to_string());
         let refresh = menu.item("api.refresh_models", "api.refresh_hint", "");
         let stream = menu.item("api.streaming", "", stream_status);
-        let actions = if oauth {
+        let mut actions = if oauth {
             let proxy = menu.t(if provider.configuration.get("proxy").is_some_and(truthy) {
                 "api.chatgpt_proxy_custom"
             } else {
@@ -960,11 +973,21 @@ pub async fn _api_provider_detail(
                 menu.item("api.delete", "api.delete_permanent", ""),
             ]
         };
+        let can_reset = oauth && auth.authenticated;
+        let reset_status = if can_reset {
+            resets
+                .as_ref()
+                .map(|count| add_limit_reset(menu, &mut actions, count))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let facts = menu.facts(&[
             &status,
             &provider.base_url,
             if oauth { &key_status } else { "" },
             &balance,
+            &reset_status,
         ]);
         let cache_role = if cache { "success" } else { "muted" };
         let streaming_role = if streaming { "success" } else { "muted" };
@@ -987,7 +1010,7 @@ pub async fn _api_provider_detail(
             facts: vec![
                 provider.base_url.clone(),
                 if oauth {
-                    menu.facts(&[&key_status, &balance])
+                    menu.facts(&[&key_status, &balance, &reset_status])
                 } else {
                     balance
                 },
@@ -1000,6 +1023,7 @@ pub async fn _api_provider_detail(
                     stream,
                     delete,
                     design("edit", "accent", "", ""),
+                    design("refresh", "info", "", "accent"),
                 ]
             } else {
                 vec![
@@ -1014,17 +1038,31 @@ pub async fn _api_provider_detail(
                 ]
             },
         };
-        let Some(choice) = menu
-            .ui
-            .detailed_card(
-                provider.descriptor.name.clone(),
+        let title = &provider.descriptor.name;
+        let choice = if can_reset && resets.is_none() {
+            let mut card = menu.ui.detailed_card(
+                title.clone(),
                 facts,
-                actions,
-                cursor,
+                actions.clone(),
+                cursor.min(actions.len() - 1),
                 details,
-            )
-            .await
-        else {
+            );
+            tokio::select! {
+                biased;
+                choice = &mut card => choice,
+                count = service.available_resets(pid) => {
+                    let remap = (0..actions.len()).map(Some).collect();
+                    let status = add_limit_reset(menu, &mut actions, &count);
+                    resets = Some(count);
+                    menu.ui.replace_catalog(title.clone(), status, actions, remap);
+                    card.await
+                }
+            }
+        } else {
+            menu.choose_card(title.clone(), facts, actions, cursor, details)
+                .await
+        };
+        let Some(choice) = choice else {
             return Ok(None);
         };
         cursor = choice;
@@ -1064,7 +1102,35 @@ pub async fn _api_provider_detail(
                 }
                 return Ok(None);
             }
-            (true, 5) => _edit_oauth_proxy(pid, menu).await?,
+            (true, 5) => {
+                _edit_oauth_proxy(pid, menu).await?;
+                resets = None;
+            }
+            (true, 6) if can_reset => {
+                let Some(Ok(n @ 1..)) = resets else {
+                    continue;
+                };
+                let question = menu.tr("api.reset_limits_q", json!({"account":key_status,"n":n}));
+                if !confirm_reset(question, &*menu.settings, &*menu.ui).await {
+                    continue;
+                }
+                let result = {
+                    let _spinner = super::_style::with_spinner(&*menu.ui, menu.t("api.resetting"));
+                    service.reset_limits(pid).await
+                };
+                resets = None;
+                let message = match result {
+                    Ok(LimitResetOutcome::Reset) => "api.reset_done",
+                    Ok(LimitResetOutcome::NothingToReset) => "api.reset_unneeded",
+                    Ok(LimitResetOutcome::NoCredit) => "api.reset_none",
+                    Ok(LimitResetOutcome::AlreadyRedeemed) => "api.reset_used",
+                    Err(error) => {
+                        menu.info("api.reset_failed", error, true).await;
+                        continue;
+                    }
+                };
+                menu.info(message, key_status, true).await;
+            }
             (false, 1) => _api_keys_menu(pid, active_api, menu).await?,
             (false, 2) => _api_provider_edit(pid, menu).await?,
             (false, 4) => {

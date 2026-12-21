@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.1.0] — 2026-12-21
+
+### Added
+
+- Connected ChatGPT OAuth accounts in `/api` show available limit resets and let you use one after confirmation
+- Terminal permission prompts show scrollable previews of file changes, shell commands and other tool arguments
+- Telegram users connected to a terminal session can open `/control` to view the desktop and use the mouse and keyboard
+
+### Changed
+
+- Installed builds check for updates in the background on every interactive startup and wait until the terminal is idle to prompt
+- Telegram workflow summaries group workers by phase and show elapsed time, status and token counts
+- `read` limits text output to 100,000 characters by default
+- Context compression reminders start at 100,000 active tokens and repeat every 50,000 tokens
+
+### Fixed
+
+- Switching terminal themes no longer prints the conversation history again
+- Telegram reports token and request counts per round and displays history compression in activity cards
+
 ## [4.0.2] — 2026-12-19
 
 ### Changed

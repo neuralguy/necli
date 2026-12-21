@@ -2,13 +2,17 @@ use super::definitions::contracts::{CommandUi, MenuItem};
 use crate::{
     core::{
         models::update::UpdateInfo,
-        ports::{diagnostics::DiagnosticSink, settings::SettingsPort, update::UpdateService},
+        ports::{
+            diagnostics::DiagnosticSink,
+            settings::SettingsPort,
+            update::{UpdateService, UPDATE_CHECK_TIMEOUT},
+        },
     },
     interfaces::shared::localization::Localization,
 };
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
-use tokio::task::JoinHandle;
+use std::sync::Arc;
+use tokio::sync::oneshot;
 
 pub async fn offer_update(
     info: UpdateInfo,
@@ -36,7 +40,7 @@ pub async fn offer_update(
         .into_iter()
         .map(|key| MenuItem::label(t(key, json!({}))))
         .collect();
-    match ui.choose(title, String::new(), items, 0, false).await {
+    match ui.choose_when_idle(title, items).await {
         Some(2) => updates.mark_skipped_until_next(&info.remote_sha),
         Some(0) => {
             let branch = info.branch;
@@ -56,38 +60,42 @@ pub async fn offer_update(
 }
 
 pub async fn startup_check(
-    fetch_task: Option<JoinHandle<UpdateInfo>>,
     updates: Arc<dyn UpdateService>,
     settings: Arc<dyn SettingsPort>,
     ui: Arc<dyn CommandUi>,
     diagnostics: Arc<dyn DiagnosticSink>,
 ) {
-    let check = if let Some(task) = fetch_task {
-        let Ok(result) = tokio::time::timeout(Duration::from_secs(5), task).await else {
-            return;
-        };
-        result
-    } else {
-        let updates = updates.clone();
-        tokio::task::spawn_blocking(move || updates.check()).await
+    let (send, receive) = oneshot::channel();
+    let service = updates.clone();
+    let report = |kind: &str, error: String| {
+        diagnostics.record(
+            "warning",
+            "cli.update.check_failed",
+            "Update check failed",
+            json!({"error": error, "error_type": kind})
+                .as_object()
+                .unwrap(),
+        );
     };
-    let info = match check {
-        Ok(info) => info,
-        Err(error) => {
-            diagnostics.record(
-                "warning",
-                "cli.update.check_failed",
-                "Update check failed",
-                json!({"error": error.to_string(), "error_type": "JoinError"})
-                    .as_object()
-                    .unwrap(),
-            );
+    if let Err(error) = std::thread::Builder::new()
+        .name("update-check".into())
+        .spawn(move || {
+            let info = service.check();
+            let _ = send.send(service.should_prompt(&info).then_some(info));
+        })
+    {
+        report("SpawnError", error.to_string());
+        return;
+    }
+
+    let info = match tokio::time::timeout(UPDATE_CHECK_TIMEOUT, receive).await {
+        Ok(Ok(Some(info))) => info,
+        Ok(Ok(None)) | Err(_) => return,
+        Ok(Err(error)) => {
+            report("RecvError", error.to_string());
             return;
         }
     };
-    if !updates.should_prompt(&info) {
-        return;
-    }
     if let Err(error) = offer_update(info, updates, settings.as_ref(), ui.as_ref()).await {
         diagnostics.record(
             "warning",

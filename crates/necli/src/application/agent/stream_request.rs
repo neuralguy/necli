@@ -281,7 +281,7 @@ impl StreamRequestAdapter {
         let session = session.lock();
         let tokens = session.context_tokens()?;
         let threshold = (session.compressions.len(), tokens / 50_000);
-        if tokens < 200_000 || threshold <= session.last_compression_reminder {
+        if tokens < 100_000 || threshold <= session.last_compression_reminder {
             return Ok(None);
         }
         drop(session);

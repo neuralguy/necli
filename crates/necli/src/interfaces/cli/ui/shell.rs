@@ -48,7 +48,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
-type ThemeRedraw = Arc<dyn Fn(&WelcomeMetadata, bool) -> Result<(), String> + Send + Sync>;
+type NewSessionWelcome = Arc<dyn Fn(&WelcomeMetadata) + Send + Sync>;
 type WelcomeRefresh = Arc<dyn Fn(&WelcomeMetadata) -> Option<Vec<Line<'static>>> + Send + Sync>;
 
 mod history;
@@ -106,7 +106,7 @@ pub struct Shell {
     overlay_render_cache: super::shell_layout::OverlayRenderCache,
     pub output: ShellOutput,
     pub on_edit_queued: Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>,
-    pub(crate) on_theme_change: Option<ThemeRedraw>,
+    pub(crate) on_new_session_welcome: Option<NewSessionWelcome>,
     pub(crate) on_welcome_refresh: Option<WelcomeRefresh>,
     pub(crate) status_refresh: Arc<tokio::sync::Notify>,
     recalled_drafts: Vec<Option<EditorDraft>>,
@@ -176,7 +176,7 @@ impl Shell {
             overlay_render_cache: Default::default(),
             output: ShellOutput::default(),
             on_edit_queued: None,
-            on_theme_change: None,
+            on_new_session_welcome: None,
             on_welcome_refresh: None,
             status_refresh: Arc::new(tokio::sync::Notify::new()),
             recalled_drafts: Vec::new(),
@@ -1409,6 +1409,39 @@ impl Shell {
         Duration::from_millis(if active { 100 } else { 250 })
     }
 
+    fn show_choice(&mut self, request: super::overlays::ChoiceRequest) {
+        self.overlay_buffer = Buffer::default();
+        self.overlay = Some(Box::new(super::overlays::ChoiceOverlay::new(request)));
+        self.overlay_render_cache.clear();
+        self.invalidate();
+    }
+
+    fn show_idle_choice(&mut self, pending: &mut Option<super::overlays::ChoiceRequest>) {
+        if self.overlay.is_some()
+            || self
+                .menu_chain
+                .as_ref()
+                .is_some_and(|chain| chain.has_changed().is_ok())
+            || !self.input_buffer.text().is_empty()
+            || !self.prompt.pending_images().is_empty()
+            || self.clipboard_job.is_some()
+            || self.dictation.recording()
+            || self.confirm_exit_until.is_some()
+            || !self.projection_lines.is_empty()
+            || !self.output.queued_messages().is_empty()
+            || self.output.has_dynamic()
+        {
+            return;
+        }
+
+        if let Some(request) = pending
+            .take()
+            .filter(|request| !request.response.is_closed())
+        {
+            self.show_choice(request);
+        }
+    }
+
     fn dismiss_overlay(&mut self) {
         self.catalog_handoff = self
             .menu_chain
@@ -1523,6 +1556,7 @@ impl Shell {
         let mut pending_updates = 0usize;
         let mut history_batch_ready = false;
         let mut drain_handoff = false;
+        let mut idle_choice = None;
         let mut menu_loading = false;
         let mut painted_menu_spinner = false;
         // The original prompt-toolkit application sets min_redraw_interval
@@ -1541,6 +1575,9 @@ impl Shell {
                 drain_handoff = false;
             }
             let handing_off_catalog = self.catalog_handoff.is_some() || drain_handoff;
+            if idle_choice.is_some() && !handing_off_catalog && updates.is_empty() {
+                self.show_idle_choice(&mut idle_choice);
+            }
             if self.mascot_scrollbar_track().is_none() {
                 // A draft/overlay/ownership change disables the old rail
                 // before presenting the replacement viewport.
@@ -2037,9 +2074,9 @@ impl Shell {
                         // The meter glyphs are part of the theme. Rebuild them
                         // without blocking the renderer on status collection.
                         self.status_refresh.notify_one();
-                        if let Some(redraw) = &self.on_theme_change {
-                            if let Err(error) = redraw(&welcome_meta, matches!(change, ShellUpdate::NewSessionWelcome)) {
-                                self.output.show_notice(DynamicValue::Static(Renderable::Styled(error.into())),Instant::now());
+                        if matches!(change, ShellUpdate::NewSessionWelcome) {
+                            if let Some(welcome) = &self.on_new_session_welcome {
+                                welcome(&welcome_meta);
                             }
                         }
                         self.invalidate();
@@ -2082,12 +2119,8 @@ impl Shell {
                         self.overlay_render_cache.clear();
                         self.invalidate();
                     },
-                    Some(ShellUpdate::Choice(request))=>{
-                        self.overlay_buffer=Buffer::default();
-                        self.overlay=Some(Box::new(super::overlays::ChoiceOverlay::new(request)));
-                        self.overlay_render_cache.clear();
-                        self.invalidate();
-                    },
+                    Some(ShellUpdate::IdleChoice(request))=>idle_choice=Some(request),
+                    Some(ShellUpdate::Choice(request))=>self.show_choice(request),
                     Some(ShellUpdate::Text(request))=>{
                         self.overlay_buffer=Buffer::default();
                         self.overlay=Some(Box::new(super::overlays::TextOverlay::with_settings(request,self.ui.settings.clone())));
@@ -2209,6 +2242,7 @@ pub enum ShellUpdate {
     Sessions(Box<super::menu::SessionSelector>),
     Models(Box<super::menu::ModelSelector>),
     Choice(super::overlays::ChoiceRequest),
+    IdleChoice(super::overlays::ChoiceRequest),
     MenuOverlay(Box<dyn super::overlay::Overlay + Send>),
     ToolsCatalog(Box<crate::interfaces::cli::commands::menus::tools::ToolsMenu>),
     PluginCatalog(Box<crate::interfaces::cli::commands::menus::plugins::PluginCatalog>),

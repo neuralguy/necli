@@ -145,56 +145,6 @@ pub fn terminal_mascot_hooks(
     )))
 }
 pub type SlowResponseHook = Arc<dyn Fn(std::time::Instant) -> Result<(), String> + Send + Sync>;
-// Stream output and replay are published from different tasks. A completed
-// paragraph no longer belongs to the live tail; it must not be queued just
-// before an older snapshot replaces the transcript. Buffer only while that
-// snapshot is being formatted, without holding the projection lock or
-// blocking the stream. Release in FIFO order on success, error or cancellation.
-#[derive(Default)]
-struct ReplayQueue(Mutex<Option<Vec<ShellUpdate>>>);
-
-pub(super) struct ReplayGuard<'a> {
-    queue: &'a ReplayQueue,
-    updates: &'a mpsc::UnboundedSender<ShellUpdate>,
-}
-
-impl ReplayQueue {
-    fn begin<'a>(
-        &'a self,
-        updates: &'a mpsc::UnboundedSender<ShellUpdate>,
-    ) -> Result<ReplayGuard<'a>, String> {
-        let mut pending = self.0.lock();
-        if pending.is_some() {
-            return Err("A terminal history replay is already in progress".into());
-        }
-        *pending = Some(Vec::new());
-        Ok(ReplayGuard {
-            queue: self,
-            updates,
-        })
-    }
-
-    fn publish(&self, updates: &mpsc::UnboundedSender<ShellUpdate>, update: ShellUpdate) {
-        let mut pending = self.0.lock();
-        if let Some(batch) = pending.as_mut() {
-            batch.push(update);
-        } else {
-            let _ = updates.send(update);
-        }
-    }
-}
-
-impl Drop for ReplayGuard<'_> {
-    fn drop(&mut self) {
-        // Keep publication ordered even if another frame arrives during drain.
-        let mut pending = self.queue.0.lock();
-        if let Some(batch) = pending.take() {
-            for update in batch {
-                let _ = self.updates.send(update);
-            }
-        }
-    }
-}
 
 pub struct TerminalPresentation {
     expanded_preview: Mutex<Option<Arc<AtomicBool>>>,
@@ -204,7 +154,6 @@ pub struct TerminalPresentation {
     updates: mpsc::UnboundedSender<ShellUpdate>,
     emitted_text: Arc<AtomicBool>,
     activity_keys: Mutex<Option<Vec<String>>>,
-    replay_queue: ReplayQueue,
     pending_transcript: Arc<Mutex<Vec<crate::interfaces::cli::ui::shell::PresentationBlock>>>,
     check_slow_response: Mutex<Option<SlowResponseHook>>,
     _file_links: crate::infrastructure::tools::files::terminal_file::FileCapture,
@@ -264,7 +213,6 @@ impl TerminalPresentation {
             updates,
             emitted_text: Arc::new(AtomicBool::new(false)),
             activity_keys: Mutex::new(None),
-            replay_queue: ReplayQueue::default(),
             pending_transcript,
             check_slow_response: Mutex::new(None),
             _file_links:
@@ -406,32 +354,6 @@ impl TerminalPresentation {
             projection.expanded_preview = expanded;
             projection.stream.expanded_preview = expanded;
         }
-    }
-    pub(super) fn begin_stream_replay(
-        &self,
-    ) -> Result<
-        (
-            crate::interfaces::cli::ui::agent::render_store::RenderStore,
-            ReplayGuard<'_>,
-        ),
-        String,
-    > {
-        use crate::interfaces::cli::ui::agent::render_store::RenderStore;
-        let projection = self.run.projector.projection.lock();
-        let history = projection
-            .stream
-            .snapshot_history(&RenderStore::default())?;
-        // A producer can be between emit() and refresh_preview(). Its capture
-        // belongs to the old frame and is already included in this snapshot.
-        let mut captured = self.pending_transcript.lock();
-        if !captured.is_empty() {
-            let _ = self.updates.send(ShellUpdate::PresentationFrame {
-                lines: Vec::new(),
-                transcript: std::mem::take(&mut *captured),
-            });
-        }
-        let guard = self.replay_queue.begin(&self.updates)?;
-        Ok((history, guard))
     }
 
     pub fn committed_stream_history(
@@ -577,7 +499,7 @@ impl TerminalPresentation {
         } else {
             ShellUpdate::PresentationFrame { lines, transcript }
         };
-        self.replay_queue.publish(&self.updates, update);
+        let _ = self.updates.send(update);
     }
 }
 impl EventSink for TerminalPresentation {
@@ -672,8 +594,7 @@ impl TerminalPresentation {
             }
             self.publish_preview(lines);
             if let Some(animation) = animation {
-                // Use the same ordered replay queue as the owning preview.
-                self.replay_queue.publish(&self.updates, animation);
+                let _ = self.updates.send(animation);
             }
             let has_static = projection
                 .render_store
@@ -789,50 +710,4 @@ pub fn activity_rows(
         });
     }
     specs
-}
-
-#[cfg(test)]
-mod stream_replay_tests {
-    use super::*;
-
-    #[test]
-    fn replay_keeps_two_theme_changes_and_finish_in_fifo_order() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let queue = ReplayQueue::default();
-        let send = |text: &str| queue.publish(&tx, ShellUpdate::Append(text.into()));
-        send("A");
-        let first = queue.begin(&tx).unwrap();
-        send("B");
-        tx.send(ShellUpdate::ReplaceTranscript(vec!["A".into()]))
-            .unwrap();
-        drop(first);
-        let second = queue.begin(&tx).unwrap();
-        send("C");
-        send("finish");
-        tx.send(ShellUpdate::ReplaceTranscript(vec!["A".into(), "B".into()]))
-            .unwrap();
-        drop(second);
-        let mut visible = Vec::new();
-        while let Ok(update) = rx.try_recv() {
-            match update {
-                ShellUpdate::ReplaceTranscript(history) => visible = history,
-                ShellUpdate::Append(text) => visible.push(text),
-                _ => panic!("unexpected replay output"),
-            }
-        }
-        assert_eq!(visible, ["A", "B", "C", "finish"]);
-    }
-
-    #[test]
-    fn aborted_replay_does_not_consume_the_live_stream() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let queue = ReplayQueue::default();
-        {
-            let _replay = queue.begin(&tx).unwrap();
-            queue.publish(&tx, ShellUpdate::Append("kept".into()));
-            assert!(rx.try_recv().is_err());
-        }
-        assert!(matches!(rx.try_recv(), Ok(ShellUpdate::Append(line)) if line == "kept"));
-        assert!(rx.try_recv().is_err());
-    }
 }

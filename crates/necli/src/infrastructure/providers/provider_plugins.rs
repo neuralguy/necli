@@ -1,6 +1,8 @@
 use super::{base::Provider, config::ApiConfiguration};
 use crate::core::models::{
-    primitives::JsonMap, provider_definitions::ApiProviderDefinition, providers::ProviderTemplate,
+    primitives::JsonMap,
+    provider_definitions::ApiProviderDefinition,
+    providers::{LimitResetOutcome, ProviderTemplate},
 };
 use futures::future::BoxFuture;
 use parking_lot::RwLock;
@@ -23,6 +25,8 @@ pub type Authenticate =
 pub type Disconnect = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 pub type RefreshUsage =
     Arc<dyn Fn(String, bool, String) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
+pub type LimitRequest<T> =
+    Arc<dyn Fn(String, String) -> BoxFuture<'static, Result<T, String>> + Send + Sync>;
 pub type UsageListener = Arc<dyn Fn(JsonMap) + Send + Sync>;
 pub type Unsubscribe = Arc<dyn Fn() + Send + Sync>;
 pub type SubscribeUsage = Arc<dyn Fn(&str, UsageListener) -> Unsubscribe + Send + Sync>;
@@ -48,6 +52,8 @@ pub struct ProviderPlugin {
     pub authenticate: Option<Authenticate>,
     pub disconnect: Option<Disconnect>,
     pub refresh_usage: Option<RefreshUsage>,
+    pub available_resets: Option<LimitRequest<u64>>,
+    pub reset_limits: Option<LimitRequest<LimitResetOutcome>>,
     pub subscribe_usage: Option<SubscribeUsage>,
     pub schedule_usage_refresh: Option<ScheduleUsage>,
     pub configurable: bool,
@@ -71,6 +77,8 @@ impl ProviderPlugin {
             authenticate: None,
             disconnect: None,
             refresh_usage: None,
+            available_resets: None,
+            reset_limits: None,
             subscribe_usage: None,
             schedule_usage_refresh: None,
             configurable: true,

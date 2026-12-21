@@ -532,13 +532,25 @@ mod native {
         }
     }
     pub fn capture() -> Result<RgbImage> {
+        capture_region(None)
+    }
+    pub fn capture_region(region: Option<(i16, i16, u16, u16)>) -> Result<RgbImage> {
         let x = X11::open()?;
         let setup = x.connection.setup();
         let screen = &setup.roots[x.screen];
-        let (w, h) = (screen.width_in_pixels, screen.height_in_pixels);
+        let (left, top, w, h) =
+            region.unwrap_or((0, 0, screen.width_in_pixels, screen.height_in_pixels));
         let raw = x
             .connection
-            .get_image(ImageFormat::Z_PIXMAP, screen.root, 0, 0, w, h, u32::MAX)
+            .get_image(
+                ImageFormat::Z_PIXMAP,
+                screen.root,
+                left,
+                top,
+                w,
+                h,
+                u32::MAX,
+            )
             .map_err(err)?
             .reply()
             .map_err(err)?;
@@ -734,6 +746,10 @@ pub struct DesktopAdapter {
     controller: Mutex<Option<native::Controller>>,
 }
 impl DesktopAdapter {
+    #[cfg(target_os = "linux")]
+    pub fn capture_region(&self, left: i16, top: i16, width: u16, height: u16) -> Result<RgbImage> {
+        native::capture_region(Some((left, top, width, height)))
+    }
     pub fn new() -> Self {
         Self::default()
     }

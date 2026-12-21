@@ -1,4 +1,4 @@
-use super::UpdateInfo;
+use super::{UpdateInfo, UPDATE_CHECK_TIMEOUT};
 use reqwest::blocking::Client;
 use semver::Version;
 use serde::Deserialize;
@@ -30,11 +30,11 @@ struct Asset {
     digest: Option<String>,
 }
 
-fn client() -> Result<Client> {
+fn client(connect_timeout: Duration) -> Result<Client> {
     Ok(Client::builder()
         .user_agent(concat!("necli/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
-        .connect_timeout(Duration::from_secs(5))
+        .connect_timeout(connect_timeout)
         .timeout(Duration::from_secs(180))
         .build()?)
 }
@@ -47,7 +47,7 @@ fn latest(client: &Client) -> Result<Option<(String, Asset)>> {
     };
     let response = client
         .get(API)
-        .timeout(Duration::from_secs(4))
+        .timeout(UPDATE_CHECK_TIMEOUT)
         .send()?
         .error_for_status()?;
     let release: Release = serde_json::from_reader(response.take(1024 * 1024))?;
@@ -85,7 +85,7 @@ impl Release {
 }
 
 pub(super) fn check() -> Result<UpdateInfo> {
-    let Some((tag, _)) = latest(&client()?)? else {
+    let Some((tag, _)) = latest(&client(UPDATE_CHECK_TIMEOUT)?)? else {
         return Ok(UpdateInfo::default());
     };
     Ok(UpdateInfo {
@@ -182,7 +182,7 @@ fn replace(path: &Path, staged: TempPath) -> Result<()> {
 }
 
 pub(super) fn install(target: &str) -> Result<()> {
-    let client = client()?;
+    let client = client(Duration::from_secs(5))?;
     let (tag, asset) = latest(&client)?
         .filter(|(tag, _)| tag == target)
         .ok_or("Release changed")?;

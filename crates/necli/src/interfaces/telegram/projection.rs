@@ -56,6 +56,7 @@ pub struct TelegramWorkingRound {
     pub ai_requests: i64,
     pub call_count: i64,
     pub waiting: bool,
+    last_request_index: Option<i64>,
     pub accounted_usage: HashSet<i64>,
 }
 impl Default for TelegramWorkingRound {
@@ -73,6 +74,7 @@ impl Default for TelegramWorkingRound {
             ai_requests: 0,
             call_count: 0,
             waiting: false,
+            last_request_index: None,
             accounted_usage: HashSet::new(),
         }
     }
@@ -198,14 +200,23 @@ pub struct TelegramSubagentToolEvent {
     pub entry: String,
 }
 #[derive(Clone)]
+pub struct TelegramWorkflowPhase {
+    pub started_at: f64,
+    pub ended_at: Option<f64>,
+}
+impl TelegramWorkflowPhase {
+    pub fn elapsed(&self) -> f64 {
+        self.ended_at.unwrap_or_else(monotonic) - self.started_at
+    }
+}
+#[derive(Clone)]
 pub struct TelegramSubagentRun {
     pub name: String,
     pub buffers: Vec<TelegramSubagentBuffer>,
     pub phased: bool,
     pub status: String,
     pub error: String,
-    pub phases: IndexMap<i64, String>,
-    pub active_phase: Option<i64>,
+    pub phases: IndexMap<i64, TelegramWorkflowPhase>,
     pub started_at: f64,
     pub ended_at: Option<f64>,
     pub run_control: Option<Arc<dyn SubagentControlPort>>,
@@ -219,7 +230,6 @@ impl Default for TelegramSubagentRun {
             status: "running".into(),
             error: String::new(),
             phases: IndexMap::new(),
-            active_phase: None,
             started_at: monotonic(),
             ended_at: None,
             run_control: None,
@@ -321,8 +331,16 @@ impl TelegramProjection {
                 };
                 match event.kind.as_str() {
                     "start" | "continue" => {
-                        working.waiting = false;
-                        working.ai_requests += 1
+                        if working.waiting {
+                            working.accounted_usage.clear();
+                            working.last_request_index = None;
+                            working.waiting = false;
+                        }
+
+                        if working.last_request_index != Some(event.index) {
+                            working.last_request_index = Some(event.index);
+                            working.ai_requests += 1;
+                        }
                     }
                     "usage" if working.accounted_usage.insert(event.index) => {
                         let (input, output) = usage_parts(event.usage.as_ref());
@@ -393,10 +411,15 @@ impl TelegramProjection {
                     .get_mut(&event.run_id)
                     .ok_or(&event.run_id)?;
                 if event.active {
-                    run.phases.insert(event.index, event.name.clone());
-                    run.active_phase = Some(event.index)
-                } else {
-                    run.active_phase = None
+                    run.phases.insert(
+                        event.index,
+                        TelegramWorkflowPhase {
+                            started_at: monotonic(),
+                            ended_at: None,
+                        },
+                    );
+                } else if let Some(phase) = run.phases.get_mut(&event.index) {
+                    phase.ended_at = Some(monotonic());
                 }
             }
             AgentEvent::SubagentWorkerRegistered(event) => {
@@ -536,8 +559,10 @@ impl TelegramProjection {
                     run.status = "error".into()
                 }
                 run.error = event.error.clone();
-                run.active_phase = None;
                 run.ended_at = Some(monotonic());
+                if let Some((_, phase)) = run.phases.last_mut() {
+                    phase.ended_at = phase.ended_at.or(run.ended_at);
+                }
                 run.run_control = None;
                 for buffer in &mut run.buffers {
                     if !buffer.terminal() {

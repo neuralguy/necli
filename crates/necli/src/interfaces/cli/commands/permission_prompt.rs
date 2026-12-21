@@ -1,3 +1,5 @@
+mod preview;
+
 use crate::{
     core::{
         models::permission::{PermissionDecision, PermissionRequest},
@@ -12,7 +14,7 @@ use crate::{
         overlays::{color_role, localize, menu_row, scroll_window, symbol},
         rendering::Renderable,
         shell::ShellUpdate,
-        text_layout::{clip_visible, visible_width},
+        text_layout::visible_width,
     },
 };
 use crossterm::event::Event;
@@ -28,6 +30,17 @@ use tokio::sync::{mpsc, oneshot};
 pub struct PermissionPrompt {
     pub request: PermissionRequest,
     pub response: oneshot::Sender<Option<usize>>,
+    previous: preview::Previous,
+}
+
+impl PermissionPrompt {
+    pub fn new(request: PermissionRequest, response: oneshot::Sender<Option<usize>>) -> Self {
+        Self {
+            previous: preview::Previous::capture(&request),
+            request,
+            response,
+        }
+    }
 }
 
 pub struct TerminalPermissionConfirmation {
@@ -59,10 +72,9 @@ impl TerminalPermissionConfirmation {
         let (response, choice) = oneshot::channel();
         let operation = request.operation.clone();
         self.shell
-            .send(ShellUpdate::Permission(PermissionPrompt {
-                request,
-                response,
-            }))
+            .send(ShellUpdate::Permission(PermissionPrompt::new(
+                request, response,
+            )))
             .map_err(|_| MenuFailure {
                 category: "ChannelError",
                 error: "Permission menu unavailable".into(),
@@ -146,7 +158,7 @@ impl PermissionPolicy for TerminalPermissionConfirmation {
 
 /// A native permission menu with the same ordered scopes and destructive default.
 pub struct PermissionOverlay {
-    request: PermissionRequest,
+    preview: preview::Preview,
     response: Option<oneshot::Sender<Option<usize>>>,
     settings: Arc<dyn SettingsPort>,
     selected: usize,
@@ -161,7 +173,7 @@ impl PermissionOverlay {
             0
         };
         Self {
-            request: prompt.request,
+            preview: preview::Preview::new(prompt.request, prompt.previous, settings.as_ref()),
             response: Some(prompt.response),
             settings,
             selected,
@@ -187,8 +199,12 @@ impl Overlay for PermissionOverlay {
     fn properties(&self) -> OverlayProperties {
         OverlayProperties {
             top_margin_rows: 1,
+            expand_height: true,
             ..Default::default()
         }
+    }
+    fn fills_available_height(&self) -> bool {
+        self.preview.expanded
     }
     fn set_viewport(&self, rows: usize, _cursor: usize) {
         self.budget.set(rows);
@@ -212,44 +228,11 @@ impl Overlay for PermissionOverlay {
             "styles.secondary",
             "",
         ));
-        let preview = self
-            .request
-            .resources
-            .iter()
-            .chain(&self.request.risk.facts)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("  ");
-        let head_width = width.saturating_sub(1).max(10);
-        // Reset the active style before appending the ellipsis. Clip the
-        // complete heading, not just the target span.
-        let tail = symbol(settings, "symbols.ellipsis", "…");
-        let preview = if preview.is_empty() {
-            String::new()
-        } else {
-            format!("({preview})")
-        };
-        let full = visible_width(&self.request.operation)
-            + usize::from(!preview.is_empty())
-            + visible_width(&preview);
-        let clipped = full > head_width;
-        let available = if clipped {
-            head_width.saturating_sub(visible_width(&tail))
-        } else {
-            head_width
-        };
-        let operation = clip_visible(&self.request.operation, available, "");
-        let remaining = available.saturating_sub(visible_width(&operation));
-        let mut title = Line::from(Span::styled(operation, fg("accent").bold()));
-        if !preview.is_empty() && remaining > 0 {
-            title.push_span(Span::raw(" "));
-            title.push_span(Span::styled(
-                clip_visible(&preview, remaining - 1, ""),
-                secondary,
-            ));
-        }
-        if clipped && visible_width(&tail) <= head_width {
-            title.push_span(Span::raw(tail));
+        let rows = self.budget.get();
+        let mut lines = self.preview.render(width, rows, settings);
+        self.waiting_for_first_paint.set(false);
+        if self.preview.expanded {
+            return Renderable::Styled(Text::from(lines));
         }
         let choices = [
             ("perm.allow_once", "perm.allow_once_hint"),
@@ -275,10 +258,9 @@ impl Overlay for PermissionOverlay {
             .unwrap_or_default()
             .min(34);
         let total = choices.len();
-        let budget = self.budget.get().saturating_sub(2).max(1);
+        let budget = rows.saturating_sub(lines.len()).max(1);
         let (start, end, above, below) = scroll_window(total, self.selected, budget);
-        let mut lines = vec![title, Line::default()];
-        if above > 0 {
+        if above > 0 && budget > 1 {
             lines.push(more_note(above, true, settings));
         }
         for (i, (label, hint)) in choices.iter().enumerate().take(end).skip(start) {
@@ -316,14 +298,16 @@ impl Overlay for PermissionOverlay {
             }
             lines.push(menu_row(cells, width, selected, indent, settings));
         }
-        if below > 0 {
+        if below > 0 && lines.len() < rows {
             lines.push(more_note(below, false, settings));
         }
-        self.waiting_for_first_paint.set(false);
         Renderable::Styled(Text::from(lines))
     }
     fn handle_key(&mut self, key: &str, _event: Option<&Event>) -> bool {
         if self.waiting_for_first_paint.get() && !matches!(key, "escape" | "c-c") {
+            return true;
+        }
+        if self.preview.handle_key(key) {
             return true;
         }
         match key {
@@ -339,7 +323,7 @@ impl Overlay for PermissionOverlay {
         true
     }
     fn version(&self) -> Option<Value> {
-        Some(self.selected.into())
+        Some(self.preview.version(self.selected))
     }
     fn is_finished(&self) -> bool {
         self.response.is_none()
@@ -359,7 +343,7 @@ mod tests {
             ..Default::default()
         };
         let overlay = PermissionOverlay::new(
-            PermissionPrompt { request, response },
+            PermissionPrompt::new(request, response),
             current_ui_settings(),
         );
         assert_eq!(overlay.selected, 0); // Keep the existing ordinary read prompt.

@@ -102,6 +102,13 @@ pub trait CommandUi: Send + Sync {
         selected: usize,
         search: bool,
     ) -> BoxFuture<'_, Option<usize>>;
+    fn choose_when_idle(
+        &self,
+        title: String,
+        items: Vec<MenuItem>,
+    ) -> BoxFuture<'_, Option<usize>> {
+        self.choose(title, String::new(), items, 0, false)
+    }
     /// Let a command mount its native presentation without changing the
     /// testing and non-terminal menu contract.
     fn choose_local(
