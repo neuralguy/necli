@@ -266,6 +266,7 @@ impl SubagentTool {
                 .unwrap()
                 .clone(),
             output: format!("Started subagent run {run_id} ({summary}) in background"),
+            model_output: Some(format!("Started subagent run {run_id} in background")),
             ..Default::default()
         })
     }
@@ -551,6 +552,16 @@ fn completed(
             results.len() - count,
             format_subagent_results(results, Some(tasks))
         ),
+        model_output: match results {
+            [result] => Some(format!(
+                "Run {run_id}: {}",
+                crate::application::agent::subagents::format::model_report(
+                    result,
+                    call.args.get("model").and_then(serde_json::Value::as_str)
+                )
+            )),
+            _ => None,
+        },
         exit_code: i64::from(error),
         command: call.command.clone(),
         source_call_id: if background {

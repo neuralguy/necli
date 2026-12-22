@@ -15,7 +15,6 @@ use crate::{
                     api::{api_interactive, api_sync_models, ProviderMenu},
                     autoprune::autoprune_interactive,
                     git::git_interactive,
-                    help::{help_sections, HelpPagesRequest, HelpSectionsOverlay},
                     helpers::helpers_interactive,
                     permissions::permissions_interactive,
                     routers::routers_interactive,
@@ -37,8 +36,7 @@ use crate::{
     },
 };
 use futures::future::BoxFuture;
-use serde_json::json;
-use std::{io::IsTerminal, sync::Arc};
+use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
 pub struct ShellCommands {
@@ -519,76 +517,23 @@ impl CommandUi for ShellCommands {
                 .t(key, &Default::default())
                 .unwrap_or_else(|_| key.into())
         };
-        if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
-            let lines = by_category()
-                .into_iter()
-                .flat_map(|(_, key, cmds)| {
-                    std::iter::once(tr(key))
-                        .chain(cmds.into_iter().map(|cmd| {
-                            let label =
-                                crate::interfaces::cli::commands::registry::command_label(cmd.name);
-                            format!("  {label}  {}", tr(cmd.desc_key))
-                        }))
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let _ = self.updates.send(ShellUpdate::Append(lines));
-            return Box::pin(async { Ok(()) });
-        }
-        let sections = Arc::new(help_sections(localization, self.settings.as_ref()));
-        let page_number = localization
-            .t(
-                "help.page_number",
-                json!({"current":"{current}","total":"{total}"})
-                    .as_object()
-                    .unwrap(),
-            )
-            .unwrap_or_else(|_| "{current}/{total}".into());
-        let hint = crate::interfaces::cli::ui::overlays::menu_hints(
-            self.settings.as_ref(),
-            &[
-                ("←→", "help.navigate_pages"),
-                ("Esc", "help.sections"),
-                ("Home", "help.first_page"),
-                ("End", "help.last_page"),
-            ],
-        )
-        .trim_start()
-        .to_owned();
-        Box::pin(async move {
-            let mut cursor = 0;
-            loop {
-                let (response, receive) = oneshot::channel();
-                let overlay = HelpSectionsOverlay::new(
-                    sections.clone(),
-                    self.settings.clone(),
-                    cursor,
-                    response,
-                );
-                self.updates
-                    .send(ShellUpdate::MenuOverlay(Box::new(overlay)))
-                    .map_err(|_| "Terminal is closed")?;
-                let Some(index) = receive.await.ok().flatten() else {
-                    break;
-                };
-                let Some(section) = sections.get(index) else {
-                    break;
-                };
-                cursor = index;
-                let (response, receive) = oneshot::channel();
-                self.updates
-                    .send(ShellUpdate::Help(HelpPagesRequest {
-                        section: section.clone(),
-                        page_number: page_number.clone(),
-                        hint: hint.clone(),
-                        settings: self.settings.clone(),
-                        response,
+        let lines = by_category()
+            .into_iter()
+            .flat_map(|(_, key, cmds)| {
+                std::iter::once(tr(key))
+                    .chain(cmds.into_iter().map(|cmd| {
+                        let label =
+                            crate::interfaces::cli::commands::registry::command_label(cmd.name);
+                        format!("  {label}  {}", tr(cmd.desc_key))
                     }))
-                    .map_err(|_| "Terminal is closed")?;
-                let _ = receive.await;
-            }
-            Ok(())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        Box::pin(async move {
+            self.updates
+                .send(ShellUpdate::Append(lines))
+                .map_err(|_| "Terminal is closed".into())
         })
     }
     fn clipboard(&self, text: &str) -> Option<String> {

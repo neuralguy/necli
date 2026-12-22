@@ -92,14 +92,12 @@ pub async fn build_first_message(
 }
 
 pub fn prepare_tool_result(result: &mut ToolResult, result_cache: &dyn ResultCachePort) {
-    if result.model_output.is_some() {
-        return;
+    let output = result
+        .model_output
+        .get_or_insert_with(|| result.output.clone());
+    if result.name != "read" && !result.full_content && output.len() > DEFAULT_MAX_LEN {
+        *output = _truncate(output, DEFAULT_MAX_LEN, result_cache);
     }
-    result.model_output = Some(if result.name == "read" || result.full_content {
-        result.output.clone()
-    } else {
-        _truncate(&result.output, DEFAULT_MAX_LEN, result_cache)
-    });
 }
 pub fn _result_dicts(
     results: &mut [ToolResult],
@@ -158,14 +156,14 @@ pub fn build_structured_tool_results(
                 .unwrap()
         } else {
             // A cache is only consulted when the model's copy is actually truncated.
-            if result.model_output.is_none() {
-                if result.name != "read"
-                    && !result.full_content
-                    && result.output.chars().count() > DEFAULT_MAX_LEN
-                {
-                    return Err("Result cache not configured".into());
-                }
-                result.model_output = Some(result.output.clone());
+            let output = result
+                .model_output
+                .get_or_insert_with(|| result.output.clone());
+            if result.name != "read"
+                && !result.full_content
+                && output.chars().count() > DEFAULT_MAX_LEN
+            {
+                return Err("Result cache not configured".into());
             }
             let mut dict = result.to_dict();
             dict.insert("output".into(), json!(result.model_output));

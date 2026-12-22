@@ -76,9 +76,12 @@ NECLI_HOME="$HOME/.necli-dev" NECLI_LOG_DIR="$HOME/.necli-dev/logs" necli cli
 | `config.json` | Saved settings, model selection and interface preferences |
 | `apis.json`, `chatgpt_auth.json` | Provider details and authentication state |
 | `ui.toml`, `themes/` | Appearance overrides and custom themes |
-| `sessions/` | Conversations, tool history and associated files |
+| `sessions/sessions.sqlite3` | Conversations, recovery events, summaries, notes, session plans, pins, deduplicated payloads, usage statistics and search index |
+| `sessions/<id>/` | Attachments, clipboard images and other session files |
 | `agents/`, `skills/` | Agent presets and skills |
 | `telegram/` | Telegram integration state |
+
+Stop all clients using the profile before upgrading. On first access the client imports legacy session files and pins in a single transaction. The original files remain as a fallback copy and are not synchronized after import. Do not mix old and new clients. Search results expose a virtual `history.json` path for the `read` tool. Use `/export` for a standalone conversation. Back up the entire profile with clients stopped, including any SQLite WAL files and attachments.
 
 Keep the profile and logs out of version control. An exported conversation can also contain file contents and tool output.
 
@@ -99,7 +102,17 @@ necli cli --resume SESSION_ID
 necli cli --api PROVIDER --model MODEL_ID
 ```
 
-Replace uppercase placeholders with your saved provider, model or session identifiers. On first launch, choose the language and theme. Use `/help` for the in-app reference.
+Replace uppercase placeholders with your saved provider, model or session identifiers. On first launch, choose the language and theme.
+
+### Interactive help
+
+Open `/help` even before connecting a model. Select a section with **↑/↓** to preview it, then press **Enter** or use its number. Start typing a topic, command or shortcut to search from a list. **Tab** on the first screen opens the command reference directly.
+
+Choose **1** to follow a timeout change from the first request to a test. Decline the sample edit and run the test, then go back and approve it once to compare outcomes. Choose **2** to explore the terminal and press **Tab** on the mode indicator. Use **←/→** to move between examples, **↑/↓** to select options and **Enter** to play or skip a demonstration. Practice uses sample data without sending prompts, editing files or granting permissions.
+
+**3** demonstrates tasks such as attaching files, branching a conversation and compressing context. **4** explains settings. **5** lists commands, active input shortcuts and terms. Switch lists with **Tab**. **6** shows troubleshooting steps and checks local settings. Where supported, **T** explicitly requests the active provider’s model list without saving it. A catalog result does not verify chat access.
+
+Press **/** to search from any example or browse commands with an empty query. **PgUp/PgDn** scrolls long pages. **Esc** stops playback or returns to the previous screen, including your search and selection. Links marked **↗** open real menus with the indicated key. Cancel a menu to return to the guide. Selecting a different model returns to the prompt to apply it.
 
 ### Working on a task
 
@@ -113,7 +126,9 @@ Replace uppercase placeholders with your saved provider, model or session identi
 
 `/new` saves the current conversation and starts a clean one. `/branch` creates an independent copy to explore another approach. `/sessions` searches titles; **Ctrl+A** switches project scope, **Ctrl+P** pins a session, **Ctrl+R** renames it and **Ctrl+D** twice deletes it. Startup cleanup removes sessions older than 14 days, except pinned sessions and the 100 most recent. Pin important sessions to keep them longer.
 
-`/compress` summarizes earlier context for the model without replacing the complete saved history. `/autoprune` controls repeated reads, older tool results and automatic compression. When `compress_history` is available, the next model request at 100,000 active context tokens and each additional 50,000 carries a private reminder to finish the current task first and consider compression only if substantial work remains. `/copy 2` copies the last two assistant replies. `/export` copies the conversation as Markdown, including tool inputs and outputs. `/stats` shows usage and cost; `/insights` generates a local HTML report.
+Native tool results sent to the model omit repeated arguments. For batched searches, pages, uploads and poll answers, numbers refer to the original input order starting at 1. The full tool output remains available in the execution record.
+
+`/compress` summarizes earlier context for the model without replacing the complete saved history. `/autoprune` controls repeated reads, older tool results and automatic compression. When `compress_history` is available, the next model request at 100,000 active context tokens and each additional 50,000 carries a private reminder to finish the current task first and consider compression only if substantial work remains. `/copy 2` copies the last two assistant replies. `/export` copies the conversation as Markdown, including tool inputs and outputs. `/stats` shows usage and cost. `/stats 7` selects the last seven days in the history tab. Periods use rolling 24-hour windows. The first period query indexes older sessions. Subsequent queries reuse saved usage records and refresh sessions with pending changes. `/insights` generates a local HTML report.
 
 ### Appearance
 
@@ -146,7 +161,7 @@ For unattended use, configure narrow permissions in the same profile first. A se
 | Integration | Setup and use |
 | --- | --- |
 | Language servers | Use `/lsp` to configure servers and automatic diagnostics. Install the relevant language server separately. |
-| Model Context Protocol | Add or toggle servers in `/mcp`. Check the server command or endpoint if a tool is unavailable. |
+| Model Context Protocol | Add or toggle servers in `/mcp`. If an HTTP server returns 404 for a request with a session ID, the client starts a new session and retries the request once. Check the command or endpoint if a tool remains unavailable. |
 | Skills | Inspect `/skills`. The bundled document skills are `docx-mastery` and `pptx-mastery`. |
 | Plugins | Use `/plugin` to manage local or Git plugins and marketplaces. Review the source before enabling a plugin. |
 
@@ -256,7 +271,7 @@ The layers below are Rust modules, not separate Cargo packages. Cargo enforces t
 | Path | Responsibility |
 | --- | --- |
 | `Cargo.toml` | Virtual workspace, shared dependencies and build profiles |
-| `crates/necli/Cargo.toml` | Application package and test target |
+| `crates/necli/Cargo.toml` | Application package and, in development checkouts, the `ported` integration test target |
 | `crates/necli/src/main.rs`, `crates/necli/src/lib.rs` | Executable and library entry points |
 | `crates/necli-core/` | Shared models, service contracts and wire formats, independent of the application |
 | `crates/necli/src/application/` | Agent execution, permissions, sessions and workflows |

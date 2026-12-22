@@ -8,6 +8,7 @@ use super::{
 use crate::{
     application::{
         sandbox::SandboxSettings,
+        tools::execution::append_hook_context,
         workspace_context::{
             sandbox_roots, use_sandbox, use_sandbox_async, use_working_dir, use_working_dir_async,
         },
@@ -439,11 +440,7 @@ impl RegistryToolExecutor {
                 .and_then(Value::as_str)
                 .filter(|ctx| !ctx.is_empty())
             {
-                if !result.output.is_empty() {
-                    result.output.push_str("\n\n");
-                }
-                result.output.push_str("[hook] ");
-                result.output.push_str(context);
+                append_hook_context(&mut result, context);
             }
         }
         let mut finished = values.clone();

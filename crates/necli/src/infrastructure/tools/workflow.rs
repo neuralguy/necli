@@ -493,6 +493,7 @@ impl WorkflowTool {
                         command: invocation.command.clone(),
                         exit_code: 1,
                         output: format!("Workflow {id} ({run}) failed: {failure}"),
+                        model_output: Some(format!("Run {run} failed: {failure}")),
                         result_kind: "workflow".into(),
                         ..Default::default()
                     }
@@ -509,6 +510,9 @@ impl WorkflowTool {
             command: call.command.clone(),
             result_kind: "workflow".into(),
             output: format!("Started workflow {workflow_id} ({run_id}) in background"),
+            model_output: (call.args.get("workflow").and_then(Value::as_str)
+                == Some(workflow_id.as_str()))
+            .then(|| format!("Started run {run_id} in background")),
             data: json!({"wait_for_background":true,"workflow_id":workflow_id,"run_id":run_id})
                 .as_object()
                 .unwrap()
@@ -731,6 +735,12 @@ impl WorkflowTool {
             exit_code: i64::from(status != "ok"),
             result_kind: "workflow".into(),
             data: result.as_object().unwrap().clone(),
+            model_output: (status != "ok"
+                && call.args.get("workflow") == result.get("workflow_id"))
+            .then(|| {
+                result.as_object_mut().unwrap().remove("workflow_id");
+                result.to_string()
+            }),
             effects,
             ..Default::default()
         })

@@ -195,6 +195,14 @@ impl PermissionOverlay {
     }
 }
 
+pub(super) const PERMISSION_CHOICES: [(&str, &str); 5] = [
+    ("perm.allow_once", "perm.allow_once_hint"),
+    ("perm.allow_session", "perm.allow_session_hint"),
+    ("perm.allow_process", "perm.allow_process_hint"),
+    ("perm.allow_forever", "perm.allow_forever_hint"),
+    ("perm.deny_once", ""),
+];
+
 impl Overlay for PermissionOverlay {
     fn properties(&self) -> OverlayProperties {
         OverlayProperties {
@@ -234,14 +242,7 @@ impl Overlay for PermissionOverlay {
         if self.preview.expanded {
             return Renderable::Styled(Text::from(lines));
         }
-        let choices = [
-            ("perm.allow_once", "perm.allow_once_hint"),
-            ("perm.allow_session", "perm.allow_session_hint"),
-            ("perm.allow_process", "perm.allow_process_hint"),
-            ("perm.allow_forever", "perm.allow_forever_hint"),
-            ("perm.deny_once", ""),
-        ]
-        .map(|(label, hint)| {
+        let choices = PERMISSION_CHOICES.map(|(label, hint)| {
             (
                 localize(settings, label),
                 if hint.is_empty() {

@@ -172,6 +172,10 @@ pub fn format_subagent_block(result: &SubagentResult, name: Option<&str>) -> Str
         _format_duration(result.elapsed),
         _format_tokens(result.tokens)
     );
+    render_report(result, heading)
+}
+
+fn render_report(result: &SubagentResult, heading: String) -> String {
     let mut lines = vec![heading];
     if let Some(error) = nonempty(&result.error) {
         lines.push(format!("error: {error}"));
@@ -186,6 +190,19 @@ pub fn format_subagent_block(result: &SubagentResult, name: Option<&str>) -> Str
         lines.extend(_git_lines(result));
     }
     lines.join("\n")
+}
+
+pub(crate) fn model_report(result: &SubagentResult, requested_model: Option<&str>) -> String {
+    let mut heading = _status_word(result).to_owned();
+    if !result.model_label.is_empty() && requested_model != Some(result.model_label.as_str()) {
+        heading.push_str(&format!(" (model {})", result.model_label));
+    }
+    heading.push_str(&format!(
+        ", {}, {} tokens",
+        _format_duration(result.elapsed),
+        _format_tokens(result.tokens)
+    ));
+    render_report(result, heading)
 }
 
 pub fn format_subagent_results(

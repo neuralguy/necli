@@ -66,6 +66,15 @@ impl PlanTool {
             }
             .into(),
         );
+        result.model_output = Some(match plan.current_step_index() {
+            Some(index) => format!(
+                "{} complete, current step {}",
+                plan.progress_str(),
+                index + 1
+            ),
+            None if plan.is_complete() => "Plan complete".into(),
+            None => "OK".into(),
+        });
         let rendered = plan.render_for_context();
         if !rendered.is_empty() {
             result.output.push('\n');

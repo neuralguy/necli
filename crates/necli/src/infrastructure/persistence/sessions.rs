@@ -1,12 +1,10 @@
-//! Canonical session manifests, compact journal replay, immutable payloads, and search.
-//! Session codec function pointers provide the original factory injection points.
 pub(crate) mod retention;
 mod search;
 mod statistics;
 use super::{
-    atomic::{atomic_write_json, sync_directory},
+    session_db as db,
     session_journal::{
-        append_events_with_sync, check_snapshot, compact_events, lock_journal, read_events,
+        append_events_with_sync, check_snapshot, compact_events, events as journal_events,
         recover_history, unapplied_progress,
     },
     session_payloads::{PayloadMapping, SessionIo, SessionObserver, SessionPayloads},
@@ -19,7 +17,7 @@ use crate::{
     },
     core::{
         json_parser::{coerce_json_float, loads_bytes_strict, loads_file_text},
-        model_mapper::{value_text, string_repr, truthy},
+        model_mapper::{string_repr, truthy, value_text},
         models::{
             agent::TokenUsage,
             archive::ArchivedMapping,
@@ -36,21 +34,21 @@ use crate::{
         },
     },
     infrastructure::{
-        configuration::paths::{child_name, direct_child_path},
+        configuration::paths::direct_child_path,
         providers::pricing::ModelPricingCatalog,
-        session::notes::save_session_notes,
+        session::notes::{render_notes, save_session_notes},
     },
 };
 use chrono::{Local, NaiveDate, TimeZone};
 use indexmap::IndexMap;
 use retention::Removal;
+use rusqlite::{params, TransactionBehavior};
 pub use search::_search_excerpt;
 use serde_json::{json, Value};
 use statistics::Prices;
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File, Metadata},
-    io::{self, Read},
+    fs,
     path::{Path, PathBuf},
     sync::{atomic::Ordering, Arc},
     time::{SystemTime, UNIX_EPOCH},
@@ -92,35 +90,24 @@ fn name(dir: &Path) -> String {
         .to_string_lossy()
         .to_string()
 }
-fn parent(path: &Path) -> &Path {
-    path.parent().unwrap_or_else(|| Path::new("."))
-}
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64()
 }
-fn read_json(path: &Path) -> Result<Value> {
-    loads_file_text(&fs::read_to_string(path).map_err(err)?)
-}
-fn list_dirs(root: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut directories = Vec::new();
-    for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if entry.file_type()?.is_dir() && name.to_str().is_some_and(|id| child_name(id) == Some(id))
-        {
-            directories.push(entry.path());
-        }
-    }
-    Ok(directories)
-}
-fn journal_events(directory: &Path, worker_tools: bool, checkpoint: bool) -> Result<Vec<Value>> {
-    read_events(directory, worker_tools, checkpoint)
-        .map_err(err)?
-        .collect::<io::Result<Vec<_>>>()
-        .map_err(err)
+fn list_dirs(root: &Path) -> Result<Vec<PathBuf>> {
+    let db = db::open(root)?;
+    let mut statement = db
+        .prepare("SELECT id FROM sessions ORDER BY updated DESC")
+        .map_err(err)?;
+    let ids = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(err)?;
+    ids.map(|id| {
+        direct_child_path(root, &id.map_err(err)?).ok_or_else(|| "Invalid session id".into())
+    })
+    .collect()
 }
 fn local_timestamp(ts: f64) -> Option<chrono::DateTime<Local>> {
     if !ts.is_finite() {
@@ -277,16 +264,11 @@ fn decode_runs(payloads: &SessionPayloads, session: &mut Session, data: &Value) 
     }
     Ok(())
 }
-fn _save_history(
+fn restore_payload_references(
     session: &mut Session,
-    directory: &Path,
     data: &Value,
     repo: &JsonSessionRepository,
 ) -> Result<()> {
-    repo.observe(SessionIo::PublishManifest)?;
-    atomic_write_json(directory.join("history.json"), data).map_err(err)?;
-    sync_directory(directory).map_err(err)?;
-    sync_directory(parent(directory)).map_err(err)?;
     let payloads = repo.payloads();
     session.messages = arr(&data["messages"])
         .iter()
@@ -299,44 +281,74 @@ fn _save_history(
         .collect::<Result<_>>()?;
     Ok(())
 }
-fn _save_summary(session: &Session, directory: &Path, repo: &JsonSessionRepository) -> Result<()> {
-    repo.observe(SessionIo::PublishSummary)?;
-    let latest = session
-        .subagent_activity
-        .iter()
-        .flat_map(|w| {
-            w.metadata()
-                .get("usage_samples")
-                .map(arr)
-                .unwrap_or_default()
-        })
-        .map(|sample| float(&sample[0]))
-        .reduce(f64::max)
-        .unwrap_or(0.0);
+fn encode_summary(session: &Session) -> Result<String> {
     let mut summary = session.summary()?;
     summary.insert("journal_position".into(), json!(session.journal_position()));
-    summary.insert("latest_worker_usage".into(), json!(latest));
-    atomic_write_json(directory.join("summary.json"), &summary).map_err(err)
+    serde_json::to_string(&summary).map_err(err)
 }
 fn _save_session(
     session: &mut Session,
     directory: &Path,
     history: &Value,
     repo: &JsonSessionRepository,
-    events: &[Value],
-) -> Result<()> {
-    let result = (|| -> Result<()> {
+    expected: Option<i64>,
+) -> Result<bool> {
+    let result = (|| -> Result<bool> {
         fs::create_dir_all(directory.join("attachments")).map_err(err)?;
-        _save_history(session, directory, history, repo)?;
-        _save_summary(session, directory, repo)?;
+        let bytes = serde_json::to_vec(history).map_err(err)?;
+        let packed = db::pack(&bytes).map_err(err)?;
+        let size = bytes.len();
+        drop(bytes);
+        restore_payload_references(session, history, repo)?;
+        let summary = encode_summary(session)?;
+        let usage = statistics::usage_rows(repo, history, &[])?;
+        let notes = render_notes(session)?;
+        let cost = session.total_cost()?;
+        let mut conn = db::open(&repo.root)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        if let Some(expected) = expected {
+            if tx
+                .query_row(
+                    "SELECT manifest FROM sessions WHERE id=?",
+                    [&session.id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(err)?
+                != expected
+            {
+                return Ok(false);
+            }
+        }
+        let events = journal_events(&tx, &session.id, true, true).map_err(err)?;
+        check_snapshot(
+            &tx,
+            &session.id,
+            &events,
+            arr(&history["messages"]),
+            session.journal_position(),
+        )
+        .map_err(err)?;
+        repo.observe(SessionIo::PublishManifest)?;
+        repo.observe(SessionIo::PublishSummary)?;
+        tx.execute(
+            "INSERT INTO sessions(id,history,updated,bytes,summary) VALUES(?,?,unixepoch('subsec'),?,?)
+             ON CONFLICT(id) DO UPDATE SET history=excluded.history,bytes=excluded.bytes,
+             summary=excluded.summary,updated=excluded.updated,revision=revision+1,manifest=manifest+1",
+            params![session.id,packed,size,summary]
+        ).map_err(err)?;
         let position = session.journal_position();
         if !events
             .iter()
             .any(|e| e["kind"] == "message" && number(&e["position"]) > position)
         {
-            save_session_notes(session, directory)?
+            tx.execute(
+                "INSERT OR REPLACE INTO documents VALUES(?,'notes',?)",
+                params![session.id, notes],
+            )
+            .map_err(err)?;
         }
-        sync_directory(directory).map_err(err)?;
         let saved = session
             .task_runs
             .iter()
@@ -344,43 +356,53 @@ fn _save_session(
             .collect();
         repo.observe(SessionIo::CompactJournal)?;
         compact_events(
-            directory,
-            events,
+            &tx,
+            &session.id,
+            &events,
             arr(&history["messages"]),
             position,
             &saved,
         )
         .map_err(err)?;
+        if !events.iter().any(|e| number(&e["position"]) > position) {
+            statistics::publish(&tx, &session.id, &usage).map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
         log::debug!(
-            "session.save: {} messages={} cost=${:.2}",
+            "session.save: {} messages={} cost=${cost:.2}",
             session.id.chars().take(16).collect::<String>(),
-            session.messages.len(),
-            session.total_cost()?
+            session.messages.len()
         );
-        Ok(())
+        Ok(true)
     })();
     if let Err(e) = &result {
         log::error!("session.save failed for {}: {e}", session.id)
     }
     result
 }
-fn _read_archive(directory: &Path, accounting_only: bool) -> Result<(Value, Vec<Value>, Metadata)> {
-    let mut archive = Vec::new();
-    let (events, published) = {
-        let _lock = lock_journal(directory).map_err(err)?;
-        let mut file = File::open(directory.join("history.json")).map_err(err)?;
-        let published = file.metadata().map_err(err)?;
-        file.read_to_end(&mut archive).map_err(err)?;
-        (
-            journal_events(directory, !accounting_only, accounting_only)?,
-            published,
+fn _read_archive(directory: &Path, accounting_only: bool) -> Result<(Value, Vec<Value>, i64)> {
+    let (root, id) = db::split(directory).map_err(err)?;
+    let mut conn = db::open(root)?;
+    let tx = conn.transaction().map_err(err)?;
+    let revision = tx
+        .query_row(
+            if accounting_only {
+                "SELECT revision FROM sessions WHERE id=?"
+            } else {
+                "SELECT manifest FROM sessions WHERE id=?"
+            },
+            [id],
+            |r| r.get(0),
         )
-    };
-    Ok((
-        loads_bytes_strict(&archive).map_err(err)?,
-        events,
-        published,
-    ))
+        .map_err(err)?;
+    let bytes = db::history(&tx, id).map_err(err)?;
+    let events = journal_events(&tx, id, !accounting_only, accounting_only).map_err(err)?;
+    Ok((loads_bytes_strict(&bytes).map_err(err)?, events, revision))
+}
+
+pub(crate) fn read_history(directory: &Path) -> Result<Value> {
+    let (data, events, _) = _read_archive(directory, false)?;
+    recover_history(&events, data).map_err(err)
 }
 
 fn _load_from_dir(
@@ -646,14 +668,10 @@ fn _get_context_tokens(summary: &Value, directory: &Path, token_counter: &dyn To
     if !summary["context_tokens"].is_null() {
         return number(&summary["context_tokens"]);
     }
-    let path = directory.join("history.json");
-    if path.exists() {
-        if let Ok(count) =
-            read_json(&path).and_then(|data| _history_context_tokens(&data, token_counter))
-        {
-            return count;
-        }
-        log::debug!("_get_context_tokens: read {} failed", path.display());
+    if let Ok(count) =
+        read_history(directory).and_then(|data| _history_context_tokens(&data, token_counter))
+    {
+        return count;
     }
     number(&summary["total_tokens"])
 }
@@ -786,30 +804,18 @@ fn _summary_row(
         "cost":format!("{cost:.8}").parse::<f64>().unwrap_or(cost),"models":arr(&data["models"]),"last_model":text(&data["last_model"]),
     }))
 }
-fn _read_summary(directory: &Path, events: &[Value], prices: &mut Prices) -> Option<Value> {
-    let path = directory.join("summary.json");
-    if !path.exists() {
+fn _read_summary(
+    directory: &Path,
+    data: Value,
+    events: &[Value],
+    prices: &mut Prices,
+) -> Option<Value> {
+    if !data.is_object() {
         return None;
     }
-    let data = read_json(&path)
-        .and_then(|value| {
-            if value.is_object() {
-                Ok(value)
-            } else {
-                Err("summary root must be a JSON object".into())
-            }
-        })
-        .inspect_err(|_| log::debug!("_read_summary: parse {} failed", path.display()))
-        .ok()?;
     let mut usage = JsonMap::new();
-    let pending = statistics::journal_usage(
-        events,
-        number(&data["journal_position"]),
-        0.0,
-        &mut usage,
-        None,
-    )
-    .ok()?;
+    let pending =
+        statistics::journal_usage(events, number(&data["journal_position"]), &mut usage).ok()?;
     let cost = statistics::worker_usage_cost(&usage, prices);
     let mut row = _summary_row(
         directory,
@@ -818,7 +824,7 @@ fn _read_summary(directory: &Path, events: &[Value], prices: &mut Prices) -> Opt
         pending.output_tokens,
         cost,
     )
-    .inspect_err(|_| log::debug!("_read_summary: parse {} failed", path.display()))
+    .inspect_err(|_| log::debug!("Invalid summary: {}", directory.display()))
     .ok()?;
     row[SUMMARY_RAW] = data;
     row["_journal_cost"] = json!(cost);
@@ -855,28 +861,26 @@ fn _list_sessions(repo: &JsonSessionRepository, limit: i64, fast: bool) -> Resul
     if !repo.root.exists() {
         return Ok(Vec::new());
     }
-    let Ok(directories) = list_dirs(&repo.root) else {
-        log::debug!("session.list: cannot list {}", repo.root.display());
-        return Ok(Vec::new());
-    };
-    for dir in directories {
-        let summary = {
-            let Ok(_lock) = lock_journal(&dir) else {
-                log::debug!("session.list: cannot read journal in {}", dir.display());
-                continue;
-            };
-            let Ok(events) = journal_events(&dir, false, true) else {
-                log::debug!("session.list: cannot read journal in {}", dir.display());
-                continue;
-            };
-            _read_summary(&dir, &events, &mut prices)
-                .filter(|info| !_summary_needs_history(&info[SUMMARY_RAW], &events))
-        };
+    let mut conn = db::open(&repo.root)?;
+    let tx = conn.transaction().map_err(err)?;
+    let mut stmt = tx
+        .prepare("SELECT id,summary FROM sessions ORDER BY updated DESC")
+        .map_err(err)?;
+    let entries = stmt
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .map_err(err)?;
+    for entry in entries {
+        let (id, raw) = entry.map_err(err)?;
+        let dir = repo.location(&id, false)?;
+        let events = journal_events(&tx, &id, false, true).map_err(err)?;
+        let summary = raw
+            .and_then(|s| loads_file_text(&s).ok())
+            .and_then(|data| _read_summary(&dir, data, &events, &mut prices))
+            .filter(|info| !_summary_needs_history(&info[SUMMARY_RAW], &events));
         let row = summary.or_else(|| {
             let path = dir.join("history.json");
-            if !path.exists() {
-                return None;
-            }
             _read_summary_from_history(&dir, repo)
                 .inspect_err(|_| {
                     log::debug!(
@@ -980,16 +984,6 @@ fn ensure_no_database(directory: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn same_file(a: &Metadata, b: &Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if a.ino() != b.ino() {
-            return false;
-        }
-    }
-    a.modified().ok() == b.modified().ok()
-}
 
 impl SessionRepository for JsonSessionRepository {
     fn rename(&self, session_id: &str, user_text: &str) -> Result<String> {
@@ -1035,15 +1029,47 @@ impl SessionRepository for JsonSessionRepository {
             }
         };
         let old = self.location(session_id, false)?;
-        if old.exists() {
-            fs::rename(old, self.location(&new_id, false)?).map_err(err)?;
+        let mut conn = db::open(&self.root)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        for table in ["refs", "documents", "pins"] {
+            tx.execute(
+                &format!("UPDATE {table} SET session=? WHERE session=?"),
+                params![new_id, session_id],
+            )
+            .map_err(err)?;
+        }
+        tx.execute(
+            "UPDATE sessions SET id=?,revision=revision+1 WHERE id=?",
+            params![new_id, session_id],
+        )
+        .map_err(err)?;
+        let target = self.location(&new_id, false)?;
+        let moved = old.exists();
+        if moved {
+            fs::rename(&old, &target).map_err(err)?;
+        }
+        if let Err(e) = tx.commit() {
+            if moved {
+                fs::rename(target, old).map_err(err)?;
+            }
+            return Err(err(e));
         }
         Ok(new_id)
     }
     fn delete(&self, session_id: &str) -> Result<()> {
         let directory = self.location(session_id, false)?;
-        ensure_no_database(&directory)?;
-        fs::remove_dir_all(directory).map_err(err)
+        let mut conn = db::open(&self.root)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        db::remove(&tx, session_id).map_err(err)?;
+        if directory.exists() {
+            ensure_no_database(&directory)?;
+            fs::remove_dir_all(directory).map_err(err)?;
+        }
+        tx.commit().map_err(err)
     }
     fn location(&self, session_id: &str, create: bool) -> Result<PathBuf> {
         let path = direct_child_path(&self.root, session_id)
@@ -1058,9 +1084,13 @@ impl SessionRepository for JsonSessionRepository {
             return Ok(None);
         };
         let path = directory.join("history.json");
-        if path.is_file() {
-            self.observe(SessionIo::ReadManifest(&path))?;
+        if db::revision(&db::open(&self.root)?, &name(&directory))
+            .map_err(err)?
+            .is_none()
+        {
+            return Ok(None);
         }
+        self.observe(SessionIo::ReadManifest(&path))?;
         loop {
             let (mut session, published, has_events) = match _read_archive(&directory, false)
                 .and_then(|(data, events, published)| {
@@ -1070,23 +1100,18 @@ impl SessionRepository for JsonSessionRepository {
                 }) {
                 Ok(result) => result,
                 Err(e) => {
-                    if path.exists() {
-                        log::warn!("session.load: parse error in {}: {e}", path.display())
-                    }
+                    log::warn!("session.load: parse error in {}: {e}", path.display());
                     return Ok(None);
                 }
             };
             if !has_events {
                 return (self.snapshot_factory)(&session).map(Some);
             }
-            let _lock = lock_journal(&directory).map_err(err)?;
-            if !same_file(&published, &path.metadata().map_err(err)?) {
-                continue;
-            }
             if session.message_count() != 0 {
                 let history = _prepare_history(&session, self)?;
-                let events = journal_events(&directory, true, true)?;
-                _save_session(&mut session, &directory, &history, self, &events)?;
+                if !_save_session(&mut session, &directory, &history, self, Some(published))? {
+                    continue;
+                }
             }
             return (self.snapshot_factory)(&session).map(Some);
         }
@@ -1095,24 +1120,15 @@ impl SessionRepository for JsonSessionRepository {
         let Some(directory) = _resolve_session_directory(session_id, &self.root) else {
             return Ok(0);
         };
-        let mut size = 0;
-        for file in ["history.json", "journal.jsonl"] {
-            let path = directory.join(file);
-            if path.exists() {
-                size += path.metadata().map_err(err)?.len();
-            }
-        }
-        let payloads =
-            direct_child_path(&directory, "payloads").ok_or("Invalid payload directory")?;
-        if payloads.is_dir() {
-            for entry in fs::read_dir(payloads).map_err(err)? {
-                let entry = entry.map_err(err)?;
-                if entry.file_type().map_err(err)?.is_file() {
-                    size += entry.metadata().map_err(err)?.len();
-                }
-            }
-        }
-        Ok(size as i64)
+        db::open(&self.root)?
+            .query_row(
+                "SELECT coalesce((SELECT bytes FROM sessions WHERE id=?1),0)
+             +coalesce((SELECT sum(bytes) FROM events WHERE session=?1),0)
+             +coalesce((SELECT sum(bytes) FROM refs JOIN payloads USING(key) WHERE session=?1),0)",
+                [name(&directory)],
+                |r| r.get(0),
+            )
+            .map_err(err)
     }
     fn save(&self, snapshot: &SessionSnapshot) -> Result<Option<SessionSnapshot>> {
         if self.session_observer.is_some() {
@@ -1134,32 +1150,14 @@ impl SessionRepository for JsonSessionRepository {
                 created_at: session.created_at,
                 position: session.journal_position(),
             };
-            if session.messages.is_empty() && directory.is_dir() && clear.permitted(&directory) {
-                let _lock = lock_journal(&directory).map_err(err)?;
-                if clear.permitted(&directory) {
-                    fs::remove_dir_all(&directory).map_err(err)?;
-                    log::debug!(
-                        "session.save: removed empty session dir {}",
-                        session.id.chars().take(16).collect::<String>()
-                    );
-                }
+            if session.messages.is_empty() && directory.is_dir() {
+                clear.remove(&directory).map_err(err)?;
             }
             return (self.snapshot_factory)(&session).map(Some);
         }
         fs::create_dir_all(&directory).map_err(err)?;
         let history = _prepare_history(&session, self)?;
-        {
-            let _lock = lock_journal(&directory).map_err(err)?;
-            let events = journal_events(&directory, true, true)?;
-            check_snapshot(
-                &directory,
-                &events,
-                arr(&history["messages"]),
-                session.journal_position(),
-            )
-            .map_err(err)?;
-            _save_session(&mut session, &directory, &history, self, &events)?;
-        }
+        _save_session(&mut session, &directory, &history, self, None)?;
         (self.snapshot_factory)(&session).map(Some)
     }
     fn append_subagent_run(
@@ -1228,17 +1226,15 @@ impl SessionRepository for JsonSessionRepository {
         append_events_with_sync(
             &directory,
             &events.into_iter().map(Value::Object).collect::<Vec<_>>(),
-            |file| {
+            |_| {
                 self.observe(SessionIo::SyncJournal(&directory))
-                    .map_err(std::io::Error::other)?;
-                file.sync_all()
+                    .map_err(std::io::Error::other)
             },
         )
         .map_err(err)
     }
     fn save_notes(&self, session_id: &str, session: &dyn SessionNotesSource) -> Result<()> {
         let directory = self.location(session_id, false)?;
-        let _lock = lock_journal(&directory).map_err(err)?;
         save_session_notes(session, &directory)
     }
     fn list_sessions(&self, limit: i64, fast: bool) -> Result<Vec<JsonMap>> {
@@ -1276,11 +1272,13 @@ mod tests {
     #[test]
     fn archive_bytes_detect_bom_but_text_summaries_do_not() -> Result<()> {
         let dir = tempfile::tempdir().map_err(err)?;
-        let path = dir.path().join("history.json");
+        let directory = dir.path().join("legacy");
+        fs::create_dir(&directory).map_err(err)?;
+        let path = directory.join("history.json");
         fs::write(&path, "\u{feff}{\"title\":\"Чат\",\"messages\":[]}").map_err(err)?;
-        let (data, _, _) = _read_archive(dir.path(), false)?;
+        let (data, _, _) = _read_archive(&directory, false)?;
         assert_eq!(data["title"], "Чат");
-        assert!(read_json(&path).is_err());
+        assert!(loads_file_text(&fs::read_to_string(path).map_err(err)?).is_err());
         Ok(())
     }
 
@@ -1375,7 +1373,12 @@ mod tests {
         ] {
             let mut summary = json!({"title":"old","messages":1,"total_tokens":83});
             summary[field] = invalid;
-            fs::write(directory.join("summary.json"), summary.to_string()).map_err(err)?;
+            db::open(&repo.root)?
+                .execute(
+                    "UPDATE sessions SET summary=? WHERE id='legacy'",
+                    [summary.to_string()],
+                )
+                .map_err(err)?;
             let rows = repo.list_sessions(0, true)?;
             assert_eq!(rows.len(), 1, "{field}");
             assert_eq!(rows[0]["title"], "['Привет', 'мир']", "{field}");
@@ -1394,7 +1397,12 @@ mod tests {
         assert!(_history_context_tokens(&history, &Characters).is_err());
         assert!(repo.list_sessions(0, true)?.is_empty());
         let summary = json!({"title":"current","messages":1,"total_tokens":83,"total_cost":"0.02"});
-        fs::write(directory.join("summary.json"), summary.to_string()).map_err(err)?;
+        db::open(&repo.root)?
+            .execute(
+                "UPDATE sessions SET summary=? WHERE id='malformed'",
+                [summary.to_string()],
+            )
+            .map_err(err)?;
         assert_eq!(repo.list_sessions(0, false)?[0]["tokens"], 83);
         assert_eq!(
             _preview_title("title\u{1d} with\tspaces"),
@@ -1429,13 +1437,19 @@ mod tests {
         session.add_subagent_usage(15, 9, 4, "worker");
         service.save(&mut session)?;
         let location = repo.location(&session.id, false)?;
-        let data = read_json(&location.join("history.json"))?;
+        let data = read_history(&location)?;
         assert_eq!(data["messages"][0]["content"], "");
         assert!(data["messages"][0]["archive_payload"].is_string());
         assert_eq!(data["messages"][2]["content"], "второй вопрос");
         assert!(
             repo.history_size(&session.id)?
-                > fs::metadata(location.join("history.json")).unwrap().len() as i64
+                > db::open(&repo.root)?
+                    .query_row(
+                        "SELECT length(history) FROM sessions WHERE id=?",
+                        [&session.id],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .map_err(err)?
         );
         let matches = repo.search("STRASSE", "other", None, None, 1, 0)?;
         assert_eq!(matches.matches.len(), 1);
@@ -1459,9 +1473,9 @@ mod tests {
         let mut session = service.create("/project")?;
         session.add_user_message("question", "", None)?;
         let location = repo.location(&session.id, false)?;
-        let raw = fs::read(location.join("history.json")).map_err(err)?;
+        let raw = _read_archive(&location, false)?.0;
         session.add_assistant_message("progress", "sample", 0., None, "reason", false)?;
-        assert_eq!(fs::read(location.join("history.json")).unwrap(), raw);
+        assert_eq!(_read_archive(&location, false)?.0, raw);
         assert_eq!(
             repo.search("progress", "", None, None, 20, 0)?
                 .matches
@@ -1471,7 +1485,7 @@ mod tests {
         let restored = service.load(&session.id)?.unwrap();
         assert_eq!(restored.messages.len(), 2);
         assert_eq!(restored.messages[1].reasoning()?, "reason");
-        assert!(journal_events(&location, true, false)?.is_empty());
+        assert!(_read_archive(&location, false)?.1.is_empty());
         assert_eq!(service.load(&session.id)?.unwrap().messages.len(), 2);
         Ok(())
     }
@@ -1483,7 +1497,9 @@ mod tests {
             assert!(repo.load(key)?.is_none());
         }
         let a = repo.location("one-a", true)?;
-        repo.location("one-b", true)?;
+        for id in ["one-a", "one-b"] {
+            repo.append_events(id, vec![map(&json!({"kind":"metadata"}))?.clone()])?;
+        }
         assert!(_resolve_session_directory("one", &repo.root).is_none());
         assert_eq!(
             _resolve_session_directory("-a", &repo.root),

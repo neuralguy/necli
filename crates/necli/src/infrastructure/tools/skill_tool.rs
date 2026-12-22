@@ -29,6 +29,10 @@ impl SkillTool {
         if let Some(skill) = self.skill_service.load(name)? {
             result.status = "ok".into();
             result.output = format_skill_instructions(&skill, None)?;
+            result.model_output = result
+                .output
+                .strip_prefix(&format!("Skill: {}\n", skill.name))
+                .map(str::to_owned);
             result.result_kind = "instructions".into();
             result.full_content = true;
             result.data = json!({"code":"skill.loaded","name":skill.name})
@@ -54,6 +58,7 @@ impl SkillTool {
             result.status = "error".into();
             result.exit_code = 1;
             result.output = format!("Skill '{name}' not found");
+            result.model_output = Some("Skill not found".into());
             result.data = json!({"code":"skill.not_found","name":name,"available":available})
                 .as_object()
                 .unwrap()

@@ -60,6 +60,7 @@ pub fn create_file(call: &ToolCall) -> Result<ToolResult, String> {
                 name: "create_file".into(),
                 status: "ok".into(),
                 output: format!("✓ {action}: {path_string} ({lines} lines)"),
+                model_output: Some(format!("{action} ({lines} lines)")),
                 command: call.command.clone(),
                 result_kind: "file_change".into(),
                 data: json!({"path":path_string,"line_count":lines})

@@ -12,7 +12,7 @@ use crate::{
 };
 use futures::future::BoxFuture;
 use serde_json::Value;
-use std::sync::Arc;
+use std::{io::IsTerminal, sync::Arc};
 
 type ResultFuture<'a> = BoxFuture<'a, Result<SlashResult, String>>;
 
@@ -231,6 +231,9 @@ pub fn settings(context: &CommandContext) -> ResultFuture<'_> {
 }
 pub fn help_command(context: &CommandContext) -> ResultFuture<'_> {
     Box::pin(async {
+        if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() {
+            return super::super::menus::help::interactive(context).await;
+        }
         context.ui.help(&context.localization()).await?;
         Ok(SlashResult::default())
     })

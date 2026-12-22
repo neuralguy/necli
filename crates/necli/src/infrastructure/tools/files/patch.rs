@@ -1011,23 +1011,17 @@ pub fn patch_file(call: &ToolCall) -> Result<ToolResult, String> {
         ..Default::default()
     };
     if !path.exists() {
-        return Ok(result(
-            "error",
-            1,
-            format!("File not found: {}", path.display()),
-        ));
+        let mut missing = result("error", 1, format!("File not found: {}", path.display()));
+        missing.model_output = Some("File not found".into());
+        return Ok(missing);
     }
     let original = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-            return Ok(result(
-                "error",
-                1,
-                format!(
-                    "File contains bytes that are not valid UTF-8 and cannot be patched: {}",
-                    path.display()
-                ),
-            ))
+            let reason = "File contains bytes that are not valid UTF-8 and cannot be patched";
+            let mut invalid = result("error", 1, format!("{reason}: {}", path.display()));
+            invalid.model_output = Some(reason.into());
+            return Ok(invalid);
         }
         Err(e) => return Ok(result("error", 1, format!("Read error: {e}"))),
     };
@@ -1120,17 +1114,22 @@ pub fn patch_file(call: &ToolCall) -> Result<ToolResult, String> {
         "Patch failed — re-read the affected lines and retry only the failed patches";
     if modified == base {
         if failed_count != 0 {
-            let mut entries = vec![format!("✗ {path_str} not modified")];
-            entries.extend(outcomes);
-            entries.push(RETRY.into());
-            let mut r = edit(result("error", 1, entries.join("\n")), data(0, 0, 0));
+            outcomes.push(RETRY.into());
+            let details = outcomes.join("\n");
+            let mut r = edit(
+                result("error", 1, format!("✗ {path_str} not modified\n{details}")),
+                data(0, 0, 0),
+            );
+            r.model_output = Some(format!("Not modified\n{details}"));
             r.patch_changes = Some(patches);
             return Ok(r);
         }
-        return Ok(edit(
+        let mut r = edit(
             result("ok", 0, format!("No changes in {path_str}")),
             data(0, 0, 0),
-        ));
+        );
+        r.model_output = Some("No changes".into());
+        return Ok(r);
     }
     let final_text = if crlf {
         std::borrow::Cow::Owned(modified.replace('\n', "\r\n"))
@@ -1156,19 +1155,23 @@ pub fn patch_file(call: &ToolCall) -> Result<ToolResult, String> {
         "patch_file: {path_str} (+{added} -{removed} ~{changed}, sections={})",
         outcomes.len()
     ));
-    let mut output = vec![format!("✓ {path_str} updated")];
-    output.extend(outcomes);
     if failed_count != 0 {
-        output.push(RETRY.into());
+        outcomes.push(RETRY.into());
     }
+    let details = outcomes.join("\n");
     let mut r = edit(
         result(
             if failed_count == 0 { "ok" } else { "error" },
             i64::from(failed_count != 0),
-            output.join("\n"),
+            format!("✓ {path_str} updated\n{details}"),
         ),
         data(changed, added, removed),
     );
+    r.model_output = Some(if failed_count == 0 {
+        "Updated".into()
+    } else {
+        format!("Updated\n{details}")
+    });
     if !line_starts.is_empty() {
         r.line_starts = Some(line_starts);
     }

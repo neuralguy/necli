@@ -72,6 +72,7 @@ async fn execute(delivery: &dyn FileDeliveryPort, call: ToolCall) -> Result<Tool
         .and_then(Value::as_str)
         .unwrap_or("");
     let mut outcomes = vec![String::new(); files.len()];
+    let mut receipts = vec![String::new(); files.len()];
     let mut failed = false;
     let photo = |item: &Value| item.get("as").and_then(Value::as_str) == Some("photo");
     let mut cursor = 0;
@@ -106,6 +107,7 @@ async fn execute(delivery: &dyn FileDeliveryPort, call: ToolCall) -> Result<Tool
                 Ok(path) => ready.push((index, raw, path)),
                 Err(error) => {
                     outcomes[index] = format!("Failed {}: {error}", string_repr(raw));
+                    receipts[index] = format!("{}: Failed: {error}", index + 1);
                     failed = true;
                 }
             }
@@ -123,11 +125,13 @@ async fn execute(delivery: &dyn FileDeliveryPort, call: ToolCall) -> Result<Tool
                     }
                     for ((i, raw, _), id) in batch.iter().zip(ids) {
                         outcomes[*i] = format!("Sent {} (message ID: {id})", string_repr(raw));
+                        receipts[*i] = format!("{}: Sent (message ID: {id})", i + 1);
                     }
                 }
                 Err(error) => {
                     for (i, raw, _) in batch {
                         outcomes[*i] = format!("Failed {}: {error}", string_repr(raw));
+                        receipts[*i] = format!("{}: Failed: {error}", i + 1);
                     }
                     failed = true;
                 }
@@ -138,6 +142,7 @@ async fn execute(delivery: &dyn FileDeliveryPort, call: ToolCall) -> Result<Tool
         name: call.tool_name,
         status: if failed { "error" } else { "ok" }.into(),
         output: outcomes.join("\n"),
+        model_output: Some(receipts.join("\n")),
         exit_code: i64::from(failed),
         command: call.command,
         ..Default::default()

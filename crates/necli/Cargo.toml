@@ -12,7 +12,7 @@ default = ["tiktoken"]
 tiktoken = ["dep:tiktoken-rs"]
 
 [dependencies]
-necli-core = { version = "4.1.0", path = "../necli-core" }
+necli-core = { version = "4.2.0", path = "../necli-core" }
 chrono.workspace = true
 futures-core.workspace = true
 indexmap.workspace = true

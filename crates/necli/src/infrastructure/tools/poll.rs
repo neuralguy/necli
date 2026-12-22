@@ -20,6 +20,27 @@ impl PollTool {
                 .map_err(|e| e.to_string())?,
         };
         let answers = self.interaction_port.poll(request).await?;
+        let model_output = answers
+            .iter()
+            .enumerate()
+            .map(|(index, answer)| {
+                let options = call.args["steps"][index]["options"].as_array();
+                let selections = answer
+                    .selections
+                    .iter()
+                    .map(|selection| {
+                        match options
+                            .and_then(|items| items.iter().position(|item| item == selection))
+                        {
+                            Some(i) => format!("option {}", i + 1),
+                            None => serde_json::json!(selection).to_string(),
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                format!("Q{}: {}", index + 1, selections.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         let output = answers
             .iter()
             .map(|a| format!("Q: {}\nA: {}", a.question, a.selections.join(", ")))
@@ -30,6 +51,7 @@ impl PollTool {
             status: "ok".into(),
             command: call.command.clone(),
             output,
+            model_output: Some(model_output),
             result_kind: "interaction".into(),
             ..Default::default()
         })

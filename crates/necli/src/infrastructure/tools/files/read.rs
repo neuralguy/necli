@@ -1124,7 +1124,13 @@ fn effect(path: &str, range: Option<(usize, usize)>) -> ResourceEffect {
     }
 }
 
-fn range_result(path: &str, command: &str, mut output: String, range: &LineSlice) -> ToolResult {
+fn range_result(
+    path: &str,
+    command: &str,
+    prefix: String,
+    mut output: String,
+    range: &LineSlice,
+) -> ToolResult {
     if range.clipped {
         output.push_str("\n[Line truncated. Increase max_chars to read the full line]");
     }
@@ -1132,7 +1138,8 @@ fn range_result(path: &str, command: &str, mut output: String, range: &LineSlice
     ToolResult {
         name: "read".into(),
         status: "ok".into(),
-        output,
+        output: format!("{prefix}, {output}"),
+        model_output: Some(output),
         command: command.into(),
         full_content: range.full_content,
         result_kind: "file_content".into(),
@@ -1154,9 +1161,16 @@ pub fn read_path(
     display_path: &str,
     max_chars: usize,
 ) -> ToolResult {
-    if !path.exists() {
+    let archive = path.ends_with("history.json")
+        && path.parent().and_then(Path::parent).is_some_and(|root| {
+            root.join(crate::infrastructure::persistence::session_db::FILE)
+                .is_file()
+        });
+    if !archive && !path.exists() {
         logger.debug(&format!("read: file not found path={path_str}"));
-        return error(command, format!("File not found: {}", path.display()));
+        let mut missing = error(command, format!("File not found: {}", path.display()));
+        missing.model_output = Some("File not found".into());
+        return missing;
     }
     if path.is_dir() {
         let entries = match fs::read_dir(path).and_then(|it| it.collect::<Result<Vec<_>, _>>()) {
@@ -1190,19 +1204,22 @@ pub fn read_path(
             Err(e) => return error(command, format!("Read error: {e}")),
         };
         let output = if range.total == 0 {
-            format!("Read directory {path_str}, 0 elements:")
+            "0 elements:".to_owned()
         } else if range.full_content {
-            format!(
-                "Read directory {path_str}, {} elements:\n{}",
-                range.total, range.body
-            )
+            format!("{} elements:\n{}", range.total, range.body)
         } else {
             format!(
-                "Read directory {path_str}, elements {}-{} of {}:\n{}",
+                "elements {}-{} of {}:\n{}",
                 range.start, range.end, range.total, range.body
             )
         };
-        return range_result(path_str, command, output, &range);
+        return range_result(
+            path_str,
+            command,
+            format!("Read directory {path_str}"),
+            output,
+            &range,
+        );
     }
 
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -1215,6 +1232,7 @@ pub fn read_path(
             name: "read".into(),
             status: "ok".into(),
             output: format!("[image: {path_str} · {suffix} — will be sent as image]"),
+            model_output: Some("Image attached".into()),
             command: command.into(),
             image_path: Some(path.into()),
             full_content: true,
@@ -1259,15 +1277,14 @@ pub fn read_path(
         &suffix[1..]
     };
     let selection = (|| {
-        if name == "history.json" && path.parent().is_some_and(|p| p.join("payloads").is_dir()) {
+        if archive {
             let parent = path.parent().unwrap();
             let root = parent.parent().ok_or("Missing session root")?;
             let session_id = parent
                 .file_name()
                 .and_then(|s| s.to_str())
                 .ok_or("Missing session id")?;
-            let value: Value = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
+            let value = crate::infrastructure::persistence::sessions::read_history(parent)?;
             let value = SessionPayloads::new(root).materialize(session_id, &value)?;
             let encoded = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
             slice_lines(
@@ -1313,21 +1330,24 @@ pub fn read_path(
         Err(e) => return error(command, format!("Error reading {file_format}: {e}")),
     };
     let output = if range.total == 0 {
-        format!("Read file {display_path}, 0 lines:")
+        "0 lines:".to_owned()
     } else if range.full_content {
-        format!(
-            "Read file {display_path}, lines {}-{}:\n{}",
-            range.start, range.end, range.body
-        )
+        format!("lines {}-{}:\n{}", range.start, range.end, range.body)
     } else {
         format!(
-            "Read file {display_path}, {} lines of {}:\n{}",
+            "{} lines of {}:\n{}",
             range.line_count(),
             range.total,
             range.body
         )
     };
-    range_result(path_str, command, output, &range)
+    range_result(
+        path_str,
+        command,
+        format!("Read file {display_path}"),
+        output,
+        &range,
+    )
 }
 
 pub fn assess_permission(call: &ToolCall) -> PermissionRequest {

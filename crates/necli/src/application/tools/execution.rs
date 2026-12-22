@@ -13,6 +13,16 @@ use futures::FutureExt;
 use serde_json::json;
 use std::{panic::AssertUnwindSafe, path::Path, sync::Arc, time::Instant};
 
+pub(crate) fn append_hook_context(result: &mut ToolResult, context: &str) {
+    for output in std::iter::once(&mut result.output).chain(result.model_output.iter_mut()) {
+        if !output.is_empty() {
+            output.push_str("\n\n");
+        }
+        output.push_str("[hook] ");
+        output.push_str(context);
+    }
+}
+
 #[derive(Clone)]
 pub struct ToolExecutionService {
     pub executor: Arc<dyn ToolExecutor>,
@@ -117,12 +127,7 @@ impl ToolExecutionService {
         );
         let outcome = self.hooks.run("PostToolUse", payload, working_directory);
         if let Some(context) = outcome.get("context_text").filter(|v| truthy(v)) {
-            if !result.output.is_empty() {
-                result.output.push_str("\n\n");
-            }
-            result
-                .output
-                .push_str(&format!("[hook] {}", value_text(context)));
+            append_hook_context(&mut result, &value_text(context));
         }
         let mut end_values = values.clone();
         end_values.insert("status".into(), result.status.clone().into());

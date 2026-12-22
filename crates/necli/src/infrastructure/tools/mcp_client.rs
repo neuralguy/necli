@@ -202,6 +202,7 @@ struct Http {
     url: String,
     session: Option<String>,
     protocol: Option<String>,
+    needs_handshake: bool,
 }
 impl Http {
     fn request(&self, method: reqwest::Method) -> reqwest::RequestBuilder {
@@ -223,9 +224,11 @@ impl Http {
             .json(msg)
             .send()
             .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
             .map_err(|e| e.to_string())?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND && self.session.take().is_some() {
+            self.needs_handshake = true;
+        }
+        response.error_for_status_ref().map_err(|e| e.to_string())?;
         if let Some(id) = response
             .headers()
             .get("mcp-session-id")
@@ -361,6 +364,7 @@ impl Session {
                 url: cfg["url"].as_str().ok_or("Missing URL")?.into(),
                 session: None,
                 protocol: None,
+                needs_handshake: true,
             })
         } else {
             let command = cfg["command"]
@@ -434,10 +438,10 @@ impl Session {
             serial: 0,
         })
     }
-    async fn post(&mut self, msg: Value) -> Result<Value, String> {
+    async fn post(&mut self, msg: &Value) -> Result<Value, String> {
         let payload = match &mut self.transport {
-            Transport::Stdio(client) => client.post(&msg).await?,
-            Transport::Http(client) => client.post(&msg).await?,
+            Transport::Stdio(client) => client.post(msg).await?,
+            Transport::Http(client) => client.post(msg).await?,
         };
         if let Some(error) = payload.get("error") {
             return Err(error
@@ -447,21 +451,23 @@ impl Session {
         }
         Ok(payload.get("result").cloned().unwrap_or(Value::Null))
     }
-    async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    fn request(&mut self, method: &str, params: Value) -> Value {
         self.serial += 1;
-        self.post(json!({"jsonrpc":"2.0","id":self.serial,"method":method,"params":params}))
-            .await
+        json!({"jsonrpc":"2.0","id":self.serial,"method":method,"params":params})
     }
     async fn handshake(&mut self) -> Result<String, String> {
-        let initialized = self
-            .rpc(
-                "initialize",
-                json!({
-                    "protocolVersion":"2025-03-26","capabilities":{},
-                    "clientInfo":{"name":"necli","version":env!("CARGO_PKG_VERSION")}
-                }),
-            )
-            .await?;
+        if let Transport::Http(client) = &mut self.transport {
+            client.session = None;
+            client.protocol = None;
+        }
+        let request = self.request(
+            "initialize",
+            json!({
+                "protocolVersion":"2025-03-26","capabilities":{},
+                "clientInfo":{"name":"necli","version":env!("CARGO_PKG_VERSION")}
+            }),
+        );
+        let initialized = self.post(&request).await?;
         if let Transport::Http(client) = &mut self.transport {
             client.protocol = initialized["protocolVersion"].as_str().map(str::to_string);
         }
@@ -469,13 +475,45 @@ impl Session {
             .as_str()
             .unwrap_or_default()
             .into();
-        self.post(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+        self.post(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
             .await?;
+        if let Transport::Http(client) = &mut self.transport {
+            client.needs_handshake = false;
+        }
         Ok(description)
+    }
+    fn needs_handshake(&self) -> bool {
+        matches!(&self.transport, Transport::Http(client) if client.needs_handshake)
+    }
+    async fn rpc(
+        &mut self,
+        method: &str,
+        params: Value,
+        deadline: Option<Instant>,
+    ) -> Result<Value, String> {
+        let request = self.request(method, params);
+        if !self.needs_handshake() {
+            let result = self.post(&request).await;
+            if !self.needs_handshake() {
+                return result;
+            }
+        }
+
+        if let Some(deadline) = deadline {
+            tokio::time::timeout_at(deadline.into(), self.handshake())
+                .await
+                .map_err(|_| "TimeoutError: ")??;
+            if Instant::now() >= deadline {
+                return Err("TimeoutError: ".into());
+            }
+        } else {
+            self.handshake().await?;
+        }
+        self.post(&request).await
     }
     async fn initialize(&mut self, id: &str) -> Result<(String, Vec<MCPTool>), String> {
         let description = self.handshake().await?;
-        let response = self.rpc("tools/list", json!({})).await?;
+        let response = self.rpc("tools/list", json!({}), None).await?;
         let mut tools = vec![];
         for item in response["tools"]
             .as_array()
@@ -530,7 +568,11 @@ pub(super) async fn call_http_tool(
     let mut session = Session::new(config.as_object().unwrap())?;
     session.handshake().await?;
     let result = session
-        .rpc("tools/call", json!({"name":name,"arguments":arguments}))
+        .rpc(
+            "tools/call",
+            json!({"name":name,"arguments":arguments}),
+            None,
+        )
         .await;
     session.close().await;
     result
@@ -707,7 +749,7 @@ impl MCPManager {
                     .send(Err("RuntimeError: MCP server is disconnecting".into()));
                 continue;
             }
-            let answer = Self::_do_call_tool(&mut session, &call.name, &call.args).await;
+            let answer = Self::_do_call_tool(&mut session, &call).await;
             if !call.expired.load(Ordering::Acquire) {
                 let _ = call.reply.send(answer);
             }
@@ -843,13 +885,13 @@ impl MCPManager {
             Err(_) => Err("MCP server disconnected during tool call".into()),
         }
     }
-    async fn _do_call_tool(
-        session: &mut Session,
-        name: &str,
-        args: &JsonMap,
-    ) -> Result<(String, bool), String> {
+    async fn _do_call_tool(session: &mut Session, call: &Call) -> Result<(String, bool), String> {
         let result = session
-            .rpc("tools/call", json!({"name":name,"arguments":args}))
+            .rpc(
+                "tools/call",
+                json!({"name":call.name,"arguments":call.args}),
+                call.deadline,
+            )
             .await?;
         Ok(Self::tool_content(&result))
     }

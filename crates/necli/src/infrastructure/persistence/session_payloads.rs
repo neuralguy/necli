@@ -1,9 +1,6 @@
 //! Immutable, content-addressed session payloads. References own a reader,
 //! not the deserialized payload, so old messages do not accumulate in memory.
-use super::{
-    super::configuration::paths::direct_child_path,
-    atomic::{atomic_write_json, sync_directory},
-};
+use super::{super::configuration::paths::direct_child_path, session_db as db};
 use crate::core::{
     json_parser::loads_file_text,
     model_mapper::{json_dumps, string_repr},
@@ -13,15 +10,14 @@ use crate::core::{
         session::{ArchivedMessage, Message},
     },
 };
+use rusqlite::params;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
-    fs::{self, File},
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tempfile::NamedTempFile;
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -47,9 +43,18 @@ pub enum SessionIo<'a> {
     SubagentAppendComplete,
 }
 pub type SessionObserver = Arc<dyn for<'a> Fn(SessionIo<'a>) -> Result<(), String> + Send + Sync>;
+enum PayloadSource {
+    New { bytes: Vec<u8>, size: usize },
+    Existing(String),
+}
+struct PendingPayload {
+    session: String,
+    key: String,
+    source: PayloadSource,
+}
 pub struct SessionPayloads {
     pub root: PathBuf,
-    pending_directories: Option<BTreeSet<PathBuf>>,
+    pending: Option<Vec<PendingPayload>>,
     observer: Option<SessionObserver>,
 }
 
@@ -61,7 +66,7 @@ impl SessionPayloads {
     pub fn with_observer(root: impl Into<PathBuf>, observer: Option<SessionObserver>) -> Self {
         Self {
             root: root.into(),
-            pending_directories: None,
+            pending: None,
             observer,
         }
     }
@@ -72,38 +77,64 @@ impl SessionPayloads {
             .map_or(Ok(()), |observer| observer(action))
     }
 
-    fn sync(&self, directory: &Path) -> Result<(), String> {
-        self.observe(SessionIo::SyncDirectory(directory))?;
-        sync_directory(directory).map_err(err)
+    fn store(&mut self, id: &str, key: &str, source: PayloadSource) -> Result<(), String> {
+        if let Some(pending) = &mut self.pending {
+            pending.push(PendingPayload {
+                session: id.into(),
+                key: key.into(),
+                source,
+            });
+            return Ok(());
+        }
+        self.batch(|batch| batch.store(id, key, source))
     }
 
     pub fn batch<T>(
         &mut self,
         operation: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
-        // A separate batch view is dropped on every exit path, even if a
-        // caller unwinds before the final sync.
         let mut batch = Self {
             root: self.root.clone(),
-            pending_directories: Some(BTreeSet::new()),
+            pending: Some(Vec::new()),
             observer: self.observer.clone(),
         };
         let result = operation(&mut batch)?;
-        for dir in batch.pending_directories.take().unwrap_or_default() {
-            batch.sync(&dir)?;
-            batch.sync(dir.parent().unwrap_or(&dir))?;
+        let pending = batch.pending.unwrap_or_default();
+        if pending.is_empty() {
+            return Ok(result);
         }
+        let mut conn = db::open(&self.root)?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(err)?;
+        for PendingPayload {
+            session,
+            key,
+            source,
+        } in pending
+        {
+            match source {
+                PayloadSource::New { bytes, size } => {
+                    tx.prepare_cached("INSERT OR IGNORE INTO payloads VALUES(?,?,?)")
+                        .map_err(err)?
+                        .execute(params![key, bytes, size])
+                        .map_err(err)?;
+                }
+                PayloadSource::Existing(owner) => {
+                    tx.prepare_cached("SELECT 1 FROM refs WHERE session=? AND key=?")
+                        .map_err(err)?
+                        .query_row(params![owner, key], |_| Ok(()))
+                        .map_err(err)?;
+                }
+            }
+            tx.prepare_cached("INSERT OR IGNORE INTO refs VALUES(?,?)")
+                .map_err(err)?
+                .execute(params![session, key])
+                .map_err(err)?;
+        }
+        self.observe(SessionIo::SyncDirectory(&self.root))?;
+        tx.commit().map_err(err)?;
         Ok(result)
-    }
-
-    fn _sync_payload_directory(&mut self, dir: &Path) -> Result<(), String> {
-        if let Some(pending) = &mut self.pending_directories {
-            pending.insert(dir.to_path_buf());
-        } else {
-            self.sync(dir)?;
-            self.sync(dir.parent().unwrap_or(dir))?;
-        }
-        Ok(())
     }
 
     pub fn path(&self, session_id: &str, key: &str) -> Result<PathBuf, String> {
@@ -115,9 +146,16 @@ impl SessionPayloads {
     }
 
     pub fn read(&self, session_id: &str, key: &str) -> Result<JsonMap, String> {
-        let path = self.path(session_id, key)?;
+        self.path(session_id, key)?;
         self.observe(SessionIo::ReadPayload { key })?;
-        match loads_file_text(&fs::read_to_string(path).map_err(err)?)? {
+        let bytes: Vec<u8> = db::open(&self.root)?
+            .query_row(
+                "SELECT body FROM refs JOIN payloads USING(key) WHERE session=? AND key=?",
+                params![session_id, key],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        match loads_file_text(&String::from_utf8(db::unpack(&bytes).map_err(err)?).map_err(err)?)? {
             Value::Object(data) => Ok(data),
             _ => Err("expected a JSON object".into()),
         }
@@ -126,12 +164,16 @@ impl SessionPayloads {
     pub fn write(&mut self, session_id: &str, payload: &JsonMap) -> Result<String, String> {
         let serialized = json_dumps(&Value::Object(payload.clone()), true);
         let key = format!("{:x}.json", Sha256::digest(serialized.as_bytes()));
-        let path = self.path(session_id, &key)?;
-        if !path.exists() {
-            self.observe(SessionIo::WritePayload)?;
-            atomic_write_json(&path, payload).map_err(err)?;
-        }
-        self._sync_payload_directory(path.parent().unwrap())?;
+        self.path(session_id, &key)?;
+        self.observe(SessionIo::WritePayload)?;
+        self.store(
+            session_id,
+            &key,
+            PayloadSource::New {
+                bytes: db::pack(serialized.as_bytes()).map_err(err)?,
+                size: serialized.len(),
+            },
+        )?;
         Ok(key)
     }
 
@@ -152,28 +194,14 @@ impl SessionPayloads {
         if reference.session_id == session_id {
             return Ok(reference.key.clone());
         }
-        let source = self.path(&reference.session_id, &reference.key)?;
-        let target = self.path(session_id, &reference.key)?;
-        let parent = target.parent().unwrap();
-        fs::create_dir_all(parent).map_err(err)?;
-        if !target.exists() {
-            self.observe(SessionIo::WritePayload)?;
-            // Match the owner-only permissions of the original atomic write.
-            // Keep the temporary private and self-cleaning on every error path.
-            let mut source = File::open(source).map_err(err)?;
-            let mut temporary = NamedTempFile::new_in(parent).map_err(err)?;
-            std::io::copy(&mut source, &mut temporary).map_err(err)?;
-            temporary.as_file().sync_all().map_err(err)?;
-            if let Err(failure) = temporary.persist_noclobber(&target) {
-                // A concurrent branch may have published the same immutable key.
-                if failure.error.kind() != std::io::ErrorKind::AlreadyExists
-                    || !fs::symlink_metadata(&target).is_ok_and(|info| info.is_file())
-                {
-                    return Err(err(failure.error));
-                }
-            }
-        }
-        self._sync_payload_directory(parent)?;
+        self.path(&reference.session_id, &reference.key)?;
+        self.path(session_id, &reference.key)?;
+        self.observe(SessionIo::WritePayload)?;
+        self.store(
+            session_id,
+            &reference.key,
+            PayloadSource::Existing(reference.session_id.clone()),
+        )?;
         Ok(reference.key.clone())
     }
 
@@ -333,7 +361,13 @@ mod tests {
         );
         let r = storage.reference("session", &key);
         assert_eq!(storage.adopt("branch", &r)?, key);
-        fs::remove_dir_all(d.path().join("session")).map_err(err)?;
+        let conn = db::open(d.path())?;
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM payloads", [], |r| r.get::<_, i64>(0))
+                .map_err(err)?,
+            1
+        );
+        db::remove(&conn, "session").map_err(err)?;
         assert_eq!(storage.read("branch", &key)?, *data.as_object().unwrap());
         assert!(r.load().is_err());
         assert!(storage.path("..", "k").is_err());
@@ -369,7 +403,7 @@ mod tests {
             storage.materialize("s", &json!([mapping]))?,
             json!([{"keep":2,"omit":"detail"}])
         );
-        fs::remove_dir_all(d.path().join("s")).map_err(err)?;
+        db::remove(&db::open(d.path())?, "s").map_err(err)?;
         assert!(archived.content().is_err());
         Ok(())
     }

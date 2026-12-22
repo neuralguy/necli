@@ -116,6 +116,7 @@ pub(super) fn write(
     path: &Path,
     data: &[u8],
     output: String,
+    model_output: String,
     resource: &str,
 ) -> Result<ToolResult, String> {
     let existed = path.exists();
@@ -126,13 +127,15 @@ pub(super) fn write(
         return Err(format!("file already exists: {}", path.display()));
     }
     atomic_write_bytes(resolved(path)?, data).map_err(|e| e.to_string())?;
-    Ok(result(
+    let mut written = result(
         call,
         path,
         output,
         vec![effect(if existed { "modify" } else { "create" }, resource)],
         Some("office"),
-    ))
+    );
+    written.model_output = Some(model_output);
+    Ok(written)
 }
 pub fn export_document_json(
     call: &ToolCall,
@@ -149,7 +152,7 @@ pub fn export_document_json(
     }
     atomic_write_json(resolved(&out)?, &package_to_json(data, &call.tool_name)?)
         .map_err(|e| e.to_string())?;
-    Ok(result(
+    let mut exported = result(
         call,
         &out,
         format!("Exported {} to {}", source.display(), out.display()),
@@ -161,7 +164,9 @@ pub fn export_document_json(
             ),
         ],
         Some("file"),
-    ))
+    );
+    exported.model_output = Some(format!("Exported to {}", out.display()));
+    Ok(exported)
 }
 pub(super) fn file_path(path: &str, suffix: &str, force: bool) -> Result<PathBuf, String> {
     let p = resolve_path(path, Some(&[suffix.into()])).map_err(|e| e.to_string())?;

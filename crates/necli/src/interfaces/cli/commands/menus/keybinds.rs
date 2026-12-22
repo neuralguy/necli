@@ -12,6 +12,31 @@ use crate::{
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+pub(super) fn shortcut_items(
+    settings: &dyn SettingsPort,
+    overrides: &serde_json::Map<String, Value>,
+) -> Vec<MenuItem> {
+    let tr = |key: &str| crate::interfaces::cli::ui::overlays::localize(settings, key);
+    DEFAULT_KEYBINDS
+        .iter()
+        .map(|&(name, default)| {
+            let raw = overrides
+                .get(name)
+                .and_then(Value::as_str)
+                .unwrap_or(default);
+            MenuItem {
+                label: tr(&format!("keybinds.{name}")),
+                value: if matches!(raw, "" | "off") {
+                    tr("keybinds.disabled")
+                } else {
+                    raw.into()
+                },
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
 pub async fn keybinds_interactive(
     settings: Arc<dyn SettingsPort>,
     ui: &dyn CommandUi,
@@ -26,24 +51,7 @@ pub async fn keybinds_interactive(
     loop {
         let overrides = settings.get("keybinds", json!({}));
         let mut overrides = overrides.as_object().cloned().unwrap_or_default();
-        let mut items = DEFAULT_KEYBINDS
-            .iter()
-            .map(|(name, default)| {
-                let raw = overrides
-                    .get(*name)
-                    .and_then(Value::as_str)
-                    .unwrap_or(default);
-                MenuItem {
-                    label: tr(&format!("keybinds.{name}")),
-                    value: if matches!(raw, "" | "off") {
-                        tr("keybinds.disabled")
-                    } else {
-                        raw.into()
-                    },
-                    ..Default::default()
-                }
-            })
-            .collect::<Vec<_>>();
+        let mut items = shortcut_items(settings.as_ref(), &overrides);
         items.push(MenuItem::separator());
         items.push(MenuItem::label(tr("keybinds.reset")));
         let Some(i) = ui

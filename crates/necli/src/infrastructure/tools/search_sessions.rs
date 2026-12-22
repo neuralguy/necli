@@ -145,7 +145,7 @@ use crate::{
 };
 pub static TOOL: std::sync::LazyLock<RegisteredTool> = std::sync::LazyLock::new(|| {
     let descriptor=ToolDescriptor{name:"search_sessions".into(),
-description:"Search past saved sessions across all projects for literal text without case sensitivity. query must contain non-whitespace search text, never use a space to browse a date range. Searches user and assistant messages, including archived messages after compression, but excludes the current session. Optional date_from and date_to are inclusive local calendar dates of messages, formatted YYYY-MM-DD. Results are newest first and include excerpts and history.json paths for further reading. Maintains a local search index. Does not modify archives".into(),
+description:"Search past saved sessions across all projects for literal text without case sensitivity. query must contain non-whitespace search text, never use a space to browse a date range. Searches user and assistant messages, including archived messages after compression, but excludes the current session. Optional date_from and date_to are inclusive local calendar dates of messages, formatted YYYY-MM-DD. Results are newest first and include excerpts and virtual history.json paths for the read tool. Maintains a local search index. Does not modify conversations".into(),
 input_schema:serde_json::from_str(r###"{
   "type": "object",
   "properties": {

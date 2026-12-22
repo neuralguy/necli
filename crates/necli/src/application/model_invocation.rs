@@ -58,25 +58,23 @@ pub fn _background_notification_message(
         .map(|p| p.0)
         .unwrap_or(0);
     let preview = &notification.output[offset..];
-    let summary = format!(
-        "Background command \"{}\" {} with exit code {}",
-        notification.command, notification.status, notification.exit_code
-    );
     let content = format_runtime_event(
         "background_task",
         &[
             format!("Task: {}", notification.task_id),
-            format!("Tool call: {}", notification.source_tool_call_id),
+            if notification.source_tool_call_id.is_empty() {
+                format!("Command: {}", notification.command)
+            } else {
+                format!("Tool call: {}", notification.source_tool_call_id)
+            },
             format!("Status: {}", notification.status),
             format!("Exit code: {}", notification.exit_code),
-            format!("Command: {}", notification.command),
             format!("Working directory: {}", notification.cwd),
             format!("Output reference: {output_ref} (expand_tool_result)"),
             format!(
                 "Output truncated: {}",
                 if offset > 0 { "True" } else { "False" }
             ),
-            format!("Summary: {summary}"),
             format!("Output preview:\n{preview}"),
         ]
         .join("\n"),

@@ -146,7 +146,7 @@ pub fn partition_background_results(
         match result {
             BackgroundDelivery::BackgroundTaskNotification(n) => notifications.push(n),
             BackgroundDelivery::ToolResult(r) if !r.output.is_empty() => outputs.push(_truncate(
-                &r.output,
+                r.model_output.as_deref().unwrap_or(&r.output),
                 DEFAULT_MAX_LEN,
                 context
                     .result_cache

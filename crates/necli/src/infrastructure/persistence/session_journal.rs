@@ -1,13 +1,13 @@
-//! Append-only JSONL recovery log for a single session.
-use super::atomic::{atomic_write_bytes, json_bytes, lock_file, sync_directory, JsonNumbers};
+use super::{atomic::JsonNumbers, session_db as db};
 use crate::core::json_parser::loads_bytes_strict;
 use indexmap::IndexMap;
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{ser::SerializeMap, Deserialize, Serializer};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File, OpenOptions},
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    fs::{self, File},
+    io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
 };
 
@@ -54,99 +54,73 @@ fn file_exists(path: &Path) -> io::Result<bool> {
     }
 }
 
-pub fn lock_journal(directory: &Path) -> io::Result<File> {
-    let path = directory.join("journal.lock");
-    file_exists(&path)?;
-    let guard = lock_file(path)?;
-    file_exists(&directory.join("history.json"))?;
-    Ok(guard)
+pub(super) fn events(
+    conn: &Connection,
+    id: &str,
+    workers: bool,
+    checkpoint: bool,
+) -> io::Result<Vec<Value>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT body FROM events WHERE session=?1
+         AND (?2 OR kind NOT IN ('subagent_tool_started','subagent_tool_finished','subagent_run_finished'))
+         AND (?3 OR kind!='checkpoint') ORDER BY seq"
+    ).map_err(io::Error::other)?;
+    let rows = statement
+        .query_map(params![id, workers, checkpoint], |r| r.get::<_, Vec<u8>>(0))
+        .map_err(io::Error::other)?;
+    rows.map(|row| {
+        Ok(loads_bytes_strict(&db::unpack(
+            &row.map_err(io::Error::other)?,
+        )?)?)
+    })
+    .collect()
 }
 
-pub struct EventReader {
+pub fn read_events(
+    directory: &Path,
+    workers: bool,
+    checkpoint: bool,
+) -> io::Result<impl Iterator<Item = io::Result<Value>>> {
+    let (root, id) = db::split(directory)?;
+    let conn = db::open(root).map_err(io::Error::other)?;
+    Ok(events(&conn, id, workers, checkpoint)?.into_iter().map(Ok))
+}
+
+pub(super) struct EventReader {
     stream: Option<BufReader<File>>,
     path: PathBuf,
-    include_worker_tools: bool,
-    include_checkpoint: bool,
     buffer: Vec<u8>,
 }
 
 impl Iterator for EventReader {
     type Item = io::Result<Value>;
     fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            let stream = self.stream.as_mut()?;
-            self.buffer.clear();
-            match stream.read_until(b'\n', &mut self.buffer) {
-                Ok(0) => {
-                    self.stream = None;
-                    return None;
-                }
-                Err(error) => {
-                    self.stream = None;
-                    return Some(Err(error));
-                }
-                Ok(_) => {}
-            }
-            if !self.buffer.ends_with(b"\n") {
-                log::warn!(
-                    "session journal has an interrupted final write: {}",
-                    self.path.display()
-                );
+        let stream = self.stream.as_mut()?;
+        self.buffer.clear();
+        match stream.read_until(b'\n', &mut self.buffer) {
+            Ok(0) => {
                 self.stream = None;
                 return None;
             }
-            if !self.include_worker_tools
-                && [
-                    &b"{\"kind\":\"subagent_tool_started\","[..],
-                    &b"{\"kind\":\"subagent_tool_finished\","[..],
-                    &b"{\"kind\":\"subagent_run_finished\","[..],
-                ]
-                .iter()
-                .any(|prefix| self.buffer.starts_with(prefix))
-            {
-                continue;
+            Err(error) => {
+                self.stream = None;
+                return Some(Err(error));
             }
-            let event: Value = match loads_bytes_strict(&self.buffer) {
-                Ok(value) => value,
-                Err(err) => {
-                    self.stream = None;
-                    return Some(Err(err.into()));
-                }
-            };
-            // The prefix fast path above covers our own compact output;
-            // other valid JSONL writers can reorder keys or insert spaces.
-            if !self.include_worker_tools
-                && matches!(
-                    event.get("kind").and_then(Value::as_str),
-                    Some(
-                        "subagent_tool_started"
-                            | "subagent_tool_finished"
-                            | "subagent_run_finished"
-                    )
-                )
-            {
-                continue;
-            }
-            if !self.include_checkpoint {
-                match event.get("kind") {
-                    None => {
-                        self.stream = None;
-                        return Some(Err(bad("Missing journal field: kind")));
-                    }
-                    Some(k) if k == "checkpoint" => continue,
-                    _ => {}
-                }
-            }
-            return Some(Ok(event));
+            Ok(_) => {}
         }
+        if !self.buffer.ends_with(b"\n") {
+            log::warn!(
+                "session journal has an interrupted final write: {}",
+                self.path.display()
+            );
+            self.stream = None;
+            return None;
+        }
+        Some(loads_bytes_strict(&self.buffer).map_err(Into::into))
     }
 }
 
-pub fn read_events(
-    directory: &Path,
-    include_worker_tools: bool,
-    include_checkpoint: bool,
-) -> io::Result<EventReader> {
+pub(super) fn legacy_events(directory: &Path) -> io::Result<EventReader> {
     let path = directory.join("journal.jsonl");
     let stream = if file_exists(&path)? {
         Some(BufReader::new(File::open(&path)?))
@@ -156,15 +130,11 @@ pub fn read_events(
     Ok(EventReader {
         stream,
         path,
-        include_worker_tools,
-        include_checkpoint,
         buffer: Vec::new(),
     })
 }
 
-/// Serialize straight into the batch without cloning nested payloads. Keep
-/// position last so a normal append needs only a bounded look at the tail.
-fn write_line(output: &mut Vec<u8>, event: &Value, position: i64) -> io::Result<()> {
+pub(super) fn write_line(output: &mut Vec<u8>, event: &Value, position: i64) -> io::Result<()> {
     let mut serializer = serde_json::Serializer::with_formatter(
         &mut *output,
         JsonNumbers(serde_json::ser::CompactFormatter),
@@ -181,77 +151,21 @@ fn write_line(output: &mut Vec<u8>, event: &Value, position: i64) -> io::Result<
     Ok(())
 }
 
-/// Offset after the last newline strictly before `end`, or zero.
-fn line_start(stream: &mut File, mut end: u64) -> io::Result<u64> {
-    let mut block = [0; 8192];
-    while end != 0 {
-        let start = end.saturating_sub(block.len() as u64);
-        stream.seek(SeekFrom::Start(start))?;
-        let slice = &mut block[..(end - start) as usize];
-        stream.read_exact(slice)?;
-        if let Some(boundary) = slice.iter().rposition(|&b| b == b'\n') {
-            return Ok(start + boundary as u64 + 1);
-        }
-        end = start;
-    }
-    Ok(0)
-}
-
-#[derive(Deserialize)]
-struct JournalPosition {
-    position: i64,
-}
-
-fn end_position(stream: &mut File, size: u64) -> io::Result<i64> {
-    let mut tail = [0; 64];
-    let start = size.saturating_sub(tail.len() as u64);
-    stream.seek(SeekFrom::Start(start))?;
-    let tail = &mut tail[..(size - start) as usize];
-    stream.read_exact(tail)?;
-    const MARKER: &[u8] = b",\"position\":";
-    let last = tail
-        .strip_suffix(b"\n")
-        .ok_or_else(|| bad("Incomplete journal record"))?;
-    let line = last.strip_suffix(b"\r").unwrap_or(last);
-    let number = line
-        .windows(MARKER.len())
-        .rposition(|window| window == MARKER)
-        .and_then(|offset| line[offset + MARKER.len()..].strip_suffix(b"}"));
-    if let Some(number) = number.filter(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit)) {
-        return std::str::from_utf8(number)
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .ok_or_else(|| bad("Journal position out of range"));
-    }
-
-    // For imported/reformatted records, read only the last complete line.
-    // Never restart numbering at one on an ambiguous or corrupt checkpoint.
-    let start = line_start(stream, size - 1)?;
-    stream.seek(SeekFrom::Start(start))?;
-    let reader = BufReader::new(stream.take(size - start));
-    let JournalPosition { position } = serde_json::from_reader(reader)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    if position < 0 {
-        return Err(bad("Journal position out of range"));
-    }
-    Ok(position)
-}
-
 pub fn append_events(directory: &Path, events: &[Value]) -> io::Result<i64> {
-    append_events_with_sync(directory, events, File::sync_all)
+    append_events_with_sync(directory, events, |_| Ok(()))
 }
 pub(super) fn append_events_with_sync(
     directory: &Path,
     events: &[Value],
-    sync: impl FnOnce(&File) -> io::Result<()>,
+    sync: impl FnOnce(&Connection) -> io::Result<()>,
 ) -> io::Result<i64> {
+    let (root, id) = db::split(directory)?;
     fs::create_dir_all(directory)?;
-    let path = directory.join("journal.jsonl");
-    let _guard = lock_journal(directory)?;
-    let history = directory.join("history.json");
-    let initial = if history.try_exists()? {
-        None
-    } else {
+    let mut conn = db::open(root).map_err(io::Error::other)?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(io::Error::other)?;
+    if db::revision(&tx, id).map_err(io::Error::other)?.is_none() {
         let first = events
             .first()
             .ok_or_else(|| bad("Empty initial journal batch"))?;
@@ -262,65 +176,30 @@ pub(super) fn append_events_with_sync(
             .cloned()
             .unwrap_or_default();
         metadata.insert("messages".into(), json!([]));
-        Some(json_bytes(&metadata, 2)?)
-    };
-    file_exists(&path)?;
-    let mut stream = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .read(true)
-        .open(&path)?;
-    let mut size = stream.seek(SeekFrom::End(0))?;
-    let mut position = 0;
-    if size != 0 {
-        stream.seek(SeekFrom::End(-1))?;
-        let mut byte = [0];
-        stream.read_exact(&mut byte)?;
-        if byte != [b'\n'] {
-            log::warn!(
-                "session journal discarding an interrupted final write: {}",
-                path.display()
-            );
-            size = line_start(&mut stream, size)?;
-            stream.set_len(size)?;
-        }
-        if size > 0 {
-            position = end_position(&mut stream, size)?;
-        }
+        let seed = serde_json::to_vec(&metadata)?;
+        tx.execute(
+            "INSERT INTO sessions(id,history,updated,bytes) VALUES(?,?,unixepoch('subsec'),?)",
+            params![id, db::pack(&seed)?, seed.len()],
+        )
+        .map_err(io::Error::other)?;
     }
-    let mut data = Vec::new();
+    let mut position: i64 = tx.query_row(
+        "SELECT coalesce((SELECT position FROM events WHERE session=? ORDER BY seq DESC LIMIT 1),0)",
+        [id],|r|r.get(0)
+    ).map_err(io::Error::other)?;
     for event in events {
         position = position
             .checked_add(1)
             .ok_or_else(|| bad("Journal position out of range"))?;
-        write_line(&mut data, event, position)?;
+        db::insert_event(&tx, id, event, position)?;
     }
-    // Validate the entire batch before publishing its title or accounting.
-    // The manifest still precedes durable events for crash recovery.
-    if let Some(bytes) = &initial {
-        atomic_write_bytes(&history, bytes)?;
-    }
-    let result: io::Result<()> = (|| {
-        stream.write_all(&data)?;
-        sync(&stream)?;
-        if size == 0 {
-            sync_directory(directory)?;
-            sync_directory(directory.parent().unwrap_or(directory))?;
-        }
-        Ok(())
-    })();
-    if let Err(err) = result {
-        stream.set_len(size)?;
-        if let Some(bytes) = initial {
-            // Retire only the exact seed written by this failed attempt.
-            if file_exists(&history)? && fs::read(&history)? == bytes {
-                fs::remove_file(&history)?;
-                sync_directory(directory)?;
-            }
-        }
-        stream.sync_all()?;
-        return Err(err);
-    }
+    tx.execute(
+        "UPDATE sessions SET revision=revision+1,updated=unixepoch('subsec') WHERE id=?",
+        [id],
+    )
+    .map_err(io::Error::other)?;
+    sync(&tx)?;
+    tx.commit().map_err(io::Error::other)?;
     Ok(position)
 }
 
@@ -398,7 +277,8 @@ fn known_results(messages: &[Value]) -> io::Result<HashSet<String>> {
 /// in-memory session. Two owners can each have a different prefix, even if
 /// the last one to append has the highest sequence number.
 pub(super) fn check_snapshot(
-    directory: &Path,
+    conn: &Connection,
+    id: &str,
     events: &[Value],
     messages: &[Value],
     position: i64,
@@ -439,7 +319,7 @@ pub(super) fn check_snapshot(
         // same watermark can describe a different restored archive. In this
         // case checking the live journal alone cannot detect missing turns.
         // Deserialize just the message IDs, never the archived payload files.
-        let bytes = fs::read(directory.join("history.json"))?;
+        let bytes = db::history(conn, id)?;
         let published: PublishedHistory<'_> = serde_json::from_slice(&bytes)?;
         if published
             .messages
@@ -452,15 +332,15 @@ pub(super) fn check_snapshot(
     Ok(())
 }
 
-pub fn compact_events(
-    directory: &Path,
+pub(super) fn compact_events(
+    conn: &Connection,
+    id: &str,
     events: &[Value],
     messages: &[Value],
     position: i64,
     saved_subagent_runs: &HashSet<String>,
 ) -> io::Result<()> {
-    let path = directory.join("journal.jsonl");
-    if !file_exists(&path)? {
+    if events.is_empty() {
         return Ok(());
     }
     let (stream, pending) =
@@ -492,12 +372,12 @@ pub fn compact_events(
     let watermark = position.max(events.iter().map(position_of).max().unwrap_or(0));
     let checkpoint = json!({"kind":"checkpoint","position":watermark});
     retained.push(&checkpoint);
-    let mut data = Vec::new();
+    conn.execute("DELETE FROM events WHERE session=?", [id])
+        .map_err(io::Error::other)?;
     for event in retained {
-        write_line(&mut data, event, position_of(event))?;
+        db::insert_event(conn, id, event, position_of(event))?;
     }
-    atomic_write_bytes(&path, &data)?;
-    sync_directory(directory)
+    Ok(())
 }
 
 pub fn unapplied_progress<'a>(
@@ -720,22 +600,18 @@ mod tests {
     fn incomplete_multiblock_tail_is_removed_before_resuming() -> io::Result<()> {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path().join("session");
-        assert_eq!(
-            append_events(
-                &dir,
-                &[json!({"kind":"metadata","position":90,"metadata":{"title":"Задача"}})]
-            )?,
-            1
-        );
-        let path = dir.join("journal.jsonl");
-        assert_eq!(
-            fs::read_to_string(&path)?,
-            "{\"kind\":\"metadata\",\"metadata\":{\"title\":\"Задача\"},\"position\":1}\n"
-        );
-        OpenOptions::new()
-            .append(true)
-            .open(&path)?
-            .write_all(&vec![b'x'; 20000])?;
+        fs::create_dir(&dir)?;
+        fs::write(
+            dir.join("history.json"),
+            r#"{"title":"Задача","messages":[]}"#,
+        )?;
+        fs::write(
+            dir.join("journal.jsonl"),
+            format!(
+                "{{\"kind\":\"metadata\",\"position\":1}}\n{}",
+                "x".repeat(20000)
+            ),
+        )?;
         assert_eq!(read_events(&dir, true, false)?.count(), 1);
         assert_eq!(
             append_events(
@@ -749,14 +625,18 @@ mod tests {
         );
         assert_eq!(read_events(&dir, false, false)?.count(), 1);
         assert_eq!(read_events(&dir, true, true)?.count(), 3);
-        let saved: Value = serde_json::from_str(&fs::read_to_string(dir.join("history.json"))?)?;
+        let saved: Value = serde_json::from_slice(&db::history(
+            &db::open(tmp.path()).map_err(io::Error::other)?,
+            "session",
+        )?)?;
         assert_eq!(saved, json!({"title":"Задача","messages":[]}));
         Ok(())
     }
 
     #[test]
     fn concurrent_batches_have_unique_contiguous_positions() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
+        let root = tempfile::tempdir()?;
+        let dir = tempfile::tempdir_in(root.path())?;
         std::thread::scope(|scope| {
             for _ in 0..6 {
                 scope.spawn(|| {
@@ -797,7 +677,8 @@ mod tests {
 
     #[test]
     fn checkpoint_preserves_high_watermark_and_unsaved_runs() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
+        let root = tempfile::tempdir()?;
+        let dir = tempfile::tempdir_in(root.path())?;
         let batch = vec![
             json!({"kind":"subagent_run_finished","run_id":"saved"}),
             json!({"kind":"subagent_run_finished","run_id":"pending"}),
@@ -807,7 +688,8 @@ mod tests {
         append_events(dir.path(), &batch)?;
         let events = read_events(dir.path(), true, true)?.collect::<io::Result<Vec<_>>>()?;
         compact_events(
-            dir.path(),
+            &db::open(root.path()).map_err(io::Error::other)?,
+            db::split(dir.path())?.1,
             &events,
             &[json!({"id":"m","archived_result_ids":["t"]})],
             3,
@@ -824,31 +706,34 @@ mod tests {
 
     #[test]
     fn storage_regression_invalid_initial_batch_has_no_published_metadata() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
+        let root = tempfile::tempdir()?;
+        let dir = tempfile::tempdir_in(root.path())?;
         let initial =
             json!({"kind":"message","metadata":{"title":"not saved","last_provider_input":15}});
         assert!(append_events(dir.path(), &[initial, Value::Null]).is_err());
-        let history = dir.path().join("history.json");
-        assert!(!history.exists());
+        let conn = db::open(root.path()).map_err(io::Error::other)?;
+        let id = db::split(dir.path())?.1;
+        assert_eq!(db::revision(&conn, id).map_err(io::Error::other)?, None);
         let retry = json!({"kind":"metadata","metadata":{"title":"retry"}});
         assert_eq!(append_events(dir.path(), &[retry])?, 1);
-        let saved: Value = serde_json::from_slice(&fs::read(history)?)?;
+        let saved: Value = serde_json::from_slice(&db::history(&conn, id)?)?;
         assert_eq!(saved, json!({"title":"retry","messages":[]}));
         Ok(())
     }
 
     #[test]
-    fn storage_control_sync_rollback_does_not_remove_a_replacement_history() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let history = dir.path().join("history.json");
-        let replacement = br#"{"messages":[],"title":"recovered externally"}"#;
+    fn sync_rollback_preserves_previous_batch() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = tempfile::tempdir_in(root.path())?;
+        append_events(dir.path(), &[json!({"kind":"metadata"})])?;
         let batch = [json!({"kind":"metadata","metadata":{"title":"not saved"}})];
-        let result = append_events_with_sync(dir.path(), &batch, |_| {
-            fs::write(&history, replacement)?;
-            Err(io::Error::other("sync failed"))
-        });
+        let result =
+            append_events_with_sync(dir.path(), &batch, |_| Err(io::Error::other("sync failed")));
         assert!(result.is_err());
-        assert_eq!(fs::read(history)?, replacement);
+        assert_eq!(
+            read_events(dir.path(), true, true)?.collect::<io::Result<Vec<_>>>()?,
+            vec![json!({"kind":"metadata","position":1})]
+        );
         Ok(())
     }
 
@@ -859,14 +744,16 @@ mod tests {
         let first = dir.path().join("first");
         let second = dir.path().join("second");
         let event = json!({"kind":"metadata","metadata":{"title":"archive"}});
-        append_events(&first, std::slice::from_ref(&event))?;
-        let original = fs::read(first.join("journal.jsonl"))?;
+        fs::create_dir(&first)?;
         fs::create_dir(&second)?;
+        let original = b"{\"kind\":\"metadata\",\"position\":1}\n";
+        fs::write(first.join("journal.jsonl"), original)?;
+        fs::write(second.join("history.json"), "{}")?;
         std::os::unix::fs::symlink(first.join("journal.jsonl"), second.join("journal.jsonl"))?;
         assert!(append_events(&second, &[event]).is_err());
         assert!(read_events(&second, true, true).is_err());
         assert_eq!(fs::read(first.join("journal.jsonl"))?, original);
-        assert!(!second.join("history.json").exists());
+        assert_eq!(fs::read(second.join("history.json"))?, b"{}");
         Ok(())
     }
 }

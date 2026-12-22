@@ -66,9 +66,9 @@ impl TasksTool {
                 self.subagents.request_cancel(id, worker_index)
             };
             let Some(requested) = requested else {
-                return Ok(error(format!(
-                    "Task or subagent worker '{id}' was not found"
-                )));
+                let mut missing = error(format!("Task or subagent worker '{id}' was not found"));
+                missing.model_output = Some("Task or subagent worker was not found".into());
+                return Ok(missing);
             };
             cancellation =
                 Some(json!({"id":identifier,"worker_index":worker_index,"requested":requested}));
@@ -115,17 +115,32 @@ impl TasksTool {
             runs.push(run);
         }
         if let Some(id) = identifier.filter(|_| jobs.is_empty() && runs.is_empty()) {
-            return Ok(error(format!("Task or subagent run '{id}' was not found")));
+            let mut missing = error(format!("Task or subagent run '{id}' was not found"));
+            missing.model_output = Some("Task or subagent run was not found".into());
+            return Ok(missing);
         }
         let mut data = json!({"shell_jobs":jobs,"subagent_runs":runs});
         if let Some(value) = cancellation {
             data["cancellation"] = value;
         }
+        let output = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
+        let snapshot = data.as_object().unwrap().clone();
+        if identifier.is_some() {
+            for key in ["shell_jobs", "subagent_runs"] {
+                for item in data[key].as_array_mut().unwrap() {
+                    item.as_object_mut().unwrap().remove("id");
+                }
+            }
+            if let Some(cancel) = data.get_mut("cancellation") {
+                *cancel = json!({"requested":cancel["requested"]});
+            }
+        }
         Ok(ToolResult {
             name: "tasks".into(),
             status: "ok".into(),
-            output: serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?,
-            data: data.as_object().unwrap().clone(),
+            output,
+            model_output: Some(data.to_string()),
+            data: snapshot,
             command: call.command.clone(),
             full_content: true,
             ..Default::default()

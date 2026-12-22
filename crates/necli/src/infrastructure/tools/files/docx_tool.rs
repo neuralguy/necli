@@ -503,7 +503,18 @@ fn write_result(
 ) -> Result<ToolResult, String> {
     let p = parse_docx(bytes)?;
     let n = p.blocks.iter().filter(|b| !b.hidden).count();
-    write(call,path,bytes,format!("DOCX {changed}: {} · {} bytes · {n} blocks. Re-read only if you need current block ids/content",path.display(),bytes.len()),resource)
+    let details = format!(
+        "{} bytes · {n} blocks. Re-read only if you need current block ids/content",
+        bytes.len()
+    );
+    write(
+        call,
+        path,
+        bytes,
+        format!("DOCX {changed}: {} · {details}", path.display()),
+        details,
+        resource,
+    )
 }
 fn execute(
     call: &ToolCall,
@@ -539,13 +550,25 @@ fn execute(
     let parsed = parse_docx(&data)?;
     match action.as_str() {
         "export_json" => export_document_json(call, &path, &data),
-        "inspect" => Ok(result(
-            call,
-            &path,
-            inspect(&parsed, &args)?.to_string(),
-            vec![effect("read", &path.to_string_lossy())],
-            None,
-        )),
+        "inspect" => {
+            let mut payload = inspect(&parsed, &args)?;
+            let mut inspected = result(
+                call,
+                &path,
+                payload.to_string(),
+                vec![effect("read", &path.to_string_lossy())],
+                None,
+            );
+            if let Some(blocks) = payload["blocks"].as_array_mut() {
+                for (block, target) in blocks.iter_mut().zip(targets(&args["target"])) {
+                    block.as_object_mut().unwrap().retain(|key, value| {
+                        !matches!(key.as_str(), "id" | "docxIndex") || value != target
+                    });
+                }
+                inspected.model_output = Some(payload.to_string());
+            }
+            Ok(inspected)
+        }
         "create" | "edit" => {
             let mut options = args["options"].clone();
             if options.is_null() {

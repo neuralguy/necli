@@ -2022,12 +2022,6 @@ impl Shell {
                         self.overlay_render_cache.clear();
                         self.invalidate();
                     },
-                    Some(ShellUpdate::Help(request))=>{
-                        self.overlay_buffer=Buffer::default();
-                        self.overlay=Some(Box::new(crate::interfaces::cli::commands::menus::help::HelpPagesOverlay::new(request)));
-                        self.overlay_render_cache.clear();
-                        self.invalidate();
-                    },
                     Some(ShellUpdate::ReplaceCatalog{title,subtitle,items,remap})=>{
                         if self.overlay.as_mut().is_some_and(|overlay|overlay.replace_catalog(&title,subtitle,items,remap)){self.invalidate();}
                     },
@@ -2237,7 +2231,6 @@ pub enum ShellUpdate {
     AgentError(String),
     SecondaryNotice(String),
     Clear,
-    Help(crate::interfaces::cli::commands::menus::help::HelpPagesRequest),
     PassivePreview(Box<dyn Overlay + Send>),
     Sessions(Box<super::menu::SessionSelector>),
     Models(Box<super::menu::ModelSelector>),

@@ -48,6 +48,12 @@ sleep_after_min = 5 # Mascot sleep interval in minutes.
 
 # Widths are measured in terminal cells, heights in lines
 [limits]
+help_split_width = 72
+help_list_width = 26
+help_compact_rows = 15
+help_preview_rows = 3
+help_diagram_width = 42
+help_step_ms = 700
 max_width = 100 # Maximum interface width in terminal cells.
 plan_goal_width = 60 # Maximum width of the plan goal text.
 retry_reason_width = 80 # Maximum width of the retry reason text.

@@ -83,9 +83,11 @@ pub fn execute_web_search_with(
         .and_then(Value::as_u64)
         .unwrap_or(5) as usize;
     let mut all_lines = Vec::new();
+    let mut headers = Vec::new();
     let mut structured_results = Vec::new();
     let mut failures = 0;
     for (qidx, query) in queries.iter().enumerate() {
+        headers.push(all_lines.len());
         all_lines.push(format!("Query {}: {query}", qidx + 1));
         match search(query, max_results) {
             Err(e) => {
@@ -114,12 +116,17 @@ pub fn execute_web_search_with(
         }
         all_lines.push(String::new());
     }
+    let output = all_lines.join("\n").trim().to_owned();
+    for (index, header) in headers.into_iter().enumerate() {
+        all_lines[header] = format!("Query {}:", index + 1);
+    }
     let failed = failures > 0 && failures == queries.len();
     ToolResult {
         name: "web_search".into(),
         status: if failed { "error" } else { "ok" }.into(),
         exit_code: i64::from(failed),
-        output: all_lines.join("\n").trim().to_owned(),
+        output,
+        model_output: Some(all_lines.join("\n").trim().to_owned()),
         command: format!("web_search [{}]", queries.join(", ")),
         result_kind: "search_results".into(),
         data: json!({"results":structured_results,"matches":structured_results.len()})
@@ -221,6 +228,10 @@ mod tests {
         assert_eq!(result.status, "error");
         assert_eq!(result.exit_code, 1);
         assert_eq!(result.output, "Query 1: topic\nSearch failed: unavailable");
+        assert_eq!(
+            result.model_output.as_deref(),
+            Some("Query 1:\nSearch failed: unavailable")
+        );
     }
 
     #[test]

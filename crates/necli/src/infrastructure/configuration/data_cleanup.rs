@@ -1,13 +1,11 @@
 //! Runtime retention. Damaged histories, unreadable pins and live journals
 //! are deliberately not interpreted as evidence that data is disposable.
 use super::{
-    super::persistence::{session_journal::lock_journal, sessions::retention::Removal},
-    paths::BASE_DIR,
+    super::persistence::{session_db, sessions::retention::Removal},
+    paths::{direct_child_path, BASE_DIR},
 };
-use crate::core::model_mapper::value_text;
-use serde_json::Value;
+
 use std::{
-    cmp::Reverse,
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
@@ -74,18 +72,14 @@ fn _clean_empty_sessions(root: &Path) -> io::Result<u64> {
 }
 
 fn remove_if_permitted(path: &Path, reason: Removal) -> u64 {
-    // Don't create locks in unrelated directories. Recheck after acquiring
-    // the same lock as append/save to catch a newly recorded turn.
-    if !reason.permitted(path) {
-        return 0;
-    }
-    let Ok(_lock) = lock_journal(path) else {
-        return 0;
-    };
-    if reason.permitted(path) {
-        _rmtree(path)
-    } else {
-        0
+    let size = _dir_size(path);
+    match reason.remove(path) {
+        Ok(true) => size,
+        Ok(false) => 0,
+        Err(e) => {
+            log::warn!("Preserving {}: {e}", path.display());
+            0
+        }
     }
 }
 
@@ -102,16 +96,26 @@ fn _clean_sessions(root: &Path) -> io::Result<u64> {
         log::warn!("data_cleanup: skipped session cleanup because pins are unreadable");
         return Ok(0);
     };
-    let mut entries = children(&base)?
-        .into_iter()
-        .filter(|p| p.is_dir() && !p.is_symlink())
-        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
-        .collect::<Vec<_>>();
-    entries.sort_by_key(|(modified, _)| Reverse(*modified));
+    let conn = session_db::open(&base).map_err(io::Error::other)?;
+    let ids = conn
+        .prepare("SELECT id FROM sessions ORDER BY updated DESC LIMIT -1 OFFSET 100")
+        .map_err(io::Error::other)?
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(io::Error::other)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(io::Error::other)?;
     let cutoff = SystemTime::now() - Duration::from_secs(14 * DAY);
     let mut freed = 0;
-    for (modified, path) in entries.into_iter().skip(100) {
-        if pins.contains(&filename(&path)) || modified >= cutoff {
+    for id in ids {
+        let Some(path) = direct_child_path(&base, &id) else {
+            continue;
+        };
+        if pins.contains(&id)
+            || !path
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|modified| modified < cutoff)
+        {
             continue;
         }
         freed += remove_if_permitted(&path, Removal::Expired);
@@ -119,24 +123,9 @@ fn _clean_sessions(root: &Path) -> io::Result<u64> {
     Ok(freed)
 }
 pub fn _pinned_session_ids(root: &Path) -> Option<HashSet<String>> {
-    let path = root.join("pinned_sessions.json");
-    match fs::read(&path)
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(Into::into))
-    {
-        Ok(Value::Array(items)) => Some(items.iter().map(value_text).collect()),
-        Ok(_) => {
-            log::warn!(
-                "Preserving sessions because {} is not a JSON array",
-                path.display()
-            );
-            None
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => Some(HashSet::new()),
-        Err(e) => {
-            log::warn!("Preserving sessions because pins are unreadable: {e}");
-            None
-        }
-    }
+    super::pinned::load_at(&root.join("sessions"))
+        .inspect_err(|e| log::warn!("Preserving sessions because pins are unreadable: {e}"))
+        .ok()
 }
 fn _clean_runs(base: &Path, name: &str, max_age_days: u64) -> io::Result<u64> {
     let cutoff = SystemTime::now() - Duration::from_secs(max_age_days * DAY);
@@ -279,10 +268,10 @@ mod tests {
         let pins = root.join("pinned_sessions.json");
         fs::write(&pins, "!")?;
         run_cleanup_at(root)?;
-        assert_eq!(children(&base)?.len(), 6);
+        assert_eq!(children(&base)?.iter().filter(|p| p.is_dir()).count(), 6);
         fs::write(&pins, r#"["pinned"]"#)?;
         run_cleanup_at(root)?;
-        assert_eq!(children(&base)?.len(), 5);
+        assert_eq!(children(&base)?.iter().filter(|p| p.is_dir()).count(), 5);
         assert!(!base.join("empty").exists());
         assert_eq!(_human(1024), "1.0KB");
         Ok(())

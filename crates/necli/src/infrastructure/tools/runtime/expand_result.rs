@@ -31,6 +31,7 @@ pub fn execute_expand_tool_result(call: &ToolCall, cache: &dyn ResultCachePort) 
     } else {
         result.status = "error".into();
         result.exit_code = 1;
+        result.model_output = Some("Not cached. Run the source tool again".into());
         result.output = format!(
             "Tool result '{id}' was not found in the current cache. Run the source tool again"
         );

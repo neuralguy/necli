@@ -265,7 +265,9 @@ pub fn execute_web_fetch_with(
     let limit = if raw { 80000 } else { 15000 };
     let fetched = fetch(&urls, raw);
     let mut lines = Vec::new();
+    let mut headers = Vec::new();
     for (index, url) in urls.iter().enumerate() {
+        headers.push(lines.len());
         lines.push(format!("{}. {url}:", index + 1));
         let payload = fetched.get(url);
         if let Some(title) = payload
@@ -291,10 +293,15 @@ pub fn execute_web_fetch_with(
         }
         lines.push(String::new());
     }
+    let output = lines.join("\n").trim().to_owned();
+    for (index, header) in headers.into_iter().enumerate() {
+        lines[header] = format!("Page {}:", index + 1);
+    }
     ToolResult {
         name: "web_fetch".into(),
         status: "ok".into(),
-        output: lines.join("\n").trim().to_owned(),
+        output,
+        model_output: Some(lines.join("\n").trim().to_owned()),
         command: format!(
             "web_fetch{} [{} url(s)]",
             if raw { " raw" } else { "" },
@@ -391,6 +398,24 @@ pub static TOOL: std::sync::LazyLock<RegisteredTool> = std::sync::LazyLock::new(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn page_numbers_preserve_input_order_without_rewriting_content() {
+        let call = ToolCall {
+            args: json!({"urls":["https://a.test","https://b.test"]})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..Default::default()
+        };
+        let result = execute_web_fetch_with(&call, |urls, _| {
+            IndexMap::from([(urls[1].clone(), (None, Some(urls[0].clone())))])
+        });
+        assert_eq!(
+            result.model_output.as_deref(),
+            Some("Page 1:\n[empty or fetch failed]\n\nPage 2:\nContent - https://a.test")
+        );
+    }
+
     #[test]
     fn article_title_cache_and_tables() {
         let html="<title class='a'> Text\n  title  </title><body>navigation<article><p>Read <a href='a'>me</a>.</p><script>hidden</script><table><tr><td>A</td><td>B</td></tr></table></article></body>";

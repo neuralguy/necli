@@ -1,7 +1,7 @@
 //! Fold current summaries and legacy histories into the same statistics view.
 use super::{
-    _load_from_dir, _read_archive, _summary_needs_history, arr, err, float, journal_events,
-    list_dirs, lock_journal, now, number, read_events, read_json, recover_history, text, truthy,
+    _load_from_dir, _summary_needs_history, arr, db, err, float, journal_events,
+    loads_bytes_strict, loads_file_text, now, number, read_history, recover_history, text, truthy,
     unapplied_progress, CompressionRecord, JsonMap, JsonSessionRepository, Result,
 };
 use crate::{
@@ -12,6 +12,7 @@ use crate::{
     infrastructure::providers::model_catalog as app_models,
 };
 use indexmap::{IndexMap, IndexSet};
+use rusqlite::{params, Connection};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -69,19 +70,14 @@ pub(super) fn counters(tokens: &Value) -> TokenUsage {
 pub(super) fn journal_usage(
     events: &[Value],
     position: i64,
-    since: f64,
     usage: &mut JsonMap,
-    mut recorded_runs: Option<&mut HashSet<String>>,
 ) -> Result<TokenUsage> {
     let mut total = TokenUsage::default();
     for event in unapplied_progress(events, position) {
         if event["kind"] != "subagent_usage" {
             continue;
         }
-        if let Some(recorded) = recorded_runs.as_mut() {
-            recorded.insert(text(&event["run_id"]).to_string());
-        }
-        if float(&event["timestamp"]) < since {
+        if float(&event["timestamp"]) < 0.0 {
             continue;
         }
         let delta = counters(&event["usage"]);
@@ -95,8 +91,11 @@ pub(super) fn journal_usage(
     }
     Ok(total)
 }
-fn history_usage(data: &Value, since: f64, events: &[Value]) -> Result<JsonMap> {
-    let mut usage = JsonMap::new();
+fn worker_samples(
+    data: &Value,
+    events: &[Value],
+    mut record: impl FnMut(f64, &str, TokenUsage) -> Result<()>,
+) -> Result<()> {
     let mut recorded = HashSet::new();
     for worker in arr(&data["subagent_activity"]) {
         let Some(samples) = worker.get("usage_samples") else {
@@ -105,33 +104,32 @@ fn history_usage(data: &Value, since: f64, events: &[Value]) -> Result<JsonMap> 
         recorded.insert(text(&worker["run_id"]).to_string());
         for sample in arr(samples) {
             let model = text(&sample[1]);
-            if float(&sample[0]) >= since && !model.is_empty() {
-                counters(&sample[2]).accumulate_for(&mut usage, model)?;
+            if !model.is_empty() {
+                record(float(&sample[0]), model, counters(&sample[2]))?;
             }
         }
     }
-    journal_usage(
-        events,
-        number(&data["journal_position"]),
-        since,
-        &mut usage,
-        Some(&mut recorded),
-    )?;
+    for event in unapplied_progress(events, number(&data["journal_position"])) {
+        if event["kind"] == "subagent_usage" {
+            recorded.insert(text(&event["run_id"]).to_owned());
+            let model = text(&event["model"]);
+            if !model.is_empty() {
+                record(float(&event["timestamp"]), model, counters(&event["usage"]))?;
+            }
+        }
+    }
     for run in arr(&data["subagent_runs"]) {
-        if !run.is_object()
-            || recorded.contains(text(&run["run_id"]))
-            || since != 0.0 && float(&run["created_at"]) < since
-        {
+        if !run.is_object() || recorded.contains(text(&run["run_id"])) {
             continue;
         }
         for buffer in arr(&run["buffers"]) {
             let model = text(&buffer["model_label"]);
             if !model.is_empty() {
-                counters(buffer).accumulate_for(&mut usage, model)?;
+                record(float(&run["created_at"]), model, counters(buffer))?;
             }
         }
     }
-    Ok(usage)
+    Ok(())
 }
 fn legacy_subagent_usage(directory: &Path, data: &Value) -> Result<JsonMap> {
     let has_usage = [
@@ -145,8 +143,14 @@ fn legacy_subagent_usage(directory: &Path, data: &Value) -> Result<JsonMap> {
         return Ok(JsonMap::new());
     }
     let path = directory.join("history.json");
-    match read_json(&path) {
-        Ok(history) if history.is_object() => history_usage(&history, 0.0, &[]),
+    match read_history(directory) {
+        Ok(history) if history.is_object() => {
+            let mut usage = JsonMap::new();
+            worker_samples(&history, &[], |_, model, tokens| {
+                tokens.accumulate_for(&mut usage, model)
+            })?;
+            Ok(usage)
+        }
         _ => {
             log::debug!("statistics: subagent usage parse {} failed", path.display());
             Ok(JsonMap::new())
@@ -342,154 +346,277 @@ impl Statistics {
     }
 }
 
-fn period_inactive(directory: &Path, cutoff: f64) -> Result<bool> {
-    let _lock = lock_journal(directory).map_err(err)?;
-    let path = directory.join("summary.json");
-    if !path.exists() {
-        return Ok(false);
-    }
-    let summary = read_json(&path)?;
-    let updated = summary
-        .get("updated_at")
-        .map(float)
-        .unwrap_or(cutoff)
-        .max(float(&summary["latest_worker_usage"]));
-    if updated >= cutoff {
-        return Ok(false);
-    }
-    for entry in read_events(directory, false, false).map_err(err)? {
-        let event = entry.map_err(err)?;
-        if event["kind"] == "subagent_usage" && float(&event["timestamp"]) >= cutoff
-            || event["kind"] == "message" && float(&event["metadata"]["updated_at"]) >= cutoff
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+pub(super) struct Sample {
+    timestamp: f64,
+    kind: &'static str,
+    model: String,
+    tokens: TokenUsage,
+    billed: f64,
 }
-fn period_statistics(days: i64, repo: &JsonSessionRepository) -> Result<JsonMap> {
-    let mut stats = Statistics::default();
-    let cutoff = now() - days as f64 * 86400.;
-    let mut prices = Prices::new();
-    for dir in list_dirs(&repo.root).unwrap_or_default() {
-        if period_inactive(&dir, cutoff).unwrap_or(false) || !dir.join("history.json").exists() {
-            continue;
-        }
-        let Ok((data, events, _)) = _read_archive(&dir, true) else {
-            continue;
+
+pub(super) fn usage_rows(
+    repo: &JsonSessionRepository,
+    data: &Value,
+    events: &[Value],
+) -> Result<Vec<Sample>> {
+    let mut samples = Vec::new();
+    let mut rows = Vec::new();
+    let mut timestamps = Vec::new();
+    for msg in arr(&data["messages"]).iter().filter(|v| v.is_object()) {
+        let role = match text(&msg["role"]) {
+            "user" if msg["synthetic"] == true => "runtime_event",
+            other => other,
         };
-        if !data.is_object() || data.get("messages").is_some_and(|v| !v.is_array()) {
-            continue;
-        }
-        let Ok(data) = recover_history(&events, data) else {
-            continue;
+        let timestamp = float(&msg["timestamp"]);
+        let usage = if role == "assistant" {
+            msg["usage"].as_object().cloned()
+        } else {
+            None
         };
-        let mut period_messages = 0;
-        let mut period_activity = false;
-        let mut rows = Vec::new();
-        let mut in_period = Vec::new();
-        for msg in arr(&data["messages"]).iter().filter(|v| v.is_object()) {
-            let role = match text(&msg["role"]) {
-                "user" if msg["synthetic"] == true => "runtime_event",
-                other => other,
-            };
-            let timestamp = float(&msg["timestamp"]);
-            let usage = if role == "assistant" {
-                msg["usage"].as_object().cloned()
-            } else {
-                None
-            };
-            rows.push((
-                text(&msg["id"]).to_owned(),
+        rows.push((
+            text(&msg["id"]).to_owned(),
+            timestamp,
+            role.to_owned(),
+            number(&msg["tokens"]),
+            text(&msg["model"]).to_owned(),
+            usage,
+        ));
+        if role == "user" {
+            samples.push(Sample {
                 timestamp,
-                role.to_owned(),
-                number(&msg["tokens"]),
-                text(&msg["model"]).to_owned(),
-                usage,
-            ));
-            if role == "user" && timestamp >= cutoff {
-                period_messages += 1;
-                period_activity = true;
-            } else if role == "assistant" {
-                let current = timestamp >= cutoff;
-                period_activity |= current;
-                in_period.push(current);
+                kind: "user",
+                model: String::new(),
+                tokens: TokenUsage::default(),
+                billed: 0.0,
+            });
+        } else if role == "assistant" {
+            timestamps.push(timestamp);
+        }
+    }
+    let compressions = arr(&data["compressions"])
+        .iter()
+        .map(|v| {
+            let c = CompressionRecord::from_value(v)?;
+            Ok((c.round_count, c.through_message_id, c.summary))
+        })
+        .collect::<Result<Vec<_>>>()
+        .unwrap_or_default();
+    let base = number(&data["compressed_stats"]["messages"]);
+    let usages = (repo.usage_iterator)(&rows, &*repo.token_counter, &compressions, base)
+        .or_else(|_| (repo.usage_iterator)(&rows, &*repo.token_counter, &[], base))?;
+    for ((model, input, output, usage), timestamp) in usages.into_iter().zip(timestamps) {
+        let params = cache_cost_params(usage.as_ref());
+        let tokens = TokenUsage {
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: params.cache_read_tokens.clamp(0, input.max(0)),
+        };
+        samples.push(Sample {
+            timestamp,
+            kind: "assistant",
+            model,
+            tokens,
+            billed: input_cost_with_cache(input, 1_000_000.0, params),
+        });
+    }
+    worker_samples(data, events, |timestamp, model, tokens| {
+        samples.push(Sample {
+            timestamp,
+            kind: "worker",
+            model: model.to_owned(),
+            tokens,
+            billed: 0.0,
+        });
+        Ok(())
+    })?;
+    Ok(samples)
+}
+
+pub(super) fn publish(conn: &Connection, id: &str, samples: &[Sample]) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM session_usage WHERE session=?", [id])?;
+    let mut insert = conn.prepare_cached("INSERT INTO session_usage VALUES(?,?,?,?,?,?,?,?,?)")?;
+    for (ordinal, sample) in samples.iter().enumerate() {
+        let tokens = &sample.tokens;
+        insert.execute(params![
+            id,
+            ordinal,
+            sample.timestamp,
+            sample.kind,
+            sample.model,
+            tokens.input_tokens,
+            tokens.output_tokens,
+            tokens.cache_read_tokens,
+            sample.billed
+        ])?;
+    }
+    conn.execute(
+        "UPDATE sessions SET stats_revision=revision WHERE id=?",
+        [id],
+    )?;
+    Ok(())
+}
+
+fn recover_samples(
+    tx: &Connection,
+    repo: &JsonSessionRepository,
+    id: &str,
+) -> Result<Option<Vec<Sample>>> {
+    let events = journal_events(tx, id, false, true).map_err(err)?;
+    let Ok(bytes) = db::history(tx, id) else {
+        return Ok(None);
+    };
+    let Ok(data) = loads_bytes_strict(&bytes) else {
+        return Ok(None);
+    };
+    let Ok(data) = recover_history(&events, data) else {
+        return Ok(None);
+    };
+    usage_rows(repo, &data, &events).map(Some)
+}
+
+fn period_statistics(days: i64, repo: &JsonSessionRepository) -> Result<JsonMap> {
+    let cutoff = now() - days as f64 * 86400.;
+    let mut conn = db::open(&repo.root)?;
+    let mut tx = conn.transaction().map_err(err)?;
+    let mut missing = Vec::new();
+    {
+        let mut stmt = tx
+            .prepare("SELECT id,revision FROM sessions WHERE stats_revision!=revision")
+            .map_err(err)?;
+        let mut rows = stmt.query([]).map_err(err)?;
+        while let Some(row) = rows.next().map_err(err)? {
+            let id: String = row.get(0).map_err(err)?;
+            let revision: i64 = row.get(1).map_err(err)?;
+            if let Some(samples) = recover_samples(&tx, repo, &id)? {
+                missing.push((id, revision, samples));
             }
         }
-        let compressions = arr(&data["compressions"])
-            .iter()
-            .map(|v| {
-                let c = CompressionRecord::from_value(v)?;
-                Ok((c.round_count, c.through_message_id, c.summary))
+    }
+    if !missing.is_empty() {
+        tx.commit().map_err(err)?;
+        tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let mut prepared: HashMap<_, _> = missing
+            .into_iter()
+            .map(|(id, rev, rows)| ((id, rev), rows))
+            .collect();
+        let dirty = tx
+            .prepare("SELECT id,revision FROM sessions WHERE stats_revision!=revision")
+            .map_err(err)?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
             })
-            .collect::<Result<Vec<_>>>()
-            .unwrap_or_default();
-        let base = number(&data["compressed_stats"]["messages"]);
-        let usages = (repo.usage_iterator)(&rows, &*repo.token_counter, &compressions, base)
-            .or_else(|_| (repo.usage_iterator)(&rows, &*repo.token_counter, &[], base))?;
-        let mut models = IndexSet::new();
-        let mut last = String::new();
-        for ((model, input, output, usage), current) in usages.into_iter().zip(in_period) {
-            if !current {
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        for key in dirty {
+            let samples = if let Some(samples) = prepared.remove(&key) {
+                samples
+            } else if let Some(samples) = recover_samples(&tx, repo, &key.0)? {
+                samples
+            } else {
                 continue;
-            }
-            let params = cache_cost_params(usage.as_ref());
-            let tokens = TokenUsage {
-                input_tokens: input,
-                output_tokens: output,
-                cache_read_tokens: params.cache_read_tokens.clamp(0, input.max(0)),
             };
-            if matches!(model.as_str(), "unknown" | "") {
-                stats.total.add(&tokens, 0.0)?;
-                continue;
+            publish(&tx, &key.0, &samples).map_err(err)?;
+        }
+    }
+    let mut stmt = tx.prepare(
+        "SELECT u.session,kind,model,count(*),sum(input),sum(output),sum(cache_read),sum(billed),max(ordinal)
+         FROM session_usage u JOIN sessions s ON s.id=u.session AND s.stats_revision=s.revision
+         WHERE timestamp>=? GROUP BY u.session,kind,model ORDER BY s.updated DESC,u.session,min(ordinal)"
+    ).map_err(err)?;
+    let mut rows = stmt.query([cutoff]).map_err(err)?;
+    let mut stats = Statistics::default();
+    let mut prices = Prices::new();
+    let mut session = String::new();
+    let mut models = IndexSet::new();
+    let mut last = String::new();
+    let mut latest = -1;
+    let mut messages = 0;
+    let mut workers = JsonMap::new();
+    while let Some(row) = rows.next().map_err(err)? {
+        let id: String = row.get(0).map_err(err)?;
+        if id != session {
+            if !session.is_empty() {
+                stats.record_workers(&workers, &mut prices)?;
+                stats.record_session(&models, &last, messages)?;
             }
+            session = id;
+            models.clear();
+            workers.clear();
+            last.clear();
+            latest = -1;
+            messages = 0;
+        }
+        let kind: String = row.get(1).map_err(err)?;
+        if kind == "user" {
+            messages = row.get(3).map_err(err)?;
+            continue;
+        }
+        let model: String = row.get(2).map_err(err)?;
+        let tokens = TokenUsage {
+            input_tokens: row.get(4).map_err(err)?,
+            output_tokens: row.get(5).map_err(err)?,
+            cache_read_tokens: row.get(6).map_err(err)?,
+        };
+        if kind == "worker" {
+            tokens.accumulate_for(&mut workers, &model)?;
+        } else if matches!(model.as_str(), "unknown" | "") {
+            stats.total.add(&tokens, 0.0)?;
+        } else {
+            let billed: f64 = row.get(7).map_err(err)?;
+            let ordinal: i64 = row.get(8).map_err(err)?;
             let price = pricing(&mut prices, &model);
-            let cost = input_cost_with_cache(input, price.0, params)
-                + output as f64 * price.1 / 1_000_000.0;
+            let cost = (billed * price.0 + tokens.output_tokens as f64 * price.1) / 1_000_000.0;
             stats.record_model(&model, &tokens, cost)?;
             stats.total.add(&tokens, cost)?;
-            models.insert(model.clone());
-            last = model;
+            if ordinal > latest {
+                latest = ordinal;
+                last.clone_from(&model);
+            }
+            models.insert(model);
         }
-        let usage = history_usage(&data, cutoff, &events)?;
-        if !period_activity && usage.is_empty() {
-            continue;
-        }
-        stats.record_workers(&usage, &mut prices)?;
-        stats.record_session(&models, &last, period_messages)?;
     }
+    if !session.is_empty() {
+        stats.record_workers(&workers, &mut prices)?;
+        stats.record_session(&models, &last, messages)?;
+    }
+    drop(rows);
+    drop(stmt);
+    tx.commit().map_err(err)?;
     Ok(stats.finish(Some(days)))
 }
 
 fn statistics_source(
-    directory: &Path,
+    tx: &Connection,
     repo: &JsonSessionRepository,
+    id: &str,
+    raw: Option<&str>,
+    pending: bool,
 ) -> Result<Option<(Value, Vec<Value>)>> {
-    {
-        let _lock = lock_journal(directory).map_err(err)?;
-        let events = journal_events(directory, false, true)?;
-        let summary = directory.join("summary.json");
-        if summary.exists() {
-            let mut value = read_json(&summary)?;
-            if !value.is_object() {
-                return Ok(None);
-            }
-            if !_summary_needs_history(&value, &events) {
-                // Legacy summaries lack per-model counters. Read their history
-                // under the same lock, never from another root or an older save.
-                if !value["subagent_usage"].is_object() {
-                    value["subagent_usage"] =
-                        Value::Object(legacy_subagent_usage(directory, &value)?);
-                }
-                return Ok(Some((value, events)));
-            }
-        }
-        if events.is_empty() {
+    let events = if pending {
+        journal_events(tx, id, false, true).map_err(err)?
+    } else {
+        Vec::new()
+    };
+    if let Some(mut value) = raw.map(loads_file_text).transpose()? {
+        if !value.is_object() {
             return Ok(None);
         }
+        if !_summary_needs_history(&value, &events) {
+            if !value["subagent_usage"].is_object() {
+                value["subagent_usage"] =
+                    Value::Object(legacy_subagent_usage(&repo.root.join(id), &value)?);
+            }
+            return Ok(Some((value, events)));
+        }
     }
-    let (archive, events, _) = _read_archive(directory, true)?;
-    let session = _load_from_dir(directory, archive, &events, repo, true)?;
+    if events.is_empty() {
+        return Ok(None);
+    }
+    let archive = loads_bytes_strict(&db::history(tx, id).map_err(err)?).map_err(err)?;
+    let session = _load_from_dir(&repo.root.join(id), archive, &events, repo, true)?;
     if session.message_count() == 0 {
         return Ok(None);
     }
@@ -518,8 +645,22 @@ pub(super) fn collect(repo: &JsonSessionRepository, days: Option<i64>) -> Result
     }
     let mut stats = Statistics::default();
     let mut prices = Prices::new();
-    for dir in list_dirs(&repo.root).unwrap_or_default() {
-        let Ok(Some((mut data, events))) = statistics_source(&dir, repo) else {
+    let mut conn = db::open(&repo.root)?;
+    let tx = conn.transaction().map_err(err)?;
+    let mut recovered = Vec::new();
+    let mut stmt = tx.prepare(
+        "SELECT s.id,coalesce(r.summary,s.summary),r.session IS NULL AND EXISTS(
+             SELECT 1 FROM events WHERE session=s.id AND kind!='checkpoint'
+         ),s.revision FROM sessions s LEFT JOIN recovered_usage r ON r.session=s.id ORDER BY s.updated DESC"
+    ).map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        let id: String = row.get(0).map_err(err)?;
+        let raw: Option<String> = row.get(1).map_err(err)?;
+        let pending = row.get(2).map_err(err)?;
+        let Ok(Some((mut data, events))) =
+            statistics_source(&tx, repo, &id, raw.as_deref(), pending)
+        else {
             continue;
         };
         let mut models = IndexSet::new();
@@ -552,19 +693,33 @@ pub(super) fn collect(repo: &JsonSessionRepository, days: Option<i64>) -> Result
                 tokens[key] = json!(number(&tokens[key]));
             }
         }
-        journal_usage(
-            &events,
-            number(&data["journal_position"]),
-            0.0,
-            &mut usage,
-            None,
-        )?;
+        journal_usage(&events, number(&data["journal_position"]), &mut usage)?;
         stats.record_workers(&usage, &mut prices)?;
+        if pending {
+            data["subagent_usage"] = Value::Object(usage);
+            let revision: i64 = row.get(3).map_err(err)?;
+            recovered.push((id, revision, serde_json::to_string(&data).map_err(err)?));
+        }
         stats.record_session(
             &models,
             text(&data["last_model"]),
             number(&data["messages"]),
         )?;
+    }
+    drop(rows);
+    drop(stmt);
+    tx.commit().map_err(err)?;
+    if !recovered.is_empty() {
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(err)?;
+        for (id, revision, summary) in recovered {
+            tx.execute(
+                "INSERT OR IGNORE INTO recovered_usage SELECT id,? FROM sessions WHERE id=? AND revision=?",
+                params![summary, id, revision],
+            ).map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
     }
     Ok(stats.finish(None))
 }

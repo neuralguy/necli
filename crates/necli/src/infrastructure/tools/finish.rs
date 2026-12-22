@@ -3,16 +3,17 @@ use crate::core::models::{
     tools::{ToolCall, ToolResult},
 };
 pub fn execute_finish(call: &ToolCall) -> ToolResult {
+    let text = call
+        .args
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     ToolResult {
         name: "finish".into(),
         status: "ok".into(),
-        output: call
-            .args
-            .get("text")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .into(),
+        output: text.into(),
         command: call.command.clone(),
+        model_output: (!text.is_empty()).then(|| "OK".into()),
         full_content: true,
         ..Default::default()
     }

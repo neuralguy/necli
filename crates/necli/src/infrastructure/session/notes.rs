@@ -1,21 +1,13 @@
-use super::super::persistence::atomic::atomic_write_text;
 use crate::core::{
     models::session::Message,
     ports::session_notes::{SessionNotesRepository, SessionNotesSource},
 };
+use crate::infrastructure::persistence::session_db;
 use regex::Regex;
-use std::{
-    collections::HashSet,
-    fs,
-    path::{Path, PathBuf},
-    sync::LazyLock,
-};
+use rusqlite::{params, OptionalExtension};
+use std::{collections::HashSet, path::Path, sync::LazyLock};
 
 const MAX_NOTE_CHARS: usize = 12000;
-
-pub fn notes_path(dir: impl AsRef<Path>) -> PathBuf {
-    dir.as_ref().join("session_notes.md")
-}
 
 fn _trim(text: &str, limit: usize) -> String {
     let normalized = text
@@ -103,14 +95,22 @@ pub fn format_session_notes_block(dir: Option<&Path>) -> Result<String, String> 
     let Some(dir) = dir else {
         return Ok(String::new());
     };
-    let path = notes_path(dir);
-    if !path.exists() {
+    let (root, session) = session_db::split(dir).map_err(|e| e.to_string())?;
+    if !root.join(session_db::FILE).is_file() && !dir.join("session_notes.md").is_file() {
         return Ok(String::new());
     }
-    let text = fs::read_to_string(path)
-        .map_err(|e| e.to_string())?
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
+    let body: Option<String> = session_db::open(root)?
+        .query_row(
+            "SELECT body FROM documents WHERE session = ?1 AND kind = 'notes'",
+            [session],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(body) = body else {
+        return Ok(String::new());
+    };
+    let text = body.replace("\r\n", "\n").replace('\r', "\n");
     if text.trim().is_empty() {
         return Ok(String::new());
     }
@@ -129,7 +129,19 @@ pub fn save_session_notes(
     session: &dyn SessionNotesSource,
     directory: &Path,
 ) -> Result<(), String> {
-    let path = notes_path(directory);
+    let (root, id) = session_db::split(directory).map_err(|e| e.to_string())?;
+    let body = render_notes(session)?;
+    session_db::open(root)?
+        .execute(
+            "INSERT INTO documents (session, kind, body) VALUES (?1, 'notes', ?2)
+             ON CONFLICT(session, kind) DO UPDATE SET body = excluded.body",
+            params![id, body],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(crate) fn render_notes(session: &dyn SessionNotesSource) -> Result<String, String> {
     let mut messages = session.active_messages();
     if let Some(compression) = session.latest_compression() {
         messages.insert(0, Message::new("assistant", compression.summary));
@@ -228,7 +240,7 @@ _Step-by-step terse worklog_
 {worklog_rows}
 "#
     );
-    atomic_write_text(path, &_truncate_notes(&text)).map_err(|e| e.to_string())
+    Ok(_truncate_notes(&text))
 }
 
 #[cfg(test)]
@@ -266,8 +278,22 @@ mod tests {
             }
         }
         let tmp = tempfile::tempdir().unwrap();
-        save_session_notes(&Notes, tmp.path()).unwrap();
-        let notes = format_session_notes_block(Some(tmp.path())).unwrap();
+        let root = tmp.path().join("sessions");
+        let dir = root.join("example");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(format_session_notes_block(Some(&dir)).unwrap().is_empty());
+        save_session_notes(&Notes, &dir).unwrap();
+        assert!(!dir.join("session_notes.md").exists());
+        let stored: String = session_db::open(&root)
+            .unwrap()
+            .query_row(
+                "SELECT body FROM documents WHERE session = 'example' AND kind = 'notes'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, render_notes(&Notes).unwrap());
+        let notes = format_session_notes_block(Some(&dir)).unwrap();
         assert!(notes.contains("task\n\nLatest user update: correction"));
         assert!(notes.contains("- \x60src/a.py\x60"));
         assert_eq!(notes.matches("ERROR: src/a.py").count(), 3);

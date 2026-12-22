@@ -265,6 +265,7 @@ fn execute(call: &ToolCall) -> Result<ToolResult, String> {
                         &json!({"path":path,"slideCount":d.deck.slides.len(),"operations":[]}),
                         false,
                     ),
+                    json!({"slideCount":d.deck.slides.len()}).to_string(),
                     &path.to_string_lossy(),
                 );
             }
@@ -313,6 +314,7 @@ fn execute(call: &ToolCall) -> Result<ToolResult, String> {
                 &out,
                 &export_pdf(&data)?,
                 format!("Exported presentation to {}", out.display()),
+                "Exported".into(),
                 &out.to_string_lossy(),
             );
         }
@@ -345,11 +347,32 @@ fn execute(call: &ToolCall) -> Result<ToolResult, String> {
             &json!({"path":path,"slideCount":doc.deck.slides.len(),"operations":operations}),
             false,
         );
+        let mut compact = json!({"slideCount":doc.deck.slides.len()});
+        if source.is_none() {
+            for (entry, op) in operations.iter_mut().zip(ops) {
+                entry.as_object_mut().unwrap().retain(|key, value| {
+                    let input = if key == "children" {
+                        "element_ids"
+                    } else {
+                        key.as_str()
+                    };
+                    key != "index" && op.get(input) != Some(value)
+                });
+            }
+            for (index, entry) in operations.iter().enumerate() {
+                if entry != &json!({}) {
+                    compact["operations"][index.to_string()] = entry.clone();
+                }
+            }
+        } else {
+            compact["operations"] = Value::Array(operations);
+        }
         return write(
             call,
             &path,
             &doc.archive.to_bytes()?,
             output,
+            compact.to_string(),
             &path.to_string_lossy(),
         );
     }
@@ -360,8 +383,22 @@ fn execute(call: &ToolCall) -> Result<ToolResult, String> {
         let slide = args["slide"].as_u64().unwrap_or(0) as usize;
         let width = args["width"].as_i64().unwrap_or(1280);
         let format = args["format"].as_str().unwrap_or("png");
+        let mut model_output = None;
         let data = match format {
-            "json" => json_dumps(&build_render_slide(&doc, slide, width)?, false).into_bytes(),
+            "json" => {
+                let mut tree = build_render_slide(&doc, slide, width)?;
+                let data = json_dumps(&tree, false).into_bytes();
+                if args["out"].is_null() {
+                    if args["slide"] == tree["slide_index"] {
+                        tree.as_object_mut().unwrap().remove("slide_index");
+                    }
+                    if args["width"] == tree["size"]["width"] {
+                        tree["size"].as_object_mut().unwrap().remove("width");
+                    }
+                    model_output = Some(tree.to_string());
+                }
+                data
+            }
             "svg" => render_svg(&doc, slide, width)?.into_bytes(),
             "png" => render_png(&doc, slide, width)?,
             _ => return Err(format!("unsupported render format: {format}")),
@@ -376,35 +413,43 @@ fn execute(call: &ToolCall) -> Result<ToolResult, String> {
                 &out,
                 &data,
                 format!("Rendered slide {slide} to {}", out.display()),
+                "Rendered".into(),
                 &out.to_string_lossy(),
             );
         }
         if format != "json" {
             return Err("render requires out for non-JSON formats".into());
         }
-        return Ok(result(
+        let mut rendered = result(
             call,
             &path,
             String::from_utf8(data).map_err(|e| e.to_string())?,
             vec![effect("read", &path.to_string_lossy())],
             None,
-        ));
+        );
+        rendered.model_output = model_output;
+        return Ok(rendered);
     }
     if action != "inspect" {
         return Err(format!("unsupported render format: {}", args["format"]));
     }
-    let payload = inspection(
+    let mut payload = inspection(
         &doc,
         args["slide"].as_u64().map(|n| n as usize),
         args["includeRaw"] == true,
     )?;
-    Ok(result(
+    let mut inspected = result(
         call,
         &path,
         json_dumps(&payload, false),
         vec![effect("read", &path.to_string_lossy())],
         None,
-    ))
+    );
+    if let Some(slide) = payload["slide"].as_object_mut() {
+        slide.remove("index");
+        inspected.model_output = Some(payload.to_string());
+    }
+    Ok(inspected)
 }
 
 #[cfg(test)]

@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.2.0] — 2026-12-22
+
+**Before upgrading**, close all clients that use the same profile and back up the entire profile. On first access, the new version imports existing sessions and pins into SQLite. The original files are not kept in sync. Do not use older clients with the same profile after migration.
+
+### Added
+
+- Terminal `/help` now includes searchable guides, an interactive terminal map, troubleshooting and practice tasks that need no model and make no changes to your files
+
+### Changed
+
+- Each profile stores session history, recovery events, notes and plans in one SQLite database with Zstandard compression and deduplicated payloads. Attachments stay in session folders
+- `/stats` reuses indexed usage records for date ranges instead of rereading unchanged sessions
+- Tool results sent to the model omit repeated arguments. The execution record retains the full output
+
+### Fixed
+
+- When an HTTP MCP server returns 404 for a request with a session ID, the client opens a new session and retries the request once within the original timeout
+
 ## [4.1.0] — 2026-12-21
 
 ### Added

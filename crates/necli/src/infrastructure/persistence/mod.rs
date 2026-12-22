@@ -4,6 +4,7 @@ pub mod windows_acl;
 
 pub mod settings_store;
 
+pub(crate) mod session_db;
 pub mod session_journal;
 
 pub mod plans;
