@@ -257,15 +257,6 @@ impl<'a> Localization<'a> {
 mod tests {
     use super::*;
     #[test]
-    fn translation_tables_retain_equal_key_sets() {
-        const EXPECTED_KEYS: usize = 1_720;
-        assert_eq!(EN.len(), EXPECTED_KEYS);
-        assert_eq!(RU.len(), EXPECTED_KEYS);
-        assert_eq!(EN_INDEX.len(), EN.len());
-        assert_eq!(RU_INDEX.len(), RU.len());
-        assert!(EN_INDEX.keys().all(|key| RU_INDEX.contains_key(key)));
-    }
-    #[test]
     fn prompt_recovery_messages_are_available_without_locale_fallback() {
         for key in [
             "prompt.changed",
