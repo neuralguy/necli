@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeCLI · Documentation</title>
+  <link rel="stylesheet" href="assets/site.css">
+  <link rel="icon" href="assets/mark.svg">
+</head>
+<body class="gateway">
+  <main>
+    <h1>NeCLI</h1>
+    <nav>{% for code, name in langs.items() %}<a lang="{{ code }}" href="{{ code }}/">{{ name }}</a>{% endfor %}</nav>
+  </main>
+  <script>
+    const languages = [...document.links].map(link => link.lang);
+    let saved;
+    try { saved = localStorage.getItem('necli.language'); } catch {}
+    const preferred = [saved, ...navigator.languages.map(lang => lang.split('-')[0]), 'en'];
+    location.replace(preferred.find(code => languages.includes(code)) + '/' + location.search + location.hash);
+  </script>
+</body>
+</html>

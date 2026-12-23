@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title }} · NeCLI</title>
+  <meta name="description" content="{{ page.sections[0].text }}">
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem('necli.theme') || ''; } catch {}</script>
+  <link rel="icon" href="../assets/mark.svg">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script defer src="../assets/site.js"></script>
+  {% if page.slug != 'reference' %}{% for code in langs %}<link rel="alternate" hreflang="{{ code }}" href="../{{ code }}/{{ page.url }}">
+  {% endfor %}{% endif %}
+</head>
+<body>
+  <a class="skip" href="#content">{{ page.title }}</a>
+  <header><div class="bar">
+    <button id="toggle" aria-controls="sidebar" aria-expanded="false" aria-label="{{ ui.menu }}">☰</button>
+    <a class="brand" href="./"><img width="31" height="31" src="../assets/mark.svg" alt="">necli<span>{{ ui.docs }}</span></a>
+    <button id="search" aria-label="{{ ui.search }}"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>{{ ui.search }}</span><kbd>Ctrl K</kbd></button>
+    <button id="copy-page" title="{{ ui['copy'] }} · Markdown" aria-label="{{ ui['copy'] }} · Markdown"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></svg><span>{{ ui['copy'] }}</span> MD</button>
+    <details id="languages">
+      <summary aria-label="{{ ui.language }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></svg>{{ lang|upper }}</summary>
+      <nav>{% for code,name in langs.items() %}<a hreflang="{{ code }}" lang="{{ code }}" href="../{{ code }}/{{ page.url if page.slug != 'reference' or code == lang else '' }}" {% if code == lang %}aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+    </details>
+    <button id="theme" aria-label="{{ ui.theme }}" title="{{ ui.theme }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg></button>
+    <a class="github" href="{{ repo }}">GitHub ↗</a>
+  </div></header>
+  <div class="layout">
+    <nav id="sidebar" aria-label="{{ ui.menu }}">
+      {% for group in groups %}
+      <h3>{{ [ui.basics,ui.work,ui.integrations,ui.reference,by_slug.architecture.title][loop.index0] }}</h3>
+      {% for slug in group %}
+      <a href="{{ by_slug[slug].url }}" {% if page.slug == slug %}aria-current="page"{% endif %}>{{ by_slug[slug].title }}</a>
+      {% endfor %}
+      {% endfor %}
+      <hr>
+      <a href="../en/reference.html" {% if page.slug == 'reference' %}aria-current="page"{% endif %}>{{ ui.reference }} <small>EN</small></a>
+      <a href="{{ repo }}">GitHub ↗</a>
+    </nav>
+    <main id="content" data-copy="{{ ui['copy'] }}" data-copied="{{ ui.copied }}" data-select="{{ ui.select }}">
+      <template id="markdown">{{ page.markdown }}</template>
+      <article>
+        <div class="trail">NeCLI &nbsp;/&nbsp; {{ ui.docs }} &nbsp;/&nbsp; {{ '%02d'|format(position+1) }}</div>
+        <h1>{{ page.title }}</h1>
+        <div class="intro">{{ page.sections[0].html|safe }}</div>
+        {% if position == 0 %}<div class="paths">{% for slug,icon in [('models','/api'),('run','> run'),('telegram','/tg')] %}<a href="{{ by_slug[slug].url }}"><b>{{ icon }}</b>{{ by_slug[slug].title }} ↗</a>{% endfor %}</div>{% endif %}
+        {% for s in page.sections[1:] %}
+        <section id="{{ s.id }}"><h2><a href="#{{ s.id }}">{{ s.title }}</a></h2>{{ s.html|safe }}</section>
+        {% endfor %}
+      </article>
+      <nav class="pager">
+        {% if position %}<a rel="prev" href="{{ pages[position-1].url }}"><small>← {{ ui.prev }}</small>{{ pages[position-1].title }}</a>{% endif %}
+        {% if position+1 < pages|length %}<a rel="next" href="{{ pages[position+1].url }}"><small>{{ ui.next }} →</small>{{ pages[position+1].title }}</a>{% endif %}
+      </nav>
+    </main>
+    <aside><h3>{{ ui.toc }}</h3>{% for s in page.sections[1:] %}<a href="#{{ s.id }}">{{ s.title }}</a>{% endfor %}</aside>
+  </div>
+  <dialog id="fallback"><form method="dialog"><strong>{{ ui.select }}</strong><button>Esc</button></form><textarea readonly aria-label="Markdown"></textarea></dialog>
+  <div id="notice" role="status"></div>
+  <dialog id="finder" aria-label="{{ ui.search }}">
+    <form method="dialog"><input type="search" autocomplete="off" autofocus aria-label="{{ ui.search }}" placeholder="{{ ui.search }}"><button aria-label="Esc">Esc</button></form>
+    <div id="results" aria-live="polite" data-empty="{{ ui.empty }}"></div>
+  </dialog>
+</body>
+</html>

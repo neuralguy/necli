@@ -1,0 +1,81 @@
+id	es	fr	zh
+intro	Escribe estas órdenes en el chat, no en la consola del sistema. Empieza con `/` para ver sugerencias.	Saisissez ces commandes dans la conversation et non dans le shell. Tapez `/` pour afficher les suggestions.	在对话框中输入命令，而不是在系统终端中输入。键入 `/` 可查看建议。
+session	Sesión	Session	会话
+model	Modelos y API	Modèles et API	模型与 API
+tools	Herramientas y entorno	Outils et environnement	工具与环境
+display	Interfaz	Interface	界面
+misc	Otras órdenes	Autres commandes	其他命令
+/new	Guarda la sesión y empieza una conversación sin el contexto anterior. Recupera la anterior en `/sessions`.	Enregistrez la session et démarrez une conversation sans le contexte précédent. Retrouvez l’ancienne dans `/sessions`.	保存当前会话并开启不带旧上下文的新对话。可在 `/sessions` 中找回旧会话。
+/branch	Crea una copia independiente para probar otro enfoque. No funciona en un chat vacío.	Créez une copie indépendante pour essayer une autre approche. Sans effet si le chat est vide.	创建独立副本以尝试其他方案。空对话无法创建分支。
+/git	Selecciona archivos con **Espacio**, abre la diferencia con **→** y cambia a las acciones con **Tab**. El reinicio mixto conserva los archivos de trabajo.	Sélectionnez les fichiers avec **Espace**, ouvrez le diff avec **→** et passez aux actions avec **Tab**. La réinitialisation mixte conserve les fichiers de travail.	按空格选文件，按 **→** 查看差异，用 **Tab** 切换到操作。混合重置会保留工作区文件。
+/mentor	Activa una revisión independiente, elige modelo y limita las rondas. Tras una interrupción se conserva el encargo de revisión.	Activez la relecture, choisissez le modèle et limitez les cycles. La consigne de relecture reste disponible après interruption.	启用独立审查，选择模型并限制修订轮数。中断后审查任务仍保留。
+/sessions	Busca por título. **Enter** abre, **Ctrl+P** fija, **Ctrl+R** cambia el nombre y **Ctrl+A** cambia el ámbito.	Recherchez par titre. **Entrée** ouvre, **Ctrl+P** épingle, **Ctrl+R** renomme et **Ctrl+A** change la portée.	按标题搜索。回车打开，**Ctrl+P** 置顶，**Ctrl+R** 重命名，**Ctrl+A** 切换查找范围。
+/export	Copia toda la conversación en Markdown, incluidos datos de herramientas. Revísala antes de compartirla.	Copiez toute la conversation en Markdown, appels et résultats compris. Relisez-la avant de la partager.	复制完整的 Markdown 对话，包括工具输入和输出。分享前请检查内容。
+/compress	Resume el contexto antiguo para el modelo y conserva el historial completo. Dos pulsaciones de **Ctrl+C** cancelan el resumen.	Résumez le contexte ancien pour le modèle sans effacer l’historique. Deux pressions sur **Ctrl+C** annulent le résumé.	为模型总结旧上下文，保留完整历史。生成摘要时可按两次 **Ctrl+C** 取消。
+/reflect	Convierte las conclusiones de la sesión en instrucciones para `AGENTS.md`. Revisa qué reglas deben persistir.	Transformez les enseignements de la session en consignes pour `AGENTS.md`. Vérifiez les règles à conserver.	把本次会话的经验写入 `AGENTS.md`，确认只有长期适用的规则被保留。
+/api	Añade un proveedor compatible con OpenAI o Anthropic. Para ChatGPT selecciona la cuenta y repite el acceso sin borrarla.	Ajoutez un fournisseur compatible OpenAI ou Anthropic. Pour ChatGPT, reconnectez le compte existant sans le supprimer.	添加兼容 OpenAI 或 Anthropic 的服务。ChatGPT 可选中原账号重新登录，无需删除。
+/models	Busca por nombre y confirma con **Enter**. Elegir otro proveedor también lo activa. Actualiza el catálogo si faltan modelos.	Recherchez par nom et validez avec **Entrée**. Choisir un autre fournisseur l’active aussi. Actualisez le catalogue si nécessaire.	按名称搜索并按回车确认。选择其他服务商的模型也会切换服务商。列表不全时刷新目录。
+/autoprune	Ajusta por separado la deduplicación, el plegado de resultados y la compresión. Desactivar una opción conserva sus parámetros.	Réglez séparément la déduplication, le repli des résultats et la compression. Désactiver une option conserve ses réglages.	分别调整重复读取去重、工具输出折叠和上下文压缩。关闭某项不会重置参数。
+/web	Ordena los buscadores. Exa admite uso limitado sin clave. Tavily requiere una clave.	Classez les moteurs. Exa offre un accès limité sans clé. Tavily exige une clé.	调整搜索源顺序。Exa 不用密钥也能有限使用，Tavily 需要密钥。
+/proxy	`/proxy socks5://127.0.0.1:1080` configura un proxy para proveedores y Telegram. `/proxy off` lo elimina.	`/proxy socks5://127.0.0.1:1080` configure le proxy des fournisseurs et de Telegram. `/proxy off` le retire.	`/proxy socks5://127.0.0.1:1080` 设置服务商和 Telegram 的代理。用 `/proxy off` 清除。
+/permissions	Configura permisos de sesión, proceso o permanentes. Las reglas guardadas cubren otras llamadas a la herramienta, no solo el archivo actual.	Définissez des règles pour la session, le processus ou de façon permanente. Elles concernent l’outil et pas seulement le fichier affiché.	设置会话、进程或永久规则。已保存的规则适用于工具的其他调用，不仅是当前文件。
+/sandbox	Selecciona el proyecto o una lista de carpetas. Aprobar acciones no amplía esos límites.	Sélectionnez le projet ou une liste de dossiers. Une autorisation ne modifie pas ces limites.	选择当前项目或指定文件夹列表。批准操作不会扩大访问范围。
+/tools	Abre la descripción de una herramienta y pulsa **Enter** para cambiar su disponibilidad. Configura los permisos aparte.	Consultez la description puis appuyez sur **Entrée** pour activer ou désactiver l’outil. Réglez les permissions séparément.	查看工具说明后按回车启用或停用。操作权限需单独设置。
+/skills	Activa paquetes de instrucciones para tareas especializadas. El agente carga los que necesita.	Activez des ensembles d’instructions spécialisées. L’agent charge ceux dont il a besoin.	启用适合特定任务的指令包，助手会按需加载。
+/plugin	Instala desde Git, una carpeta o un catálogo. Revisa el código antes de activar con **Espacio**. **Enter** abre acciones.	Installez depuis Git, un dossier ou un catalogue. Vérifiez le code avant l’activation avec **Espace**. **Entrée** ouvre les actions.	从 Git、本地目录或市场安装。检查代码后按空格启用，回车打开操作。
+/agents	Crea un rol a partir de `scout`, `implement` o `verify`. Elige modelo, esfuerzo y herramientas para esa función.	Créez un rôle à partir de `scout`, `implement` ou `verify`. Choisissez modèle, effort et outils pour ce rôle.	根据 `scout`、`implement` 或 `verify` 创建角色。分别指定模型、推理强度和工具。
+/tasks	Selecciona un trabajo archivado de la sesión y consulta su registro sin repetirlo.	Sélectionnez une tâche archivée de la session pour consulter son journal sans la relancer.	从会话归档中选择任务，查看日志而不重新执行。
+/ui	Previsualiza temas y configura notificaciones y diferencias. **Enter** aplica y **Esc** cancela.	Prévisualisez les thèmes et réglez notifications et différences. **Entrée** applique et **Échap** annule.	预览主题，配置通知和差异显示。回车应用，**Esc** 取消。
+/keybinds	Escribe una combinación para la entrada principal. El campo vacío restaura el valor y `off` desactiva la acción. Los menús no cambian.	Saisissez une combinaison pour la saisie principale. Un champ vide rétablit la valeur et `off` désactive l’action. Les menus ne changent pas.	输入主输入框的快捷键。留空恢复默认，`off` 禁用操作。菜单按键不变。
+/statusline	Elige un indicador con las flechas y pulsa **Enter** para guardarlo en `[statusline]` de `ui.toml`.	Choisissez un indicateur avec les flèches et validez avec **Entrée** pour l’enregistrer dans `[statusline]` de `ui.toml`.	用方向键选择指标，按回车切换并保存到 `ui.toml` 的 `[statusline]`。
+/lang	Selecciona `en` o `ru` para la terminal. El idioma de este sitio se elige por separado.	Sélectionnez `en` ou `ru` pour le terminal. La langue du site se choisit séparément.	终端可选 `en` 或 `ru`。本站的语言设置与终端独立。
+/plan	Muestra u oculta el plan sin cambiar de modo. La vista reducida mantiene el paso actual y el siguiente.	Affichez ou masquez le plan sans changer de mode. La vue réduite conserve l’étape actuelle et la suivante.	显示或隐藏计划，不切换模式。折叠后仍显示当前和下一步。
+/help	Escribe para buscar, pulsa **1–6** para abrir una sección o **Tab** para consultar comandos. **Esc** vuelve atrás.	Saisissez une recherche, utilisez **1–6** pour les sections ou **Tab** pour les commandes. **Échap** revient en arrière.	输入关键词搜索，按 **1–6** 选择章节，**Tab** 打开命令参考，**Esc** 返回。
+/poke	Usa `/poke ¿Qué reviso ahora?` para una pregunta que no se añade al historial.	Utilisez `/poke Que vérifier maintenant ?` pour une question hors historique.	用 `/poke 下一步应该检查什么？` 提问，不写入对话历史。
+/mcp	Añade un comando local stdio o un servidor HTTP. Si falta una herramienta, revisa su dirección y estado.	Ajoutez une commande locale stdio ou un serveur HTTP. Vérifiez adresse et état si un outil manque.	添加本地 stdio 命令或 HTTP 服务。如缺少工具，请检查地址和服务器状态。
+/lsp	Instala un servidor de lenguaje por separado y configura su comando y los diagnósticos automáticos.	Installez un serveur de langage séparément puis configurez sa commande et les diagnostics automatiques.	单独安装语言服务器，再配置启动命令和自动诊断。
+/helpers	Asigna modelos auxiliares al resumen y las imágenes. Aquí se configuran las claves de Groq y SubQ.	Affectez des modèles auxiliaires aux résumés et aux images. Configurez ici les clés Groq et SubQ.	为摘要和图片指定辅助模型，在这里配置 Groq 和 SubQ 密钥。
+/prompts	Guarda instrucciones reutilizables. Deja las reglas de un solo proyecto en `AGENTS.md`.	Enregistrez les consignes réutilisables. Réservez `AGENTS.md` aux règles d’un projet.	保存通用指令。项目专用规则放在 `AGENTS.md` 中。
+/params	Ajusta generación y tiempo entre fragmentos de respuesta. Cambia una opción cada vez y verifica la compatibilidad del modelo.	Réglez la génération et le délai entre fragments. Modifiez une option à la fois et vérifiez sa prise en charge.	调整生成参数和响应片段间的超时。一次改一项，确认模型是否支持。
+/stats	`/stats 7` compara uso y coste por modelo y agente en siete días. Sin número muestra todo el historial.	`/stats 7` compare les coûts et l’usage par modèle et agent sur sept jours. Sans nombre, toute la période est affichée.	`/stats 7` 比较最近七天各模型和智能体的用量与成本。不带数字则显示全部历史。
+/insights	Crea un informe HTML en `insights/` con actividad UTC, costes, filtros y exportación CSV. Revisa los datos antes de compartirlo.	Créez un rapport HTML dans `insights/` avec activité UTC, coûts, filtres et export CSV. Vérifiez-le avant partage.	在 `insights/` 中生成 HTML 报告，含 UTC 活动、成本、筛选与 CSV 导出。分享前检查内容。
+/copy	`/copy 3` copia las últimas tres respuestas. Sin argumento copia una. Requiere portapapeles del sistema.	`/copy 3` copie les trois dernières réponses. Sans argument, seule la dernière est copiée. Un presse-papiers est nécessaire.	`/copy 3` 复制最近三条回答。默认复制最后一条。需要系统剪贴板。
+/tg	Autoriza los chats y elige un bot libre. Cada instancia tiene uso exclusivo de su bot. Comparte `NECLI_HOME` entre procesos del mismo equipo.	Autorisez les discussions et choisissez un bot libre. Chaque instance réserve son bot. Partagez `NECLI_HOME` entre processus de la même machine.	授权聊天并选择空闲机器人。每个实例独占一个机器人。同一台机器上的进程应共用 `NECLI_HOME`。
+keys	Atajos de teclado	Raccourcis clavier	快捷键
+defaults	Valores iniciales	Valeurs par défaut	默认值
+action	Acción	Action	操作
+sources	Mapa del código	Carte des sources	源码地图
+source_intro	Los enlaces abren los archivos y tipos públicos en la rama principal. Las dependencias se limitan a los paquetes del proyecto.	Les liens ouvrent les fichiers et types publics de la branche principale. Seules les dépendances internes au projet sont indiquées.	链接指向主分支中的源文件与公开类型。依赖关系只列出工作区内的软件包。
+settings	Configuración inicial	Configuration initiale	初始配置
+settings_intro	Valores integrados antes de aplicar el perfil. Cambia las opciones en los menús, no reemplaces el archivo completo.	Valeurs intégrées avant application du profil. Modifiez les options dans les menus sans remplacer le fichier entier.	应用用户配置前的内置值。请在菜单中修改各选项，不要覆盖整个文件。
+value	Valor	Valeur	值
+submit	Enviar	Envoyer	提交
+newline	Nueva línea	Nouvelle ligne	换行
+previous	Entrada anterior	Entrée précédente	上一项
+next	Entrada siguiente	Entrée suivante	下一项
+interrupt	Interrumpir	Interrompre	中断
+exit	Borrar o salir	Effacer ou quitter	清空或退出
+mode	Cambiar modo	Changer de mode	切换模式
+complete	Actualizar sugerencias	Actualiser les suggestions	刷新补全
+replay	Vista compacta o completa	Vue compacte ou complète	切换紧凑或完整视图
+cut	Cortar o cancelar tarea	Couper ou annuler la tâche	剪切或取消任务
+paste	Pegar texto o imagen	Coller texte ou image	粘贴文本或图片
+paste_image	Pegar imagen	Coller une image	粘贴图片
+dictation	Dictar	Dicter	听写
+delete_word_before	Borrar palabra anterior	Effacer le mot précédent	删除前一个词
+left	Izquierda	Gauche	向左
+right	Derecha o aceptar	Droite ou accepter	向右或接受建议
+home	Inicio de línea	Début de ligne	行首
+end	Fin de línea	Fin de ligne	行尾
+word_left	Palabra anterior	Mot précédent	上一个词
+word_right	Palabra siguiente	Mot suivant	下一个词
+line_start	Inicio de línea	Début de ligne	行首
+line_end	Fin de línea	Fin de ligne	行尾
+delete_line_before	Borrar hasta el inicio	Effacer jusqu’au début	删除到行首
+clear_line_before	Borrar hasta el inicio	Effacer jusqu’au début	删除到行首
+delete_line_after	Borrar hasta el final	Effacer jusqu’à la fin	删除到行尾
+page_up	Subir página	Page précédente	上翻页
+page_down	Bajar página	Page suivante	下翻页
+backspace	Borrar carácter anterior	Effacer le caractère précédent	删除前一字符
+delete	Borrar carácter siguiente	Effacer le caractère suivant	删除后一字符
+delete_word_after	Borrar palabra siguiente	Effacer le mot suivant	删除后一个词

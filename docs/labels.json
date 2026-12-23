@@ -1,0 +1,4 @@
+{
+  "en": ["Docs", "Search the docs", "No matches. Try /api or --json.", "Copy", "Copied", "Select and copy", "Toggle theme", "Language", "Navigation", "On this page", "Previous", "Next", "Full reference", "Getting started", "Working with NeCLI", "Automation & support"],
+  "ru": ["Документация", "Поиск по документации", "Ничего не найдено. Попробуйте /api или --json.", "Копировать", "Скопировано", "Выделите и скопируйте", "Сменить тему", "Язык", "Навигация", "На этой странице", "Назад", "Далее", "Полный справочник", "Начало работы", "Работа с NeCLI", "Автоматизация и помощь"]
+}
