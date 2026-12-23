@@ -310,6 +310,10 @@ color_role = "success" # Semantic color role for the DOCX document processing to
 label = "PPTX"
 emoji = "▱"
 color_role = "success"
+[tools.pdf]
+label = "PDF"
+emoji = "▱"
+color_role = "success"
 [tools.expand_tool_result]
 label = "Expand" # Label for the result expansion tool.
 emoji = "⌕" # Icon for the result expansion tool.

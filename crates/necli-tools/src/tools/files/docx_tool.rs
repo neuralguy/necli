@@ -419,7 +419,7 @@ pub fn block_json(b: &Block, raw: bool, media: bool) -> Value {
     d
 }
 pub fn doc_meta_json(p: &ParsedDoc) -> Value {
-    json!({"headerText":p.header_text,"footerText":p.footer_text,"footerHasPageNumber":p.footer_has_page_number,"watermarkText":p.watermark_text,"titlePg":p.title_pg,"evenAndOddHeaders":p.even_and_odd_headers,"comments":p.comments,"footnotes":p.footnotes,"endnotes":p.endnotes,"sources":p.sources,"protection":p.protection,"themeFonts":p.theme_fonts,"themeColors":p.theme_colors,"section":read_section_settings(p),"inkCount":p.inks.len()})
+    json!({"sectionReferences":p.extras["sectionReferences"],"headerText":p.header_text,"footerText":p.footer_text,"footerHasPageNumber":p.footer_has_page_number,"watermarkText":p.watermark_text,"titlePg":p.title_pg,"evenAndOddHeaders":p.even_and_odd_headers,"comments":p.comments,"footnotes":p.footnotes,"endnotes":p.endnotes,"sources":p.sources,"protection":p.protection,"themeFonts":p.theme_fonts,"themeColors":p.theme_colors,"section":read_section_settings(p),"inkCount":p.inks.len()})
 }
 fn target_token(raw: &Value) -> Result<String, String> {
     let input = if raw.is_object() {
@@ -503,10 +503,24 @@ fn write_result(
 ) -> Result<ToolResult, String> {
     let p = parse_docx(bytes)?;
     let n = p.blocks.iter().filter(|b| !b.hidden).count();
-    let details = format!(
+    let mut details = format!(
         "{} bytes · {n} blocks. Re-read only if you need current block ids/content",
         bytes.len()
     );
+    if let Some(sections) = p.extras["sectionReferences"]
+        .as_array()
+        .filter(|s| s.len() > 1)
+    {
+        for kind in ["header", "footer"] {
+            if let Some(id) = sections.last().and_then(|s| s[kind].as_str()) {
+                let shared = sections.iter().filter(|s| s[kind] == id).count();
+                details += &format!(
+                    ". Final default {kind} used by {shared}/{} sections",
+                    sections.len()
+                );
+            }
+        }
+    }
     write(
         call,
         path,
@@ -993,17 +1007,7 @@ fn blocks_to_final(
                 )?;
                 json!({"kind":"xml","xml":xml})
             }
-            "toc" => {
-                for xml in crate::infrastructure::documents::docx::generate::generate_toc_field_xml(
-                    b["entries"]
-                        .as_array()
-                        .map(Vec::as_slice)
-                        .unwrap_or_default(),
-                )? {
-                    out.push(json!({"kind":"xml","xml":xml}))
-                }
-                continue;
-            }
+            "toc" => json!({"kind":"toc","entries":b["entries"]}),
 
             _ => {
                 let mut block = if matches!(low.as_str(), "p" | "paragraph") {

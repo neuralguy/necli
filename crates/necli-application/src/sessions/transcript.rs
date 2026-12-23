@@ -207,6 +207,7 @@ pub fn parse_tool_results(text: &str) -> Vec<ToolResult> {
                             | "create_file"
                             | "docx"
                             | "pptx"
+                            | "pdf"
                             | "poll"
                             | "skill"
                             | "subagent"

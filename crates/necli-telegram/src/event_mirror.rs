@@ -49,7 +49,7 @@ pub fn tool_emoji(tool_name: &str, call: Option<&ToolCall>) -> &'static str {
         "subagent" => "🤖",
         "plan" => "🗺️",
         "skill" => "✨",
-        "docx" | "pptx" => "📝",
+        "docx" | "pptx" | "pdf" => "📝",
         "telegram_send" => "📩",
         "expand_tool_result" => "⤢",
         _ => "●",

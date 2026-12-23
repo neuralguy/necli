@@ -88,8 +88,8 @@ pub fn format_tool_tokens(
     match name {
         "read" | "grep" | "web_search" | "web_fetch" | "skill" => input(),
         "create_file" | "patch_file" => sent(),
-        "docx" | "pptx" => match args.get("action").and_then(Value::as_str) {
-            Some("inspect" | "validate") => input(),
+        "docx" | "pptx" | "pdf" => match args.get("action").and_then(Value::as_str) {
+            Some("inspect" | "extract" | "validate") => input(),
             Some("render") if !args.contains_key("out") => input(),
             _ => sent(),
         },
@@ -271,7 +271,7 @@ pub fn compact_title_text(
     if background {
         label = without_icon(&label)
     }
-    if matches!(name, "docx" | "pptx") {
+    if matches!(name, "docx" | "pptx" | "pdf") {
         let action = args.get("action").map(value_text).unwrap_or_default();
         for word in action.split_whitespace() {
             label.push(' ');

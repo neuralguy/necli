@@ -26,6 +26,7 @@ pub fn create_builtin_tool_registry() -> Arc<ToolRegistry> {
         &skill_tool::TOOL,
         &crate::infrastructure::tools::files::docx_tool::TOOL,
         &crate::infrastructure::tools::files::pptx_tool::TOOL,
+        &crate::infrastructure::tools::files::pdf_tool::TOOL,
         &expand_result::TOOL,
         &tasks::TOOL,
         &finish::TOOL,

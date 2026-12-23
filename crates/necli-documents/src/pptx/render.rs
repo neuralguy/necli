@@ -6,6 +6,7 @@ use super::{
     models::{Element, EmuRect, TextBody, TextRun},
     xmlutil::{hex_to_rgba, xml_escape_attr as attr},
 };
+use crate::FONTS;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use resvg::{tiny_skia, usvg};
 use serde_json::{json, Value};
@@ -87,26 +88,6 @@ fn fill(src: &Value, scale: f64, doc: &PptxDocument, rels: &Relations) -> Result
         kind => return Err(format!("unsupported fill type: {kind}")),
     })
 }
-static FONTS: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
-    let mut fonts = fontdb::Database::new();
-    fonts.load_system_fonts();
-    let choices = [
-        "Aptos",
-        "Calibri",
-        "Carlito",
-        "Liberation Sans",
-        "DejaVu Sans",
-        "Arial",
-    ];
-    if let Some(name) = choices.iter().find(|name| {
-        fonts
-            .faces()
-            .any(|f| f.families.iter().any(|(s, _)| s == **name))
-    }) {
-        fonts.set_sans_serif_family(*name)
-    }
-    Arc::new(fonts)
-});
 #[derive(Clone, PartialEq)]
 enum Font {
     System(fontdb::ID),

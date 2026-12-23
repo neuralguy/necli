@@ -198,7 +198,11 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
     let mut trailing = sect
         .and_then(|b| b.original_xml.clone())
         .unwrap_or_default();
-    let (refs, defaults) = plan_hf(&mut parts, &mut rels, options, &trailing, &mut ctx)?;
+    let effective = p.extras["sectionReferences"]
+        .as_array()
+        .and_then(|sections| sections.last())
+        .unwrap_or(&Value::Null);
+    let (refs, defaults) = plan_hf(&mut parts, &mut rels, options, effective, &mut ctx)?;
     if let Some(sec) = options["section"].as_object() {
         trailing = apply_section_settings(&trailing, sec)?
     }
@@ -272,6 +276,7 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
         .max()
         .unwrap_or_default();
     let mut fragments = Vec::<String>::new();
+    let mut contents = Vec::new();
     let mut hyperlinks = std::collections::HashMap::new();
     let mut group: Option<u64> = None;
     let mut closer = String::new();
@@ -309,6 +314,10 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
                 .and_then(|b| b.original_xml.clone())
                 .ok_or_else(|| format!("invalid original docxIndex: {}", f["docxIndex"]))?,
             "xml" => f["xml"].as_str().ok_or("missing block XML")?.to_owned(),
+            "toc" => {
+                contents.push((pos, body.len(), &f["entries"]));
+                String::new()
+            }
             "chartPatch" => {
                 let path = f["partPath"].as_str().ok_or("missing chart path")?;
                 let (xml, extra) =
@@ -362,6 +371,29 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
     if let Some(prev) = fragments.last_mut() {
         *prev += &closer
     }
+    if !contents.is_empty() {
+        let headings = toc_headings(p, &fragments, &trailing)?;
+        for (pos, offset, entries) in contents {
+            let mut entries = entries.as_array().cloned().unwrap_or_default();
+            let field = if entries.is_empty() {
+                super::generate::toc_field(&headings, true)?
+            } else {
+                let mut remaining = headings.as_slice();
+                for entry in &mut entries {
+                    if let Some(index) = remaining.iter().position(|heading| {
+                        heading["level"] == entry["level"] && heading["text"] == entry["text"]
+                    }) {
+                        if entry["pageNo"].is_null() {
+                            entry["pageNo"] = remaining[index]["pageNo"].clone();
+                        }
+                        remaining = &remaining[index + 1..];
+                    }
+                }
+                super::generate::generate_toc_field_xml(&entries)?
+            };
+            fragments[pos].insert_str(offset, &field.concat());
+        }
+    }
     for (count, b) in p
         .blocks
         .iter()
@@ -409,6 +441,55 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
     parts.insert("word/_rels/document.xml.rels".into(), rels.into_bytes());
     parts.insert("word/document.xml".into(), xml.into_bytes());
     write_parts(&parts, &info, true)
+}
+
+fn toc_headings(p: &ParsedDoc, fragments: &[String], trailing: &str) -> Result<Vec<Value>, String> {
+    let body = root(&format!("<body>{}{trailing}</body>", fragments.concat()))?;
+    let sections = body.all_except("w:sectPr", &["w:sectPrChange", "w:pPrChange"]);
+    let mut headings = Vec::new();
+    let numbering = |i: usize| sections.get(i).and_then(|s| s.child("w:pgNumType"));
+    let mut page = numbering(0).and_then(|n| n.num("w:start")).unwrap_or(1);
+    let mut section = 0;
+    for para in body.all_except("w:p", &["w:tbl", "w:del", "w:txbxContent"]) {
+        if para
+            .path("w:pPr/w:pageBreakBefore")
+            .is_some_and(|n| !matches!(n.attr("w:val"), Some("0" | "false" | "off")))
+            && para.start > body.open_end
+        {
+            page += 1;
+        }
+        if let Some(level) = para
+            .val("w:pPr/w:pStyle")
+            .and_then(|style| p.styles.get(style))
+            .and_then(|style| style["headingLevel"].as_i64())
+        {
+            let text = para.all("w:t").iter().map(|t| t.text()).collect::<String>();
+            let decimal = numbering(section)
+                .and_then(|n| n.attr("w:fmt"))
+                .unwrap_or("decimal")
+                == "decimal";
+            headings.push(json!({"level":level,"text":text,"pageNo":decimal.then_some(page)}));
+        }
+        page += para
+            .all("w:br")
+            .iter()
+            .filter(|b| b.attr("w:type") == Some("page"))
+            .count() as i64;
+        if para.path("w:pPr/w:sectPr").is_some() {
+            section += 1;
+            let next = sections.get(section);
+            match next.and_then(|s| s.val("w:type")) {
+                Some("continuous" | "nextColumn") => (),
+                Some("evenPage") => page += 2 - page % 2,
+                Some("oddPage") => page += 1 + page % 2,
+                _ => page += 1,
+            }
+            if let Some(start) = numbering(section).and_then(|n| n.num("w:start")) {
+                page = start;
+            }
+        }
+    }
+    Ok(headings)
 }
 
 fn numeric(v: &Value) -> Option<f64> {
@@ -853,8 +934,41 @@ fn settings(
     if let Some(on) = opt["evenAndOddHeaders"].as_bool() {
         s = apply_even_odd(&s, on)?
     }
-    if toc && !s.contains("<w:updateFields") {
-        s = insert_child(&s, r#"<w:updateFields w:val="true"/>"#, Some(""))?
+    if toc {
+        let settings = root(&s)?;
+        let before = settings.tags().find(|node| {
+            matches!(
+                node.name.as_str(),
+                "w:hdrShapeDefaults"
+                    | "w:footnotePr"
+                    | "w:endnotePr"
+                    | "w:compat"
+                    | "w:docVars"
+                    | "w:rsids"
+                    | "m:mathPr"
+                    | "w:attachedSchema"
+                    | "w:themeFontLang"
+                    | "w:clrSchemeMapping"
+                    | "w:doNotIncludeSubdocsInStats"
+                    | "w:doNotAutoCompressPictures"
+                    | "w:forceUpgrade"
+                    | "w:captions"
+                    | "w:readModeInkLockDown"
+                    | "w:smartTagType"
+                    | "sl:schemaLibrary"
+                    | "w:shapeDefaults"
+                    | "w:doNotEmbedSmartTags"
+                    | "w:decimalSymbol"
+                    | "w:listSeparator"
+            ) || node.name.starts_with("w1")
+        });
+        if settings.child("w:updateFields").is_none() {
+            s = insert_child(
+                &s,
+                r#"<w:updateFields w:val="true"/>"#,
+                before.map(|n| n.name.as_str()),
+            )?;
+        }
     }
     put_word_part(parts, rels, "settings", s)
 }
@@ -1757,7 +1871,7 @@ fn hf_with_context(
     Ok(out)
 }
 
-const HF_KEYS: [(&str, &str, &str); 6] = [
+pub(super) const HF_KEYS: [(&str, &str, &str); 6] = [
     ("header", "header", "default"),
     ("footer", "footer", "default"),
     ("headerFirst", "header", "first"),
@@ -1769,25 +1883,18 @@ fn plan_hf(
     parts: &mut Parts,
     rels: &mut String,
     opt: &Value,
-    section: &str,
+    effective: &Value,
     ctx: &mut RevisionContext,
 ) -> Result<(String, String), String> {
-    let sn = root(if section.is_empty() {
-        "<w:sectPr/>"
-    } else {
-        section
-    })?;
     let mut seen = HashSet::new();
     let mut added = String::new();
-    let mut defaults = sn
-        .tags()
-        .filter(|c| {
-            matches!(c.name.as_str(), "w:headerReference" | "w:footerReference")
-                && !matches!(c.attr("w:type"), Some("first" | "even"))
-        })
-        .map(|c| c.raw(section))
-        .collect::<String>();
+    let mut defaults = String::new();
     for (key, kind, subtype) in HF_KEYS {
+        let tag = format!("w:{kind}Reference");
+        if let ("default", Some(id)) = (subtype, effective[key].as_str()) {
+            let id = escape_xml_attr(id)?;
+            defaults += &format!(r#"<{tag} w:type="default" r:id="{id}"/>"#);
+        }
         let hf = &opt[key];
         let mark = if key == "header" {
             opt["watermark"].as_str()
@@ -1797,20 +1904,9 @@ fn plan_hf(
         if hf.is_null() && mark.is_none() {
             continue;
         }
-        let tag = format!("w:{kind}Reference");
-        let reference = sn
-            .named(&tag)
-            .find(|n| n.attr("w:type") == Some(subtype))
-            .or_else(|| {
-                if subtype == "default" {
-                    sn.named(&tag).find(|n| n.attr("w:type").is_none())
-                } else {
-                    None
-                }
-            });
-        let (path, xml) = if let Some(n) = reference {
+        let (path, xml) = if let Some(reference) = effective.get(key) {
             let err = format!("invalid {kind} reference: missing relationship");
-            let id = n.attr("r:id").ok_or(&err)?;
+            let id = reference.as_str().ok_or(&err)?;
             let rn = root(rels)?;
             let target = rn
                 .named("Relationship")

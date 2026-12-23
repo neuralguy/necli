@@ -5,6 +5,8 @@ pub mod grep;
 mod lines;
 pub mod office_json;
 pub mod patch;
+mod pdf_schema;
+pub mod pdf_tool;
 pub mod permission;
 pub mod pptx_tool;
 pub mod read;

@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.4.0] — 2026-12-23
+
+### Added
+
+- The native `pdf` tool and `pdf-mastery` skill let you create, inspect, edit, merge, split and preview PDFs. You can also fill forms, extract text, tables and images, and export structured JSON
+
+### Fixed
+
+- DOCX edits now respect inherited headers and footers across sections. Generated tables of contents include entries from document headings
+
 ## [4.3.0] — 2026-12-23
 
 ### Added

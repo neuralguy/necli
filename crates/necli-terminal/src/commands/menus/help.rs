@@ -319,8 +319,9 @@ impl Guide {
             Connect => 2,
             Consent => PERMISSION_CHOICES.len(),
             Files => scenes::FILES.len(),
-            Mode | Routing | Sources => self.catalog.topic(topic).steps.len(),
-            Documents | Automation => 2,
+            Mode | Routing | Sources | Documents | Automation => {
+                self.catalog.topic(topic).steps.len()
+            }
             _ => topic.actions().len(),
         }
     }

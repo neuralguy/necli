@@ -57,10 +57,10 @@ pub fn _tool_action(call: &ToolCall) -> &'static str {
                 return "research";
             }
         }
-        "docx" | "pptx"
+        "docx" | "pptx" | "pdf"
             if matches!(
                 call.args.get("action").and_then(Value::as_str),
-                Some("inspect" | "validate" | "export_json")
+                Some("inspect" | "extract" | "validate" | "export_json")
             ) =>
         {
             return "research"

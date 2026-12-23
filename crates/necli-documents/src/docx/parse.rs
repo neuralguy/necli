@@ -1363,17 +1363,12 @@ fn parse_protection(n: &XNode) -> Option<JsonMap> {
 }
 fn read_hf_part(
     ctx: &Context,
-    document: &XNode,
+    reference: Option<&Value>,
     kind: &str,
 ) -> Option<(String, bool, Option<String>)> {
-    let refs = document.all(&format!("w:{kind}Reference"));
-    let reference = refs
-        .iter()
-        .find(|r| r.attr("w:type") == Some("default"))
-        .or_else(|| refs.iter().find(|r| r.attr("w:type").is_none()))?;
     let target = ctx
         .rels
-        .get(reference.attr("r:id")?)?
+        .get(reference?.as_str()?)?
         .get("target")?
         .as_str()?;
     let xml = part(&ctx.parts, &resolve_part_target("word", target))?;
@@ -1479,8 +1474,22 @@ pub fn parse_docx(data: &[u8]) -> Result<ParsedDoc, String> {
             &mut ctx,
         )
     }
-    let header = read_hf_part(&ctx, &doc, "header");
-    let footer = read_hf_part(&ctx, &doc, "footer");
+    let mut references = JsonMap::new();
+    let mut section_refs = Vec::new();
+    for section in body.all_except("w:sectPr", &["w:sectPrChange", "w:pPrChange"]) {
+        for (key, kind, subtype) in super::patch::HF_KEYS {
+            let tag = format!("w:{kind}Reference");
+            if let Some(node) = section
+                .named(&tag)
+                .find(|n| n.attr("w:type").unwrap_or("default") == subtype)
+            {
+                references.insert(key.into(), json!(node.attr("r:id")));
+            };
+        }
+        section_refs.push(references.clone());
+    }
+    let header = read_hf_part(&ctx, references.get("header"), "header");
+    let footer = read_hf_part(&ctx, references.get("footer"), "footer");
     let mut inks = vec![];
     for b in &blocks {
         for mut ink in super::ink::find_ink_runs(b.original_xml.as_deref().unwrap_or("")) {
@@ -1518,6 +1527,6 @@ pub fn parse_docx(data: &[u8]) -> Result<ParsedDoc, String> {
         even_and_odd_headers,
         // Binary package kept losslessly as base64 in Rust's JSON-safe metadata.
         internal: obj!("originalBytes":STANDARD.encode(data),"documentXml":xml,"bodyInnerStart":scan.inner_start,"bodyInnerEnd":scan.inner_end),
-        extras: obj!("elements":elements,"chartParts":ctx.chart_parts),
+        extras: obj!("elements":elements,"chartParts":ctx.chart_parts,"sectionReferences":section_refs),
     })
 }

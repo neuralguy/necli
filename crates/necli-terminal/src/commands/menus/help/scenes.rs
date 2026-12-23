@@ -534,18 +534,22 @@ impl Canvas<'_> {
                 }
             }
             Documents | Automation => {
-                let names = if topic == Documents {
-                    ["DOCX", "PPTX"]
+                let names: &[&str] = if topic == Documents {
+                    &["DOCX", "PPTX", "PDF"]
                 } else {
-                    ["run", "serve"]
+                    &["run", "serve"]
                 };
-                for (i, name) in names.into_iter().enumerate() {
+                for (i, &name) in names.iter().enumerate() {
                     rows.push(self.choice(name, i == selected));
                 }
                 self.pointer(&mut rows, &steps[selected]);
                 if step > 0 {
                     let output = if topic == Documents {
-                        ["report.docx  →  final.docx", "report.docx  →  final.pptx"][selected]
+                        [
+                            "report.docx  →  final.docx",
+                            "report.docx  →  final.pptx",
+                            "report.pdf  →  final.pdf",
+                        ][selected]
                     } else {
                         ["prompt  →  stdout", "GET /health  →  HTTP 200"][selected]
                     };

@@ -1153,6 +1153,10 @@ pub(super) fn caption_xml(
     Ok(out + "</w:p>")
 }
 pub fn generate_toc_field_xml(entries: &[Value]) -> Result<Vec<String>, String> {
+    toc_field(entries, false)
+}
+
+pub(super) fn toc_field(entries: &[Value], automatic: bool) -> Result<Vec<String>, String> {
     let levels = entries
         .iter()
         .map(|e| {
@@ -1165,7 +1169,11 @@ pub fn generate_toc_field_xml(entries: &[Value]) -> Result<Vec<String>, String> 
                 .ok_or("TOC entry level must be an integer from 1 to 9")
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let max = levels.iter().copied().max().unwrap_or(9);
+    let max = if automatic {
+        9
+    } else {
+        levels.iter().copied().max().unwrap_or(9)
+    };
     let begin = format!(
         r#"<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-{max}" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#
     );

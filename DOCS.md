@@ -164,10 +164,12 @@ For unattended use, configure narrow permissions in the same profile first. A se
 | --- | --- |
 | Language servers | Use `/lsp` to configure servers and automatic diagnostics. Install the relevant language server separately. |
 | Model Context Protocol | Add or toggle servers in `/mcp`. If an HTTP server returns 404 for a request with a session ID, the client starts a new session and retries the request once. Check the command or endpoint if a tool remains unavailable. |
-| Skills | Inspect `/skills`. The bundled document skills are `docx-mastery` and `pptx-mastery`. |
+| Skills | Inspect `/skills`. The bundled document skills are `docx-mastery`, `pptx-mastery` and `pdf-mastery`. |
 | Plugins | Use `/plugin` to manage local or Git plugins and marketplaces. Review the source before enabling a plugin. |
 
-For document edits, specify the input, the exact section or slide, and a separate output path. For example: “In `report.docx`, update the totals in the second table, save as `revised.docx` and inspect the result.” For presentations, request a slide preview and validation before delivery. PPTX PDF export uses LibreOffice; native document editing does not require an Office cloud service.
+For document edits, specify the input, the exact section or slide, and a separate output path. For example: “In `report.docx`, update the totals in the second table, save as `revised.docx` and inspect the result.” For presentations, request a slide preview and validation before delivery. PPTX PDF export uses LibreOffice. Native document editing does not require an Office cloud service.
+
+Use `read` for a quick PDF text view. The native `pdf` tool creates documents with selectable text and images, inspects metadata and forms, extracts text, ruled tables and images, exports structured JSON, writes PNG previews and checks page structure. It can merge documents, select or reorder pages, rotate them, add overlays and fill text fields or checkboxes. Page and image numbers start at 1. For example: “Save pages 4 and 2 of `report.pdf` in that order as `selection.pdf`, validate it and preview both pages.” Existing outputs require `overwrite:true`. Creation uses installed fonts. Reading and rendering PDF files do not require LibreOffice. Overlays are not redactions. OCR and arbitrary text replacement are not supported.
 
 ## Agents and Rust workflows
 
@@ -279,7 +281,7 @@ The terminal uses the Telegram bridge for remote control. Both frontends share p
 | `crates/necli-application/` | Agent execution, permissions, sessions and workflow orchestration |
 | `crates/necli-infra/` | Configuration, persistence, process and platform adapters, logging and model pricing |
 | `crates/necli-providers/` | Model providers, authentication, discovery and routing |
-| `crates/necli-documents/` | Office package processing, DOCX and PPTX editing and rendering |
+| `crates/necli-documents/` | Office package processing, DOCX and PPTX editing, native PDF processing and document rendering |
 | `crates/necli-tools/` | Tool implementations, execution, MCP/LSP runtime and standalone workflow SDK in `src/workflow.rs` |
 | `crates/necli-resources/` | Prompts and embedded locales, UI assets, roles and skills from `src/bundle/` |
 | `crates/necli-presentation/` | Shared localization, queues, session presentation and insights reports |
