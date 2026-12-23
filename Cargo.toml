@@ -1,14 +1,64 @@
 [workspace]
-members = ["crates/necli", "crates/necli-core"]
+members = ["crates/necli", "crates/necli-*"]
 default-members = ["crates/necli"]
 resolver = "2"
 
 [workspace.package]
-version = "4.2.0"
+version = "4.3.0"
 edition = "2021"
 license = "LicenseRef-Undeclared"
 
 [workspace.dependencies]
+necli-core = { version = "4.3.0", path = "crates/necli-core" }
+necli-application = { path = "crates/necli-application" }
+necli-resources = { path = "crates/necli-resources" }
+necli-infra = { path = "crates/necli-infra" }
+necli-providers = { path = "crates/necli-providers" }
+necli-documents = { path = "crates/necli-documents" }
+necli-tools = { path = "crates/necli-tools" }
+necli-presentation = { path = "crates/necli-presentation" }
+necli-telegram = { path = "crates/necli-telegram" }
+necli-terminal = { path = "crates/necli-terminal" }
+arboard = "3.6"
+base64 = "0.22"
+calamine = { version = "0.40", features = ["dates"] }
+clap = { version = "4.5", features = ["derive", "env", "string"] }
+crossterm = { version = "0.28.1", features = ["event-stream"] }
+encoding_rs = "0.8"
+fancy-regex = "0.16"
+glob = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "ico", "tiff"] }
+imagesize = "0.15"
+libc = "0.2"
+lopdf = { version = "0.42", default-features = false }
+pdf-extract = "0.12"
+pulldown-cmark = "0.13"
+rand = "0.9"
+ratatui = { version = "0.29", features = ["unstable-rendered-line-info"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "http2", "stream", "multipart", "json", "blocking", "socks", "gzip", "deflate", "brotli", "zstd", "charset"] }
+resvg = "0.47"
+roxmltree = "0.21"
+rusqlite = { version = "0.40", features = ["bundled", "fallible_uint"] }
+sha2 = "0.10"
+subtle = "2"
+svgtypes = "0.16"
+tiktoken-rs = "0.12"
+tokio-tungstenite = "0.29"
+toml_edit = "0.23"
+unicode-segmentation = "1"
+unicode-width = "=0.2.0"
+url = "2"
+wait-timeout = "0.2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+zip = { version = "8", default-features = false, features = ["deflate"] }
+zstd = { version = "0.14", default-features = false }
+async-stream = "0.3"
+futures = "0.3"
+html-escape = "0.2"
+jsonschema = { version = "0.35", default-features = false, features = ["arbitrary-precision"] }
+shlex = "1"
+tempfile = "3"
+unicode-casefold = "0.2"
 chrono = { version = "0.4", features = ["serde"] }
 futures-core = "0.3"
 indexmap = { version = "2", features = ["serde"] }

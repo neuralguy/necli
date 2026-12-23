@@ -10,20 +10,19 @@ pub mod core {
     }
 
     pub mod json_parser {
-        pub(crate) use necli_core::json_parser::{
-            coerce_json_float, loads_bytes_strict, loads_file_text, loads_strict,
-            parse_decimal_integer, parse_float,
-        };
         pub use necli_core::json_parser::{
             decode_error_text, extract_json, fix_invalid_json_escapes, loads_lenient,
+        };
+        pub(crate) use necli_core::json_parser::{
+            loads_strict, parse_decimal_integer, parse_float,
         };
     }
 
     pub mod model_mapper {
         pub(crate) use necli_core::model_mapper::float_text;
         pub use necli_core::model_mapper::{
-            content_to_text, json_dumps, map_model_message, map_token_usage, value_repr, value_text,
-            string_repr, truthy,
+            content_to_text, json_dumps, map_model_message, map_token_usage, string_repr, truthy,
+            value_repr, value_text,
         };
     }
 
@@ -35,7 +34,6 @@ pub mod core {
                 accumulate_usage, cache_cost_params, cache_read_part, input_cost_with_cache,
                 usage_parts, CacheCostParams,
             };
-            pub(crate) use necli_core::models::usage::{int_value, try_cache_cost_params};
         }
     }
 }

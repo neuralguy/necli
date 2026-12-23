@@ -10,8 +10,7 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use tokio::sync::watch;
 
-pub type RuntimeIntegrationService<R = IntegrationRuntime> =
-    Mutex<IntegrationService<R, McpConfig, LspConfig>>;
+pub use necli_tools::integrations::runtime::RuntimeIntegrationService;
 
 pub fn create_integration_service(registry: Arc<ToolRegistry>) -> Arc<RuntimeIntegrationService> {
     Arc::new(Mutex::new(IntegrationService::new(

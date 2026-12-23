@@ -5,11 +5,16 @@
 mod legacy_exports;
 pub use legacy_exports::{core, necli};
 
-pub mod application;
+pub use necli_application as application;
 pub mod bootstrap;
 pub mod cli;
-pub mod infrastructure;
+pub mod infrastructure {
+    pub use necli_documents as documents;
+    pub use necli_infra::*;
+    pub use necli_providers as providers;
+    pub use necli_tools::{integrations, tools};
+}
 pub mod interfaces;
-pub mod resources;
+pub use necli_resources as resources;
 pub mod runtime;
-pub mod workflow;
+pub use necli_tools::workflow;

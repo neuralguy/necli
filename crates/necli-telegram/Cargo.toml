@@ -1,0 +1,33 @@
+[package]
+name = "necli-telegram"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+necli-application.workspace = true
+necli-core.workspace = true
+necli-infra.workspace = true
+necli-presentation.workspace = true
+necli-tools.workspace = true
+chrono.workspace = true
+clap.workspace = true
+frankenstein = { version = "0.54", features = ["client-reqwest"] }
+futures.workspace = true
+html-escape.workspace = true
+indexmap.workspace = true
+parking_lot.workspace = true
+pulldown-cmark.workspace = true
+rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+reqwest13 = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls", "socks", "json", "multipart", "stream", "http2"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["full"] }
+unicode-casefold.workspace = true
+url.workspace = true
+uuid.workspace = true
+webpki-root-certs = "1"

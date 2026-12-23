@@ -12,16 +12,12 @@ use crate::{
         },
         frontend::{
             contracts::{api_session, AgentRunOptions, FrontendAgentRun},
-            dependencies::FrontendServices,
             maintenance::FrontendMaintenanceService,
         },
         tools::service::ToolService,
     },
     core::ports::settings::SettingsPort,
-    infrastructure::{
-        configuration::{lsp::LspConfig, mcp::McpConfig, settings::SettingsAdapter},
-        integrations::runtime::IntegrationRuntime,
-    },
+    infrastructure::configuration::settings::SettingsAdapter,
     resources::prompts::session::COMPRESS_PROMPT,
 };
 use futures::future::BoxFuture;
@@ -32,7 +28,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-pub type MessengerServices = FrontendServices<IntegrationRuntime, McpConfig, LspConfig>;
+pub use necli_telegram::commands::TelegramServices as MessengerServices;
 pub trait MessengerSession: Send + Sync {
     fn serve(&self) -> BoxFuture<'_, Result<(), String>>;
     fn close(&self) -> BoxFuture<'_, Result<(), String>>;

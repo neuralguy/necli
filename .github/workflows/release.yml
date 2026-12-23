@@ -47,7 +47,7 @@ jobs:
           persist-credentials: false
       - name: Test Windows binary updates
         if: runner.os == 'Windows'
-        run: cargo test --locked -p necli --lib infrastructure::update::binary
+        run: cargo test --locked -p necli-infra --lib update::binary
       - run: cargo build --locked --release --bin necli
       - name: Prepare executable
         shell: bash

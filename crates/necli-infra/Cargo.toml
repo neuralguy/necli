@@ -1,0 +1,57 @@
+[package]
+name = "necli-infra"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+tiktoken = ["dep:tiktoken-rs"]
+
+[dependencies]
+necli-application.workspace = true
+necli-core.workspace = true
+necli-resources.workspace = true
+arboard.workspace = true
+base64.workspace = true
+blake2 = "0.10"
+chrono.workspace = true
+encoding_rs.workspace = true
+fs2 = "0.4"
+futures.workspace = true
+glob.workspace = true
+image.workspace = true
+indexmap.workspace = true
+libc.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+resvg.workspace = true
+rusqlite.workspace = true
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+shlex.workspace = true
+smallvec = { version = "1.16", features = ["union"] }
+tempfile.workspace = true
+tiktoken-rs = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["full"] }
+toml_edit.workspace = true
+unicode-casefold.workspace = true
+unicode-general-category.workspace = true
+unicode-normalization = "0.1"
+unicode-width.workspace = true
+url.workspace = true
+uuid.workspace = true
+wait-timeout.workspace = true
+zip.workspace = true
+zstd.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }
+
+[target.'cfg(windows)'.dependencies]
+cpal = "0.16"
+windows-sys.workspace = true

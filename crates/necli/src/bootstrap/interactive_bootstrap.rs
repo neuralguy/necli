@@ -330,26 +330,7 @@ pub fn compose_agent_run(
     })
 }
 
-pub type PokeRunner = Arc<
-    dyn Fn(String, String) -> futures::future::BoxFuture<'static, Result<(String, String), String>>
-        + Send
-        + Sync,
->;
-tokio::task_local! {
-    static POKE_EVENTS: Arc<dyn crate::core::ports::events::EventSink>;
-}
-
-/// This event binding belongs only to the currently polled /poke request,
-/// not another shell, the main agent turn, or a process-wide renderer.
-pub fn active_poke_event_sink() -> Option<Arc<dyn crate::core::ports::events::EventSink>> {
-    POKE_EVENTS.try_with(Arc::clone).ok()
-}
-pub(crate) async fn with_poke_events<F: std::future::Future>(
-    events: Arc<dyn crate::core::ports::events::EventSink>,
-    body: F,
-) -> F::Output {
-    POKE_EVENTS.scope(events, body).await
-}
+pub use necli_terminal::commands::slash_handler::{active_poke_event_sink, PokeRunner};
 
 pub fn create_active_poke_runner(
     run: Arc<dyn FrontendAgentRun>,

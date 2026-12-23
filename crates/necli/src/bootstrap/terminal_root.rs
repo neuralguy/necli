@@ -677,10 +677,11 @@ pub async fn run_terminal_invocation_with_session_observer(
                 }
             })
         };
+        let lifecycle = composition.lifecycle.clone();
         let outcome = run_terminal_with_startup(
             shell,submissions,display_updates,interactive,
             TerminalCallbacks{run_turn:turn,run_slash:slash, telegram, maintenance:maintenance_tasks.clone(),refresh_appearance:Arc::new(move||appearance.refresh_appearance())},
-            Some((composition.lifecycle.clone(), closing, initial_history))
+            Some((Box::pin(async move { lifecycle.start(true).await }), closing, initial_history))
         ).await;
         if outcome.is_err() { restore_termios(&mut termios, terminal_diagnostics.as_ref()); }
         mentor_controller.clear();

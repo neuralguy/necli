@@ -138,6 +138,8 @@ Use `/lang` for language, `/ui` for theme, notifications and patch display, and 
 
 Open `/api` to add an endpoint or sign in with ChatGPT. Enter a key if the endpoint requires one. NeCLI imports models when the provider exposes a catalog. Open `/models` to refresh it, select a model or define a router.
 
+To reconnect an existing ChatGPT account without deleting its models or proxy settings, open `/api` → account → **Sign in again**. For both new and existing accounts, complete sign-in in your browser within 30 minutes. Press Esc or choose **Cancel sign-in** to return to the menu without replacing existing credentials.
+
 Opening a connected ChatGPT OAuth account in `/api` checks how many limit resets are available. When the count is positive, select **Reset limits** and confirm to use one reset for that account. The default choice is **No**.
 
 | Strategy | Behavior |
@@ -169,7 +171,7 @@ For document edits, specify the input, the exact section or slide, and a separat
 
 ## Agents and Rust workflows
 
-In Agent mode the main agent can delegate a bounded task to a subagent. `/agents` manages roles, tools, models and reasoning effort. Use `/mentor` for automatic review and correction rounds.
+In Agent mode the main agent can delegate a bounded task to a subagent. `/agents` manages roles, tools, models and reasoning effort. Use `/mentor` for automatic review and correction rounds. The reviewer checks the requested result and implementation quality separately. A working change can still fail review for a demonstrated design flaw, ineffective tests or a violation of project rules. Each round includes your mentor instructions and rechecks the work against the original task.
 
 In Swarm mode a Rust workflow can schedule tasks in parallel, pass structured results between phases and request verification before publication. A workflow supports up to 500 tasks, with up to 100 per phase across all calls. Up to 50 subagents run simultaneously by default. Set `subagent.max_concurrency` to a lower value to reduce parallelism. Save your workflow in `.necli/workflow/`, review it and ask the agent to run it in Swarm mode. A filename such as `review.rs` resolves to `.necli/workflow/review.rs`, never to a file in the project root.
 
@@ -181,7 +183,7 @@ In the CLI, an open workflow panel stays on screen after the run ends. Press **E
 
 In Telegram, the workflow overview shows the name, elapsed time and token totals for the whole run. Workers are grouped by phase with elapsed time, status and token counts. Select a worker by number for details.
 
-See the [workflow SDK](crates/necli/src/workflow.rs) for task dependencies, result schemas, compilation and publication.
+See the [workflow SDK](crates/necli-tools/src/workflow.rs) for task dependencies, result schemas, compilation and publication.
 
 ## Headless runs
 
@@ -264,9 +266,9 @@ Files sent as documents are saved in the receiving session's attachments directo
 
 ### Workspace and layers
 
-The Cargo workspace contains two packages. `necli-core` is a library of shared data types and service contracts. It does not depend on `necli`. The default package in `crates/necli/` builds a library and the `necli` executable. The agent engine lives in the application layer of that library, not in `necli-core`.
+The Cargo workspace builds one `necli` executable. The default package composes the services and exposes the library API. `necli-application` depends on `necli-core` but not on concrete adapters or frontends. Cargo enforces these package boundaries.
 
-The layers below are Rust modules, not separate Cargo packages. Cargo enforces the dependency direction between packages. Within the application library, module visibility and architecture tests help maintain the boundaries.
+The terminal uses the Telegram bridge for remote control. Both frontends share presentation code and use the integration runtime in `necli-tools`. Provider adapters are independent of these frontends. Use `cargo tree --locked -p necli-terminal --depth 1` to inspect direct dependencies.
 
 | Path | Responsibility |
 | --- | --- |
@@ -274,22 +276,25 @@ The layers below are Rust modules, not separate Cargo packages. Cargo enforces t
 | `crates/necli/Cargo.toml` | Application package and, in development checkouts, the `ported` integration test target |
 | `crates/necli/src/main.rs`, `crates/necli/src/lib.rs` | Executable and library entry points |
 | `crates/necli-core/` | Shared models, service contracts and wire formats, independent of the application |
-| `crates/necli/src/application/` | Agent execution, permissions, sessions and workflows |
-| `crates/necli/src/infrastructure/` | Provider, storage, tool and process adapters |
-| `crates/necli/src/interfaces/` | Terminal, Telegram, headless runs and HTTP serving |
+| `crates/necli-application/` | Agent execution, permissions, sessions and workflow orchestration |
+| `crates/necli-infra/` | Configuration, persistence, process and platform adapters, logging and model pricing |
+| `crates/necli-providers/` | Model providers, authentication, discovery and routing |
+| `crates/necli-documents/` | Office package processing, DOCX and PPTX editing and rendering |
+| `crates/necli-tools/` | Tool implementations, execution, MCP/LSP runtime and standalone workflow SDK in `src/workflow.rs` |
+| `crates/necli-resources/` | Prompts and embedded locales, UI assets, roles and skills from `src/bundle/` |
+| `crates/necli-presentation/` | Shared localization, queues, session presentation and insights reports |
+| `crates/necli-terminal/` | Terminal commands, menus, input and rendering |
+| `crates/necli-telegram/` | Telegram frontend, bridge, transport and menus |
+| `crates/necli/src/interfaces/headless/` | Headless runs and HTTP serving |
 | `crates/necli/src/bootstrap/` | Service construction and wiring for each entry point |
-| `crates/necli/src/resources/bundle/` | Locales, interface assets, roles and skills embedded by `build.rs` |
-| `crates/necli/src/workflow.rs` | Standalone Rust workflow SDK |
 
 ### Adding a frontend
 
-The following paths are relative to `crates/necli/`.
-
 The terminal, Telegram, headless runs and HTTP API use the same agent engine. To add another frontend:
 
-1. Add an adapter under `src/interfaces/` that translates user input into application requests and renders the resulting events. Put presentation logic shared by multiple frontends in `src/interfaces/shared/` rather than importing another frontend.
+1. Add a frontend package under `crates/` that translates user input into application requests and renders the resulting events. Put shared presentation logic in `necli-presentation` rather than importing another frontend.
 2. Reuse the application services for sessions, permissions and agent execution. Keep transport types and display decisions out of the engine. If a capability is missing, extend the relevant service contract rather than branching on the frontend in the agent loop.
-3. Connect the adapter to concrete services in `src/bootstrap/`. If it needs a new command, register the entry point in `src/cli.rs` or `src/cli/`.
+3. Connect the adapter to concrete services in `crates/necli/src/bootstrap/`. Register new commands in `crates/necli/src/cli.rs` or `crates/necli/src/cli/`.
 
 ### Release automation
 
@@ -304,7 +309,9 @@ Run checks from the workspace root. The `ported` integration target is only avai
 ```sh
 cargo fmt --all -- --check
 cargo check --locked --workspace --all-targets
+cargo check --locked -p necli-terminal
 cargo test --locked -p necli-core
+cargo test --locked -p necli-application --lib
 cargo test --locked -p necli --test ported -- test_welcome_panel
 cargo test --locked --workspace --all-targets
 ```

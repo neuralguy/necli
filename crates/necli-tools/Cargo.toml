@@ -1,0 +1,45 @@
+[package]
+name = "necli-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+necli-application.workspace = true
+necli-core.workspace = true
+necli-documents.workspace = true
+necli-infra.workspace = true
+base64.workspace = true
+calamine.workspace = true
+chrono.workspace = true
+encoding_rs.workspace = true
+fancy-regex.workspace = true
+futures.workspace = true
+glob.workspace = true
+imagesize.workspace = true
+indexmap.workspace = true
+jsonschema.workspace = true
+libc.workspace = true
+log.workspace = true
+lopdf.workspace = true
+parking_lot.workspace = true
+pdf-extract.workspace = true
+proc-macro2 = { version = "1", features = ["span-locations"] }
+rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+roxmltree.workspace = true
+rustpython-parser = { version = "0.4", default-features = false, features = ["num-bigint", "location"] }
+scraper = "0.29"
+serde_json.workspace = true
+sha2.workspace = true
+shlex.workspace = true
+subtle.workspace = true
+syn = { version = "2", features = ["full", "visit"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["full"] }
+unicode-casefold.workspace = true
+url.workspace = true
+uuid.workspace = true
+wait-timeout.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "necli-resources"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+necli-application.workspace = true
+serde_json.workspace = true

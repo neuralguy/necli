@@ -1,0 +1,43 @@
+[package]
+name = "necli-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+necli-application.workspace = true
+necli-core.workspace = true
+necli-infra.workspace = true
+necli-presentation.workspace = true
+necli-resources.workspace = true
+necli-telegram.workspace = true
+necli-tools.workspace = true
+chrono.workspace = true
+clap.workspace = true
+crossterm.workspace = true
+fancy-regex.workspace = true
+futures.workspace = true
+html-escape.workspace = true
+indexmap.workspace = true
+libc.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+pulldown-cmark.workspace = true
+rand.workspace = true
+ratatui.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+shlex.workspace = true
+svgtypes.workspace = true
+syntect = "5.3"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["full"] }
+unicode-casefold.workspace = true
+unicode-general-category.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+url.workspace = true
+wait-timeout.workspace = true

@@ -1,0 +1,137 @@
+use super::super::definitions::contracts::{CommandUi, FollowupAction, MenuItem};
+use super::{
+    display::{full_blocks_interactive, patch_diff_interactive},
+    keybinds::keybinds_interactive,
+    lang::lang_interactive,
+    lsp::lsp_interactive,
+    mcp::mcp_interactive,
+    notifications::toggle_notifications,
+    params::params_interactive,
+    prompt::prompt_interactive,
+    statusline::statusline_interactive,
+    themes::themes_interactive,
+};
+use crate::{
+    application::{frontend::runtime::FrontendRuntimeService, tools::service::ToolService},
+    core::ports::{
+        frontend_settings::{DisplaySettings, DEFAULT_DIFF_MODE},
+        settings::SettingsPort,
+        user_prompts::UserPromptRepository,
+    },
+    interfaces::{
+        cli::ui::notifications::{notifications_enabled, DesktopNotifications},
+        shared::localization::Localization,
+    },
+};
+use necli_tools::integrations::runtime::RuntimeIntegrationService;
+use std::{collections::BTreeMap, sync::Arc};
+
+pub struct MenuDependencies {
+    pub settings: Arc<dyn SettingsPort>,
+    pub runtime: Arc<FrontendRuntimeService>,
+    pub display: Arc<dyn DisplaySettings>,
+    pub tools: Arc<ToolService>,
+    pub integrations: Arc<RuntimeIntegrationService>,
+    pub user_prompts: Arc<dyn UserPromptRepository>,
+    pub providers: Arc<crate::application::providers::service::ProviderService>,
+    pub notification: Arc<DesktopNotifications>,
+    pub extensions: BTreeMap<String, FollowupAction>,
+}
+impl MenuDependencies {
+    fn tr(&self, key: &str) -> String {
+        Localization::new(self.settings.as_ref())
+            .t(key, &Default::default())
+            .unwrap_or_else(|_| key.into())
+    }
+}
+
+pub async fn open_action(
+    action: &str,
+    deps: &MenuDependencies,
+    ui: &dyn CommandUi,
+) -> Result<(), String> {
+    let settings = deps.settings.as_ref();
+    match action {
+        "params" => params_interactive(deps.settings.clone(), deps.runtime.as_ref(), ui).await,
+        "prompts" => prompt_interactive(deps.settings.clone(), deps.user_prompts.clone(), ui).await,
+        "lang" => lang_interactive(ui, &Localization::new(settings)).await,
+        "lsp" => lsp_interactive(deps.integrations.clone(), settings, ui).await,
+        "mcp" => mcp_interactive(deps.integrations.clone(), settings, ui).await,
+        "notifications" => toggle_notifications(settings, deps.notification.as_ref()),
+        "display_blocks" => {
+            full_blocks_interactive(settings, deps.display.as_ref(), deps.tools.as_ref(), ui).await
+        }
+        "patch_diff" => patch_diff_interactive(settings, ui).await,
+        "themes" => themes_interactive(settings, ui).await,
+        "statusline" => statusline_interactive(deps.settings.clone(), ui).await,
+        "keybinds" => keybinds_interactive(deps.settings.clone(), ui).await,
+        action => {
+            if let Some(extension) = deps.extensions.get(action) {
+                extension(action.into()).await
+            } else {
+                Err(format!("Unknown configuration section: {action}"))
+            }
+        }
+    }
+}
+
+pub async fn settings_interactive(
+    action: &str,
+    deps: &MenuDependencies,
+    ui: &dyn CommandUi,
+) -> Result<(), String> {
+    if action != "ui" {
+        return open_action(action, deps, ui).await;
+    }
+    let entries = [
+        ("themes", "themes.title", "help.themes"),
+        ("notifications", "notifications.title", "help.notifications"),
+        ("display_blocks", "display.title", "display.hint"),
+        (
+            "patch_diff",
+            "display.patch_diff",
+            "display.patch_diff_hint",
+        ),
+    ];
+    let mut cursor = 0;
+    loop {
+        let mut items = entries
+            .iter()
+            .map(|(_, label, hint)| MenuItem {
+                label: deps.tr(label),
+                hint: deps.tr(hint),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        items[1].value = deps.tr(if notifications_enabled(deps.settings.as_ref()) {
+            "notifications.on"
+        } else {
+            "notifications.off"
+        });
+        items[3].value = deps.tr(
+            if deps
+                .settings
+                .get("diff.mode", DEFAULT_DIFF_MODE.into())
+                .as_str()
+                == Some("inline")
+            {
+                "display.diff_inline"
+            } else {
+                "display.diff_side_by_side"
+            },
+        );
+        let Some(choice) = ui
+            .choose_compact(deps.tr("ui.title"), String::new(), items, cursor, false)
+            .await
+        else {
+            return Ok(());
+        };
+        cursor = choice;
+        let Some((action, _, _)) = entries.get(choice) else {
+            return Ok(());
+        };
+        if let Err(error) = open_action(action, deps, ui).await {
+            super::_style::menu_error(ui, deps.settings.as_ref(), error).await;
+        }
+    }
+}

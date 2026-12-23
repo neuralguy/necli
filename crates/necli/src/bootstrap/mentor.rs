@@ -2,7 +2,6 @@ use super::subagents::{make_subagent_worker_resources, system_extension};
 use crate::{
     application::{
         agent::{
-            context::SharedContext,
             subagent_api::{PromptAssemblerFactory, WorkerOptions},
             subagents::{control::SubagentControl, scheduler::subagent_budgets},
         },
@@ -21,9 +20,7 @@ use crate::{
         subagents::progress::ProgressStoreFactory,
         tools::{runtime::catalog::ToolRegistry, shell::SUBAGENT_FOREGROUND_TIMEOUT_SECONDS},
     },
-    interfaces::cli::commands::mentor::{
-        _MentorRunner, CompressHistory, Mentor, MentorRunnerFactory, MentorSession,
-    },
+    interfaces::cli::commands::mentor::{_MentorRunner, MentorRunnerFactory, MentorSession},
     resources::prompts::mentor::MENTOR_SYSTEM_PROMPT,
 };
 use chrono::Local;
@@ -46,11 +43,7 @@ pub struct MentorFactoryConfig {
     pub prompt_builder: Arc<PromptBuilder>,
     pub scratch_root: PathBuf,
 }
-pub type MentorSessionFactory = Arc<
-    dyn Fn(Mentor, &str, CompressHistory, &SharedContext) -> Result<Arc<MentorSession>, String>
-        + Send
-        + Sync,
->;
+pub use necli_terminal::commands::mentor::MentorSessionFactory;
 pub fn make_mentor_session_factory(config: MentorFactoryConfig) -> MentorSessionFactory {
     let store_factory = ProgressStoreFactory::new(config.scratch_root);
     Arc::new(move |mentor, working_dir, compress_history, context| {

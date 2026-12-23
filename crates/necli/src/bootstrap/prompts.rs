@@ -93,10 +93,10 @@ pub fn build_subagent_system_extension(
         blocks.push(subagents::SCOUT_CODE.into());
     } else {
         let role = match o.role {
-            "scout" => include_str!("../resources/bundle/agents/scout/AGENT.md"),
-            "verify" => include_str!("../resources/bundle/agents/verify/AGENT.md"),
-            "implement" => include_str!("../resources/bundle/agents/implement/AGENT.md"),
-            "merge" => include_str!("../resources/bundle/agents/merge/AGENT.md"),
+            "scout" => subagents::SCOUT,
+            "verify" => subagents::VERIFY,
+            "implement" => subagents::IMPLEMENT,
+            "merge" => subagents::MERGE,
             role => return Err(format!("Missing role prompt: {role}")),
         };
         let role = if o.schema.is_some() {

@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.3.0] — 2026-12-23
+
+### Added
+
+- In `/api`, choose **Sign in again** on an existing ChatGPT account to reconnect without losing its models or proxy settings
+
+### Changed
+
+- `/mentor` reviews the requested result and implementation quality separately. Each round uses your instructions and checks the work against the original task
+- The Rust workspace now separates the agent engine, adapters, embedded resources and frontends into dedicated crates. The standalone workflow SDK lives at `crates/necli-tools/src/workflow.rs`
+
+### Fixed
+
+- ChatGPT browser sign-in no longer waits indefinitely. Press Esc to cancel or let the request expire after 30 minutes. Existing credentials stay in place until sign-in succeeds
+
 ## [4.2.0] — 2026-12-22
 
 **Before upgrading**, close all clients that use the same profile and back up the entire profile. On first access, the new version imports existing sessions and pins into SQLite. The original files are not kept in sync. Do not use older clients with the same profile after migration.
