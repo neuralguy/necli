@@ -1526,6 +1526,13 @@ impl Shell {
         Ok(())
     }
 
+    fn redraw_interval(&self) -> io::Result<Duration> {
+        let fps = self.ui.settings.get("animation.max_fps", Value::Null);
+        fps.as_u64()
+            .and_then(|fps| Duration::from_secs(1).checked_div(fps as u32))
+            .ok_or_else(|| io::Error::other("Invalid animation.max_fps"))
+    }
+
     pub async fn run(
         &mut self,
         updates: &mut mpsc::UnboundedReceiver<ShellUpdate>,
@@ -1559,9 +1566,7 @@ impl Shell {
         let mut idle_choice = None;
         let mut menu_loading = false;
         let mut painted_menu_spinner = false;
-        // The original prompt-toolkit application sets min_redraw_interval
-        // to 0.033 seconds. Rate-limit paints, never input or event handling.
-        const MIN_REDRAW_INTERVAL: Duration = Duration::from_millis(33);
+        let mut redraw_interval = self.redraw_interval()?;
         let mut next_redraw = Instant::now();
         let mut next_shimmer = next_redraw;
         let mut shimmer: Option<(usize, super::agent::working_view::WorkingShimmer)> = None;
@@ -1593,7 +1598,7 @@ impl Shell {
                 && !handing_off_catalog
                 && updates.is_empty();
             if animate && Instant::now() >= next_shimmer.max(next_redraw) {
-                next_shimmer = Instant::now() + MIN_REDRAW_INTERVAL;
+                next_shimmer = Instant::now() + redraw_interval;
                 match shimmer
                     .as_ref()
                     .and_then(|(row, wave)| wave.advance(self.projection_lines.get_mut(*row)?))
@@ -1616,7 +1621,7 @@ impl Shell {
                 && (history_batch_ready || replaces_spinner || Instant::now() >= next_redraw)
             {
                 history_batch_ready = false;
-                next_redraw = Instant::now() + MIN_REDRAW_INTERVAL;
+                next_redraw = Instant::now() + redraw_interval;
                 self.render(&mut terminal)?;
                 painted_menu_spinner = menu_loading && self.overlay.is_none();
                 pending_updates = 0;
@@ -2139,6 +2144,7 @@ impl Shell {
                     self.tick(Instant::now());
                     if self.catalog_handoff.is_none() && !drain_handoff {
                         self.update_terminal_colors(&mut colors)?;
+                        redraw_interval = self.redraw_interval()?;
                     }
                     next_tick = tokio::time::Instant::now() + delay;
                 },

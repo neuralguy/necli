@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.5.0] — 2026-12-24
+
+### Added
+
+- Terminal replies can now show charts, comparisons, timelines and diagrams as the answer streams in. Reopen a session and the visuals adapt to the current terminal width and theme
+- **Infographics in replies** in `/ui` lets you turn off automatic suggestions to use visuals on the next request. Saved replies still display their charts and diagrams
+
+### Changed
+
+- The terminal now redraws on demand at up to 60 FPS by default. Set `max_fps` under `[animation]` in `ui.toml` to choose a limit from 1 to 240
+- The [documentation site](https://neuralguy.github.io/necli/) now offers searchable guides in English, Russian, Spanish, French and Simplified Chinese
+
 ## [4.4.0] — 2026-12-23
 
 ### Added
@@ -100,7 +112,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Native Linux and Windows x86-64 executables with [one-command installation and updates](https://github.com/neuralguy/necli/blob/main/DOCS.md#installation-and-updates) and SHA-256 checksums
+- Native Linux and Windows x86-64 executables with [one-command installation and updates](https://neuralguy.github.io/necli/en/reference.html#installation-and-updates) and SHA-256 checksums
 - `/web` lets you reorder search sources and manage Exa and Tavily keys
 
 ### Changed

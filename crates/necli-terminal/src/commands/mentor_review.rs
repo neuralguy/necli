@@ -707,6 +707,9 @@ impl TerminalMentor {
                             images: Vec::new(),
                         },
                         is_continuation: true,
+                        response_format_hint: super::agent_presentation::response_format_hint(
+                            settings.as_ref(),
+                        ),
                         user_initiated: false,
                         event_sink: Some(Arc::new(CompositeEventSink::new(sinks))),
                         file_delivery,

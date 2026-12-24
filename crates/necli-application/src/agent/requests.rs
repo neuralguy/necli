@@ -9,6 +9,7 @@ pub type ChunkCallback = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct AgentRunRequest {
     pub request: UserRequest,
     pub on_chunk: Option<ChunkCallback>,
+    pub response_format_hint: Option<&'static str>,
     pub history: Option<String>,
     pub is_continuation: bool,
     pub background_resume: bool,
@@ -23,6 +24,7 @@ impl Default for AgentRunRequest {
         Self {
             request: UserRequest::default(),
             on_chunk: None,
+            response_format_hint: None,
             history: None,
             is_continuation: false,
             background_resume: false,

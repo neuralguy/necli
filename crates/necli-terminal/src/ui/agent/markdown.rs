@@ -95,7 +95,12 @@ fn markdown_role(styles: &Value, key: &str, fallback: Style) -> Style {
         .unwrap_or(fallback)
 }
 
-fn code_rows(code: &str, lexer: &str, settings: &Value, width: usize) -> Vec<Line<'static>> {
+pub(super) fn code_rows(
+    code: &str,
+    lexer: &str,
+    settings: &Value,
+    width: usize,
+) -> Vec<Line<'static>> {
     // Rich's CodeBlock strips trailing whitespace and delegates to Syntax with
     // word_wrap=True and one cell of background padding on all four sides.
     let source = code
@@ -217,10 +222,7 @@ pub fn inline_md(text: &str) -> Line<'static> {
     }
     out
 }
-#[derive(Default)]
-pub struct ResponseTable {
-    pub rows: Vec<Vec<String>>,
-}
+
 // Each set describes the top, header, header rule, body, row rule and
 // bottom. A four-glyph pattern gives the left, fill, join and right cells.
 fn table_box(name: &str) -> [&'static str; 6] {
@@ -285,18 +287,8 @@ fn table_cell(cell: &Line<'_>, width: usize) -> Vec<Line<'static>> {
     rich_wrapped_line(&fitted, width)
 }
 
-impl ResponseTable {
-    pub fn render(&self, width: usize) -> Vec<Line<'static>> {
-        let paint = plain_style();
-        let rows = self
-            .rows
-            .iter()
-            .map(|row| row.iter().map(|s| Line::styled(s.clone(), paint)).collect())
-            .collect::<Vec<_>>();
-        Self::render_cells(&rows, width)
-    }
-
-    fn render_cells(rows: &[Vec<Line<'static>>], width: usize) -> Vec<Line<'static>> {
+impl ResponseMarkdown {
+    fn render_table(rows: &[Vec<Line<'static>>], width: usize) -> Vec<Line<'static>> {
         let n = rows.iter().map(Vec::len).max().unwrap_or_default();
         if n == 0 {
             return vec![];
@@ -854,7 +846,7 @@ impl ResponseMarkdown {
                         TagEnd::Table => {
                             out.append(&mut flow.pictures);
                             if let Some(t) = table.take() {
-                                out.extend(ResponseTable::render_cells(&t, width));
+                                out.extend(Self::render_table(&t, width));
                             }
                         }
                         TagEnd::List(_) => {
@@ -864,6 +856,17 @@ impl ResponseMarkdown {
                             if let Some((lexer, code)) = code_block.take() {
                                 let syntax =
                                     syntax.get_or_init(|| appearance.get("syntax", Value::Null));
+                                if !self.muted && lexer == "necli-ui" && stack.is_empty() {
+                                    if let Some(rows) = super::infographic::render(
+                                        &self.markup[range],
+                                        &code,
+                                        syntax,
+                                        width,
+                                    ) {
+                                        out.extend(rows);
+                                        continue;
+                                    }
+                                }
                                 out.extend(code_rows(&code, &lexer, syntax, width));
                             }
                         }

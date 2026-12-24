@@ -1,4 +1,7 @@
-use super::super::definitions::contracts::{CommandUi, FollowupAction, MenuItem};
+use super::super::{
+    agent_presentation::infographics_enabled,
+    definitions::contracts::{CommandUi, FollowupAction, MenuItem},
+};
 use super::{
     display::{full_blocks_interactive, patch_diff_interactive},
     keybinds::keybinds_interactive,
@@ -62,6 +65,10 @@ pub async fn open_action(
             full_blocks_interactive(settings, deps.display.as_ref(), deps.tools.as_ref(), ui).await
         }
         "patch_diff" => patch_diff_interactive(settings, ui).await,
+        "infographics" => settings.set_value(
+            "infographic.prompt_enabled",
+            (!infographics_enabled(settings)).into(),
+        ),
         "themes" => themes_interactive(settings, ui).await,
         "statusline" => statusline_interactive(deps.settings.clone(), ui).await,
         "keybinds" => keybinds_interactive(deps.settings.clone(), ui).await,
@@ -92,6 +99,11 @@ pub async fn settings_interactive(
             "display.patch_diff",
             "display.patch_diff_hint",
         ),
+        (
+            "infographics",
+            "display.infographics",
+            "display.infographics_hint",
+        ),
     ];
     let mut cursor = 0;
     loop {
@@ -120,6 +132,11 @@ pub async fn settings_interactive(
                 "display.diff_side_by_side"
             },
         );
+        items[4].value = deps.tr(if infographics_enabled(deps.settings.as_ref()) {
+            "display.infographics_on"
+        } else {
+            "display.infographics_off"
+        });
         let Some(choice) = ui
             .choose_compact(deps.tr("ui.title"), String::new(), items, cursor, false)
             .await

@@ -924,6 +924,8 @@ impl UiSettingsAdapter {
                 if !BOXES.contains(&s) {
                     return Err(format!("{file}: invalid border at {location}: {s}"));
                 }
+            } else if location == "animation.max_fps" && !matches!(value.as_u64(), Some(1..=240)) {
+                return Err(format!("{file}: {location} must be between 1 and 240"));
             } else if path == "animation."
                 && matches!(key.as_str(), "shimmer_radius" | "shimmer_step_seconds")
                 && value.as_f64().is_some_and(|v| v <= 0.)

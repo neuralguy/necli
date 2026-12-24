@@ -130,9 +130,40 @@ Native tool results sent to the model omit repeated arguments. For batched searc
 
 `/compress` summarizes earlier context for the model without replacing the complete saved history. `/autoprune` controls repeated reads, older tool results and automatic compression. When `compress_history` is available, the next model request at 100,000 active context tokens and each additional 50,000 carries a private reminder to finish the current task first and consider compression only if substantial work remains. `/copy 2` copies the last two assistant replies. `/export` copies the conversation as Markdown, including tool inputs and outputs. `/stats` shows usage and cost. `/stats 7` selects the last seven days in the history tab. Periods use rolling 24-hour windows. The first period query indexes older sessions. Subsequent queries reuse saved usage records and refresh sessions with pending changes. `/insights` generates a local HTML report.
 
+### Infographics in replies
+
+In `/ui`, **Infographics in replies** controls whether the terminal includes visualization instructions in the model prompt. It is on by default and changes take effect on the next request. Turning it off leaves saved reports and rendering intact. Ask for a chart, a comparison or a dependency diagram in the interactive terminal, or ask for a demo with sample data. The assistant can mix Markdown with standalone `necli-ui` fences. When enabled, the prompt tells the assistant to use infographics for data and to include diagrams whenever they help explain a process or relationship, even without an explicit request. Components appear without a surrounding card by default. A card can group related items when a border makes the group easier to distinguish. During streaming, completed components appear in a live preview. Each closed block is rendered independently. It takes no focus and runs no code. Sessions keep the original text so reopening a conversation lays it out again for the current theme and width. Copy and export preserve the markup. The same `/ui` setting applies when the Telegram bridge is running. Infographics render in the terminal. Use a `jsx` fence to display an example literally.
+
+```necli-ui
+<Title>Build times (seconds)</Title>
+<Chart type="line" labels={["A","B","C","D"]} values={[48,33,36,12]}/>
+<Progress label="Coverage" value={76} max={100}/>
+```
+
+Cards and grids fit their content. Vertically stacked components and grid rows have one blank line between them by default. Existing blank lines count toward this gap. Charts and progress bars stay compact on wide screens. To request a specific width in terminal columns, set `width={56}` on `Card`, `Chart` or `Progress`. The available space always takes precedence. In `ui.toml`, the `[infographic]` section controls `prompt_enabled`, `max_width`, `chart_width`, `bar_width` (the progress track), `chart_rows`, `column_gap`, `row_gap` (0–32 blank lines), `min_column` and `card_padding`.
+
+Use double-quoted JSON strings or brace-wrapped JSON literals. No expressions, handlers or remote data. A block can contain several components. Use `title` for an optional heading. Unsupported tags, malformed syntax and incomplete reports fall back to code when the reply ends. Keep blocks within 64 KiB, 256 components and 13 levels including the root. Attribute strings are single-line and limited to 1024 bytes. Use up to 2048 samples, 256 matrix rows and 512 lines in a code component. Write tables and numbered lists in ordinary Markdown outside infographic blocks.
+
+| Components | Content |
+| --- | --- |
+| `Card`, `Column`, `Row`, `Grid`, `Comparison` | Child components. `columns={2}` caps the number per row. Narrow layouts stack automatically. For comparisons use two child columns. A self-closing `Comparison` also accepts `left` and `right` arrays of `{label:"Name", value:1}` pairs |
+| `Divider`, `Spacer` | Horizontal rule or empty row |
+| `Title`, `Text`, `Caption`, `Highlight`, `Quote`, `Kbd` | Plain text body. `Kbd` also accepts `keys` |
+| `Icon` | `name`: `check`, `error`, `info`, `warning`, `terminal`, `file`, `folder`, `git` |
+| `Alert`, `Callout`, `Badge`, `Status` | Plain text and optional `type`: `info`, `success`, `warning`, `error` |
+| `Metric`, `Stat`, `KeyValue`, `Progress` | `label`, `value` and optional `delta` for numbers or text. Progress takes numbers from zero to `max` (default 100). Set `type` to `info`, `success`, `warning` or `error` for a progress bar or metric delta |
+| `Matrix` | `rows={[[1,2],[3,4]]}` with equally sized rows |
+| `Tree` | Hierarchies including file trees. `items` accepts strings and `["parent",["child"]]` entries |
+| `Timeline`, `Checklist`, `Gantt` | `items` array of `[time,text]`, `[boolean,text]` or `[task,start,end]` respectively. Use nonnegative elapsed times |
+| `Flowchart`, `Sequence` | `edges` array of `[from,to]` or `[from,to,message]`. Use `Flowchart` for processes and dependencies. Complex graphs and narrow views show explicit directed links |
+| `Chart` | `type`: `line`, `area`, `scatter` (evenly spaced samples), `bar`, `stacked-bar` (nonnegative), `histogram` (optional `bins`). Supply numeric `values`. Line, area and scatter plots automatically label the Y axis based on the value range and chart height. `stacked-bar` accepts a flat array of segments or a rectangular array with one row per bar on a shared scale. Optional `labels` match samples or grouped bar rows |
+| `BarChart` | Short form of `Chart` with `type="bar"` |
+| `Code`, `Diff`, `Log`, `Math` | Literal body. Optional `language` for syntax highlighting. Math takes a LaTeX fragment without delimiters |
+| `TestReport` | Counts `passed`, `failed`, `skipped` and optional `failures` array of strings |
+
 ### Appearance
 
-Use `/lang` for language, `/ui` for theme, notifications and patch display, and `/statusline` for provider, usage, context and Git indicators. Custom theme files go under `themes/` beside `ui.toml`. Local overrides survive theme switches. If the appearance configuration is invalid, the terminal keeps the last working theme or uses the bundled default at startup. After correcting the file, submit a message or command to reload it. The bundled `theme-design` skill can help create matching dark and light variants.
+Use `/lang` for language, `/ui` for theme, notifications, block and patch display and reply infographics, and `/statusline` for provider, usage, context and Git indicators. Custom theme files go under `themes/` beside `ui.toml`. Local overrides survive theme switches. If the appearance configuration is invalid, the terminal keeps the last working theme or uses the bundled default at startup. After correcting the file, submit a message or command to reload it. The bundled `theme-design` skill can help create matching dark and light variants.
 
 The terminal redraws on demand at up to 60 FPS by default. To change the limit, set `max_fps` to an integer from 1 to 240 under `[animation]` in `ui.toml`. This controls ordinary redraws and the Working animation, not input processing or the 100 ms progress preview timer.
 

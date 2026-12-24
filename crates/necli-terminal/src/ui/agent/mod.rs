@@ -1,4 +1,5 @@
 pub mod background_view;
+mod infographic;
 pub mod markdown;
 pub mod mentor_view;
 pub mod plan_view;

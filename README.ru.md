@@ -57,4 +57,4 @@ necli cli
 
 ## Документация
 
-[Руководство и архитектура](DOCS.md) · [История изменений](CHANGELOG.md)
+[Руководство и архитектура](https://neuralguy.github.io/necli/ru/) · [История изменений](CHANGELOG.md)

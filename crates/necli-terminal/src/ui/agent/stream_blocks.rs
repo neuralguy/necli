@@ -266,10 +266,7 @@ impl BlockStreamer {
         let stripped = body.trim_start_matches('\n').trim_end();
         let (head, rest) = stripped.split_once('\n').unwrap_or((stripped, ""));
         let rest = rest.trim_start_matches('\n');
-        let mut header = Line::from(Span::styled(
-            format!("{} ", cfg("symbols.active")),
-            strong("success"),
-        ));
+        let mut header = Self::response_header();
         if !head.is_empty() && !is_markdown_block(head, rest) {
             header.spans.extend(inline_md(head).spans);
             let mut lines = vec![header];
@@ -282,6 +279,12 @@ impl BlockStreamer {
             lines.extend(md(&body));
             lines
         }
+    }
+    fn response_header() -> Line<'static> {
+        Line::from(Span::styled(
+            format!("{} ", cfg("symbols.active")),
+            strong("success"),
+        ))
     }
     pub fn _start_live(&mut self) {
         if self._active.is_some() {
@@ -314,22 +317,40 @@ impl BlockStreamer {
             Arc::as_ptr(&settings) as *const () as usize,
             revision
         ]);
+        let source = &self._source[active.start..active.end];
+        let report = super::infographic::closed(source);
+        let mut visible = active.clone();
+        if report == Some(false) {
+            let Some(end) = source.rfind('>') else {
+                return vec![];
+            };
+            visible.end = active.start + end + 1;
+        }
         if !revision.is_null() {
             if let Some((span, prior, out)) = &self._live_cache {
-                if *prior == key && (span == active || now - self._live_rendered_at < 0.15) {
+                let throttled = report.is_none() && now - self._live_rendered_at < 0.15;
+                if *prior == key && (*span == visible || throttled) {
                     return out.clone();
                 }
             }
         }
-        let mut lines = self._make_renderable(
-            &active.text(&self._source),
-            self._printed_blocks == 0,
-            width,
-        );
+        let first = self._printed_blocks == 0;
+        let mut lines = if report == Some(false) {
+            let body = &self._source[visible.start..visible.end];
+            let Some(mut rows) = super::infographic::preview(body, width) else {
+                return vec![];
+            };
+            if first {
+                rows.insert(0, Self::response_header());
+            }
+            rows
+        } else {
+            self._make_renderable(&active.text(&self._source), first, width)
+        };
         if self._emitted_any {
             lines.insert(0, Line::default())
         }
-        self._live_cache = Some((active.clone(), key, lines.clone()));
+        self._live_cache = Some((visible, key, lines.clone()));
         self._live_rendered_at = clock();
         self.rendered_frames += 1;
         lines

@@ -325,7 +325,7 @@ pub async fn execute_user_turn_with_status(
             let presentation = Arc::new(TerminalPresentation::new(
                 session.clone(),
                 context,
-                settings,
+                settings.clone(),
                 state.updates.clone(),
                 diagnostics.clone(),
             ));
@@ -362,7 +362,15 @@ pub async fn execute_user_turn_with_status(
                 .begin_user_task(&preview, session.clone(), &message.id, state.run.model())
                 .await?;
         }
-        execute_text_with_presentation(state, model_input, !first, images, Some(presentation)).await
+        execute_text_with_presentation(
+            state,
+            settings.as_ref(),
+            model_input,
+            !first,
+            images,
+            Some(presentation),
+        )
+        .await
     };
     let result = repaint.repaint_while(execute_turn).await;
     let waiting = result.is_ok() && state.run.context().lock().waiting_for_background;

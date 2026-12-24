@@ -10,7 +10,7 @@ use crate::{
     },
     core::{
         models::{agent::UserRequest, events::AgentEvent},
-        ports::{events::EventSink, frontend_settings::PermissionSettings},
+        ports::{events::EventSink, frontend_settings::PermissionSettings, settings::SettingsPort},
     },
     interfaces::cli::ui::{
         shell::ShellUpdate,
@@ -629,7 +629,15 @@ pub async fn apply_slash_result_scoped(
         .and_then(super::command_dispatch::enqueue_skill_prompt)
     {
         let continuation = context.session.lock().message_count() > 0;
-        execute_text(state, prompt, continuation).await?;
+        execute_text_with_presentation(
+            state,
+            context.settings.as_ref(),
+            prompt,
+            continuation,
+            vec![],
+            None,
+        )
+        .await?;
     }
     if let Some(question) = result.poke_question {
         start_poke(question, context, state)?;
@@ -828,6 +836,9 @@ pub async fn handle_reflect(
                     images: vec![],
                 },
                 is_continuation: true,
+                response_format_hint: super::agent_presentation::response_format_hint(
+                    context.settings.as_ref(),
+                ),
                 event_sink: Some(Arc::new(CompositeEventSink::new(sinks))),
                 file_delivery: telegram
                     .map(|telegram| Arc::new(telegram.bridge.clone()) as Arc<dyn FileDeliveryPort>),
@@ -900,25 +911,9 @@ pub(crate) fn notify_session_changed(state: &SlashState) {
     }
 }
 
-pub async fn execute_text(
+pub(super) async fn execute_text_with_presentation(
     state: &SlashState,
-    text: String,
-    continuation: bool,
-) -> Result<(), String> {
-    execute_text_with_images(state, text, continuation, vec![]).await
-}
-
-pub async fn execute_text_with_images(
-    state: &SlashState,
-    text: String,
-    continuation: bool,
-    images: Vec<std::path::PathBuf>,
-) -> Result<(), String> {
-    execute_text_with_presentation(state, text, continuation, images, None).await
-}
-
-pub async fn execute_text_with_presentation(
-    state: &SlashState,
+    settings: &dyn SettingsPort,
     text: String,
     continuation: bool,
     images: Vec<std::path::PathBuf>,
@@ -966,6 +961,7 @@ pub async fn execute_text_with_presentation(
         .run
         .execute(AgentRunRequest {
             request: UserRequest { text, images },
+            response_format_hint: super::agent_presentation::response_format_hint(settings),
             is_continuation: continuation,
             runtime_events,
             background_notifications,

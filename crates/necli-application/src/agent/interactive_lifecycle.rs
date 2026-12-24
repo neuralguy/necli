@@ -22,7 +22,7 @@ impl ModelDelivery for LiveDelivery {
     fn create<'a>(
         &'a self,
         canonical_request: ModelRequest,
-        _request: &'a AgentRunRequest,
+        request: &'a AgentRunRequest,
         context: SharedContext,
         conversation: Arc<dyn ModelConversation>,
         model: &'a str,
@@ -37,9 +37,17 @@ impl ModelDelivery for LiveDelivery {
                 session.clone(),
             );
             let ctx = context.clone();
+            let hint = request.response_format_hint;
             adapter.on_prepare_request = Some(Arc::new(move || {
                 let ctx = ctx.clone();
-                Box::pin(async move { prepare_interactive_system_prompt(&ctx).await })
+                Box::pin(async move {
+                    let mut prompt = prepare_interactive_system_prompt(&ctx).await?;
+                    if let Some(hint) = hint {
+                        prompt.push_str("\n\n");
+                        prompt.push_str(hint);
+                    }
+                    Ok(prompt)
+                })
             }));
             let ctx = context.clone();
             let label = adapter.model.clone();

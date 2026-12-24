@@ -82,6 +82,17 @@ theme_preview_horizontal_margin = 6 # Margin subtracted from terminal width for 
 theme_list_extra_width = 4 # Extra width of the theme list relative to the preview panel.
 onboarding_vertical_reserve = 5 # Terminal lines reserved when calculating onboarding content height.
 
+[infographic]
+prompt_enabled = true
+max_width = 88
+chart_width = 44
+bar_width = 28
+min_column = 16
+column_gap = 2
+row_gap = 1
+chart_rows = 7
+card_padding = 1
+
 [spacing]
 stats_gutter = 5 # Width of the left gutter for statistics.
 dynamic_gap_rows = 1 # Number of blank rows in the dynamic gap.
@@ -347,6 +358,7 @@ emoji = "⌁" # Symbol for the MCP tools category.
 color_role = "mcp" # Semantic color role for the MCP tools category.
 
 [animation]
+max_fps = 60
 preview_brightness = [1.0, 0.92, 0.70, 0.45, 0.60, 0.84, 1.0] # Sequence of preview brightness levels.
 error_brightness = 0.70 # Brightness used to display errors in the animation.
 shimmer_padding = 6 # Number of spaces used to pad the shimmer effect.

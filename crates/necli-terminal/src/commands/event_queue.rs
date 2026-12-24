@@ -189,6 +189,9 @@ pub async fn run_background_resume_with_route(
         let execute = state.run.execute(AgentRunRequest {
             is_continuation: true,
             background_resume: true,
+            response_format_hint: bindings.and_then(|bindings| {
+                super::agent_presentation::response_format_hint(bindings.settings.as_ref())
+            }),
             user_initiated: false,
             background_notifications: Some(notifications),
             runtime_events,

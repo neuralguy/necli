@@ -57,4 +57,4 @@ The current directory is the workspace. On first launch, necli prompts for a lan
 
 ## Documentation
 
-[User guide and architecture](DOCS.md) · [Changelog](CHANGELOG.md)
+[User guide and architecture](https://neuralguy.github.io/necli/en/) · [Changelog](CHANGELOG.md)

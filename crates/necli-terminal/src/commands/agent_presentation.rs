@@ -158,6 +158,15 @@ pub struct TerminalPresentation {
     check_slow_response: Mutex<Option<SlowResponseHook>>,
     _file_links: crate::infrastructure::tools::files::terminal_file::FileCapture,
 }
+
+pub(super) fn infographics_enabled(settings: &dyn SettingsPort) -> bool {
+    settings.get("infographic.prompt_enabled", serde_json::Value::Null) == true
+}
+
+pub(super) fn response_format_hint(settings: &dyn SettingsPort) -> Option<&'static str> {
+    infographics_enabled(settings).then_some(crate::resources::prompts::STATIC_REPORTS)
+}
+
 impl TerminalPresentation {
     pub fn new(
         session: SharedSession,
