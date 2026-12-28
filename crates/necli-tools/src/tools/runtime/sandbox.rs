@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn launcher() -> Option<&'static str> {
+pub(crate) fn launcher() -> Option<&'static str> {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -25,7 +25,7 @@ pub fn sandbox_shell_args(
     roots: &[PathBuf],
     env: &IndexMap<String, String>,
 ) -> Result<Vec<String>, SandboxDenied> {
-    sandbox_shell_args_with(launcher(), command, working_directory, roots, env)
+    sandbox_shell_args_with(launcher(), command, working_directory, roots, env, None)
 }
 pub fn sandbox_shell_args_with(
     launcher: Option<&str>,
@@ -33,6 +33,7 @@ pub fn sandbox_shell_args_with(
     working_directory: &Path,
     roots: &[PathBuf],
     env: &IndexMap<String, String>,
+    attachments: Option<&Path>,
 ) -> Result<Vec<String>, SandboxDenied> {
     let launcher = launcher.ok_or_else(|| {
         SandboxDenied("[sandbox] Restricted shell requires Linux with Bubblewrap (bwrap)".into())
@@ -42,7 +43,7 @@ pub fn sandbox_shell_args_with(
             "[sandbox] No configured folders are available".into(),
         ));
     }
-    for root in roots {
+    for root in roots.iter().map(PathBuf::as_path).chain(attachments) {
         if root.parent().is_none()
             || matches!(
                 root.components()
@@ -106,6 +107,12 @@ pub fn sandbox_shell_args_with(
             .ok_or_else(|| SandboxDenied("[sandbox] Folder name is not valid UTF-8".into()))?;
         args.extend(["--bind", path, path]);
     }
+    if let Some(input) = attachments.filter(|dir| !roots.iter().any(|r| dir.starts_with(r))) {
+        let path = input
+            .to_str()
+            .ok_or_else(|| SandboxDenied("[sandbox] Folder name is not valid UTF-8".into()))?;
+        args.extend(["--ro-bind", path, path]);
+    }
     let mut dir = resolve_non_strict(working_directory)
         .map_err(|e| SandboxDenied(format!("[sandbox] {e}")))?;
     if !roots.iter().any(|root| dir.starts_with(root)) {
@@ -150,7 +157,8 @@ mod tests {
                 "x",
                 Path::new("/"),
                 &[path.into()],
-                &env
+                &env,
+                None
             )
             .is_err());
         }
@@ -160,6 +168,7 @@ mod tests {
             Path::new("/tmp"),
             &["/work".into(), "/work/sub".into()],
             &env,
+            None,
         )
         .unwrap();
         assert_eq!(args.iter().filter(|s| *s == "--bind").count(), 1);

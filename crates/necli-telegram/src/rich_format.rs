@@ -7,6 +7,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     ops::{Add, Range},
     sync::LazyLock,
@@ -27,7 +28,8 @@ pub struct Answer {
 }
 impl Answer {
     pub fn from_model(text: &str, cancelled: bool) -> Option<Self> {
-        let mut text = trim_whitespace(text);
+        let visible = without_infographics(text);
+        let mut text = trim_whitespace(&visible);
         if cancelled && text == "[Interrupted]" {
             text = ""
         }
@@ -357,6 +359,43 @@ fn parse(source: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
     )
     .into_offset_iter()
 }
+pub(super) fn without_infographics(source: &str) -> Cow<'_, str> {
+    if !source.contains("necli-ui") {
+        return Cow::Borrowed(source);
+    }
+
+    let mut sections = Vec::new();
+    let mut cursor = 0;
+    let mut depth = 0usize;
+    for (event, range) in parse(source) {
+        match event {
+            Event::Start(tag) => {
+                if depth == 0
+                    && matches!(tag, Tag::CodeBlock(CodeBlockKind::Fenced(info)) if info.trim() == "necli-ui")
+                {
+                    let start = source[..range.start].rfind('\n').map_or(0, |i| i + 1);
+                    let before = source[cursor..start].trim_end_matches(['\r', '\n']);
+                    if !before.is_empty() {
+                        sections.push(before);
+                    }
+                    let tail = source[range.end..].trim_start_matches(['\r', '\n']);
+                    cursor = source.len() - tail.len();
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            _ => (),
+        }
+    }
+    if cursor == 0 {
+        return Cow::Borrowed(source);
+    }
+    if cursor < source.len() {
+        sections.push(&source[cursor..]);
+    }
+    Cow::Owned(sections.join("\n\n"))
+}
+
 fn _escape_action_tags(source: &str) -> String {
     static ACTION: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)<(/?tg-(?:button(?:-row)?|thinking)\b)").unwrap());
@@ -698,6 +737,20 @@ pub fn telegram_json(data: &str) -> Result<Value, serde_json::Error> {
 #[cfg(test)]
 mod format_parity {
     use super::*;
+    #[test]
+    fn telegram_omits_only_standalone_infographics() {
+        let block = "```necli-ui\n<Text>hidden</Text>\n```";
+        let source = format!("intro\n\n{block}\n{block}\n\nend");
+        assert_eq!(
+            Answer::from_model(&source, false).unwrap().text,
+            "intro\n\nend"
+        );
+        assert_eq!(Answer::from_model(block, false), None);
+        assert_eq!(without_infographics("intro\n```necli-ui\n<Text>"), "intro");
+        let literal = format!("`necli-ui`\n\n````md\n{block}\n````\n\n```jsx\n<Text/>\n```");
+        assert_eq!(without_infographics(&literal), literal);
+    }
+
     #[test]
     fn text_comparisons_are_not_closing_tags() {
         for draft in [false, true] {

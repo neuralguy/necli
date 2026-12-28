@@ -53,6 +53,13 @@ where
             return message.code;
         }
     };
+    let _bundle = match crate::bootstrap::resources::prepare_bundle() {
+        Ok(bundle) => bundle,
+        Err(error) => {
+            eprintln!("Failed to prepare bundled resources: {error}");
+            return 1;
+        }
+    };
     // The headless callback defers process setup until it has actual input.
     // Read the pipe once, before Tokio creates helper threads: changing
     // inherited process variables is only safe at the single-threaded entry.

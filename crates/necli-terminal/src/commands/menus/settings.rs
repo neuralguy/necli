@@ -22,7 +22,10 @@ use crate::{
         user_prompts::UserPromptRepository,
     },
     interfaces::{
-        cli::ui::notifications::{notifications_enabled, DesktopNotifications},
+        cli::ui::{
+            agent::minimal::enabled as minimal_mode_enabled,
+            notifications::{notifications_enabled, DesktopNotifications},
+        },
         shared::localization::Localization,
     },
 };
@@ -69,6 +72,9 @@ pub async fn open_action(
             "infographic.prompt_enabled",
             (!infographics_enabled(settings)).into(),
         ),
+        "display_minimal" => {
+            settings.set_value("display_minimal", (!minimal_mode_enabled(settings)).into())
+        }
         "themes" => themes_interactive(settings, ui).await,
         "statusline" => statusline_interactive(deps.settings.clone(), ui).await,
         "keybinds" => keybinds_interactive(deps.settings.clone(), ui).await,
@@ -104,6 +110,7 @@ pub async fn settings_interactive(
             "display.infographics",
             "display.infographics_hint",
         ),
+        ("display_minimal", "display.minimal", "display.minimal_hint"),
     ];
     let mut cursor = 0;
     loop {
@@ -136,6 +143,11 @@ pub async fn settings_interactive(
             "display.infographics_on"
         } else {
             "display.infographics_off"
+        });
+        items[5].value = deps.tr(if minimal_mode_enabled(deps.settings.as_ref()) {
+            "display.minimal_on"
+        } else {
+            "display.minimal_off"
         });
         let Some(choice) = ui
             .choose_compact(deps.tr("ui.title"), String::new(), items, cursor, false)

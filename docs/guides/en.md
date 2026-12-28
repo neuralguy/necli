@@ -70,7 +70,7 @@ Include `@path` in a prompt to attach a file. Run `!git status` directly. **Ctrl
 
 ## look | Language and appearance
 
-Change the terminal language with `/lang`, theme, notifications and reply infographics with `/ui`, and model, Git and context indicators with `/statusline`. Open `/help` and press **Tab** for the command reference.
+Change the terminal language with `/lang`, theme, notifications and reply infographics with `/ui`, and model, Git and context indicators with `/statusline`. The last option in `/ui`, **Minimal mode**, enables short summaries of tool calls and is off by default. Open `/help` and press **Tab** for the command reference.
 
 # access | Tools and permissions
 

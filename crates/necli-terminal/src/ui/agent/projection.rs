@@ -395,7 +395,11 @@ impl CliAgentProjection {
                     }
                 }
                 tracker.lock().stop(&event.run_id)?;
-                if let Some(output) = &self.static_capture {
+                if let Some(output) = self.static_capture.as_ref().filter(|_| {
+                    !super::minimal::enabled(
+                        super::super::configuration::legacy_read::current_ui_settings().as_ref(),
+                    )
+                }) {
                     output(tracker.lock().render_summary())
                 }
                 let (tracker, _, _) = self.subagents.shift_remove(&event.run_id).unwrap();

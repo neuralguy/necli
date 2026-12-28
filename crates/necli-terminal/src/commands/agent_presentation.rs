@@ -17,6 +17,7 @@ use crate::{
     interfaces::cli::ui::{
         agent::{
             background_view::BackgroundTaskView,
+            minimal,
             plan_view::_PLAN_ZONE,
             projection::{CliAgentProjection, ProjectionEventSink},
             subagent_view::{LiveActivityOverlay, SubagentTracker},
@@ -66,6 +67,7 @@ pub fn create_run_presenter(
     {
         let mut presenter = projector.presenter.lock();
         presenter.live = live;
+        presenter.minimal = minimal::enabled(settings.as_ref()).then(Default::default);
         presenter.mascot_hooks = mascot_hooks;
         if let Some(processes) = processes {
             presenter.bind_processes(processes)

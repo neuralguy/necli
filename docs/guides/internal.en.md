@@ -149,7 +149,7 @@ Profile `hooks.json` supports `UserPromptSubmit`, `PreToolUse`, `PostToolUse` an
 
 A long-running job returns an identifier, not the final result. Retain the ID and check status, output and exit code. Cancellation does not roll back written files. `/tasks` opens archived worker logs, not a list of arbitrary OS processes.
 
-The compact result sent to a model can differ from the execution record. `runtime/result_cache.rs` supports expanding truncated output by ID. Do not treat this ID as a durable document URL.
+Recognized `shell` test results keep only counts and one line per failure. The original log is not cached for expansion and the model receives no exit code suffix. Other truncated results remain available through `expand_tool_result` using the marker ID or background output reference for the current run.
 
 # storage | Profiles and storage
 

@@ -2,6 +2,7 @@ pub mod background_view;
 mod infographic;
 pub mod markdown;
 pub mod mentor_view;
+pub(crate) mod minimal;
 pub mod plan_view;
 pub mod presenter;
 pub mod projection;

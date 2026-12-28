@@ -1,5 +1,6 @@
 display_full_blocks_compact = ["compress_history", "patch_file", "create_file"] # Blocks shown in full in compact mode; [] means no blocks are shown in full.
 display_full_blocks_full = ["*"] # Blocks shown in full in full mode; * means all blocks are shown in full.
+display_minimal = false
 
 [statusline]
 enabled = true

@@ -54,6 +54,18 @@ fn prompt_item(prompt: &UserPrompt, settings: &dyn SettingsPort) -> MenuItem {
     }
 }
 
+async fn edit_prompt_text(ui: &dyn CommandUi, initial: &str) -> Result<Option<String>, String> {
+    let path = tempfile::Builder::new()
+        .suffix(".md")
+        .tempfile()
+        .map_err(|error| error.to_string())?
+        .into_temp_path();
+    std::fs::write(&path, initial).map_err(|error| error.to_string())?;
+    ui.open_editor(path.to_path_buf()).await?;
+    let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    Ok((text.trim() != initial).then_some(text))
+}
+
 pub async fn prompt_action(
     prompt: &UserPrompt,
     active: &str,
@@ -122,14 +134,7 @@ pub async fn prompt_action(
                 return Ok(());
             }
             1 => {
-                if let Some(text) = ui
-                    .ask_text_default(
-                        format!("{}:", tr(settings, "prompt.edit")),
-                        prompt.text.clone(),
-                        None,
-                    )
-                    .await
-                {
+                if let Some(text) = edit_prompt_text(ui, &prompt.text).await? {
                     apply(PromptAction::Update(&text))?;
                 }
                 return Ok(());
@@ -168,10 +173,7 @@ pub async fn create_prompt_interactive(
     else {
         return Ok(());
     };
-    if let Some(text) = ui
-        .ask_text(format!("{}:", tr(settings.as_ref(), "prompt.create")), None)
-        .await
-    {
+    if let Some(text) = edit_prompt_text(ui, "").await? {
         repository.create_user_prompt(&name, &text)?;
     }
     Ok(())
@@ -265,12 +267,18 @@ pub async fn prompt_interactive(
         // occupies the old action index; keep focus on that logical index,
         // not on the raw row after the separator.
         cursor = choice.saturating_sub(usize::from(choice == create_index));
-        if choice == 0 {
-            settings.set_value("user_prompt_enabled", (!enabled).into())?;
+        let result = if choice == 0 {
+            settings.set_value("user_prompt_enabled", (!enabled).into())
         } else if choice == create_index {
-            create_prompt_interactive(settings.clone(), repository.clone(), ui).await?;
+            create_prompt_interactive(settings.clone(), repository.clone(), ui).await
         } else if let Some(prompt) = prompts.get(choice - 1) {
-            prompt_action(prompt, &active, repository.as_ref(), settings.as_ref(), ui).await?;
+            prompt_action(prompt, &active, repository.as_ref(), settings.as_ref(), ui).await
+        } else {
+            continue;
+        };
+
+        if let Err(error) = result {
+            super::_style::menu_error(ui, settings.as_ref(), error).await;
         }
     }
 }

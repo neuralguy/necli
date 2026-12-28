@@ -4,6 +4,7 @@ use crate::{
         dependencies::{RunToolServices, RunToolServicesFactory},
         messages::prepare_tool_result,
     },
+    application::workspace_context::{sandbox_roots, use_sandbox},
     core::{
         models::{
             agent::{AgentMode, ModelSelection},
@@ -22,6 +23,7 @@ use crate::{
     infrastructure::tools::{
         catalog::RegistryToolCatalog,
         executor::{PrepareResult, RegistryToolExecutor, WorkingDirectoryContext},
+        files::read::read,
         plan::PlanTool,
         poll::PollTool,
         runtime::{
@@ -207,6 +209,35 @@ impl RegistryRunToolServicesFactory {
                 }),
             );
         }
+        let sessions = self.session_repository.clone();
+        let ctx = Arc::downgrade(&context);
+        let attachments = move || -> Result<Option<PathBuf>, String> {
+            let Some(sessions) = &sessions else {
+                return Ok(None);
+            };
+            let ctx = ctx.upgrade().ok_or("Session context closed")?;
+            let id = ctx.lock().session_id.clone();
+            if id.is_empty() {
+                return Ok(None);
+            }
+            let path = sessions.location(&id, false)?.join("attachments");
+            match path.symlink_metadata() {
+                Ok(metadata) => Ok(metadata.is_dir().then_some(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        let read_attachments = attachments.clone();
+        bind(
+            "read",
+            ToolHandler::sync(move |call| {
+                if let Some(mut roots) = sandbox_roots() {
+                    roots.extend(read_attachments()?);
+                    return use_sandbox(Some(roots), || read(call));
+                }
+                read(call)
+            }),
+        );
         if registry.contains("shell") {
             let processes = self
                 .background_process_control
@@ -230,7 +261,17 @@ impl RegistryRunToolServicesFactory {
                             ctx.tool_cancel_scope.clone(),
                         )
                     };
-                    shell.execute(call, &path, cancellation.as_deref())
+                    let input = if sandbox_roots().is_some() {
+                        attachments()?
+                    } else {
+                        None
+                    };
+                    shell.execute_with_attachments(
+                        call,
+                        &path,
+                        cancellation.as_deref(),
+                        input.as_deref(),
+                    )
                 }),
             );
         }

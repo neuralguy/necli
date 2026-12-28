@@ -11,7 +11,6 @@ tiktoken = ["dep:tiktoken-rs"]
 [dependencies]
 necli-application.workspace = true
 necli-core.workspace = true
-necli-resources.workspace = true
 arboard.workspace = true
 base64.workspace = true
 blake2 = "0.10"

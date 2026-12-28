@@ -11,6 +11,7 @@ use crate::core::{
     },
     ports::result_cache::ResultCachePort,
 };
+use crate::tools::shell_output;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -92,12 +93,34 @@ pub async fn build_first_message(
 }
 
 pub fn prepare_tool_result(result: &mut ToolResult, result_cache: &dyn ResultCachePort) {
+    shell_output::prepare(result);
+    if result.result_kind == shell_output::TEST_REPORT {
+        return;
+    }
     let output = result
         .model_output
         .get_or_insert_with(|| result.output.clone());
     if result.name != "read" && !result.full_content && output.len() > DEFAULT_MAX_LEN {
         *output = _truncate(output, DEFAULT_MAX_LEN, result_cache);
     }
+}
+
+pub fn prepare_worker_result(result: &mut ToolResult, result_cache: &dyn ResultCachePort) {
+    prepare_tool_result(result, result_cache);
+    if result.status == "error" && result.result_kind != shell_output::TEST_REPORT {
+        let output = result.model_output.as_deref().unwrap_or_default();
+        result.model_output = Some(format!("[error exit={}]\n{output}", result.exit_code));
+    }
+}
+
+fn model_dict(result: &ToolResult) -> JsonMap {
+    let mut dict = result.to_dict();
+    dict.insert("output".into(), json!(result.model_output));
+    dict.shift_remove("full_content");
+    if result.result_kind == shell_output::TEST_REPORT {
+        dict.shift_remove("exit_code");
+    }
+    dict
 }
 pub fn _result_dicts(
     results: &mut [ToolResult],
@@ -107,10 +130,7 @@ pub fn _result_dicts(
         .iter_mut()
         .map(|result| {
             prepare_tool_result(result, result_cache);
-            let mut dict = result.to_dict();
-            dict.insert("output".into(), json!(result.model_output));
-            dict.shift_remove("full_content");
-            dict
+            model_dict(result)
         })
         .collect()
 }
@@ -155,7 +175,7 @@ pub fn build_structured_tool_results(
                 .pop()
                 .unwrap()
         } else {
-            // A cache is only consulted when the model's copy is actually truncated.
+            shell_output::prepare(result);
             let output = result
                 .model_output
                 .get_or_insert_with(|| result.output.clone());
@@ -165,10 +185,7 @@ pub fn build_structured_tool_results(
             {
                 return Err("Result cache not configured".into());
             }
-            let mut dict = result.to_dict();
-            dict.insert("output".into(), json!(result.model_output));
-            dict.shift_remove("full_content");
-            dict
+            model_dict(result)
         };
         let record = ToolExecutionRecord {
             call,

@@ -815,6 +815,7 @@ impl _ApiSubagentRunner {
         format!("{head}\n... [{length} chars, truncated] ...\n{tail}")
     }
     pub fn _prepare_tool_result(&self, result: &mut ToolResult) {
+        crate::tools::shell_output::prepare(result);
         if result.model_output.is_some() {
             return;
         }

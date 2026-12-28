@@ -1,7 +1,7 @@
 use crate::{
     core::{
         json_parser::{fix_invalid_json_escapes, loads_lenient},
-        model_mapper::{json_dumps, value_text, truthy},
+        model_mapper::{json_dumps, truthy, value_text},
         models::{
             primitives::JsonMap,
             provider_messages::{_tc_chunks_to_tool_calls, AIMessage, AIMessageChunk},
@@ -387,6 +387,8 @@ struct ToolParts {
     arguments: String,
     last_offset: usize,
 }
+const TEXT_INTERVAL: Duration = Duration::from_millis(50);
+
 #[derive(Default)]
 struct State {
     text: _StreamTextBuffer,
@@ -533,7 +535,7 @@ impl State {
             && *emitted != 0
             && self
                 .text_update
-                .is_some_and(|last| now.duration_since(last) < Duration::from_millis(50))
+                .is_some_and(|last| now.duration_since(last) < TEXT_INTERVAL)
         {
             return Ok(());
         }
@@ -572,9 +574,22 @@ impl State {
     ) -> ProviderResult<()> {
         self.saw_chunk = true;
         let chunk = chunk.0;
+        let text = match chunk.content {
+            Value::String(text) => text,
+            Value::Array(parts) => parts
+                .iter()
+                .filter_map(|p| p.as_str().or_else(|| p["text"].as_str()))
+                .collect(),
+            other => value_text(&other),
+        };
+        if !text.is_empty() {
+            self.text.append(&text);
+        }
+
         let mut chunks = chunk.tool_call_chunks;
+        let has_tools = !chunks.is_empty() || !chunk.tool_calls.is_empty();
+        self.publish_text(options, emitted, has_tools).await?;
         if !chunks.is_empty() {
-            self.publish_text(options, emitted, true).await?;
             self.publish_reasoning(options, true);
             self.accumulate(&chunks);
             if let Some(observer) = options.observer.filter(|_| options.tool_callback) {
@@ -622,18 +637,6 @@ impl State {
         if !chunk.usage_metadata.is_empty() {
             self.usage = chunk.usage_metadata;
         }
-        let text = match chunk.content {
-            Value::String(text) => text,
-            Value::Array(parts) => parts
-                .iter()
-                .filter_map(|p| p.as_str().or_else(|| p["text"].as_str()))
-                .collect(),
-            other => value_text(&other),
-        };
-        if !text.is_empty() {
-            self.text.append(&text);
-            self.publish_text(options, emitted, false).await?;
-        }
         Ok(())
     }
 }
@@ -670,7 +673,24 @@ where
                 .deadline
                 .map(|end| idle.min(end.saturating_duration_since(Instant::now())))
                 .unwrap_or(idle);
-            match timeout(wait, stream.next()).await {
+            let next = timeout(wait, stream.next());
+            tokio::pin!(next);
+            let pending = state.text_update.filter(|_| state.text.len() > emitted);
+            let result = if let Some(last) = pending {
+                let elapsed = (options.snapshot_clock)().duration_since(last);
+                match timeout(TEXT_INTERVAL.saturating_sub(elapsed), &mut next).await {
+                    Ok(result) => result,
+                    Err(_) => {
+                        if let Err(e) = state.publish_text(&options, &mut emitted, true).await {
+                            break Some(e);
+                        }
+                        next.await
+                    }
+                }
+            } else {
+                next.await
+            };
+            match result {
                 Ok(Some(Ok(chunk))) => {
                     if let Err(e) = state.consume(chunk, &options, &mut emitted).await {
                         break Some(e);

@@ -184,16 +184,6 @@ pub fn build_session_render_store(
     session: &Session,
     start_index: usize,
 ) -> Result<RenderStore, String> {
-    build_session_render_store_with_time(session, start_index, f64::INFINITY)
-}
-
-/// A replay of this terminal's submitted turns retains their visible clock.
-/// Historical, resumed messages still have the original clock-free header.
-pub fn build_session_render_store_with_time(
-    session: &Session,
-    start_index: usize,
-    terminal_started: f64,
-) -> Result<RenderStore, String> {
     let mut store = RenderStore::default();
     if session.latest_compression().is_some() {
         if let Some(archive) = session.archive_payloads.clone() {
@@ -229,11 +219,7 @@ pub fn build_session_render_store_with_time(
         match message.role.as_str() {
             "user" if !message.synthetic && !content.starts_with(BACKGROUND_FINISHED) => {
                 flush_pending(&mut store, &mut pending)?;
-                let stamp = if message.timestamp >= terminal_started {
-                    format_local(message.timestamp, false).unwrap_or_default()
-                } else {
-                    String::new()
-                };
+                let stamp = format_local(message.timestamp, false).unwrap_or_default();
                 let stamp = stamp.rsplit(' ').next().unwrap_or_default();
                 if content.contains("[image") {
                     let attachments = message
@@ -300,9 +286,8 @@ pub fn history_blocks(
         || {
             let options = ReplayOptions::default();
             let mut renderer = ReplayRenderer::new(&options);
-            let mut blocks: Vec<_> = store
-                .items
-                .iter()
+            let mut blocks: Vec<_> = renderer
+                .groups(&store)
                 .map(|item| renderer.render(item))
                 .filter(|text| !text.is_empty())
                 .collect();
@@ -392,6 +377,7 @@ use super::{
         text_layout::visible_width,
     },
     markdown::ResponseMarkdown,
+    minimal,
     plan_view::render_plan_panel,
     projection::CliAgentProjection,
     projection_context::{get_cli_projection, SharedProjection},
@@ -459,6 +445,10 @@ pub fn replay_welcome() -> String {
 pub fn clear_terminal() -> &'static str {
     "\x1b[2J\x1b[H\x1b[3J"
 }
+fn tool_item(item: &RenderItem) -> bool {
+    matches!(item.kind.as_str(), "tool" | "command_only" | "scan_group")
+}
+
 struct ActiveReplay {
     owner: Option<SharedProjection>,
     previous: bool,
@@ -477,6 +467,7 @@ struct ReplayRenderer<'a> {
     bridge: RichBridge,
     state: CliAgentProjection,
     _active: ActiveReplay,
+    minimal: bool,
 }
 impl<'a> ReplayRenderer<'a> {
     fn new(options: &'a ReplayOptions) -> Self {
@@ -507,6 +498,7 @@ impl<'a> ReplayRenderer<'a> {
             state,
             bridge: RichBridge::new(&options.color_system),
             _active: active,
+            minimal: minimal::enabled(current_ui_settings().as_ref()),
         }
     }
     fn diagnose(&self, name: &str, message: &str, values: Value) {
@@ -616,12 +608,51 @@ impl<'a> ReplayRenderer<'a> {
         round.subagent_calls = value("subagent_calls");
         round.render(true)
     }
+    fn groups<'s>(
+        &self,
+        store: &'s RenderStore,
+    ) -> impl DoubleEndedIterator<Item = &'s [RenderItem]> {
+        let minimal = self.minimal;
+        store
+            .items
+            .chunk_by(move |a, b| minimal && tool_item(a) && tool_item(b))
+    }
     fn item(
         &mut self,
-        item: &RenderItem,
+        items: &[RenderItem],
         clipboard_dir: Option<&Path>,
         links: Option<&mut Vec<TranscriptLink>>,
     ) -> Result<String, String> {
+        let item = &items[0];
+        if self.minimal && tool_item(item) {
+            let mut summary = minimal::Summary::default();
+            for item in items {
+                let payload = item.payload.materialize()?;
+                let mut add = |pair: &JsonMap| {
+                    if let Some(call) = pair.get("call") {
+                        if let Some(name) = call["tool_name"].as_str() {
+                            let status = pair
+                                .get("result")
+                                .and_then(|r| r["status"].as_str())
+                                .unwrap_or("skipped");
+                            summary.add(name, call["args"]["path"].as_str(), status);
+                        }
+                    }
+                };
+                if let Some(pairs) = payload.get("pairs").and_then(Value::as_array) {
+                    for pair in pairs.iter().filter_map(Value::as_object) {
+                        add(pair);
+                    }
+                } else {
+                    add(&payload);
+                }
+            }
+            let rows = summary.rows();
+            if rows.is_empty() {
+                return Ok(String::new());
+            }
+            return Ok(format!("\n{}", self.ansi(rows)));
+        }
         if item.kind == "raw_console" {
             return Ok(String::new());
         }
@@ -751,6 +782,7 @@ impl<'a> ReplayRenderer<'a> {
             "reasoning" if !text("text").trim().is_empty() => {
                 render_reasoning_panel(text("text"), width, self.options.expand)
             }
+            "plan" if self.minimal => return Ok(String::new()),
             "plan" => self.plan(
                 payload.get("plan").unwrap_or(&Value::Null),
                 payload.get("focus_index"),
@@ -785,7 +817,7 @@ impl<'a> ReplayRenderer<'a> {
     }
     fn render_item(
         &mut self,
-        item: &RenderItem,
+        item: &[RenderItem],
         clipboard_dir: Option<&Path>,
         links: Option<&mut Vec<TranscriptLink>>,
     ) -> String {
@@ -794,15 +826,19 @@ impl<'a> ReplayRenderer<'a> {
                 self.diagnose(
                     "ui.replay.item_failed",
                     "Replay item could not be rendered",
-                    json!({"error":error,"error_type":"ValueError","kind":item.kind}),
+                    json!({"error":error,"error_type":"ValueError","kind":item[0].kind}),
                 );
                 String::new()
             })
     }
-    fn render(&mut self, item: &RenderItem) -> String {
+    fn render(&mut self, item: &[RenderItem]) -> String {
         self.render_item(item, None, None)
     }
-    fn render_owned(&mut self, item: &RenderItem, clipboard_dir: Option<&Path>) -> TranscriptBlock {
+    fn render_owned(
+        &mut self,
+        item: &[RenderItem],
+        clipboard_dir: Option<&Path>,
+    ) -> TranscriptBlock {
         let mut links = Vec::new();
         let text = self.render_item(item, clipboard_dir, Some(&mut links));
         TranscriptBlock { text, links }
@@ -1023,23 +1059,24 @@ pub fn replay(
     if let Some(budget) = options.max_chars {
         let mut parts = vec![];
         let mut chars = 0usize;
-        for item in store.items.iter().rev() {
+        let mut omitted = store.len();
+        for item in renderer.groups(store).rev() {
             let block = renderer.render(item);
             let size = strip_sequences(&block).chars().count();
             if size != 0 && chars != 0 && chars.saturating_add(size) > budget {
                 break;
             }
+            omitted -= item.len();
             parts.push(block);
             chars = chars.saturating_add(size);
             if size != 0 && chars >= budget {
                 break;
             }
         }
-        let omitted = store.len() - parts.len();
         emit(renderer.finish_tail(parts, omitted));
     } else {
         let mut out = renderer.welcome();
-        for item in &store.items {
+        for item in renderer.groups(store) {
             out.push_str(&renderer.render(item));
         }
         out.push('\n');
@@ -1061,23 +1098,24 @@ pub(crate) fn replay_owned(
     let mut parts = Vec::new();
     let prefix = if let Some(budget) = options.max_chars {
         let mut chars = 0usize;
-        for item in store.items.iter().rev() {
+        let mut omitted = store.len();
+        for item in renderer.groups(store).rev() {
             let block = renderer.render_owned(item, clipboard_dir);
             let size = strip_sequences(&block.text).chars().count();
             if size != 0 && chars != 0 && chars.saturating_add(size) > budget {
                 break;
             }
+            omitted -= item.len();
             parts.push(block);
             chars = chars.saturating_add(size);
             if size != 0 && chars >= budget {
                 break;
             }
         }
-        let omitted = store.len() - parts.len();
         parts.reverse();
         renderer.tail_prefix(omitted)
     } else {
-        for item in &store.items {
+        for item in renderer.groups(store) {
             parts.push(renderer.render_owned(item, clipboard_dir));
         }
         renderer.welcome()
@@ -1123,12 +1161,14 @@ pub async fn replay_async(
         let mut parts = vec![];
         let mut chars = 0usize;
         let mut start = Instant::now();
-        for item in store.items.iter().rev() {
+        let mut omitted = store.len();
+        for item in renderer.groups(store).rev() {
             let block = renderer.render(item);
             let size = strip_sequences(&block).chars().count();
             if size != 0 && chars != 0 && chars.saturating_add(size) > budget {
                 break;
             }
+            omitted -= item.len();
             parts.push(block);
             chars = chars.saturating_add(size);
             if !options.redraw && (parts.len() % options.batch_size == 0 || elapsed(start)) {
@@ -1139,32 +1179,29 @@ pub async fn replay_async(
                 break;
             }
         }
-        let omitted = store.len() - parts.len();
         emit(renderer.finish_tail(parts, omitted));
     } else {
         let welcome = renderer.welcome();
         if !welcome.is_empty() {
             emit(welcome);
         }
-        let mut cursor = 0;
-        while cursor < store.len() {
+        let mut groups = renderer.groups(store).peekable();
+        while groups.peek().is_some() {
             let start = Instant::now();
-            let stop = cursor.saturating_add(options.batch_size).min(store.len());
             let mut part = String::new();
-            while cursor < stop {
-                part.push_str(&renderer.render(&store.items[cursor]));
-                cursor += 1;
+            for group in groups.by_ref().take(options.batch_size) {
+                part.push_str(&renderer.render(group));
                 if elapsed(start) {
                     break;
                 }
             }
-            if cursor == store.len() {
+            if groups.peek().is_none() {
                 part.push('\n');
             }
             if !part.is_empty() {
                 emit(part);
             }
-            if cursor < store.len() {
+            if groups.peek().is_some() {
                 tokio::task::yield_now().await;
             }
         }
@@ -1203,21 +1240,20 @@ pub(crate) async fn print_owned_session_history(
     let options = ReplayOptions::default();
     let mut renderer = ReplayRenderer::new(&options);
     let mut first = true;
-    let mut cursor = 0;
+    let mut groups = renderer.groups(store).peekable();
     loop {
         let started = Instant::now();
         let mut blocks = Vec::new();
-        for item in store.items.iter().skip(cursor).take(options.batch_size) {
+        for item in groups.by_ref().take(options.batch_size) {
             let block = renderer.render_owned(item, clipboard_dir);
             if !block.text.is_empty() {
                 blocks.push(block);
             }
-            cursor += 1;
             if started.elapsed().as_secs_f64() * 1000. >= options.batch_ms {
                 break;
             }
         }
-        let done = cursor == store.len();
+        let done = groups.peek().is_none();
         if done {
             if let Some(block) = blocks.last_mut() {
                 block.text.push('\n');

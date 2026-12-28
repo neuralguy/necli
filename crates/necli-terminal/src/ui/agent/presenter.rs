@@ -82,6 +82,7 @@ pub struct RichAgentPresenter {
     pub processes: Option<Processes>,
     pub mascot_hooks: Option<SharedMascotHooks>,
     pub views: Views,
+    pub(crate) minimal: Option<super::minimal::Summary>,
     pub scan_pairs: Option<Vec<ToolFinished>>,
     pub scan_batch: bool,
     pub streaming_tools: bool,
@@ -107,6 +108,80 @@ impl RichAgentPresenter {
         projection: &mut CliAgentProjection,
         event: &AgentEvent,
     ) -> Result<(), String> {
+        if let Some(summary) = &mut self.minimal {
+            let boundary = match event {
+                AgentEvent::ToolFinished(e) => {
+                    super::tool_view::_store_tool(
+                        projection,
+                        &e.call,
+                        Some(&e.result),
+                        &e.subtitle,
+                    )?;
+                    summary.add(
+                        &e.call.tool_name,
+                        e.call.args.get("path").and_then(Value::as_str),
+                        &e.result.status,
+                    );
+                    if let Some(hooks) = &self.mascot_hooks {
+                        hooks.lock().notify_tool_result(&e.result);
+                    }
+                    false
+                }
+                AgentEvent::ToolCommandReceived(e) => {
+                    super::tool_view::_store_tool(projection, &e.call, None, &e.subtitle)?;
+                    summary.add(&e.call.tool_name, None, "skipped");
+                    false
+                }
+                AgentEvent::PlanUpdated(_)
+                | AgentEvent::SubagentStarted(_)
+                | AgentEvent::SubagentStatusChanged(_)
+                | AgentEvent::SubagentFinished(_)
+                | AgentEvent::ToolStarted(_)
+                | AgentEvent::ToolBatchStarted(_)
+                | AgentEvent::ToolBatchFinished(_)
+                | AgentEvent::NativeToolProgress(_) => return Ok(()),
+                AgentEvent::StreamChunkReceived(e) => {
+                    !e.text.trim().is_empty()
+                        && match e.kind.as_str() {
+                            "text" | "tool_prefix" => e.text != projection.stream.text,
+                            "reasoning" => e.text != projection.stream.reasoning,
+                            "finish" => true,
+                            _ => false,
+                        }
+                }
+                AgentEvent::StreamLifecycleEvent(e) => match e.kind.as_str() {
+                    "completed" => !e.text.trim().is_empty(),
+                    "finished" => {
+                        e.cancelled
+                            || (!e.text.trim().is_empty() && e.text != projection.stream.text)
+                    }
+                    _ => false,
+                },
+                AgentEvent::RoundProgressEvent(e) => {
+                    matches!(e.kind.as_str(), "finish" | "start" | "waiting")
+                }
+                AgentEvent::StatusChanged(_)
+                | AgentEvent::AgentNotice(_)
+                | AgentEvent::HistoryArchived(_) => true,
+                _ => false,
+            };
+            if matches!(
+                event,
+                AgentEvent::ToolFinished(_) | AgentEvent::ToolCommandReceived(_)
+            ) {
+                let rows = summary.rows();
+                projection
+                    .dynamic
+                    .insert("minimal".into(), Arc::new(move || rows.clone()));
+                return Ok(());
+            }
+            if boundary && projection.dynamic.shift_remove("minimal").is_some() {
+                let rows = std::mem::take(summary).rows();
+                if !rows.is_empty() {
+                    print_block(projection, rows);
+                }
+            }
+        }
         match event {
             AgentEvent::StreamLifecycleEvent(e) => match e.kind.as_str() {
                 "started" | "preview_reset" => {

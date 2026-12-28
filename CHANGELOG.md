@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.6.0] — 2026-12-28
+
+### Added
+
+- **Minimal mode** in `/ui` shows short tool summaries instead of detailed output in the terminal
+
+### Changed
+
+- The terminal opens the system editor to create and edit prompts
+- The agent receives more compact shell output, including test summaries and failure details
+- Telegram replies omit terminal-only infographic blocks
+
+### Fixed
+
+- Text preceding a tool call appears without waiting for the tool to finish, and restored conversations show message times again
+- Sandboxed sessions can read their own attachments
+- The Telegram role switch displays the correct label and color
+
 ## [4.5.0] — 2026-12-24
 
 ### Added

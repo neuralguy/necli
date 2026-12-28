@@ -18,6 +18,7 @@ pub mod presets;
 pub mod process;
 pub mod prompts;
 pub mod providers;
+pub mod resources;
 pub mod run_tools;
 pub mod session;
 pub mod settings_menu;

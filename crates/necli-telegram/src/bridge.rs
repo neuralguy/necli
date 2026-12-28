@@ -10,7 +10,7 @@ use super::{
     permissions::ApprovalBridge,
     projection::TelegramProjection,
     rich_delivery::{with_flood_wait, Draft, FinalAnswer, TelegramError as Error, ToolMessage},
-    rich_format::{rich_answer, Answer, RICH_TEXT_LIMIT},
+    rich_format::{rich_answer, without_infographics, Answer, RICH_TEXT_LIMIT},
     rich_input::{array, field, quote_context, rich_text},
     session_history::{session_history, task_preview_path, ArchivedTask},
     subagent_views::{SubagentView, Tracker},
@@ -2679,6 +2679,8 @@ impl TelegramBridge {
         if paths.is_empty() {
             return Err("Expected at least one file".into());
         }
+        let visible = without_infographics(rich_text);
+        let rich_text = visible.trim();
         if self.rich_messages() {
             if let Some(id) = self._send_rich_files(paths, as_photo, rich_text).await? {
                 return Ok(vec![id; paths.len()]);
@@ -3735,6 +3737,13 @@ impl TelegramBridge {
         Ok(())
     }
     pub fn stream_text(&self, text: &str, kind: &str) {
+        let visible;
+        let text = if kind == "answer" {
+            visible = without_infographics(text);
+            visible.as_ref()
+        } else {
+            text
+        };
         if text.trim().is_empty() {
             return;
         }
@@ -4218,6 +4227,11 @@ impl TelegramBridge {
         data.output_tokens += output
     }
     pub fn record_agent_message(&self, text: &str) {
+        let visible = without_infographics(text);
+        let text = visible.trim();
+        if text.is_empty() {
+            return;
+        }
         {
             let mut d = self.state.lock();
             let data = &mut d.task_status_data;

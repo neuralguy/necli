@@ -378,10 +378,16 @@ impl ModelHelperService {
                         .as_ref()
                         .expect("descriptor without executor");
                     match executor.try_execute(call, working_directory).await {
-                        Ok(outcome) if outcome.status == "error" => {
-                            format!("[error exit={}]\n{}", outcome.exit_code, outcome.output)
+                        Ok(mut outcome) => {
+                            crate::tools::shell_output::prepare(&mut outcome);
+                            if outcome.status == "error"
+                                && outcome.result_kind != crate::tools::shell_output::TEST_REPORT
+                            {
+                                format!("[error exit={}]\n{}", outcome.exit_code, outcome.output)
+                            } else {
+                                outcome.output
+                            }
                         }
-                        Ok(outcome) => outcome.output,
                         Err(error) => format!("[error] {}", error_label(&error)),
                     }
                 } else {

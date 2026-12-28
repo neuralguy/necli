@@ -3,7 +3,7 @@ use crate::{
     application::{
         agent::{
             context::SharedContext,
-            messages::prepare_tool_result,
+            messages::prepare_worker_result,
             subagent_api::{ExecutorFactory, PromptAssemblerFactory, SystemExtensionOptions},
             subagents::roles::role_has_tool,
         },
@@ -295,14 +295,7 @@ pub fn make_subagent_worker_resources(
             handler_context: Arc::new(WorkingDirectoryContext),
             bind_cancellation: Arc::new(|_| {}),
             prepare_result: Some(Arc::new(move |result| {
-                prepare_tool_result(result, cache.as_ref());
-                if result.status == "error" {
-                    result.model_output = Some(format!(
-                        "[error exit={}]\n{}",
-                        result.exit_code,
-                        result.model_output.as_deref().unwrap_or("")
-                    ))
-                }
+                prepare_worker_result(result, cache.as_ref());
             })),
             sandbox_workspace: Some(workspace.clone()),
         });

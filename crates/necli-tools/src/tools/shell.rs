@@ -12,7 +12,7 @@ use crate::{
     infrastructure::{
         configuration::logger::{debug, logger},
         tools::{
-            runtime::sandbox::sandbox_shell_args,
+            runtime::sandbox::{launcher, sandbox_shell_args, sandbox_shell_args_with},
             shell_process::{
                 decode_text, exit_code, shell_cli_command, spawn_owned, terminate_process_tree,
             },
@@ -541,12 +541,25 @@ impl ShellTool {
         working_directory: &Path,
         cancel_source: Option<&dyn CancellationSource>,
     ) -> Result<ToolResult, String> {
-        execute_shell(
+        self.execute_with_attachments(call, working_directory, cancel_source, None)
+    }
+    pub fn execute_with_attachments(
+        &self,
+        call: &ToolCall,
+        working_directory: &Path,
+        cancel_source: Option<&dyn CancellationSource>,
+        attachments: Option<&Path>,
+    ) -> Result<ToolResult, String> {
+        execute_shell_with_sandbox(
             call,
             self.background.as_ref(),
             working_directory,
             cancel_source,
             self.foreground_timeout_seconds,
+            cfg!(windows),
+            |cmd, cwd, roots, env| {
+                sandbox_shell_args_with(launcher(), cmd, cwd, roots, env, attachments)
+            },
         )
     }
 }

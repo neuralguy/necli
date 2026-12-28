@@ -280,15 +280,12 @@ impl TelegramMenu {
     pub async fn show_role(&self, cb: Option<&Value>) -> MenuResult {
         let prompts = self.user_prompts.list_user_prompts()?;
         let active = self.user_prompts.get_active_user_prompt()?;
-        let (toggle, state) = if self.flag("user_prompt_enabled", true) {
-            ("tgm.role_turn_off", "tgm.on")
+        let toggle = if self.flag("user_prompt_enabled", true) {
+            "tgm.role_turn_off"
         } else {
-            ("tgm.role_turn_on", "tgm.off")
+            "tgm.role_turn_on"
         };
-        let mut rows = vec![vec![(
-            format!("{} ({})", self.t(toggle), self.t(state)),
-            "role:toggle".into(),
-        )]];
+        let mut rows = vec![vec![(self.t(toggle), "role:toggle".into())]];
         for (index, prompt) in prompts.iter().enumerate() {
             let marker = if active.as_ref().is_some_and(|p| p.name == prompt.name) {
                 "✅"

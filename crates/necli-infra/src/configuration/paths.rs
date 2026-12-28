@@ -3,68 +3,38 @@ use super::super::persistence::settings_store::{expanduser, resolve_base_dir, re
 use std::{
     env, fs, io,
     path::{Component, Path, PathBuf},
-    sync::{LazyLock, Mutex},
+    sync::{LazyLock, OnceLock},
 };
 
 fn _resolve_base_dir() -> PathBuf {
     resolve_base_dir()
 }
 
-use necli_resources::PACKAGED_RESOURCES;
+static BUNDLE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
-static RESOURCE_DIR: Mutex<Option<tempfile::TempDir>> = Mutex::new(None);
-
-fn unpack_bundle(base: &Path) -> io::Result<()> {
-    let root = base.join("src");
-    for &(name, data) in PACKAGED_RESOURCES {
-        let destination = root.join(name);
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
+pub fn set_bundle_root(root: PathBuf) -> io::Result<()> {
+    if let Err(root) = BUNDLE_ROOT.set(root) {
+        if BUNDLE_ROOT.get() != Some(&root) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Bundle root already set",
+            ));
         }
-        fs::write(destination, data)?;
     }
     Ok(())
-}
-
-fn packed_bundle_root() -> io::Result<PathBuf> {
-    let mut slot = RESOURCE_DIR
-        .lock()
-        .map_err(|_| io::Error::other("NeCLI resource lock poisoned"))?;
-    if let Some(directory) = slot.as_ref() {
-        return Ok(directory.path().join("src/necli/resources/bundle"));
-    }
-    let directory = tempfile::Builder::new().prefix("necli-assets-").tempdir()?;
-    unpack_bundle(directory.path())?;
-    let root = directory.path().join("src/necli/resources/bundle");
-    *slot = Some(directory);
-    Ok(root)
 }
 
 pub fn resource_path(parts: &[&str]) -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let parts = parts.strip_prefix(&["necli"]).unwrap_or(parts);
     if let ["_bundle", tail @ ..] | ["resources", "bundle", tail @ ..] = parts {
-        let bundle = PathBuf::from(necli_resources::BUNDLE_DIR);
-        let bundle = if bundle.is_dir()
-            && super::super::persistence::settings_store::developer_checkout_dir().is_some()
-        {
-            bundle
-        } else {
-            packed_bundle_root().unwrap_or_else(|error| {
-                log::warn!("Failed to unpack bundled NeCLI resources: {error}");
-                bundle
-            })
-        };
+        let bundle = BUNDLE_ROOT.get_or_init(|| {
+            super::super::persistence::settings_store::compiled_checkout_root()
+                .join("crates/necli-resources/src/bundle")
+        });
         return bundle.join(tail.iter().collect::<PathBuf>());
     }
     root.join(parts.iter().collect::<PathBuf>())
-}
-
-/// Release the per-process deployed bundle after all frontends have shut down.
-pub fn cleanup_packaged_resources() {
-    if let Ok(mut slot) = RESOURCE_DIR.lock() {
-        slot.take();
-    }
 }
 
 pub static BASE_DIR: LazyLock<PathBuf> = LazyLock::new(_resolve_base_dir);
@@ -345,26 +315,5 @@ mod tests {
         assert_eq!(fs::read_to_string(base.join("old"))?, "old");
         assert!(base.join("user/conflict").exists());
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod packaged_resources_tests {
-    use super::*;
-    #[test]
-    fn unpacked_resources_match_the_bundled_bytes_without_a_checkout() {
-        let directory = tempfile::tempdir().unwrap();
-        unpack_bundle(directory.path()).unwrap();
-        assert!(PACKAGED_RESOURCES.len() > 10);
-        for &(name, expected) in PACKAGED_RESOURCES {
-            assert_eq!(
-                fs::read(directory.path().join("src").join(name)).unwrap(),
-                expected,
-                "resource {name}"
-            );
-        }
-        let bundle = directory.path().join("src/necli/resources/bundle");
-        assert!(bundle.join("ui/themes/necli.toml").is_file());
-        assert!(bundle.join("agents").is_dir());
     }
 }

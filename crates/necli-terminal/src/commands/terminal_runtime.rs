@@ -56,10 +56,6 @@ pub async fn run_terminal_with_startup(
     callbacks: TerminalCallbacks,
     startup: Option<TerminalStartup>,
 ) -> Result<(), String> {
-    let terminal_started = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64();
     let updates = state.slash_state.updates.clone();
     let terminal_commands = shell.submissions.clone();
     let waiting = state.slash_state.run.clone();
@@ -359,7 +355,7 @@ pub async fn run_terminal_with_startup(
                         }
                     }
                     Input::Replay => {
-                        use crate::interfaces::cli::ui::agent::replay::build_session_render_store_with_time;
+                        use crate::interfaces::cli::ui::agent::replay::build_session_render_store;
                         let current = state.slash_state.run.session();
                         let count = current
                             .as_ref()
@@ -382,11 +378,7 @@ pub async fn run_terminal_with_startup(
                         };
                         let result = (|| {
                             let mut store = if let Some(session) = current {
-                                build_session_render_store_with_time(
-                                    &session.lock(),
-                                    0,
-                                    terminal_started,
-                                )?
+                                build_session_render_store(&session.lock(), 0)?
                             } else {
                                 Default::default()
                             };

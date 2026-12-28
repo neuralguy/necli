@@ -10,11 +10,17 @@ pub fn editor_command_with(configured: Option<String>, windows: bool) -> String 
 }
 
 pub async fn open_in_editor(path: &Path) -> Result<(), String> {
-    tokio::process::Command::new(editor_command())
+    let editor = editor_command();
+    let status = tokio::process::Command::new(&editor)
         .arg(path)
         .kill_on_drop(true)
         .status()
         .await
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+        .map_err(|error| format!("{editor}: {error}"))?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{editor}: {status}"))
+    }
 }

@@ -49,14 +49,23 @@ pub fn _background_notification_message(
     notification: &BackgroundTaskNotification,
     cache: &dyn ResultCachePort,
 ) -> Result<HumanMessage, String> {
+    if matches!(notification.status.as_str(), "completed" | "failed") {
+        if let Some((_, summary)) =
+            crate::tools::shell_output::compact(&notification.output, notification.exit_code)
+        {
+            return runtime_user_message(
+                "background_task",
+                &format!("Task: {}\n{summary}", notification.task_id),
+            );
+        }
+    }
     let output_ref = cache.store(&notification.output);
     let offset = notification
         .output
         .char_indices()
         .rev()
         .nth(4095)
-        .map(|p| p.0)
-        .unwrap_or(0);
+        .map_or(0, |p| p.0);
     let preview = &notification.output[offset..];
     let content = format_runtime_event(
         "background_task",

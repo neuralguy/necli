@@ -1,6 +1,6 @@
 use super::{
     event_mirror::{format_task_status, task_status_header, task_tool_entry, tr},
-    rich_format::Answer,
+    rich_format::{without_infographics, Answer},
 };
 use crate::{
     application::{
@@ -53,7 +53,7 @@ pub fn _archived_task(
         match message.role.as_str() {
             "assistant" => {
                 requests += 1;
-                intermediate_text = message.content()?.trim().into();
+                intermediate_text = without_infographics(&message.content()?).trim().into();
                 if message.intermediate && !intermediate_text.is_empty() {
                     agent_messages
                         .entry(tools.len())
@@ -202,7 +202,7 @@ pub fn _archived_task(
         has_log: !tools.is_empty() || !agent_messages.is_empty(),
         tools,
         answer: Answer {
-            text: answer.trim().into(),
+            text: without_infographics(answer).trim().into(),
             cancelled: false,
         },
         session_id: session_id.into(),

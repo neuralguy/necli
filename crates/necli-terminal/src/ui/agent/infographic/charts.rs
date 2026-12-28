@@ -51,15 +51,15 @@ fn label(n: f64, step: Option<f64>) -> String {
     }
 }
 
-fn bar(fraction: f64, width: usize, role: &str) -> Vec<Span<'static>> {
+fn bar(fraction: f64, width: usize, role: &str, track: &str) -> [Span<'static>; 2] {
     let units = (fraction.clamp(0.0, 1.0) * width as f64 * 8.0).round() as usize;
     let mut filled = "█".repeat(units / 8);
     if !units.is_multiple_of(8) {
         filled.push([' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉'][units % 8]);
     }
-    vec![
+    [
         Span::styled(filled, style(role)),
-        Span::styled("░".repeat(width - units.div_ceil(8)), style("muted")),
+        Span::styled(track.repeat(width - units.div_ceil(8)), style("muted")),
     ]
 }
 
@@ -82,8 +82,8 @@ fn bars(labels: &[String], values: &[f64], width: usize) -> Option<Lines> {
             style("fg_primary"),
         );
         if space > 0 {
-            line.spans
-                .extend(bar(if max > 0.0 { n / max } else { 0.0 }, space, "info"));
+            let fraction = if max > 0.0 { n / max } else { 0.0 };
+            line.spans.extend(bar(fraction, space, "info", " "));
         }
         line.push_span(Span::styled(
             format!(" {amount:>digits$}"),
@@ -226,8 +226,13 @@ fn plot(
     }
     let mut bits = vec![vec![0u8; cells]; height];
     let x_end = (cells * 2 - 1) as f64;
+    let shifts = if kind == "area" {
+        [[0, 0, 2, 2], [1, 1, 3, 3]]
+    } else {
+        [[0, 1, 2, 6], [3, 4, 5, 7]]
+    };
     let mut dot = |x: usize, y: usize| {
-        let shift = [[0, 1, 2, 6], [3, 4, 5, 7]][x % 2][y % 4];
+        let shift = shifts[x % 2][y % 4];
         bits[y / 4][x / 2] |= 1 << shift;
     };
     let mut prev = (0usize, y_pos(values[0]));
@@ -271,7 +276,13 @@ fn plot(
     for (i, (row, tick)) in bits.into_iter().zip(ticks).enumerate() {
         let points: String = row
             .into_iter()
-            .filter_map(|b| char::from_u32(0x2800 + b as u32))
+            .map(|b| match b {
+                _ if kind == "area" => [
+                    ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
+                ][b as usize],
+                0 => ' ',
+                _ => char::from_u32(0x2800 + u32::from(b)).unwrap(),
+            })
             .collect();
         let paint = gradient(i as f64 / (height - 1).max(1) as f64, top, bottom);
         rows.push(Line::from(vec![
@@ -340,7 +351,7 @@ impl Layout<'_> {
                 if !node.props.contains_key("width") {
                     size = size.min(self.bar_width);
                 }
-                line.spans.extend(bar(fraction, size, role));
+                line.spans.extend(bar(fraction, size, role, "─"));
                 line.push_span(Span::styled(percent, strong(role)));
                 return Some(vec![line]);
             }

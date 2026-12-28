@@ -157,6 +157,18 @@ impl BackgroundTaskView {
         if job.status == "running" || (!job.deliver_result && job.status != "cancelled") {
             return Ok(());
         }
+        if super::minimal::enabled(self.settings.as_ref()) {
+            if job.status != "done" {
+                super::plan_view::print_block(
+                    projection,
+                    vec![ratatui::text::Line::raw(format!(
+                        "Background command: {}",
+                        job.status
+                    ))],
+                );
+            }
+            return Ok(());
+        }
         let result = ToolResult {
             name: "shell".into(),
             status: if job.status == "done" { "ok" } else { "error" }.into(),
