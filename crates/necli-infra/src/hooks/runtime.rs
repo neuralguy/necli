@@ -1,9 +1,11 @@
-use super::{runner::run_hooks, schema::HookOutcome};
+use super::{runner::run_hooks_until, schema::HookOutcome};
 use crate::core::{models::primitives::JsonMap, ports::hooks::HookPort};
 use serde_json::json;
-use std::path::Path;
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RuntimeHooks;
+use std::{path::Path, sync::Arc};
+#[derive(Clone, Default)]
+pub struct RuntimeHooks {
+    pub cancelled: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+}
 impl RuntimeHooks {
     pub fn run_with(
         &self,
@@ -19,6 +21,8 @@ impl RuntimeHooks {
 }
 impl HookPort for RuntimeHooks {
     fn run(&self, event: &str, payload: JsonMap, working_directory: &Path) -> JsonMap {
-        self.run_with(event, payload, working_directory, run_hooks)
+        self.run_with(event, payload, working_directory, |event, payload, dir| {
+            run_hooks_until(event, payload, dir, self.cancelled.as_deref())
+        })
     }
 }

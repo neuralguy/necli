@@ -6,7 +6,7 @@ One executable offers four interfaces. They differ in input, approvals and deliv
 
 1. `crates/necli/src/main.rs` passes `NativeComposition` to `runtime::main`. On return it cleans up unpacked resources and exits with the returned status.
 2. The CLI parses a command. `cli` opens a conversation, `tg` accepts bot messages, `run` handles one task, and `serve` listens for HTTP requests.
-3. The composition roots in `bootstrap/` include `terminal_root`, `telegram_root` and `headless_root`. They connect concrete providers, settings and filesystem access to application services.
+3. The CLI connects `terminal_root`, `telegram_root` or `headless_root` in `necli/src/bootstrap/` to `necli-runtime`. The IDE has its own entry point in `necli-ide/src/desktop.rs` and uses the same runtime.
 4. The engine receives an `AgentRunRequest`. The first model response might request a search, the next a read, and a third a test. Interfaces consume events as these operations happen instead of reconstructing them from the final text.
 
 ## layers | Ownership by package
@@ -21,15 +21,18 @@ One executable offers four interfaces. They differ in input, approvals and deliv
 | `necli-tools` | Registry, handlers, MCP, LSP, SDK | Read a new input format |
 | `necli-documents` | DOCX, PPTX, PDF | Preserve a table’s structure during editing |
 | `necli-resources` | Bundled locales, themes and skills | A hint or theme setting |
-| `necli-presentation` | Shared queues and presentation | Markdown conversation export |
-| `necli-terminal` | Input, menus and rendering | A key in the diff viewer |
-| `necli-telegram` | Bot transport, bridge and menus | Attachment delivery to a topic |
+| `necli-runtime` | Engine composition and lifecycle | Built-in tool registration |
+| `necli-presentation` | Command workflows, menu data and queues | Markdown conversation export |
+| `necli-terminal` | Input, widgets and rendering | A key in the diff viewer |
+| `necli-ide` | Desktop composition and web UI | A desktop command handler |
+| `necli-telegram-bridge` | Bot transport, pool and menus | Attachment delivery to a topic |
+| `necli-telegram` | Standalone Telegram client | Standalone session startup |
 
 ## ports | Why the engine does not depend on the terminal
 
 `necli-application` depends on `necli-core`, not concrete adapters. `ModelGateway` opens a `ModelConversation`, `ToolCatalog` supplies descriptors, `ToolExecutor` runs calls, `PermissionPolicy` decides and `SessionRepository` handles persistence. Composition selects the implementation of each port.
 
-The packages are not all independent. The terminal connects the Telegram bridge. Both clients use `necli-presentation` and `necli-tools`. Inspect direct dependencies with `cargo tree --locked -p necli-terminal --depth 1`. The source map links packages to files and type declarations.
+The CLI and IDE are independent executables. Both share `necli-runtime`, `necli-presentation` and the embeddable `necli-telegram-bridge`. Inspect the desktop dependency graph with `cargo tree --locked -p necli-ide --edges normal,build`. The source map links packages to files and type declarations.
 
 ## boundaries | Where to fix a problem
 
@@ -104,7 +107,7 @@ A descriptor shown to the model is not a grant of permission. Execution checks a
 
 ## catalog | Registration and dispatch
 
-`bootstrap/tool_registry.rs` creates built-in registrations. A `RegisteredTool` connects a descriptor, handler and permission assessment. `RegistryToolCatalog` projects available entries according to mode, disabled tools and restrictions. MCP discovery tracks pending and revealed entries.
+`necli-runtime/src/tool_registry.rs` creates built-in registrations. A `RegisteredTool` connects a descriptor, handler and permission assessment. `RegistryToolCatalog` projects available entries according to mode, disabled tools and restrictions. MCP discovery tracks pending and revealed entries.
 
 `RegistryToolExecutor` distinguishes unknown tools, disabled tools, incompatible modes and unrestricted filesystem requirements. If a tool is absent, check catalog and mode first. If a call appears without a result, examine the executor and recorded events.
 
@@ -181,7 +184,7 @@ The workspace contains the project. The profile stores settings, access and hist
 
 `/autoprune` controls read deduplication, tool output folding and older context compaction. `/compress` summarizes context for the model. Replay, statistics and branching retain full history. A `history.json` search result is a virtual path, not necessarily a physical file.
 
-Pin important sessions. Startup cleanup retains pinned sessions and the 100 most recent, but can remove other sessions older than 14 days. `/stats 7` uses rolling days. `/insights` generates a local HTML report. Estimated costs do not replace the provider bill.
+Pin important sessions. Startup cleanup retains pinned sessions and the 100 most recent, but can remove other sessions older than 14 days. `/stats` opens the session overview. Use **1–4** for overview, turns, models and history. **S** sorts turns. `/stats 7` uses rolling days. In history, **P** changes the period and **G** switches between cost, tokens and turns. In Telegram, choose **Statistics** under `/status`. `/insights` generates a local HTML report. Estimated costs do not replace the provider bill.
 
 ## recovery | Recovery and migration
 
@@ -196,7 +199,7 @@ Terminal, Telegram, batch and HTTP share services but deliver events and handle 
 
 ## terminal | Terminal and themes
 
-Input and menus live in `necli-terminal/src/commands`, rendering and bindings in `ui`. Custom keys apply to the main prompt. Menus have their own rules. For example **Tab** changes mode at the prompt but expands an approval preview.
+Shared commands and menu data live in `necli-presentation/src/commands`. Terminal widgets, input and bindings live in `necli-terminal/src/commands` and `ui`. Custom keys apply to the main prompt. Menus have their own rules. For example **Tab** changes mode at the prompt but expands an approval preview.
 
 Use `/ui` to preview a theme. **Enter** applies it, **Esc** cancels. Local `ui.toml` overrides survive theme changes. Edit keys inside existing sections instead of adding duplicate sections.
 
@@ -206,7 +209,7 @@ Use `/ui` to preview a theme. **Enter** applies it, **Esc** cancels. Local `ui.t
 
 ## bot | Telegram bridge
 
-Each bot in the pool is owned by one running instance. Updates, callbacks, menu state and attachment delivery live in separate modules of `necli-telegram`. Text fragments from one sender in the same topic are joined 500 ms after the last fragment. Commands and buttons are handled separately.
+Each bot in the pool is owned by one running instance. Updates, callbacks, menu state and attachment delivery live in separate modules of `necli-telegram-bridge`. Text fragments from one sender in the same topic are joined 500 ms after the last fragment. Commands and buttons are handled separately.
 
 Check bot ownership in `/tg`, then the authorized chat and topic. For a request sent from Telegram, look for pending approvals and polls in chat. Desktop access through `/control` requires a connected terminal.
 
@@ -239,14 +242,14 @@ Identify the owner of the behavior, input contract, observable outcome and failu
 
 1. Define inputs in the `ToolDescriptor` schema. Choose category, policy, modes, roles and effect. Define what the user will see for approval.
 2. Implement the handler in `necli-tools`. Leave structural checks to `arg_validation`. Check runtime conditions in the handler. Respect workspace and sandbox for paths.
-3. Register `RegisteredTool` in `bootstrap/tool_registry.rs` and connect runtime dependencies. Check visibility in Agent and Planning.
+3. Register `RegisteredTool` in `necli-runtime/src/tool_registry.rs` and connect runtime dependencies. Check visibility in Agent and Planning.
 4. Exercise success, invalid input, denial, paths outside allowed roots, cancellation and result presentation. A nonzero tool result and an infrastructure failure are different outcomes.
 
 ## frontend | Adding a command or frontend
 
 For terminal commands, inspect `commands/definitions/catalog.rs`: name, category, hint, handler and flags. Composition connects the actual action. Update both locales and interactive help. Check input, cancellation, return to menu and errors without losing selection.
 
-For a separate frontend convert input into application requests and consume events. Put shared output in `necli-presentation` and transport in the adapter. Connect it in `bootstrap/`. Do not branch on frontend names in the agent loop.
+For a separate frontend convert input into application requests and consume events. Put shared output in `necli-presentation` and transport in the adapter. Connect it to `necli-runtime` in its own executable. Do not branch on frontend names in the agent loop.
 
 ## integrations | MCP, LSP and skills
 
@@ -256,7 +259,7 @@ LSP supplies code diagnostics. Install the relevant language server separately a
 
 ## office | Document processing
 
-`necli-tools/src/tools/files` handles tool parameters and delegates to `necli-documents`. DOCX separates parsing, text edits, tables, charts and serialization. Refresh block IDs after structural changes. PPTX operations and rendering are separate from PDF export. PDF creation, forms, pages and rendering each have their own module.
+`necli-tools/src/tools/files` handles tool parameters and delegates to `necli-documents`. DOCX separates parsing, text edits, tables, charts and serialization. Refresh block IDs after structural changes. PPTX operations and rendering are separate from PDF export. PDF extraction, rendering and editing share visible page geometry. Manual and flow layout use the same font shaping and measurements. Page assembly remaps navigation. Redaction builds a separate document from raster pixels
 
 For a regression, make a minimal document, apply one edit, reopen the result and compare the affected object. Also check a neighboring unchanged object and preview the page. A valid package does not guarantee text fits on a slide.
 

@@ -28,18 +28,7 @@ use std::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 
-/// Scoped counterpart of the terminal busy context manager. No task is
-/// spawned: the shared shell ticker owns the spinner until this guard drops.
-pub(crate) struct Busy<'a>(&'a dyn super::definitions::contracts::CommandUi);
-impl Drop for Busy<'_> {
-    fn drop(&mut self) {
-        self.0.dynamic_line("busy", None);
-    }
-}
-pub(crate) fn busy(ui: &dyn super::definitions::contracts::CommandUi, label: String) -> Busy<'_> {
-    ui.dynamic_line("busy", Some(label));
-    Busy(ui)
-}
+pub(crate) use super::maintenance_tasks::busy;
 pub(crate) fn busy_frame(
     label: &str,
     settings: &dyn SettingsPort,

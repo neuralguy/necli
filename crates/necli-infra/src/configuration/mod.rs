@@ -2,6 +2,10 @@ pub use super::persistence::settings_store::{get, set_value, BASE_DIR};
 use serde_json::Value;
 use std::{path::PathBuf, sync::LazyLock};
 
+pub type ConfiguredIntegrationService<R> = parking_lot::Mutex<
+    necli_application::integrations::service::IntegrationService<R, mcp::McpConfig, lsp::LspConfig>,
+>;
+
 pub static SESSIONS_DIR: LazyLock<PathBuf> = LazyLock::new(|| BASE_DIR.join("sessions"));
 
 pub fn get_active_api() -> String {

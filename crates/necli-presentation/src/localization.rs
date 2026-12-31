@@ -1,4 +1,6 @@
-use crate::core::{json_parser::parse_float, model_mapper::value_text, ports::settings::SettingsPort};
+use crate::core::{
+    json_parser::parse_float, model_mapper::value_text, ports::settings::SettingsPort,
+};
 use crate::resources::bundle::locales::{EN, RU};
 use regex::{Captures, Regex};
 use serde_json::{Map, Value};
@@ -211,7 +213,7 @@ pub fn format_duration_value(
 
 /// Read the current interface language through composition-owned settings.
 pub struct Localization<'a> {
-    settings: &'a dyn SettingsPort,
+    pub(crate) settings: &'a dyn SettingsPort,
 }
 
 impl<'a> Localization<'a> {

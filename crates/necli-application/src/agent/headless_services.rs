@@ -1,8 +1,8 @@
 use super::{
     context::{AgentContext, SharedContext},
     lifecycle_operations::{
-        clean_for_save, collect_image_paths, dedupe_tool_calls, emit_autoprune_statuses,
-        fire_stop_hooks, partition_background_results, prepare_interactive_system_prompt,
+        collect_image_paths, emit_autoprune_statuses, fire_stop_hooks,
+        partition_background_results, prepare_interactive_system_prompt,
     },
     loop_kernel::{
         finish_text, has_work_calls, ConversationPort, LoopError, LoopOutcome, LoopPolicy,
@@ -12,7 +12,6 @@ use super::{
     messages::{_build_result_extras, build_structured_tool_results},
     model_request::{CanonicalModelRequestAdapter, DeliveryCallback, DeliveryEvent},
     requests::AgentRunRequest,
-    sanitizer::sanitize_response,
     turn::{mark_model_request, mark_response_processing, mark_tool_execution},
     working::{background_work_pending, begin_background_wait, wait_for_background},
 };
@@ -22,9 +21,10 @@ use crate::{
             FINISH_REQUIRED_CONTINUATION, OUTPUT_LIMIT_CONTINUATION, REASONING_LIMIT_CONTINUATION,
         },
         sessions::service::SharedSession,
+        tools::tool_calls::tool_call_identity,
     },
     core::{
-        model_mapper::{content_to_text, value_text, truthy},
+        model_mapper::{content_to_text, truthy, value_text},
         models::{
             agent::{TokenUsage, TurnResult, TurnState},
             agent_events::RoundProgressEvent,
@@ -42,7 +42,7 @@ use crate::{
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 #[derive(Default)]
 pub struct CallbackDelivery;
@@ -192,11 +192,10 @@ impl HeadlessTurnState {
             state: Mutex::default(),
         }
     }
-    pub fn complete(&self, text: &str) -> bool {
-        let final_text = clean_for_save(text).trim().to_owned();
+    pub fn complete(&self, text: &str) -> LoopResult<bool> {
         let count = self.state.lock().stop_hook_count;
         let (blocked, continuation) =
-            fire_stop_hooks(&final_text, &self.context, self.hooks.as_ref(), count);
+            fire_stop_hooks(text, &self.context, self.hooks.as_ref(), count);
         let sink = self.context.lock().event_handler.clone();
         if blocked && count < 3 {
             self.state.lock().stop_hook_count += 1;
@@ -212,20 +211,16 @@ impl HeadlessTurnState {
                 }
                 .into(),
             );
-            return true;
+            return Ok(true);
         }
         if blocked {
-            sink.emit(
-                &RoundProgressEvent {
-                    kind: "finish".into(),
-                    detail: "stop_hook_limit".into(),
-                    ..Default::default()
-                }
-                .into(),
+            return Err(format!(
+                "Stop hook still blocked completion after three retries: {continuation}"
             )
+            .into());
         }
-        self.state.lock().finished = final_text;
-        false
+        self.state.lock().finished = text.to_owned();
+        Ok(false)
     }
     pub fn next_request(
         &self,
@@ -288,7 +283,11 @@ impl Continuation for HeadlessTurnState {
         };
         Ok(TurnResult {
             text: state.finished.clone(),
-            state: TurnState::COMPLETED,
+            state: if outcome.stop_reason == "fatal_tool" {
+                TurnState::FAILED
+            } else {
+                TurnState::COMPLETED
+            },
             usage,
             tool_results: state.results.clone(),
             ..Default::default()
@@ -303,8 +302,6 @@ impl LoopPolicy for HeadlessTurnState {
     }
     fn should_continue(&self, response: &AIMessage, calls: &mut Vec<ToolCall>) -> LoopResult<bool> {
         mark_response_processing()?;
-        let text = sanitize_response(&content_to_text(&response.content));
-        *calls = dedupe_tool_calls(std::mem::take(calls));
         if !calls.is_empty() {
             let catalog = self
                 .context
@@ -315,12 +312,15 @@ impl LoopPolicy for HeadlessTurnState {
             let work = has_work_calls(calls, catalog.as_ref());
             let mut state = self.state.lock();
             state.auto_continue_count = 0;
-            state.finish_retries = 0;
+            if !calls.iter().any(|call| call.tool_name == "finish") {
+                state.finish_retries = 0;
+            }
             if work {
                 state.stop_hook_count = 0
             }
             return Ok(true);
         }
+        let text = content_to_text(&response.content);
         let meta = &response.response_metadata;
         let hit_limit = matches!(
             metadata_text(meta, "finish_reason").to_lowercase().as_str(),
@@ -378,7 +378,7 @@ impl LoopPolicy for HeadlessTurnState {
                     .record_tool_results(self.model.canonical_request().tool_results);
                 return Ok(Some(LoopStop::new("waiting_background")));
             }
-            if !self.complete(&text) {
+            if !self.complete(&text)? {
                 self.conversation
                     .record_tool_results(self.model.canonical_request().tool_results);
                 response.content = self.state.lock().finished.clone().into();
@@ -393,8 +393,51 @@ impl ToolExecutionPort for HeadlessTurnState {
         Box::pin(async move {
             mark_tool_execution()?;
             let sink = self.context.lock().event_handler.clone();
-            let mut results =
-                (self.execute_batch)(calls.to_vec(), sink, self.context.clone()).await?;
+            let mut first = HashMap::new();
+            let mut unique = Vec::new();
+            let mut duplicates = Vec::new();
+            for call in calls {
+                match first.entry(tool_call_identity(call)) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(&call.id);
+                        unique.push(call.clone());
+                    }
+                    std::collections::hash_map::Entry::Occupied(entry) => {
+                        duplicates.push(JsonMap::from_iter([
+                            ("name".into(), call.tool_name.clone().into()),
+                            ("source_call_id".into(), call.id.clone().into()),
+                            (
+                                "output".into(),
+                                format!("Duplicate call skipped. See result for {}", entry.get())
+                                    .into(),
+                            ),
+                        ]));
+                    }
+                }
+            }
+            let mut results = (self.execute_batch)(unique, sink, self.context.clone()).await?;
+            if let Some(failed) = results.iter().find(|r| r.status == "error" && !r.fatal) {
+                let error = format!("{}: {}", failed.name, failed.output);
+                if results.iter().any(|r| r.name == "finish") {
+                    let mut state = self.state.lock();
+                    if state.finish_retries >= 3 {
+                        return Err(error.into());
+                    }
+                    state.finish_retries += 1;
+                    state.finished.clear();
+                    for result in results
+                        .iter_mut()
+                        .filter(|r| r.name == "finish" && r.status == "ok")
+                    {
+                        result.status = "error".into();
+                        result.exit_code = 1;
+                        result.output =
+                            "Finish deferred. Review the failed tool result before finishing"
+                                .into();
+                        result.model_output = None;
+                    }
+                }
+            }
             let images = collect_image_paths(&results);
             let mut notice = String::new();
             let mut notifications = vec![];
@@ -417,12 +460,13 @@ impl ToolExecutionPort for HeadlessTurnState {
                 extras.push_str(&notice)
             }
             let iteration = self.state.lock().iteration;
-            let structured = build_structured_tool_results(
+            let mut structured = build_structured_tool_results(
                 &mut results,
                 calls,
                 iteration,
                 &self.context.lock(),
             )?;
+            structured.extend(duplicates);
             self.next_request("", images, structured, Some(extras), notifications);
             self.context.lock().step_tracker.reset();
             self.state.lock().results = results.clone();
@@ -432,9 +476,9 @@ impl ToolExecutionPort for HeadlessTurnState {
 }
 impl ConversationPort for HeadlessTurnState {
     fn append_assistant(&self, response: &AIMessage) -> LoopResult<()> {
-        let text = clean_for_save(&sanitize_response(&content_to_text(&response.content)));
+        let text = content_to_text(&response.content);
         if !text.trim().is_empty() {
-            self.state.lock().finished = text.trim().to_owned()
+            self.state.lock().finished = text
         }
         Ok(())
     }

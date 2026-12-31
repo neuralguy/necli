@@ -6,13 +6,15 @@ use super::{
     history_mapper::{
         _pending_native_tool_calls, build_native_tool_messages, close_pending_native_tool_calls,
     },
-    model_images::{_build_multimodal_content, replace_images_with_text},
+    model_images::{
+        replace_images_with_text, retain_available_images, ImageDescription, IMAGE_DELETED,
+    },
     prompts::runtime_events::{
         event_user_message, format_runtime_event, is_runtime_event, runtime_user_message,
     },
 };
 use crate::core::{
-    model_mapper::{map_model_message, map_token_usage, value_text, truthy},
+    model_mapper::{map_model_message, map_token_usage, truthy, value_text},
     models::{
         agent::ModelSelection,
         background::BackgroundTaskNotification,
@@ -118,7 +120,7 @@ pub type PruneOptionsFactory =
     Arc<dyn Fn(&ModelCapabilities) -> Option<PruneOptions> + Send + Sync>;
 pub type Sanitizer = Arc<dyn Fn(&str) -> String + Send + Sync>;
 pub type DescribeImages =
-    Arc<dyn Fn(Vec<PathBuf>) -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
+    Arc<dyn Fn(Vec<PathBuf>) -> BoxFuture<'static, Result<ImageDescription, String>> + Send + Sync>;
 pub type ChunkCallback<T> = Arc<dyn Fn(T) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
 pub fn sync_callback<T: Send + 'static>(
     callback: impl Fn(T) + Send + Sync + 'static,
@@ -247,8 +249,29 @@ fn object(value: Value) -> JsonMap {
     };
     map
 }
-fn description_block(description: &str) -> String {
-    format!("<image_descriptions>\n{description}\n</image_descriptions>")
+fn description_block(
+    session: &SharedApiSession,
+    paths: &[PathBuf],
+    description: ImageDescription,
+) -> String {
+    let mut blocks = vec![IMAGE_DELETED.to_owned(); description.deleted.len()];
+    if !description.text.is_empty() {
+        blocks.push(format!(
+            "<image_descriptions>\n{}\n</image_descriptions>",
+            description.text
+        ));
+    }
+    let mut s = session.lock();
+    for path in paths {
+        let value = if description.deleted.contains(path) {
+            IMAGE_DELETED.to_owned()
+        } else {
+            description.text.clone()
+        };
+        s.image_description_cache
+            .insert(path.to_string_lossy().into_owned(), value);
+    }
+    blocks.join("\n")
 }
 fn join_text(text: &str, description: &str) -> String {
     [text, description]
@@ -268,8 +291,10 @@ fn image_message(parts: Vec<Value>, paths: &[PathBuf], synthetic: bool) -> BaseM
         msg.additional_kwargs
             .insert("synthetic".into(), true.into());
     }
-    msg.additional_kwargs
-        .insert("image_paths".into(), json!(paths));
+    if !paths.is_empty() {
+        msg.additional_kwargs
+            .insert("image_paths".into(), json!(paths));
+    }
     msg.into()
 }
 fn normalize_path(path: &Path) -> PathBuf {
@@ -407,17 +432,13 @@ impl ModelInvocationService {
             let images = serde_json::from_value::<Vec<PathBuf>>(paths.clone())
                 .map_err(|e| format!("ValueError: {e}"))?;
             let description = describe(images.clone()).await?;
-            let block = description_block(&description);
+            let block = description_block(&self.session, &images, description);
             replace_images_with_text(std::slice::from_mut(&mut messages[i]), &block);
             let mut s = self.session.lock();
             for history in &mut s.messages {
                 if history.additional_kwargs.get("image_paths") == Some(&paths) {
                     replace_images_with_text(std::slice::from_mut(history), &block);
                 }
-            }
-            for path in images {
-                s.image_description_cache
-                    .insert(path.to_string_lossy().into_owned(), description.clone());
             }
         }
         Ok(())
@@ -451,17 +472,12 @@ impl ModelInvocationService {
         })?;
         emit(diagnostics,"info","api.request.start","",json!({"provider":provider,"model":model,"request":request_id,"preview":text.chars().take(2000).collect::<String>()}).as_object());
         options.images = options.images.iter().map(|p| normalize_path(p)).collect();
-        let images = &options.images;
+        let images = &mut options.images;
         let mut description = String::new();
         if !images.is_empty() && self.image_mode == "all" {
             if let Some(describe) = &self.describe_images {
                 let value = describe(images.clone()).await?;
-                description = description_block(&value);
-                let mut s = self.session.lock();
-                for path in images {
-                    s.image_description_cache
-                        .insert(path.to_string_lossy().into_owned(), value.clone());
-                }
+                description = description_block(&self.session, images, value);
             }
         }
         let mut messages = self.session.lock().messages.clone();
@@ -479,7 +495,20 @@ impl ModelInvocationService {
             .iter()
             .map(|n| _background_notification_message(n, cache.as_ref()).map(BaseMessage::from))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut image_parts = vec![];
+        let image_parts = if !images.is_empty() && description.is_empty() {
+            let parts = (self.read_images)(images)?;
+            let deleted = retain_available_images(images, &parts);
+            if !deleted.is_empty() {
+                let mut s = self.session.lock();
+                for path in deleted {
+                    s.image_description_cache
+                        .insert(path.to_string_lossy().into_owned(), IMAGE_DELETED.into());
+                }
+            }
+            parts
+        } else {
+            Vec::new()
+        };
         let history_start = messages.len();
         let with_tools = !pending.is_empty() && options.tool_results.is_some();
         let history_end;
@@ -496,12 +525,8 @@ impl ModelInvocationService {
                     .additional_kwargs
                     .insert("synthetic".into(), true.into());
                 messages.push(image.into());
-            } else if !images.is_empty() {
-                image_parts =
-                    _build_multimodal_content("", images, |paths| (self.read_images)(paths))?;
-                if contains_image(&image_parts) {
-                    messages.push(image_message(image_parts.clone(), images, true));
-                }
+            } else if !image_parts.is_empty() {
+                messages.push(image_message(image_parts.clone(), images, true));
             }
             history_end = messages.len();
         } else if options.tool_results.as_ref().is_some_and(|r| !r.is_empty()) {
@@ -511,10 +536,12 @@ impl ModelInvocationService {
             history_end = messages.len();
             if !description.is_empty() {
                 messages.push(HumanMessage::new(join_text(text, &description)).into());
-            } else if !images.is_empty() {
-                image_parts =
-                    _build_multimodal_content(text, images, |paths| (self.read_images)(paths))?;
-                messages.push(image_message(image_parts.clone(), images, false));
+            } else if !image_parts.is_empty() {
+                let mut parts = image_parts.clone();
+                if !text.is_empty() {
+                    parts.insert(0, json!({"type":"text","text":text}));
+                }
+                messages.push(image_message(parts, images, false));
             } else if !text.trim().is_empty() {
                 let user = if is_runtime_event(text) {
                     event_user_message(text)?
@@ -544,11 +571,8 @@ impl ModelInvocationService {
                 if !description.is_empty() {
                     history_text = join_text(&history_text, &description);
                 }
-                if contains_image(&image_parts) {
-                    let mut parts = image_parts
-                        .into_iter()
-                        .filter(|p| p["type"] != "text")
-                        .collect::<Vec<_>>();
+                if !image_parts.is_empty() {
+                    let mut parts = image_parts;
                     if !history_text.is_empty() {
                         parts.insert(0, json!({"type":"text","text":history_text}));
                     }

@@ -82,13 +82,17 @@ pub fn read_section_settings(parsed: &ParsedDoc) -> JsonMap {
     )
 }
 pub fn section_text_width(xml: &str) -> i64 {
+    section_text_area(xml).0
+}
+pub(super) fn section_text_area(xml: &str) -> (i64, i64) {
     let s = section_settings_from_xml(xml);
     let num = |key: &str| s[key].as_i64().unwrap_or(0) as i128;
     let columns = num("columns").max(1);
     let width = num("pageWidth") - num("marginLeft") - num("marginRight") - num("gutter");
-    (width - (columns - 1) * num("colSpace"))
-        .div_euclid(columns)
-        .clamp(i64::MIN as i128, i64::MAX as i128) as i64
+    let width = (width - (columns - 1) * num("colSpace")).div_euclid(columns);
+    let height = num("pageHeight") - num("marginTop").abs() - num("marginBottom").abs();
+    let bounded = |v: i128| v.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+    (bounded(width), bounded(height))
 }
 fn tag_re(name: &str) -> Regex {
     Regex::new(&format!(r"(?s)<w:{name}\b[^>]*?(/>|>.*?</w:{name}>)")).unwrap()
@@ -107,16 +111,7 @@ fn insert_before(xml: &mut String, tag: &str, anchors: &[&str], priority: bool) 
     }
 }
 fn set_attr(xml: &str, key: &str, v: &str) -> Result<String, String> {
-    let mut src = Regex::new(&format!(r#"\s{}="[^"]*""#, regex::escape(key)))
-        .unwrap()
-        .replace_all(xml, "")
-        .into_owned();
-    let mut end = src.find('>').ok_or("malformed section property")?;
-    if src[..end].ends_with('/') {
-        end -= 1
-    }
-    src.insert_str(end, &format!(" {key}=\"{}\"", escape_xml_attr(v)?));
-    Ok(src)
+    super::patch::edit_attr(xml, key, Some(v))
 }
 pub fn apply_page_num_type(
     original: &str,
@@ -189,12 +184,27 @@ pub fn apply_section_settings(original: &str, settings: &JsonMap) -> Result<Stri
         ""
     };
     let size = format!(r#"<w:pgSz w:w="{w}" w:h="{h}"{orient}/>"#);
-    if let Some(m) = tag_re("pgSz").find(&xml) {
-        xml.replace_range(m.range(), &size)
-    } else if let Some(m) = Regex::new(r"<w:sectPr[^>]*>").unwrap().find(&xml) {
-        xml.insert_str(m.end(), &size)
+    let fresh = root(&xml)?.tags().next().is_none();
+    if fresh
+        || ["pageWidth", "pageHeight", "orientation"]
+            .iter()
+            .any(|k| settings.contains_key(*k))
+    {
+        if let Some(n) = root(&xml)?.child("w:pgSz") {
+            let tag = set_attr(n.raw(&xml), "w:w", &w.to_string())?;
+            let tag = set_attr(&tag, "w:h", &h.to_string())?;
+            let tag = super::patch::edit_attr(&tag, "w:orient", landscape.then_some("landscape"))?;
+            xml.replace_range(n.start..n.end, &tag);
+        } else {
+            insert_before(
+                &mut xml,
+                &size,
+                &["pgMar", "pgBorders", "lnNumType", "pgNumType", "cols"],
+                false,
+            );
+        }
     }
-    let mut margins = format!(
+    let margins = format!(
         r#"<w:pgMar w:top="{}" w:right="{}" w:bottom="{}" w:left="{}" w:header="{}" w:footer="{}" w:gutter="{}"/>"#,
         int("marginTop", None)?,
         int("marginRight", None)?,
@@ -204,19 +214,54 @@ pub fn apply_section_settings(original: &str, settings: &JsonMap) -> Result<Stri
         int("footerDist", Some(0))?,
         int("gutter", Some(0))?
     );
-    xml = tag_re("pgBorders").replace_all(&xml, "").into_owned();
-    if cfg["pageBorder"] == true {
-        margins.push_str(r#"<w:pgBorders w:offsetFrom="page">"#);
-        for side in ["top", "left", "bottom", "right"] {
-            margins.push_str(&format!(
-                r#"<w:{side} w:val="single" w:sz="4" w:space="24" w:color="auto"/>"#
-            ))
+    if let Some(border) = settings.get("pageBorder").and_then(Value::as_bool) {
+        if let Some(n) = root(&xml)?.child("w:pgBorders") {
+            if !border
+                || !section_settings_from_xml(&xml)["pageBorder"]
+                    .as_bool()
+                    .unwrap_or(false)
+            {
+                xml.replace_range(n.start..n.end, "");
+            }
         }
-        margins.push_str("</w:pgBorders>");
+        if border && root(&xml)?.child("w:pgBorders").is_none() {
+            let mut borders = String::from(r#"<w:pgBorders w:offsetFrom="page">"#);
+            for side in ["top", "left", "bottom", "right"] {
+                borders.push_str(&format!(
+                    r#"<w:{side} w:val="single" w:sz="4" w:space="24" w:color="auto"/>"#
+                ));
+            }
+            borders.push_str("</w:pgBorders>");
+            insert_before(
+                &mut xml,
+                &borders,
+                &["lnNumType", "pgNumType", "cols", "docGrid"],
+                false,
+            );
+        }
     }
-    if let Some(m) = tag_re("pgMar").find(&xml) {
-        xml.replace_range(m.range(), &margins)
-    } else {
+    let margin_keys = [
+        ("marginTop", "w:top"),
+        ("marginRight", "w:right"),
+        ("marginBottom", "w:bottom"),
+        ("marginLeft", "w:left"),
+        ("headerDist", "w:header"),
+        ("footerDist", "w:footer"),
+        ("gutter", "w:gutter"),
+    ];
+    if let Some(m) = root(&xml)?.child("w:pgMar") {
+        let mut tag = m.raw(&xml).to_owned();
+        for (key, attr) in margin_keys {
+            if settings.contains_key(key) {
+                tag = set_attr(&tag, attr, &int(key, None)?.to_string())?;
+            }
+        }
+        xml.replace_range(m.start..m.end, &tag);
+    } else if fresh
+        || margin_keys
+            .iter()
+            .any(|(key, _)| settings.contains_key(*key))
+    {
         insert_before(
             &mut xml,
             &margins,
@@ -224,37 +269,39 @@ pub fn apply_section_settings(original: &str, settings: &JsonMap) -> Result<Stri
             false,
         )
     }
-    let columns = int("columns", Some(1))?;
-    let space = int("colSpace", Some(0))?;
-    let num = if columns > 1 {
-        format!(" w:num=\"{columns}\"")
-    } else {
-        String::new()
-    };
-    let mut cols = format!(r#"<w:cols{num} w:space="{space}"/>"#);
-    if let Some(m) = tag_re("cols").find(&xml) {
-        if let Ok(n) = root(m.as_str()) {
-            if n.open_end != n.end && n.num("w:num").unwrap_or(1) == columns {
-                cols = set_attr(m.as_str(), "w:space", &space.to_string())?
+    if fresh || settings.contains_key("columns") || settings.contains_key("colSpace") {
+        let columns = int("columns", Some(1))?;
+        let space = int("colSpace", Some(0))?;
+        let num = if columns > 1 {
+            format!(" w:num=\"{columns}\"")
+        } else {
+            String::new()
+        };
+        let mut cols = format!(r#"<w:cols{num} w:space="{space}"/>"#);
+        if let Some(m) = tag_re("cols").find(&xml) {
+            if let Ok(n) = root(m.as_str()) {
+                if n.num("w:num").unwrap_or(1) == columns {
+                    cols = set_attr(m.as_str(), "w:space", &space.to_string())?
+                }
             }
+            xml.replace_range(m.range(), &cols)
+        } else {
+            insert_before(
+                &mut xml,
+                &cols,
+                &[
+                    "formProt",
+                    "vAlign",
+                    "noEndnote",
+                    "titlePg",
+                    "textDirection",
+                    "bidi",
+                    "rtlGutter",
+                    "docGrid",
+                ],
+                false,
+            )
         }
-        xml.replace_range(m.range(), &cols)
-    } else {
-        insert_before(
-            &mut xml,
-            &cols,
-            &[
-                "formProt",
-                "vAlign",
-                "noEndnote",
-                "titlePg",
-                "textDirection",
-                "bidi",
-                "rtlGutter",
-                "docGrid",
-            ],
-            false,
-        )
     }
     let mut optional = |k: &str, tag: &str, anchors: &[&str]| {
         xml = tag_re(k).replace_all(&xml, "").into_owned();

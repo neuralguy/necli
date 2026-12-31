@@ -15,6 +15,8 @@ pub struct RevisionInfo {
 pub struct Run {
     pub text: String,
     pub raw_r_pr: Option<String>,
+    pub hidden: bool,
+    pub move_revision: Option<String>,
     pub style_id: Option<String>,
     pub bold: bool,
     pub italic: bool,
@@ -126,6 +128,7 @@ pub struct Block {
     pub runs: Option<Vec<Run>>,
     pub label: Option<String>,
     pub preview_text: Option<String>,
+    pub drawing_count: Option<usize>,
     pub image_data_url: Option<String>,
     pub image_width_px: Option<i64>,
     pub image_height_px: Option<i64>,
@@ -173,7 +176,7 @@ pub struct ParsedDoc {
     pub extras: JsonMap,
 }
 
-use crate::core::model_mapper::{value_repr, value_text, truthy};
+use crate::core::model_mapper::{truthy, value_repr, value_text};
 pub fn normalize_note_ref(value: &Value) -> Result<Option<JsonMap>, String> {
     if value.is_null() {
         return Ok(None);

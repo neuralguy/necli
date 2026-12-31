@@ -1537,6 +1537,16 @@ impl Shell {
         &mut self,
         updates: &mut mpsc::UnboundedReceiver<ShellUpdate>,
     ) -> io::Result<()> {
+        #[cfg(unix)]
+        let result = {
+            use tokio::signal::unix::{signal, SignalKind};
+            let mut terminate = signal(SignalKind::terminate())?;
+            tokio::select! {
+                result = self.run_inner(updates) => result,
+                _ = terminate.recv() => Ok(()),
+            }
+        };
+        #[cfg(not(unix))]
         let result = self.run_inner(updates).await;
         self.output.cancel_notice();
         self.dictation.close().await;
@@ -1658,9 +1668,19 @@ impl Shell {
                         // welcome panel to make room for a full menu.
                         let mut event = event;
                         for n in 0..128 {
-                            #[cfg(unix)]
-                            if matches!(event, Event::Resize(_, _)) {
+                            if let Event::Resize(width, _) = event {
+                                #[cfg(unix)]
                                 terminal.reanchor_shell()?;
+                                self.status_refresh.notify_one();
+                                if let Some((old_width, previous)) = welcome_tail {
+                                    if let Some(lines) = self.on_welcome_refresh.as_ref().and_then(|render| render(&welcome_meta)) {
+                                        let columns = width.max(1);
+                                        let reflowed = previous.saturating_sub(2).saturating_mul(old_width.div_ceil(columns).saturating_sub(1));
+                                        let painted = lines.iter().map(Line::width).max().unwrap_or_default() as u16;
+                                        welcome_tail = Some((painted, lines.len() as u16));
+                                        terminal.refresh_welcome(previous.saturating_add(reflowed), lines);
+                                    }
+                                }
                             }
                             let printable = matches!(&event, Event::Key(k)
                                 if matches!(k.code, KeyCode::Char(_))
@@ -1746,7 +1766,8 @@ impl Shell {
                     },
                     Some(ShellUpdate::Welcome(lines, metadata))=>{
                         welcome_meta = metadata;
-                        welcome_tail = Some((term_size().0, lines.len() as u16));
+                        let painted = lines.iter().map(Line::width).max().unwrap_or_default() as u16;
+                        welcome_tail = Some((painted, lines.len() as u16));
                         // The original welcome already lives above the Shell
                         // when its first top-level output arrives.
                         terminal.insert_lines(lines)?;
@@ -1761,11 +1782,10 @@ impl Shell {
                         if let Some(info) = telegram {
                             welcome_meta.telegram = info;
                         }
-                        // Never replay over a command result, a restored session,
-                        // or rows reflowed at a different terminal width.
-                        if let Some((width, previous)) = welcome_tail.filter(|(w, _)| *w == term_size().0) {
+                        if let Some((_, previous)) = welcome_tail {
                             if let Some(lines) = self.on_welcome_refresh.as_ref().and_then(|render| render(&welcome_meta)) {
-                                welcome_tail = Some((width, lines.len() as u16));
+                                let painted = lines.iter().map(Line::width).max().unwrap_or_default() as u16;
+                                welcome_tail = Some((painted, lines.len() as u16));
                                 terminal.refresh_welcome(previous, lines);
                                 self.invalidate();
                             }
@@ -1898,7 +1918,9 @@ impl Shell {
                         if !self.output.static_tail_blank {
                             lines.push(Line::default());
                         }
-                        lines.push(Line::styled(format!("Agent error: {error}"), ink));
+                        let label = self.ui.localization().t("status.agent_error", &Default::default()).map_err(io::Error::other)?;
+                        let error = crate::infrastructure::configuration::logger::_redact_sensitive_text(&error);
+                        lines.push(Line::styled(format!("{label}: {error}"), ink));
                         lines.push(Line::default());
                         welcome_tail = None;
                         terminal.insert_lines(lines)?;

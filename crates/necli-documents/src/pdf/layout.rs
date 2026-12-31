@@ -1,510 +1,723 @@
+use super::{
+    preview::{bounds, OcrWord},
+    render::Options,
+    tables,
+};
 use hayro::{
     hayro_interpret::{
         font::{Glyph, GlyphRun},
         hayro_cmap::BfString,
-        DrawProps,
+        DrawMode, DrawProps, Paint,
     },
-    kurbo::{BezPath, PathSeg},
+    kurbo::{Affine, BezPath, PathSeg, Rect, Shape},
 };
-
-type PdfPoint = (f64, f64);
+use regex::{Regex, RegexBuilder};
+use serde_json::{json, Value};
+use std::{collections::HashMap, rc::Rc, sync::LazyLock};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Default)]
 pub(super) struct PdfPage {
-    page_top: f64,
-    glyphs: Vec<PdfGlyph>,
-    runs: usize,
-    metrics: Vec<PdfMetrics>,
-    horizontals: Vec<(f64, f64, f64)>,
-    verticals: Vec<(f64, f64, f64)>,
+    glyphs: Vec<Letter>,
+    fonts: HashMap<u128, Rc<Font>>,
+    edges: tables::Edges,
+    hidden: bool,
+    missing: usize,
+    clipped: usize,
+    limited: bool,
+    last_fill: Option<(usize, usize, [f64; 6])>,
 }
 
-/// Font boxes are measured in em units. The callback gives the glyph matrix,
-/// not the active font. Track the metrics in the order of the text-show
-/// strings, falling back to Helvetica when a nested form changes this order.
-#[derive(Clone, Copy, PartialEq)]
-struct PdfMetrics(f64, f64);
+#[derive(Clone)]
+struct Font {
+    name: String,
+    ascent: f64,
+    descent: f64,
+    bold: bool,
+    italic: bool,
+}
 
-impl PdfMetrics {
-    const HELVETICA: Self = Self(1.075, -0.299);
+static STANDARD: LazyLock<HashMap<u128, Font>> = LazyLock::new(|| {
+    use hayro_font::{FontCache, FontGlyph, StandardFont::*};
+    let cache = FontCache::new();
+    let settings = hayro::hayro_interpret::InterpreterSettings::default();
+    [
+        (Courier, 0.932, -0.317),
+        (CourierBold, 1.007, -0.393),
+        (CourierOblique, 0.92, -0.317),
+        (CourierBoldOblique, 0.997, -0.393),
+        (Helvetica, 1.075, -0.299),
+        (HelveticaBold, 1.07, -0.307),
+        (HelveticaOblique, 1.07, -0.284),
+        (HelveticaBoldOblique, 1.073, -0.309),
+        (TimesRoman, 1.053, -0.281),
+        (TimesBold, 1.044, -0.341),
+        (TimesItalic, 0.951, -0.27),
+        (TimesBoldItalic, 0.972, -0.324),
+        (Symbol, 1.01, -0.293),
+        (ZapfDingBats, 0.819, -0.144),
+    ]
+    .into_iter()
+    .filter_map(|(standard, ascent, descent)| {
+        let font = cache.standard_font(standard, &settings.font_resolver)?;
+        let code = font.read_code(b"A", 0);
+        let FontGlyph::Outline(glyph) = font.glyph(font.map_code(code), code) else {
+            return None;
+        };
+        let name = standard.postscript_name();
+        Some((
+            glyph.identifier().font_key(),
+            Font {
+                name: name.into(),
+                ascent,
+                descent,
+                bold: name.contains("Bold"),
+                italic: name.contains("Italic") || name.contains("Oblique"),
+            },
+        ))
+    })
+    .collect()
+});
 
-    fn from_font(doc: &lopdf::Document, font: &lopdf::Dictionary) -> Self {
-        // The standard PDF fonts need not supply a font descriptor.
-        let name = font
-            .get_deref(b"BaseFont", doc)
-            .and_then(lopdf::Object::as_name)
-            .unwrap_or_default();
-        match name {
-            b"Helvetica" => Self::HELVETICA,
-            b"Helvetica-Bold" => Self(1.070, -0.307),
-            b"Helvetica-Oblique" => Self(1.070, -0.284),
-            b"Helvetica-BoldOblique" => Self(1.073, -0.309),
-            b"Courier" => Self(0.932, -0.317),
-            b"Courier-Bold" => Self(1.007, -0.393),
-            b"Courier-Oblique" => Self(0.920, -0.317),
-            b"Courier-BoldOblique" => Self(0.997, -0.393),
-            b"Times-Roman" => Self(1.053, -0.281),
-            b"Times-Bold" => Self(1.044, -0.341),
-            b"Times-Italic" => Self(0.951, -0.270),
-            b"Times-BoldItalic" => Self(0.972, -0.324),
-            b"Symbol" => Self(1.010, -0.293),
-            b"ZapfDingbats" => Self(0.819, -0.144),
-            _ => {
-                let metric = |key| {
-                    font.get_deref(b"FontDescriptor", doc)
-                        .and_then(lopdf::Object::as_dict)
-                        .and_then(|d| d.get_deref(key, doc))
-                        .and_then(lopdf::Object::as_float)
-                        .ok()
-                        .map(|n| f64::from(n) / 1000.)
-                };
-                match (metric(b"Ascent"), metric(b"Descent")) {
-                    (Some(a), Some(d)) if a > 0. && d <= 0. && a - d <= 4. => Self(a, d),
-                    _ => Self::HELVETICA,
+impl Font {
+    fn from(g: &Glyph<'_>) -> Self {
+        let data = match g {
+            Glyph::Outline(o) => {
+                let data = o.font_data();
+                if data.is_none() {
+                    if let Some(font) = STANDARD.get(&o.identifier().font_key()) {
+                        return font.clone();
+                    }
                 }
+                data
             }
+            _ => None,
+        };
+        let face = data
+            .as_ref()
+            .and_then(|d| ttf_parser::Face::parse(d.data.as_ref().as_ref(), 0).ok());
+        let name = data
+            .as_ref()
+            .and_then(|d| d.postscript_name.clone())
+            .or_else(|| {
+                face.as_ref().and_then(|f| {
+                    f.names()
+                        .into_iter()
+                        .find(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+                        .and_then(|n| n.to_string())
+                })
+            })
+            .unwrap_or_else(|| {
+                match g {
+                    Glyph::Type3(_) => "Type3",
+                    _ => "Unknown",
+                }
+                .to_owned()
+            });
+        let (ascent, descent) = face
+            .as_ref()
+            .map(|f| {
+                let scale = f64::from(f.units_per_em());
+                (
+                    f64::from(f.ascender()) / scale,
+                    f64::from(f.descender()) / scale,
+                )
+            })
+            .filter(|(a, d)| *a > 0. && *d <= 0. && a - d <= 4.)
+            .unwrap_or((0.93, -0.25));
+        let bold = data
+            .as_ref()
+            .and_then(|d| d.weight)
+            .is_some_and(|w| w >= 600)
+            || face.as_ref().is_some_and(|f| f.is_bold());
+        let italic = data.as_ref().is_some_and(|d| d.is_italic);
+        Self {
+            name,
+            ascent,
+            descent,
+            bold,
+            italic,
         }
     }
 }
 
-struct PdfGlyph {
-    run: usize,
+struct Letter {
+    rect: Rect,
     x: f64,
     y: f64,
-    // Preserve both axes of the text matrix. Projecting each glyph onto
-    // horizontal text first would split rotated words into single letters.
-    advance: PdfPoint,
-    up: PdfPoint,
+    end: f64,
+    angle: i16,
+    size: f64,
     text: String,
+    font: Rc<Font>,
+    color: [u8; 4],
+    hidden: bool,
 }
 
-#[derive(Clone, Copy)]
-struct PdfRect {
-    left: f64,
-    bottom: f64,
-    right: f64,
-    top: f64,
+pub(super) struct Line<'a> {
+    glyphs: Vec<&'a Letter>,
+    pub rect: Rect,
+    pub text: String,
+    pub size: f64,
+    pub angle: i16,
+    pub bold: bool,
+    pub hidden: bool,
+    pub table: Option<usize>,
 }
 
-impl PdfRect {
-    fn include(&mut self, r: Self) {
-        self.left = self.left.min(r.left);
-        self.right = self.right.max(r.right);
-        self.bottom = self.bottom.min(r.bottom);
-        self.top = self.top.max(r.top);
+fn logical(text: &str) -> String {
+    if !text.chars().any(|c| {
+        matches!(
+            unicode_bidi::bidi_class(c),
+            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL
+        )
+    }) {
+        return text.to_owned();
     }
-
-    fn same_line(&self, other: Self) -> bool {
-        (self.top - other.top).abs() <= 3. || (self.bottom - other.bottom).abs() <= 3.
-    }
+    let graphemes: Vec<_> = text.grapheme_indices(true).collect();
+    let info = unicode_bidi::BidiInfo::new(text, None);
+    let levels: Vec<_> = graphemes.iter().map(|(i, _)| info.levels[*i]).collect();
+    unicode_bidi::BidiInfo::reorder_visual(&levels)
+        .into_iter()
+        .map(|i| graphemes[i].1)
+        .collect()
 }
 
-impl PdfGlyph {
-    fn rect(&self, metrics: PdfMetrics) -> PdfRect {
-        let extent = |origin: f64, step: f64, up: f64| {
-            let (asc, desc) = (metrics.0 * up, metrics.1 * up);
-            (
-                origin + step.min(0.) + asc.min(desc),
-                origin + step.max(0.) + asc.max(desc),
-            )
-        };
-        let (left, right) = extent(self.x, self.advance.0, self.up.0);
-        let (bottom, top) = extent(self.y, self.advance.1, self.up.1);
-        PdfRect {
-            left,
-            right,
-            bottom,
-            top,
+fn space(a: &Letter, b: &Letter) -> bool {
+    b.x - a.end > 0.14 * a.size.min(b.size)
+        && !a.text.ends_with(char::is_whitespace)
+        && !b.text.starts_with(char::is_whitespace)
+}
+
+impl<'a> Line<'a> {
+    fn from(glyphs: &[&'a Letter]) -> Option<Self> {
+        let start = glyphs.iter().position(|g| !g.text.trim().is_empty())?;
+        let end = glyphs.iter().rposition(|g| !g.text.trim().is_empty())?;
+        let glyphs = &glyphs[start..=end];
+        let first = glyphs[0];
+        let mut rect = first.rect;
+        let mut text = String::new();
+        let mut prev = first;
+        for &g in glyphs {
+            if space(prev, g) {
+                text.push(' ')
+            }
+            rect = rect.union(g.rect);
+            text.push_str(&g.text);
+            prev = g;
         }
+        Some(Self {
+            rect,
+            text: logical(&text),
+            size: first.size,
+            angle: first.angle,
+            bold: first.font.bold,
+            hidden: first.hidden,
+            glyphs: glyphs.to_vec(),
+            table: None,
+        })
     }
-
-    fn follows(&self, prev: &Self, in_table: bool) -> bool {
-        let scale = self.up.0.hypot(self.up.1);
-        let gap_x = self.x - prev.x - prev.advance.0;
-        let gap_y = self.y - prev.y - prev.advance.1;
-        // A word can span several text-show operations (kerning and font
-        // changes). Split on a physical gap or a change of writing direction.
-        let dot = self.up.0 * prev.up.0 + self.up.1 * prev.up.1;
-        // The table extractor uses a fixed three-point word tolerance,
-        // unlike the page reader's font-relative threshold.
-        let tolerance = if in_table { 3.0 } else { 0.15 * scale };
-        dot >= 0.99 * scale * prev.up.0.hypot(prev.up.1) && gap_x.hypot(gap_y) <= tolerance
+    fn description(&self) -> Value {
+        let mut spans = Vec::new();
+        let mut rest = self.glyphs.as_slice();
+        while let Some(&first) = rest.first() {
+            let n = rest
+                .iter()
+                .take_while(|g| {
+                    Rc::ptr_eq(&g.font, &first.font)
+                        && g.color == first.color
+                        && (g.size - first.size).abs() < 0.01
+                })
+                .count();
+            let group = &rest[..n];
+            let rect = group.iter().fold(first.rect, |r, g| r.union(g.rect));
+            let glyphs: Vec<_> = group
+                .iter()
+                .map(|g| json!({"text":g.text,"bbox":bounds(g.rect)}))
+                .collect();
+            spans.push(json!({"font":first.font.name,"size":first.size as f32,"bold":first.font.bold,"italic":first.font.italic,"rgba":first.color,"bbox":bounds(rect),"glyphs":glyphs}));
+            rest = &rest[n..];
+        }
+        json!({"text":self.text,"angle":self.angle,"bbox":bounds(self.rect),"hidden":self.hidden,"spans":spans})
     }
 }
 
-struct PdfWord {
-    rect: PdfRect,
-    text: String,
+pub(super) struct Query {
+    glyphs: Regex,
+    words: Regex,
+}
+
+impl Query {
+    pub fn new(term: &str) -> Result<Self, String> {
+        let literal = |s: &str| {
+            RegexBuilder::new(&regex::escape(s))
+                .case_insensitive(true)
+                .build()
+                .map_err(|e| e.to_string())
+        };
+        let words = literal(term)?;
+        let visual = logical(term);
+        let glyphs = if visual == term {
+            words.clone()
+        } else {
+            literal(&visual)?
+        };
+        Ok(Self { glyphs, words })
+    }
 }
 
 impl PdfPage {
-    pub(super) fn path(&mut self, path: &BezPath, props: DrawProps<'_>) {
-        for segment in path.segments() {
-            if let PathSeg::Line(line) = segment {
+    pub fn new(hidden: bool) -> Self {
+        Self {
+            hidden,
+            ..Default::default()
+        }
+    }
+    pub fn path(&mut self, path: &BezPath, props: DrawProps<'_>, mode: &DrawMode, clip: Rect) {
+        if matches!(mode, DrawMode::Fill(_)) {
+            let rect = props.transform.transform_rect_bbox(path.bounding_box());
+            if rect.width().min(rect.height()) > 2.5 {
+                return;
+            }
+        }
+        for seg in path.segments() {
+            if let PathSeg::Line(line) = seg {
                 let a = props.transform * line.p0;
                 let b = props.transform * line.p1;
-                self.edge((a.x, a.y), (b.x, b.y));
+                if !self.edges.push(a, b, clip) {
+                    self.limited = true;
+                    break;
+                }
             }
         }
     }
-
-    pub(super) fn glyphs(&mut self, run: &GlyphRun<'_, '_>, props: DrawProps<'_>) {
+    pub fn glyphs(
+        &mut self,
+        run: &GlyphRun<'_, '_>,
+        props: DrawProps<'_>,
+        mode: &DrawMode,
+        hidden: bool,
+        clip: Rect,
+    ) -> bool {
+        if (hidden && !self.hidden) || run.glyphs().is_empty() {
+            return false;
+        }
+        let key = (
+            run.glyphs().as_ptr() as usize,
+            run.glyphs().len(),
+            (props.transform * run.glyphs()[0].transform()).as_coeffs(),
+        );
+        if matches!(mode, DrawMode::Stroke(_)) && self.last_fill.take() == Some(key) {
+            return false;
+        }
+        self.last_fill = matches!(mode, DrawMode::Fill(_)).then_some(key);
+        let color = match &props.paint {
+            Paint::Color(c) => c.to_rgba().to_rgba8(),
+            _ => [0, 0, 0, 255],
+        };
+        let mut visible = false;
         for glyph in run.glyphs() {
+            if self.glyphs.len() >= 100_000 {
+                self.limited = true;
+                break;
+            }
             let text = match glyph.as_unicode() {
                 Some(BfString::Char(c)) => c.to_string(),
                 Some(BfString::String(s)) => s,
-                None => continue,
+                None => {
+                    self.missing += 1;
+                    "�".into()
+                }
             };
-            let advance = match &**glyph {
-                Glyph::Outline(g) => g.advance_width(),
-                Glyph::Type3(g) => g.advance_width(),
+            let (id, advance) = match &**glyph {
+                Glyph::Outline(g) => (g.identifier().font_key(), g.advance_width()),
+                Glyph::Type3(g) => (0, g.advance_width()),
+            };
+            let font = self
+                .fonts
+                .entry(id)
+                .or_insert_with(|| Rc::new(Font::from(glyph)))
+                .clone();
+            let t = props.transform * glyph.transform();
+            let [a, b, c, d, px, py] = t.as_coeffs();
+            let size = 1000. * c.hypot(d);
+            if !(size > 0. && size.is_finite() && t.is_finite()) {
+                continue;
             }
-            .unwrap_or_default() as f64;
-            let [a, b, c, d, x, y] = (props.transform * glyph.transform()).as_coeffs();
-            self.glyphs.push(PdfGlyph {
-                run: self.runs,
-                x,
-                y,
-                advance: (a * advance, b * advance),
-                up: (c * 1000., d * 1000.),
+            let advance = f64::from(advance.unwrap_or(500.));
+            let rect = t.transform_rect_bbox(Rect::new(
+                0.,
+                1000. * font.descent,
+                advance.max(1.),
+                1000. * font.ascent,
+            ));
+            if rect.intersect(clip).area() <= 0. {
+                if !hidden && !text.trim().is_empty() {
+                    self.clipped += 1
+                }
+                continue;
+            }
+            let angle = b.atan2(a);
+            let origin = Affine::rotate(-angle) * hayro::kurbo::Point::new(px, py);
+            visible |= !hidden && !text.trim().is_empty();
+            self.glyphs.push(Letter {
+                rect,
+                x: origin.x,
+                y: origin.y,
+                end: origin.x + a.hypot(b) * advance,
+                angle: angle.to_degrees().round() as i16,
+                size,
                 text,
+                font,
+                color,
+                hidden,
             });
         }
-        self.runs += 1;
+        visible
     }
-
-    fn read_font_metrics(&mut self, doc: &lopdf::Document, id: lopdf::ObjectId) {
-        use std::collections::BTreeMap;
-        let Ok(fonts) = doc.get_page_fonts(id) else {
-            return;
-        };
-        let fonts: BTreeMap<_, _> = fonts
-            .into_iter()
-            .map(|(key, font)| (key, PdfMetrics::from_font(doc, font)))
-            .collect();
-        if fonts.values().all(|m| *m == PdfMetrics::HELVETICA) {
-            return;
-        }
-        let Ok(content) = doc.get_and_decode_page_content(id) else {
-            return;
-        };
-        let mut metrics = Vec::new();
-        let mut current = PdfMetrics::HELVETICA;
-        let mut saved = Vec::new();
-        for op in content.operations {
-            match op.operator.as_str() {
-                "q" => saved.push(current),
-                "Q" => current = saved.pop().unwrap_or(PdfMetrics::HELVETICA),
-                "Tf" => {
-                    current = op
-                        .operands
-                        .first()
-                        .and_then(|name| name.as_name().ok())
-                        .and_then(|key| fonts.get(key))
-                        .copied()
-                        .unwrap_or(PdfMetrics::HELVETICA)
-                }
-                "Tj" | "TJ" | "'" | "\"" => metrics.push(current),
-                _ => {}
-            }
-        }
-        // A form may have its own stream and its own font resources.
-        if metrics.len() == self.runs {
-            self.metrics = metrics
-        }
-    }
-
-    fn edge(&mut self, a: PdfPoint, b: PdfPoint) {
-        if (a.1 - b.1).abs() <= 1.0 && (a.0 - b.0).abs() >= 3.0 {
-            self.horizontals
-                .push(((a.1 + b.1) / 2.0, a.0.min(b.0), a.0.max(b.0)));
-        } else if (a.0 - b.0).abs() <= 1.0 && (a.1 - b.1).abs() >= 3.0 {
-            self.verticals
-                .push(((a.0 + b.0) / 2.0, a.1.min(b.1), a.1.max(b.1)));
-        }
-    }
-
-    fn text(&self, bounds: Option<(f64, f64, f64, f64)>) -> String {
-        let mut words = Vec::<PdfWord>::new();
-        let mut previous: Option<&PdfGlyph> = None;
-        for g in &self.glyphs {
-            let rect = g.rect(
-                self.metrics
-                    .get(g.run)
-                    .copied()
-                    .unwrap_or(PdfMetrics::HELVETICA),
-            );
-            if g.text.trim().is_empty()
-                || bounds.is_some_and(|(left, bottom, right, top)| {
-                    let x = (rect.left + rect.right) * 0.5;
-                    let y = (rect.top + rect.bottom) * 0.5;
-                    !(left <= x && x < right && bottom < y && y <= top)
-                })
-            {
-                previous = None;
-                continue;
-            }
-            if previous.is_some_and(|prev| g.follows(prev, bounds.is_some())) {
-                let word = words.last_mut().expect("previous glyph has a word");
-                word.rect.include(rect);
-                word.text.push_str(&g.text);
-            } else {
-                words.push(PdfWord {
-                    rect,
-                    text: g.text.clone(),
-                });
-            }
-            previous = Some(g);
-        }
-
-        // Word coordinates from MuPDF are single-precision in page space.
-        // Round there before calculating text gaps: tiny errors at a half
-        // line or half space otherwise shift round-to-even by one.
-        if bounds.is_none() {
-            for w in &mut words {
-                let r = &mut w.rect;
-                r.left = f64::from(r.left as f32);
-                r.right = f64::from(r.right as f32);
-                r.top = self.page_top - f64::from((self.page_top - r.top) as f32);
-                r.bottom = self.page_top - f64::from((self.page_top - r.bottom) as f32);
-            }
-        }
-        // MuPDF's sorted text layout first arranges words top-to-bottom in
-        // page coordinates, then orders each line from left to right.
-        let left = words
-            .iter()
-            .map(|w| w.rect.left)
-            .fold(f64::INFINITY, f64::min);
-        words.sort_by(|a, b| {
-            b.rect
-                .bottom
-                .total_cmp(&a.rect.bottom)
-                .then(a.rect.left.total_cmp(&b.rect.left))
+    fn lines(&mut self) -> Vec<Line<'_>> {
+        self.glyphs.sort_by(|a, b| {
+            (a.hidden, a.angle)
+                .cmp(&(b.hidden, b.angle))
+                .then(a.y.total_cmp(&b.y))
+                .then(a.x.total_cmp(&b.x))
         });
         let mut lines = Vec::new();
-        let mut start = 0;
-        while start < words.len() {
-            let mut line = words[start].rect;
-            let mut end = start + 1;
-            while end < words.len() && line.same_line(words[end].rect) {
-                line.include(words[end].rect);
-                end += 1;
-            }
-            words[start..end].sort_by(|a, b| a.rect.left.total_cmp(&b.rect.left));
-            lines.push((line, start..end));
-            start = end;
-        }
-        lines.sort_by(|a, b| b.0.bottom.total_cmp(&a.0.bottom));
-        let mut text = String::new();
-        let mut previous_bottom: Option<f64> = None;
-        for (line, range) in lines {
-            if let Some(bottom) = previous_bottom {
-                let gap = (bottom - line.top) / (line.top - line.bottom).max(0.01);
-                // Table cells are read by pdfplumber, which does not
-                // reconstruct physical indentation or blank lines.
-                let breaks = if bounds.is_some() {
-                    1
-                } else {
-                    (1. + gap.round_ties_even()).clamp(0., 6.) as usize
-                };
-                text.extend(std::iter::repeat_n('\n', breaks));
-            }
-            let mut right = left;
-            for (index, word) in words[range].iter().enumerate() {
-                let gap = word.rect.left - right;
-                let spaces = if bounds.is_some() {
-                    usize::from(index > 0)
-                } else {
-                    let width = (word.rect.right - word.rect.left).max(0.01);
-                    let count = (gap / width * word.text.chars().count() as f64).round_ties_even();
-                    // Bound expansion on malformed files with huge coordinates.
-                    (count as usize).clamp(usize::from(index > 0 && gap > 0.), 4096)
-                };
-                text.extend(std::iter::repeat_n(' ', spaces));
-                text.push_str(&word.text);
-                right = word.rect.right;
-            }
-            previous_bottom = Some(line.bottom);
-        }
-        text.trim().to_owned()
-    }
-
-    fn tables(&self) -> Vec<Vec<Vec<String>>> {
-        use std::collections::{BTreeMap, BTreeSet};
-        const TOLERANCE: f64 = 3.0;
-
-        fn positions(edges: &[(f64, f64, f64)]) -> Vec<f64> {
-            let mut values: Vec<_> = edges.iter().map(|edge| edge.0).collect();
-            values.sort_by(f64::total_cmp);
-            let mut result = Vec::new();
-            let mut start = 0;
-            while start < values.len() {
-                let end = (start + 1..values.len())
-                    .find(|i| values[*i] - values[*i - 1] > TOLERANCE)
-                    .unwrap_or(values.len());
-                result.push(values[start..end].iter().sum::<f64>() / (end - start) as f64);
-                start = end;
-            }
-            result
-        }
-        fn covers(edges: &[(f64, f64, f64)], axis: f64, lo: f64, hi: f64) -> bool {
-            let mut segments: Vec<_> = edges
+        let mut rest = self.glyphs.as_slice();
+        while let Some(first) = rest.first() {
+            let n = rest
                 .iter()
-                .filter(|&&e| (e.0 - axis).abs() <= TOLERANCE && e.2 >= lo - TOLERANCE)
-                .map(|&(_, a, b)| (a, b))
-                .collect();
-            segments.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut reach = lo;
-            for (start, end) in segments {
-                if start > reach + TOLERANCE {
+                .take_while(|g| {
+                    g.hidden == first.hidden
+                        && g.angle == first.angle
+                        && g.y - first.y <= (first.size.max(g.size) * 0.32).max(0.5)
+                })
+                .count()
+                .max(1);
+            let mut row: Vec<_> = rest[..n].iter().collect();
+            row.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let mut start = 0;
+            for i in 1..=row.len() {
+                if i == row.len()
+                    || row[i].x - row[i - 1].end > row[i].size.min(row[i - 1].size) * 1.25
+                {
+                    if let Some(line) = Line::from(&row[start..i]) {
+                        lines.push(line)
+                    }
+                    start = i;
+                }
+            }
+            rest = &rest[n..];
+        }
+        lines
+    }
+    pub fn finish(mut self, opts: &Options<'_>, query: Option<&Query>) -> ExtractedPage {
+        let mut page = ExtractedPage::default();
+        if self.limited {
+            page.warnings
+                .push("Page exceeded the glyph or vector layout budget".into())
+        }
+        if self.missing > 0 {
+            page.warnings
+                .push(format!("{} glyphs without Unicode mapping", self.missing))
+        }
+        if self.clipped > 0 {
+            page.warnings
+                .push(format!("{} glyphs outside the visible area", self.clipped))
+        }
+        let edges = std::mem::take(&mut self.edges);
+        let mut lines = self.lines();
+        if !opts.matches_only {
+            edges.detect(&mut lines, &mut page);
+        }
+        let mut groups = Vec::<Vec<usize>>::new();
+        for (i, line) in lines.iter().enumerate() {
+            let prev = groups.iter_mut().rev().take(16).find(|group| {
+                let last = &lines[*group.last().unwrap()];
+                if line.table.is_some()
+                    || line.angle != last.angle
+                    || line.hidden != last.hidden
+                    || line.table != last.table
+                {
                     return false;
                 }
-                reach = reach.max(end);
-                if reach >= hi - TOLERANCE {
-                    return true;
-                }
+                let gap = line.glyphs[0].y - last.glyphs[0].y;
+                gap > 0.
+                    && gap < 2.1 * line.size.max(last.size)
+                    && (line.glyphs[0].x - last.glyphs[0].x).abs() < line.size * 2.
+            });
+            if let Some(g) = prev {
+                g.push(i)
+            } else {
+                groups.push(vec![i])
             }
-            false
         }
-
-        let xs = positions(&self.verticals);
-        let mut ys = positions(&self.horizontals);
-        ys.reverse();
-        type Cell = (usize, usize, usize, usize);
-        let mut cells = Vec::<Cell>::new();
-        for top in 0..ys.len() {
-            let top_x = |x: usize| {
-                self.verticals.iter().any(|&(axis, lo, hi)| {
-                    (axis - xs[x]).abs() <= TOLERANCE
-                        && lo - TOLERANCE <= ys[top]
-                        && ys[top] <= hi + TOLERANCE
-                })
+        let mixed = lines.iter().any(|l| l.angle != lines[0].angle);
+        if mixed {
+            groups.sort_by(|a, b| lines[a[0]].rect.y0.total_cmp(&lines[b[0]].rect.y0));
+        }
+        if opts.details {
+            for group in &groups {
+                let rect = group
+                    .iter()
+                    .map(|&i| lines[i].rect)
+                    .reduce(|a, b| a.union(b))
+                    .unwrap();
+                page.blocks.push(json!({"bbox":bounds(rect),"lines":group.iter().map(|&i|lines[i].description()).collect::<Vec<_>>()}));
+            }
+        }
+        let mut order: Vec<_> = groups.into_iter().flatten().collect();
+        if opts.physical {
+            order.sort_by(|&a, &b| {
+                lines[a]
+                    .rect
+                    .y0
+                    .total_cmp(&lines[b].rect.y0)
+                    .then(lines[a].rect.x0.total_cmp(&lines[b].rect.x0))
+            })
+        }
+        let mut prev: Option<&Line> = None;
+        let mut emitted = vec![false; page.tables.len()];
+        for i in order {
+            let line = &lines[i];
+            if let Some(q) = query {
+                let mut prev = line.glyphs[0];
+                let parts = line.glyphs.iter().map(|&g| {
+                    let gap = space(prev, g);
+                    prev = g;
+                    (g.text.as_str(), g.rect, gap, 100.)
+                });
+                page.search(&q.glyphs, parts, line.angle, line.hidden, None);
+            }
+            if opts.matches_only {
+                continue;
+            }
+            if line.hidden {
+                page.hidden.push(line.text.clone());
+                continue;
+            }
+            let sep = match prev {
+                None => "",
+                Some(p)
+                    if p.angle == line.angle && (line.glyphs[0].y - p.glyphs[0].y).abs() < 0.5 =>
+                {
+                    "  "
+                }
+                Some(p)
+                    if p.angle == line.angle
+                        && line.glyphs[0].y - p.glyphs[0].y
+                            > 1.5
+                                * (line.glyphs[0].font.ascent - line.glyphs[0].font.descent)
+                                * line.size =>
+                {
+                    "\n\n"
+                }
+                _ => "\n",
             };
-            for left in 0..xs.len() {
-                if !top_x(left) {
-                    continue;
+            page.text.push_str(sep);
+            page.text.push_str(&line.text);
+            if let Some(idx) = line.table {
+                if !emitted[idx] {
+                    page.fragments.push(Fragment::Table(idx));
+                    emitted[idx] = true;
                 }
-                'bottom: for bottom in top + 1..ys.len() {
-                    if !covers(&self.verticals, xs[left], ys[bottom], ys[top]) {
-                        break;
-                    }
-                    for right in left + 1..xs.len() {
-                        if !covers(&self.horizontals, ys[top], xs[left], xs[right]) {
-                            break;
-                        }
-                        if covers(&self.horizontals, ys[bottom], xs[left], xs[right])
-                            && covers(&self.verticals, xs[right], ys[bottom], ys[top])
-                        {
-                            cells.push((top, left, bottom, right));
-                            break 'bottom;
-                        }
-                    }
-                }
+            } else if let Some(Fragment::Text(s)) = page.fragments.last_mut() {
+                s.push_str(sep);
+                s.push_str(&line.text)
+            } else {
+                page.fragments.push(Fragment::Text(line.text.clone()))
             }
+            prev = Some(line);
         }
-
-        let mut corners = BTreeMap::<(usize, usize), Vec<usize>>::new();
-        for (i, &(t, l, b, r)) in cells.iter().enumerate() {
-            for corner in [(t, l), (t, r), (b, l), (b, r)] {
-                corners.entry(corner).or_default().push(i);
-            }
-        }
-        let mut seen = BTreeSet::new();
-        let mut tables = Vec::new();
-        for start in 0..cells.len() {
-            if !seen.insert(start) {
-                continue;
-            }
-            let mut group = vec![start];
-            let mut pos = 0;
-            while pos < group.len() {
-                let (t, l, b, r) = cells[group[pos]];
-                for corner in [(t, l), (t, r), (b, l), (b, r)] {
-                    for &index in &corners[&corner] {
-                        if seen.insert(index) {
-                            group.push(index);
-                        }
-                    }
-                }
-                pos += 1;
-            }
-            if group.len() < 2 {
-                continue;
-            }
-            let columns: BTreeSet<_> = group.iter().map(|&i| cells[i].1).collect();
-            let mut rows = BTreeMap::<usize, BTreeMap<usize, String>>::new();
-            for index in group {
-                let (t, l, b, r) = cells[index];
-                let text = self
-                    .text(Some((xs[l], ys[b], xs[r], ys[t])))
-                    .replace('\n', " ");
-                rows.entry(t).or_default().insert(l, text);
-            }
-            tables.push(
-                rows.into_values()
-                    .map(|mut row| {
-                        columns
-                            .iter()
-                            .map(|col| row.remove(col).unwrap_or_default())
-                            .collect()
-                    })
-                    .collect(),
-            );
-        }
-        tables
+        page
     }
+}
+
+pub(super) enum Fragment {
+    Text(String),
+    Table(usize),
 }
 
 #[derive(Default)]
 pub(super) struct ExtractedPage {
     pub text: String,
     pub tables: Vec<Vec<Vec<String>>>,
+    pub table_info: Vec<Value>,
+    pub blocks: Vec<Value>,
+    pub hits: Vec<Value>,
+    pub(super) truncated: bool,
+    pub hidden: Vec<String>,
+    pub warnings: Vec<String>,
+    pub scan: bool,
+    pub ocr: Vec<Value>,
+    pub(super) fragments: Vec<Fragment>,
 }
 
-impl PdfPage {
-    pub(super) fn finish(
-        mut self,
-        doc: &lopdf::Document,
-        id: lopdf::ObjectId,
-        top: f64,
-    ) -> ExtractedPage {
-        self.page_top = top;
-        self.read_font_metrics(doc, id);
-        ExtractedPage {
-            text: self.text(None),
-            tables: self.tables(),
+impl ExtractedPage {
+    fn search<'a>(
+        &mut self,
+        pattern: &Regex,
+        parts: impl Iterator<Item = (&'a str, Rect, bool, f32)>,
+        angle: i16,
+        hidden: bool,
+        ocr_line: Option<&str>,
+    ) {
+        if self.truncated {
+            return;
+        }
+        let mut text = String::new();
+        let mut boxes = Vec::new();
+        for (part, rect, gap, confidence) in parts {
+            if part.is_empty() {
+                continue;
+            }
+            boxes.push((text.len(), rect, confidence));
+            if gap && !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(part);
+        }
+        for m in pattern.find_iter(&text).filter(|m| !m.is_empty()) {
+            if self.hits.len() == 4096 {
+                self.warnings
+                    .push("Search limited to 4096 matches per page".into());
+                self.truncated = true;
+                return;
+            }
+            let start = boxes.partition_point(|b| b.0 <= m.start()) - 1;
+            let end = boxes.partition_point(|b| b.0 < m.end());
+            let selected = &boxes[start..end];
+            let rect = selected.iter().fold(selected[0].1, |r, b| r.union(b.1));
+            let hit = if let Some(line) = ocr_line {
+                let confidence = selected.iter().map(|b| b.2).fold(100., f32::min);
+                json!({"text":m.as_str(),"bbox":bounds(rect),"confidence":confidence,"line":line})
+            } else {
+                json!({"text":logical(m.as_str()),"bbox":bounds(rect),"angle":angle,"hidden":hidden})
+            };
+            self.hits.push(hit);
+        }
+    }
+
+    pub fn add_ocr(&mut self, words: Vec<OcrWord>, query: Option<&Query>, matches_only: bool) {
+        let use_text = !matches_only && self.text.is_empty();
+        for line in words.chunk_by(|a, b| a.line == b.line) {
+            if let Some(q) = query {
+                let parts = line
+                    .iter()
+                    .map(|w| (w.text.as_str(), w.rect, true, w.confidence));
+                self.search(&q.words, parts, 0, false, Some(&line[0].line));
+            }
+            if use_text {
+                for (i, word) in line.iter().enumerate() {
+                    if !self.text.is_empty() {
+                        self.text.push(if i == 0 { '\n' } else { ' ' });
+                    }
+                    self.text.push_str(&word.text);
+                }
+            }
+        }
+        if !matches_only {
+            self.ocr = words.into_iter().map(|w| json!({"text":w.text,"bbox":bounds(w.rect),"confidence":w.confidence,"line":w.line})).collect();
         }
     }
 }
 
 pub fn read(path: &std::path::Path) -> Result<String, String> {
+    Ok(read_window(path, 0, usize::MAX, usize::MAX)?.text)
+}
+
+pub struct ReadWindow {
+    pub text: String,
+    pub skipped: usize,
+    pub more: bool,
+}
+
+pub fn read_window(
+    path: &std::path::Path,
+    offset: usize,
+    limit: usize,
+    max_chars: usize,
+) -> Result<ReadWindow, String> {
     let reader = super::render::Reader::open(path)?;
     let metadata = super::metadata(&reader.doc);
     let mut header = vec![format!("pages: {}", reader.ids.len())];
-    for label in ["title", "author"] {
-        if let Some(text) = metadata[label]
+    for key in ["title", "author"] {
+        if let Some(text) = metadata[key]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            header.push(format!("{label}: {text}"));
+            header.push(format!("{key}: {text}"));
         }
     }
-    let mut parts = vec![format!("[PDF · {}]", header.join(" · "))];
-    reader.visit(None, true, |number, _, _, page| {
-        let mut page_parts = vec![format!("## Page {number}")];
-        if !page.text.is_empty() {
-            page_parts.push(page.text);
-        }
-        for (index, table) in page.tables.into_iter().enumerate() {
-            page_parts.push(format!(
-                "\n### Table {number}.{}\n{}",
-                index + 1,
-                crate::rows_to_markdown(table)
-            ));
-        }
-        parts.push(page_parts.join("\n\n"));
-        Ok(())
-    })?;
-    Ok(parts.join("\n\n"))
+    let mut out = format!("[PDF · {}]", header.join(" · "));
+    let mut count = 0;
+    let mut chars = 0;
+    let mut skipped = 0;
+    let mut more = false;
+    let mut from = 0;
+    reader.visit(
+        None,
+        &Options {
+            text: true,
+            ..Default::default()
+        },
+        |number, _, _, mut page| {
+            if number == 1 {
+                out.push('\n');
+            }
+            out.push_str(&format!("\n## Page {number}"));
+            for fragment in page.fragments {
+                out.push_str("\n\n");
+                match fragment {
+                    Fragment::Text(s) => out.push_str(&s),
+                    Fragment::Table(i) => {
+                        out.push_str(&format!("### Table {number}.{}\n", i + 1));
+                        let mut rows = std::mem::take(&mut page.tables[i]);
+                        for cell in rows.iter_mut().flatten() {
+                            if cell.contains(['\\', '|', '\n']) {
+                                *cell = cell
+                                    .replace('\\', "\\\\")
+                                    .replace('|', "\\|")
+                                    .replace('\n', "<br>");
+                            }
+                        }
+                        if page.table_info[i]["header"] == false {
+                            rows.insert(0, vec![String::new(); rows[0].len()]);
+                        }
+                        out.push_str(&crate::rows_to_markdown(rows));
+                    }
+                }
+            }
+            if page.scan {
+                out.push_str("\n\n[Likely scan. Use PDF extraction with OCR]");
+            }
+            for warning in page.warnings {
+                out.push_str(&format!("\n\n[PDF: {warning}]"))
+            }
+            let last = number as usize == reader.ids.len();
+            if !last {
+                out.push('\n');
+            }
+            necli_application::lines::visit_lines(&out[from..], false, |line| {
+                count += 1;
+                if count > offset {
+                    chars += line.chars().count();
+                }
+                true
+            });
+            if count <= offset {
+                skipped = count;
+                out.clear();
+            }
+            from = out.len();
+            more = !last && (count > offset.saturating_add(limit) || chars > max_chars);
+            Ok(!more)
+        },
+    )?;
+    Ok(ReadWindow {
+        text: out,
+        skipped,
+        more,
+    })
 }

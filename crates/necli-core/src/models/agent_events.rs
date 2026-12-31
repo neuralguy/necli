@@ -314,6 +314,8 @@ pub struct SubagentProgressEvent {
     pub usage: Option<JsonMap>,
     pub call: Option<ToolCall>,
     pub result: Option<ToolResult>,
+    #[serde(skip)]
+    pub worktree: Option<std::path::PathBuf>,
     pub elapsed: f64,
     pub model_label: String,
 }

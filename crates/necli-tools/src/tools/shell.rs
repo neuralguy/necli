@@ -68,6 +68,7 @@ pub fn shell_environment_with(
     working_dir: &str,
     mut env: IndexMap<String, String>,
 ) -> IndexMap<String, String> {
+    env.retain(|key, _| !key.eq_ignore_ascii_case("NECLI_API_KEY"));
     if env.get("CARGO_PKG_NAME").map(String::as_str) == Some("necli")
         && env.get("CARGO_MANIFEST_DIR").is_some_and(|dir| {
             Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("necli") == Path::new(dir)

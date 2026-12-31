@@ -27,7 +27,7 @@ pub fn styles_xml(east_asia: Option<&str>) -> Result<String, String> {
     } else {
         String::new()
     };
-    let headings = [32, 28, 26, 24, 22, 22]
+    let headings = [32, 28, 26, 24, 22, 22, 22, 22, 22]
         .into_iter()
         .enumerate()
         .map(|(i, size)| heading_style(i + 1, size))
@@ -38,7 +38,7 @@ pub fn styles_xml(east_asia: Option<&str>) -> Result<String, String> {
     ))
 }
 fn levels(bullet: bool) -> String {
-    (0..5).map(|i|{
+    (0..9).map(|i|{
         let(kind,text,fmt)=if bullet{("bullet","&#61623;".to_owned(),r#"<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol" w:hint="default"/></w:rPr>"#)}else{("decimal",format!("%{}.",i+1),"")};
         format!(r#"<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="{kind}"/><w:lvlText w:val="{text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="{}" w:hanging="360"/></w:pPr>{fmt}</w:lvl>"#,720*(i+1))
     }).collect()

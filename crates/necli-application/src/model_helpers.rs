@@ -1,12 +1,12 @@
 use super::{
     conversation::{ImageReader, SharedApiSession},
     diagnostics::emit,
-    model_images::_build_multimodal_content,
+    model_images::{retain_available_images, ImageDescription},
     model_routes::{ModelRoute, ModelRouteResolver},
     tools::model_schemas::model_tool_schemas,
 };
 use crate::core::{
-    model_mapper::{value_text, truthy},
+    model_mapper::{truthy, value_text},
     models::{
         agent::ModelSelection,
         mode::AgentMode,
@@ -464,18 +464,29 @@ impl ModelHelperService {
         };
         Ok(self.done("insights", started, &result))
     }
-    pub async fn describe_images(&self, image_paths: &[PathBuf]) -> Result<String, String> {
+    pub async fn describe_images(
+        &self,
+        mut image_paths: Vec<PathBuf>,
+    ) -> Result<ImageDescription, String> {
         let main = self.main();
         let route = self
             .routes
             .effective_route("image", &main.provider_id, &main.model_id);
-        let content =
-            _build_multimodal_content(&self.image_description_prompt, image_paths, |p| {
-                (self.read_images)(p)
-            })?;
-        if !content.iter().any(|part| part["type"] == "image_url") {
-            return Ok("[No readable images were available for description.]".into());
+        let mut content = (self.read_images)(&image_paths)?;
+        let deleted = retain_available_images(&mut image_paths, &content);
+        content.retain(|part| part["type"] == "image_url");
+        if content.is_empty() {
+            let text = if deleted.is_empty() {
+                "[No readable images were available for description.]".into()
+            } else {
+                String::new()
+            };
+            return Ok(ImageDescription { text, deleted });
         }
+        content.insert(
+            0,
+            json!({"type":"text","text":self.image_description_prompt}),
+        );
         self.log(
             "info",
             "API image description",
@@ -496,7 +507,10 @@ impl ModelHelperService {
                     route.provider_id, route.model_id
                 )
             })?;
-        Ok(text(&result))
+        Ok(ImageDescription {
+            text: text(&result),
+            deleted,
+        })
     }
 }
 

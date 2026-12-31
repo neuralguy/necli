@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 mod test_runs;
 
 
+
 pub(crate) const TEST_REPORT: &str = "test_report";
 type Optimizer = fn(&str, i64) -> Option<String>;
 const OPTIMIZERS: &[(&str, Optimizer)] = &[(TEST_REPORT, test_runs::summarize)];

@@ -82,10 +82,11 @@ impl StreamProjection {
     pub fn emit(&mut self, event: &AgentEvent, store: &mut RenderStore) -> Result<(), String> {
         match event {
             AgentEvent::StreamLifecycleEvent(event) => match event.kind.as_str() {
-                "started" | "restarted" | "preview_reset" => {
-                    self._start(event.kind == "preview_reset");
+                "started" | "restarted" => {
+                    self._start(false);
                     self._message_index = event.index;
                 }
+                "preview_reset" if self.completion_preview => self._start(true),
                 "native_tools" => {
                     if self.block_streamer.has_active() {
                         self.block_streamer.finalize(self.width);

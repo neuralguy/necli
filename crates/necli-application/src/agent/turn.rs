@@ -62,6 +62,7 @@ pub fn current_agent_turn() -> Option<ActiveTurn> {
 /// Shared handle passed across callbacks while one turn is active.
 #[derive(Clone)]
 pub struct ActiveTurn {
+    pub started_at: chrono::DateTime<chrono::Utc>,
     history: Arc<Mutex<Vec<TurnState>>>,
     pub routing_state: SharedRoutingState,
 }
@@ -198,6 +199,7 @@ impl<'a> AgentTurn<'a> {
     {
         Self {
             turn: ActiveTurn {
+                started_at: chrono::Utc::now(),
                 history: Arc::new(Mutex::new(vec![Created])),
                 routing_state: routing_state.unwrap_or_default(),
             },

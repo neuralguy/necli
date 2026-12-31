@@ -29,7 +29,7 @@ pub struct TerminalCallbacks {
     pub run_turn: RunTurn,
     pub run_slash: RunSlash,
     pub maintenance: MaintenanceTasks,
-    pub telegram: Option<Arc<necli_telegram::frontend::TelegramFrontend>>,
+    pub telegram: Option<Arc<necli_telegram_bridge::frontend::TelegramFrontend>>,
 }
 
 pub async fn run_terminal(
@@ -255,12 +255,12 @@ pub async fn run_terminal_with_startup(
             if let Some(cancelled) = frontend.bridge.prepare_terminal_start() {
                 let changes = updates.clone();
                 startup_tasks.spawn(async move {
-                    necli_telegram::frontend::start_terminal_telegram_with(
+                    necli_telegram_bridge::frontend::start_bridge_with(
                         frontend.as_ref(),
                         frontend.bridge.connect_terminal_start(cancelled),
                     )
                     .await;
-                    let info = frontend.terminal_startup_info.read().clone();
+                    let info = frontend.startup_info.read().clone();
                     if let Some(info) = info.filter(|name| {
                         if !frontend.bridge.is_running() {
                             return false;
@@ -503,7 +503,7 @@ pub async fn run_terminal_with_startup(
 /// path, including when input initialization or terminal drawing fails.
 pub async fn finish_terminal_run(
     state: &super::slash_handler::SlashState,
-    telegram: Option<&necli_telegram::frontend::TelegramFrontend>,
+    telegram: Option<&necli_telegram_bridge::frontend::TelegramFrontend>,
 ) -> Result<(), String> {
     if let Some(frontend) = telegram {
         let mut hooks = frontend.bridge.hooks.lock();
@@ -524,7 +524,7 @@ pub async fn finish_terminal_run(
     };
     let close = state.run.close().await;
     let telegram_close = if let Some(frontend) = telegram {
-        frontend.close_for_terminal().await
+        frontend.close_bridge().await
     } else {
         Ok(())
     };

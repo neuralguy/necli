@@ -74,6 +74,7 @@ impl Default for ProviderCapabilities {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelCapabilities {
+    pub persistent_clock: bool,
     pub prompt_cache: PromptCacheCapability,
     pub streaming: bool,
     pub native_tools: bool,
@@ -82,6 +83,7 @@ pub struct ModelCapabilities {
 impl Default for ModelCapabilities {
     fn default() -> Self {
         Self {
+            persistent_clock: false,
             prompt_cache: PromptCacheCapability::NONE,
             streaming: true,
             native_tools: true,

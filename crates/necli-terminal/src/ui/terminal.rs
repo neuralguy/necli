@@ -563,10 +563,23 @@ impl<W: Write> TerminalApplication<W> {
             return Ok(());
         };
         let row_offset = cursor.y.saturating_sub(inline.origin);
+        let width = backend.size()?.width.max(1);
         match TerminalBackend::<W>::query_cursor() {
             Ok(actual) => {
+                let mut offset = row_offset;
+                if let Some(buffer) = inline.painted.as_ref().filter(|b| b.area.width > width) {
+                    for y in 0..row_offset.min(buffer.area.height) {
+                        if let Some(x) = (0..buffer.area.width)
+                            .rev()
+                            .find(|&x| buffer[(x, y)].symbol() != " ")
+                        {
+                            offset = offset.saturating_add(x / width);
+                        }
+                    }
+                    offset = offset.saturating_add(cursor.x / width);
+                }
                 backend.cursor = Some(actual);
-                inline.origin = actual.y.saturating_sub(row_offset);
+                inline.origin = actual.y.saturating_sub(offset);
             }
             Err(_) => {
                 inline.cursor_reports = false;
@@ -763,15 +776,11 @@ impl<W: Write> TerminalApplication<W> {
                 TranscriptUpdate::Text(text) => self.insert_text(&text)?,
                 TranscriptUpdate::Linked(block) => self.insert_transcript_block(block)?,
                 TranscriptUpdate::Lines(lines, link) => self.insert_linked_lines(lines, link)?,
-                TranscriptUpdate::RefreshWelcome(previous, mut lines) => {
+                TranscriptUpdate::RefreshWelcome(previous, lines) => {
                     if let Some(inline) = self.elastic.as_mut() {
-                        // Only the visible suffix belongs to us. Rows above
-                        // the viewport are already in the terminal scrollback.
-                        let hidden = previous.saturating_sub(inline.origin) as usize;
                         inline.origin = inline.origin.saturating_sub(previous);
                         let backend = self.terminal.backend_mut();
                         inline.erase(backend)?;
-                        lines.drain(..hidden.min(lines.len()));
                         inline.insert(backend, lines)?;
                     }
                 }
@@ -1073,6 +1082,7 @@ pub(super) fn windows_terminal() -> bool {
 pub(super) fn console_background() -> Option<TerminalBackground<io::Stdout>> {
     let interactive = io::stdin().is_terminal()
         && io::stdout().is_terminal()
+        && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
         && !std::env::var("TERM").is_ok_and(|term| term.eq_ignore_ascii_case("dumb"));
     bind_terminal_background(
         io::stdout(),

@@ -18,9 +18,10 @@ fn line_end(s: &str, at: usize) -> usize {
 
 fn starts_of_words(s: &str) -> impl Iterator<Item = usize> + '_ {
     let mut previous_is_space = true;
-    s.char_indices().filter_map(move |(offset, ch)| {
-        let start = previous_is_space && !ch.is_whitespace();
-        previous_is_space = ch.is_whitespace();
+    s.grapheme_indices(true).filter_map(move |(offset, g)| {
+        let space = g.starts_with(char::is_whitespace);
+        let start = previous_is_space && !space;
+        previous_is_space = space;
         start.then_some(offset)
     })
 }
@@ -30,8 +31,13 @@ pub fn edit_buffer_key(buf: &mut Buffer, key: &str) -> bool {
     let text = buf.text();
     let begin = line_start(text, p);
     let end = line_end(text, p);
-    let previous = || text[..p].char_indices().next_back().map_or(p, |(i, _)| i);
-    let next = || text[p..].chars().next().map_or(p, |ch| p + ch.len_utf8());
+    let previous = || {
+        text[..p]
+            .grapheme_indices(true)
+            .next_back()
+            .map_or(p, |(i, _)| i)
+    };
+    let next = || text[p..].graphemes(true).next().map_or(p, |g| p + g.len());
     let previous_word = || starts_of_words(&text[..p]).last().unwrap_or(0);
     let next_word = || starts_of_words(text).find(|&i| i > p).unwrap_or(text.len());
     match key {
@@ -50,9 +56,12 @@ pub fn edit_buffer_key(buf: &mut Buffer, key: &str) -> bool {
         "space" => buf.insert_text(" "),
         "up" | "down" => {
             let going_down = key == "down";
-            let column = buf
-                .preferred_column
-                .unwrap_or_else(|| text[begin..p].chars().count());
+            let column = buf.preferred_column.unwrap_or_else(|| {
+                text[begin..p]
+                    .graphemes(true)
+                    .map(UnicodeWidthStr::width)
+                    .sum()
+            });
             let next_line = if going_down {
                 (end < text.len()).then_some(end + 1)
             } else {
@@ -60,10 +69,15 @@ pub fn edit_buffer_key(buf: &mut Buffer, key: &str) -> bool {
             };
             if let Some(start) = next_line {
                 let new_end = line_end(text, start);
-                let dst = text[start..new_end]
-                    .char_indices()
-                    .nth(column)
-                    .map_or(new_end, |(i, _)| start + i);
+                let mut cells = 0;
+                let mut dst = start;
+                for g in text[start..new_end].graphemes(true) {
+                    cells += g.width();
+                    if cells > column {
+                        break;
+                    }
+                    dst += g.len();
+                }
                 buf.set_cursor_byte(dst);
                 buf.preferred_column = Some(column);
             } else {
@@ -223,6 +237,29 @@ mod tests {
     }
 
     #[test]
+    fn edits_whole_graphemes_and_preserves_cell_columns() {
+        for g in ["e\u{301}", "👩‍💻", "🇦🇲", "نَ", "👍🏽"] {
+            let mut b = Buffer::from_text(format!("A{g}"));
+            edit_buffer_key(&mut b, "left");
+            b.insert_text("X");
+            assert_eq!(b.text(), format!("AX{g}"));
+            edit_buffer_key(&mut b, "right");
+            edit_buffer_key(&mut b, "backspace");
+            assert_eq!(b.text(), "AX");
+            b.insert_text(g);
+            edit_buffer_key(&mut b, "left");
+            edit_buffer_key(&mut b, "delete");
+            assert_eq!(b.text(), "AX");
+        }
+        let mut b = Buffer::from_text("👩💻");
+        edit_buffer_key(&mut b, "left");
+        b.insert_text("\u{200d}");
+        assert_eq!(b.cursor_byte(), b.text().len());
+        edit_buffer_key(&mut b, "backspace");
+        assert_eq!(b.text(), "");
+    }
+
+    #[test]
     fn edits_unicode_and_keeps_cursor_visible_when_resized() {
         let mut b = Buffer::from_text("один два\n字Z");
         edit_buffer_key(&mut b, "left");
@@ -233,7 +270,7 @@ mod tests {
         };
         assert_eq!(widget.view(a), ("Z".into(), Some((0, 0))));
         edit_buffer_key(&mut b, "up");
-        assert_eq!(b.cursor_position(), 1);
+        assert_eq!(b.cursor_position(), 2);
         edit_buffer_key(&mut b, "c-right");
         assert_eq!(b.cursor_position(), 5);
         edit_buffer_key(&mut b, "c-delete");

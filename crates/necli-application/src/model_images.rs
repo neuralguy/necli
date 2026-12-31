@@ -1,5 +1,30 @@
 use crate::core::models::provider_messages::BaseMessage;
 use serde_json::{json, Value};
+use std::path::PathBuf;
+
+pub const IMAGE_DELETED: &str = "<image_deleted/>";
+
+pub struct ImageDescription {
+    pub text: String,
+    pub deleted: Vec<PathBuf>,
+}
+
+pub(crate) fn retain_available_images(paths: &mut Vec<PathBuf>, parts: &[Value]) -> Vec<PathBuf> {
+    let mut deleted = Vec::new();
+    let mut parts = parts.iter();
+    paths.retain(|path| {
+        if parts
+            .next()
+            .is_some_and(|part| part["text"] == IMAGE_DELETED)
+        {
+            deleted.push(path.clone());
+            false
+        } else {
+            true
+        }
+    });
+    deleted
+}
 
 /// Build neutral multimodal content through the supplied image acquisition boundary.
 pub fn _build_multimodal_content<P, E>(

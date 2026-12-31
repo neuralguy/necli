@@ -140,6 +140,7 @@ pub struct Message {
     pub intermediate: bool,
     pub archive_reference: Option<ArchiveReference>,
     pub archived_result_ids: Vec<Value>,
+    pub archived_tool_call_count: Option<usize>,
 }
 impl Default for Message {
     fn default() -> Self {
@@ -166,6 +167,7 @@ impl Message {
             intermediate: false,
             archive_reference: None,
             archived_result_ids: vec![],
+            archived_tool_call_count: None,
         }
     }
 
@@ -238,6 +240,7 @@ impl Message {
             intermediate: d.get("intermediate") == Some(&Value::Bool(true)),
             archive_reference: None,
             archived_result_ids: vec![],
+            archived_tool_call_count: None,
         })
     }
 
@@ -290,7 +293,7 @@ impl Message {
         payload.extend(
             self.archive_metadata()
                 .into_iter()
-                .filter(|(k, _)| k != "archived_result_ids"),
+                .filter(|(k, _)| k != "archived_result_ids" && k != "archived_tool_call_count"),
         );
         Ok(Self::from_dict(&payload)?.resident_dict())
     }
@@ -299,7 +302,7 @@ impl Message {
     }
 
     pub fn archive_metadata(&self) -> JsonMap {
-        JsonMap::from_iter([
+        let mut metadata = JsonMap::from_iter([
             ("duration".into(), json!(self.duration)),
             ("id".into(), json!(self.id)),
             ("intermediate".into(), json!(self.intermediate)),
@@ -314,7 +317,11 @@ impl Message {
                 "archived_result_ids".into(),
                 json!(self.archived_result_ids),
             ),
-        ])
+        ]);
+        if let Some(count) = self.archived_tool_call_count {
+            metadata.insert("archived_tool_call_count".into(), json!(count));
+        }
+        metadata
     }
 
     fn archived_field<T: serde::de::DeserializeOwned + Default + Clone>(
@@ -338,6 +345,13 @@ impl Message {
     }
     pub fn attachments(&self) -> Result<Vec<Value>, String> {
         self.archived_field("attachments", &self.attachments)
+    }
+    pub fn tool_call_count(&self) -> Result<usize, String> {
+        match (&self.archive_reference, self.archived_tool_call_count) {
+            (None, _) => Ok(self.tool_calls.len()),
+            (Some(_), Some(count)) => Ok(count),
+            (Some(_), None) => Ok(self.tool_calls()?.len()),
+        }
     }
     pub fn tool_calls(&self) -> Result<Vec<JsonMap>, String> {
         self.archived_field("tool_calls", &self.tool_calls)
@@ -371,6 +385,7 @@ impl Message {
         self.tool_results = tool_results;
         self.tool_calls = tool_calls;
         self.archive_reference = None;
+        self.archived_tool_call_count = None;
         Ok(())
     }
     pub fn set_content(&mut self, v: impl Into<String>) -> Result<(), String> {
@@ -433,6 +448,11 @@ impl ArchivedMessage {
         let mut message = Message::from_dict(&metadata)?;
         message.archive_reference = Some(reference);
         message.archived_result_ids = archived_result_ids;
+        message.archived_tool_call_count = metadata
+            .remove("archived_tool_call_count")
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| e.to_string())?;
         Ok(Self(message))
     }
     pub fn deepcopy(&self) -> Result<Message, String> {

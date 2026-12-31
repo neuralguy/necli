@@ -2,7 +2,7 @@ use super::model_catalog::normalize_model_name;
 use crate::{
     core::{
         json_parser::loads_file_text,
-        model_mapper::{value_text, truthy},
+        model_mapper::{truthy, value_text},
         models::{constants::DEFAULT_CONTEXT_LIMIT, primitives::JsonMap},
     },
     infrastructure::persistence::atomic::{atomic_write_json, lock_file},
@@ -16,13 +16,14 @@ pub fn _valid_round_delay(v: &Value) -> bool {
     v.as_f64().is_some_and(|n| n.is_finite() && n >= 0.)
 }
 pub fn normalize_base_url(url: &str) -> String {
-    let v = url.trim().trim_end_matches('/');
+    let url = url.trim();
+    let (base, tail) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
+    let mut base = base.trim_end_matches('/');
     let suffix = "/chat/completions";
-    if v.to_ascii_lowercase().ends_with(suffix) {
-        v[..v.len() - suffix.len()].trim_end_matches('/').into()
-    } else {
-        v.into()
+    if base.to_ascii_lowercase().ends_with(suffix) {
+        base = base[..base.len() - suffix.len()].trim_end_matches('/');
     }
+    format!("{base}{tail}")
 }
 pub(crate) use crate::core::json_parser::coerce_json_float as number;
 pub fn _parse_balance(v: &Value) -> f64 {
@@ -125,6 +126,33 @@ fn replace_or_append(items: &mut Vec<Value>, id: &str, entry: Value) {
     } else {
         items.push(entry);
     }
+}
+fn prune_routes(data: &mut Value, provider: &str, removed: impl Fn(&str) -> bool) {
+    let Some(routers) = data.get_mut("routers").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let matches = |route: &Value| {
+        route["provider_id"].as_str().map(str::trim) == Some(provider)
+            && removed(route["model_id"].as_str().unwrap_or_default().trim())
+    };
+    for router in routers {
+        if let Some(routes) = router.get_mut("routes").and_then(Value::as_array_mut) {
+            routes.retain(|route| !matches(route));
+        }
+        if matches(&router["decision_route"]) {
+            router["decision_route"] = Value::Null;
+        }
+    }
+}
+fn missing_models<'a>(old: &'a Value, models: &[Value]) -> BTreeSet<&'a str> {
+    let mut removed: BTreeSet<_> = list(old)
+        .iter()
+        .filter_map(|model| model["id"].as_str())
+        .collect();
+    for mid in models.iter().filter_map(|model| model["id"].as_str()) {
+        removed.remove(mid);
+    }
+    removed
 }
 fn positive_integer(value: &Value) -> bool {
     // Reject non-integers rather than truncating a valid count on a
@@ -439,6 +467,7 @@ impl ApiConfiguration {
                 return Ok(None);
             }
             if group == "providers" {
+                prune_routes(data, id, |_| true);
                 if let Some(keys) = data.get_mut("keys").and_then(Value::as_object_mut) {
                     keys.shift_remove(id);
                 }
@@ -498,16 +527,25 @@ impl ApiConfiguration {
     ) -> Result<Value, String> {
         self.edit(|data|{
             let store=list_mut(&mut data["providers"]);
-            let old=store.iter().find(|r|r["id"]==id);
+            let old=store.iter_mut().find(|r|r["id"]==id);
             let mut opts=options.clone();
-            let streaming=opts.shift_remove("streaming").filter(|v|!v.is_null()).or_else(||old.and_then(|v|v.get("streaming").cloned())).and_then(|v|v.as_bool()).unwrap_or(true);
+            let streaming=opts.shift_remove("streaming").filter(|v|!v.is_null()).or_else(||old.as_ref().and_then(|v|v.get("streaming").cloned())).and_then(|v|v.as_bool()).unwrap_or(true);
             let models=opts.shift_remove("models").filter(Value::is_array).unwrap_or_else(||json!([]));
             let api_key=opts.shift_remove("api_key").unwrap_or_default();
             let provider_type=opts.shift_remove("provider_type").unwrap_or_else(||json!("openai_compatible"));
             let api_format=opts.shift_remove("api_format").unwrap_or_else(||json!("openai"));
             let default_model=opts.shift_remove("default_model").unwrap_or_else(||json!(""));
             let mut entry=json!({"id":id,"name":name,"type":provider_type,"base_url":normalize_base_url(base_url),"api_format":api_format,"models":models,"default_model":default_model,"enabled":true,"streaming":streaming});
-            entry.as_object_mut().unwrap().extend(opts);replace_or_append(store,id,entry.clone());
+            entry.as_object_mut().unwrap().extend(opts);
+            if let Some(previous) = old {
+                let old = std::mem::replace(previous, entry.clone());
+                let removed = missing_models(&old["models"], list(&models));
+                if !removed.is_empty() {
+                    prune_routes(data, id, |mid| removed.contains(mid));
+                }
+            } else {
+                store.push(entry.clone());
+            }
             if let Some(key)=api_key.as_str().filter(|s|!s.is_empty()){Self::paste_keys(data,id,key)?;}
             Ok(Some(entry))
         }).map(Option::unwrap)
@@ -715,6 +753,20 @@ impl ApiConfiguration {
             .map(|v| string(&v["key"]))
             .unwrap_or_default()
     }
+    pub(crate) fn model_entry(
+        model_id: &str,
+        display_name: &str,
+        context_window: i64,
+        input_price: f64,
+        output_price: f64,
+    ) -> Value {
+        let name = if display_name.is_empty() {
+            normalize_model_name(model_id)
+        } else {
+            display_name.to_owned()
+        };
+        json!({"id":model_id,"display_name":name,"context_window":context_window,"input_price":input_price,"output_price":output_price})
+    }
     pub fn add_model_to_provider(
         &self,
         id: &str,
@@ -724,30 +776,103 @@ impl ApiConfiguration {
         input_price: f64,
         output_price: f64,
     ) -> Result<bool, String> {
-        let name = if display_name.is_empty() {
-            normalize_model_name(model_id)
-        } else {
-            display_name.to_owned()
-        };
-        let entry = json!({"id":model_id,"display_name":name,"context_window":context_window,"input_price":input_price,"output_price":output_price});
+        let entry = Self::model_entry(
+            model_id,
+            display_name,
+            context_window,
+            input_price,
+            output_price,
+        );
         self.update("providers", id, move |v| {
             replace_or_append(list_mut(&mut v["models"]), model_id, entry);
             true
         })
     }
+    pub(crate) fn save_models(
+        &self,
+        id: &str,
+        entries: JsonMap,
+        removed: &BTreeSet<&str>,
+    ) -> Result<(), String> {
+        self.edit(|data| {
+            let provider = list_mut(&mut data["providers"])
+                .iter_mut()
+                .find(|p| p["id"] == id)
+                .ok_or_else(|| format!("Provider '{id}' not found"))?;
+            let models = list_mut(&mut provider["models"]);
+            models.retain(|model| {
+                model["id"]
+                    .as_str()
+                    .is_none_or(|mid| !removed.contains(mid) && !entries.contains_key(mid))
+            });
+            models.extend(entries.into_values());
+            if !removed.is_empty() {
+                prune_routes(data, id, |mid| removed.contains(mid));
+            }
+            Ok(Some(()))
+        })?;
+        Ok(())
+    }
     pub fn remove_model_from_provider(&self, id: &str, model_id: &str) -> Result<bool, String> {
-        self.update("providers", id, |v| {
-            let models = list_mut(&mut v["models"]);
+        self.edit(|data| {
+            let Some(provider) = list_mut(&mut data["providers"])
+                .iter_mut()
+                .find(|p| p["id"] == id)
+            else {
+                return Ok(None);
+            };
+            let models = list_mut(&mut provider["models"]);
             let count = models.len();
             models.retain(|m| m["id"] != model_id);
-            count != models.len()
+            if count == models.len() {
+                return Ok(None);
+            }
+            prune_routes(data, id, |mid| mid == model_id);
+            Ok(Some(()))
         })
+        .map(|result| result.is_some())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_and_catalog_removals_prune_all_routes_and_decision_models() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("apis.json");
+        let config = ApiConfiguration::new(&path);
+        let a = json!({"provider_id":"p","model_id":"a"});
+        let b = json!({"provider_id":"p","model_id":"b"});
+        let other = json!({"provider_id":"q","model_id":"a"});
+        config
+            ._save_apis(&json!({
+                "providers":[{"id":"p","models":[{"id":"a"},{"id":"b"}]}],
+                "routers":[
+                    {"id":"one","routes":[a,other,b,a],"decision_route":a},
+                    {"id":"two","routes":[b,a],"decision_route":b,"enabled":false},
+                    {"id":"three","routes":[other],"decision_route":other}
+                ]
+            }))
+            .unwrap();
+        let update = json!({"models":[{"id":"b"}]});
+        config
+            .add_api_config("p", "P", "", update.as_object().unwrap())
+            .unwrap();
+        let routers = ApiConfiguration::new(&path).list_routers();
+        assert_eq!(routers[0]["routes"], json!([other, b]));
+        assert_eq!(routers[0]["decision_route"], Value::Null);
+        assert_eq!(routers[1]["routes"], json!([b]));
+        assert_eq!(routers[1]["decision_route"], b);
+        assert!(config.remove_api_config("p").unwrap());
+        let routers = ApiConfiguration::new(path).list_routers();
+        assert_eq!(routers[0]["routes"], json!([other]));
+        assert_eq!(routers[1]["routes"], json!([]));
+        assert_eq!(routers[1]["decision_route"], Value::Null);
+        assert_eq!(routers[1]["enabled"], false);
+        assert_eq!(routers[2]["decision_route"], other);
+    }
 
     #[test]
     fn router_round_count_preserves_json_integers_and_rejects_strings_and_floats() {

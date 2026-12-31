@@ -43,7 +43,7 @@ pub fn start_working_round(
     Ok(())
 }
 pub type PromptHooks =
-    Arc<dyn Fn(&str, &SharedContext, &dyn HookPort) -> Option<String> + Send + Sync>;
+    Arc<dyn Fn(&str, &SharedContext, &dyn HookPort) -> Result<String, String> + Send + Sync>;
 pub struct MainLifecycle {
     pub context: SharedContext,
     pub conversation: Arc<dyn ModelConversation>,
@@ -110,11 +110,19 @@ impl AgentEngineServices for MainLifecycle {
             let user = &request.request.text;
             let mut events = request.runtime_events.clone();
             if !request.background_resume {
-                let Some(extra) = (self.prompt_hooks)(user, ctx, self.hooks.as_ref()) else {
-                    return Ok(Preparation::Finished(TurnResult {
-                        state: TurnState::COMPLETED,
-                        ..Default::default()
-                    }));
+                let extra = match (self.prompt_hooks)(user, ctx, self.hooks.as_ref()) {
+                    Ok(extra) => extra,
+                    Err(reason) => {
+                        let mut result = TurnResult {
+                            state: TurnState::COMPLETED,
+                            ..Default::default()
+                        };
+                        if self.session.is_none() {
+                            result.state = TurnState::FAILED;
+                            result.text = reason;
+                        }
+                        return Ok(Preparation::Finished(result));
+                    }
                 };
                 if !extra.is_empty() {
                     events.push(format_runtime_event("user_prompt_hook", &extra)?)

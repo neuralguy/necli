@@ -33,8 +33,13 @@ use std::{cell::RefCell, future::Future, sync::Arc};
 use tokio::task::{Id, JoinHandle};
 
 pub type SharedContext = Arc<Mutex<AgentContext>>;
-pub type HistoryCompressor =
-    Arc<dyn Fn(String) -> BoxFuture<'static, Result<Option<String>, String>> + Send + Sync>;
+pub struct CompressionStats {
+    pub before: i64,
+    pub after: i64,
+}
+pub type HistoryCompressor = Arc<
+    dyn Fn(String) -> BoxFuture<'static, Result<Option<CompressionStats>, String>> + Send + Sync,
+>;
 pub type SaveSubagentRun =
     Arc<dyn Fn(String) -> BoxFuture<'static, Result<Vec<ArchiveReference>, String>> + Send + Sync>;
 

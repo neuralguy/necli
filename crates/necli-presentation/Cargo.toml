@@ -12,13 +12,19 @@ necli-infra.workspace = true
 necli-resources.workspace = true
 chrono.workspace = true
 futures.workspace = true
+html-escape.workspace = true
 libc.workspace = true
 parking_lot.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["macros", "time"] }
-
-[dev-dependencies]
+shlex.workspace = true
+uuid.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "process", "time"] }
+unicode-casefold.workspace = true
+unicode-general-category.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+wait-timeout.workspace = true

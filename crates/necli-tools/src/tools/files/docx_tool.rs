@@ -1,4 +1,7 @@
-use crate::infrastructure::documents::docx::{models::Block, parse::parse_docx};
+use crate::infrastructure::documents::docx::{
+    models::Block,
+    parse::{inspect_docx, parse_docx, validate_docx},
+};
 use serde_json::Value;
 use std::path::Path;
 fn one_line(value: &str, limit: usize) -> String {
@@ -19,7 +22,11 @@ fn block_text(b: &Block) -> String {
     runs.iter()
         .map(|r| {
             let text = r.text.replace('\u{c}', " [page break] ");
-            if r.del_.is_some() {
+            if r.hidden {
+                format!("[hidden: {text}]")
+            } else if let Some(direction) = &r.move_revision {
+                format!("[move {direction}: {text}]")
+            } else if r.del_.is_some() {
                 format!("[del: {text}]")
             } else if r.ins.is_some() {
                 format!("[ins: {text}]")
@@ -42,6 +49,13 @@ fn table_preview(rows: &[Value], max_rows: usize, max_cols: usize) -> String {
                 .map(|p| p.as_str().or_else(|| p["text"].as_str()).unwrap_or(""))
                 .collect::<Vec<_>>()
                 .join(" / ");
+            let mut text = text;
+            if cell["hasRevisions"] == true {
+                text.push_str(" [revisions]");
+            }
+            if let Some(nested) = cell["nestedTables"].as_array() {
+                text += &format!(" [nested tables: {}]", nested.len());
+            }
             vals.push(text)
         }
         if row.len() > max_cols {
@@ -94,7 +108,11 @@ fn format_flags(b: &Block) -> String {
 }
 /// Produce the outline used by the generic paginated read tool.
 pub fn read_docx_compact(path: &Path) -> Result<String, String> {
-    let parsed = parse_docx(&std::fs::read(path).map_err(|e| e.to_string())?)?;
+    let parsed = inspect_docx(
+        &std::fs::read(path).map_err(|e| e.to_string())?,
+        false,
+        false,
+    )?;
     let visible = parsed
         .blocks
         .iter()
@@ -213,11 +231,16 @@ pub fn read_docx_compact(path: &Path) -> Result<String, String> {
                     b.r#type.clone()
                 },
                 one_line(
-                    b.label
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .or(b.preview_text.as_deref())
-                        .unwrap_or(""),
+                    &[
+                        b.label.clone(),
+                        b.drawing_count.map(|n| format!("drawings={n}")),
+                        b.preview_text.clone(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" | "),
                     2000,
                 ),
             ),
@@ -341,7 +364,7 @@ pub fn docx_with_serializer(
     execute(call, save).unwrap_or_else(|e| failure(call, NAME, e))
 }
 use crate::{
-    core::model_mapper::{value_repr, value_text, truthy},
+    core::model_mapper::{truthy, value_repr, value_text},
     infrastructure::documents::docx::{
         blank::build_blank_docx,
         models::{ParsedDoc, Run},
@@ -402,11 +425,20 @@ pub fn block_json(b: &Block, raw: bool, media: bool) -> Value {
         }
         d[camel(k)] = v.clone()
     }
+    if !raw {
+        if let Some(chart) = d.get_mut("chartDisplay").and_then(Value::as_object_mut) {
+            chart.remove("originalXml");
+        }
+    }
     if let Some(fmt) = paragraph_format_to_json(b.format.as_ref()) {
         d["format"] = json!(fmt)
     }
     if let Some(runs) = &b.runs {
-        d["text"] = json!(runs.iter().map(|r| r.text.as_str()).collect::<String>());
+        d["text"] = json!(runs
+            .iter()
+            .filter(|r| !r.hidden)
+            .map(|r| r.text.as_str())
+            .collect::<String>());
         d["runs"] = Value::Array(runs.iter().map(|r| run_json(r, raw)).collect());
     }
     if raw {
@@ -501,7 +533,7 @@ fn write_result(
     changed: &str,
     resource: &str,
 ) -> Result<ToolResult, String> {
-    let p = parse_docx(bytes)?;
+    let p = validate_docx(bytes)?;
     let n = p.blocks.iter().filter(|b| !b.hidden).count();
     let mut details = format!(
         "{} bytes · {n} blocks. Re-read only if you need current block ids/content",
@@ -540,7 +572,7 @@ fn execute(
     let path = file_path(&raw, ".docx", true)?;
     let mut source = None;
     let data = if action == "create" {
-        if path.exists() && args["overwrite"] == false {
+        if path.exists() && args["overwrite"] != true {
             return Err(format!("file already exists: {}", path.display()));
         }
         if let Some(s) = args["jsonPath"].as_str() {
@@ -561,10 +593,14 @@ fn execute(
         }
         std::fs::read(&path).map_err(|e| e.to_string())?
     };
-    let parsed = parse_docx(&data)?;
     match action.as_str() {
         "export_json" => export_document_json(call, &path, &data),
         "inspect" => {
+            let parsed = inspect_docx(
+                &data,
+                args["includeRaw"] == true,
+                args["includeMedia"] == true,
+            )?;
             let mut payload = inspect(&parsed, &args)?;
             let mut inspected = result(
                 call,
@@ -584,9 +620,31 @@ fn execute(
             Ok(inspected)
         }
         "create" | "edit" => {
+            let parsed = parse_docx(&data)?;
             let mut options = args["options"].clone();
             if options.is_null() {
                 options = json!({})
+            }
+            for key in [
+                "header",
+                "headerFirst",
+                "headerEven",
+                "footer",
+                "footerFirst",
+                "footerEven",
+            ] {
+                if let Some(paras) = options
+                    .get_mut(key)
+                    .and_then(|v| v.get_mut("paras"))
+                    .and_then(Value::as_array_mut)
+                {
+                    for p in paras {
+                        if p.is_string() {
+                            *p = json!({"text":p});
+                        }
+                        p["runs"] = runs_from_spec(p)?;
+                    }
+                }
             }
             let blocks = if action == "create" {
                 let blocks =
@@ -653,8 +711,9 @@ fn normalize_run(run: &Value) -> Result<Value, String> {
         out["link"] = json!({"href":run["link"]})
     }
     if run.get("latex").is_some() {
-        let omml =
-            crate::infrastructure::documents::docx::mathml::latex_to_omml(&value_text(&run["latex"]))?;
+        let omml = crate::infrastructure::documents::docx::mathml::latex_to_omml(&value_text(
+            &run["latex"],
+        ))?;
         out["text"] = json!("");
         out.as_object_mut().unwrap().remove("latex");
         out["math"] = json!({"omml":format!("<m:oMath>{omml}</m:oMath>")});
@@ -687,14 +746,20 @@ fn num_kind(info: &JsonMap) -> Option<&'static str> {
     }
 }
 
-fn ensure_num_id(p: &ParsedDoc, kind: &str, options: &mut Value) -> Result<String, String> {
+fn ensure_num_id(
+    p: &ParsedDoc,
+    kind: &str,
+    level: i64,
+    options: &mut Value,
+) -> Result<String, String> {
     use crate::infrastructure::documents::docx::blank::{
         BLANK_BULLET_NUM_ID, BLANK_ORDERED_NUM_ID,
     };
+    let key = level.to_string();
     if let Some((id, _)) = p
         .numbering
         .iter()
-        .find(|(_, info)| num_kind(info) == Some(kind))
+        .find(|(_, info)| num_kind(info) == Some(kind) && !info["levels"][&key].is_null())
     {
         return Ok(id.clone());
     }
@@ -703,15 +768,6 @@ fn ensure_num_id(p: &ParsedDoc, kind: &str, options: &mut Value) -> Result<Strin
     } else {
         BLANK_ORDERED_NUM_ID
     };
-    let mut id = preferred.parse::<i64>().map_err(|e| e.to_string())?;
-    let used = p.numbering.keys().filter_map(|s| s.parse::<i64>().ok());
-    if used.clone().any(|n| n == id) {
-        id = used
-            .max()
-            .unwrap_or_default()
-            .checked_add(1)
-            .ok_or("numbering id overflow")?;
-    }
     let defs = options
         .as_object_mut()
         .ok_or("options must be an object")?
@@ -723,11 +779,30 @@ fn ensure_num_id(p: &ParsedDoc, kind: &str, options: &mut Value) -> Result<Strin
         .or_insert_with(|| json!([]))
         .as_array_mut()
         .ok_or("numbering.newDefs must be an array")?;
-    let token = id.to_string();
-    if !defs.iter().any(|d| value_text(&d["numId"]) == token) {
-        defs.push(json!({"numId":id, "kind":kind}));
+    if let Some(def) = defs
+        .iter()
+        .find(|d| d["kind"] == kind && d["levels"].is_null())
+    {
+        return Ok(value_text(&def["numId"]));
     }
-    Ok(token)
+    let mut id = preferred.parse::<i64>().map_err(|e| e.to_string())?;
+    let used = p
+        .numbering
+        .keys()
+        .filter_map(|s| s.parse::<i64>().ok())
+        .chain(
+            defs.iter()
+                .filter_map(|d| value_text(&d["numId"]).parse::<i64>().ok()),
+        );
+    if used.clone().any(|n| n == id) {
+        id = used
+            .max()
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or("numbering id overflow")?;
+    }
+    defs.push(json!({"numId":id, "kind":kind}));
+    Ok(id.to_string())
 }
 
 fn value_kind(value: &Value) -> &'static str {
@@ -778,18 +853,25 @@ fn list_level(value: &Value) -> Result<i64, String> {
     if !truthy(value) {
         return Ok(0);
     }
-    Ok(block_integer(value)?.clamp(0, 8))
+    let level = block_integer(value)?;
+    if !(0..=8).contains(&level) {
+        return Err("list levels must be between 0 and 8".into());
+    }
+    Ok(level)
 }
 
 fn resolve_list_spec(
     p: &ParsedDoc,
-    list: &Value,
-    fallback_kind: &Value,
-    level: &Value,
+    spec: &Value,
+    previous: Option<&JsonMap>,
     options: &mut Value,
 ) -> Result<Value, String> {
+    let list = &spec["list"];
+    let fallback_kind = previous
+        .and_then(|m| m.get("kind"))
+        .unwrap_or(&spec["kind"]);
     let supplied_kind = match list {
-        Value::Object(_) => &list["kind"],
+        Value::Object(_) => list.get("kind").unwrap_or(fallback_kind),
         Value::Null | Value::String(_) if !truthy(list) => fallback_kind,
         Value::String(_) => list,
         _ => {
@@ -803,15 +885,32 @@ fn resolve_list_spec(
         || matches!(supplied_kind.as_str(), Some("bullet" | "unordered"))
     {
         "bullet"
-    } else {
+    } else if supplied_kind == "ordered" {
         "ordered"
+    } else {
+        return Err("list kind must be bullet or ordered".into());
     };
+    let level = list
+        .get("ilvl")
+        .or_else(|| spec.get("level"))
+        .or_else(|| previous?.get("ilvl"))
+        .unwrap_or(&Value::Null);
+    let ilvl = list_level(level)?;
     let id = if truthy(&list["numId"]) {
         value_text(&list["numId"])
+    } else if let Some(id) = previous
+        .filter(|m| m.get("kind").is_some_and(|v| v == kind))
+        .and_then(|m| m.get("numId")?.as_str())
+        .filter(|id| {
+            p.numbering
+                .get(*id)
+                .is_some_and(|info| !info["levels"][ilvl.to_string()].is_null())
+        })
+    {
+        id.to_owned()
     } else {
-        ensure_num_id(p, kind, options)?
+        ensure_num_id(p, kind, ilvl, options)?
     };
-    let ilvl = list_level(list.get("ilvl").unwrap_or(level))?;
     Ok(json!({"kind":kind,"numId":id,"ilvl":ilvl}))
 }
 fn normalize_cell_para(para: &mut Value) -> Result<(), String> {
@@ -946,7 +1045,10 @@ fn blocks_to_final(
         };
         let typ = b["type"].as_str().unwrap_or("p").trim().to_owned();
         let low = typ.to_lowercase();
-        let h = low.strip_prefix('h').and_then(|s| s.parse::<i64>().ok());
+        let h = low
+            .strip_prefix('h')
+            .and_then(|s| s.parse::<i64>().ok())
+            .filter(|n| (1..=9).contains(n));
         let entry = match low.as_str() {
             "pagebreak" | "page_break" => {
                 json!({"kind":"xml","xml":r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#})
@@ -988,16 +1090,17 @@ fn blocks_to_final(
             "caption" => {
                 let f = normalize_run(&b)?;
                 let style = crate::infrastructure::documents::docx::patch::coerce_run(&f)?;
-                let xml = crate::infrastructure::documents::docx::generate::generate_caption_xml(
+                let number = b
+                    .get("number")
+                    .map(block_integer)
+                    .transpose()?
+                    .map(serde_json::Number::from);
+                let xml = crate::infrastructure::documents::docx::generate::caption_xml(
                     &b.get("label")
                         .filter(|v| truthy(v))
                         .map(value_text)
                         .unwrap_or_else(|| "Figure".into()),
-                    if truthy(&b["number"]) {
-                        block_integer(&b["number"])?
-                    } else {
-                        1
-                    },
+                    number.as_ref(),
                     &b.get("text")
                         .filter(|v| truthy(v))
                         .map(value_text)
@@ -1023,12 +1126,12 @@ fn blocks_to_final(
                     // The friendly level is a list-ilvl fallback, not a heading level.
                     // Do not leak it or the unnormalised input fields into the model.
                     let runs = runs_from_spec(&b)?;
-                    let list = resolve_list_spec(p, &b["list"], &b["kind"], &b["level"], options)?;
+                    let list = resolve_list_spec(p, &b, None, options)?;
                     json!({"type":"listItem","runs":runs,"list":list})
                 } else {
                     return Err(format!("unsupported DOCX block type: {typ}"));
                 };
-                if block["type"] != "listItem" && truthy(&b["styleId"]) {
+                if truthy(&b["styleId"]) {
                     block["styleId"] = b["styleId"].clone();
                 }
                 if !b["format"].is_null() {
@@ -1093,7 +1196,8 @@ fn apply_set(b: &Block, op: &Value, p: &ParsedDoc, options: &mut Value) -> Resul
         }
         let mut signatures = vec![];
         for r in b.runs.iter().flatten() {
-            if r.math.is_some()
+            if r.hidden
+                || r.math.is_some()
                 || r.note_ref.is_some()
                 || r.link.is_some()
                 || r.ruby.is_some()
@@ -1116,20 +1220,6 @@ fn apply_set(b: &Block, op: &Value, p: &ParsedDoc, options: &mut Value) -> Resul
         if signatures.windows(2).any(|s| s[0] != s[1]) {
             return Err("set(text) is ambiguous for mixed-format runs. Use runs or replace".into());
         }
-        if ["format", "styleId", "level", "list"]
-            .iter()
-            .all(|k| op.get(*k).is_none())
-        {
-            let xml = crate::infrastructure::documents::docx::text_patch::patch_paragraph_texts(
-                b.original_xml.as_ref().unwrap(),
-                &value_text(&op["text"]),
-                false,
-            )
-            .ok_or(
-                "cannot preserve this paragraph with a surgical text patch. Use replace with runs",
-            )?;
-            return Ok(json!({"kind":"xml","xml":xml}));
-        }
     }
     if !is_text {
         return Err(format!(
@@ -1137,36 +1227,37 @@ fn apply_set(b: &Block, op: &Value, p: &ParsedDoc, options: &mut Value) -> Resul
             b.r#type
         ));
     }
-    let mut m = block_json(b, true, false);
-    if let Some(shell) = b.sdt_shell.as_ref().filter(|s| !s.contains_key("group")) {
-        m["sdtShell"] = json!(shell)
-    }
+    let raw = b.original_xml.as_deref().ok_or("missing paragraph XML")?;
+    let source = if has_text {
+        crate::infrastructure::documents::docx::text_patch::patch_paragraph_texts(
+            raw,
+            &value_text(&op["text"]),
+            false,
+        )
+        .ok_or("cannot preserve this paragraph with a surgical text patch. Use replace with runs")?
+    } else {
+        raw.to_owned()
+    };
+    let mut m = json!({"type":"paragraph", "sourceXml":source});
     if has_runs {
-        m["runs"] = runs_from_spec(op)?
-    } else if has_text {
-        let mut r = m["runs"][0].clone();
-        if r.is_null() {
-            r = json!({})
-        }
-        r["text"] = json!(value_text(&op["text"]));
-        m["runs"] = json!([r]);
+        m["runs"] = runs_from_spec(op)?;
     }
-    if let Some(fmt) = op.get("format").filter(|v| !v.is_null()) {
-        let mut base = m["format"].as_object().cloned().unwrap_or_default();
-        base.extend(
-            fmt.as_object()
-                .ok_or("set.format must be an object")?
-                .clone(),
-        );
-        m["format"] = json!(base);
-    }
-    for k in ["styleId", "level"] {
-        if let Some(v) = op.get(k) {
-            m[k] = v.clone()
+    for key in ["format", "styleId"] {
+        if let Some(v) = op.get(key) {
+            m[key] = v.clone();
         }
     }
-    if op.get("list").is_some() {
-        m["list"] = resolve_list_spec(p, &op["list"], &Value::Null, &m["list"]["ilvl"], options)?;
+    if op.get("list").is_some() || (b.list.is_some() && op.get("level").is_some()) {
+        m["list"] = resolve_list_spec(p, op, b.list.as_ref(), options)?;
+        if b.r#type == "heading" {
+            m["type"] = json!("listItem");
+        }
+    } else if let Some(level) = op.get("level") {
+        if level.as_i64() == Some(0) {
+            return Err("heading levels start at 1".into());
+        }
+        m["type"] = json!("heading");
+        m["level"] = level.clone();
     }
     Ok(json!({"kind":"generated","block":m}))
 }
@@ -1213,6 +1304,14 @@ fn apply_edit_ops_with_options(
                 ));
             }
         }
+        if matches!(kind.as_str(), "delete" | "replace")
+            && indexes
+                .iter()
+                .any(|i| items[*i].0.is_some_and(|b| b.drawing_count.is_some()))
+            && op["wholeParagraph"] != true
+        {
+            return Err("mixed drawing paragraph: set wholeParagraph:true to remove all text and drawings together".into());
+        }
         match kind.as_str() {
             "delete" => {
                 indexes.sort_unstable();
@@ -1245,6 +1344,11 @@ fn apply_edit_ops_with_options(
                     }
                 };
                 let mut new = blocks_to_final(p, &op["blocks"], None, options)?;
+                if new.is_empty() {
+                    return Err(format!(
+                        "{kind} requires non-empty blocks. Use delete to remove a block"
+                    ));
+                }
                 if let Some(b) = indexes.first().and_then(|i| items[*i].0) {
                     if b.sdt_shell
                         .as_ref()
@@ -1314,6 +1418,12 @@ fn image_block(spec: &Value, source: Option<&Path>) -> Result<Value, String> {
             path.file_name().unwrap_or_default().to_string_lossy()
         ));
     }
+    let actual = crate::infrastructure::documents::docx::patch::image_mime(&data)?;
+    if mime != actual && !(mime == "image/jpg" && actual == "image/jpeg") {
+        return Err(format!(
+            "image MIME mismatch: expected {mime}, detected {actual}"
+        ));
+    }
     let dim = |key: &str| -> Result<Option<f64>, String> {
         let v = &spec[key];
         if v.is_null() {
@@ -1325,6 +1435,7 @@ fn image_block(spec: &Value, source: Option<&Path>) -> Result<Value, String> {
             .ok_or_else(|| "image widthPx/heightPx must be numeric".to_owned())
     };
     let (w, h) = (dim("widthPx")?, dim("heightPx")?);
+    let auto_size = w.is_none() && h.is_none();
     let (w, h) = if let (Some(w), Some(h)) = (w, h) {
         (w, h)
     } else {
@@ -1335,11 +1446,11 @@ fn image_block(spec: &Value, source: Option<&Path>) -> Result<Value, String> {
         } else if let Some(h) = h {
             h / ih.max(1.)
         } else {
-            (640. / iw.max(1.)).min(1.)
+            1.
         };
         (iw * scale, ih * scale)
     };
-    let mut image = json!({"mime":mime,"base64":STANDARD.encode(data),"widthPx":w,"heightPx":h});
+    let mut image = json!({"mime":mime,"base64":STANDARD.encode(data),"widthPx":w,"heightPx":h,"autoSize":auto_size});
     for key in ["align", "wrap"] {
         if !spec[key].is_null() {
             image[key] = spec[key].clone()
@@ -1347,3 +1458,5 @@ fn image_block(spec: &Value, source: Option<&Path>) -> Result<Value, String> {
     }
     Ok(json!({"kind":"image","image":image}))
 }
+
+

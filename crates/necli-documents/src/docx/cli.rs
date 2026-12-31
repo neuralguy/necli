@@ -8,7 +8,7 @@ use super::{
 use crate::{
     core::{
         json_parser::{decode_error_text, loads_strict},
-        model_mapper::{json_dumps, value_repr, value_text, truthy},
+        model_mapper::{json_dumps, truthy, value_repr, value_text},
     },
     infrastructure::persistence::atomic::atomic_write_bytes,
 };
@@ -202,7 +202,10 @@ pub fn handle(cmd: &Value) -> Result<Option<Value>, String> {
         .concat()),
         "caption" => xml(caption_xml(
             &value_text(required("label")?),
-            &document_integer(required("number")?).ok_or("caption number must be an integer")?,
+            Some(
+                &document_integer(required("number")?)
+                    .ok_or("caption number must be an integer")?,
+            ),
             &cmd.get("text")
                 .filter(|v| truthy(v))
                 .map(value_text)

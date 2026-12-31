@@ -1,0 +1,158 @@
+.response-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.response-image {
+  display: block;
+  max-width: 100%;
+  max-height: 28rem;
+  object-fit: contain;
+}
+.response-output, .response-reasoning {
+  min-width: 0;
+}
+.response-output pre, pre.response-output, .response-reasoning pre {
+  max-height: 25rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.response-output details[open] + .response-preview {
+  display: none;
+}
+.response-output summary, .response-reasoning summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+.response-visual, .response-visual .visual-group {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+.response-visual {
+  margin-block: 0.7rem;
+  overflow-wrap: anywhere;
+}
+.response-visual .visual-node {
+  min-width: 0;
+  max-width: 100%;
+}
+.response-visual .visual-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+.response-visual .visual-row > * {
+  flex: 1 1 9rem;
+}
+.response-visual .visual-card, .response-visual .visual-callout, .response-visual .visual-metric {
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  padding: 0.5rem 0.65rem;
+  background: var(--panel);
+}
+.response-visual .visual-tone {
+  color: var(--visual-tone, var(--text));
+}
+.response-visual [data-tone='info'] {
+  --visual-tone: var(--blue);
+}
+.response-visual [data-tone='success'] {
+  --visual-tone: var(--mint);
+}
+.response-visual [data-tone='warning'] {
+  --visual-tone: var(--gold);
+}
+.response-visual [data-tone='error'] {
+  --visual-tone: var(--red);
+}
+.response-visual .visual-heading {
+  display: block;
+  margin-bottom: 0.2rem;
+}
+.response-visual .visual-muted {
+  color: var(--muted);
+}
+.response-visual .visual-badge {
+  border: 1px solid currentColor;
+  border-radius: 1em;
+  padding-inline: 0.5em;
+}
+.response-visual .visual-spacer {
+  height: 0.65rem;
+}
+.response-visual .visual-scroll {
+  overflow: auto;
+}
+.response-visual pre {
+  margin: 0;
+  max-height: 20rem;
+  overflow: auto;
+}
+.response-visual table {
+  border-collapse: collapse;
+}
+.response-visual td {
+  border: 1px solid var(--border);
+  padding: 0.25rem 0.55rem;
+}
+.response-visual progress {
+  width: 100%;
+  accent-color: var(--visual-tone, var(--mint));
+}
+.response-visual svg {
+  display: block;
+  width: min(100%, 36rem);
+  height: auto;
+  color: var(--blue);
+}
+.response-visual .visual-bars {
+  display: grid;
+  gap: 0.25rem;
+}
+.response-visual .visual-bar-row {
+  display: grid;
+  grid-template-columns: minmax(4rem, 1fr) 3fr;
+  gap: 0.45rem;
+  align-items: center;
+}
+.response-visual .visual-track {
+  display: flex;
+  min-height: 0.65rem;
+  background: var(--raised);
+  border-radius: 0.2rem;
+  overflow: hidden;
+}
+.response-visual .visual-segment {
+  background: var(--blue);
+}
+.response-visual .visual-segment:nth-child(4n+2) {
+  background: var(--mint);
+}
+.response-visual .visual-segment:nth-child(4n+3) {
+  background: var(--gold);
+}
+.response-visual .visual-segment:nth-child(4n) {
+  background: var(--purple);
+}
+.response-visual .visual-list {
+  margin: 0;
+  padding-inline-start: 1.4em;
+}
+.response-visual .visual-edge {
+  display: inline-block;
+  padding: 0.12em 0.45em;
+  border: 1px solid var(--border);
+  border-radius: 0.3em;
+}
+.response-visual .visual-edge + span {
+  padding-inline: 0.3em;
+}

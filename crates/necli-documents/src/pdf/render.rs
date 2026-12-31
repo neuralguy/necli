@@ -1,57 +1,65 @@
-use super::layout::{ExtractedPage, PdfPage};
+use super::{
+    layout::{ExtractedPage, PdfPage, Query},
+    pages::Geometry,
+    preview::bounds,
+};
 use hayro::{
     hayro_interpret::{
         font::GlyphRun, interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps,
-        Image, ImageData, ImageDrawProps, InterpreterCache, RectExt, SoftMask,
+        Image, ImageData, ImageDrawProps, InterpreterCache, InterpreterSettings, Paint, SoftMask,
     },
     hayro_syntax::{page::Page, Pdf},
-    kurbo::{Affine, BezPath},
-    vello_cpu::color::palette::css::WHITE,
-    PixmapSettings, RenderCache,
+    kurbo::{BezPath, Rect, Shape},
 };
 use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{
+    collections::BTreeSet,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
-fn load(path: &Path) -> Result<Pdf, String> {
-    Pdf::new(std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
-}
-
-fn page(pdf: &Pdf, number: u32) -> Result<&Page<'_>, String> {
-    pdf.pages()
-        .get((number as usize).wrapping_sub(1))
-        .ok_or_else(|| format!("Page {number} outside 1..={}", pdf.pages().len()))
-}
-
-pub fn png(path: &Path, number: u32, width: u32) -> Result<Vec<u8>, String> {
-    let pdf = load(path)?;
-    let page = page(&pdf, number)?;
-    let (w, h) = page.render_dimensions();
-    let scale = width as f32 / w;
-    let height = (h * scale).round();
-    if !(1.0..=16384.0).contains(&height) || width as f32 * height > 32_000_000.0 {
-        return Err("Preview exceeds the supported dimensions, choose a smaller width".into());
+#[derive(Default)]
+pub(super) struct Warnings(Arc<Mutex<BTreeSet<String>>>);
+impl Warnings {
+    pub fn settings(&self) -> InterpreterSettings {
+        let saved = self.0.clone();
+        InterpreterSettings {
+            warning_sink: Arc::new(move |w| {
+                saved.lock().unwrap().insert(format!("{w:?}"));
+            }),
+            ..Default::default()
+        }
     }
-    let settings = PixmapSettings {
-        x_scale: scale.next_up(),
-        y_scale: (height / h).next_up(),
-        bg_color: WHITE,
-    };
-    hayro::render(
-        page,
-        &RenderCache::new(),
-        &Default::default(),
-        &Default::default(),
-        &settings,
-    )
-    .into_png()
-    .map_err(|e| e.to_string())
+    pub fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+            .into_iter()
+            .collect()
+    }
+}
+
+#[derive(Default)]
+pub struct Options<'a> {
+    pub text: bool,
+    pub details: bool,
+    pub hidden: bool,
+    pub strict: bool,
+    pub ocr: Option<&'a str>,
+    pub query: Option<&'a str>,
+    pub matches_only: bool,
+    pub physical: bool,
 }
 
 #[derive(Default)]
 struct PageContent {
     layout: Option<PdfPage>,
     target: Option<usize>,
+    detailed: bool,
+    clips: Vec<Rect>,
+    groups: Vec<bool>,
+    has_text: bool,
+    image_area: f64,
+    overflow: bool,
     list: Vec<Value>,
     output: Option<Result<Vec<u8>, String>>,
 }
@@ -91,74 +99,128 @@ fn encode(
     Ok(png)
 }
 
+impl PageContent {
+    fn clip(&self) -> Rect {
+        self.clips.last().copied().unwrap_or_default()
+    }
+    fn transparent(&self) -> bool {
+        self.groups.last() == Some(&true)
+    }
+    fn hidden(&self, props: &DrawProps<'_>, mode: &DrawMode) -> bool {
+        self.transparent()
+            || matches!(mode, DrawMode::Invisible)
+            || matches!(&props.paint,Paint::Color(c) if c.to_rgba().to_rgba8()[3]==0)
+    }
+}
+
 impl Device<'_> for PageContent {
-    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'_>, _: &DrawMode) {
+    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'_>, mode: &DrawMode) {
+        if self.layout.is_none() || self.hidden(&props, mode) {
+            return;
+        }
+        let clip = self.clip();
         if let Some(layout) = &mut self.layout {
-            layout.path(path, props);
+            layout.path(path, props, mode, clip);
         }
     }
-    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_clip_path(&mut self, path: &ClipPath) {
+        self.push_clip_rect(&path.path.bounding_box());
+    }
+    fn push_clip_rect(&mut self, rect: &Rect) {
+        self.clips.push(self.clip().intersect(*rect))
+    }
     fn push_transparency_group(
         &mut self,
-        _: f32,
+        alpha: f32,
         _: Option<SoftMask<'_>>,
         _: BlendMode,
         _: bool,
         _: bool,
     ) {
+        self.groups.push(alpha <= 0. || self.transparent());
     }
-    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, '_>, props: DrawProps<'_>, _: &DrawMode) {
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, '_>, props: DrawProps<'_>, mode: &DrawMode) {
+        let hidden = self.hidden(&props, mode);
+        let clip = self.clip();
         if let Some(layout) = &mut self.layout {
-            layout.glyphs(run, props);
+            self.has_text |= layout.glyphs(run, props, mode, hidden, clip);
+        } else if !hidden && !run.glyphs().is_empty() {
+            self.has_text = true;
         }
     }
-    fn pop_clip(&mut self) {}
-    fn pop_transparency_group(&mut self) {}
-    fn draw_image(&mut self, image: Image<'_, '_>, _: ImageDrawProps<'_>) {
-        let Image::Raster(image) = image else { return };
-        let index = self.list.len() + 1;
+    fn pop_clip(&mut self) {
+        self.clips.pop();
+    }
+    fn pop_transparency_group(&mut self) {
+        self.groups.pop();
+    }
+    fn draw_image(&mut self, image: Image<'_, '_>, props: ImageDrawProps<'_>) {
         let (w, h) = (image.width(), image.height());
-        self.list.push(json!({"image":index,"width":w,"height":h}));
-        if self.target == Some(index) {
-            if u64::from(w) * u64::from(h) > 32_000_000 {
-                self.output = Some(Err("Image exceeds 32 megapixels".into()));
-                return;
+        let rect = props
+            .transform
+            .transform_rect_bbox(Rect::new(0., 0., w.into(), h.into()));
+        let visible = rect.intersect(self.clip());
+        if self.transparent() || visible.area() <= 0. {
+            return;
+        }
+        self.image_area += visible.area();
+        if self.list.len() >= 10000 {
+            self.overflow = true;
+            return;
+        }
+        let index = self.list.len() + 1;
+        let mut entry = json!({"image":index,"width":w,"height":h});
+        if self.detailed {
+            let id = match &image {
+                Image::Raster(r) => r.stream().obj_id(),
+                Image::Stencil(s) => s.stream().obj_id(),
+            };
+            if id.obj_number != 0 {
+                entry["object"] = json!([id.obj_number, id.gen_number]);
             }
-            image.with_rgba(|data, alpha| self.output = Some(encode(data, alpha)), None);
+            entry["bbox"] = json!(bounds(rect));
+            entry["visible"] = json!(bounds(visible));
+            entry["transform"] = json!(props.transform.as_coeffs());
+        }
+        if matches!(image, Image::Stencil(_)) {
+            entry["mask"] = true.into();
+        }
+        self.list.push(entry);
+        if self.target != Some(index) {
+            return;
+        }
+        if u64::from(w) * u64::from(h) > 32_000_000 {
+            self.output = Some(Err("Image exceeds 32 megapixels".into()));
+            return;
+        }
+        self.output = Some(Err(format!("Could not decode image {index}")));
+        match image {
+            Image::Raster(r) => {
+                r.with_rgba(|data, alpha| self.output = Some(encode(data, alpha)), None)
+            }
+            Image::Stencil(s) => s.with_stencil(
+                |mask, _| self.output = Some(encode(ImageData::Luma(mask), None)),
+                None,
+            ),
         }
     }
-}
-
-fn content<'a>(
-    page: &Page<'a>,
-    cache: &InterpreterCache<'a>,
-    mut result: PageContent,
-) -> PageContent {
-    let mut context = Context::new(
-        Affine::IDENTITY,
-        page.media_box().to_kurbo(),
-        cache,
-        page.xref(),
-        Default::default(),
-    );
-    interpret_page(page, &mut context, &mut result);
-    result
 }
 
 pub fn image(path: &Path, number: u32, index: usize) -> Result<Vec<u8>, String> {
-    let pdf = load(path)?;
-    let pictures = content(
-        page(&pdf, number)?,
+    let reader = Reader::open(path)?;
+    let result = reader.content(
+        number,
         &InterpreterCache::new(),
         PageContent {
             target: Some(index),
             ..Default::default()
         },
-    );
-    pictures.output.unwrap_or_else(|| {
+        &Warnings::default(),
+    )?;
+    result.output.unwrap_or_else(|| {
         Err(format!(
             "Cannot extract image {index} on page {number} ({} images)",
-            pictures.list.len()
+            result.list.len()
         ))
     })
 }
@@ -171,8 +233,11 @@ pub(super) struct Reader {
 
 impl Reader {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes = super::bytes(path)?;
         let doc = super::parse(path, &bytes)?;
+        Self::new(doc, bytes)
+    }
+    pub fn new(doc: lopdf::Document, bytes: Vec<u8>) -> Result<Self, String> {
         let pdf = Pdf::new(bytes).map_err(|e| e.to_string())?;
         let ids = doc.page_iter().collect::<Vec<_>>();
         if ids.len() != pdf.pages().len() {
@@ -180,37 +245,94 @@ impl Reader {
         }
         Ok(Self { doc, pdf, ids })
     }
-
+    pub fn page(&self, number: u32) -> Result<&Page<'_>, String> {
+        self.pdf
+            .pages()
+            .get((number as usize).wrapping_sub(1))
+            .ok_or_else(|| format!("Page {number} outside 1..={}", self.ids.len()))
+    }
+    fn content<'a>(
+        &'a self,
+        number: u32,
+        cache: &InterpreterCache<'a>,
+        mut result: PageContent,
+        warnings: &Warnings,
+    ) -> Result<PageContent, String> {
+        let page = self.page(number)?;
+        let geom = Geometry::new(&self.doc, self.ids[number as usize - 1])?;
+        result.clips.push(geom.viewport());
+        let mut ctx = Context::new(
+            geom.to_pdf().inverse(),
+            geom.viewport(),
+            cache,
+            page.xref(),
+            warnings.settings(),
+        );
+        interpret_page(page, &mut ctx, &mut result);
+        Ok(result)
+    }
     pub fn visit(
         &self,
         numbers: Option<&[u32]>,
-        text: bool,
-        mut visit: impl FnMut(u32, lopdf::ObjectId, Vec<Value>, ExtractedPage) -> Result<(), String>,
+        opts: &Options<'_>,
+        mut visit: impl FnMut(u32, lopdf::ObjectId, Vec<Value>, ExtractedPage) -> Result<bool, String>,
     ) -> Result<(), String> {
         let cache = InterpreterCache::new();
-        let mut process = |number: u32, id| {
-            let page = page(&self.pdf, number)?;
-            let result = content(
-                page,
+        let query = opts.query.map(Query::new).transpose()?;
+        let selected = numbers
+            .map(|nums| super::select(&self.ids, nums))
+            .transpose()?;
+        for (i, &id) in selected.as_deref().unwrap_or(&self.ids).iter().enumerate() {
+            let number = numbers.map_or(i as u32 + 1, |nums| nums[i]);
+            let warnings = Warnings::default();
+            let result = self.content(
+                number,
                 &cache,
                 PageContent {
-                    layout: text.then(PdfPage::default),
+                    layout: opts.text.then(|| PdfPage::new(opts.hidden)),
+                    detailed: opts.details,
                     ..Default::default()
                 },
+                &warnings,
             );
-            let layout = result
+            let result = match result {
+                Ok(r) => r,
+                Err(e) if opts.strict => return Err(format!("Page {number}: {e}")),
+                Err(e) => {
+                    if !visit(
+                        number,
+                        id,
+                        vec![],
+                        ExtractedPage {
+                            warnings: vec![e],
+                            ..Default::default()
+                        },
+                    )? {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            let mut page = result
                 .layout
-                .map(|layout| layout.finish(&self.doc, id, page.media_box().y1))
+                .map(|l| l.finish(opts, query.as_ref()))
                 .unwrap_or_default();
-            visit(number, id, result.list, layout)
-        };
-        if let Some(numbers) = numbers {
-            for (&number, id) in numbers.iter().zip(super::select(&self.ids, numbers)?) {
-                process(number, id)?;
+            page.scan = !result.has_text && result.image_area > result.clips[0].area() * 0.5;
+            if result.overflow {
+                page.warnings.push("Image count limit reached".into());
             }
-        } else {
-            for (index, &id) in self.ids.iter().enumerate() {
-                process(index as u32 + 1, id)?;
+            if let Some(lang) = opts.ocr {
+                match self.ocr(number, lang, &warnings) {
+                    Ok(words) => page.add_ocr(words, query.as_ref(), opts.matches_only),
+                    Err(e) => page.warnings.push(e),
+                }
+            }
+            page.warnings.extend(warnings.take());
+            if opts.strict && !page.warnings.is_empty() {
+                return Err(format!("Page {number}: {}", page.warnings.join(", ")));
+            }
+            if !visit(number, id, result.list, page)? {
+                break;
             }
         }
         Ok(())

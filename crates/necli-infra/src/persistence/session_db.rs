@@ -109,7 +109,19 @@ fn connect(root: &Path) -> Result<Connection, Failure> {
         }
         tx.commit()?;
     }
-    if version(&conn)? != 2 {
+    if version(&conn)? == 2 {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? == 2 {
+            tx.execute_batch(
+                "ALTER TABLE session_usage ADD COLUMN has_quote INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE session_usage ADD COLUMN quoted_cost REAL;
+                 UPDATE sessions SET stats_revision=0;
+                 PRAGMA user_version=3;",
+            )?;
+        }
+        tx.commit()?;
+    }
+    if version(&conn)? != 3 {
         return Err("Unsupported session schema".into());
     }
     Ok(conn)

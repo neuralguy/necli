@@ -1,0 +1,12 @@
+{
+  "productName": "NeCLI IDE",
+  "identifier": "dev.necli.ide",
+  "app": {
+    "windows": [{"title":"NeCLI IDE 0.0.1 Beta", "width":1440, "height":900, "minWidth":720, "minHeight":520}],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": [{"identifier":"desktop", "windows":["main"], "permissions":["core:event:allow-listen", "core:event:allow-unlisten"]}]
+    }
+  },
+  "bundle": { "icon": ["icons/icon.png", "icons/icon.ico"] }
+}

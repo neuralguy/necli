@@ -545,12 +545,13 @@ impl _ApiSubagentRunner {
             ..Default::default()
         }
     }
-    pub fn _track_usage(&self, usage: &JsonMap) {
+    pub fn _track_usage(&self, usage: &JsonMap, text: &str) {
         let iteration = self.state.lock()._usage_sequence;
         self.event_sink.emit(
             &SubagentProgressEvent {
                 iteration,
                 usage: Some(usage.clone()),
+                text: text.into(),
                 ..self.progress("usage")
             }
             .into(),
@@ -624,10 +625,10 @@ impl _ApiSubagentRunner {
             first.set()
         }
         let text = content_to_text(&response.content);
+        self._track_usage(&response.usage_metadata, &text);
         if forbid_text {
             _reject_text_tool_calls(&text).map_err(|e| format!("_TextToolCallError: {e}"))?
         }
-        self._track_usage(&response.usage_metadata);
         Ok((text, response.tool_calls.clone()))
     }
     pub async fn _call_model_with_correction(&self) -> Result<(String, Vec<JsonMap>), String> {
@@ -676,11 +677,27 @@ impl _ApiSubagentRunner {
                 command: call.command.clone(),
                 ..Default::default()
             };
+            let rejected = |output: String| {
+                let result = failure(output);
+                let iteration = self.state.lock().iterations - 1;
+                for kind in ["tool_started", "tool_finished"] {
+                    self.event_sink.emit(
+                        &SubagentProgressEvent {
+                            call: Some(call.clone()),
+                            result: (kind == "tool_finished").then(|| result.clone()),
+                            iteration,
+                            ..self.progress(kind)
+                        }
+                        .into(),
+                    );
+                }
+                result
+            };
             let Some(descriptor) = available
                 .get(&call.tool_name)
                 .filter(|_| role_has_tool(&self.role, &call.tool_name, self.preset.as_ref()))
             else {
-                results.push(failure(format!(
+                results.push(rejected(format!(
                     "Tool '{}' is not available for subagents",
                     call.tool_name
                 )));
@@ -690,7 +707,8 @@ impl _ApiSubagentRunner {
                 let key = (call.tool_name.clone(), call.args.clone());
                 let mut s = self.state.lock();
                 if s._scout_calls.contains(&key) {
-                    results.push(failure("Duplicate scout tool call. Use the previous result and return findings when sufficient".into()));
+                    drop(s);
+                    results.push(rejected("Duplicate scout tool call. Use the previous result and return findings when sufficient".into()));
                     continue;
                 }
                 s._scout_calls.push(key);
@@ -711,16 +729,13 @@ impl _ApiSubagentRunner {
                     false
                 };
                 if !allowed {
-                    results.push(failure("Git is restricted to read-only verify operations and safe merge-role operations".into()));
+                    results.push(rejected("Git is restricted to read-only verify operations and safe merge-role operations".into()));
                     continue;
                 }
             }
-            if descriptor.policy.background_capable {
-                call.args.insert("background".into(), false.into());
-            }
             let mut execution_dir = PathBuf::from(&self.working_dir);
             if descriptor.category == "process" {
-                if let Some(requested_dir) = call.args.shift_remove("cwd") {
+                if let Some(requested_dir) = call.args.get("cwd") {
                     let requested = requested_dir
                         .as_str()
                         .map(Path::new)
@@ -731,13 +746,19 @@ impl _ApiSubagentRunner {
                     }) {
                         execution_dir = path.to_owned();
                     } else {
-                        results.push(failure(
+                        results.push(rejected(
                             "cwd is only available to verify for authorized dependency worktrees"
                                 .into(),
                         ));
                         continue;
                     }
                 }
+            }
+            if descriptor.category == "process" {
+                call.args.shift_remove("cwd");
+            }
+            if descriptor.policy.background_capable {
+                call.args.insert("background".into(), false.into());
             }
             self.state
                 .lock()
@@ -749,6 +770,7 @@ impl _ApiSubagentRunner {
                 self.event_sink.emit(
                     &SubagentProgressEvent {
                         call: Some(call.clone()),
+                        worktree: self.lease.as_ref().map(|lease| lease.path.clone()),
                         iteration,
                         ..self.progress("tool_started")
                     }
@@ -790,6 +812,7 @@ impl _ApiSubagentRunner {
                     &SubagentProgressEvent {
                         call: Some(call),
                         result: Some(result.clone()),
+                        worktree: self.lease.as_ref().map(|lease| lease.path.clone()),
                         elapsed: start.elapsed().as_secs_f64(),
                         iteration,
                         ..self.progress("tool_finished")

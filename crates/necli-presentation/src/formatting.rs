@@ -26,6 +26,15 @@ pub fn format_cost(cost: f64) -> String {
     }
 }
 
+pub fn estimated_cost(cost: Option<f64>) -> String {
+    match cost {
+        None => "—".into(),
+        Some(value) if value > 0. && value < 0.0001 => "<$0.0001".into(),
+        Some(value) if value > 0. && value < 0.01 => format!("≈${value:.4}"),
+        Some(value) => format!("≈{}", format_cost(value)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

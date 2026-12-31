@@ -175,13 +175,13 @@ impl RegistryToolExecutor {
         );
     }
 
-    fn sandbox_error(&self, call: &ToolCall, error: impl Into<String>) -> ToolResult {
-        let mut result = error_result(call, error, 1);
+    fn rejected(&self, call: &ToolCall, error: impl Into<String>, code: i64) -> ToolResult {
+        let mut result = error_result(call, error, code);
         self.prepared_result(&mut result);
         if self
             .registry
             .get_shared(&call.tool_name)
-            .is_some_and(|t| t.descriptor.category != "control")
+            .is_none_or(|t| t.descriptor.category != "control")
         {
             self.finished_event(call, &result, 0.0);
         }
@@ -226,7 +226,7 @@ impl RegistryToolExecutor {
             .and_then(|s| s.roots(workspace))
         {
             Ok(roots) => roots,
-            Err(error) => return Ok(self.sandbox_error(&call, format!("[sandbox] {error}"))),
+            Err(error) => return Ok(self.rejected(&call, format!("[sandbox] {error}"), 1)),
         };
         use_sandbox_async(roots, self.execute_scoped(call, working_directory)).await
     }
@@ -242,7 +242,7 @@ impl RegistryToolExecutor {
             .filter(|tool| self.catalog.is_visible(tool, self.mode))
         else {
             let available = self.catalog.available_names(self.mode, None).join(", ");
-            return Ok(error_result(
+            return Ok(self.rejected(
                 &call,
                 format!(
                     "Unknown tool '{}'. Available tools: {available}",
@@ -252,20 +252,17 @@ impl RegistryToolExecutor {
             ));
         };
         if !self.catalog.is_enabled(&call.tool_name) {
-            return Ok(error_result(
-                &call,
-                format!("Tool '{}' is disabled", call.tool_name),
-                1,
-            ));
+            return Ok(self.rejected(&call, format!("Tool '{}' is disabled", call.tool_name), 1));
         }
         let restricted = sandbox_roots().is_some();
         if restricted && tool.requires_unrestricted_filesystem {
-            return Ok(self.sandbox_error(
+            return Ok(self.rejected(
                 &call,
                 format!(
                     "[sandbox] Tool '{}' requires access to all folders",
                     call.tool_name
                 ),
+                1,
             ));
         }
         let Some(descriptor) = self.catalog.available_descriptor(&tool, self.mode) else {
@@ -273,7 +270,7 @@ impl RegistryToolExecutor {
                 .catalog
                 .available_names(self.mode, Some(&call.tool_name))
                 .join(", ");
-            return Ok(error_result(
+            return Ok(self.rejected(
                 &call,
                 format!(
                     "Tool '{}' is not available in {} mode. Available tools: {available}",
@@ -287,12 +284,7 @@ impl RegistryToolExecutor {
         let (normalized, error) =
             validate_and_normalize(&call.tool_name, &call.args, Some(&descriptor));
         if let Some(error) = error {
-            let mut result = error_result(&call, error, 1);
-            self.prepared_result(&mut result);
-            if activity {
-                self.finished_event(&call, &result, 0.0);
-            }
-            return Ok(result);
+            return Ok(self.rejected(&call, error, 1));
         }
         call.args = normalized;
         let prepared = match tool
@@ -302,12 +294,7 @@ impl RegistryToolExecutor {
             .transpose()
         {
             Ok(prepared) => prepared,
-            Err(error) => {
-                let mut result = error_result(&call, error, 1);
-                self.prepared_result(&mut result);
-                self.finished_event(&call, &result, 0.0);
-                return Ok(result);
-            }
+            Err(error) => return Ok(self.rejected(&call, error, 1)),
         };
         if tool.permission_required {
             let mut request =
@@ -355,13 +342,16 @@ impl RegistryToolExecutor {
                 object(json!({"tool_name":call.tool_name,"tool_input":call.args})),
                 working_directory,
             );
-            if outcome.get("blocked").is_some_and(truthy) {
+            if ["blocked", "stop"]
+                .iter()
+                .any(|key| outcome.get(*key).is_some_and(truthy))
+            {
                 let reason = outcome
                     .get("block_reason")
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .unwrap_or("Blocked by PreToolUse hook");
-                return Ok(error_result(&call, reason, 2));
+                return Ok(self.rejected(&call, reason, 2));
             }
         }
 

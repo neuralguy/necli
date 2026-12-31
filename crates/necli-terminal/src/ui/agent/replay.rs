@@ -606,7 +606,17 @@ impl<'a> ReplayRenderer<'a> {
         round.subagent_cache_read_tokens = value("subagent_cache_read_tokens");
         round.subagent_ai_requests = value("subagent_ai_requests");
         round.subagent_calls = value("subagent_calls");
-        round.render(true)
+        round.cost = p.get("cost").and_then(Value::as_f64);
+        round.subagent_cost = p.get("subagent_cost").and_then(Value::as_f64);
+        let mut lines = round.render(true);
+        if let Some(error) = p.get("error").and_then(Value::as_str) {
+            let label = super::working_view::tr("status.agent_error");
+            lines.push(Line::styled(
+                format!("{label}: {error}"),
+                super::working_view::style("error"),
+            ));
+        }
+        lines
     }
     fn groups<'s>(
         &self,

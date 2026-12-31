@@ -97,11 +97,24 @@ pub(super) fn text_xml(text: &str, tag: &str) -> Result<String, String> {
     Ok(out)
 }
 fn changes(a: &[char], b: &[char]) -> Vec<(Range<usize>, Range<usize>)> {
+    let prefix = a.iter().zip(b).take_while(|(l, r)| l == r).count();
+    let suffix = a[prefix..]
+        .iter()
+        .rev()
+        .zip(b[prefix..].iter().rev())
+        .take_while(|(l, r)| l == r)
+        .count();
+    let end_a = a.len() - suffix;
+    let end_b = b.len() - suffix;
+    if prefix == end_a || prefix == end_b {
+        return vec![(prefix..end_a, prefix..end_b)];
+    }
+    let mut budget = 1_000_000usize;
     let mut positions = HashMap::<char, Vec<usize>>::new();
-    for (j, c) in b.iter().enumerate() {
+    for (j, c) in b.iter().enumerate().take(end_b).skip(prefix) {
         positions.entry(*c).or_default().push(j)
     }
-    let mut todo = vec![(0, a.len(), 0, b.len())];
+    let mut todo = vec![(prefix, end_a, prefix, end_b)];
     let mut blocks = vec![];
     while let Some((lo, hi, start, end)) = todo.pop() {
         let mut best = (lo, start, 0);
@@ -113,6 +126,10 @@ fn changes(a: &[char], b: &[char]) -> Vec<(Range<usize>, Range<usize>)> {
                     if j >= end {
                         break;
                     }
+                    if budget == 0 {
+                        return vec![(prefix..end_a, prefix..end_b)];
+                    }
+                    budget -= 1;
                     let len = prev.get(&j).copied().unwrap_or_default() + 1;
                     cur.insert(j + 1, len);
                     if len > best.2 {
@@ -135,8 +152,8 @@ fn changes(a: &[char], b: &[char]) -> Vec<(Range<usize>, Range<usize>)> {
         }
     }
     blocks.sort_unstable();
-    blocks.push((a.len(), b.len(), 0));
-    let (mut old, mut new, mut ops) = (0, 0, vec![]);
+    blocks.push((end_a, end_b, 0));
+    let (mut old, mut new, mut ops) = (prefix, prefix, vec![]);
     for (i, j, len) in blocks {
         if old != i || new != j {
             ops.push((old..i, new..j))

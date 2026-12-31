@@ -7,7 +7,7 @@ use necli_resources as resources;
 mod interfaces {
     pub use crate as cli;
     pub use necli_presentation as shared;
-    pub use necli_telegram as telegram;
+    pub use necli_telegram_bridge as telegram;
 }
 
 mod infrastructure {

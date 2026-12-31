@@ -5,6 +5,7 @@ use std::{
         Arc,
     },
 };
+use unicode_segmentation::GraphemeCursor;
 
 /// One insertion rather than its spelling. Two identical labels in an editor
 /// (or a label retyped after deletion) need not point at the same payload.
@@ -45,8 +46,7 @@ impl MarkedText {
     }
 }
 
-/// Text editing state shared by input and overlays. Cursor is a byte offset
-/// at a UTF-8 character boundary; movement is in Unicode scalar values.
+/// Text editing state shared by input and overlays. The cursor is a byte offset at a grapheme boundary
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Buffer {
     draft: MarkedText,
@@ -90,7 +90,13 @@ impl Buffer {
 
     pub(crate) fn set_cursor_byte(&mut self, n: usize) {
         debug_assert!(self.text().is_char_boundary(n));
-        self.cursor = n;
+        let text = self.text();
+        let mut cursor = GraphemeCursor::new(n, text.len(), true);
+        self.cursor = if cursor.is_boundary(text, 0) == Ok(false) {
+            cursor.next_boundary(text, 0).unwrap().unwrap_or(text.len())
+        } else {
+            n
+        };
         self.preferred_column = None;
     }
 
@@ -127,7 +133,7 @@ impl Buffer {
             index,
             Marker {
                 source: MarkerSource::Live(id),
-                bytes: start..self.cursor,
+                bytes: start..start + label.len(),
             },
         );
         id

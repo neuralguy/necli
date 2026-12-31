@@ -10,14 +10,13 @@ use crate::{
         model_mapper::string_repr,
         models::{
             agent::ModelSelection,
-            interaction::{PollAnswer, PollRequest},
             permission::{PermissionDecision, PermissionRequest},
             primitives::JsonMap,
-            providers::ProviderCommand,
+            providers::{ProviderCommand, ProviderView},
         },
         ports::{
-            events::EventSink, frontend_settings::PermissionSettings,
-            interaction::UserInteractionPort, permission::PermissionPolicy, settings::SettingsPort,
+            events::EventSink, frontend_settings::PermissionSettings, permission::PermissionPolicy,
+            settings::SettingsPort,
         },
     },
 };
@@ -35,14 +34,6 @@ pub struct HeadlessRunDependencies {
     pub settings_overrides: Arc<Mutex<JsonMap>>,
 }
 
-pub struct UnsupportedInteractionPort;
-
-impl UserInteractionPort for UnsupportedInteractionPort {
-    fn poll(&self, _request: PollRequest) -> BoxFuture<'_, Result<Vec<PollAnswer>, String>> {
-        Box::pin(async { Err("Poll interaction is unsupported in this interface".into()) })
-    }
-}
-
 struct DenyConfirmationPolicy;
 
 impl PermissionPolicy for DenyConfirmationPolicy {
@@ -54,15 +45,13 @@ impl PermissionPolicy for DenyConfirmationPolicy {
     }
 }
 
-pub fn select_api_model(
-    providers: &ProviderService,
+fn select_api_model(
+    provider: &ProviderView,
     provider_id: &str,
     selection: &ModelSelection,
 ) -> Result<String, String> {
-    let provider = providers
-        .try_get_provider(provider_id)?
-        .ok_or_else(|| format!("API provider not found: {provider_id}"))?;
-    if !selection.model_id.is_empty()
+    if selection.provider_id == provider_id
+        && !selection.model_id.is_empty()
         && provider
             .models
             .iter()
@@ -77,7 +66,7 @@ pub fn select_api_model(
             .map(|m| m.model_id.clone())
             .unwrap_or_default()
     } else {
-        provider.default_model
+        provider.default_model.clone()
     };
     if model_id.is_empty() {
         return Err(format!(
@@ -87,20 +76,19 @@ pub fn select_api_model(
     Ok(model_id)
 }
 
-pub fn resolve_api_model_override(
-    providers: &ProviderService,
-    provider_id: &str,
-    model_arg: &str,
-) -> String {
+pub fn resolve_api_model_override(provider: &ProviderView, model_arg: &str) -> String {
     let normalized = model_arg.trim();
-    providers
-        .get_provider(provider_id)
-        .and_then(|p| {
-            p.models
-                .into_iter()
-                .find(|m| m.model_id == normalized || m.display_name == normalized)
+    provider
+        .models
+        .iter()
+        .find(|m| m.model_id == normalized)
+        .or_else(|| {
+            provider
+                .models
+                .iter()
+                .find(|m| m.display_name == normalized)
         })
-        .map_or_else(|| normalized.into(), |m| m.model_id)
+        .map_or_else(|| normalized.into(), |m| m.model_id.clone())
 }
 
 pub fn setup_ephemeral_provider(
@@ -165,21 +153,36 @@ pub fn configure_headless_model(
     api_key: &str,
 ) -> Result<ModelSelection, String> {
     let providers = services.providers.as_ref();
-    let model = model.map(str::trim).filter(|m| !m.is_empty());
-    if let Some(base) = base_url.filter(|s| !s.is_empty()) {
+    let model = model.map(str::trim);
+    if model == Some("") {
+        return Err("--model cannot be empty".into());
+    }
+    if let Some(base) = base_url.map(str::trim) {
+        if base.is_empty() {
+            return Err("--base-url cannot be empty".into());
+        }
         let model = model.ok_or("--model is required with --base-url")?;
+        let url = url::Url::parse(base).map_err(|error| format!("Invalid --base-url: {error}"))?;
+        if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
+            return Err("--base-url requires an absolute HTTP or HTTPS URL".into());
+        }
         return setup_ephemeral_provider(providers, base, api_key, model);
     }
-    let provider_id = api
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&selection.provider_id);
+    let api = api.map(str::trim);
+    if api == Some("") {
+        return Err("--api cannot be empty".into());
+    }
+    let provider_id = api.unwrap_or(&selection.provider_id);
     if provider_id.is_empty() {
         return Err("No API provider selected. Configure a provider first or use --api".into());
     }
-    let mut model_id = select_api_model(providers, provider_id, selection)?;
-    if let Some(model) = model {
-        model_id = resolve_api_model_override(providers, provider_id, model);
-    }
+    let provider = providers
+        .try_get_provider(provider_id)?
+        .ok_or_else(|| format!("API provider not found: {provider_id}"))?;
+    let model_id = match model {
+        Some(model) => resolve_api_model_override(&provider, model),
+        None => select_api_model(&provider, provider_id, selection)?,
+    };
     let selection = ModelSelection {
         provider_id: provider_id.into(),
         display_name: model_id.clone(),
@@ -237,7 +240,6 @@ pub fn create_headless_run(
         event_sink: Some(options.event_sink),
         permission_policy: Some(policy),
         subagent_max_concurrency: max_concurrency(services.settings.as_ref())?,
-        interaction_port: Some(Arc::new(UnsupportedInteractionPort)),
         ..Default::default()
     })
 }

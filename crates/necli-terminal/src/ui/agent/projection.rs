@@ -13,6 +13,7 @@ use crate::{
     core::{
         model_mapper::json_dumps,
         models::{
+            agent::TokenUsage,
             agent_events::{RoundProgressEvent, SubagentProgressEvent},
             events::AgentEvent,
             primitives::JsonMap,
@@ -132,14 +133,30 @@ impl CliAgentProjection {
             .and_then(|ctx| ctx.try_lock().map(|c| c.silent_console))
             .unwrap_or(false)
     }
-    fn finish_round(&mut self, outcome: Option<&str>) -> Result<(), String> {
+    fn finish_round(&mut self, outcome: Option<&str>, error: &str) -> Result<(), String> {
         let silent = self.silent_console();
         let Some(working) = self.working.as_mut() else {
             return Ok(());
         };
-        let Some(summary) = working.finish(outcome) else {
+        if let Some(session) = &self.session {
+            if !working.worker_usage.is_empty() {
+                let accounting = session.lock().accounting.clone();
+                if working
+                    .worker_usage
+                    .keys()
+                    .all(|model| accounting.pricing.known_pricing(model).is_some())
+                {
+                    working.subagent_cost = Some(accounting.subagent_cost(&working.worker_usage));
+                }
+            }
+        }
+        let Some(mut summary) = working.finish(outcome) else {
             return Ok(());
         };
+        if !error.is_empty() {
+            let error = crate::infrastructure::configuration::logger::_redact_sensitive_text(error);
+            summary.insert("error".into(), error.into());
+        }
         if !silent {
             if let Some(output) = self.block_capture.as_ref().or(self.static_capture.as_ref()) {
                 let mut lines = working.render(true);
@@ -165,8 +182,13 @@ impl CliAgentProjection {
                 "subagent_cache_read_tokens",
                 "subagent_ai_requests",
                 "subagent_calls",
+                "cost",
+                "subagent_cost",
             ] {
                 worked.insert(key.into(), summary[key].clone());
+            }
+            if let Some(error) = summary.remove("error") {
+                worked.insert("error".into(), error);
             }
             session
                 .lock()
@@ -224,7 +246,7 @@ impl CliAgentProjection {
                     working.begin_stream(model, event.index);
                     return Ok(());
                 }
-                self.finish_round(None)?;
+                self.finish_round(None, "")?;
             }
             let mut round = WorkingRound::new(&event.model, event.index);
             round.context = self.context.clone();
@@ -232,6 +254,14 @@ impl CliAgentProjection {
             round.invalidate();
             self.working = Some(round);
             return Ok(());
+        }
+        if event.kind == "finish"
+            && event.outcome.as_deref() == Some("failed")
+            && self.working.is_none()
+        {
+            let mut round = WorkingRound::new(&event.model, event.index);
+            round.ai_requests = 0;
+            self.working = Some(round);
         }
         let Some(round) = &mut self.working else {
             return Ok(());
@@ -241,7 +271,7 @@ impl CliAgentProjection {
                 round.model = event.model.clone();
                 round.invalidate()
             }
-            "finish" => self.finish_round(event.outcome.as_deref())?,
+            "finish" => self.finish_round(event.outcome.as_deref(), &event.error)?,
             "waiting" => round.mark_waiting(),
             "stream" => round.update_stream(&event.text, &event.call),
             "usage" => round.set_usage(event.usage.as_ref(), Some(event.index)),
@@ -285,7 +315,14 @@ impl CliAgentProjection {
                 buffer.on_usage(event.usage.as_ref());
                 let (input, output) = usage_parts(event.usage.as_ref());
                 if let Some(round) = &mut self.working {
-                    round.add_subagent_usage(input, output, cache_read_part(event.usage.as_ref()))
+                    let cache = cache_read_part(event.usage.as_ref());
+                    TokenUsage {
+                        input_tokens: input,
+                        output_tokens: output,
+                        cache_read_tokens: cache,
+                    }
+                    .accumulate_for(&mut round.worker_usage, &buffer.model_label)?;
+                    round.add_subagent_usage(input, output, cache)
                 }
                 drop(buffer);
                 if let Some(refresh) = &self.refresh_status {

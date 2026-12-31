@@ -197,9 +197,10 @@ fn merge(
                     return true;
                 }
 
-                if node
-                    .attr("w:val")
-                    .is_some_and(|s| matches!(s, "0" | "off" | "none" | "false"))
+                if !matches!(n.as_str(), "w:outlineLvl" | "w:pStyle")
+                    && node
+                        .attr("w:val")
+                        .is_some_and(|s| matches!(s, "0" | "off" | "none" | "false"))
                 {
                     return true;
                 }
@@ -213,6 +214,37 @@ fn merge(
         if let Some((_, raw)) = children.iter_mut().find(|(k, _)| *k == n) {
             let orig = root(raw)?;
             let fresh = root(&x)?;
+            if matches!(n.as_str(), "w:spacing" | "w:ind") {
+                let mut merged = raw.clone();
+                for (key, conflicts) in [
+                    (
+                        "w:firstLine",
+                        &["w:hanging", "w:hangingChars", "w:firstLineChars"][..],
+                    ),
+                    (
+                        "w:hanging",
+                        &["w:firstLine", "w:firstLineChars", "w:hangingChars"][..],
+                    ),
+                    ("w:before", &["w:beforeLines", "w:beforeAutospacing"][..]),
+                    ("w:after", &["w:afterLines", "w:afterAutospacing"][..]),
+                    ("w:left", &["w:start", "w:startChars", "w:leftChars"][..]),
+                    ("w:right", &["w:end", "w:endChars", "w:rightChars"][..]),
+                ] {
+                    if fresh.attr(key).is_some() {
+                        for conflict in conflicts.iter().filter(|k| orig.attr(k).is_some()) {
+                            merged = super::patch::edit_attr(&merged, conflict, None)?;
+                        }
+                    }
+                }
+                for (name, value) in &fresh.attrs {
+                    if orig.attr(name) != Some(value.as_str()) {
+                        merged = super::patch::edit_attr(&merged, name, Some(value))?;
+                    }
+                }
+                changed |= *raw != merged;
+                *raw = merged;
+                continue;
+            }
             if fresh
                 .attrs
                 .iter()
@@ -225,25 +257,7 @@ fn merge(
             {
                 continue;
             }
-            if matches!(n.as_str(), "w:spacing" | "w:ind") && raw.ends_with("/>") {
-                let mut merged = raw.clone();
-                for (name, value) in &fresh.attrs {
-                    let re = regex::Regex::new(&format!(
-                        r#"\s+{}\s*=\s*(?:"[^"]*"|'[^']*')"#,
-                        regex::escape(name)
-                    ))
-                    .unwrap();
-                    let entry = format!(r#" {name}="{}""#, attr(value)?);
-                    if let Some(m) = re.find(&merged) {
-                        merged.replace_range(m.range(), &entry)
-                    } else {
-                        merged.insert_str(merged.len() - 2, &entry)
-                    }
-                }
-                *raw = merged;
-            } else {
-                *raw = x;
-            }
+            *raw = x;
         } else {
             children.push((n, x))
         }
@@ -302,7 +316,12 @@ fn model_rpr_children(r: &Run, link: bool) -> Result<Children, String> {
             format!(r#"<w:rFonts w:ascii="{f}" w:eastAsia="{f}" w:hAnsi="{f}" w:cs="{f}"/>"#),
         )
     }
-    for (n, on) in [("b", r.bold), ("i", r.italic), ("strike", r.strike)] {
+    for (n, on) in [
+        ("b", r.bold),
+        ("i", r.italic),
+        ("strike", r.strike),
+        ("vanish", r.hidden),
+    ] {
         if on {
             push(n, format!("<w:{n}/>"))
         }
@@ -572,10 +591,24 @@ pub fn inline_runs_xml_with_context(
     while i < runs.len() {
         let first = &runs[i];
         let mut end = i + 1;
-        while end < runs.len() && runs[end].ins == first.ins && runs[end].del_ == first.del_ {
+        while end < runs.len()
+            && runs[end].ins == first.ins
+            && runs[end].del_ == first.del_
+            && runs[end].move_revision == first.move_revision
+        {
             end += 1;
         }
-        for (kind, rev) in [("ins", &first.ins), ("del", &first.del_)] {
+        let ins = if first.move_revision.as_deref() == Some("to") {
+            "moveTo"
+        } else {
+            "ins"
+        };
+        let del = if first.move_revision.as_deref() == Some("from") {
+            "moveFrom"
+        } else {
+            "del"
+        };
+        for (kind, rev) in [(ins, &first.ins), (del, &first.del_)] {
             if let Some(rev) = rev {
                 let id = ctx.allocate_revision_id(rev.id.as_deref())?;
                 out += &format!(
@@ -642,10 +675,10 @@ pub fn inline_runs_xml_with_context(
             }
         }
         if first.del_.is_some() {
-            out += "</w:del>";
+            out += &format!("</w:{del}>");
         }
         if first.ins.is_some() {
-            out += "</w:ins>";
+            out += &format!("</w:{ins}>");
         }
     }
     Ok(out)
@@ -673,11 +706,17 @@ pub fn generate_paragraph_xml_with_context(
             r#"<w:commentRangeEnd w:id="{id}"/><w:r><w:commentReference w:id="{id}"/></w:r>"#
         )
     }
+    let children = paragraph_properties(b)?;
+    let fmt = merge_p_pr_format(b.raw_p_pr.as_deref().unwrap_or(""), b.format.as_ref())?;
+    let pr = merge("w:pPr", &fmt, children, PPR_CHILD_ORDER, &[])?;
+    Ok(format!("<w:p>{pr}{content}</w:p>"))
+}
+fn paragraph_properties(b: &GeneratedBlock) -> Result<Children, String> {
     let mut children = vec![];
     if let Some(s) = &b.style_id {
         children.push(("w:pStyle".into(), prop("pStyle", s)?))
     }
-    if let Some(list) = b.list.as_ref().filter(|_| b.r#type == "listItem") {
+    if let Some(list) = b.list.as_ref() {
         let id = list
             .get("numId")
             .filter(|v| !v.is_null())
@@ -695,9 +734,62 @@ pub fn generate_paragraph_xml_with_context(
             ),
         ))
     }
-    let fmt = merge_p_pr_format(b.raw_p_pr.as_deref().unwrap_or(""), b.format.as_ref())?;
-    let pr = merge("w:pPr", &fmt, children, PPR_CHILD_ORDER, &[])?;
-    Ok(format!("<w:p>{pr}{content}</w:p>"))
+    if b.r#type == "heading" {
+        let level = b.level.unwrap_or(1).clamp(1, 9) - 1;
+        children.push((
+            "w:outlineLvl".into(),
+            prop("outlineLvl", &level.to_string())?,
+        ));
+    }
+    Ok(children)
+}
+pub(super) fn patch_properties(
+    raw: &str,
+    b: &GeneratedBlock,
+    format: &Value,
+) -> Result<String, String> {
+    let mut children = paragraph_properties(b)?;
+    children.extend(paragraph_format_children(b.format.as_ref())?);
+    for key in [
+        "keepNext",
+        "keepLines",
+        "pageBreakBefore",
+        "contextualSpacing",
+        "bidi",
+    ] {
+        if format[key] == false {
+            children.push((format!("w:{key}"), prop(key, "0")?));
+        }
+    }
+    if let Some(rule) = format["lineRule"]
+        .as_str()
+        .filter(|_| format["lineRawTwips"].is_null() && format["lineSpacing"].is_null())
+    {
+        if let Some((_, spacing)) = children.iter_mut().find(|(k, _)| k == "w:spacing") {
+            *spacing = super::patch::edit_attr(spacing, "w:lineRule", Some(rule))?;
+        } else {
+            children.push((
+                "w:spacing".into(),
+                format!(r#"<w:spacing w:lineRule="{}"/>"#, attr(rule)?),
+            ));
+        }
+    }
+    let mut clear = vec![];
+    if format["tabStops"].as_array().is_some_and(Vec::is_empty) {
+        clear.push("w:tabs");
+    }
+    if format["borders"] == "" {
+        clear.push("w:pBdr");
+    }
+    if b.r#type == "listItem" {
+        clear.push("w:outlineLvl");
+        if b.style_id.is_none() {
+            clear.push("w:pStyle");
+        }
+    } else if b.style_id.is_some() && b.r#type != "heading" {
+        clear.push("w:outlineLvl");
+    }
+    merge("w:pPr", raw, children, PPR_CHILD_ORDER, &clear)
 }
 pub const PPR_CHILD_ORDER: &[&str] = &[
     "w:pStyle",
@@ -803,7 +895,11 @@ pub fn cell_margins_xml(tag: &str, margins: &Value) -> String {
         .collect::<String>();
     format!("<{tag}>{sides}</{tag}>")
 }
-fn cell_paragraph_xml(entry: &Value, cell: &Value) -> Result<String, String> {
+fn cell_paragraph_xml(
+    entry: &Value,
+    cell: &Value,
+    ctx: &mut RevisionContext,
+) -> Result<String, String> {
     let align = cell["align"].as_str();
     if !matches!(
         align,
@@ -850,23 +946,34 @@ fn cell_paragraph_xml(entry: &Value, cell: &Value) -> Result<String, String> {
             "table cell paragraph must be a string or an object containing text or runs".into(),
         );
     };
-    generate_paragraph_xml(&GeneratedBlock {
-        r#type: "paragraph".into(),
-        runs,
-        format: Some(paragraph_format_from_json(&props)?),
-        ..Default::default()
-    })
+    generate_paragraph_xml_with_context(
+        &GeneratedBlock {
+            r#type: "paragraph".into(),
+            runs,
+            format: Some(paragraph_format_from_json(&props)?),
+            ..Default::default()
+        },
+        ctx,
+    )
 }
-pub fn table_cell_paragraphs_xml(cell: &Value, paragraphs: &[Value]) -> Result<String, String> {
+pub(super) fn table_cell_paragraphs_xml(
+    cell: &Value,
+    paragraphs: &[Value],
+    ctx: &mut RevisionContext,
+) -> Result<String, String> {
     if paragraphs.is_empty() {
-        return cell_paragraph_xml(&json!(""), cell);
+        return cell_paragraph_xml(&json!(""), cell, ctx);
     }
     paragraphs
         .iter()
-        .map(|p| cell_paragraph_xml(p, cell))
+        .map(|p| cell_paragraph_xml(p, cell, ctx))
         .collect()
 }
-pub fn table_cell_xml(cell: &Value, width: i64) -> Result<String, String> {
+pub(super) fn table_cell_xml(
+    cell: &Value,
+    width: i64,
+    ctx: &mut RevisionContext,
+) -> Result<String, String> {
     let mut props = table_width_xml("w:tcW", width);
     if let Some(span) = cell["colSpan"].as_i64().filter(|v| *v > 1) {
         props += &prop("gridSpan", &span.to_string())?
@@ -905,7 +1012,7 @@ pub fn table_cell_xml(cell: &Value, width: i64) -> Result<String, String> {
     } else {
         return Err("table cell requires 'paras' or 'text'".into());
     };
-    let content = table_cell_paragraphs_xml(cell, &paragraphs)?;
+    let content = table_cell_paragraphs_xml(cell, &paragraphs, ctx)?;
     Ok(format!("<w:tc><w:tcPr>{props}</w:tcPr>{content}</w:tc>"))
 }
 fn span(cell: &Value) -> Result<usize, String> {
@@ -914,25 +1021,60 @@ fn span(cell: &Value) -> Result<usize, String> {
         .filter(|v| !v.is_null())
         .map(|v| v.as_i64().ok_or("table colSpan must be a positive integer"))
         .transpose()?
-        .unwrap_or(1)
-        .max(1) as usize;
+        .unwrap_or(1);
+    if n <= 0 {
+        return Err("table colSpan must be a positive integer".into());
+    }
+    let n = n as usize;
     if n > 16384 {
         return Err("table colSpan exceeds maximum columns".into());
     }
     Ok(n)
 }
 pub fn generate_table_model_xml(model: &Value, available_width: i64) -> Result<String, String> {
+    generate_table_with_context(model, available_width, &mut RevisionContext::default())
+}
+pub(super) fn generate_table_with_context(
+    model: &Value,
+    available_width: i64,
+    ctx: &mut RevisionContext,
+) -> Result<String, String> {
     let rows = model["rows"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let mut count = model["colWidthsPct"].as_array().map_or(1, Vec::len).max(1);
-    for r in rows {
+    let mut count = 0;
+    let mut active = std::collections::HashSet::new();
+    for (row, r) in rows.iter().enumerate() {
+        let mut next = std::collections::HashSet::new();
         let mut n = 0;
         for c in r.as_array().ok_or("each table row must be an array")? {
-            n += span(c)?
+            let width = span(c)?;
+            if c["vMerge"] == "continue" && !active.contains(&(n, width)) {
+                return Err(format!(
+                    "row {row}, column {n}: vMerge continuation has no matching restart"
+                ));
+            }
+            if matches!(c["vMerge"].as_str(), Some("restart" | "continue")) {
+                next.insert((n, width));
+            }
+            n += width;
         }
-        count = count.max(n);
+        if n == 0 || (row > 0 && n != count) {
+            return Err(format!("row {row} does not span the table grid"));
+        }
+        count = n;
+        active = next;
+    }
+    if count == 0 {
+        return Err("table requires rows".into());
+    }
+    for key in ["colWidthsPct", "colWidthsTwips"] {
+        if model[key].as_array().is_some_and(|a| a.len() != count) {
+            return Err(format!(
+                "{key} must have one width per grid column ({count})"
+            ));
+        }
     }
     if count > 16384 {
         return Err("too many table columns".into());
@@ -1030,7 +1172,7 @@ pub fn generate_table_model_xml(model: &Value, available_width: i64) -> Result<S
             let n = span(cell)?;
             let w = widths[offset..offset + n].iter().sum();
             offset += n;
-            out += &table_cell_xml(cell, w)?;
+            out += &table_cell_xml(cell, w, ctx)?;
         }
         out += "</w:tr>";
     }
@@ -1100,11 +1242,11 @@ pub fn generate_caption_xml(
     keep_next: bool,
     formatting: Option<&Run>,
 ) -> Result<String, String> {
-    caption_xml(label, &number.into(), text, keep_next, formatting)
+    caption_xml(label, Some(&number.into()), text, keep_next, formatting)
 }
-pub(super) fn caption_xml(
+pub fn caption_xml(
     label: &str,
-    number: &serde_json::Number,
+    number: Option<&serde_json::Number>,
     text: &str,
     keep_next: bool,
     formatting: Option<&Run>,
@@ -1132,8 +1274,10 @@ pub(super) fn caption_xml(
         esc(label)?
     ));
     out += &run(r#"<w:fldChar w:fldCharType="begin" w:dirty="true"/>"#);
+    let reset = number.map(|n| format!(r" \r {n}")).unwrap_or_default();
+    let number = number.cloned().unwrap_or_else(|| 1.into());
     out += &run(&format!(
-        r#"<w:instrText xml:space="preserve"> SEQ {} \* ARABIC </w:instrText>"#,
+        r#"<w:instrText xml:space="preserve"> SEQ {}{reset} \* ARABIC </w:instrText>"#,
         esc(label)?
     ));
     out += &run(r#"<w:fldChar w:fldCharType="separate"/>"#);
@@ -1174,8 +1318,9 @@ pub(super) fn toc_field(entries: &[Value], automatic: bool) -> Result<Vec<String
     } else {
         levels.iter().copied().max().unwrap_or(9)
     };
+    let dirty = if automatic { r#" w:dirty="true""# } else { "" };
     let begin = format!(
-        r#"<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-{max}" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#
+        r#"<w:r><w:fldChar w:fldCharType="begin"{dirty}/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-{max}" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#
     );
     let end = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
     if entries.is_empty() {
@@ -1190,11 +1335,20 @@ pub(super) fn toc_field(entries: &[Value], automatic: bool) -> Result<Vec<String
         let mut x = format!(
             r#"<w:p><w:pPr><w:pStyle w:val="TOC{level}"/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9350"/></w:tabs><w:rPr><w:noProof/></w:rPr></w:pPr>{first}<w:r><w:rPr><w:noProof/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r><w:r><w:rPr><w:noProof/></w:rPr><w:tab/></w:r>"#
         );
+        if let Some(anchor) = e["pageAnchor"].as_str() {
+            x += &format!(
+                r#"<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> PAGEREF {} \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                esc(anchor)?
+            );
+        }
         if !e["pageNo"].is_null() {
             x += &format!(
                 "<w:r><w:rPr><w:noProof/></w:rPr><w:t>{}</w:t></w:r>",
                 esc(&value_text(&e["pageNo"]))?
             )
+        }
+        if e["pageAnchor"].is_string() {
+            x += r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
         }
         out.push(x + last + "</w:p>");
     }
@@ -1231,7 +1385,7 @@ pub fn apply_image_wrap(
         let existing = WRAP.find(content).map(|m| m.as_str());
         let body = POSITION.replace_all(content, "");
         let mut body = WRAP.replace_all(&body, "").into_owned();
-        let Some(w) = wrap.filter(|v| !v.is_empty()) else {
+        let Some(w) = wrap.filter(|v| !v.is_empty() && *v != "inline") else {
             if anchor {
                 result += &format!(
                     r#"<wp:inline distT="0" distB="0" distL="0" distR="0">{body}</wp:inline>"#
@@ -1266,6 +1420,7 @@ pub fn apply_image_wrap(
                 r#"<wp:positionH relativeFrom="column"><wp:align>{align}</wp:align></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>"#
             )
         };
+        let polygon;
         let wrap_el = match w {
             "tight-left" | "tight-right"
                 if existing.is_some_and(|s| s.starts_with("<wp:wrapTight")) =>
@@ -1277,8 +1432,19 @@ pub fn apply_image_wrap(
             {
                 existing.unwrap()
             }
-            "square-left" | "square-right" | "tight-left" | "tight-right" | "through-left"
-            | "through-right" => r#"<wp:wrapSquare wrapText="bothSides"/>"#,
+            "tight-left" | "tight-right" | "through-left" | "through-right" | "tight"
+            | "through" => {
+                let tag = if w.starts_with("tight") {
+                    "wp:wrapTight"
+                } else {
+                    "wp:wrapThrough"
+                };
+                polygon = format!(
+                    r#"<{tag} wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></{tag}>"#
+                );
+                &polygon
+            }
+            "square-left" | "square-right" | "square" => r#"<wp:wrapSquare wrapText="bothSides"/>"#,
             "topBottom" => "<wp:wrapTopAndBottom/>",
             _ => "<wp:wrapNone/>",
         };

@@ -45,23 +45,40 @@ fn latest(client: &Client) -> Result<Option<(String, Asset)>> {
         ("windows", "x86_64") => "necli-windows-x86_64.exe",
         _ => return Ok(None),
     };
+    release(client)?.select(name, env!("CARGO_PKG_VERSION"))
+}
+
+fn release(client: &Client) -> Result<Release> {
     let response = client
         .get(API)
         .timeout(UPDATE_CHECK_TIMEOUT)
         .send()?
         .error_for_status()?;
-    let release: Release = serde_json::from_reader(response.take(1024 * 1024))?;
-    release.select(name, env!("CARGO_PKG_VERSION"))
+    Ok(serde_json::from_reader(response.take(1024 * 1024))?)
+}
+
+pub fn newer_release() -> std::result::Result<Option<String>, String> {
+    let fetch = || -> Result<Option<String>> {
+        let release = release(&client(UPDATE_CHECK_TIMEOUT)?)?;
+        Ok(release
+            .newer_than(env!("CARGO_PKG_VERSION"))?
+            .then_some(release.tag_name))
+    };
+    fetch().map_err(|error| error.to_string())
 }
 
 impl Release {
-    fn select(self, name: &str, current: &str) -> Result<Option<(String, Asset)>> {
+    fn newer_than(&self, current: &str) -> Result<bool> {
         let version = Version::parse(
             self.tag_name
                 .strip_prefix('v')
                 .ok_or("Invalid release tag")?,
         )?;
-        if !version.pre.is_empty() || !version.cmp_precedence(&Version::parse(current)?).is_gt() {
+        Ok(version.pre.is_empty() && version.cmp_precedence(&Version::parse(current)?).is_gt())
+    }
+
+    fn select(self, name: &str, current: &str) -> Result<Option<(String, Asset)>> {
+        if !self.newer_than(current)? {
             return Ok(None);
         }
         let asset = self

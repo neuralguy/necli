@@ -1,3 +1,77 @@
+pub(super) const EN_REACTIONS: &[(&str, &[&str])] = &[
+    (
+        "first_run",
+        &["hi. i live here now", "blink twice if you can see me"],
+    ),
+    (
+        "start_morning",
+        &["morning. coffee first?", "the cursor is awake"],
+    ),
+    (
+        "start_day",
+        &["back at the keyboard", "what are we building?"],
+    ),
+    ("start_evening", &["evening shift", "one last change?"]),
+    ("start_night", &["the night shift begins", "still up?"]),
+    ("idle_short", &["thinking?", "i can wait"]),
+    ("idle_long", &["still here", "keeping your place"]),
+    ("sleep", &["taking a nap", "zzz"]),
+    ("wake", &["i'm up", "welcome back"]),
+    ("long_session", &["{N} hours already", "time to stretch?"]),
+    (
+        "long_debug",
+        &["attempt {N}. still curious", "time for the rubber duck"],
+    ),
+    (
+        "tests_failing",
+        &["{N} red runs in a row", "the tests have opinions"],
+    ),
+    ("tests_green", &["green again", "the tests are happy"]),
+    ("tool_error", &["that didn't work", "the tool disagrees"]),
+    ("poke_thinking", &["thinking...", "one second..."]),
+    (
+        "slow_response",
+        &["still waiting for a reply", "taking a while..."],
+    ),
+    ("commit_success", &["committed", "saved a little history"]),
+    (
+        "merge_conflict",
+        &["two edits, one line", "git wants a referee"],
+    ),
+    ("retry", &["trying again", "another attempt"]),
+    (
+        "context_high",
+        &["context is getting full", "running out of room"],
+    ),
+    ("context_pruned", &["more room now", "context trimmed"]),
+    ("interrupted", &["stopped", "hands off the keyboard"]),
+    (
+        "subagents_busy",
+        &["the team is on it", "more hands on deck"],
+    ),
+    ("task_done", &["done. take a look", "that's a wrap"]),
+];
+
+pub(super) const EN_AMBIENT: &[(&str, &[&str])] = &[
+    (
+        "desk",
+        &["where did my rubber duck go?", "nice desk you have here"],
+    ),
+    (
+        "terminal",
+        &["the cursor blinked first", "i like this font"],
+    ),
+    (
+        "code",
+        &["somewhere a loop is still running", "tabs or spaces?"],
+    ),
+    ("idle", &["watching the pixels", "standing by"]),
+    ("break", &["water break?", "time to blink"]),
+    ("late_night", &["the bugs are nocturnal", "quiet night"]),
+];
+
+pub(super) const EN_RARE: &[&str] = &["i found the other end of the pipe", "hello from stderr"];
+
 pub const REACTION_PHRASES: &[(&str, &[&str])] = &[
     (
         "first_run",

@@ -11,13 +11,8 @@ use crate::{
     },
 };
 use std::sync::Arc;
-pub type RuntimeIntegrationService<R = IntegrationRuntime> = parking_lot::Mutex<
-    necli_application::integrations::service::IntegrationService<
-        R,
-        mcp_config::McpConfig,
-        lsp_config::LspConfig,
-    >,
->;
+pub type RuntimeIntegrationService<R = IntegrationRuntime> =
+    necli_infra::configuration::ConfiguredIntegrationService<R>;
 
 type StatusProbe = Arc<dyn Fn() -> Result<Vec<JsonMap>, String> + Send + Sync>;
 type ShutdownOperation = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;

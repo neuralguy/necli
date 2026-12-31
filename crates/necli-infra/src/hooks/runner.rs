@@ -11,7 +11,7 @@ use crate::{
     infrastructure::{
         configuration::paths::BASE_DIR,
         shell_process::{
-            capture, decode_text, exit_code, shell_command, shell_process_args_for,
+            capture_until, decode_text, exit_code, shell_command, shell_process_args_for,
             shell_utf8_env_for,
         },
     },
@@ -65,11 +65,22 @@ pub fn _run_command_hook(
     working_dir: Option<&Path>,
     event: &str,
 ) -> HookResult {
+    run_command_until(spec, payload_json, working_dir, event, None)
+}
+
+fn run_command_until(
+    spec: &HookSpec,
+    payload_json: &str,
+    working_dir: Option<&Path>,
+    event: &str,
+    cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
+) -> HookResult {
     let mut cmd = command(spec, working_dir, event);
-    match capture(
+    match capture_until(
         &mut cmd,
         Some(payload_json.as_bytes().to_vec()),
         duration(spec.timeout),
+        cancelled,
     ) {
         Ok(output) => (
             exit_code(output.status),
@@ -219,6 +230,15 @@ pub fn run_hooks(
     payload: Option<&JsonMap>,
     working_dir: Option<&Path>,
 ) -> HookOutcome {
+    run_hooks_until(event, payload, working_dir, None)
+}
+
+pub(super) fn run_hooks_until(
+    event: &str,
+    payload: Option<&JsonMap>,
+    working_dir: Option<&Path>,
+    cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
+) -> HookOutcome {
     let mut outcome = HookOutcome::default();
     let config = match load_hooks() {
         Ok(c) => c,
@@ -240,6 +260,10 @@ pub fn run_hooks(
             continue;
         }
         for spec in &matcher.hooks {
+            if cancelled.is_some_and(|check| check()) {
+                outcome.stop = true;
+                return outcome;
+            }
             if let Err(e) = spec.validate() {
                 log::warn!("Invalid hook specification skipped: {e}");
                 continue;
@@ -252,10 +276,33 @@ pub fn run_hooks(
                 continue;
             }
             let (code, stdout, stderr) = if spec.r#type == "http" {
-                _run_http_hook(spec, &serialized)
+                if let Some(check) = cancelled {
+                    let (send, receive) = std::sync::mpsc::channel();
+                    let spec = spec.clone();
+                    let input = serialized.clone();
+                    thread::spawn(move || {
+                        let _ = send.send(_run_http_hook(&spec, &input));
+                    });
+                    loop {
+                        match receive.recv_timeout(Duration::from_millis(20)) {
+                            Ok(output) => break output,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !check() => continue,
+                            Err(_) => {
+                                outcome.stop = true;
+                                return outcome;
+                            }
+                        }
+                    }
+                } else {
+                    _run_http_hook(spec, &serialized)
+                }
             } else {
-                _run_command_hook(spec, &serialized, working_dir, event)
+                run_command_until(spec, &serialized, working_dir, event, cancelled)
             };
+            if cancelled.is_some_and(|check| check()) {
+                outcome.stop = true;
+                return outcome;
+            }
             _apply_output(code, &stdout, &stderr, &mut outcome);
             if outcome.blocked {
                 log::info!(

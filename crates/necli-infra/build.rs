@@ -27,7 +27,9 @@ fn main() -> io::Result<()> {
         ("necli_tools", "necli/infrastructure"),
         ("necli_presentation", "necli/interfaces/shared"),
         ("necli_terminal", "necli/interfaces/cli"),
+        ("necli_runtime", "necli/bootstrap"),
         ("necli_telegram", "necli/interfaces/telegram"),
+        ("necli_telegram_bridge", "necli/interfaces/telegram"),
     ];
     for (name, package) in roots {
         let root = Path::new("..").join(name.replace('_', "-")).join("src");

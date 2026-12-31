@@ -33,6 +33,8 @@ The installer adds `%LOCALAPPDATA%\Programs\NeCLI` to the current and user `Path
 
 Start a session in your project directory with `necli cli`.
 
+The interactive client requires an ANSI-capable terminal. With `TERM=dumb`, use `necli run` instead. Set `NO_COLOR=1` to disable terminal colors. Without a selected model, local commands remain available. Use `/api` to connect a provider before sending a prompt.
+
 On Windows, use Windows Terminal for full-window theme previews in `/ui`. On exit, the background and cursor return to the terminal profile colors. In other Windows consoles, the theme background is limited to the interface area.
 
 Installed Linux and Windows x86-64 executables check GitHub for a newer stable release in the background on every interactive startup. The check has a 20-second timeout and does not delay input or exit. The update prompt waits for an idle terminal. Choose Update now, Skip to be reminded at the next startup, or Skip until next version. Set `update_check_enabled` to `false` in `config.json` to disable checks.
@@ -54,6 +56,42 @@ Run the following commands from the directory containing `Cargo.lock`. Use a cur
 Cargo normally installs to `~/.cargo/bin`. Local builds go to `target/debug` or `target/release`. Updating Git sources does not replace an already compiled executable. If a shell function runs `target/debug/necli`, rebuild the debug executable; installing a release copy elsewhere will not change what the function launches.
 
 Run `necli --help` to list entry points and `necli <command> --help` for the options accepted by that command. All four entry points can work in a directory other than the one containing the executable.
+
+### Desktop IDE
+
+Download **NeCLI IDE 0.0.1 Beta** from [GitHub Releases](https://github.com/neuralguy/necli/releases/latest). Choose `necli-ide-0.0.1-beta-windows-x86_64.exe` on Windows with WebView2 or `necli-ide-0.0.1-beta-linux-x86_64` on Linux with GTK 3, WebKitGTK 4.1 and libxdo. On Linux, run `chmod +x necli-ide-0.0.1-beta-linux-x86_64` before launching it. The CLI installer only installs the CLI.
+
+Alternatively, build the separate Tauri 2 frontend with `cargo build --locked -p necli-ide`. Start it with `target/debug/necli-ide /path/to/project` (on Windows, `target\debug\necli-ide.exe C:\work\project`). Without an argument it opens the current directory. Use `--workdir` (`-w`) instead of a positional directory, `--api` (`-A`) and `--model` (`-m`) to select a configured model, and `--resume` (`-r`) with a saved session ID from that project. The regular `necli` executable does not require desktop libraries. A release notification links to the release page. To update, replace the desktop executable with the new download or rebuild it from source.
+
+Building the IDE requires Deno 2.7 or later and the Tauri 2 system dependencies (GTK 3, WebKitGTK 4.1 and libxdo development packages on Linux, MSVC and WebView2 on Windows). The first build resolves the locked frontend dependencies. The executable includes the frontend and needs neither Deno nor a web server at runtime.
+
+One window opens one project. Use **Ctrl+P** for files, **Ctrl+Shift+P** for commands, **Ctrl+Shift+F** for project search, **Ctrl+L** for the session, **Enter** to send, **Shift+Enter** for a new line and **Ctrl+,** for settings. You can edit without a provider. The IDE shares providers, tool preferences, language and session storage with the other frontends. Use **Settings → Editor → Interface language** to switch the current window between English and Russian immediately and save the language for future launches. Existing conversation text and command output are not translated. Window layout and IDE shortcuts are local to the desktop profile. In the composer, open the model picker to expand providers or search by provider and model name or ID. Selecting a model here affects only the current window. **Settings → Models and API → Default model** changes the shared default. In either picker, use the pin button or **Ctrl+P** on a model to pin or unpin that provider and model pair in the shared profile without selecting it. Do not write to the same session simultaneously in different frontends.
+
+Chat treats text beginning with a slash as a regular prompt. Use **Settings → Editor → Keyboard shortcuts** to edit shortcuts. Session history supports search, pins, rename, delete, branching and a switch for all projects. Opening another project's session launches a separate window.
+
+Use `@path`, `@"path with spaces"`, `@folder/` or `@all` to include project context, paste a PNG, JPEG or WebP, or use the microphone after configuring Groq under **Settings → Models and API → Helper models and dictation**. Allow microphone access when prompted. On Linux, permission applies only to the current trusted window. Stopping a recording sends the audio to Groq for transcription. The brain menu next to the model sets reasoning effort in the shared profile. Auto leaves the level to the provider. Up and Down recall prompts. `!command` runs a local check without sending it to the model. Plain text sent while the agent is waiting for background work can continue the current turn. Other requests wait in the queue.
+
+Open **Statistics** in the right panel to see the last recorded context size against the selected model's limit. The session totals include subagents. The token bar separates uncached input, cache reads and output. Expand the subagent row or the latest request for a separate breakdown. The running request updates as usage arrives. Session totals update when the request finishes. A dash means no estimate is available. **Costs by session** opens Studio.
+
+Open the command palette to compress history, review a response, ask a side question, copy a conversation as Markdown or copy the last reply. Configure response reviews and Telegram in settings.
+
+Choose **Settings → Editor → Diff layout** to switch between inline and side-by-side views. The shared diff layout applies to turn reviews, Git changes and commits, save conflicts, proposed edits, tool patches, response diffs and Studio text comparisons. Side-by-side mode keeps old and new lines aligned even in narrow panels.
+
+Right-click a folder or empty space in the file tree to create files and folders. Right-click a file to open it or attach it to the conversation. Rename and delete act on the selected item. Deleting a folder permanently removes all its contents after confirmation.
+
+Use **Ctrl+P** with a full or partial file name, an abbreviation or a relative path. Append `:line:column` to jump directly to a location. Use **Ctrl+G** for a line or `line:column` in the active file. **Ctrl+PageUp** and **Ctrl+PageDown** cycle through tabs. Middle-click a tab to close it. Changed files save automatically when you leave the editor, switch tabs or switch windows. External changes require conflict resolution. **Ctrl+Shift+S** saves all changed files and stops at the first conflict or error.
+
+Use **Ctrl+F** to search the current file, **Ctrl+H** to show the replacement field and **Enter** or **Shift+Enter** to move between matches. Project search groups occurrences by file, includes unsaved edits and shows up to 400 matches. Use the filter to restrict the search to paths containing a folder, file name or extension. **Enter** in the filter returns to the query. **F4** and **Shift+F4** move between project matches across files. Returning to search preserves the query.
+
+Click **necli** at the top left for the project path, folder picker, command palette, session history, Studio and Swarm. Use **Ctrl+Shift+E** for the explorer, **Ctrl+Shift+G** for Git in Review, **Ctrl+B** for the left panel, **Ctrl+Alt+B** for the right panel in Code or Task and **Ctrl+J** for output and terminals. Each workspace remembers its panel visibility. Review has only the left panel and the comparison area. In narrow windows, panels open over the workspace and **Esc** dismisses them. The paperclip searches project files for attachments. Quick actions on the active file or selection only prepare a draft. Manage tools and access under **Settings → Tools and permissions**.
+
+Use **Ctrl+Backquote** to focus the active terminal or open the first one, **Ctrl+Shift+Backquote** for a new terminal and **Ctrl+J** to hide or restore the bottom panel. Hiding a terminal keeps the shell running. From a focused terminal, **Ctrl+Backquote** also hides the panel and returns to the editor.
+
+**F5** runs the check command on disk or focuses the command field if empty. Use **Up** and **Down** in that field to recall commands. Output follows new lines until you scroll up. Click a project location such as `src/main.rs:12:5` to open it. **F8** requests LSP diagnostics for the saved file. Click a diagnostic to jump to its location. Save and run diagnostics again if the result is stale. An empty report means the server found no issues. A timeout or a disconnected server is an error, not a clean report.
+
+Trust is requested per window before running Git, the terminal, checks, integrations or an agent. This is not a sandbox. Manual commands run with the current user's permissions. A confirmation can grant access once, for the current conversation, for this window or persistently in the shared profile. Starting a new conversation or switching sessions clears session grants. Use `/sandbox` for agent isolation settings. Save checks the expected disk version and offers a comparison on conflict. Stopping a turn does not roll back writes.
+
+Review distinguishes the changes observed during a turn from the Git working tree. Under **Review → Git**, select a path in the files list to compare the working tree with HEAD or select it in the index list to inspect only the changes prepared for commit. Commit uses the entire Git index. Select files or folders for a stash. History shows the latest 100 commits with paginated patches. A mixed reset changes HEAD and the index. A hard reset also replaces tracked files on disk. Review the confirmation before either reset and save or discard affected editor buffers first. A check records a digest of indexed files on disk, not unsaved buffers, the environment or external dependencies. Ignored files, symbolic links, private profile data and build directories are outside the index. The index covers up to 50,000 files. Snapshot reads are bounded to 32 MiB per file and 256 MiB in total. Incomplete snapshots cannot confirm a check. Turn comparisons, document versions, terminal buffers, drafts and check history are in-memory. The saved conversation can be reopened after restarting.
 
 ## Profiles and migration
 
@@ -118,7 +156,7 @@ Press **/** to search from any example or browse commands with an empty query. *
 
 - Press **Tab** to cycle between Agent, Planning and Swarm. Planning is read-only. Agent can edit and test a change. Swarm coordinates work through workflows.
 - Include `@path` in a prompt to add a file as context. Use `!command` to run a shell command directly.
-- Use **Ctrl+C** to interrupt and **Ctrl+D** at an empty prompt to exit. Open `/keybinds` to change input shortcuts.
+- Use **Ctrl+C** to interrupt and **Ctrl+D** to clear a draft. At an empty prompt, press **Ctrl+D** twice within three seconds to exit. Open `/keybinds` to change input shortcuts.
 - `/plan` shows or hides the current task plan. It does not switch modes or change the steps.
 - `/git` opens the file tree and diff viewer. Check selected files before committing, stashing or resetting changes.
 
@@ -128,7 +166,7 @@ Press **/** to search from any example or browse commands with an empty query. *
 
 Native tool results sent to the model omit repeated arguments. For batched searches, pages, uploads and poll answers, numbers refer to the original input order starting at 1. The full tool output remains available in the execution record.
 
-`/compress` summarizes earlier context for the model without replacing the complete saved history. `/autoprune` controls repeated reads, older tool results and automatic compression. When `compress_history` is available, the next model request at 100,000 active context tokens and each additional 50,000 carries a private reminder to finish the current task first and consider compression only if substantial work remains. `/copy 2` copies the last two assistant replies. `/export` copies the conversation as Markdown, including tool inputs and outputs. `/stats` shows usage and cost. `/stats 7` selects the last seven days in the history tab. Periods use rolling 24-hour windows. The first period query indexes older sessions. Subsequent queries reuse saved usage records and refresh sessions with pending changes. `/insights` generates a local HTML report.
+`/compress` summarizes earlier context for the model without replacing the complete saved history. `/autoprune` controls repeated reads, older tool results and automatic compression. When `compress_history` is available, a private reminder at 100,000 active context tokens recommends compression at the next logical breakpoint if substantial work remains. At 150,000 it instructs the model to compress before starting another major stage. At 200,000 and every additional 50,000 it instructs the model to call `compress_history` next. `/copy 2` copies the last two assistant replies. `/export` copies the conversation as Markdown, including tool inputs, outputs and the full text of each compression summary. `/stats` opens a full-screen session overview. Press **1–4** for overview, turns, models or history. Use **S** to sort turns, **Enter** to inspect a row and **Esc** to return. `/stats 7` selects the last seven days in the history tab. **P** cycles through periods including all time. For a finite period, **G** switches the chart between estimated cost, tokens and turns. When both configured token rates are zero or absent, the estimate uses a bundled model catalog (USD per million input and output tokens). Model IDs can include a provider prefix. Unknown rates are shown as a dash, not a zero charge. The catalog includes standard token rates from models.dev and OpenRouter, not provider-specific discounts or media charges. In Telegram, open `/status` and tap **Statistics** to navigate in the same message. Periods use rolling 24-hour windows. The first period query indexes older sessions. Subsequent queries reuse saved usage records and refresh sessions with pending changes. `/insights` generates a local HTML report.
 
 ### Infographics in replies
 
@@ -183,6 +221,8 @@ Opening a connected ChatGPT OAuth account in `/api` checks how many limit resets
 
 Use `/helpers` for auxiliary models and service keys, `/params` for generation settings, `/prompts` for instructions and `/proxy` for the global HTTP or SOCKS proxy. Telegram also uses the global proxy.
 
+In `/params`, select `persistent` under reasoning effort for GPT-6.3 Astra through ChatGPT. The ChatGPT adapter sends a 24-hour UTC deadline as a developer instruction and exposes local `clock.curr_time` and `clock.sleep` functions. The deadline is guidance for the model, not a process timeout. Other models and providers use their default effort when this option is selected.
+
 In the terminal, `/prompts` opens `$EDITOR` for prompt text after you enter a new name or choose Edit. The default is `nano` on Unix and `notepad` on Windows. Save and close the editor to apply changes. Closing an empty new draft cancels creation
 
 ## Tools and permissions
@@ -204,7 +244,7 @@ For unattended use, configure narrow permissions in the same profile first. A se
 | Skills | Inspect `/skills`. The bundled document skills are `docx-mastery`, `pptx-mastery` and `pdf-mastery`. |
 | Plugins | Use `/plugin` to manage local or Git plugins and marketplaces. Review the source before enabling a plugin. |
 
-For document edits, specify the input, the exact section or slide, and a separate output path. For example: “In `report.docx`, update the totals in the second table, save as `revised.docx` and inspect the result.” For presentations, request a slide preview and validation before delivery. PPTX PDF export uses LibreOffice. Native document editing does not require an Office cloud service.
+DOCX creation refuses existing paths unless `overwrite:true` is explicit. Editing updates the selected document in place. To keep the input, copy it first and edit the copy. For document edits, specify the input, the exact section or slide, and a separate output path. For example: “In `report.docx`, update the totals in the second table, save as `revised.docx` and inspect the result.” For presentations, request a slide preview and validation before delivery. PPTX PDF export uses LibreOffice. Native document editing does not require an Office cloud service.
 
 Use `read` for a quick PDF text view. The native `pdf` tool creates documents with selectable text and images, inspects metadata and forms, extracts text, ruled tables and images, exports structured JSON, writes PNG previews and checks page structure. It can merge documents, select or reorder pages, rotate them, add overlays and fill text fields or checkboxes. Page and image numbers start at 1. For example: “Save pages 4 and 2 of `report.pdf` in that order as `selection.pdf`, validate it and preview both pages.” Existing outputs require `overwrite:true`. Creation uses installed fonts. Reading and rendering PDF files do not require LibreOffice. Overlays are not redactions. OCR and arbitrary text replacement are not supported.
 
@@ -305,9 +345,9 @@ Files sent as documents are saved in the receiving session's attachments directo
 
 ### Workspace and layers
 
-The Cargo workspace builds one `necli` executable. The default package composes the services and exposes the library API. `necli-application` depends on `necli-core` but not on concrete adapters or frontends. Cargo enforces these package boundaries.
+`necli` and `necli-ide` are independent executables in one workspace. Each composes its own frontend with `necli-runtime`. The runtime has no frontend dependencies. `necli-application` depends on `necli-core` but not on concrete adapters or frontends.
 
-The terminal uses the Telegram bridge for remote control. Both frontends share presentation code and use the integration runtime in `necli-tools`. Provider adapters are independent of these frontends. Use `cargo tree --locked -p necli-terminal --depth 1` to inspect direct dependencies.
+The terminal and IDE share command workflows and menu data through `necli-presentation`. Each renders its own controls and can embed `necli-telegram-bridge` without importing the standalone Telegram client. Inspect the desktop dependency graph with `cargo tree --locked -p necli-ide --edges normal,build`.
 
 | Path | Responsibility |
 | --- | --- |
@@ -321,19 +361,22 @@ The terminal uses the Telegram bridge for remote control. Both frontends share p
 | `crates/necli-documents/` | Office package processing, DOCX and PPTX editing, native PDF processing and document rendering |
 | `crates/necli-tools/` | Tool implementations, execution, MCP/LSP runtime and standalone workflow SDK in `src/workflow.rs` |
 | `crates/necli-resources/` | Prompts and embedded locales, UI assets, roles and skills from `src/bundle/` |
-| `crates/necli-presentation/` | Shared localization, queues, session presentation and insights reports |
-| `crates/necli-terminal/` | Terminal commands, menus, input and rendering |
-| `crates/necli-telegram/` | Telegram frontend, bridge, transport and menus |
+| `crates/necli-runtime/` | Engine composition, shared services, sessions and lifecycle |
+| `crates/necli-presentation/` | Command workflows, menu data, localization, queues and reports |
+| `crates/necli-terminal/` | Terminal input, bindings, widgets and rendering |
+| `crates/necli-ide/` | Desktop composition, Tauri IPC and React workspace, editor, review and studio |
+| `crates/necli-telegram-bridge/` | Embeddable Telegram transport, pool, commands and menus |
+| `crates/necli-telegram/` | Standalone Telegram client |
 | `crates/necli/src/interfaces/headless/` | Headless runs and HTTP serving |
-| `crates/necli/src/bootstrap/` | Service construction and wiring for each entry point |
+| `crates/necli/src/bootstrap/` | CLI, terminal, standalone Telegram and headless wiring |
 
 ### Adding a frontend
 
-The terminal, Telegram, headless runs and HTTP API use the same agent engine. To add another frontend:
+The terminal, desktop IDE, Telegram, headless runs and HTTP API use the same agent engine. To add another frontend:
 
 1. Add a frontend package under `crates/` that translates user input into application requests and renders the resulting events. Put shared presentation logic in `necli-presentation` rather than importing another frontend.
 2. Reuse the application services for sessions, permissions and agent execution. Keep transport types and display decisions out of the engine. If a capability is missing, extend the relevant service contract rather than branching on the frontend in the agent loop.
-3. Connect the adapter to concrete services in `crates/necli/src/bootstrap/`. Register new commands in `crates/necli/src/cli.rs` or `crates/necli/src/cli/`.
+3. Connect the adapter to `necli-runtime` in its own executable. For a `necli` subcommand, wire it in `crates/necli/src/bootstrap/` and register it in `crates/necli/src/cli.rs` or `crates/necli/src/cli/`.
 
 ### Release automation
 

@@ -9,6 +9,7 @@ use crate::core::{
         update::{UpdateService, UPDATE_CHECK_TIMEOUT},
     },
 };
+pub use binary::newer_release;
 use serde_json::{json, Value};
 use std::{
     io::{self, Read},

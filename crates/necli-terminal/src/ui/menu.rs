@@ -7,8 +7,7 @@ use super::{
 use crate::{
     core::{models::providers::ModelConfigurationView, ports::settings::SettingsPort},
     interfaces::{
-        cli::commands::definitions::contracts::{CommandUi, MenuItem},
-        shared::localization::Localization,
+        cli::commands::definitions::contracts::MenuItem, shared::localization::Localization,
     },
 };
 use crossterm::event::{Event, KeyCode, KeyModifiers};
@@ -17,18 +16,13 @@ use ratatui::{
     text::{Line, Text},
 };
 use serde_json::{json, Value};
-use std::{cell::Cell, collections::BTreeSet, sync::Arc};
+use std::{cell::Cell, sync::Arc};
 use tokio::sync::oneshot;
 
-pub fn _format_context_limit(limit: i64) -> String {
-    if limit >= 1_000_000 {
-        format!("{}M", limit / 1_000_000)
-    } else if limit >= 1_000 {
-        format!("{}K", limit / 1_000)
-    } else {
-        limit.to_string()
-    }
-}
+use necli_presentation::commands::models::ModelSelector as ModelCatalog;
+pub use necli_presentation::commands::models::{
+    _format_context_limit, select_api_model_menu, ModelGroup, ModelGroupOrder, ModelMenuOptions,
+};
 /// Fill the part of a double-width glyph that fits before the ellipsis.
 /// Keep that padding here, not in generic text clipping.
 pub(crate) fn clip_cell_text(value: &str, width: usize, tail: &str) -> String {
@@ -93,22 +87,7 @@ fn t(settings: &dyn SettingsPort, key: &str) -> String {
         .t(key, &Default::default())
         .unwrap_or_else(|_| key.into())
 }
-pub type ModelGroup = Arc<dyn Fn(&str) -> String + Send + Sync>;
-pub type ModelGroupOrder = Arc<dyn Fn(&str) -> i64 + Send + Sync>;
-#[derive(Default, Clone)]
-pub struct ModelMenuOptions {
-    pub current_id: String,
-    pub current_provider_id: String,
-    pub provider_name: String,
-    pub title: String,
-    pub group_labels: Option<Vec<String>>,
-    /// Usage can change while the provider catalog is open.
-    pub live_group_labels: Option<Arc<parking_lot::RwLock<Vec<String>>>>,
-    pub model_group: Option<ModelGroup>,
-    pub model_group_order: Option<ModelGroupOrder>,
-    pub action_indices: Vec<usize>,
-    pub catalog: bool,
-}
+
 #[derive(Clone, Copy)]
 struct CachedModelLayout {
     room: usize,
@@ -118,30 +97,18 @@ struct CachedModelLayout {
 }
 
 pub struct ModelSelector {
-    pub settings: Arc<dyn SettingsPort>,
-    pub models: Vec<ModelConfigurationView>,
-    pub options: ModelMenuOptions,
-    pub groups: Vec<String>,
-    pub order: Vec<usize>,
-    pub query: String,
-    pub selected: usize,
-    pub pinned_count: usize,
-    pub pinned_models: BTreeSet<(String, String)>,
-    base_order: Vec<usize>,
+    catalog: ModelCatalog,
     flat_rows: Vec<(Option<usize>, String)>,
     row_of_pos: Vec<usize>,
-    fields: Vec<[String; 4]>,
     catalog_columns: [usize; 3],
     catalog_name_width: usize,
     catalog_group_width: usize,
-    haystacks: Vec<String>,
     response: Option<oneshot::Sender<Option<usize>>>,
     reset_text: bool,
     finished: bool,
     rows: Cell<usize>,
     field_cursor: Cell<usize>,
     footer: String,
-    revision: usize,
     layout: Cell<Option<CachedModelLayout>>,
     error: Option<String>,
 }
@@ -151,62 +118,23 @@ impl ModelSelector {
         models: Vec<ModelConfigurationView>,
         options: ModelMenuOptions,
     ) -> Result<Self, String> {
-        use unicode_casefold::UnicodeCaseFold;
-        let mut base_order = (0..models.len()).collect::<Vec<_>>();
-        let groups = if let Some(labels) = &options.group_labels {
-            if labels.len() != models.len() {
-                return Err("group_labels must match the model count".into());
-            }
-            labels.clone()
-        } else if models.is_empty() {
-            vec![]
-        } else {
-            let (Some(group), Some(order)) = (&options.model_group, &options.model_group_order)
-            else {
-                return Err("model grouping callbacks are required without group_labels".into());
-            };
-            let labels = models
-                .iter()
-                .map(|m| {
-                    group(if m.display_name.is_empty() {
-                        &m.model_id
-                    } else {
-                        &m.display_name
-                    })
-                })
-                .collect::<Vec<_>>();
-            base_order.sort_by_key(|&i| (order(&labels[i]), models[i].display_name.clone()));
-            labels
-        };
-        let haystacks = models
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                format!(
-                    "{} {} {}",
-                    m.display_name,
-                    m.model_id,
-                    if options.group_labels.is_some() {
-                        &groups[i]
-                    } else {
-                        ""
-                    }
-                )
-                .case_fold()
-                .collect::<String>()
-            })
-            .collect();
-        let pinned_models = if options.catalog {
-            settings
-                .get("pinned_models", json!([]))
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|e| Some((e[0].as_str()?.into(), e[1].as_str()?.into())))
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
+        ModelCatalog::new(settings, models, options).map(Self::from)
+    }
+}
+impl std::ops::Deref for ModelSelector {
+    type Target = ModelCatalog;
+    fn deref(&self) -> &ModelCatalog {
+        &self.catalog
+    }
+}
+impl std::ops::DerefMut for ModelSelector {
+    fn deref_mut(&mut self) -> &mut ModelCatalog {
+        &mut self.catalog
+    }
+}
+impl From<ModelCatalog> for ModelSelector {
+    fn from(catalog: ModelCatalog) -> Self {
+        let options = &catalog.options;
         let mut keys = vec![
             ("type", "menu.action_search"),
             ("↑↓", "menu.action_move"),
@@ -217,13 +145,8 @@ impl ModelSelector {
             keys.push(("ctrl+p", "menu.action_pin"));
         }
         keys.push(("esc", "menu.action_close"));
-        let footer = super::overlays::menu_hints(settings.as_ref(), &keys);
-        // Provider model data is fixed for the life of a selector.
-        // Price and context strings should not be allocated on every redraw.
-        let fields: Vec<_> = models
-            .iter()
-            .map(|m| Self::metadata(m, options.catalog))
-            .collect();
+        let footer = super::overlays::menu_hints(catalog.settings.as_ref(), &keys);
+        let fields = &catalog.fields;
         let mut catalog_columns = ["Input", "Output", "Context"].map(visible_width);
         if options.catalog {
             for (index, row) in fields.iter().enumerate() {
@@ -235,165 +158,41 @@ impl ModelSelector {
             }
         }
         let mut panel = Self {
-            settings,
-            models,
-            options,
-            groups,
-            order: vec![],
-            query: String::new(),
-            selected: 0,
-            pinned_count: 0,
-            pinned_models,
-            base_order,
+            catalog,
             flat_rows: Vec::new(),
             row_of_pos: Vec::new(),
-            fields,
             catalog_columns,
             catalog_name_width: 0,
             catalog_group_width: 0,
-            haystacks,
             response: None,
             reset_text: false,
             finished: false,
             rows: Cell::new(16),
             field_cursor: Cell::new(0),
             footer,
-            revision: 0,
             layout: Cell::new(None),
             error: None,
         };
-        panel.rebuild();
-        panel.selected = panel
-            .order
-            .iter()
-            .position(|&index| panel.active(index))
-            .unwrap_or_default();
-        Ok(panel)
+        panel.rebuild_rows();
+        panel
     }
+}
+impl ModelSelector {
     pub fn attach(&mut self) -> oneshot::Receiver<Option<usize>> {
         let (tx, rx) = oneshot::channel();
         self.response = Some(tx);
         rx
     }
-    fn active(&self, index: usize) -> bool {
-        let model = &self.models[index];
-        model.model_id == self.options.current_id
-            && (!self.options.catalog || model.provider_id == self.options.current_provider_id)
-    }
-    fn identity(&self, index: usize) -> (String, String) {
-        let model = &self.models[index];
-        (model.provider_id.clone(), model.model_id.clone())
-    }
-    fn action(&self, index: usize) -> bool {
-        self.options.action_indices.contains(&index)
-    }
     fn rebuild(&mut self) {
-        use unicode_casefold::UnicodeCaseFold;
-        let search = self.query.case_fold().collect::<String>();
-        let tokens: Vec<_> = search.split_whitespace().collect();
-        let mut order = self
-            .base_order
-            .iter()
-            .copied()
-            .filter(|&i| {
-                tokens
-                    .iter()
-                    .all(|&token| self.haystacks[i].contains(token))
-            })
-            .collect::<Vec<_>>();
-        if self.options.catalog {
-            let mut providers = Vec::new();
-            for &i in &order {
-                let id = &self.models[i].provider_id;
-                if !providers.contains(&id) {
-                    providers.push(id)
-                }
-            }
-            order.sort_by_key(|&i| {
-                (
-                    self.action(i),
-                    providers
-                        .iter()
-                        .position(|&p| p == &self.models[i].provider_id),
-                )
-            });
-            let mut pinned = order
-                .iter()
-                .copied()
-                .filter(|&i| !self.action(i) && self.pinned_models.contains(&self.identity(i)))
-                .collect::<Vec<_>>();
-            self.pinned_count = pinned.len();
-            pinned.append(&mut order);
-            order = pinned;
-        }
-        self.order = order;
+        self.catalog.rebuild();
         self.rebuild_rows();
-        self.selected = self.selected.min(self.order.len().saturating_sub(1));
-        self.revision += 1;
     }
-    pub fn original(&self, position: usize) -> Option<usize> {
-        self.order.get(position).copied()
-    }
-    pub fn items(&self) -> Vec<MenuItem> {
-        self.order
-            .iter()
-            .enumerate()
-            .map(|(pos, &index)| {
-                let model = &self.models[index];
-                MenuItem {
-                    label: self.label(pos, index),
-                    hint: self.groups[index].clone(),
-                    value: model.model_id.clone(),
-                }
-            })
-            .collect()
-    }
-    fn label(&self, pos: usize, index: usize) -> String {
-        let m = &self.models[index];
-        let mut text = if m.display_name.is_empty() {
-            m.model_id.clone()
-        } else {
-            m.display_name.clone()
-        };
-        if pos < self.pinned_count {
-            text.push_str(&format!(" ({})", m.provider_id))
+    pub fn toggle_pin(&mut self) -> Result<bool, String> {
+        let changed = self.catalog.toggle_pin()?;
+        if changed {
+            self.rebuild_rows();
         }
-        text
-    }
-    fn toggle_pin(&mut self) -> bool {
-        let Some(index) = self
-            .original(self.selected)
-            .filter(|&i| self.options.catalog && !self.action(i))
-        else {
-            return false;
-        };
-        let id = self.identity(index);
-        let previous = self.pinned_models.clone();
-        let keep = if self.pinned_models.remove(&id) {
-            Some(if self.selected >= self.pinned_count {
-                self.selected.saturating_sub(1)
-            } else {
-                self.selected
-            })
-        } else {
-            self.pinned_models.insert(id);
-            None
-        };
-        if let Err(error) = self
-            .settings
-            .set_value("pinned_models", json!(self.pinned_models))
-        {
-            self.pinned_models = previous;
-            self.error = Some(error);
-            return true;
-        }
-        self.error = None;
-        self.rebuild();
-        self.selected = keep
-            .or_else(|| self.order.iter().position(|&i| i == index))
-            .unwrap_or_default()
-            .min(self.order.len().saturating_sub(1));
-        true
+        Ok(changed)
     }
     fn finish(&mut self, index: Option<usize>) {
         if let Some(tx) = self.response.take() {
@@ -403,20 +202,6 @@ impl ModelSelector {
     }
 }
 impl ModelSelector {
-    pub fn title(&self) -> String {
-        if !self.options.title.is_empty() {
-            return self.options.title.clone();
-        }
-        if !self.options.provider_name.is_empty() {
-            let args = json!({"name":self.options.provider_name});
-            if let Ok(title) =
-                Localization::new(&*self.settings).t("menu.models_for", args.as_object().unwrap())
-            {
-                return title;
-            }
-        }
-        t(&*self.settings, "menu.model_title")
-    }
     /// Maintain flat rows and a cursor index without cloning every model name,
     /// rebuilding groups, or scanning all rows once per arrow key.
     fn rebuild_rows(&mut self) {
@@ -433,7 +218,7 @@ impl ModelSelector {
         }
         let mut last = None;
         let mut actions_started = false;
-        for (pos, &index) in self.order.iter().enumerate() {
+        for (pos, &index) in self.catalog.order.iter().enumerate() {
             if self.options.catalog && self.action(index) {
                 if !actions_started {
                     self.flat_rows.push((None, String::new()));
@@ -444,9 +229,9 @@ impl ModelSelector {
                 let key = if pin {
                     ""
                 } else if self.options.catalog {
-                    &self.models[index].provider_id
+                    &self.catalog.models[index].provider_id
                 } else {
-                    &self.groups[index]
+                    &self.catalog.groups[index]
                 };
                 if last != Some((pin, key)) {
                     self.flat_rows.push((
@@ -471,21 +256,6 @@ impl ModelSelector {
             };
             self.flat_rows.push((Some(pos), label));
         }
-    }
-    fn metadata(model: &ModelConfigurationView, catalog: bool) -> [String; 4] {
-        let price = |value: f64| {
-            if catalog {
-                format!("{value:.2}$")
-            } else {
-                format!("${value:.2}")
-            }
-        };
-        [
-            price(model.input_price),
-            price(model.output_price),
-            _format_context_limit(model.context_window),
-            model.model_id.clone(),
-        ]
     }
     fn render_catalog(&self, width: usize) -> Vec<Line<'static>> {
         use super::overlays::{
@@ -827,20 +597,11 @@ impl Overlay for ModelSelector {
         Some(json!([self.revision, self.selected, self.rows.get()]))
     }
     fn tick(&mut self, _now: std::time::Instant) -> bool {
-        let Some(labels) = self.options.live_group_labels.as_ref() else {
-            return false;
-        };
-        let labels = labels.read();
-        if labels.len() != self.groups.len() || *labels == self.groups {
-            return false;
+        let changed = self.catalog.refresh_groups();
+        if changed {
+            self.rebuild_rows();
         }
-        self.groups.clone_from(&labels);
-        drop(labels);
-        self.rebuild_rows();
-        // Keep the initial search index while updating section titles, and
-        // avoid changing the selected row when a balance changes under it.
-        self.revision = self.revision.wrapping_add(1);
-        true
+        changed
     }
     fn on_text_changed(&mut self, text: &str) {
         if text == self.query {
@@ -861,7 +622,11 @@ impl Overlay for ModelSelector {
         };
         let total = self.order.len();
         match key {
-            "ctrl-p" => return self.toggle_pin(),
+            "ctrl-p" => match self.toggle_pin() {
+                Ok(false) => return false,
+                Ok(true) => self.error = None,
+                Err(error) => self.error = Some(error),
+            },
             "escape" if !self.query.is_empty() => {
                 self.query.clear();
                 self.reset_text = true;
@@ -891,19 +656,6 @@ impl Overlay for ModelSelector {
         }
         true
     }
-}
-pub async fn select_api_model_menu(
-    models: Vec<ModelConfigurationView>,
-    options: ModelMenuOptions,
-    settings: Arc<dyn SettingsPort>,
-    ui: &dyn CommandUi,
-) -> Result<Option<usize>, String> {
-    if models.is_empty() {
-        return Ok(None);
-    }
-    Ok(ui
-        .choose_models(ModelSelector::new(settings, models, options)?)
-        .await)
 }
 
 #[cfg(test)]
@@ -1000,13 +752,7 @@ mod model_selector_tests {
     }
 }
 
-use crate::{
-    application::{
-        frontend::session_service::FrontendSessionService, sessions::service::SharedSession,
-    },
-    core::{models::primitives::JsonMap, ports::frontend_settings::PinnedSessions},
-    interfaces::shared::time::format_relative_at,
-};
+use crate::{core::models::primitives::JsonMap, interfaces::shared::time::format_relative_at};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use std::{
     collections::HashSet,
@@ -1077,60 +823,10 @@ pub fn _physical_rows(line: &str, term_width: usize) -> usize {
         .max(1)
 }
 
-pub trait SessionCatalogStore: Send + Sync {
-    fn delete(&self, id: &str) -> Result<(), String>;
-    fn rename(&self, id: &str, title: &str) -> Result<(), String>;
-}
-pub struct SavedSessionStore {
-    pub service: Arc<FrontendSessionService>,
-    pub current: Option<SharedSession>,
-}
-impl SessionCatalogStore for SavedSessionStore {
-    fn delete(&self, id: &str) -> Result<(), String> {
-        self.service.delete(id)
-    }
-    fn rename(&self, id: &str, title: &str) -> Result<(), String> {
-        if let Some(current) = &self.current {
-            let mut session = current.lock();
-            if session.id == id {
-                session.title = title.into();
-                return self.service.save(&mut session);
-            }
-        }
-        let mut session = self
-            .service
-            .load(id)?
-            .ok_or_else(|| format!("Session not found: {id}"))?;
-        session.title = title.into();
-        self.service.save(&mut session)
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct SessionMenuOptions {
-    pub current_id: String,
-    pub working_dir: PathBuf,
-    pub pinned: Option<Arc<dyn PinnedSessions>>,
-    pub service: Option<Arc<dyn SessionCatalogStore>>,
-    pub now: Option<f64>,
-}
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
-pub struct SessionNavigation {
-    pub show_all: bool,
-    pub query: String,
-    pub deleted: HashSet<String>,
-    pub selected: usize,
-}
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum SessionAction {
-    #[default]
-    Cancel,
-    Open(usize),
-    Rename(usize),
-    DeleteCurrent,
-    Failed(String),
-}
-pub type SessionResponse = (SessionAction, SessionNavigation);
+pub use necli_presentation::commands::sessions::{
+    select_session_menu, SavedSessionStore, SessionAction, SessionCatalogStore, SessionMenuOptions,
+    SessionNavigation, SessionRequest, SessionResponse,
+};
 pub struct SessionSelector {
     pub settings: Arc<dyn SettingsPort>,
     pub options: SessionMenuOptions,
@@ -1722,57 +1418,17 @@ impl Overlay for SessionSelector {
     }
 }
 
-pub async fn select_session_menu(
-    mut sessions: Vec<JsonMap>,
-    options: SessionMenuOptions,
-    settings: Arc<dyn SettingsPort>,
-    ui: &dyn CommandUi,
-) -> Result<Option<isize>, String> {
-    if sessions.is_empty() {
-        return Ok(None);
-    }
-    let mut navigation = None;
-    loop {
-        let mut selector =
-            SessionSelector::new(settings.clone(), sessions.clone(), options.clone());
-        if let Some(saved) = navigation.take() {
+impl From<SessionRequest> for SessionSelector {
+    fn from(request: SessionRequest) -> Self {
+        let mut selector = Self::new(request.settings, request.sessions, request.options);
+        if let Some(saved) = request.navigation {
             selector.navigation = saved;
-            selector.refilter(selector.navigation.selected)
+            selector.refilter(selector.navigation.selected);
         }
-        let (action, nav) = ui.choose_sessions(selector).await;
-        match action {
-            SessionAction::Cancel => return Ok(None),
-            SessionAction::DeleteCurrent => return Ok(Some(-1)),
-            SessionAction::Open(index) => return Ok(Some(index as isize)),
-            SessionAction::Failed(e) => return Err(e),
-            SessionAction::Rename(index) => {
-                let item = sessions
-                    .get_mut(index)
-                    .ok_or("Session index out of range")?;
-                let initial = session_string(item, "title").to_owned();
-                let title = crate::interfaces::cli::commands::menus::params::ask_setting(
-                    ui,
-                    settings.clone(),
-                    t(&*settings, "menu.sessions_rename_prompt"),
-                    initial,
-                    None,
-                )
-                .await;
-                if let Some(title) = title {
-                    let id = session_string(item, "id").to_string();
-                    let store = options
-                        .service
-                        .clone()
-                        .ok_or("Session store is unavailable")?;
-                    let name = title.clone();
-                    tokio::task::spawn_blocking(move || store.rename(&id, &name))
-                        .await
-                        .map_err(|e| e.to_string())??;
-                    item.insert("title".into(), title.into());
-                }
-                navigation = Some(nav);
-            }
+        if request.browse_only {
+            return selector.browse_only();
         }
+        selector
     }
 }
 
@@ -1972,12 +1628,13 @@ fn navigate_direct(key: KeyCode, selected: usize, total: usize) -> usize {
 }
 /// Original synchronous selector semantics. A negative choice encodes
 /// "previous step" and includes the row selected on the departing step.
-pub fn select_menu(
+pub(super) fn select_menu(
     items: &[JsonMap],
     current: i64,
     title: &str,
     allow_back: bool,
     allow_forward: bool,
+    cancelled: &dyn Fn() -> bool,
 ) -> io::Result<Option<i64>> {
     if items.is_empty() || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Ok(None);
@@ -1990,19 +1647,13 @@ pub fn select_menu(
             .unwrap_or(fallback)
             .to_string()
     };
-    let sgr = |role: &str, bg: bool, default: &str| {
-        crate::infrastructure::configuration::ui::rgb(&theme(&format!("colors.{role}"), default))
-            .map(|[r, g, b]| format!("\x1b[{};2;{r};{g};{b}m", if bg { 48 } else { 38 }))
-            .unwrap_or_default()
-    };
-    let style =
-        |name| super::configuration::themes::ansi_style(name, Some(&*data)).unwrap_or_default();
-    let strong = style("strong");
-    let secondary = style("secondary");
-    let accent = sgr("accent", false, "#82aaff");
-    let success = sgr("success", false, "#86d68c");
-    let fg = sgr("fg_primary", false, "#ffffff");
-    let bg = sgr("bg_select", true, "#37475f");
+    use super::configuration::themes::rich_style_prefix;
+    let strong = rich_style_prefix(&theme("styles.strong", "bold"));
+    let secondary = rich_style_prefix(&theme("styles.secondary", ""));
+    let accent = rich_style_prefix(&theme("colors.accent", ""));
+    let success = rich_style_prefix(&theme("colors.success", ""));
+    let fg = rich_style_prefix(&theme("colors.fg_primary", ""));
+    let bg = rich_style_prefix(&format!("on {}", theme("colors.bg_select", "")));
     let prompt = theme("symbols.prompt", "›");
     let back = theme("menu_icons.back", "✓");
     let separator = theme("symbols.separator", " · ");
@@ -2055,7 +1706,10 @@ pub fn select_menu(
     let mut choice = DirectSelection::new(items.len(), current, allow_back, allow_forward);
     let _mode = RawMode::enter()?;
     let mut screen = DirectScreen::show(&render(choice.selected), false)?;
-    while let Some(key) = wait_for_key(None)? {
+    while !cancelled() {
+        let Some(key) = wait_for_key(Some(std::time::Duration::from_millis(250)))? else {
+            continue;
+        };
         let old = choice.selected;
         if let Some(result) = choice.key(key) {
             return Ok(result);
@@ -2200,12 +1854,13 @@ fn direct_keys(
 ) -> io::Result<Option<Vec<KeyEvent>>> {
     wait_for_key(None).map(|event| event.map(|k| vec![k]))
 }
-pub fn _panel_menu_direct(
+pub(super) fn _panel_menu_direct(
     render_fn: &dyn Fn(i64) -> String,
     hint_text: &str,
     total: i64,
     initial_selected: i64,
     background_fn: &dyn Fn(i64) -> String,
+    cancelled: &dyn Fn() -> bool,
 ) -> io::Result<Option<i64>> {
     if total <= 0 || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Ok(None);
@@ -2218,7 +1873,10 @@ pub fn _panel_menu_direct(
         bg.update(&background_fn(selected as i64), None)?;
     }
     let mut pending = String::new();
-    while let Some(keys) = direct_keys(&mut screen.background, &mut pending)? {
+    while !cancelled() {
+        let Some(keys) = direct_keys(&mut screen.background, &mut pending)? else {
+            break;
+        };
         let previous = selected;
         for press in keys {
             let key = match press.code {

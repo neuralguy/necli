@@ -34,6 +34,24 @@ Close running instances, repeat the install command and reopen NeCLI. Building f
 
 [Build from source](../examples.md#source)
 
+Download **NeCLI IDE 0.0.1 Beta** separately from [GitHub Releases](https://github.com/neuralguy/necli/releases/latest) for Windows or Linux x86_64. Windows requires WebView2. Linux requires GTK 3, WebKitGTK 4.1 and libxdo. Run `chmod +x necli-ide-0.0.1-beta-linux-x86_64` on Linux before launching it. With Deno 2.7+ and the Tauri 2 system dependencies, run `cargo run --locked -p necli-ide -- .` to open the current folder. Editing works without a model. Only trust projects whose commands you are prepared to run locally.
+
+Use Ctrl+P to open a file, Ctrl+B to toggle the explorer and Ctrl+J to toggle the output and terminal panel. Ctrl+L opens chat alongside your code. Enter sends the request and Shift+Enter inserts a new line. Click **necli** at the top left to open another folder, session history, Studio or Swarm. Ctrl+, opens settings. Ctrl+Shift+P opens the command palette. Chat treats a leading slash as ordinary text. Use `@` to add files or directories, `@all` for the project overview and `!command` to run a local check without sending it to a model. Paste an image or configure Groq dictation in the model settings.
+
+Click the model below the chat input to expand providers or search by both provider and model. This choice only affects the current window. To change the shared default, use **Settings → Models and API → Default model**. In either list, the pin button and Ctrl+P pin or unpin a provider and model pair in the shared profile without switching to it.
+
+Open **Statistics** in the right panel for the selected model's context limit, token usage, cache hit rate and estimated session cost. Session totals include subagents. Expand the latest request to see its usage separately. **Costs by session** opens Studio.
+
+Use session history to search, pin, rename or branch conversations. Use the command palette to compress history and the agent settings to configure reviews. Ctrl+Shift+G opens Git with file and folder selection, stash, commit history and reset. Change shortcuts and switch the interface language in the editor settings without restarting. The selection is saved in the shared profile. You can reopen a project with `necli-ide /path/to/project --resume SESSION_ID` and select a configured model with `--api PROVIDER --model MODEL`.
+
+Click the gear in the top bar or press Ctrl + comma to open settings. Ctrl+F focuses the global settings search. Try `font size`, `api key` or `shell permissions`. Use the tabs to narrow the results to a section. Left and Right cycle between focused tabs. Edit values in place or use the arrow keys and Enter to focus a control. Esc clears the query first, then returns to your previous view.
+
+**Editor** lets you change the language and diff layout and preview the theme, code font size, tab width and line wrapping. **Проект и панели** holds the F5 check command and panel reset. **Модели и API** lets you select a model for this window or connect a provider. In **Агент и Swarm**, select the next request mode and the profile-wide limit on parallel subagents. In **Инструменты и права**, switches change the tools available in the profile and adjacent dropdowns set permissions for a session, this window or the shared profile. A tool prompt can also allow one call. In **MCP и LSP**, inspect server status and start integrations in a trusted project. Opening settings does not start them. In **Telegram**, manage bots, connections, silent mode and whether to send tool results before the final reply.
+
+Expand a tool in the chat to see its arguments, output and changes. Click a worker to open its own live log, then use the arrow to return to the conversation. Open the run title to search the team by name, phase or status and inspect dependencies in Swarm.
+
+Select **Следить** in the chat or in a worker log to follow that agent in the editor. File operations open a text preview at the reported line. Isolated worktrees appear in a separate read-only tab. Once a run ends, file links open the project version instead. Press Esc, open a different file or start editing to stop following.
+
 # models | Models and providers
 
 The provider connects you to a service. The model handles your request. Set up one pair and try a short question before configuring routing.
@@ -50,7 +68,7 @@ Combine models in `/models`. Sequential routing tries an alternative on failure 
 
 ## tune | Settings and costs
 
-Use `/params` for generation settings, `/prompts` for instructions and `/helpers` for auxiliary models. Run `/stats 7` to review token usage and costs over the last seven days.
+Use `/params` for generation settings, `/prompts` for instructions and `/helpers` for auxiliary models. Open `/stats` for a full-screen session overview. Use **1–4** to switch between overview, turns, models and history. **Enter** opens details and **Esc** goes back. `/stats 7` opens the last seven days directly. In history, **P** changes the period and **G** changes the chart metric. In Telegram, open `/status` and tap **Statistics** to browse the same sections without leaving the message.
 
 # terminal | Terminal essentials
 
@@ -58,7 +76,7 @@ Choose a change you can verify in isolation. For example, ask the agent to add a
 
 ## input | Files and commands
 
-Include `@path` in a prompt to attach a file. Run `!git status` directly. **Ctrl+C** interrupts a task. **Ctrl+D** at an empty prompt exits. Customize shortcuts in `/keybinds`.
+Include `@path` in a prompt to attach a file. Run `!git status` directly. **Ctrl+C** interrupts a task. **Ctrl+D** clears a draft. At an empty prompt, press **Ctrl+D** twice within three seconds to exit. Customize shortcuts in `/keybinds`.
 
 **Tab** cycles through Agent, Planning and Swarm. `/plan` only shows or hides the current plan. Inspect changes in `/git` before committing.
 
@@ -66,7 +84,7 @@ Include `@path` in a prompt to attach a file. Run `!git status` directly. **Ctrl
 
 `/new` saves your conversation and starts another. `/branch` creates an independent copy. In `/sessions`, search titles, press **Ctrl+A** to change project scope or **Ctrl+P** to pin a session.
 
-`/compress` shortens model context while keeping the full history. `/export` copies the conversation as Markdown, including tool data. Review it before sharing.
+`/compress` shortens model context while keeping the full history. `/export` copies the conversation as Markdown, including tool data and full compression summaries. Review it before sharing.
 
 ## look | Language and appearance
 
@@ -102,7 +120,7 @@ Name the source, the section to change, a separate output file and a check. Open
 
 > Save pages 4 and 2 of report.pdf in that order as selection.pdf. Validate the structure and show both pages.
 
-Pages start at 1. PDF previews do not require LibreOffice. Covering text with an overlay does not redact it. The built-in tool does not support OCR.
+Pages start at 1. Preview several pages in a single PNG or zoom into a region without LibreOffice. For scans, request OCR with locally installed Tesseract language data. An overlay or crop does not remove text. Redaction creates a separate image-only PDF. Review every affected region before sharing
 
 ## slides | Check a presentation
 
@@ -137,11 +155,15 @@ necli run --workdir . --timeout 120 "Explain how to run the tests"
 git diff --cached | necli run --json "Check this diff for regressions"
 ```
 
+Redirected stdin is read as UTF-8 through EOF, even with a prompt argument. Whitespace is preserved. Use `--no-stdin` if the parent process keeps an unused pipe open. `--timeout` covers stdin, synchronous hooks, the model and background work. Zero disables it.
+
+Use `--api` and `--model` to select a configured provider and model for this run, or `--base-url` with `--model` for an OpenAI-compatible endpoint. `--key` overrides `NECLI_API_KEY`. These overrides and the run plan are not saved. Interactive prompts are unavailable.
+
 ## output | Read the result
 
-With `--json`, check `ok` and read `text` on success or `error` on failure. `--full-json` adds model responses and tool calls. Inspect the report before sharing. `--quiet` suppresses successful output.
+With `--json`, check `ok` and read `text` on success or `error` on failure, including argument errors. `--full-json` adds model responses, tools and token counts. Worker entries include `worker` with the run ID, one-based index and model. A background shell command has one entry with its final output and exit code when available. Execution errors retain the report collected so far. Inspect it before sharing.
 
-Use `--api` and `--model` for one run. The overall `--timeout` includes waiting for background tasks.
+`--quiet` suppresses successful output in all formats. Check the process exit code: `0` for success, `2` for invalid input or configuration, `1` for execution, timeout or output errors, `130` for Ctrl+C and `143` for SIGTERM on Unix.
 
 # api | HTTP API
 

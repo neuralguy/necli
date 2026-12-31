@@ -225,6 +225,11 @@ impl RegistryToolCatalog {
     }
 }
 impl ToolCatalog for RegistryToolCatalog {
+    fn requires_permission(&self, name: &str) -> bool {
+        self.registry
+            .get_shared(name)
+            .is_some_and(|tool| tool.permission_required)
+    }
     fn get(&self, name: &str) -> Option<ToolDescriptor> {
         Some(self.registry.get_shared(name)?.descriptor.clone())
     }

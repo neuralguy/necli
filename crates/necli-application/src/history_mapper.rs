@@ -1,12 +1,12 @@
 use super::{
     attachment_context::append_attachment_context,
     conversation::{ApiSession, ImageReader},
-    model_images::_build_multimodal_content,
+    model_images::{retain_available_images, IMAGE_DELETED},
     prompts::runtime_events::{event_user_message, is_runtime_event, runtime_user_message},
     sessions::session::Session,
 };
 use crate::core::{
-    model_mapper::{value_text, truthy},
+    model_mapper::{truthy, value_text},
     models::{
         primitives::JsonMap,
         provider_messages::{AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage},
@@ -361,22 +361,26 @@ pub(crate) fn build_api_session_history(
                 let images = attachments
                     .iter()
                     .filter(|item| item.is_object() && item.get("is_image").is_some_and(truthy));
-                let descriptions = images
-                    .clone()
-                    .filter_map(|item| {
-                        item.get("description")
-                            .filter(|s| truthy(s))
-                            .map(|d| value_text(d).trim().to_owned())
-                    })
-                    .filter(|d| !d.is_empty())
-                    .collect::<IndexSet<_>>();
+                let mut descriptions = IndexSet::new();
+                for item in images.clone() {
+                    let Some(value) = item.get("description").filter(|s| truthy(s)) else {
+                        continue;
+                    };
+                    let description = value_text(value).trim().to_owned();
+                    if description == IMAGE_DELETED {
+                        full.push_str("\n\n");
+                        full.push_str(IMAGE_DELETED);
+                    } else if !description.is_empty() {
+                        descriptions.insert(description);
+                    }
+                }
                 if !descriptions.is_empty() {
                     full.push_str(&format!(
                         "\n\n<image_descriptions>\n{}\n</image_descriptions>",
                         descriptions.into_iter().collect::<Vec<_>>().join("\n\n")
                     ));
                 }
-                let paths = images
+                let mut paths = images
                     .filter(|item| !item.get("description").is_some_and(truthy))
                     .filter_map(|item| {
                         item.get("path")
@@ -385,14 +389,17 @@ pub(crate) fn build_api_session_history(
                     })
                     .collect::<Vec<_>>();
                 let human = if !paths.is_empty() {
-                    let multimodal = read_images.and_then(|read| {
-                        _build_multimodal_content(&full, &paths, |p| read(p)).ok()
-                    });
-                    if let Some(parts) = multimodal {
+                    if let Some(mut parts) = read_images.and_then(|read| read(&paths).ok()) {
+                        retain_available_images(&mut paths, &parts);
+                        if !full.is_empty() {
+                            parts.insert(0, json!({"type":"text","text":full}));
+                        }
                         let mut human = HumanMessage::new(parts);
-                        human
-                            .additional_kwargs
-                            .insert("image_paths".into(), json!(paths));
+                        if !paths.is_empty() {
+                            human
+                                .additional_kwargs
+                                .insert("image_paths".into(), json!(paths));
+                        }
                         human
                     } else {
                         let notices = paths

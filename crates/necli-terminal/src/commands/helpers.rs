@@ -352,7 +352,14 @@ fn welcome_edges(name: &str) -> [char; 8] {
 
 impl WelcomeContent {
     pub fn render(&self, width: usize, version: &str) -> Vec<Line<'static>> {
+        self.render_in(width, usize::MAX, version)
+    }
+
+    fn render_in(&self, width: usize, height: usize, version: &str) -> Vec<Line<'static>> {
         use unicode_segmentation::UnicodeSegmentation;
+        if height < 3 || width < 2 {
+            return Vec::new();
+        }
         let width = width.max(2);
         let unframed = width.saturating_sub(6);
         let w = |lines: &[Line<'_>]| lines.iter().map(Line::width).max().unwrap_or(0);
@@ -450,6 +457,36 @@ impl WelcomeContent {
             }
         }
         rows.extend(std::iter::repeat_with(|| framed(&Line::default())).take(self.padding));
+        if rows.len() >= height {
+            rows.truncate(1);
+            let metadata = self
+                .left
+                .iter()
+                .skip(LOGO.len())
+                .filter(|row| row.width() > 0);
+            let mut body = Vec::new();
+            for line in metadata {
+                body.extend(rich_wrapped_line(line, body_width));
+            }
+            let tips = self.right.iter().filter(|row| row.width() > 0);
+            if right <= body_width && body.len() + self.right.len() + 2 <= height {
+                body.push(Line::default());
+                body.extend(tips.cloned());
+            } else {
+                for tip in tips.skip(1) {
+                    let wrapped = rich_wrapped_line(tip, body_width);
+                    if body.len() + wrapped.len() + 2 > height {
+                        break;
+                    }
+                    body.extend(wrapped);
+                }
+            }
+            let padding = self.padding.min(height.saturating_sub(body.len() + 2) / 2);
+            let blank = || framed(&Line::default());
+            rows.extend(std::iter::repeat_with(blank).take(padding));
+            rows.extend(body.iter().take(height - 2).map(framed));
+            rows.extend(std::iter::repeat_with(blank).take(padding));
+        }
         rows.push(Line::styled(
             format!("{bl}{}{br}", bottom.to_string().repeat(inside)),
             self.border,
@@ -499,7 +536,12 @@ pub fn build_welcome_panel(input: &Welcome<'_>, settings: &dyn SettingsPort) -> 
         .map(|line| Line::styled(*line, accent))
         .collect();
     left.extend([Line::default(), Line::default()]);
-    let mut model = vec![Span::styled(input.model.to_owned(), accent)];
+    let label = if input.model.is_empty() {
+        t("status.no_model")
+    } else {
+        input.model.to_owned()
+    };
+    let mut model = vec![Span::styled(label, accent)];
     if !input.active_api.is_empty() {
         model.push(Span::styled(format!(" · {}", input.active_api), secondary));
     }
@@ -659,9 +701,20 @@ pub(super) fn welcome_lines(
     settings: &dyn SettingsPort,
     leading_blank: bool,
 ) -> Vec<Line<'static>> {
-    let width = crossterm::terminal::size().map_or(80, |(width, _)| width as usize);
-    let mut lines = build_welcome_panel(input, settings)
-        .render(width, &format!("v{}", env!("CARGO_PKG_VERSION")));
+    let (width, height) = crate::interfaces::cli::ui::terminal::term_size();
+    let reserve = settings
+        .get("limits.welcome_vertical_reserve", serde_json::Value::Null)
+        .as_u64()
+        .unwrap_or_default() as usize;
+    let available = usize::from(height).saturating_sub(reserve + usize::from(leading_blank) + 1);
+    let mut lines = build_welcome_panel(input, settings).render_in(
+        usize::from(width),
+        available,
+        &format!("v{}", env!("CARGO_PKG_VERSION")),
+    );
+    if lines.is_empty() {
+        return lines;
+    }
     let console_depth = themes::rich_color_depth();
     for line in &mut lines {
         line.style = themes::rich_console_style(line.style, console_depth);

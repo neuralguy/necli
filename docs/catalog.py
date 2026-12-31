@@ -22,7 +22,7 @@ def commands(lang):
     locale = '' if localized else source(f'necli-resources/src/bundle/locales/{lang}.rs')
     strings = {key: json.loads(value) for key, value in re.findall(
         r'\("((?:help\.(?:guide\.|section\.|cat_)|keybinds\.)\w+)", (".*")\)', locale)}
-    catalog = source('necli-terminal/src/commands/definitions/catalog.rs')
+    catalog = source('necli-presentation/src/commands/definitions/catalog.rs')
     entries = re.findall(r'name: "/(\w+)",\s+category: "(\w+)"', catalog)
     if not entries or len(entries) != catalog.count('CommandDefinition {'):
         raise ValueError('Unrecognized command registry')

@@ -222,15 +222,7 @@ pub fn format_size(size: i64) -> String {
     }
 }
 
-pub fn format_tokens(tokens: i64) -> String {
-    if tokens < 1000 {
-        tokens.to_string()
-    } else if tokens < 1_000_000 {
-        format!("{:.1}K", tokens as f64 / 1000.0)
-    } else {
-        format!("{:.2}M", tokens as f64 / 1_000_000.0)
-    }
-}
+pub use necli_presentation::formatting::format_tokens;
 
 pub fn progress_bar(current: i64, total: i64, width: Option<usize>) -> Result<String, String> {
     let settings = current_ui_settings();

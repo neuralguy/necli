@@ -81,6 +81,7 @@ subagent_command_width = 48 # Maximum width of the displayed subagent command.
 theme_preview_width = 76 # Maximum width of the theme preview panel in characters.
 theme_preview_horizontal_margin = 6 # Margin subtracted from terminal width for the theme preview panel.
 theme_list_extra_width = 4 # Extra width of the theme list relative to the preview panel.
+welcome_vertical_reserve = 4
 onboarding_vertical_reserve = 5 # Terminal lines reserved when calculating onboarding content height.
 
 [infographic]
@@ -95,7 +96,15 @@ chart_rows = 7
 card_padding = 1
 
 [spacing]
-stats_gutter = 5 # Width of the left gutter for statistics.
+stats_gutter = 3
+stats_min_width = 36
+stats_table_width = 60
+stats_tab_gap = 4
+stats_height = 24
+stats_static_width = 78
+stats_chart_height = 8
+stats_bar_width = 5
+stats_share_width = 20
 dynamic_gap_rows = 1 # Number of blank rows in the dynamic gap.
 menu_indent = 2 # Indentation of menu content from its edge.
 menu_row_indent = 4 # Indentation of menu row items.
@@ -429,7 +438,7 @@ mentor = "{dim_text}" # Muted text color for a mentor item.
 "mentor.fail" = "{error} bg:{bg_output}" # Style for a failed mentor check row.
 "mentor.fail.sel" = "bold {error} bg:{bg_select}" # Selected failed check style: bold error text on a selection background.
 "bar-filled" = "{bar_filled}" # Style for the filled portion of the progress bar.
-"bar-empty" = "{muted}" # Muted style for the empty portion of the progress bar.
+"bar-empty" = "{dim_text}"
 "auto-suggestion" = "{dim_alt}" # Muted text color for suggested autocompletion.
 mascot = "{accent}" # Accent color for the mascot.
 "mascot.hint" = "italic {dim_alt}" # Italic style for mascot hints in a muted color.

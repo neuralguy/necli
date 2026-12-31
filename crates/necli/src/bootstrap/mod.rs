@@ -1,29 +1,14 @@
-pub mod container;
-pub mod context_pruning;
-pub mod frontend;
+pub use necli_runtime::{
+    container, context_pruning, frontend, integrations, lifecycle, model_invocation, model_routes,
+    model_selection, observability, planning, presets, prompts, providers, resources, run_tools,
+    session, skills, subagents, tool_registry, workspace,
+};
+
+pub use necli_presentation::commands::{insights, settings_menu};
 pub mod headless_root;
-pub mod insights;
-pub mod integrations;
 pub mod interactive_bootstrap;
-pub mod lifecycle;
-pub mod mentor;
 pub mod messenger_root;
-pub mod messenger_shell;
-pub mod model_invocation;
-pub mod model_routes;
-pub mod model_selection;
-pub mod observability;
-pub mod planning;
-pub mod presets;
 pub mod process;
-pub mod prompts;
-pub mod providers;
-pub mod resources;
-pub mod run_tools;
-pub mod session;
-pub mod settings_menu;
-pub mod skills;
-pub mod subagents;
 pub mod telegram_frontend;
 pub mod telegram_root;
 pub mod terminal_actions;
@@ -31,5 +16,3 @@ pub mod terminal_entry;
 pub mod terminal_launcher;
 pub mod terminal_root;
 pub mod terminal_shell;
-pub mod tool_registry;
-pub mod workspace;

@@ -14,7 +14,6 @@ use crate::{
             contracts::{api_session, AgentRunOptions, FrontendAgentRun},
             maintenance::FrontendMaintenanceService,
         },
-        tools::service::ToolService,
     },
     core::ports::settings::SettingsPort,
     infrastructure::configuration::settings::SettingsAdapter,
@@ -28,7 +27,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-pub use necli_telegram::commands::TelegramServices as MessengerServices;
+pub use necli_runtime::frontend::RuntimeServices as MessengerServices;
 pub trait MessengerSession: Send + Sync {
     fn serve(&self) -> BoxFuture<'_, Result<(), String>>;
     fn close(&self) -> BoxFuture<'_, Result<(), String>>;
@@ -105,22 +104,7 @@ pub fn create_messenger_services(
     run: &Arc<AgentRun>,
     integrations: Arc<RuntimeIntegrationService>,
 ) -> Result<(Arc<MessengerServices>, FrontendMaintenanceService), String> {
-    let container = &composition.container;
-    let registry = composition.provider_bundle.registry.clone();
-    let services = Arc::new(container.frontend_services(
-        run.clone(),
-        composition.provider_bundle.providers.clone(),
-        Arc::new(ToolService::new(
-            container.runtime.tool_catalog.clone(),
-            composition.settings.clone(),
-        )),
-        integrations,
-        composition.settings.clone(),
-        Some(composition.permissions.clone()),
-        Arc::new(move || registry.invalidate_provider_instances()),
-        None,
-        None,
-    ));
+    let services = composition.frontend_services(run.clone(), integrations, None);
     let recap = Arc::new((composition.make_helpers)(api_session(
         run.conversation().as_ref(),
     )?));

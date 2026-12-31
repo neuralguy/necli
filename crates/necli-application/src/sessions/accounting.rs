@@ -21,7 +21,7 @@ pub(crate) const PRICE_QUOTE: &str = "price_quote";
 /// recorded. It remains in history, but is not another model request.
 pub(crate) const DERIVED_REPLY_USAGE: &str = "derived_reply";
 
-pub(crate) fn derived_reply(usage: Option<&JsonMap>) -> bool {
+pub fn derived_reply(usage: Option<&JsonMap>) -> bool {
     usage.and_then(|usage| usage.get(DERIVED_REPLY_USAGE)) == Some(&Value::Bool(true))
 }
 

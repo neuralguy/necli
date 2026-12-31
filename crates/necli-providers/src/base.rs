@@ -11,7 +11,7 @@ use crate::{
     application::model_request_scope::{current_model_request_scope, network_timeout},
     core::{
         json_parser::{decode_error_text, loads_bytes_strict, loads_lenient, loads_strict},
-        model_mapper::{float_text, json_dumps, value_repr, value_text, truthy},
+        model_mapper::{float_text, json_dumps, truthy, value_repr, value_text},
         models::{
             primitives::JsonMap,
             provider_messages::{AIMessage, AIMessageChunk, BaseMessage},
@@ -676,7 +676,19 @@ impl BaseProvider {
             .as_ref()
             .map(|c| c.list_api_configs())
             .unwrap_or_default();
-        let (in_price, out_price) = get_pricing(&self.model, &providers);
+        let (in_price, out_price) = providers
+            .iter()
+            .find(|provider| provider["id"] == self._provider_id)
+            .and_then(|provider| provider["models"].as_array())
+            .and_then(|models| models.iter().find(|model| model["id"] == self.model))
+            .map(|model| {
+                (
+                    model["input_price"].as_f64().unwrap_or_default(),
+                    model["output_price"].as_f64().unwrap_or_default(),
+                )
+            })
+            .filter(|rates| *rates != (0., 0.))
+            .unwrap_or_else(|| get_pricing(&self.model, &[]));
         let input_cost = (input - cached
             + creation * self._cache_creation_factor
             + cache * self._cache_read_factor)
@@ -719,6 +731,9 @@ impl BaseProvider {
         ])
     }
     pub fn _build_params(&self, kwargs: &JsonMap) -> JsonMap {
+        self.build_params(kwargs, Value::Null)
+    }
+    pub(crate) fn build_params(&self, kwargs: &JsonMap, persistent_effort: Value) -> JsonMap {
         let mut params = map(json!({"model":self.model}));
         let arg = |k: &str, default: Value| kwargs.get(k).cloned().unwrap_or(default);
         for (k, v) in [
@@ -733,6 +748,8 @@ impl BaseProvider {
         let mut effort = arg("reasoning_effort", json!(self.reasoning_effort));
         if effort == "default" {
             effort = Value::Null;
+        } else if effort == "persistent" {
+            effort = persistent_effort;
         }
         if truthy(&arg("pro", self.pro.into())) {
             let mut reasoning = json!({"mode":"pro"});
@@ -779,7 +796,9 @@ impl BaseProvider {
                 Value::Object(_)=>Some(part.clone()),_=>None,
             }).collect()
         } else {
-            vec![json!({"type":"text","text":if value.is_null(){String::new()}else{value_text(value)}})]
+            vec![
+                json!({"type":"text","text":if value.is_null(){String::new()}else{value_text(value)}}),
+            ]
         }
     }
     pub fn _apply_openai_compatible_cache_control(&self, params: &mut JsonMap) {

@@ -241,6 +241,12 @@ impl SessionPayloads {
                 )
             });
             payload.insert("archived_result_ids".into(), Value::Array(result_ids));
+            if message.role == "tool_call" {
+                payload.insert(
+                    "archived_tool_call_count".into(),
+                    json!(message.tool_calls.len()),
+                );
+            }
             (payload, key)
         };
         metadata.insert("content".into(), json!(""));
@@ -311,7 +317,10 @@ impl SessionPayloads {
                         .filter(|(k, _)| {
                             !matches!(
                                 k.as_str(),
-                                "archive_payload" | "content" | "archived_result_ids"
+                                "archive_payload"
+                                    | "content"
+                                    | "archived_result_ids"
+                                    | "archived_tool_call_count"
                             )
                         })
                         .map(|(k, v)| (k.clone(), v.clone())),
@@ -372,6 +381,25 @@ mod tests {
         assert!(r.load().is_err());
         assert!(storage.path("..", "k").is_err());
         assert!(storage.path("ok", "../k").is_err());
+        Ok(())
+    }
+    #[test]
+    fn archived_call_count_survives_resave_and_legacy_load() -> Result<(), String> {
+        let d = tempfile::tempdir().map_err(err)?;
+        let mut storage = SessionPayloads::new(d.path());
+        let mut m = Message::new("tool_call", "");
+        m.tool_calls = vec![JsonMap::new(), JsonMap::new()];
+        let mut metadata = storage.encode_message("s", &m, true)?;
+        let archived = storage.decode_message("s", &metadata)?;
+        assert_eq!(archived.tool_call_count()?, 2);
+        let saved = storage.encode_message("s", &archived, true)?;
+        assert_eq!(saved["archived_tool_call_count"], 2);
+        let materialized = storage.materialize("s", &Value::Object(saved))?;
+        assert_eq!(materialized.get("archived_tool_call_count"), None);
+        assert_eq!(Message::from_dict(materialized.as_object().unwrap())?, m);
+        metadata.remove("archived_tool_call_count");
+        let legacy = storage.decode_message("s", &metadata)?;
+        assert_eq!(legacy.tool_call_count()?, 2);
         Ok(())
     }
     #[test]

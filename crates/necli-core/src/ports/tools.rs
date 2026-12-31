@@ -14,6 +14,9 @@ pub trait ToolCatalog: Send + Sync {
     fn get(&self, name: &str) -> Option<ToolDescriptor>;
     /// Return every registered descriptor without mode filtering
     fn all_descriptors(&self) -> Vec<ToolDescriptor>;
+    fn requires_permission(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
 }
 
 /// Defines registration and removal of externally provided tools

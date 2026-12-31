@@ -1,0 +1,115 @@
+dialog.command-window {
+  width: min(660px, 92vw);
+  max-height: 86vh;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 12px 64px var(--shadow);
+}
+.command-window[open] {
+  display: flex;
+  flex-direction: column;
+}
+.command-window::backdrop {
+  background: #070b1399;
+}
+.command-window > header {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--raised);
+}
+.command-window > .stack {
+  padding: 16px 18px;
+  gap: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.command-window h3 {
+  margin: 0;
+}
+.command-window textarea {
+  font: 13px/1.6 var(--mono);
+  resize: vertical;
+}
+.command-window .command-list {
+  max-height: 48vh;
+  min-height: 46px;
+  outline: none;
+}
+.command-list > .row {
+  border-radius: 6px;
+  padding: 0 6px;
+}
+.command-list > [data-active='true'] {
+  background: var(--tint);
+  color: var(--mint);
+}
+.command-list .flat, .command-window .flat.row {
+  white-space: pre-wrap;
+  text-align: left;
+  justify-content: space-between;
+  height: auto;
+  padding: 9px;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.command-list hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+}
+.command-messages {
+  min-height: 32px;
+  white-space: normal;
+}
+.command-messages:has(+ .stack) {
+  max-height: 14vh;
+}
+.command-list small {
+  max-width: 55%;
+}
+.command-window code {
+  color: var(--mint);
+}
+.suggestions {
+  max-height: min(28vh, 245px);
+  border-bottom: 1px solid var(--border);
+  padding: 4px;
+}
+.suggestions .flat {
+  width: 100%;
+  gap: 10px;
+  text-align: left;
+  justify-content: space-between;
+}
+.suggestions code {
+  color: var(--mint);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.suggestions [aria-selected='true'] {
+  background: var(--tint);
+}
+.session-entry {
+  border-top: 1px solid var(--rule);
+  padding: 4px 0;
+}
+.session-entry .history-item {
+  width: 100%;
+}
+.session-actions {
+  gap: 3px;
+  justify-content: flex-end;
+}
+.session-actions .icon {
+  width: 23px;
+  height: 23px;
+}
+.session-actions svg {
+  width: 13px;
+}
+.session-entry:not(:hover):not(:focus-within) .session-actions {
+  opacity: 0.58;
+}

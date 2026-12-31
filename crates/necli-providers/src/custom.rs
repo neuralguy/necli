@@ -111,10 +111,15 @@ pub fn create_custom_provider(
         .get_model_info(model_id)
         .map(|m| m.id.as_str())
         .unwrap_or(model_id);
-    let mut url = definition.base_url.trim_end_matches('/').to_owned();
-    if !url.ends_with("/chat/completions") {
-        url.push_str("/chat/completions");
+    let mut url = url::Url::parse(&definition.base_url)
+        .map_err(|error| format!("Invalid provider base URL: {error}"))?;
+    if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
+        return Err("Provider requires an absolute HTTP or HTTPS base URL".into());
     }
+    url.set_fragment(None);
+    let path = url.path().trim_end_matches('/');
+    let base = path.strip_suffix("/chat/completions").unwrap_or(path);
+    url.set_path(&format!("{base}/chat/completions"));
     let mut p = CustomHttpProvider::new(actual);
     p.base.configuration = Some(configuration.clone());
     p.base.apply_options(kwargs);
@@ -123,7 +128,7 @@ pub fn create_custom_provider(
     } else {
         300
     };
-    p._api_url = url;
+    p._api_url = url.into();
     p._provider_name = definition.name.clone();
     p._provider_id = definition.id.clone();
     p._proxy = definition.proxy.clone();

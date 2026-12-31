@@ -19,7 +19,15 @@ pub fn read_images(image_paths: &[PathBuf]) -> Result<Vec<Value>, String> {
             "svg" | "svgz" => "image/svg+xml",
             _ => return Err(format!("Unsupported image: {}", path.display())),
         };
-        let mut data = fs::read(path).map_err(|e| e.to_string())?;
+        let mut data = match fs::read(path) {
+            Ok(data) => data,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let tag = crate::application::model_images::IMAGE_DELETED;
+                result.push(json!({"type":"text","text":tag}));
+                continue;
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         let mime = if mime == "image/svg+xml" {
             data = render_svg_png(&data)?;
             "image/png"

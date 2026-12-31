@@ -8,13 +8,17 @@ use crate::{
         attachment_context::append_attachment_context,
         frontend::session_service::FrontendSessionService,
     },
-    core::{models::telegram::IncomingAttachment, ports::diagnostics::DiagnosticSink},
+    core::{
+        models::{agent_events::RoundProgressEvent, telegram::IncomingAttachment},
+        ports::{diagnostics::DiagnosticSink, events::EventSink},
+    },
     infrastructure::persistence::settings_store::FileStamp,
     interfaces::{
         cli::ui::{file_context::expand_at_references, shell::ShellUpdate},
         shared::{
             agent_queue::claimed_clipboard_markers,
             clipboard_images::{owned_image, ClipboardIdentity, HISTORY_MARKER},
+            localization::Localization,
         },
     },
 };
@@ -29,8 +33,8 @@ struct TelegramInteractions {
     permissions: Option<Arc<dyn crate::core::ports::permission::PermissionPolicy>>,
 }
 impl TelegramInteractions {
-    fn install(frontend: &necli_telegram::frontend::TelegramFrontend) -> Option<Self> {
-        let run = frontend.terminal_run.get()?.upgrade()?;
+    fn install(frontend: &necli_telegram_bridge::frontend::TelegramFrontend) -> Option<Self> {
+        let run = frontend.host_run.get()?.upgrade()?;
         let (interaction, policy) = frontend.interactions();
         let poll = run.interaction_port.write().replace(interaction);
         let permissions = run.context.lock().permission_policy.replace(policy);
@@ -362,6 +366,21 @@ pub async fn execute_user_turn_with_status(
                 .begin_user_task(&preview, session.clone(), &message.id, state.run.model())
                 .await?;
         }
+        let model = state.run.model();
+        if model.provider_id.is_empty() || model.model_id.is_empty() {
+            let error =
+                Localization::new(settings.as_ref()).t("status.no_model", &Default::default())?;
+            presentation.emit(
+                &RoundProgressEvent {
+                    kind: "finish".into(),
+                    outcome: Some("failed".into()),
+                    error: error.clone(),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            return Err(error);
+        }
         execute_text_with_presentation(
             state,
             settings.as_ref(),
@@ -377,7 +396,11 @@ pub async fn execute_user_turn_with_status(
     if !waiting {
         state.active_preview.lock().take();
     }
-    if let Some(hooks) = &state.mascot_hooks {
+    if let Some(hooks) = state
+        .mascot_hooks
+        .as_ref()
+        .filter(|_| result.is_ok() && !waiting)
+    {
         let cancelled = state.run.context().lock().interrupted;
         hooks.lock().turn_done(cancelled);
     }

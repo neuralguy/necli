@@ -81,18 +81,10 @@ impl EventSink for PokeRetrySink {
     }
 }
 
-pub type PokeRunner = Arc<
-    dyn Fn(String, String) -> futures::future::BoxFuture<'static, Result<(String, String), String>>
-        + Send
-        + Sync,
->;
-tokio::task_local! {
-    static POKE_EVENTS: Arc<dyn crate::core::ports::events::EventSink>;
-}
-
-pub fn active_poke_event_sink() -> Option<Arc<dyn crate::core::ports::events::EventSink>> {
-    POKE_EVENTS.try_with(Arc::clone).ok()
-}
+use necli_runtime::interactive::POKE_EVENTS;
+pub use necli_runtime::interactive::{
+    active_poke_event_sink, poke_context, PokeRunner, ReflectRunFactory,
+};
 
 pub struct SlashState {
     pub plan_expansion: Arc<std::sync::atomic::AtomicBool>,
@@ -113,40 +105,6 @@ pub struct SlashState {
     pub poke_state: Arc<parking_lot::Mutex<PokeState>>,
 }
 
-/// Apply a summary supplied by the active agent; keep its current native
-/// call batch so the next provider request can match every result by ID.
-pub async fn compress_active_history(
-    run: Arc<dyn FrontendAgentRun>,
-    sessions: &crate::application::frontend::session_service::FrontendSessionService,
-    text: &str,
-) -> Result<(crate::application::sessions::service::SharedSession, String), String> {
-    use crate::application::frontend::contracts::api_session;
-    let session = run.session().ok_or("No active terminal session")?;
-    let (model, pending) = {
-        let api = api_session(run.conversation().as_ref())?;
-        let api = api.lock();
-        let pending = api
-            .messages
-            .last()
-            .filter(|message| !message.tool_calls.is_empty())
-            .cloned()
-            .into_iter()
-            .collect();
-        (api.selection.model_id.clone(), pending)
-    };
-    // The tool already runs under the current turn lock. Do not reacquire it.
-    let saved = sessions
-        .compress(run, session, text, &model, None, pending)
-        .await?;
-    let summary = saved
-        .lock()
-        .latest_compression()
-        .ok_or("Missing compression record")?
-        .summary
-        .clone();
-    Ok((saved, summary))
-}
-
 pub fn install_history_compressor(state: &Arc<SlashState>) {
     let state_ref = Arc::downgrade(state);
     state.run.context().lock().history_compressor = Some(Arc::new(move |text| {
@@ -154,103 +112,45 @@ pub fn install_history_compressor(state: &Arc<SlashState>) {
         Box::pin(async move {
             let state = state_ref.upgrade().ok_or("Terminal session closed")?;
             let sessions = &state.maintenance.session_service;
-            let (session, summary) =
-                match compress_active_history(state.run.clone(), sessions, &text).await {
-                    Ok(value) => value,
-                    Err(error) => {
-                        if let Some(sink) = state.run.context().lock().diagnostics.clone() {
-                            sink.record(
-                                "warning",
-                                "terminal.compress_persist_failed",
-                                "Compression was not saved; history retained",
-                                json!({"error":error}).as_object().unwrap(),
-                            );
-                        }
-                        let _ = state.updates.send(ShellUpdate::StaticLines(vec![
-                            ratatui::text::Line::raw(format!("  {error}")),
-                        ]));
-                        return Ok(None);
+            let (session, stats) = match sessions
+                .compress_active_history(state.run.clone(), &text)
+                .await
+            {
+                Ok(value) => value,
+                Err(error) => {
+                    if let Some(sink) = state.run.context().lock().diagnostics.clone() {
+                        sink.record(
+                            "warning",
+                            "terminal.compress_persist_failed",
+                            "Compression was not saved; history retained",
+                            json!({"error":error}).as_object().unwrap(),
+                        );
                     }
-                };
+                    let _ = state.updates.send(ShellUpdate::StaticLines(vec![
+                        ratatui::text::Line::raw(format!("  {error}")),
+                    ]));
+                    return Ok(None);
+                }
+            };
             let presentation = state
                 .active_preview
                 .lock()
                 .as_ref()
                 .and_then(std::sync::Weak::upgrade);
             if let Some(presentation) = presentation {
+                let summary = session
+                    .lock()
+                    .latest_compression()
+                    .ok_or("Missing compression record")?
+                    .summary
+                    .clone();
                 presentation
                     .show_compression_marker(&session, &summary)
                     .await;
             }
-            Ok(Some(summary))
+            Ok(Some(stats))
         })
     }));
-}
-
-fn squash(text: &str, limit: usize) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.chars().count() <= limit {
-        return text;
-    }
-    let prefix = text.chars().take(limit).collect::<String>();
-    format!(
-        "{}…",
-        prefix
-            .rsplit_once(' ')
-            .map_or(prefix.as_str(), |(left, _)| left)
-    )
-}
-fn poke_context(
-    session: &crate::application::sessions::session::Session,
-    history: &[(String, String)],
-) -> Result<String, String> {
-    let mut sections = Vec::new();
-    if !history.is_empty() {
-        let previous = history
-            .iter()
-            .map(|(question, answer)| format!("- User: {question}\n  You: {answer}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        sections.push(format!("Your previous replies to the user:\n{previous}"));
-    }
-    let users = session
-        .messages
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, m)| m.role == "user")
-        .take(5)
-        .map(|(i, _)| i)
-        .collect::<Vec<_>>();
-    let users = users.into_iter().rev().collect::<Vec<_>>();
-    let mut recent = Vec::new();
-    for (pos, &index) in users.iter().enumerate() {
-        let end = users
-            .get(pos + 1)
-            .copied()
-            .unwrap_or(session.messages.len());
-        let user = squash(&session.messages[index].content()?, 200);
-        let assistant = session.messages[index + 1..end]
-            .iter()
-            .rev()
-            .find(|m| m.role == "assistant")
-            .map(|m| m.content())
-            .transpose()?
-            .map(|s| squash(&s, 500))
-            .unwrap_or_default();
-        recent.push(if assistant.is_empty() {
-            format!("- User: {user}")
-        } else {
-            format!("- User: {user}\n  Main agent: {assistant}")
-        });
-    }
-    if !recent.is_empty() {
-        sections.push(format!(
-            "Recent exchanges from the main conversation:\n{}",
-            recent.join("\n")
-        ));
-    }
-    Ok(sections.join("\n\n"))
 }
 
 fn start_poke(
@@ -481,6 +381,12 @@ pub async fn apply_slash_result_scoped(
             .sessions
             .new_chat(run.as_ref(), &run.working_directory().to_string_lossy())
             .await?;
+        super::activity_display::set_activity_status(
+            run.as_ref(),
+            "idle",
+            context.settings.as_ref(),
+            context.diagnostics.as_ref(),
+        );
         let _ = state.updates.send(ShellUpdate::Clear);
         let _ = state.updates.send(ShellUpdate::NewSessionWelcome);
         diagnose(
@@ -601,22 +507,8 @@ pub async fn apply_slash_result_scoped(
     }
     if let Some(provider_id) = result.switch_api {
         let model_id = result.switch_api_model.unwrap_or_default();
-        let display = context
-            .providers
-            .get_provider(&provider_id)
-            .and_then(|p| p.models.into_iter().find(|m| m.model_id == model_id))
-            .map(|m| m.display_name)
-            .unwrap_or_else(|| model_id.clone());
-        context
-            .runtime
-            .activate_model(&provider_id, &model_id, &display)
+        necli_presentation::commands::models::activate_model(context, &provider_id, &model_id)
             .await?;
-        context.settings.set_values(
-            json!({"active_api":provider_id,"active_api_model":model_id})
-                .as_object()
-                .unwrap()
-                .clone(),
-        )?;
     }
     if result.do_compress {
         handle_manual_compress(state, context, compression).await?;
@@ -644,15 +536,6 @@ pub async fn apply_slash_result_scoped(
     }
     Ok(())
 }
-
-pub type ReflectRunFactory = Arc<
-    dyn Fn(
-            &dyn FrontendAgentRun,
-            crate::application::sessions::service::SharedSession,
-        ) -> Result<Option<Arc<dyn FrontendAgentRun>>, String>
-        + Send
-        + Sync,
->;
 
 /// Generate a summary explicitly, then apply it only after a usable result.
 pub async fn handle_manual_compress(

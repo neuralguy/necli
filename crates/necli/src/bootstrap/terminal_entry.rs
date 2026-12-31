@@ -7,7 +7,7 @@ use crate::{
     interfaces::{
         cli::commands::interactive::InteractiveLauncher,
         headless::{
-            command::{DeferredHeadlessInvocation, HeadlessRun, PreparedHeadless, RunOptions},
+            command::{HeadlessRun, PreparedHeadless, RunOptions},
             server::ServeInvocation,
         },
         telegram::command::TelegramInvocation,
@@ -17,12 +17,6 @@ use std::sync::Arc;
 
 fn integrations() -> IntegrationFactory {
     Arc::new(|registry| create_integration_service(registry))
-}
-
-pub fn deferred_headless_invocation() -> DeferredHeadlessInvocation<'static> {
-    DeferredHeadlessInvocation {
-        resolve: Box::new(|| build_headless_invocation(integrations(), None)),
-    }
 }
 
 pub fn deferred_serve_invocation<'a>() -> ServeInvocation<'a> {
@@ -38,7 +32,14 @@ impl CliComposition for NativeComposition {
     }
 
     fn headless(&self, options: &RunOptions, key: &str) -> Result<Box<dyn HeadlessRun>, String> {
-        let invocation = (deferred_headless_invocation().resolve)()?;
+        necli_runtime::process::start_logging(None);
+        super::process::enable_windows_virtual_terminal();
+        let control = options.control.clone();
+        let invocation = build_headless_invocation(
+            integrations(),
+            None,
+            Some(Arc::new(move || control.cancelled())),
+        )?;
         Ok(Box::new(PreparedHeadless::from_cli(
             invocation, options, key,
         )?))

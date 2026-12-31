@@ -200,6 +200,7 @@ impl InteractiveServices {
             .unwrap()
             .clone();
             for key in [
+                "reasoning",
                 "cache_creation",
                 "cache_creation_factor",
                 "cache_read_factor",

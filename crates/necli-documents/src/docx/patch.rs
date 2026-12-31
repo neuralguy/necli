@@ -7,7 +7,7 @@ use super::{
     serialization::paragraph_format_from_json,
     xml_utils::{escape_xml_attr, root},
 };
-use crate::core::model_mapper::{value_text, truthy};
+use crate::core::model_mapper::{truthy, value_text};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 fn snake(key: &str) -> String {
@@ -60,6 +60,11 @@ pub fn coerce_run(run: &Value) -> Result<Run, String> {
     if v.get("note_ref").is_none() && matches!(v["kind"].as_str(), Some("footnote" | "endnote")) {
         v["note_ref"] = json!({"kind":v["kind"],"id":v["id"]});
     }
+    if let Some(ids) = v.get_mut("comment_ids").and_then(Value::as_array_mut) {
+        for id in ids.iter_mut().filter(|id| id.is_number()) {
+            *id = json!(value_text(id));
+        }
+    }
     for kind in ["ins", "del_"] {
         if !v[kind]["id"].is_null() {
             v[kind]["id"] = json!(value_text(&v[kind]["id"]))
@@ -88,13 +93,62 @@ pub fn coerce_generated_block(d: &Value) -> Result<GeneratedBlock, String> {
     }
     serde_json::from_value(v).map_err(|e| e.to_string())
 }
-fn make_paragraph(
-    p: &ParsedDoc,
-    d: &Value,
+fn visit_runs(
+    v: &mut Value,
+    visit: &mut impl FnMut(&mut Value) -> Result<(), String>,
+) -> Result<(), String> {
+    match v {
+        Value::Array(values) => {
+            for value in values {
+                visit_runs(value, visit)?;
+            }
+        }
+        Value::Object(obj) => {
+            for (key, value) in obj {
+                if key == "runs" {
+                    if let Some(runs) = value.as_array_mut() {
+                        for run in runs {
+                            visit(run)?;
+                        }
+                    }
+                } else if matches!(
+                    key.as_str(),
+                    "rows" | "cells" | "paras" | "structure" | "rowFormats" | "columnFormats"
+                ) {
+                    visit_runs(value, visit)?;
+                }
+            }
+        }
+        _ => (),
+    }
+    Ok(())
+}
+fn prepare_links(
+    model: &mut Value,
     rels: &mut String,
     hyperlinks: &mut std::collections::HashMap<String, String>,
-    ctx: &mut RevisionContext,
-) -> Result<String, String> {
+) -> Result<(), String> {
+    visit_runs(model, &mut |run| {
+        if run["link"].is_string() {
+            run["link"] = json!({"href":run["link"]});
+        }
+        if let Some(href) = run["link"]["href"]
+            .as_str()
+            .filter(|s| !s.starts_with('#') && !s.is_empty())
+        {
+            let id = if let Some(existing) = hyperlinks.get(href) {
+                existing.clone()
+            } else {
+                let id = relationship_mode(rels, "hyperlink", href, true)?;
+                hyperlinks.insert(href.to_owned(), id.clone());
+                id
+            };
+            run["link"]["rId"] = json!(id);
+        }
+        Ok(())
+    })
+}
+fn make_paragraph(p: &ParsedDoc, d: &Value, ctx: &mut RevisionContext) -> Result<String, String> {
     let mut b = coerce_generated_block(d)?;
     if b.style_id.is_none() {
         match b.r#type.as_str() {
@@ -108,25 +162,67 @@ fn make_paragraph(
             _ => {}
         }
     }
-    for r in &mut b.runs {
-        if let Some(link) = &mut r.link {
-            let href = link
-                .get("href")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or("hyperlink requires a non-empty href")?;
-            if href.starts_with('#') || link.get("rId").is_some_and(truthy) {
-                continue;
-            }
-            let id = if let Some(existing) = hyperlinks.get(href) {
-                existing.clone()
-            } else {
-                let id = relationship_mode(rels, "hyperlink", href, true)?;
-                hyperlinks.insert(href.to_owned(), id.clone());
-                id
-            };
-            link.insert("rId".into(), json!(id));
+    if let Some(raw) = d["sourceXml"].as_str() {
+        let span = super::text_patch::para_slices(raw);
+        let [range] = span.as_slice() else {
+            return Err("set requires a single paragraph".into());
+        };
+        let mut xml = expanded(&raw[range.clone()])?;
+        let para = root(&xml)?;
+        if para.name != "w:p" {
+            return Err("set requires a single paragraph".into());
         }
+        let old = para.child("w:pPr");
+        let pr =
+            super::generate::patch_properties(old.map_or("", |n| n.raw(&xml)), &b, &d["format"])?;
+        if d.get("runs").is_some() {
+            let starts = para.all("w:bookmarkStart");
+            let ends = para.all("w:bookmarkEnd");
+            let (start, end) = match (starts.as_slice(), ends.as_slice()) {
+                ([], []) => ("", ""),
+                ([start], [end])
+                    if start
+                        .attr("w:name")
+                        .is_some_and(|name| name.starts_with("_NecliHeading"))
+                        && start.num("w:id").is_some()
+                        && start.num("w:id") == end.num("w:id") =>
+                {
+                    (start.raw(&xml), end.raw(&xml))
+                }
+                _ => return Err("set(runs) would discard bookmarks. Use replace explicitly".into()),
+            };
+            if [
+                "w:commentRangeStart",
+                "w:commentRangeEnd",
+                "w:commentReference",
+                "w:sdt",
+                "w:fldChar",
+                "w:drawing",
+                "w:moveFrom",
+                "w:moveTo",
+            ]
+            .iter()
+            .any(|tag| para.deep(tag).is_some())
+            {
+                return Err(
+                    "set(runs) would discard structured content. Use replace explicitly".into(),
+                );
+            }
+            let runs = inline_runs_xml_with_context(&b.runs, ctx)?;
+            xml.replace_range(
+                para.open_end..xml.rfind("</w:p>").ok_or("missing paragraph end")?,
+                &format!("{pr}{start}{runs}{end}"),
+            );
+        } else {
+            let span = old.map_or(para.open_end..para.open_end, |n| n.start..n.end);
+            xml.replace_range(span, &pr);
+        }
+        return Ok(format!(
+            "{}{}{}",
+            &raw[..range.start],
+            xml,
+            &raw[range.end..]
+        ));
     }
     let xml = generate_paragraph_xml_with_context(&b, ctx)?;
     if let Some(shell) = &b.sdt_shell {
@@ -162,8 +258,15 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
         return Ok(bytes);
     }
     let (mut parts, info) = read_parts(&bytes, false)?;
+    super::package::normalize_xml(&mut parts)?;
+    let used = super::package::used(&parts);
     raw_parts(&mut parts, options)?;
-    let mut ctx = revision_context(&parts, p, blocks, options)?;
+    let indexed: std::collections::HashMap<_, _> = p
+        .blocks
+        .iter()
+        .filter_map(|b| Some((b.docx_index?, b)))
+        .collect();
+    let mut ctx = revision_context(&parts, &indexed, blocks, options)?;
 
     let original = p.internal["documentXml"]
         .as_str()
@@ -188,7 +291,7 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
     } else {
         rels = expanded(&rels)?
     }
-    let source = |i: i64| p.blocks.iter().find(|b| b.docx_index == Some(i));
+    let source = |i: i64| indexed.get(&i).copied();
     let sect = p.blocks.iter().find(|b| {
         b.hidden
             && b.original_xml
@@ -205,6 +308,13 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
     let (refs, defaults) = plan_hf(&mut parts, &mut rels, options, effective, &mut ctx)?;
     if let Some(sec) = options["section"].as_object() {
         trailing = apply_section_settings(&trailing, sec)?
+    }
+    if !options["sectionStartType"].is_null() || !options["pgNumType"].is_null() {
+        trailing = if trailing.is_empty() {
+            "<w:sectPr></w:sectPr>".to_owned()
+        } else {
+            expanded(&trailing)?
+        };
     }
     if let Some(kind) = options["sectionStartType"]
         .as_str()
@@ -237,19 +347,19 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
     numbering(&mut parts, &mut rels, &options["numbering"])?;
     styles(&mut parts, &mut rels, blocks, options)?;
     if let Some(comments) = options["comments"].as_array() {
-        update_comments(&mut parts, &mut rels, comments)?
+        update_comments(&mut parts, &mut rels, comments, &p.comments)?
     }
-    notes_and_sources(&mut parts, &mut rels, options)?;
+
     let mut ink_seq = 1;
     if options["inks"].is_array() {
         clear_ink(&mut parts, &mut rels)?
     }
-    let mut widths = vec![0; blocks.len()];
-    let mut width = section_text_width(&trailing);
+    let mut areas = vec![(0, 0); blocks.len()];
+    let mut area = section_text_area(&trailing);
     for (i, f) in blocks.iter().enumerate().rev() {
         match f["kind"].as_str() {
             Some("sectionBreak") => {
-                width = section_text_width(&apply_section_settings(
+                area = section_text_area(&apply_section_settings(
                     "<w:sectPr/>",
                     f["section"].as_object().ok_or("missing section settings")?,
                 )?)
@@ -260,10 +370,10 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
                     .and_then(source)
                     .filter(|b| b.label.as_deref() == Some("Section break paragraph"))
                 {
-                    width = section_text_width(b.original_xml.as_deref().unwrap_or(""))
+                    area = section_text_area(b.original_xml.as_deref().unwrap_or(""))
                 }
             }
-            Some("table" | "tablePatch") => widths[i] = width,
+            Some("table" | "tablePatch" | "image") => areas[i] = area,
             _ => {}
         }
     }
@@ -329,17 +439,34 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
                     &f["changes"],
                 )?
             }
-            "tablePatch" => super::table_layout::patch_table(
-                f["xml"].as_str().ok_or("missing original table")?,
-                &f["table"],
-                widths[pos],
-            )?,
-            "table" => super::generate::generate_table_model_xml(&f["table"], widths[pos])?,
+            kind @ ("tablePatch" | "table" | "generated") => {
+                let mut model = if kind == "generated" {
+                    f["block"].clone()
+                } else {
+                    f["table"].clone()
+                };
+                prepare_links(&mut model, &mut rels, &mut hyperlinks)?;
+                match kind {
+                    "tablePatch" => super::table_layout::patch_table(
+                        f["xml"].as_str().ok_or("missing original table")?,
+                        &model,
+                        areas[pos].0,
+                        &mut ctx,
+                    )?,
+                    "table" => super::generate::generate_table_with_context(
+                        &model,
+                        areas[pos].0,
+                        &mut ctx,
+                    )?,
+                    _ => make_paragraph(p, &model, &mut ctx)?,
+                }
+            }
             kind @ ("image" | "chart") => {
                 drawing_id = drawing_id.checked_add(1).ok_or("too many drawings")?;
-                embed_drawing(&mut parts, &mut rels, kind, &f[kind], drawing_id)?
+                embed_drawing(
+                    &mut parts, &mut rels, kind, &f[kind], drawing_id, areas[pos],
+                )?
             }
-            "generated" => make_paragraph(p, &f["block"], &mut rels, &mut hyperlinks, &mut ctx)?,
             "sectionBreak" => {
                 let section = apply_section_settings(
                     "<w:sectPr/>",
@@ -371,8 +498,11 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
     if let Some(prev) = fragments.last_mut() {
         *prev += &closer
     }
+    for pos in super::fields::refresh(p, blocks, &mut fragments)? {
+        contents.push((pos, 0, &Value::Null));
+    }
     if !contents.is_empty() {
-        let headings = toc_headings(p, &fragments, &trailing)?;
+        let headings = toc_headings(p, &mut fragments, &trailing)?;
         for (pos, offset, entries) in contents {
             let mut entries = entries.as_array().cloned().unwrap_or_default();
             let field = if entries.is_empty() {
@@ -385,6 +515,7 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
                     }) {
                         if entry["pageNo"].is_null() {
                             entry["pageNo"] = remaining[index]["pageNo"].clone();
+                            entry["pageAnchor"] = remaining[index]["pageAnchor"].clone();
                         }
                         remaining = &remaining[index + 1..];
                     }
@@ -416,7 +547,7 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
             .map_or(fragments.len(), |i| i + count);
         fragments.insert(pos, hidden)
     }
-    if sect.is_none() && !refs.is_empty() {
+    if sect.is_none() && !trailing.is_empty() {
         fragments.push(trailing)
     }
     let mut xml = format!(
@@ -425,59 +556,106 @@ pub fn save_docx(p: &ParsedDoc, blocks: &[Value], options: &Value) -> Result<Vec
         fragments.concat(),
         original.get(last..).ok_or("invalid body end")?
     );
-    if xml.contains("<m:") && root(&xml)?.attr("xmlns:m").is_none() {
-        xml = edit_attr(
-            &xml,
-            "xmlns:m",
-            Some("http://schemas.openxmlformats.org/officeDocument/2006/math"),
-        )?
-    }
+    xml = super::package::namespaces(xml)?;
     if let Some(color) = options["pageColor"].as_str() {
         xml = apply_page_color(&xml, color)?
     }
-    root(&xml)?;
+    let document = root(&xml)?;
+    super::fields::check_ranges(original, &document)?;
+    notes_and_sources(&mut parts, &mut rels, options, &document)?;
     settings(&mut parts, &mut rels, options, &xml)?;
     core_props(&mut parts, options)?;
     parts.insert("word/_rels/document.xml.rels".into(), rels.into_bytes());
     parts.insert("word/document.xml".into(), xml.into_bytes());
+    super::package::prune(&mut parts, used)?;
     write_parts(&parts, &info, true)
 }
 
-fn toc_headings(p: &ParsedDoc, fragments: &[String], trailing: &str) -> Result<Vec<Value>, String> {
-    let body = root(&format!("<body>{}{trailing}</body>", fragments.concat()))?;
+fn toc_headings(
+    p: &ParsedDoc,
+    fragments: &mut [String],
+    trailing: &str,
+) -> Result<Vec<Value>, String> {
+    let mut wrapper = String::from("<body>");
+    let mut boundaries = Vec::with_capacity(fragments.len());
+    for fragment in fragments.iter() {
+        boundaries.push(wrapper.len());
+        wrapper.push_str(fragment);
+    }
+    wrapper.push_str(trailing);
+    wrapper.push_str("</body>");
+    let wrapped = super::fields::anchors(&wrapper, p, &mut boundaries)?;
+    let body = root(&wrapped)?;
+    boundaries.push(wrapped.len() - trailing.len() - "</body>".len());
+    for (fragment, span) in fragments.iter_mut().zip(boundaries.windows(2)) {
+        *fragment = wrapped[span[0]..span[1]].to_owned();
+    }
+    let mut explicit = false;
+    let mut uncertain = body.deep("w:tbl").is_some() || body.deep("w:drawing").is_some();
+    let mut content = false;
     let sections = body.all_except("w:sectPr", &["w:sectPrChange", "w:pPrChange"]);
     let mut headings = Vec::new();
     let numbering = |i: usize| sections.get(i).and_then(|s| s.child("w:pgNumType"));
-    let mut page = numbering(0).and_then(|n| n.num("w:start")).unwrap_or(1);
+    let mut page = i128::from(numbering(0).and_then(|n| n.num("w:start")).unwrap_or(1));
     let mut section = 0;
-    for para in body.all_except("w:p", &["w:tbl", "w:del", "w:txbxContent"]) {
+    for para in body.all_except("w:p", &["w:tbl", "w:del", "w:moveFrom", "w:txbxContent"]) {
         if para
             .path("w:pPr/w:pageBreakBefore")
             .is_some_and(|n| !matches!(n.attr("w:val"), Some("0" | "false" | "off")))
             && para.start > body.open_end
         {
             page += 1;
+            explicit = true;
+            content = false;
         }
-        if let Some(level) = para
-            .val("w:pPr/w:pStyle")
-            .and_then(|style| p.styles.get(style))
-            .and_then(|style| style["headingLevel"].as_i64())
+        let text = super::parse::visible_text(para);
+        if !text.trim().is_empty() {
+            uncertain |= content || text.chars().count() > 80;
+            content = true;
+        }
+        if let Some(level) =
+            super::fields::heading_level(p, para).filter(|_| !text.trim().is_empty())
         {
-            let text = para.all("w:t").iter().map(|t| t.text()).collect::<String>();
+            let anchor = para
+                .named("w:bookmarkStart")
+                .filter_map(|n| n.attr("w:name"))
+                .find(|s| s.starts_with("_NecliHeading"))
+                .ok_or("missing heading bookmark")?;
             let decimal = numbering(section)
                 .and_then(|n| n.attr("w:fmt"))
                 .unwrap_or("decimal")
                 == "decimal";
-            headings.push(json!({"level":level,"text":text,"pageNo":decimal.then_some(page)}));
+            let cached_page = if decimal && explicit && !uncertain {
+                u32::try_from(page).ok()
+            } else {
+                None
+            };
+            headings
+                .push(json!({"level":level,"text":text,"pageAnchor":anchor,"pageNo":cached_page}));
         }
-        page += para
-            .all("w:br")
+        let breaks = para
+            .all_except(
+                "w:br",
+                &["w:del", "w:moveFrom", "w:txbxContent", "mc:Fallback"],
+            )
             .iter()
             .filter(|b| b.attr("w:type") == Some("page"))
-            .count() as i64;
+            .count() as i128;
+        if breaks != 0 {
+            page += breaks;
+            explicit = true;
+            content = false;
+        }
         if para.path("w:pPr/w:sectPr").is_some() {
             section += 1;
             let next = sections.get(section);
+            if !matches!(
+                next.and_then(|s| s.val("w:type")),
+                Some("continuous" | "nextColumn")
+            ) {
+                explicit = true;
+                content = false;
+            }
             match next.and_then(|s| s.val("w:type")) {
                 Some("continuous" | "nextColumn") => (),
                 Some("evenPage") => page += 2 - page % 2,
@@ -485,7 +663,7 @@ fn toc_headings(p: &ParsedDoc, fragments: &[String], trailing: &str) -> Result<V
                 _ => page += 1,
             }
             if let Some(start) = numbering(section).and_then(|n| n.num("w:start")) {
-                page = start;
+                page = i128::from(start);
             }
         }
     }
@@ -543,6 +721,19 @@ fn relationship_mode(
         *rels=r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.into()
     }
     let root = root(rels)?;
+    if external {
+        if let Some(id) = root
+            .named("Relationship")
+            .find(|rel| {
+                rel.attr("TargetMode") == Some("External")
+                    && rel.attr("Target") == Some(target)
+                    && rel.attr("Type").and_then(|v| v.rsplit('/').next()) == Some(kind)
+            })
+            .and_then(|rel| rel.attr("Id"))
+        {
+            return Ok(id.to_owned());
+        }
+    }
     let seq = root
         .named("Relationship")
         .filter_map(|n| n.attr("Id")?.strip_prefix("rId")?.parse::<u64>().ok())
@@ -565,12 +756,32 @@ fn relationship_mode(
     rels.insert_str(at,&format!(r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{}"{mode}/>"#,escape_xml_attr(target)?));
     Ok(id)
 }
+pub fn image_mime(data: &[u8]) -> Result<&'static str, String> {
+    if data.get(40..44) == Some(b" EMF") && data.starts_with(&[1, 0, 0, 0]) {
+        return Ok("image/emf");
+    }
+    if data.starts_with(&[0xd7, 0xcd, 0xc6, 0x9a]) || matches!(data, [1 | 2, 0, 9, 0, 0, 3, ..]) {
+        return Ok("image/wmf");
+    }
+    if let Ok(format) = image::guess_format(data) {
+        return Ok(format.to_mime_type());
+    }
+    if std::str::from_utf8(data)
+        .ok()
+        .and_then(|xml| roxmltree::Document::parse(xml).ok())
+        .is_some_and(|doc| doc.root_element().tag_name().name() == "svg")
+    {
+        return Ok("image/svg+xml");
+    }
+    Err("unrecognized image content".into())
+}
 fn embed_drawing(
     parts: &mut super::super::office_json::Parts,
     rels: &mut String,
     kind: &str,
     spec: &Value,
     id: i64,
+    area: (i64, i64),
 ) -> Result<String, String> {
     use super::chart::{
         build_chart_part_xml, build_chart_workbook_xlsx, CHART_WORKBOOK_REL_TYPE, XML_DECL,
@@ -595,7 +806,17 @@ fn embed_drawing(
         }
         Ok((emu.round_ties_even() as i64).max(1))
     };
-    let (cx, cy) = (size("widthPx", 576.)?, size("heightPx", 336.)?);
+    let (mut cx, mut cy) = (size("widthPx", 576.)?, size("heightPx", 336.)?);
+    if image && spec["autoSize"] == true {
+        let max_width = area.0 as f64 * 635.;
+        let max_height = (area.1 as f64 - 480.) * 635.;
+        let scale = (max_width / cx as f64).min(max_height / cy as f64).min(1.);
+        if scale <= 0. {
+            return Err("section has no usable image area".into());
+        }
+        cx = ((cx as f64 * scale).floor() as i64).max(1);
+        cy = ((cy as f64 * scale).floor() as i64).max(1);
+    }
     let align = spec["align"].as_str().unwrap_or("");
     if image && !matches!(align, "" | "left" | "center" | "right") {
         return Err("image align must be left, center, or right".into());
@@ -725,14 +946,14 @@ fn embed_drawing(
 
 use super::super::office_json::Parts;
 use super::{
-    blank::{abstract_num_xml, blank_numbering_xml, DOC_NS, XML_DECL},
+    blank::{abstract_num_xml, DOC_NS, XML_DECL},
     generate::{
         generate_paragraph_xml_with_context, inline_runs_xml_with_context, merge_r_pr_model,
         RevisionContext,
     },
     models::TOTAL_PAGES_MARK,
     protection::{DEFAULT_SPIN_COUNT, MAX_SPIN_COUNT},
-    section::{apply_page_num_type, apply_section_start_type, section_text_width},
+    section::{apply_page_num_type, apply_section_start_type, section_text_area},
     text_patch::{decoded, patch_entry_paragraphs, patch_paragraph_texts},
     watermark::{watermark_paragraph_xml, WATERMARK_NS},
     xml_utils::{escape_xml_text, XNode},
@@ -807,7 +1028,7 @@ fn replace_child(
     }
     insert_child(&out, fragment, before)
 }
-fn edit_attr(xml: &str, key: &str, val: Option<&str>) -> Result<String, String> {
+pub(super) fn edit_attr(xml: &str, key: &str, val: Option<&str>) -> Result<String, String> {
     let n = root(xml)?;
     let re = Regex::new(&format!(
         r#"\s+{}\s*=\s*(?:"[^"]*"|'[^']*')"#,
@@ -962,7 +1183,12 @@ fn settings(
                     | "w:listSeparator"
             ) || node.name.starts_with("w1")
         });
-        if settings.child("w:updateFields").is_none() {
+        if let Some(update) = settings.child("w:updateFields") {
+            if document.contains(" PAGEREF _NecliHeading") && !settings.prop("w:updateFields") {
+                let tag = edit_attr(update.raw(&s), "w:val", Some("true"))?;
+                s.replace_range(update.start..update.end, &tag);
+            }
+        } else {
             s = insert_child(
                 &s,
                 r#"<w:updateFields w:val="true"/>"#,
@@ -1110,16 +1336,24 @@ pub fn build_comments_xml(comments: &[Value], original: Option<&str>) -> Result<
         }
     }
     let mut body = String::new();
+    let mut seen = HashSet::new();
     for comment in comments {
         let id = value_text(&comment["id"]);
+        if !seen.insert(id.clone()) {
+            return Err(format!("duplicate comment id: {id}"));
+        }
         let txt = comment["text"].as_str().unwrap_or("");
         let mut raw = if let Some(orig) = source
             .named("w:comment")
             .find(|n| n.attr("w:id") == Some(id.as_str()))
         {
-            patch_entry_paragraphs(orig.raw(&xml), txt, false).ok_or_else(|| {
-                format!("cannot safely edit comment {id} without losing formatting")
-            })?
+            if comment.get("text").is_none() {
+                orig.raw(&xml).to_owned()
+            } else {
+                patch_entry_paragraphs(orig.raw(&xml), txt, false).ok_or_else(|| {
+                    format!("cannot safely edit comment {id} without losing formatting")
+                })?
+            }
         } else {
             let mut raw = format!(r#"<w:comment w:id="{}">"#, escape_xml_attr(&id)?);
             for line in txt.split('\n') {
@@ -1131,6 +1365,11 @@ pub fn build_comments_xml(comments: &[Value], original: Option<&str>) -> Result<
             raw + "</w:comment>"
         };
         for key in ["author", "initials", "date"] {
+            if comment.get(key).is_none()
+                && (key != "author" || root(&raw)?.attr("w:author").is_some())
+            {
+                continue;
+            }
             let val = comment[key]
                 .as_str()
                 .or_else(|| (key == "author").then_some(""));
@@ -1150,8 +1389,38 @@ pub fn build_comments_xml(comments: &[Value], original: Option<&str>) -> Result<
     }
     Ok(XML_DECL.to_owned() + &insert_child(&out, &body, None)?)
 }
-fn update_comments(parts: &mut Parts, rels: &mut String, items: &[Value]) -> Result<(), String> {
-    let mut all = items.to_vec();
+fn update_comments(
+    parts: &mut Parts,
+    rels: &mut String,
+    items: &[Value],
+    existing: &[super::models::CommentInfo],
+) -> Result<(), String> {
+    let mut all = Vec::new();
+    let mut seen = HashSet::new();
+    for item in items {
+        let id = integer(&item["id"]).ok_or("comment id must be an integer")?;
+        if !seen.insert(id) {
+            return Err(format!("duplicate comment id: {id}"));
+        }
+    }
+    if !items.is_empty() {
+        for old in existing {
+            let mut entry = json!({"id":old.id, "para_id":old.para_id,"parent_id":old.parent_id,"done":old.done});
+            if let Some(item) = items.iter().find(|c| value_text(&c["id"]) == old.id) {
+                entry
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(item.as_object().ok_or("comment must be an object")?.clone());
+            }
+            all.push(entry);
+        }
+    }
+    all.extend(
+        items
+            .iter()
+            .filter(|c| !existing.iter().any(|old| old.id == value_text(&c["id"])))
+            .cloned(),
+    );
     let mut seq = 1i64;
     for c in &mut all {
         if !c.is_object() {
@@ -1162,7 +1431,12 @@ fn update_comments(parts: &mut Parts, rels: &mut String, items: &[Value]) -> Res
                 c[camel] = c[snake].clone()
             }
         }
-        if c["paraId"].as_str().unwrap_or("").is_empty() {
+        if c["paraId"].as_str().unwrap_or("").is_empty()
+            && (!existing.iter().any(|old| old.id == value_text(&c["id"]))
+                || items
+                    .iter()
+                    .any(|v| !v["parentId"].is_null() || v["done"] == true))
+        {
             let id = integer(&c["id"]).ok_or("comment id must be an integer")?;
             let pid = id
                 .checked_add(0x10000000 + seq * 0x1111)
@@ -1193,6 +1467,8 @@ fn update_comments(parts: &mut Parts, rels: &mut String, items: &[Value]) -> Res
                         r#" w15:paraIdParent="{}""#,
                         escape_xml_attr(p["paraId"].as_str().unwrap_or(""))?
                     );
+                } else {
+                    return Err(format!("missing parent comment {}", c["parentId"]));
                 }
             }
             ext += &format!(
@@ -1216,11 +1492,9 @@ fn numbering(parts: &mut Parts, rels: &mut String, opt: &Value) -> Result<(), St
     if defs.is_empty() && restarts.is_empty() {
         return Ok(());
     }
-    let mut xml = expanded(
-        &text_part(parts, "word/numbering.xml")?
-            .map(str::to_owned)
-            .unwrap_or_else(blank_numbering_xml),
-    )?;
+    let mut xml = expanded(text_part(parts, "word/numbering.xml")?.unwrap_or(
+        r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#,
+    ))?;
     let source = root(&xml)?;
     let mut max = source
         .named("w:abstractNum")
@@ -1368,19 +1642,36 @@ fn alignment(align: Option<&str>) -> Result<String, String> {
     let name = escape_xml_attr(if s == "justify" { "both" } else { s })?;
     Ok(format!(r#"<w:jc w:val="{name}"/>"#))
 }
+fn page_marker(text: &str) -> Option<usize> {
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '#');
+    text.match_indices('#').map(|(i, _)| i).find(|i| {
+        !text[..*i].chars().next_back().is_some_and(word)
+            && !text[i + 1..].chars().next().is_some_and(word)
+    })
+}
 fn fresh_hf_para(
     runs: &[Run],
     align: Option<&str>,
     page: &mut bool,
     ctx: &mut RevisionContext,
+    template: &str,
 ) -> Result<String, String> {
-    let mut content = String::new();
+    let mut xml = expanded(template)?;
+    let para = root(&xml)?;
+    let pr = para.child("w:pPr");
     let jc = alignment(align)?;
-    if !jc.is_empty() {
-        content += &format!("<w:pPr>{jc}</w:pPr>")
-    }
+    let mut content = if jc.is_empty() {
+        pr.map_or("", |n| n.raw(&xml)).to_owned()
+    } else {
+        replace_child(
+            pr.map_or("<w:pPr/>", |n| n.raw(&xml)),
+            "w:jc",
+            &jc,
+            Some(""),
+        )?
+    };
     for run in runs {
-        if !run.text.contains(TOTAL_PAGES_MARK) && (!*page || !run.text.contains('#')) {
+        if !run.text.contains(TOTAL_PAGES_MARK) && (!*page || page_marker(&run.text).is_none()) {
             content += &inline_runs_xml_with_context(std::slice::from_ref(run), ctx)?;
             continue;
         }
@@ -1412,7 +1703,8 @@ fn fresh_hf_para(
                 content += &field_xml("NUMPAGES")
             }
             if *page {
-                if let Some((left, right)) = part.split_once('#') {
+                if let Some(at) = page_marker(part) {
+                    let (left, right) = (&part[..at], &part[at + 1..]);
                     content += &styled(left)?;
                     content += &field_xml("PAGE");
                     content += &styled(right)?;
@@ -1423,7 +1715,11 @@ fn fresh_hf_para(
             content += &styled(part)?;
         }
     }
-    Ok(format!("<w:p>{content}</w:p>"))
+    xml.replace_range(
+        para.open_end..xml.rfind("</w:p>").ok_or("missing paragraph end")?,
+        &content,
+    );
+    Ok(xml)
 }
 fn style_opaque(fragment: &str, model: &Run) -> Result<String, String> {
     let mut out = fragment.to_owned();
@@ -1691,8 +1987,8 @@ fn patch_hf_para(
                     r#"</w:t><w:fldChar w:fldCharType="begin"/><w:instrText xml:space="preserve"> {name} </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:fldChar w:fldCharType="end"/><w:t xml:space="preserve">"#
                 )
             };
-            if *page && v.contains('#') {
-                v = v.replacen('#', &encoded("PAGE"), 1);
+            if let Some(at) = page_marker(&v).filter(|_| *page) {
+                v.replace_range(at..at + 1, &encoded("PAGE"));
                 *page = false
             }
             v = v.replace(TOTAL_PAGES_MARK, &encoded("NUMPAGES"));
@@ -1788,7 +2084,7 @@ fn hf_with_context(
         if page
             && !rows.iter().any(|(_, runs)| {
                 runs.iter().any(|r| {
-                    r.text.contains('#')
+                    page_marker(&r.text).is_some()
                         && (original.is_none()
                             || (r.math.is_none() && r.ruby.is_none() && r.note_ref.is_none()))
                 })
@@ -1804,7 +2100,7 @@ fn hf_with_context(
         }
     } else {
         let mut text = hf["text"].as_str().unwrap_or("").to_owned();
-        if page && !text.contains('#') {
+        if page && page_marker(&text).is_none() {
             if !text.is_empty() {
                 text.push(' ');
             }
@@ -1850,7 +2146,52 @@ fn hf_with_context(
             .get(i)
             .map(|(a, r)| (*a, r.as_slice()))
             .unwrap_or((None, &[]));
-        let s = patch_hf_para(p.raw(&out), runs, rich, align, &mut page)?;
+        let needs_new_content = rich
+            && runs.iter().any(|r| {
+                r.link.as_ref().is_some_and(|link| {
+                    let anchor = link
+                        .get("href")
+                        .and_then(Value::as_str)
+                        .and_then(|s| s.strip_prefix('#'));
+                    let id = link.get("rId").and_then(Value::as_str);
+                    !p.all("w:hyperlink").iter().any(|n| {
+                        if let Some(name) = anchor {
+                            n.attr("w:anchor") == Some(name)
+                        } else {
+                            id.is_some() && n.attr("r:id") == id
+                        }
+                    })
+                }) || (r.math.is_some() && p.deep("m:oMath").is_none())
+                    || (r.ins.is_some() && p.deep("w:ins").is_none())
+                    || (r.del_.is_some() && p.deep("w:del").is_none())
+            });
+        let s = if needs_new_content {
+            if [
+                "w:drawing",
+                "w:pict",
+                "w:object",
+                "w:sdt",
+                "w:bookmarkStart",
+                "w:bookmarkEnd",
+                "w:fldChar",
+                "w:fldSimple",
+                "w:ins",
+                "w:del",
+                "w:commentReference",
+                "w:footnoteReference",
+                "w:endnoteReference",
+                "w:ruby",
+                "m:oMath",
+            ]
+            .iter()
+            .any(|k| p.deep(k).is_some())
+            {
+                return Err("cannot replace structured header/footer content safely".into());
+            }
+            fresh_hf_para(runs, align, &mut page, ctx, p.raw(&out))?
+        } else {
+            patch_hf_para(p.raw(&out), runs, rich, align, &mut page)?
+        };
         edits.push((p.start..p.end, s));
     }
     for (r, s) in edits.into_iter().rev() {
@@ -1858,7 +2199,7 @@ fn hf_with_context(
     }
     let mut extra = String::new();
     for (align, runs) in rows.iter().skip(candidates.len()) {
-        extra += &fresh_hf_para(runs, *align, &mut page, ctx)?
+        extra += &fresh_hf_para(runs, *align, &mut page, ctx, "<w:p/>")?
     }
     out = insert_child(&out, &extra, None)?;
     if page && !out.contains(" PAGE ") {
@@ -1904,7 +2245,7 @@ fn plan_hf(
         if hf.is_null() && mark.is_none() {
             continue;
         }
-        let (path, xml) = if let Some(reference) = effective.get(key) {
+        let path = if let Some(reference) = effective.get(key) {
             let err = format!("invalid {kind} reference: missing relationship");
             let id = reference.as_str().ok_or(&err)?;
             let rn = root(rels)?;
@@ -1914,19 +2255,14 @@ fn plan_hf(
                 .and_then(|r| r.attr("Target"))
                 .ok_or(err)?;
             let path = super::parse::resolve_part_target("word", target);
-            let raw = text_part(parts, &path)?
-                .ok_or_else(|| format!("missing referenced header/footer part: {path}"))?;
-            let xml = if hf.is_null() {
-                patch_header_watermark(raw, mark.unwrap_or(""))?
-            } else {
-                hf_with_context(kind, hf, mark, Some(raw), ctx)?
-            };
-            (path, xml)
+            if !parts.contains_key(&path) {
+                return Err(format!("missing referenced header/footer part: {path}"));
+            }
+            path
         } else {
             if hf.is_null() && mark.unwrap_or("").is_empty() {
                 continue;
             }
-            let xml = hf_with_context(kind, hf, mark, None, ctx)?;
             let count = (1u64..)
                 .find(|i| !parts.contains_key(&format!("word/{kind}{i}.xml")))
                 .ok_or("too many headers/footers")?;
@@ -1946,14 +2282,27 @@ fn plan_hf(
                 ),
                 true,
             )?;
-            (path, xml)
+            path
         };
         if !seen.insert(path.clone()) {
             return Err(format!(
                 "multiple header/footer edits target the same part: {path}"
             ));
         }
-        parts.insert(path, xml.into_bytes());
+        let local = super::package::rel_path(&path);
+        let mut links = text_part(parts, &local)?.unwrap_or("").to_owned();
+        let mut model = hf.clone();
+        prepare_links(&mut model, &mut links, &mut Default::default())?;
+        let raw = text_part(parts, &path)?;
+        let xml = if let Some(raw) = raw.filter(|_| hf.is_null()) {
+            patch_header_watermark(raw, mark.unwrap_or(""))?
+        } else {
+            hf_with_context(kind, &model, mark, raw, ctx)?
+        };
+        if !links.is_empty() {
+            parts.insert(local, links.into_bytes());
+        }
+        parts.insert(path, super::package::namespaces(xml)?.into_bytes());
     }
     Ok((added, defaults))
 }
@@ -2070,7 +2419,12 @@ fn styles(
         super::table_format::table_styles_xml(&xml, &presets)?,
     )
 }
-fn notes_and_sources(parts: &mut Parts, rels: &mut String, opt: &Value) -> Result<(), String> {
+fn notes_and_sources(
+    parts: &mut Parts,
+    rels: &mut String,
+    opt: &Value,
+    document: &XNode,
+) -> Result<(), String> {
     use super::{
         notes::build_notes_xml,
         sources::{build_sources_item_props_xml, build_sources_xml},
@@ -2081,7 +2435,7 @@ fn notes_and_sources(parts: &mut Parts, rels: &mut String, opt: &Value) -> Resul
         let Some(notes) = opt[&filename].as_array() else {
             continue;
         };
-        let items = notes
+        let mut items = notes
             .iter()
             .map(|n| super::models::NoteInfo {
                 id: n.get("id").map(value_text).unwrap_or_default(),
@@ -2092,11 +2446,30 @@ fn notes_and_sources(parts: &mut Parts, rels: &mut String, opt: &Value) -> Resul
                     .cloned(),
             })
             .collect::<Vec<_>>();
-        let xml = build_notes_xml(
-            kind,
-            &items,
-            text_part(parts, &format!("word/{filename}.xml"))?,
-        )?;
+        let original = text_part(parts, &format!("word/{filename}.xml"))?;
+        if let Some(xml) = original.filter(|_| !items.is_empty()) {
+            for old in super::notes::parse_notes_xml(xml, kind)? {
+                if let Some(index) = items.iter().position(|v| v.id == old.id) {
+                    if notes[index].get("text").is_none() {
+                        items[index].text = old.text;
+                    }
+                } else {
+                    items.push(old);
+                }
+            }
+        }
+        let mut order = std::collections::HashMap::new();
+        for anchor in document.all_except(
+            &format!("w:{kind}Reference"),
+            &["w:del", "w:moveFrom", "mc:Fallback"],
+        ) {
+            if let Some(id) = anchor.attr("w:id") {
+                let num = order.len();
+                order.entry(id).or_insert(num);
+            }
+        }
+        items.sort_by_key(|note| order.get(note.id.as_str()).copied().unwrap_or(usize::MAX));
+        let xml = build_notes_xml(kind, &items, original)?;
         put_word_part(parts, rels, &filename, xml)?;
     }
     if let Some(sources) = opt["sources"].as_array() {
@@ -2197,7 +2570,7 @@ fn notes_and_sources(parts: &mut Parts, rels: &mut String, opt: &Value) -> Resul
 
 fn revision_context(
     parts: &Parts,
-    p: &ParsedDoc,
+    indexed: &std::collections::HashMap<i64, &super::models::Block>,
     blocks: &[Value],
     opt: &Value,
 ) -> Result<RevisionContext, String> {
@@ -2216,16 +2589,12 @@ fn revision_context(
             collect(std::str::from_utf8(bytes).map_err(|e| e.to_string())?)
         }
     }
-    for block in p.blocks.iter().filter(|b| b.hidden) {
+    for block in indexed.values().filter(|b| b.hidden) {
         collect(block.original_xml.as_deref().unwrap_or(""))
     }
     for block in blocks {
         if block["kind"] == "original" {
-            if let Some(b) = p
-                .blocks
-                .iter()
-                .find(|b| b.docx_index == block["docxIndex"].as_i64())
-            {
+            if let Some(b) = block["docxIndex"].as_i64().and_then(|id| indexed.get(&id)) {
                 collect(b.original_xml.as_deref().unwrap_or(""))
             }
         } else {
@@ -2234,7 +2603,18 @@ fn revision_context(
         if !block["revision"]["id"].is_null() {
             ctx.reserve(&value_text(&block["revision"]["id"]))?
         }
+        if block["table"].is_object() {
+            visit_runs(&mut block["table"].clone(), &mut |run| {
+                for key in ["ins", "del", "del_"] {
+                    if !run[key]["id"].is_null() {
+                        ctx.reserve(&value_text(&run[key]["id"]))?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
         if block["kind"] == "generated" {
+            collect(block["block"]["sourceXml"].as_str().unwrap_or(""));
             let b = coerce_generated_block(&block["block"])?;
             collect(b.raw_p_pr.as_deref().unwrap_or(""));
             collect(b.p_pr_change.as_deref().unwrap_or(""));

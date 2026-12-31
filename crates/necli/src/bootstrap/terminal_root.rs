@@ -1,6 +1,6 @@
 use super::{
-    headless_root::{create_runtime_composition_with_session_observer, IntegrationFactory},
-    integrations::create_terminal_integration_service,
+    headless_root::{create_runtime_composition_with_options, IntegrationFactory},
+    integrations::create_cancellable_integration_service,
     interactive_bootstrap::{
         compose_agent_run, create_active_poke_runner, initialize_state, resolve_startup,
     },
@@ -10,12 +10,9 @@ use super::{
     terminal_shell::{bind_terminal_shell, ShellPlatformAdapters},
 };
 use crate::{
-    application::{
-        frontend::{
-            contracts::{api_session, FrontendAgentRun},
-            maintenance::FrontendMaintenanceService,
-        },
-        tools::service::ToolService,
+    application::frontend::{
+        contracts::{api_session, FrontendAgentRun},
+        maintenance::FrontendMaintenanceService,
     },
     core::ports::settings::SettingsPort,
     infrastructure::configuration::{
@@ -97,60 +94,23 @@ pub fn compose_terminal_maintenance(
     )
 }
 
-/// Bind the optional helper route without changing the owner run's model,
-/// configured permissions, interaction port, or working directory.
-pub fn bind_terminal_reflect_helper(
-    routes: Arc<crate::application::model_routes::ModelRouteResolver>,
-    api: Option<super::headless_root::ApiSessionFactory>,
-    factory: crate::application::frontend::contracts::AgentRunFactory,
-    permission: Arc<dyn crate::core::ports::permission::PermissionPolicy>,
-    interaction: Arc<dyn crate::core::ports::interaction::UserInteractionPort>,
-    settings: Arc<dyn crate::core::ports::settings::SettingsPort>,
-) -> crate::interfaces::cli::commands::slash_handler::ReflectRunFactory {
-    use crate::application::{
-        agent::{
-            interactive_lifecycle::LiveDelivery, interactive_services::recorded_continuation,
-            main_lifecycle::start_working_round, subagent_api::MAX_SUBAGENT_CONCURRENCY,
-        },
-        frontend::contracts::AgentRunOptions,
-        history_mapper::restore_api_session_history,
-    };
-    Arc::new(move |main, session| {
-        if !routes.action_uses_helper("reflect") {
-            return Ok(None);
+pub use necli_runtime::interactive::bind_reflect_helper as bind_terminal_reflect_helper;
+
+fn recap_output(
+    diagnostics: Arc<dyn crate::core::ports::diagnostics::DiagnosticSink>,
+    updates: mpsc::UnboundedSender<ShellUpdate>,
+) -> impl FnOnce(Result<String, String>) {
+    move |result| match result {
+        Ok(text) => {
+            let _ = updates.send(ShellUpdate::Append(text));
         }
-        let api = api
-            .as_ref()
-            .ok_or("Model session factory is not composed for /reflect")?;
-        let model = main.model();
-        let route = routes.effective_action_route("reflect", &model.provider_id, &model.model_id);
-        let helper = Arc::new(parking_lot::Mutex::new(api(
-            &route.provider_id,
-            &route.model_id,
-        )));
-        restore_api_session_history(&session.lock(), &mut helper.lock())?;
-        factory(AgentRunOptions {
-            provider_id: route.provider_id,
-            model_id: route.model_id.clone(),
-            display_name: route.model_id,
-            mode: main.mode().as_str().into(),
-            working_directory: main.working_directory().to_string_lossy().into_owned(),
-            session: Some(session),
-            api_session: Some(helper),
-            permission_policy: Some(permission.clone()),
-            interaction_port: Some(interaction.clone()),
-            delivery: Some(Arc::new(LiveDelivery)),
-            continuation: Some(Arc::new(recorded_continuation)),
-            working_round: Some(Arc::new(start_working_round)),
-            subagent_max_concurrency: settings
-                .get("subagent.max_concurrency", MAX_SUBAGENT_CONCURRENCY.into())
-                .as_i64()
-                .unwrap_or(MAX_SUBAGENT_CONCURRENCY),
-            background: true,
-            ..Default::default()
-        })
-        .map(Some)
-    })
+        Err(error) => necli_terminal::commands::activity_display::log_task_error(
+            diagnostics.as_ref(),
+            &updates,
+            "recap-output",
+            Some(&error),
+        ),
+    }
 }
 
 pub fn build_terminal_invocation() -> Box<dyn InteractiveLauncher> {
@@ -188,27 +148,55 @@ pub async fn run_terminal_invocation_with_session_observer(
         UI_FILE.clone(),
     ));
     let settings: Arc<dyn SettingsPort> = appearance.clone();
+    let onboarding = DirectOnboardingUi;
+    if crate::core::ports::onboarding::OnboardingUi::available(&onboarding)
+        && std::env::var("TERM").is_ok_and(|term| term.eq_ignore_ascii_case("dumb"))
+    {
+        return Err(
+            crate::interfaces::shared::localization::Localization::new(settings.as_ref())
+                .t("boot.dumb_terminal", &Default::default())?,
+        );
+    }
     let integration_owner = Arc::new(OnceLock::new());
     let owner = integration_owner.clone();
     let (closing, closed) = tokio::sync::watch::channel(false);
     let integrations: IntegrationFactory = Arc::new(move |registry| {
-        let service = create_terminal_integration_service(registry, closed.clone());
+        let service = create_cancellable_integration_service(registry, closed.clone());
         let _ = owner.set(service.clone());
         service
     });
-    let composition = create_runtime_composition_with_session_observer(
+    let composition = create_runtime_composition_with_options(
         settings.clone(),
         integrations,
         None,
         session_observer,
+        None,
     );
     run_with_terminal_lifecycle(&composition.lifecycle,with_ui_settings(settings.clone(),async{
-        let onboarding=DirectOnboardingUi;
-        let Some(startup)=resolve_startup(&options,&composition,&onboarding).await? else{return Ok(());};
         let resume = options.resume.as_deref().filter(|id| !id.is_empty());
-        let history_start=if let Some(id)=resume {
-            choose_history_start(&composition.container.session_service,id,settings.as_ref(),&onboarding).await?
-        }else{HistoryStart::None};
+        let startup = async {
+            let Some(startup) = resolve_startup(&options, &composition, &onboarding).await? else {
+                return Ok::<_, String>(None);
+            };
+            let history = if let Some(id) = resume {
+                choose_history_start(&composition.container.session_service, id, settings.as_ref(), &onboarding).await?
+            } else {
+                HistoryStart::None
+            };
+            Ok(Some((startup, history)))
+        };
+        #[cfg(unix)]
+        let startup = {
+            use tokio::signal::unix::{signal, SignalKind};
+            let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
+            tokio::select! {
+                result = startup => result?,
+                _ = terminate.recv() => return Ok(()),
+            }
+        };
+        #[cfg(not(unix))]
+        let startup = startup.await?;
+        let Some((startup, history_start)) = startup else { return Ok(()); };
         crate::interfaces::cli::ui::clipboard::cleanup_old_images(
             &BASE_DIR.join("clipboard_images"), 24,
         );
@@ -266,15 +254,11 @@ pub async fn run_terminal_invocation_with_session_observer(
         let run=compose_agent_run(&composition,&startup,session,initial_api,permission_policy.clone(),interaction_port.clone())?;
         let terminal_diagnostics = diagnostics.clone();
         let mut termios = save_termios(terminal_diagnostics.as_ref());
-        let provider_registry=composition.provider_bundle.registry.clone();
-        let services=Arc::new(composition.container.frontend_services(
-            run.clone(), composition.provider_bundle.providers.clone(),
-            Arc::new(ToolService::new(composition.container.runtime.tool_catalog.clone(), settings.clone())),
+        let services = composition.frontend_services(
+            run.clone(),
             integration_owner.get().ok_or("Terminal integrations not composed")?.clone(),
-            settings.clone(), Some(composition.permissions.clone()),
-            Arc::new(move||provider_registry.invalidate_provider_instances()),None,
             Some(crate::bootstrap::terminal_shell::bind_terminal_mode(updates.clone())),
-        ));
+        );
         let telegram = compose_terminal_telegram(services.clone(), &composition, &directory.to_string_lossy(), run.clone(), bot_factory).ok();
         if let Some(active) = run.session() {
             let session = active.lock();
@@ -292,7 +276,7 @@ pub async fn run_terminal_invocation_with_session_observer(
             settings:settings.clone(),runtime:services.runtime.clone(),display,tools:services.tools.clone(),notification:notification.clone(),integrations:services.integrations.clone(),user_prompts:composition.user_prompts.clone(),providers:services.providers.clone(),
             extensions:Default::default(),
         });
-        let actions = bind_terminal_actions(settings.clone(), updates.clone(), services.providers.clone(), services.runtime.clone(),menu,composition.permissions.clone(),services.git.clone(),diagnostics.clone());
+        let actions = bind_terminal_actions(updates.clone(),menu,composition.permissions.clone(),services.git.clone(),diagnostics.clone());
         let poke=create_active_poke_runner(run.clone(),&composition);
         let maintenance_tasks = MaintenanceTasks::default();
         let turn_maintenance = maintenance_tasks.clone();
@@ -334,18 +318,12 @@ pub async fn run_terminal_invocation_with_session_observer(
             }
         }
         let mentor_controller = {
-            use crate::bootstrap::mentor::{make_mentor_session_factory, MentorFactoryConfig};
+            use necli_presentation::commands::mentor::make_mentor_session_factory;
+            use necli_runtime::mentor::MentorWorkers;
             use crate::interfaces::cli::{commands::mentor_review::{view_control_factory, TerminalMentor},ui::shell_output::TerminalMentorShell};
-            let factory = make_mentor_session_factory(MentorFactoryConfig {
-                registry: composition.registry.clone(), settings: settings.clone(),
-                hooks: composition.container.hooks.clone(), diagnostics: diagnostics.clone(),
-                cancellation_factory: composition.cancellation_factory.clone(),
-                background_process_control: composition.background.clone(),
-                model_gateway: composition.provider_gateway.clone(),
-                prompt_assembler_factory: composition.container.prompt_assembler_factory.clone(),
-                prompt_builder: composition.container.prompt_builder.clone(),
-                scratch_root: composition.scratch_root.clone()
-            });
+            let factory = make_mentor_session_factory(
+                settings.clone(), composition.cancellation_factory.clone(), MentorWorkers::from(&composition).factory(),
+            );
             TerminalMentor::new(factory, view_control_factory(composition.cancellation_factory.clone()), TerminalMentorShell::new(updates.clone()))
         };
         let mentor_for_turn = mentor_controller.clone();
@@ -470,7 +448,7 @@ pub async fn run_terminal_invocation_with_session_observer(
                 // Do not wait for the background status poll to show the final
                 // usage counters after a fast tool response or a denied call.
                 refresh_status();
-                tasks.schedule_recap_output(settings, diagnostics, state.updates.clone());
+                tasks.schedule_recap_output(settings, diagnostics.clone(), recap_output(diagnostics, state.updates.clone()));
                 outcome
             }) as QueueFuture
         });
@@ -598,7 +576,7 @@ pub async fn run_terminal_invocation_with_session_observer(
                         if let Err(error)=active_mentor.after_turn(state.clone(),services.as_ref(),ui.clone(),reflect.interrupt.clone()).await {
                             services.diagnostics.record("warning","mentor.review_failed",&error,&Default::default());
                         }
-                        pending_maintenance.schedule_recap_output(services.settings.clone(),services.diagnostics.clone(),state.updates.clone());
+                        pending_maintenance.schedule_recap_output(services.settings.clone(),services.diagnostics.clone(),recap_output(services.diagnostics.clone(),state.updates.clone()));
                     }
                     return Ok(());
                 }

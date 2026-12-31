@@ -9,12 +9,13 @@ use super::super::{
     text_layout::clip_visible,
 };
 use crate::{
-    application::agent::context::SharedContext,
+    application::{agent::context::SharedContext, sessions::accounting::read_price_quote},
     core::models::{
         primitives::JsonMap,
-        usage::{cache_read_part, usage_parts},
+        usage::{cache_cost_params, cache_read_part, input_cost_with_cache, usage_parts},
     },
     infrastructure::tools::runtime::background::monotonic,
+    interfaces::shared::formatting::estimated_cost,
 };
 use ratatui::{
     style::{Color, Modifier, Style},
@@ -132,6 +133,7 @@ fn suffix(header: &mut Line<'static>, model: &str, elapsed: f64) {
 }
 pub fn _finished_header(elapsed: f64, outcome: &str, stopping: bool, model: &str) -> Line<'static> {
     let (icon, label, mut paint) = match outcome {
+        "failed" => ("symbols.error", "status.failed", strong("error")),
         _FINISH_INTERRUPTED => ("symbols.stopped", "status.interrupted", strong("error")),
         _FINISH_STOPPED => (
             "symbols.stopped",
@@ -276,6 +278,9 @@ pub struct WorkingRound {
     pub ai_requests: i64,
     pub subagent_ai_requests: i64,
     pub subagent_calls: i64,
+    pub(super) cost: Option<f64>,
+    pub(super) subagent_cost: Option<f64>,
+    pub(super) worker_usage: JsonMap,
     pub _started_stream_indexes: HashSet<i64>,
     pub _usage_accounted_stream_indexes: HashSet<i64>,
     pub current: String,
@@ -312,6 +317,9 @@ impl WorkingRound {
             ai_requests: 0,
             subagent_ai_requests: 0,
             subagent_calls: 0,
+            cost: Some(0.),
+            subagent_cost: None,
+            worker_usage: JsonMap::new(),
             _started_stream_indexes: HashSet::new(),
             _usage_accounted_stream_indexes: HashSet::new(),
             current: String::new(),
@@ -404,10 +412,21 @@ impl WorkingRound {
         let (input, output) = usage_parts(usage);
         let cache = cache_read_part(usage);
         if cache != 0 || input != 0 || output != 0 {
+            self.cost = self.cost.and_then(|total| {
+                let (price_in, price_out) = read_price_quote(usage)??;
+                let mut params = cache_cost_params(usage);
+                params.cache_read_tokens = cache;
+                Some(
+                    total
+                        + input_cost_with_cache(input, price_in, params)
+                        + output as f64 * price_out / 1_000_000.,
+                )
+            });
             self.cache_read_tokens += cache;
             self.input_tokens += input;
             self.output_tokens += output;
         } else {
+            self.cost = None;
             self.estimated_output_tokens += self.token_estimate;
         }
         self.token_estimate = 0;
@@ -521,6 +540,9 @@ impl WorkingRound {
             suffix(&mut line, &self.model, self.elapsed());
             line
         };
+        if final_frame && self.outcome == "failed" && self.ai_requests == 0 {
+            return (vec![header], None);
+        }
         let has_subagents = [
             self.subagent_ai_requests,
             self.subagent_calls,
@@ -613,6 +635,15 @@ impl WorkingRound {
                 primary,
             ),
         ]);
+        let append_cost = |line: &mut Line<'static>, cost: Option<f64>| {
+            if final_frame && !self.active {
+                if let Some(cost) = cost {
+                    line.push_span(Span::styled(cfg("symbols.separator"), secondary));
+                    line.push_span(Span::styled(estimated_cost(Some(cost)), primary));
+                }
+            }
+        };
+        append_cost(&mut details, self.cost);
         let mut lines = vec![header, details];
         if has_subagents {
             let mut workers = Line::styled(branch("symbols.summary_last"), style("dim_text"));
@@ -631,6 +662,7 @@ impl WorkingRound {
                 ),
                 style("fg_primary"),
             ));
+            append_cost(&mut workers, self.subagent_cost);
             lines.push(workers);
         }
         (lines, shimmer)
@@ -651,8 +683,12 @@ impl WorkingRound {
         }
         let output = self.output_tokens + self.estimated_output_tokens + self.token_estimate;
         let estimated = self.estimated_output_tokens != 0 || self.token_estimate != 0;
+        if estimated || (self.input_tokens == 0 && output == 0) {
+            self.cost = None;
+        }
         self.invalidate();
         json!({
+            "cost":self.cost,"subagent_cost":self.subagent_cost,
             "model":self.model,"elapsed":self.elapsed(),"ai_requests":self.ai_requests,"calls":self.call_count(),"cache_read_tokens":self.cache_read_tokens,
             "input_tokens":self.input_tokens,"output_tokens":output,"output_estimated":estimated,
             "subagent_input_tokens":self.subagent_input_tokens,"subagent_output_tokens":self.subagent_output_tokens,"subagent_cache_read_tokens":self.subagent_cache_read_tokens,

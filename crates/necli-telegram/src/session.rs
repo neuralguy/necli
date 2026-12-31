@@ -153,7 +153,13 @@ impl TelegramSession {
                 let weak = weak.clone();
                 Box::pin(async move {
                     let session = weak.upgrade().ok_or("Telegram session closed")?;
-                    session._compress_in_flight(&text).await.map(Some)
+                    let (_, stats) = session
+                        .bridge
+                        .services
+                        .sessions()?
+                        .compress_active_history(session.run.clone(), &text)
+                        .await?;
+                    Ok(Some(stats))
                 })
             }))
         }
@@ -388,40 +394,6 @@ impl TelegramSession {
         };
         self._execute_turn(request, Some(&message.id), &preview)
             .await
-    }
-    async fn _compress_in_flight(&self, text: &str) -> Result<String> {
-        let (model, pending) = {
-            let conversation = api_session(self.run.conversation().as_ref())?;
-            let c = conversation.lock();
-            let pending = c
-                .messages
-                .last()
-                .filter(|m| !m.tool_calls.is_empty())
-                .cloned()
-                .into_iter()
-                .collect();
-            (c.selection.model_id.clone(), pending)
-        };
-        let session = self
-            .bridge
-            .services
-            .sessions()?
-            .compress(
-                self.run.clone(),
-                self.session()?,
-                text,
-                &model,
-                None,
-                pending,
-            )
-            .await?;
-        let summary = session
-            .lock()
-            .latest_compression()
-            .ok_or("Missing compression record")?
-            .summary
-            .clone();
-        Ok(summary)
     }
     async fn _resume_background(&self) -> Result {
         self.resume_queued.store(false, Ordering::Release);

@@ -5,47 +5,8 @@ use std::{
 };
 use unicode_general_category::{get_general_category, GeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
-pub fn visible_width(text: &str) -> usize {
-    if text.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
-        return text.len();
-    }
-    text.graphemes(true)
-        .filter(|s| !s.chars().all(char::is_control))
-        // Unicode 16 made trigrams and hexagrams wide. unicode-width
-        // 0.2.0 still reports one; the wcwidth used by the source counts
-        // two, including the plan icon in the theme and help menus.
-        .map(|s| match s.chars().next() {
-            Some('\u{2630}'..='\u{2637}' | '\u{4dc0}'..='\u{4dff}') => 2,
-            _ => UnicodeWidthStr::width(s),
-        })
-        .sum()
-}
-
-pub fn clip_visible(text: &str, width: usize, tail: &str) -> String {
-    if width == 0 {
-        return String::new();
-    }
-    if visible_width(text) <= width {
-        return text.into();
-    }
-    let Some(limit) = width.checked_sub(visible_width(tail)) else {
-        return String::new();
-    };
-    let mut out = String::new();
-    let mut used = 0;
-    for g in text.graphemes(true) {
-        let w = visible_width(g);
-        if used + w > limit {
-            break;
-        }
-        used += w;
-        out.push_str(g);
-    }
-    out.push_str(tail);
-    out
-}
+pub use necli_presentation::text_layout::{clip_visible, visible_width};
 
 pub fn wrap_visible(text: &str, width: usize) -> Vec<String> {
     wrap_visible_groups(text, width, std::iter::empty())
@@ -429,7 +390,9 @@ pub fn wrapped_cursor_position(
     for line in text.split('\n') {
         let data = word_wrap_data(line, width);
         let (padding, widths) = data.as_ref();
-        for (i, &w) in widths.iter().enumerate() {
+        let mut i = 0;
+        for g in line.graphemes(true) {
+            let w = widths[i];
             col += padding.get(&i).copied().unwrap_or(0);
             if col >= width {
                 row += col / width;
@@ -439,28 +402,29 @@ pub fn wrapped_cursor_position(
                 row += 1;
                 col = 0;
             }
-            pos.push((row, col));
+            pos.push((count, row, col));
             col += w;
-            count += 1;
+            let len = g.chars().count();
+            i += len;
+            count += len;
         }
         if col >= width {
             row += col / width;
             col %= width;
         }
-        pos.push((row, col));
+        pos.push((count, row, col));
         if count < total {
             count += 1;
             row += 1;
             col = 0;
         }
     }
-    let &(row, col) = pos.get(cursor_position)?;
+    let &(_, row, col) = pos.iter().find(|(i, _, _)| *i == cursor_position)?;
     let target = row.checked_add_signed(direction)?;
-    pos.iter()
-        .enumerate()
-        .filter(|(_, (r, _))| *r == target)
-        .min_by_key(|(i, (_, c))| (c.abs_diff(col), *i))
-        .map(|(i, _)| i)
+    pos.into_iter()
+        .filter(|(_, r, _)| *r == target)
+        .min_by_key(|(i, _, c)| (c.abs_diff(col), *i))
+        .map(|(i, _, _)| i)
 }
 
 pub fn word_wrapped_rows(text: &str, width: usize) -> usize {
@@ -707,6 +671,8 @@ mod tests {
         assert_eq!(word_wrap_padding("ab cd", 4), BTreeMap::from([(3, 1)]));
         assert_eq!(word_wrapped_rows("ab cd", 4), 2);
         assert_eq!(wrapped_cursor_position("ab cd", 0, 4, 1), Some(3));
+        assert_eq!(wrapped_cursor_position("👩‍💻x\nab", 7, 8, -1), Some(3));
+        assert_eq!(wrapped_cursor_position("a\ne\u{301}x", 1, 8, 1), Some(4));
         let style = Style::default();
         let fragments = "ab cd".chars().map(|ch| (style, ch)).collect::<Vec<_>>();
         let output = WordWrapProcessor.apply_transformation(&fragments, 4);

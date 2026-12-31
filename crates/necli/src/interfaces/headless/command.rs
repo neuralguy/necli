@@ -69,11 +69,15 @@ pub struct RunOptions {
     pub full_json: bool,
     #[arg(long, short, help = "Suppress successful run output")]
     pub quiet: bool,
+    #[arg(long, help = "Ignore redirected standard input")]
+    pub no_stdin: bool,
+    #[arg(skip)]
+    pub(crate) control: RunControl,
     #[arg(
         long,
         allow_negative_numbers = true,
         value_parser = command_timeout,
-        help = "Global timeout in seconds"
+        help = "Global timeout in seconds including stdin, 0 disables it"
     )]
     pub timeout: Option<f64>,
     #[arg(long, help = "Allow all tools without confirmation for this run")]
@@ -84,12 +88,28 @@ pub struct RunOptions {
 pub(super) fn max_tokens(s: &str) -> Result<u64, String> {
     let n = parse_decimal_integer(s)
         .ok_or_else(|| format!("{} is not a valid integer range.", string_repr(s)))?;
+    if n.as_i64().is_some_and(|value| value < 0) {
+        return Err(format!("{n} is not in the range x>=0."));
+    }
     n.as_u64()
-        .ok_or_else(|| format!("{n} is not in the range x>=0."))
+        .filter(|value| i64::try_from(*value).is_ok())
+        .ok_or_else(|| format!("{n} is not in the range 0<=x<={}.", i64::MAX))
 }
 
 fn command_timeout(s: &str) -> Result<f64, String> {
-    parse_float(s).ok_or_else(|| format!("{} is not a valid float.", string_repr(s)))
+    let seconds =
+        parse_float(s).ok_or_else(|| format!("{} is not a valid float.", string_repr(s)))?;
+    if Duration::try_from_secs_f64(seconds)
+        .ok()
+        .and_then(|duration| Instant::now().checked_add(duration))
+        .is_none()
+    {
+        return Err(format!(
+            "{} is not a valid nonnegative timeout.",
+            string_repr(s)
+        ));
+    }
+    Ok(seconds)
 }
 
 /// Duration metadata follows round(seconds, 3), not a rounded intermediate
@@ -102,26 +122,31 @@ use crate::interfaces::shared::formatting::{is_extended_whitespace, trim_whitesp
 
 impl RunOptions {
     pub fn full_prompt(&self, stdin_text: &str) -> Result<String, &'static str> {
-        let prompt = self.prompt.join(" ");
-        let mut full = trim_whitespace(&prompt).to_owned();
-        let stdin_text = trim_whitespace(stdin_text);
-        if !stdin_text.is_empty() {
-            full.push_str("\n\n--- STDIN ---\n");
-            full.push_str(stdin_text);
-        }
-        let full = trim_whitespace(&full);
-        if full.is_empty() {
+        let mut full = self.prompt.join(" ");
+        if trim_whitespace(&full).is_empty()
+            && (self.no_stdin || trim_whitespace(stdin_text).is_empty())
+        {
             return Err("empty prompt, pass it as an argument or through stdin");
         }
-        Ok(full.into())
+        if !self.no_stdin && !stdin_text.is_empty() {
+            if !full.is_empty() {
+                full.push_str("\n\n");
+            }
+            full.push_str("--- STDIN ---\n");
+            full.push_str(stdin_text);
+        }
+        Ok(full)
     }
 
-    pub fn effective_key(&self, fallback: &str) -> String {
-        let supplied = self.api_key.as_deref().unwrap_or("").trim();
-        if supplied.is_empty() {
-            fallback.trim().into()
-        } else {
-            supplied.into()
+    pub(crate) fn resolve_api_key(&mut self) {
+        if self
+            .api_key
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+        {
+            self.api_key = std::env::var("NECLI_API_KEY").ok();
         }
     }
 }
@@ -132,7 +157,7 @@ use super::{
 };
 use crate::core::{
     json_parser::{parse_decimal_integer, parse_float},
-    model_mapper::{json_dumps, value_text, string_repr, truthy},
+    model_mapper::{json_dumps, string_repr, truthy, value_text},
     models::events::AgentEvent,
 };
 use futures::{
@@ -141,9 +166,9 @@ use futures::{
 };
 use serde_json::json;
 use std::{
-    env,
-    io::{self, IsTerminal, Read},
-    path::{Component, Path, PathBuf},
+    io::{self, IsTerminal, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -154,7 +179,26 @@ pub struct RunCommandOutput {
     pub stderr: String,
 }
 impl RunCommandOutput {
-    fn failure(error: &str, json_output: bool, code: i32) -> Self {
+    pub(crate) fn write(self) -> i32 {
+        let mut stderr = io::stderr().lock();
+        let mut stdout = io::stdout().lock();
+        let diagnostics = stderr
+            .write_all(self.stderr.as_bytes())
+            .and_then(|_| stderr.flush());
+        if let Err(error) = stdout
+            .write_all(self.stdout.as_bytes())
+            .and_then(|_| stdout.flush())
+        {
+            let _ = writeln!(stderr, "error: stdout: {error}");
+            return 1;
+        }
+        if diagnostics.is_err() && self.code == 0 {
+            return 1;
+        }
+        self.code
+    }
+
+    pub(crate) fn failure(error: &str, json_output: bool, code: i32) -> Self {
         if json_output {
             Self {
                 code,
@@ -219,112 +263,143 @@ pub trait HeadlessRun: Send {
     fn close(&mut self) -> BoxFuture<'_, Result<(), String>>;
 }
 
-/// Read piped input, but do not wait indefinitely on a quiet inherited pipe
-/// when a positional prompt is already present.
-pub fn read_stdin_if_piped(has_prompt: bool) -> io::Result<String> {
+pub fn read_stdin_if_piped(no_stdin: bool) -> io::Result<String> {
     let stdin = io::stdin();
-    if stdin.is_terminal() || (has_prompt && !stdin_ready(&stdin)) {
+    if no_stdin || stdin.is_terminal() {
         return Ok(String::new());
     }
-    let mut buffer = Vec::new();
-    stdin.lock().read_to_end(&mut buffer)?;
-    Ok(trim_whitespace(&String::from_utf8_lossy(&buffer)).into())
+    let mut buffer = String::new();
+    stdin.lock().read_to_string(&mut buffer)?;
+    Ok(buffer)
 }
 
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn stdin_ready(stdin: &std::io::Stdin) -> bool {
-    use std::os::fd::AsRawFd;
-    let mut fd = libc::pollfd {
-        fd: stdin.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: poll borrows one valid pollfd until the bounded poll returns.
-    let result = unsafe { libc::poll(&mut fd, 1, 50) };
-    result != 0
+async fn read_pipe() -> io::Result<String> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("run-stdin".into())
+        .spawn(move || {
+            let _ = sender.send(read_stdin_if_piped(false));
+        })?;
+    receiver.await.map_err(io::Error::other)?
 }
-/// A disk file is ready without peeking; redirected pipes must have bytes.
-#[doc(hidden)]
-pub fn windows_stdin_ready_with(
-    handle: *mut std::ffi::c_void,
-    file_type: impl FnOnce(*mut std::ffi::c_void) -> u32,
-    peek: impl FnOnce(*mut std::ffi::c_void, &mut u32) -> bool,
-) -> bool {
-    if file_type(handle) == 1 {
-        return true;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RunControl {
+    deadline: Option<Instant>,
+    interrupted: Arc<AtomicBool>,
+}
+
+impl RunControl {
+    pub(crate) fn cancelled(&self) -> bool {
+        self.interrupted.load(Ordering::Acquire)
+            || self.deadline.is_some_and(|at| Instant::now() >= at)
     }
-    let mut available = 0;
-    peek(handle, &mut available) && available != 0
 }
 
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn stdin_ready(stdin: &std::io::Stdin) -> bool {
-    use std::{ffi::c_void, os::windows::io::AsRawHandle};
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetFileType(handle: *mut c_void) -> u32;
-        fn PeekNamedPipe(
-            handle: *mut c_void,
-            out: *mut c_void,
-            size: u32,
-            read: *mut u32,
-            available: *mut u32,
-            left: *mut u32,
-        ) -> i32;
-    }
-    windows_stdin_ready_with(
-        stdin.as_raw_handle(),
-        // SAFETY: the OS owns stdin for the length of this query.
-        |handle| unsafe { GetFileType(handle) },
-        // SAFETY: the handle remains owned by stdin; only a valid byte-count
-        // output pointer is passed to the non-reading probe.
-        |handle, available| unsafe {
-            PeekNamedPipe(
-                handle,
-                std::ptr::null_mut(),
-                0,
-                std::ptr::null_mut(),
-                available,
-                std::ptr::null_mut(),
-            ) != 0
-        },
-    )
-}
-#[cfg(not(any(unix, windows)))]
-fn stdin_ready(_: &std::io::Stdin) -> bool {
-    false
-}
-
-fn absolute_workdir(path: Option<&str>) -> io::Result<PathBuf> {
-    let input = Path::new(path.filter(|s| !s.is_empty()).unwrap_or("."));
-    let absolute = if input.is_absolute() {
-        input.to_path_buf()
-    } else {
-        env::current_dir()?.join(input)
-    };
-    let mut out = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            c => out.push(c),
+async fn interruption() -> io::Result<i32> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut terminate = signal(SignalKind::terminate())?;
+        tokio::select! {
+            _ = terminate.recv() => Ok(143),
+            result = tokio::signal::ctrl_c() => result.map(|_| 130),
         }
     }
-    Ok(out)
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await.map(|_| 130)
+}
+
+fn absolute_workdir(path: Option<&str>) -> Result<PathBuf, String> {
+    let input = Path::new(path.unwrap_or("."));
+    let directory = input.canonicalize().map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => format!("workdir does not exist: {}", input.display()),
+        _ => format!("cannot resolve workdir {}: {error}", input.display()),
+    })?;
+    if !directory.is_dir() {
+        return Err(format!("workdir is not a directory: {}", input.display()));
+    }
+    if directory.to_str().is_none() {
+        return Err("workdir must be valid UTF-8".into());
+    }
+    Ok(directory)
 }
 
 pub async fn run_command(
-    options: RunOptions,
+    mut options: RunOptions,
     stdin: &str,
     factory: impl FnOnce(&RunOptions, &str) -> Result<Box<dyn HeadlessRun>, String>,
     stderr: &mut (dyn FnMut(&str) + Send),
 ) -> RunCommandOutput {
+    options.resolve_api_key();
+    run_with_input(options, Some(stdin), factory, stderr).await
+}
+
+pub(crate) async fn run_with_input(
+    mut options: RunOptions,
+    stdin: Option<&str>,
+    factory: impl FnOnce(&RunOptions, &str) -> Result<Box<dyn HeadlessRun>, String>,
+    stderr: &mut (dyn FnMut(&str) + Send),
+) -> RunCommandOutput {
+    let start = Instant::now();
     let json_output = options.json_output || options.full_json;
     let usage_error = |error: &str| RunCommandOutput::failure(error, json_output, 2);
+    let seconds = options.timeout.unwrap_or_default();
+    let deadline = if seconds == 0.0 {
+        None
+    } else {
+        let Some(at) = Duration::try_from_secs_f64(seconds)
+            .ok()
+            .and_then(|d| start.checked_add(d))
+        else {
+            return usage_error("invalid timeout");
+        };
+        Some(at)
+    };
+    options.control = RunControl {
+        deadline,
+        ..Default::default()
+    };
+    let interrupted = options.control.interrupted.clone();
+    let mut listener = tokio::task::JoinSet::new();
+    listener.spawn(async move {
+        let code = interruption().await?;
+        interrupted.store(true, Ordering::Release);
+        Ok::<_, io::Error>(code)
+    });
+    let cancelled = async {
+        let timer = async {
+            match deadline {
+                Some(at) => tokio::time::sleep_until(at.into()).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            Some(result) = listener.join_next() => match result {
+                Ok(Ok(code)) => (code, "interrupted".to_owned()),
+                Ok(Err(error)) => (1, error.to_string()),
+                Err(error) => (1, error.to_string()),
+            },
+            _ = timer => (1, format!("timeout {}s exceeded", super::server::float_display(seconds))),
+        }
+    };
+    tokio::pin!(cancelled);
+    let input;
+    let stdin = match stdin {
+        Some(text) => text,
+        None if options.no_stdin || io::stdin().is_terminal() => "",
+        None => {
+            input = tokio::select! {
+                biased;
+                (code, error) = &mut cancelled => return RunCommandOutput::failure(&error, json_output, code),
+                result = read_pipe() => match result {
+                    Ok(text) => text,
+                    Err(error) => return usage_error(&format!("stdin: {error}")),
+                },
+            };
+            &input
+        }
+    };
     let prompt = match options.full_prompt(stdin) {
         Ok(p) => p,
         Err(e) => return usage_error(e),
@@ -332,12 +407,13 @@ pub async fn run_command(
     // Validate local inputs before allocating a runtime or applying transient
     // settings. Every successfully constructed run reaches close() below.
     let workdir = match absolute_workdir(options.workdir.as_deref()) {
-        Ok(d) if d.is_dir() => d,
-        Ok(d) => return usage_error(&format!("workdir does not exist: {}", d.display())),
-        Err(e) => return usage_error(&e.to_string()),
+        Ok(d) => d,
+        Err(e) => return usage_error(&e),
     };
-    let env_key = env::var("NECLI_API_KEY").unwrap_or_default();
-    let mut run = match factory(&options, &options.effective_key(&env_key)) {
+    let mut run = match factory(
+        &options,
+        options.api_key.as_deref().unwrap_or_default().trim(),
+    ) {
         Ok(r) => r,
         Err(e) => return usage_error(&e),
     };
@@ -347,63 +423,48 @@ pub async fn run_command(
         output: stderr,
     };
     let model = run.model_id().to_owned();
-    let start = Instant::now();
-    enum RunFailure {
-        Timeout(f64),
-        Execution(String),
-        Interrupted,
-    }
-    let response = async {
-        match options.timeout.filter(|v| *v != 0.0) {
-            Some(t) if t <= 0.0 || t.is_nan() => Err(RunFailure::Timeout(t)),
-            Some(t) if t.is_finite() => tokio::time::timeout(
-                Duration::try_from_secs_f64(t).unwrap_or(Duration::MAX),
-                run.execute(&prompt, &workdir, &mut events),
-            )
-            .await
-            .map_err(|_| RunFailure::Timeout(t))?
-            .map_err(RunFailure::Execution),
-            _ => run
-                .execute(&prompt, &workdir, &mut events)
-                .await
-                .map_err(RunFailure::Execution),
+    let result = tokio::select! {
+        biased;
+        error = &mut cancelled => Err(error),
+        result = run.execute(&prompt, &workdir, &mut events), if !options.control.cancelled() => {
+            if options.control.cancelled() {
+                Err(cancelled.await)
+            } else {
+                result.map_err(|error| (1, error))
+            }
         }
-    };
-    let response = tokio::select! {
-        result=response=>result,
-        _=tokio::signal::ctrl_c()=>Err(RunFailure::Interrupted),
     };
     let close = run.close().await;
-    if let Err(e) = close {
-        return RunCommandOutput::failure(&e, json_output, 1);
-    }
-    let text = match response {
-        Ok(text) => text,
-        Err(RunFailure::Timeout(seconds)) => {
-            // asyncio.wait_for timeouts become ClickException, whose non-JSON
-            // message has a capital E. Ordinary _fail diagnostics stay lowercase.
-            let error = format!(
-                "timeout {}s exceeded",
-                super::server::float_display(seconds)
-            );
-            if json_output {
-                return RunCommandOutput::failure(&error, true, 1);
-            }
-            return RunCommandOutput {
-                code: 1,
-                stdout: String::new(),
-                stderr: format!("Error: {error}\n"),
-            };
-        }
-        Err(RunFailure::Execution(error)) => {
-            return RunCommandOutput::failure(&error, json_output, 1)
-        }
-        Err(RunFailure::Interrupted) => {
-            return RunCommandOutput::failure("interrupted", json_output, 130)
-        }
-    };
+    let result = result.and_then(|text| close.map(|_| text).map_err(|error| (1, error)));
     let duration = start.elapsed().as_secs_f64();
     let p = events.projection;
+    if options.full_json && (!options.quiet || result.is_err()) {
+        let mut report = json!({
+            "ok":result.is_ok(),"model":model,"workdir":workdir,
+            "stats":{"duration_sec":duration_seconds(duration),"model_calls":p.model_calls,"tool_calls":p.tool_calls,
+                "input_tokens":p.input_tokens-p.cache_read_tokens,"cache_read_tokens":p.cache_read_tokens,"output_tokens":p.output_tokens},
+            "responses":p.responses,"tools":p.tools,
+        });
+        let code = match result {
+            Ok(text) => {
+                report["text"] = text.into();
+                0
+            }
+            Err((code, error)) => {
+                report["error"] = error.into();
+                code
+            }
+        };
+        return RunCommandOutput {
+            code,
+            stdout: format!("{}\n", json_dumps(&report, false)),
+            stderr: String::new(),
+        };
+    }
+    let text = match result {
+        Ok(text) => text,
+        Err((code, error)) => return RunCommandOutput::failure(&error, json_output, code),
+    };
     let summary = if options.quiet || options.json_output {
         String::new()
     } else {
@@ -419,15 +480,7 @@ pub async fn run_command(
             )
         )
     };
-    let stdout = if options.full_json {
-        let report = json!({
-            "ok":true,"model":model,"workdir":workdir,
-            "stats":{"duration_sec":duration_seconds(duration),"model_calls":p.model_calls,"tool_calls":p.tool_calls,
-                "input_tokens":p.input_tokens-p.cache_read_tokens,"cache_read_tokens":p.cache_read_tokens,"output_tokens":p.output_tokens},
-            "text":text,"responses":p.responses,"tools":p.tools,
-        });
-        format!("{}\n", json_dumps(&report, false))
-    } else if options.quiet {
+    let stdout = if options.quiet {
         String::new()
     } else if options.json_output {
         format!(
@@ -482,10 +535,6 @@ pub struct HeadlessInvocation {
     pub close_runtime: RuntimeOperation,
 }
 
-pub struct DeferredHeadlessInvocation<'a> {
-    pub resolve: Box<dyn FnOnce() -> Result<HeadlessInvocation, String> + 'a>,
-}
-
 pub struct PreparedHeadless {
     invocation: HeadlessInvocation,
     mode: RunMode,
@@ -510,17 +559,27 @@ enum HeadlessEvent {
     Chunk(String),
 }
 
-struct ChannelEventSink(mpsc::UnboundedSender<HeadlessEvent>);
+struct ChannelEventSink {
+    sender: mpsc::UnboundedSender<HeadlessEvent>,
+    cli: bool,
+}
 
 impl EventSink for ChannelEventSink {
     fn emit(&self, event: &AgentEvent) {
-        // The CLI and HTTP projections consume only these two kinds. Keep
-        // checkpoints, progress and transient model payloads out of the queue.
-        if matches!(
-            event,
-            AgentEvent::ModelResponseReceived(_) | AgentEvent::ToolFinished(_)
-        ) {
-            let _ = self.0.send(HeadlessEvent::Event(Box::new(event.clone())));
+        let forward = match event {
+            AgentEvent::ModelResponseReceived(_) | AgentEvent::ToolFinished(_) => true,
+            AgentEvent::SubagentProgressEvent(progress) => {
+                self.cli && matches!(progress.kind.as_str(), "usage" | "tool_finished")
+            }
+            AgentEvent::BackgroundJobEvent(event) => {
+                self.cli && event.kind == "updated" && event.job.deliver_result
+            }
+            _ => false,
+        };
+        if forward {
+            let _ = self
+                .sender
+                .send(HeadlessEvent::Event(Box::new(event.clone())));
         }
     }
 }
@@ -628,19 +687,24 @@ impl PreparedHeadless {
             .await
             .map_err(ServerError::Execution)?;
         let (send, mut receive) = mpsc::unbounded_channel();
-        let event_sink = Arc::new(ChannelEventSink(send.clone()));
+        let event_sink = Arc::new(ChannelEventSink {
+            sender: send.clone(),
+            cli: matches!(target, HeadlessTarget::Cli(_)),
+        });
         let mode = match self.mode {
             RunMode::Agent => "agent",
             RunMode::Swarm => "swarm",
         };
-        let working = workdir.to_string_lossy();
+        let working = workdir
+            .to_str()
+            .ok_or_else(|| ServerError::Configuration("workdir must be valid UTF-8".into()))?;
         let run = create_headless_run(
             &self.invocation.services,
             HeadlessRunOptions {
                 selection: self.invocation.selection.clone(),
                 event_sink,
                 permissions: self.invocation.permissions.clone(),
-                workdir: &working,
+                workdir: working,
                 api_session: self.invocation.api_session.clone(),
                 mode,
                 allow_all: self.allow_all,
@@ -671,6 +735,16 @@ impl PreparedHeadless {
             };
             loop {
                 let turn = run.execute(request).await.map_err(|e| e.to_string())?;
+                if turn.interrupted || turn.state == TurnState::INTERRUPTED {
+                    return Err("interrupted".into());
+                }
+                if turn.state == TurnState::FAILED {
+                    return Err(if turn.text.is_empty() {
+                        "turn failed".into()
+                    } else {
+                        turn.text
+                    });
+                }
                 if turn.state != TurnState::WAITING_BACKGROUND {
                     return Ok::<_, String>(turn.text);
                 }
@@ -852,7 +926,7 @@ mod parity_tests {
             ModelResponseReceived, ToolCheckpoint, ToolFinished, TurnCompleted,
         };
         let (sender, mut events) = mpsc::unbounded_channel();
-        let sink = ChannelEventSink(sender);
+        let sink = ChannelEventSink { sender, cli: true };
         sink.emit(&ToolCheckpoint::default().into());
         sink.emit(&ModelResponseReceived::default().into());
         sink.emit(&ToolFinished::default().into());
@@ -867,9 +941,36 @@ mod parity_tests {
     }
 
     #[test]
-    fn prompt_stripping_includes_ascii_information_separators() {
-        assert_eq!(trim_whitespace("\u{1c}\u{1d} text\u{1e}\u{1f}"), "text");
-        assert_eq!(trim_whitespace("\u{1c}\t\r \u{1d}"), "");
+    fn headless_preserves_input_and_rejects_empty_requests() {
+        use clap::Parser;
+        let parsed = crate::cli::Cli::try_parse_from(["necli", "run", "\n  a "]).unwrap();
+        let crate::cli::Command::Run(mut options) = parsed.command else {
+            panic!()
+        };
+        assert_eq!(
+            options.full_prompt("  b\n\n").unwrap(),
+            "\n  a \n\n--- STDIN ---\n  b\n\n"
+        );
+        options.prompt.clear();
+        assert_eq!(
+            options.full_prompt("\n  b\n").unwrap(),
+            "--- STDIN ---\n\n  b\n"
+        );
+        assert_eq!(
+            options.full_prompt("\u{1c}\t\r \u{1d}"),
+            Err("empty prompt, pass it as an argument or through stdin")
+        );
+    }
+
+    #[test]
+    fn headless_rejects_out_of_range_limits() {
+        for input in ["-1", "inf", "NaN", "1e80"] {
+            assert!(command_timeout(input).is_err());
+        }
+        assert_eq!(command_timeout("0"), Ok(0.0));
+        assert_eq!(max_tokens("9223372036854775807"), Ok(i64::MAX as u64));
+        assert!(max_tokens("9223372036854775808").is_err());
+        assert!(max_tokens("18446744073709551616").is_err());
     }
     #[test]
     fn click_generation_limits_and_duration_precision() {

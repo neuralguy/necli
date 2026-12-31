@@ -475,14 +475,24 @@ fn build_status_line_inner(
     if !api.is_empty() && api != "routers" && enabled("provider") {
         provider_parts.push(api.as_str())
     }
-    if !state.cur_model.is_empty() && enabled("model") {
-        provider_parts.push(state.cur_model)
+    let missing_model;
+    let model_label = if state.cur_model.is_empty() {
+        missing_model =
+            crate::interfaces::shared::localization::Localization::new(state.settings.as_ref())
+                .t("status.no_model", &Default::default())?;
+        missing_model.as_str()
+    } else {
+        state.cur_model
+    };
+    if enabled("model") {
+        provider_parts.push(model_label)
     }
     if !balance.is_empty() {
         provider_parts.push(&balance)
     }
     let mut label = provider_parts.join(&separator);
-    let context_text = if enabled("context") {
+    let connected = selection.is_none_or(|s| !s.provider_id.is_empty() && !s.model_id.is_empty());
+    let context_text = if connected && enabled("context") {
         let bar = use_ui_settings(state.settings.clone(), || {
             progress_bar(context, limit, None)
         })?;
@@ -581,7 +591,7 @@ fn build_status_line_inner(
     }
     if visible_len(&line) > budget {
         if enabled("model") {
-            label = [state.cur_model, balance.as_str()]
+            label = [model_label, balance.as_str()]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()

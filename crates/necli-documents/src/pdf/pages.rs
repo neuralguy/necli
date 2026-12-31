@@ -1,13 +1,9 @@
-use super::{
-    create::{compose, Item},
-    select,
-};
+use super::{create::compose, navigation::Navigation, select, streams, xmp};
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
-use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-fn inherited<'a>(
+pub(super) fn inherited<'a>(
     doc: &'a Document,
     mut id: ObjectId,
     key: &[u8],
@@ -47,7 +43,12 @@ fn page_box(doc: &Document, id: ObjectId, key: &[u8]) -> Result<Option<[f32; 4]>
             .and_then(|(_, n)| n.as_float())
             .map_err(|e| e.to_string())?;
     }
-    if !rect.iter().all(|n| n.is_finite()) || rect[0] >= rect[2] || rect[1] >= rect[3] {
+    for i in 0..2 {
+        if rect[i] > rect[i + 2] {
+            rect.swap(i, i + 2);
+        }
+    }
+    if !rect.iter().all(|n| n.is_finite()) || rect[0] == rect[2] || rect[1] == rect[3] {
         return Err("Invalid page bounds".into());
     }
     Ok(Some(rect))
@@ -67,15 +68,17 @@ fn rotation(doc: &Document, id: ObjectId) -> Result<i64, String> {
     Ok(degrees.rem_euclid(360))
 }
 
-struct Geometry {
+#[derive(Clone, Copy)]
+pub(super) struct Geometry {
     bounds: [f32; 4],
-    width: f32,
-    height: f32,
-    angle: i64,
+    pub width: f32,
+    pub height: f32,
+    pub angle: i64,
+    pub unit: f32,
 }
 
 impl Geometry {
-    fn new(doc: &Document, id: ObjectId) -> Result<Self, String> {
+    pub fn new(doc: &Document, id: ObjectId) -> Result<Self, String> {
         let mut bounds = page_box(doc, id, b"MediaBox")?.ok_or("Missing MediaBox")?;
         if let Some(crop) = page_box(doc, id, b"CropBox")? {
             for i in 0..2 {
@@ -83,9 +86,20 @@ impl Geometry {
                 bounds[i + 2] = bounds[i + 2].min(crop[i + 2]);
             }
         }
-        let mut width = bounds[2] - bounds[0];
-        let mut height = bounds[3] - bounds[1];
-        if width <= 0.0 || height <= 0.0 {
+        let page = doc.get_dictionary(id).map_err(|e| e.to_string())?;
+        let unit = if page.has(b"UserUnit") {
+            page.get_deref(b"UserUnit", doc)
+                .and_then(Object::as_float)
+                .map_err(|e| e.to_string())?
+        } else {
+            1.
+        };
+        if !(unit > 0. && unit <= 75000.) {
+            return Err("Invalid UserUnit".into());
+        }
+        let mut width = (bounds[2] - bounds[0]) * unit;
+        let mut height = (bounds[3] - bounds[1]) * unit;
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return Err("CropBox outside MediaBox".into());
         }
         let angle = rotation(doc, id)?;
@@ -97,73 +111,253 @@ impl Geometry {
             width,
             height,
             angle,
+            unit,
         })
     }
 
     fn transform(&self) -> [f32; 6] {
         let [left, bottom, right, top] = self.bounds;
+        let u = self.unit.recip();
         match self.angle {
-            90 => [0., 1., -1., 0., right, bottom],
-            180 => [-1., 0., 0., -1., right, top],
-            270 => [0., -1., 1., 0., left, top],
-            _ => [1., 0., 0., 1., left, bottom],
+            90 => [0., u, -u, 0., right, bottom],
+            180 => [-u, 0., 0., -u, right, top],
+            270 => [0., -u, u, 0., left, top],
+            _ => [u, 0., 0., u, left, bottom],
         }
+    }
+
+    pub fn to_pdf(self) -> hayro::kurbo::Affine {
+        use hayro::kurbo::Affine;
+        Affine::new(self.transform().map(f64::from))
+            * Affine::new([1., 0., 0., -1., 0., self.height.into()])
+    }
+
+    pub fn viewport(self) -> hayro::kurbo::Rect {
+        hayro::kurbo::Rect::new(0., 0., self.width.into(), self.height.into())
     }
 }
 
-pub fn inspect(path: &std::path::Path, pages: Option<&[u32]>, text: bool) -> Result<Value, String> {
+fn font_names(doc: &Document, id: ObjectId) -> Result<Vec<String>, String> {
+    let mut names = std::collections::BTreeSet::new();
+    let mut stack = Vec::new();
+    if let Some(resources) = inherited(doc, id, b"Resources")? {
+        stack.push(resources)
+    }
+    let mut seen = HashSet::new();
+    while let Some(obj) = stack.pop() {
+        let resources = doc
+            .dereference(obj)
+            .and_then(|(_, o)| o.as_dict())
+            .map_err(|e| e.to_string())?;
+        if let Ok(fonts) = resources.get_deref(b"Font", doc).and_then(Object::as_dict) {
+            for (_, font) in fonts.iter() {
+                if let Ok(name) = doc
+                    .dereference(font)
+                    .and_then(|(_, o)| o.as_dict())
+                    .and_then(|d| d.get_deref(b"BaseFont", doc))
+                    .and_then(Object::as_name)
+                {
+                    names.insert(String::from_utf8_lossy(name).into_owned());
+                }
+            }
+        }
+        if let Ok(forms) = resources
+            .get_deref(b"XObject", doc)
+            .and_then(Object::as_dict)
+        {
+            for (_, form) in forms.iter() {
+                if let Ok((Some(id), Object::Stream(s))) = doc.dereference(form) {
+                    if seen.insert(id) {
+                        if let Ok(res) = s.dict.get(b"Resources") {
+                            stack.push(res);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(names.into_iter().collect())
+}
+
+pub fn inspect(
+    path: &std::path::Path,
+    pages: Option<&[u32]>,
+    opts: &super::render::Options<'_>,
+) -> Result<Value, String> {
     let reader = super::render::Reader::open(path)?;
     let doc = &reader.doc;
     let mut details = Vec::new();
-    reader.visit(pages, text, |number, id, images, page| {
-        let geom = Geometry::new(doc, id)?;
-        let fonts = doc.get_page_fonts(id).map_err(|e| e.to_string())?;
-        let names = fonts
-            .values()
-            .filter_map(|font| font.get(b"BaseFont").and_then(Object::as_name).ok())
-            .map(String::from_utf8_lossy)
-            .collect::<Vec<_>>();
-        let mut detail = json!({"page":number,"width":geom.width,"height":geom.height,"rotation":geom.angle,"fonts":names,"images":images});
-        if text {
+    let mut last: Option<(u32, Vec<String>)> = None;
+    let mut budget = 0;
+    reader.visit(pages, opts, |number, id, images, mut page| {
+        if opts.strict {
+            let mut errors = Vec::new();
+            let mut warnings = Vec::new();
+            streams::check(doc, id, number as usize, &mut errors, &mut warnings);
+            errors.extend(warnings);
+            if !errors.is_empty() {
+                return Err(errors.join(", "));
+            }
+        }
+        let mut detail = json!({"page":number});
+        if let Ok(g) = Geometry::new(doc, id) {
+            detail["width"] = g.width.into();
+            detail["height"] = g.height.into();
+            if !opts.matches_only {
+                detail["rotation"] = g.angle.into();
+            }
+            if opts.details {
+                detail["userUnit"] = g.unit.into();
+            }
+        }
+        if !opts.matches_only {
+            detail["images"] = images.into();
+            detail["likelyScan"] = page.scan.into();
+            match font_names(doc, id) {
+                Ok(names) => detail["fonts"] = json!(names),
+                Err(e) if opts.strict => return Err(e),
+                Err(e) => page.warnings.push(e),
+            }
+        }
+        if opts.query.is_some() {
+            detail["matches"] = page.hits.into()
+        }
+        if opts.text && !opts.matches_only {
             detail["text"] = page.text.into();
+            if opts.details {
+                if let (Some((previous, header)), Some(first)) = (&last, page.tables.first()) {
+                    if *previous + 1 == number
+                        && first.first() == Some(header)
+                        && page.table_info[0]["header"] == true
+                    {
+                        page.table_info[0]["continuedFrom"] = (*previous).into();
+                    }
+                }
+                last = page
+                    .tables
+                    .last()
+                    .and_then(|t| t.first())
+                    .map(|r| (number, r.clone()));
+                detail["blocks"] = page.blocks.into();
+                detail["tableLayout"] = page.table_info.into();
+            }
             detail["tables"] = json!(page.tables);
+            if opts.hidden {
+                detail["hiddenText"] = page.hidden.into()
+            }
+            if opts.ocr.is_some() {
+                detail["ocr"] = page.ocr.into()
+            }
+        }
+        if !page.warnings.is_empty() {
+            detail["warnings"] = page.warnings.into()
+        }
+        budget += serde_json::to_vec(&detail)
+            .map_err(|e| e.to_string())?
+            .len();
+        if budget > 64 * 1024 * 1024 {
+            return Err("PDF extraction exceeds 64 MiB, select fewer pages".into());
         }
         details.push(detail);
-        Ok(())
+        Ok(true)
     })?;
-    Ok(
-        json!({"format":"pdf","version":doc.version,"pageCount":reader.ids.len(),"metadata":super::metadata(doc),"fields":super::forms::inspect(doc)?,"pages":details}),
-    )
+    if opts.matches_only {
+        let mut result = json!({"pageCount":reader.ids.len()});
+        result["pages"] = details.into();
+        return Ok(result);
+    }
+    let mut issues = Vec::new();
+    let mut result = match Navigation::current(doc, &reader.ids) {
+        Ok(nav) => nav.describe(doc, &reader.ids, &mut details, &mut issues),
+        Err(e) => {
+            issues.push(e);
+            json!({})
+        }
+    };
+    let fields = super::forms::inspect(doc).unwrap_or_else(|e| {
+        issues.push(e);
+        json!({})
+    });
+    let cat = doc.catalog().map_err(|e| e.to_string())?;
+    result["format"] = "pdf".into();
+    result["version"] = doc.version.clone().into();
+    result["pageCount"] = reader.ids.len().into();
+    result["metadata"] = super::metadata(doc);
+    result["fields"] = fields;
+    result["pages"] = details.into();
+    result["tagged"] = cat.has(b"StructTreeRoot").into();
+    result["signed"] = signed(doc).into();
+    if opts.details {
+        match xmp::read(doc) {
+            Ok(data) => result["xmp"] = data,
+            Err(e) => issues.push(e),
+        }
+    }
+    if !issues.is_empty() {
+        if opts.strict {
+            return Err(issues.join(", "));
+        }
+        result["warnings"] = issues.into();
+    }
+    Ok(result)
 }
 
-fn validate_page(doc: &Document, id: ObjectId) -> Result<(), String> {
-    Geometry::new(doc, id)?;
-    if let Some(resources) = inherited(doc, id, b"Resources")? {
-        doc.dereference(resources)
-            .and_then(|(_, o)| o.as_dict())
-            .map_err(|e| e.to_string())?;
-    }
-    let page = doc.get_dictionary(id).map_err(|e| e.to_string())?;
-    if page.has(b"Contents") {
-        let object = page
-            .get_deref(b"Contents", doc)
-            .map_err(|e| e.to_string())?;
-        let streams = match object {
-            Object::Array(array) => array.as_slice(),
-            _ => std::slice::from_ref(object),
-        };
-        for stream in streams {
-            doc.dereference(stream)
-                .and_then(|(_, o)| o.as_stream())
-                .and_then(Stream::get_plain_content)
-                .map_err(|e| e.to_string())?;
-        }
+fn signed(doc: &Document) -> bool {
+    doc.objects.values().any(|o| {
+        o.as_dict()
+            .is_ok_and(|d| d.has(b"ByteRange") && d.has(b"Contents"))
+    })
+}
+
+pub fn writable(doc: &Document) -> Result<(), String> {
+    if signed(doc) {
+        return Err("Rewriting a signed PDF would invalidate its signatures".into());
     }
     Ok(())
 }
 
+pub fn preflight(path: &std::path::Path) -> Result<Value, String> {
+    let bytes = super::bytes(path)?;
+    let mut doc = super::parse(path, &bytes)?;
+    let mut report = validate(&mut doc);
+    let reader = match super::render::Reader::new(doc, bytes) {
+        Ok(reader) => reader,
+        Err(e) => {
+            report["errors"].as_array_mut().unwrap().push(e.into());
+            report["ok"] = false.into();
+            return Ok(report);
+        }
+    };
+    let mut issues = Vec::new();
+    reader.visit(
+        None,
+        &super::render::Options {
+            text: true,
+            ..Default::default()
+        },
+        |number, _, _, page| {
+            issues.extend(
+                page.warnings
+                    .into_iter()
+                    .map(|w| format!("Page {number}: {w}"))
+                    .filter(|w| !report["errors"].as_array().unwrap().iter().any(|e| e == w)),
+            );
+            Ok(true)
+        },
+    )?;
+    if !issues.is_empty() {
+        if let Some(existing) = report["warnings"].as_array_mut() {
+            existing.extend(issues.into_iter().map(Value::from))
+        } else {
+            report["warnings"] = issues.into()
+        }
+    }
+    Ok(report)
+}
+
 pub fn validate(doc: &mut Document) -> Value {
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
     let ids: Vec<_> = doc.page_iter().collect();
     let count = doc
         .catalog()
@@ -184,11 +378,43 @@ pub fn validate(doc: &mut Document) -> Value {
         if !seen.insert(id) {
             errors.push(format!("Duplicate page object at page {}", i + 1));
         }
-        if let Err(e) = validate_page(doc, id) {
-            errors.push(format!("Page {}: {e}", i + 1));
+        streams::check(doc, id, i + 1, &mut errors, &mut warnings);
+    }
+    match Navigation::current(doc, &ids) {
+        Ok(nav) => {
+            let mut pages = (1..=ids.len())
+                .map(|page| json!({"page":page}))
+                .collect::<Vec<_>>();
+            nav.describe(doc, &ids, &mut pages, &mut errors);
+        }
+        Err(e) => errors.push(e),
+    }
+    if let Err(e) = xmp::read(doc) {
+        warnings.push(e)
+    }
+    match super::forms::inspect(doc) {
+        Err(e) => errors.push(e),
+        Ok(fields) => {
+            for (name, field) in fields.as_object().unwrap() {
+                if let Some(widgets) = field["widgets"].as_array() {
+                    for w in widgets.iter().filter(|w| w["appearance"] == false) {
+                        warnings.push(format!(
+                            "Page {}: field {name} has no normal appearance",
+                            w["page"]
+                        ));
+                    }
+                }
+            }
         }
     }
-    json!({"ok":errors.is_empty(),"pageCount":ids.len(),"errors":errors})
+    if signed(doc) {
+        warnings.push("Signed document. Signatures have not been verified".into())
+    }
+    let mut result = json!({"ok":errors.is_empty(),"pageCount":ids.len(),"errors":errors});
+    if !warnings.is_empty() {
+        result["warnings"] = warnings.into()
+    }
+    result
 }
 
 fn flatten(doc: &mut Document, ids: &[ObjectId]) -> Result<(), String> {
@@ -225,32 +451,60 @@ fn set_tree(doc: &mut Document, ids: &[ObjectId]) -> Result<(), String> {
     }
     let catalog = doc.catalog_mut().map_err(|e| e.to_string())?;
     catalog.set("Pages", root);
-    catalog.remove(b"PageLabels");
     Ok(())
 }
 
-pub fn retain(doc: &mut Document, numbers: &[u32]) -> Result<(), String> {
+fn drop_tags(doc: &mut Document, warnings: &mut Vec<String>) -> Result<(), String> {
+    let cat = doc.catalog_mut().map_err(|e| e.to_string())?;
+    if cat.remove(b"StructTreeRoot").is_some() {
+        cat.remove(b"MarkInfo");
+        warnings.push("Removed structure tags because the page tree changed".into());
+    }
+    Ok(())
+}
+
+pub fn retain(
+    doc: &mut Document,
+    numbers: &[u32],
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
     let ids: Vec<_> = doc.page_iter().collect();
     let keep = select(&ids, numbers)?;
-    if keep.len() != ids.len() && doc.catalog().map_err(|e| e.to_string())?.has(b"AcroForm") {
-        return Err("Cannot remove pages from a PDF with an interactive form".into());
+    if ids == keep {
+        return Ok(());
     }
+    let mut nav = Navigation::current(doc, &ids)?;
     flatten(doc, &keep)?;
-    set_tree(doc, &keep)?;
     if keep.len() != ids.len() {
-        let selected: HashSet<_> = keep.into_iter().collect();
-        let catalog = doc.catalog_mut().map_err(|e| e.to_string())?;
-        for key in ["Outlines", "OpenAction", "StructTreeRoot", "Names", "Dests"] {
-            catalog.remove(key.as_bytes());
+        if super::forms::inspect(doc)?
+            .as_object()
+            .is_some_and(|f| !f.is_empty())
+        {
+            return Err("Removing form pages requires flatten=true".into());
         }
-        for id in ids.into_iter().filter(|id| !selected.contains(id)) {
-            doc.delete_object(id);
+        nav.filter(doc, &keep, warnings)?;
+        streams::clean(doc, &keep, warnings)?;
+        drop_tags(doc, warnings)?;
+    }
+    set_tree(doc, &keep)?;
+    nav.save(doc, &keep)?;
+    if keep.len() != ids.len() {
+        let live: HashSet<_> = doc.traverse_objects(|_| {}).into_iter().collect();
+        let selected: HashSet<_> = keep.iter().copied().collect();
+        if ids
+            .iter()
+            .any(|id| !selected.contains(id) && live.contains(id))
+        {
+            return Err(
+                "Discarded page still referenced by a document feature. Sanitize a copy first"
+                    .into(),
+            );
         }
     }
     Ok(())
 }
 
-fn import(doc: &mut Document, mut other: Document) -> Result<Vec<ObjectId>, String> {
+pub(super) fn import(doc: &mut Document, mut other: Document) -> Result<Vec<ObjectId>, String> {
     other.prune_objects();
     other.renumber_objects_with(doc.max_id.checked_add(1).ok_or("Object number overflow")?);
     let ids: Vec<_> = other.page_iter().collect();
@@ -261,14 +515,46 @@ fn import(doc: &mut Document, mut other: Document) -> Result<Vec<ObjectId>, Stri
     Ok(ids)
 }
 
-pub fn append(doc: &mut Document, other: Document) -> Result<(), String> {
-    if other.catalog().map_err(|e| e.to_string())?.has(b"AcroForm") {
-        return Err("Cannot append a PDF with an interactive form".into());
-    }
+pub fn insert(
+    doc: &mut Document,
+    others: impl IntoIterator<Item = Result<Document, String>>,
+    at: Option<usize>,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
     let mut ids: Vec<_> = doc.page_iter().collect();
+    let mut pos = at.unwrap_or(ids.len());
+    if pos > ids.len() {
+        return Err("Insertion position outside document".into());
+    }
+    let mut nav = Navigation::current(doc, &ids)?;
     flatten(doc, &ids)?;
-    ids.extend(import(doc, other)?);
-    set_tree(doc, &ids)
+    drop_tags(doc, warnings)?;
+    for other in others {
+        let mut other = other?;
+        writable(&other)?;
+        if super::forms::inspect(&other)?
+            .as_object()
+            .is_some_and(|f| !f.is_empty())
+        {
+            return Err("Merging interactive forms requires flatten=true".into());
+        }
+        drop_tags(&mut other, warnings)?;
+        other.prune_objects();
+        other.renumber_objects_with(doc.max_id.checked_add(1).ok_or("Object number overflow")?);
+        let added: Vec<_> = other.page_iter().collect();
+        let mut extra = Navigation::current(&other, &added)?;
+        extra.filter(&mut other, &added, warnings)?;
+        nav.merge(extra, warnings)?;
+        flatten(&mut other, &added)?;
+        doc.max_id = other.max_id;
+        doc.version = doc.version.clone().max(other.version);
+        doc.objects.extend(other.objects);
+        let n = added.len();
+        ids.splice(pos..pos, added);
+        pos += n;
+    }
+    set_tree(doc, &ids)?;
+    nav.save(doc, &ids)
 }
 
 fn overlay(
@@ -277,7 +563,7 @@ fn overlay(
     source: ObjectId,
     geometry: &Geometry,
 ) -> Result<(), String> {
-    let contents = doc.get_page_content(source).map_err(|e| e.to_string())?;
+    let contents = streams::page_data(doc, source)?;
     let form_resources = inherited(doc, source, b"Resources")?
         .cloned()
         .unwrap_or_else(|| dictionary! {}.into());
@@ -288,14 +574,41 @@ fn overlay(
     );
     form.dict.set("Resources", form_resources);
     let form_id = doc.add_object(form);
-    let mut resources = match inherited(doc, target, b"Resources")? {
-        None => Dictionary::new(),
-        Some(value) => doc
-            .dereference(value)
-            .and_then(|(_, o)| o.as_dict())
+    if let Some(annots) = super::navigation::annotations(doc, source) {
+        let mut links = super::navigation::annotations(doc, target).unwrap_or_default();
+        let transform = hayro::kurbo::Affine::new(geometry.transform().map(f64::from));
+        for a in annots {
+            let mut d = doc
+                .dereference(&a)
+                .and_then(|(_, o)| o.as_dict())
+                .cloned()
+                .map_err(|e| e.to_string())?;
+            if d.has(b"Dest") {
+                return Err("Use the link operation for internal overlay links".into());
+            }
+            if let Some(r) = super::navigation::rect(doc, &d, b"Rect") {
+                d.set(
+                    "Rect",
+                    super::editing::array(transform.transform_rect_bbox(r)),
+                );
+            }
+            d.set("P", target);
+            links.push(doc.add_object(d).into());
+        }
+        doc.get_dictionary_mut(target)
             .map_err(|e| e.to_string())?
-            .clone(),
-    };
+            .set("Annots", links);
+    }
+    place_form(doc, target, form_id, [1., 0., 0., 1., 0., 0.])
+}
+
+pub(super) fn place_form(
+    doc: &mut Document,
+    target: ObjectId,
+    form_id: ObjectId,
+    [a, b, c, d, e, f]: [f32; 6],
+) -> Result<(), String> {
+    let mut resources = streams::resources(doc, target)?;
     let mut xobjects = if resources.has(b"XObject") {
         resources
             .get_deref(b"XObject", doc)
@@ -319,7 +632,7 @@ fn overlay(
             .into_iter()
             .map(Object::Reference),
     );
-    let paint = format!("\nQ\nq /{name} Do Q\n");
+    let paint = format!("\nQ\nq {a} {b} {c} {d} {e} {f} cm /{name} Do Q\n");
     streams.push(
         doc.add_object(Stream::new(dictionary! {}, paint.into_bytes()))
             .into(),
@@ -330,31 +643,34 @@ fn overlay(
     Ok(())
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum Edit {
-    Rotate {
-        pages: Option<Vec<u32>>,
-        degrees: i64,
-    },
-    Overlay {
-        pages: Option<Vec<u32>>,
-        items: Vec<Item>,
-    },
-}
-
-pub fn edit(doc: &mut Document, operations: &[Edit]) -> Result<(), String> {
-    let ids: Vec<_> = doc.page_iter().collect();
-    let all: Vec<_> = (1..=ids.len() as u32).collect();
-    for op in operations {
-        let numbers = match op {
-            Edit::Rotate { pages, .. } | Edit::Overlay { pages, .. } => {
-                pages.as_deref().unwrap_or(&all)
-            }
+pub fn edit(
+    doc: &mut Document,
+    operations: &[Value],
+    flatten: bool,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
+    for (i, op) in operations.iter().enumerate() {
+        let ids: Vec<_> = doc.page_iter().collect();
+        let kind = op["op"].as_str().unwrap();
+        if matches!(kind, "sanitize" | "redact") && i + 1 != operations.len() {
+            return Err("Rasterization must be the final edit".into());
+        }
+        if !matches!(
+            kind,
+            "rotate" | "overlay" | "crop" | "resize" | "replace_text"
+        ) {
+            super::editing::apply(doc, op, &ids, flatten, warnings)?;
+            continue;
+        }
+        let numbers: Vec<_> = if let Some(list) = op["pages"].as_array() {
+            list.iter().map(|n| n.as_f64().unwrap() as u32).collect()
+        } else {
+            (1..=ids.len() as u32).collect()
         };
-        let targets = select(&ids, numbers)?;
-        match op {
-            Edit::Rotate { degrees, .. } => {
+        let targets = select(&ids, &numbers)?;
+        match kind {
+            "rotate" => {
+                let degrees = op["degrees"].as_f64().unwrap() as i64;
                 for id in targets {
                     let angle = (rotation(doc, id)? + degrees).rem_euclid(360);
                     doc.get_dictionary_mut(id)
@@ -362,7 +678,8 @@ pub fn edit(doc: &mut Document, operations: &[Edit]) -> Result<(), String> {
                         .set("Rotate", angle);
                 }
             }
-            Edit::Overlay { items, .. } => {
+            "overlay" => {
+                let items = op["items"].as_array().unwrap();
                 let sizes = targets
                     .iter()
                     .map(|&id| Geometry::new(doc, id))
@@ -371,10 +688,16 @@ pub fn edit(doc: &mut Document, operations: &[Edit]) -> Result<(), String> {
                     .iter()
                     .zip(&sizes)
                     .map(|(&number, g)| (number as usize, g.width, g.height, items.as_slice()));
-                let layer = compose(specs, ids.len())?;
+                let layer = compose(specs, ids.len(), warnings)?;
                 let sources = import(doc, layer)?;
                 for ((target, source), geometry) in targets.into_iter().zip(sources).zip(&sizes) {
                     overlay(doc, target, source, geometry)?;
+                }
+            }
+            "replace_text" => super::editing::replace_text(doc, &targets, op, warnings)?,
+            _ => {
+                for id in targets {
+                    super::editing::geometry(doc, id, op)?
                 }
             }
         }
@@ -384,6 +707,7 @@ pub fn edit(doc: &mut Document, operations: &[Edit]) -> Result<(), String> {
 
 pub fn save(mut doc: Document, metadata: Option<&Value>) -> Result<Vec<u8>, String> {
     if let Some(values) = metadata.and_then(Value::as_object) {
+        xmp::update(&mut doc, values)?;
         let mut info = doc
             .trailer
             .get_deref(b"Info", &doc)

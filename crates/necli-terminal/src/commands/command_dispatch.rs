@@ -5,7 +5,7 @@ use super::{
     slash_handler::{apply_slash_result, SlashState},
 };
 use necli_presentation::agent_queue::RunSlash;
-use necli_telegram::frontend::TelegramFrontend;
+use necli_telegram_bridge::frontend::TelegramFrontend;
 use serde_json::json;
 use std::sync::Arc;
 

@@ -12,19 +12,21 @@ use super::{
     usage::{ChatGPTUsage, DEFAULT_USAGE},
 };
 use crate::{
-    application::model_request_scope::network_timeout,
+    application::{agent::turn::current_agent_turn, model_request_scope::network_timeout},
     core::{
-        model_mapper::{value_text, truthy},
+        model_mapper::{truthy, value_text},
         models::{
             primitives::JsonMap,
             provider_definitions::ApiProviderDefinition,
             provider_messages::{AIMessage, AIMessageChunk, BaseMessage},
+            providers::ModelCapabilities,
             usage::int_value,
         },
     },
     infrastructure::configuration::logger::log_api_raw,
 };
 use async_stream::try_stream;
+use chrono::{TimeDelta, Utc};
 use futures::{future::BoxFuture, stream::BoxStream, SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -210,6 +212,19 @@ impl Provider for ChatGPTProvider {
     fn base_mut(&mut self) -> &mut BaseProvider {
         &mut self.base
     }
+    fn model_capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities {
+            persistent_clock: self.model == "gpt-6.3-astra",
+            ..self.base.model_capabilities()
+        }
+    }
+    fn _build_params(&self, kwargs: &JsonMap) -> JsonMap {
+        if Provider::model_capabilities(self).persistent_clock {
+            self.base.build_params(kwargs, "disabled".into())
+        } else {
+            self.base._build_params(kwargs)
+        }
+    }
     fn fork(&self) -> Arc<dyn Provider> {
         Arc::new(Self {
             base: self.base.request_copy(),
@@ -306,6 +321,20 @@ impl ChatGPTProvider {
         }
         parts
     }
+    fn call_name(item: &Value) -> Value {
+        if item["namespace"] == "clock" {
+            return format!("clock_{}", text(&item["name"])).into();
+        }
+        item["name"].clone()
+    }
+    fn function_call(id: &str, name: &str, arguments: &Value) -> Value {
+        let mut item = json!({"type":"function_call","call_id":id,"name":name,"arguments":value_text(&or(arguments,"{}"))});
+        if matches!(name, "clock_curr_time" | "clock_sleep") {
+            item["namespace"] = "clock".into();
+            item["name"] = name["clock_".len()..].into();
+        }
+        item
+    }
     pub fn _response_input(&self, messages: &[Value]) -> Vec<Value> {
         let mut result = vec![];
         let mut open = HashSet::new();
@@ -340,7 +369,11 @@ impl ChatGPTProvider {
             for call in calls {
                 let function = &call["function"];
                 let id = text(&call["id"]);
-                result.push(json!({"type":"function_call","call_id":id,"name":text(&function["name"]),"arguments":value_text(&or(&function["arguments"],"{}"))}));
+                result.push(Self::function_call(
+                    &id,
+                    &text(&function["name"]),
+                    &function["arguments"],
+                ));
                 if !id.is_empty() {
                     open.insert(id);
                 }
@@ -352,7 +385,25 @@ impl ChatGPTProvider {
         let mut payload = map(
             json!({"model":self.model,"input":self._response_input(params.get("messages").map(array).unwrap_or_default()),"store":false,"stream":stream,"include":["reasoning.encrypted_content"]}),
         );
-        let tools = Self::_response_tools(&get(params, "tools"));
+        let mut tools = Self::_response_tools(&get(params, "tools"));
+        let mut clock = Vec::new();
+        tools.retain_mut(|tool| {
+            if tool["type"] == "function"
+                && matches!(
+                    tool["name"].as_str(),
+                    Some("clock_curr_time" | "clock_sleep")
+                )
+            {
+                tool["name"] = text(&tool["name"])["clock_".len()..].into();
+                tool["strict"] = false.into();
+                clock.push(tool.take());
+                return false;
+            }
+            true
+        });
+        if !clock.is_empty() {
+            tools.push(json!({"type":"namespace","name":"clock","description":"Read UTC time or wait for a duration","tools":clock}));
+        }
         if !tools.is_empty() {
             payload.insert("tools".into(), Value::Array(tools));
             payload.insert(
@@ -371,6 +422,17 @@ impl ChatGPTProvider {
             .filter(|v| truthy(v))
             .cloned()
         {
+            if effort == "disabled" && Provider::model_capabilities(self).persistent_clock {
+                let start = current_agent_turn().map_or_else(Utc::now, |turn| turn.started_at);
+                let deadline = start + TimeDelta::hours(24);
+                let budget = format!("Persistent reasoning is active. Work until the task is complete or the deadline is reached. Finish earlier when done. Turn started at {}. Task deadline: {}. This replaces any previous task deadline.", start.format("%Y-%m-%d %H:%M:%S UTC"), deadline.format("%Y-%m-%d %H:%M:%S UTC"));
+                let input = payload.get_mut("input").unwrap().as_array_mut().unwrap();
+                let index = input
+                    .iter()
+                    .rposition(|item| item["role"] == "user")
+                    .map_or(0, |i| i + 1);
+                input.insert(index, json!({"type":"message","role":"developer","content":[{"type":"input_text","text":budget}]}));
+            }
             reasoning.insert("effort".into(), effort);
             reasoning.insert("summary".into(), "auto".into());
         }
@@ -605,9 +667,11 @@ impl ChatGPTProvider {
                     .collect::<Vec<_>>();
                 Some(json!({"type":"message","role":"assistant","content":content}))
             }
-            Some("function_call") => Some(
-                json!({"type":"function_call","call_id":text(&item["call_id"]),"name":text(&item["name"]),"arguments":value_text(&or(&item["arguments"],"{}"))}),
-            ),
+            Some("function_call") => Some(Self::function_call(
+                &text(&item["call_id"]),
+                &text(&Self::call_name(item)),
+                &item["arguments"],
+            )),
             _ => None,
         }
     }
@@ -693,7 +757,7 @@ impl ChatGPTProvider {
                         chunk.additional_kwargs.insert("reasoning_content".into(),delta.into());
                     }
                     "response.output_item.added" if item["type"]=="function_call"=>{
-                        chunk.tool_call_chunks.push(map(json!({"index":index,"id":or(&item["call_id"],item["id"].clone()),"name":item["name"],"args":""})));
+                        chunk.tool_call_chunks.push(map(json!({"index":index,"id":or(&item["call_id"],item["id"].clone()),"name":Self::call_name(item),"args":""})));
                     }
                     "response.function_call_arguments.delta"=>{
                         argument_items.insert(text(&or(&event["item_id"],event["call_id"].clone())));
@@ -702,7 +766,7 @@ impl ChatGPTProvider {
                     "response.output_item.done" if item["type"]=="function_call"=>{
                         let id=text(&or(&item["id"],item["call_id"].clone()));
                         let arguments=if argument_items.contains(&id){String::new()}else{value_text(&or(&item["arguments"],"{}"))};
-                        chunk.tool_call_chunks.push(map(json!({"index":index,"id":or(&item["call_id"],item["id"].clone()),"name":item["name"],"args":arguments,"confirmed":true})));
+                        chunk.tool_call_chunks.push(map(json!({"index":index,"id":or(&item["call_id"],item["id"].clone()),"name":Self::call_name(item),"args":arguments,"confirmed":true})));
                     }
                     "response.completed"|"response.incomplete"=>{
                         let response=or(&event["response"],json!({}));

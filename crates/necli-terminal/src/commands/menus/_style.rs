@@ -1,48 +1,7 @@
-use super::super::definitions::contracts::{CommandUi, MenuItem};
+use super::super::definitions::contracts::MenuItem;
 use crate::{core::ports::settings::SettingsPort, interfaces::shared::localization::Localization};
+pub use necli_presentation::commands::menus::_style::*;
 
-pub(crate) async fn menu_error(
-    ui: &dyn CommandUi,
-    settings: &dyn SettingsPort,
-    error: String,
-) -> bool {
-    ui.detailed_card(
-        localize(settings, "common.error"),
-        String::new(),
-        vec![MenuItem::label(localize(settings, "common.ok"))],
-        0,
-        CardDetails {
-            status: error,
-            status_role: "error",
-            ..Default::default()
-        },
-    )
-    .await
-    .is_some()
-}
-
-pub fn facts_line(parts: &[&str], settings: &dyn SettingsPort) -> String {
-    let separator = settings.get("symbols.separator", " · ".into());
-    parts
-        .iter()
-        .filter(|part| !part.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join(separator.as_str().unwrap_or(" · "))
-}
-
-/// Keep the menu spinner installed only for the lifetime of a blocking action.
-/// Cancellation and errors also drop the guard and clear the dynamic zone.
-pub(crate) struct MenuSpinner<'a>(&'a dyn CommandUi);
-impl Drop for MenuSpinner<'_> {
-    fn drop(&mut self) {
-        self.0.dynamic_line("menu-wait", None);
-    }
-}
-pub(crate) fn with_spinner(ui: &dyn CommandUi, label: String) -> MenuSpinner<'_> {
-    ui.dynamic_line("menu-wait", Some(label));
-    MenuSpinner(ui)
-}
 pub(crate) fn spinner_symbol(settings: &dyn SettingsPort, tick: usize) -> String {
     let source = settings.get("spinner.frames", serde_json::Value::Null);
     source
@@ -61,74 +20,11 @@ pub(crate) fn spinner_frame(
     Text::styled(format!("  {frame} {label}"), color_role(settings, "info"))
 }
 
-// Legacy command adapters return approval as index 1. Keep that contract
-// outside the terminal while displaying approval first and Cancel second.
-pub async fn confirm_delete(
-    question: String,
-    settings: &dyn SettingsPort,
-    ui: &dyn CommandUi,
-) -> bool {
-    danger_confirmation(
-        question,
-        ["common.cancel", "common.yes_delete"],
-        1,
-        settings,
-        ui,
-    )
-    .await
-}
-
-pub(super) async fn confirm_reset(
-    question: String,
-    settings: &dyn SettingsPort,
-    ui: &dyn CommandUi,
-) -> bool {
-    danger_confirmation(question, ["common.no", "common.yes"], 1, settings, ui).await
-}
-
-pub use self::danger_confirm_delete as confirm_server_delete;
-
-pub async fn danger_confirm_delete(
-    question: String,
-    settings: &dyn SettingsPort,
-    ui: &dyn CommandUi,
-) -> bool {
-    danger_confirmation(
-        question,
-        ["common.yes_delete", "common.cancel"],
-        0,
-        settings,
-        ui,
-    )
-    .await
-}
-
-async fn danger_confirmation(
-    question: String,
-    keys: [&str; 2],
-    approve: usize,
-    settings: &dyn SettingsPort,
-    ui: &dyn CommandUi,
-) -> bool {
-    let labels = keys.map(|key| MenuItem::label(localize(settings, key)));
-    let footer = ChoiceOverlay::direct_select_footer(settings);
-    ui.choose_local(
-        question,
-        String::new(),
-        labels.into(),
-        1 - approve,
-        false,
-        Box::new(move |request| Box::new(ChoiceOverlay::danger_select(request, footer))),
-    )
-    .await
-        == Some(approve)
-}
-
 use crate::interfaces::cli::ui::{
     menu::{cell, clip_cell_text, row_avail},
     overlays::{
         color_role, localize, menu_item_divider, menu_row, scroll_window, search_surface, symbol,
-        CardDetails, ChoiceOverlay,
+        CardDetails,
     },
     text_layout::visible_width,
 };
@@ -136,28 +32,6 @@ use ratatui::{
     style::Stylize,
     text::{Line, Span, Text},
 };
-
-/// Borderless CardMenu, as distinct from the framed settings and catalogs.
-/// Keep metadata out of the label so search, clipping and width budgets use
-/// consistent columns.
-pub(super) async fn list_card(
-    ui: &dyn CommandUi,
-    title: String,
-    items: Vec<MenuItem>,
-    selected: usize,
-    details: CardDetails,
-    wrap_facts: bool,
-) -> Option<usize> {
-    ui.choose_local(
-        title,
-        details.facts.join("\n"),
-        items,
-        selected,
-        false,
-        Box::new(move |request| Box::new(ChoiceOverlay::list_card(request, details, wrap_facts))),
-    )
-    .await
-}
 
 pub(crate) struct CardList<'a> {
     pub title: &'a str,

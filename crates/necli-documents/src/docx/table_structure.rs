@@ -1,6 +1,6 @@
 //! Preserve untouched row and cell XML while reshaping a rectangular Word table.
 use super::{
-    generate::table_cell_xml,
+    generate::{table_cell_xml, RevisionContext},
     table_layout::{element_parts, patch_child, replace_child, Parts},
     xml_utils::root,
 };
@@ -25,15 +25,20 @@ impl Rectangle {
         col: usize,
         widths: &[i64],
         content: Option<&Value>,
+        ctx: &mut RevisionContext,
     ) -> Result<Self, String> {
         let empty = json!({"paras":[""]});
         let cell = content.filter(|v| !v.is_null()).unwrap_or(&empty);
+        let span = cell["colSpan"].as_u64().unwrap_or(1) as usize;
+        if span == 0 || span > widths.len() - col || cell.get("vMerge").is_some() {
+            return Err("invalid inserted cell span. Use merge for vertical spans".into());
+        }
         Ok(Self {
             top: row,
             bottom: row + 1,
             left: col,
-            right: col + 1,
-            xml: table_cell_xml(cell, widths[col])?,
+            right: col + span,
+            xml: table_cell_xml(cell, widths[col], ctx)?,
             continuations: vec![],
         })
     }
@@ -73,7 +78,12 @@ impl Rectangle {
         }
         true
     }
-    fn materialize(&self, index: usize, widths: &[i64]) -> Result<String, String> {
+    fn materialize(
+        &self,
+        index: usize,
+        widths: &[i64],
+        ctx: &mut RevisionContext,
+    ) -> Result<String, String> {
         let width = widths[self.left..self.right]
             .iter()
             .try_fold(0i64, |sum, w| sum.checked_add(*w))
@@ -84,7 +94,7 @@ impl Rectangle {
         } else if let Some(Some(s)) = self.continuations.get(index - self.top - 1) {
             s.clone()
         } else {
-            table_cell_xml(&json!({"paras":[""]}), width)?
+            table_cell_xml(&json!({"paras":[""]}), width, ctx)?
         };
         patch_child(&cell, "w:tc", "w:tcPr", |props| {
             let mut p = element_parts(props, "w:tcPr")?;
@@ -113,7 +123,11 @@ fn coordinate(op: &Value, key: &str) -> Result<usize, String> {
         .and_then(|v| usize::try_from(v).ok())
         .ok_or_else(|| format!("invalid {key}"))
 }
-pub fn reshape_table(xml: &str, operations: &[Value]) -> Result<String, String> {
+pub(super) fn reshape_table(
+    xml: &str,
+    operations: &[Value],
+    ctx: &mut RevisionContext,
+) -> Result<String, String> {
     let mut table = element_parts(xml, "w:tbl")?;
     let raw = table
         .children
@@ -247,7 +261,16 @@ pub fn reshape_table(xml: &str, operations: &[Value]) -> Result<String, String> 
                             );
                         }
                     } else {
-                        rects.push(Rectangle::blank(r, c, &widths, cells.get(offset))?)
+                        let cell = Rectangle::blank(r, c, &widths, cells.get(offset), ctx)?;
+                        if cell.right > c + 1
+                            && (!row_axis
+                                || rects.iter().any(|e| {
+                                    e.top <= r && r < e.bottom && e.left < cell.right && e.right > c
+                                }))
+                        {
+                            return Err("inserted cell span overlaps another cell".into());
+                        }
+                        rects.push(cell);
                     }
                 }
             }
@@ -313,7 +336,7 @@ pub fn reshape_table(xml: &str, operations: &[Value]) -> Result<String, String> 
             for y in r.top..r.bottom {
                 for x in r.left..r.right {
                     if (y, x) != (r.top, r.left) {
-                        rects.push(Rectangle::blank(y, x, &widths, None)?)
+                        rects.push(Rectangle::blank(y, x, &widths, None, ctx)?)
                     }
                 }
             }
@@ -336,7 +359,7 @@ pub fn reshape_table(xml: &str, operations: &[Value]) -> Result<String, String> 
     for (i, mut row) in rows.into_iter().enumerate() {
         for r in rects.iter().filter(|r| r.top <= i && i < r.bottom) {
             row.children
-                .push(("w:tc".into(), r.materialize(i, &widths)?))
+                .push(("w:tc".into(), r.materialize(i, &widths, ctx)?))
         }
         table.children.push(("w:tr".into(), row.join()))
     }

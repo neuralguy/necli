@@ -58,6 +58,9 @@ fn plain_text(n: &XNode) -> String {
 #[derive(Default)]
 struct Context {
     parts: Parts,
+    lean: bool,
+    media: bool,
+    raw: bool,
     rels: Maps,
     styles: Maps,
     numbering: Maps,
@@ -212,6 +215,7 @@ fn build_run(n: &XNode, link: Option<&JsonMap>, theme: Option<&JsonMap>) -> Opti
             p.val("w:rStyle")
                 .filter(|s| !matches!(*s, "Hyperlink" | "")),
         );
+        run.hidden = p.prop("w:vanish");
         run.bold = p.prop("w:b");
         run.italic = p.prop("w:i");
         run.underline = p.prop("w:u");
@@ -275,6 +279,7 @@ fn simple_instr(s: &str) -> bool {
 }
 #[derive(Clone, Default)]
 struct Revision {
+    movement: Option<String>,
     ins: Option<RevisionInfo>,
     del: Option<RevisionInfo>,
 }
@@ -294,6 +299,7 @@ impl RunReader<'_> {
         run.comment_ids = some(self.active.iter().cloned().collect());
         run.ins = rev.ins.clone();
         run.del_ = rev.del.clone();
+        run.move_revision = rev.movement.clone();
         self.runs.push(run)
     }
     fn finish_field(&mut self, rev: &Revision) {
@@ -397,27 +403,43 @@ impl RunReader<'_> {
             );
             return;
         }
-        for kind in ["footnote", "endnote"] {
-            if let Some(id) = n
-                .child(&format!("w:{kind}Reference"))
-                .and_then(|c| c.attr("w:id"))
-                .filter(|s| !s.is_empty())
-            {
-                let text = self
-                    .ctx
-                    .note_numbers
-                    .get(&format!("{kind}:{id}"))
-                    .map_or_else(|| "*".into(), ToString::to_string);
-                self.push(
-                    Run {
-                        text,
-                        note_ref: Some(obj!("kind":kind,"id":id)),
-                        ..Default::default()
-                    },
-                    rev,
-                );
-                return;
+        if n.child("w:footnoteReference").is_some() || n.child("w:endnoteReference").is_some() {
+            let mut segment = XNode::default();
+            segment.children.extend(n.child("w:rPr").cloned());
+            let props = segment.children.len();
+            for token in n.tags().filter(|t| t.name != "w:rPr") {
+                let kind = match token.name.as_str() {
+                    "w:footnoteReference" => "footnote",
+                    "w:endnoteReference" => "endnote",
+                    _ => {
+                        segment.children.push(token.clone());
+                        continue;
+                    }
+                };
+                if let Some(run) = build_run(&segment, link, self.ctx.theme_colors.as_ref()) {
+                    self.push(run, rev);
+                }
+                segment.children.truncate(props);
+                if let Some(id) = token.attr("w:id") {
+                    let text = self
+                        .ctx
+                        .note_numbers
+                        .get(&format!("{kind}:{id}"))
+                        .map_or_else(|| "*".into(), ToString::to_string);
+                    self.push(
+                        Run {
+                            text,
+                            note_ref: Some(obj!("kind":kind,"id":id)),
+                            ..Default::default()
+                        },
+                        rev,
+                    );
+                }
             }
+            if let Some(run) = build_run(&segment, link, self.ctx.theme_colors.as_ref()) {
+                self.push(run, rev);
+            }
+            return;
         }
         if let Some(r) = built {
             self.push(r, rev)
@@ -442,6 +464,12 @@ impl RunReader<'_> {
                         id: string(n.attr("w:id")),
                     };
                     let mut next = rev.clone();
+                    if n.name == "w:moveFrom" {
+                        next.movement = Some("from".into());
+                    }
+                    if n.name == "w:moveTo" {
+                        next.movement = Some("to".into());
+                    }
                     if matches!(n.name.as_str(), "w:ins" | "w:moveTo") {
                         next.ins = Some(info)
                     } else {
@@ -452,7 +480,7 @@ impl RunReader<'_> {
                 "w:r" => self.handle_run(n, link, rev),
                 "m:oMath" => self.push(
                     Run {
-                        text: n.all("m:t").iter().map(|c| c.text()).collect(),
+                        text: math_preview(n),
                         math: Some(obj!("omml":n.raw(self.xml))),
                         ..Default::default()
                     },
@@ -555,35 +583,39 @@ fn build_text_paragraph(mut block: Block, n: &XNode, xml: &str, ctx: &Context) -
         if p.start == n.open_end {
             block.raw_p_pr = Some(p.raw(xml).into())
         }
-        if let Some(num) = p.child("w:numPr") {
-            if let Some(id) = num.val("w:numId").filter(|s| !s.is_empty()) {
-                let level = num
-                    .val("w:ilvl")
-                    .and_then(|s| s.parse::<i64>().ok())
-                    .unwrap_or(0);
-                let kind = ctx
-                    .numbering
-                    .get(id)
-                    .map(|m| {
-                        let levels = &m["levels"];
-                        let fmt = levels.get(level.to_string()).unwrap_or(&levels["0"]);
-                        if fmt["numFmt"] == "bullet" {
-                            "bullet"
-                        } else {
-                            "ordered"
-                        }
-                    })
-                    .unwrap_or("bullet");
-                block.r#type = "listItem".into();
-                block.list = Some(obj!("kind":kind,"numId":id,"ilvl":level));
-                return block;
-            }
+        let style = block.style_id.as_ref().and_then(|id| ctx.styles.get(id));
+        let num_id = p
+            .val("w:numPr/w:numId")
+            .or_else(|| style?.get("numId")?.as_str());
+        if let Some(id) = num_id.filter(|s| !s.is_empty() && *s != "0") {
+            let level = p
+                .val("w:numPr/w:ilvl")
+                .or_else(|| style?.get("ilvl")?.as_str())
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0);
+            let kind = ctx
+                .numbering
+                .get(id)
+                .map(|m| {
+                    let levels = &m["levels"];
+                    let fmt = levels.get(level.to_string()).unwrap_or(&levels["0"]);
+                    if fmt["numFmt"] == "bullet" {
+                        "bullet"
+                    } else {
+                        "ordered"
+                    }
+                })
+                .unwrap_or("bullet");
+            block.r#type = "listItem".into();
+            block.list = Some(obj!("kind":kind,"numId":id,"ilvl":level));
+            return block;
         }
-        if let Some(level) = block
-            .style_id
-            .as_ref()
-            .and_then(|id| ctx.styles.get(id))
-            .and_then(|m| m["headingLevel"].as_i64())
+        if let Some(level) = p
+            .val("w:outlineLvl")
+            .and_then(|v| v.parse::<i64>().ok())
+            .and_then(|v| v.checked_add(1))
+            .or_else(|| style?.get("headingLevel")?.as_i64())
+            .filter(|v| (1..=9).contains(v))
         {
             block.r#type = "heading".into();
             block.level = Some(level)
@@ -619,6 +651,50 @@ fn cell_margins(n: &XNode) -> JsonMap {
 fn insert_nonempty(m: &mut JsonMap, k: &str, v: JsonMap) {
     if !v.is_empty() {
         m.insert(k.into(), Value::Object(v));
+    }
+}
+fn math_preview(n: &XNode) -> String {
+    let part = |name| n.child(name).map(math_preview).unwrap_or_default();
+    match n.name.as_str() {
+        "m:t" => n.text(),
+        "m:f" => format!("({})/({})", part("m:num"), part("m:den")),
+        "m:sSup" => format!("{}^({})", part("m:e"), part("m:sup")),
+        "m:sSub" => format!("{}_({})", part("m:e"), part("m:sub")),
+        "m:sSubSup" => format!("{}_({})^({})", part("m:e"), part("m:sub"), part("m:sup")),
+        "m:rad" if part("m:deg").is_empty() => format!("√({})", part("m:e")),
+        "m:rad" => format!("root({}, {})", part("m:deg"), part("m:e")),
+        "m:d" => format!(
+            "{}{}{}",
+            n.path("m:dPr/m:begChr")
+                .and_then(|v| v.attr("m:val"))
+                .unwrap_or("("),
+            part("m:e"),
+            n.path("m:dPr/m:endChr")
+                .and_then(|v| v.attr("m:val"))
+                .unwrap_or(")")
+        ),
+        "m:nary" => format!(
+            "{}_({})^({}) {}",
+            n.path("m:naryPr/m:chr")
+                .and_then(|v| v.attr("m:val"))
+                .unwrap_or("∫"),
+            part("m:sub"),
+            part("m:sup"),
+            part("m:e")
+        ),
+        "m:mr" => n
+            .named("m:e")
+            .map(math_preview)
+            .collect::<Vec<_>>()
+            .join(", "),
+        "m:m" => format!(
+            "[{}]",
+            n.named("m:mr")
+                .map(math_preview)
+                .collect::<Vec<_>>()
+                .join("; ")
+        ),
+        _ => n.tags().map(math_preview).collect(),
     }
 }
 fn extract_cell(tc: &XNode) -> Value {
@@ -660,9 +736,22 @@ fn extract_cell(tc: &XNode) -> Value {
             insert_nonempty(&mut cell, "margins", cell_margins(m))
         }
     }
+    let nested = x::children_through_sdt(tc, "w:tbl")
+        .into_iter()
+        .filter_map(extract_table)
+        .collect::<Vec<_>>();
+    if !nested.is_empty() {
+        cell.insert("nestedTables".into(), Value::Array(nested));
+    }
     let mut paras = Vec::new();
     for p in x::children_through_sdt(tc, "w:p") {
-        let text = p.text();
+        let text = visible_text(p);
+        if ["w:ins", "w:del", "w:moveFrom", "w:moveTo"]
+            .iter()
+            .any(|name| p.deep(name).is_some())
+        {
+            cell.insert("hasRevisions".into(), json!(true));
+        }
         let fmt = p.child("w:pPr").and_then(extract_para_format);
         if let Some(align @ ("left" | "center" | "right" | "justify")) =
             fmt.as_ref().and_then(|f| f.align.as_deref())
@@ -823,10 +912,12 @@ fn media_data_url(ctx: &Context, rid: &str, ink: bool) -> Option<String> {
         "jpg" | "jpeg" => "jpeg",
         "tif" | "tiff" => "tiff",
         "svg" => "svg+xml",
-        "emf" | "wmf" if ink => &ext,
-        "png" | "gif" | "bmp" | "webp" => &ext,
+        "emf" | "wmf" | "png" | "gif" | "bmp" | "webp" => &ext,
         _ => return None,
     };
+    if ctx.lean && !ctx.media {
+        return Some(String::new());
+    }
     Some(format!(
         "data:image/{mime};base64,{}",
         STANDARD.encode(bytes)
@@ -908,7 +999,7 @@ fn build_block(i: usize, node: &XNode, xml: &str, ctx: &mut Context) -> Block {
     let mut b = Block {
         id: format!("b{i}"),
         docx_index: Some(i as i64),
-        original_xml: Some(raw.to_owned()),
+        original_xml: (!ctx.lean || ctx.raw || node.name == "w:sectPr").then(|| raw.to_owned()),
         ..Default::default()
     };
     match node.name.as_str() {
@@ -958,7 +1049,18 @@ fn build_block(i: usize, node: &XNode, xml: &str, ctx: &mut Context) -> Block {
     if n.deep("w:sectPr").is_some() {
         return passthrough(b, "Section break paragraph", Some(plain_text(n)));
     }
-    let drawing = n.deep("w:drawing").is_some();
+    let count = n.all_except("w:drawing", &["w:txbxContent"]).len();
+    let drawing = count != 0;
+    if count > 1
+        || (drawing
+            && !n
+                .all_except("w:t", &["w:drawing"])
+                .iter()
+                .all(|t| t.text().trim().is_empty()))
+    {
+        b.drawing_count = Some(count);
+        return passthrough(b, "Mixed drawing paragraph", Some(visible_text(n)));
+    }
     let chart = n.deep("c:chart");
     if drawing && chart.is_none() {
         if let Some(url) = n
@@ -968,7 +1070,7 @@ fn build_block(i: usize, node: &XNode, xml: &str, ctx: &mut Context) -> Block {
         {
             b.r#type = "image".into();
             b.label = Some("Image".into());
-            b.image_data_url = Some(url);
+            b.image_data_url = (!ctx.lean || ctx.media).then_some(url);
             image_meta(&mut b, n);
             return b;
         }
@@ -996,7 +1098,7 @@ fn build_block(i: usize, node: &XNode, xml: &str, ctx: &mut Context) -> Block {
         } else {
             "TOC entry".into()
         };
-        if label == "Field" && toc.is_some() {
+        if toc.is_some() && label != "Auto TOC" {
             label = "TOC entry".into()
         }
         b.field_display = field_display(n, toc);
@@ -1022,7 +1124,11 @@ fn build_block(i: usize, node: &XNode, xml: &str, ctx: &mut Context) -> Block {
             fd.insert("omml".into(), json!(omml));
         }
         b.formula_display = Some(fd);
-        return passthrough(b, "Equation", Some(tokens.concat()));
+        return passthrough(
+            b,
+            "Equation",
+            Some(n.all("m:oMath").iter().map(|m| math_preview(m)).collect()),
+        );
     }
     if n.deep("w:object").is_some() || n.deep("w:pict").is_some() {
         return passthrough(b, "Embedded object", Some(plain_text(n)));
@@ -1050,7 +1156,12 @@ fn build_block(i: usize, node: &XNode, xml: &str, ctx: &mut Context) -> Block {
                         if let Some(h) = meta.image_height_px {
                             cd.insert("heightPx".into(), json!(h));
                         }
-                        ctx.chart_parts.insert(path, json!(data));
+                        if !ctx.lean {
+                            ctx.chart_parts.insert(path, json!(data));
+                        }
+                        if ctx.lean && !ctx.raw {
+                            cd.remove("originalXml");
+                        }
                         b.chart_display = Some(cd)
                     }
                 }
@@ -1129,7 +1240,7 @@ fn append_blocks(
                 if multi {
                     elements.push(json!({"name":c.name,"start":c.start,"end":c.end,"sdtBeforeXml":&xml[last..c.start]}))
                 } else {
-                    b.original_xml = Some(n.raw(xml).into());
+                    b.original_xml = (!ctx.lean || ctx.raw).then(|| n.raw(xml).into());
                     elements.push(json!({"name":n.name,"start":n.start,"end":n.end}))
                 }
                 if b.label.is_none() {
@@ -1214,6 +1325,11 @@ pub fn parse_styles(xml: &str) -> (Maps, Option<JsonMap>) {
             None
         };
         let mut info = obj!("styleId":id,"name":name,"type":kind,"headingLevel":level);
+        for k in ["numId", "ilvl"] {
+            if let Some(value) = s.val(&format!("w:pPr/w:numPr/w:{k}")) {
+                info.insert(k.into(), json!(value));
+            }
+        }
         for k in ["semiHidden", "qFormat"] {
             if s.prop(&format!("w:{k}")) {
                 info.insert(k.into(), json!(true));
@@ -1229,10 +1345,12 @@ pub fn parse_styles(xml: &str) -> (Maps, Option<JsonMap>) {
         let mut seen = HashSet::new();
         while seen.insert(cur) {
             let Some(info) = styles.get(cur) else { break };
-            if let Some(l) = info["headingLevel"].as_i64() {
-                styles[&id].insert("headingLevel".into(), json!(l));
-                break;
-            }
+            let inherited = ["headingLevel", "numId", "ilvl"]
+                .into_iter()
+                .filter(|key| styles[&id].get(*key).is_none_or(Value::is_null))
+                .filter_map(|key| Some((key.to_owned(), info.get(key)?.clone())))
+                .collect::<Vec<_>>();
+            styles[&id].extend(inherited);
             if let Some(next) = parents.get(cur) {
                 cur = next
             } else {
@@ -1285,13 +1403,17 @@ fn parse_numbering(parts: &Parts) -> Maps {
     }
     defs
 }
-fn visible_text(n: &XNode) -> String {
+pub(super) fn visible_text(n: &XNode) -> String {
     n.tags()
         .map(|c| match c.name.as_str() {
             "w:t" => c.text(),
             "w:tab" => "\t".into(),
             "w:br" | "w:cr" => "\n".into(),
-            "w:del" | "w:instrText" => String::new(),
+            "w:del" | "w:moveFrom" | "w:instrText" | "w:pPr" | "w:rPr" | "mc:Fallback" => {
+                String::new()
+            }
+            "w:r" if c.child("w:rPr").is_some_and(|p| p.prop("w:vanish")) => String::new(),
+            "m:oMath" => math_preview(c),
             _ => visible_text(c),
         })
         .collect()
@@ -1389,22 +1511,44 @@ fn read_hf_part(
     Some((text, has_page, watermark))
 }
 pub fn parse_docx(data: &[u8]) -> Result<ParsedDoc, String> {
-    let (parts, _) = read_parts(data, false).map_err(|e| {
+    parse_package(data, false, true, true, false)
+}
+pub fn inspect_docx(data: &[u8], raw: bool, media: bool) -> Result<ParsedDoc, String> {
+    parse_package(data, true, raw, media, false)
+}
+pub fn validate_docx(data: &[u8]) -> Result<ParsedDoc, String> {
+    parse_package(data, true, false, false, true)
+}
+fn parse_package(
+    data: &[u8],
+    lean: bool,
+    raw: bool,
+    media: bool,
+    validate: bool,
+) -> Result<ParsedDoc, String> {
+    let (mut parts, _) = read_parts(data, false).map_err(|e| {
         if e == "File is not a zip file" {
             "not a docx: invalid ZIP archive".into()
         } else {
             e
         }
     })?;
-    let xml = part(&parts, "word/document.xml")
-        .ok_or("not a docx: missing word/document.xml")?
-        .to_owned();
+    super::package::normalize_xml(&mut parts)?;
+    if validate {
+        super::package::validate(&parts)?;
+    }
+    let xml = String::from_utf8(
+        parts
+            .shift_remove("word/document.xml")
+            .ok_or("not a docx: missing word/document.xml")?,
+    )
+    .map_err(|e| e.to_string())?;
     roxmltree::Document::parse(&xml).map_err(|e| e.to_string())?;
     let doc = x::root(&xml)?;
     let body = doc
         .deep("w:body")
         .ok_or("document.xml has no <w:body> element")?;
-    let scan = super::scan::scan_node(body);
+    let scan = (!lean).then(|| super::scan::scan_node(body));
     let theme_xml = part(&parts, theme::THEME_PART_PATH);
     let theme_colors = theme_xml.and_then(theme::read_theme_colors);
     let theme_fonts = theme_xml.and_then(theme::read_theme_fonts);
@@ -1436,10 +1580,21 @@ pub fn parse_docx(data: &[u8]) -> Result<ParsedDoc, String> {
             .transpose()
             .map(Option::unwrap_or_default)
     };
-    let footnotes = notes("footnote")?;
-    let endnotes = notes("endnote")?;
+    let mut footnotes = notes("footnote")?;
+    let mut endnotes = notes("endnote")?;
     let mut note_numbers = HashMap::new();
-    for (kind, notes) in [("footnote", &footnotes), ("endnote", &endnotes)] {
+    for (kind, notes) in [("footnote", &mut footnotes), ("endnote", &mut endnotes)] {
+        let mut order = HashMap::new();
+        for anchor in body.all_except(
+            &format!("w:{kind}Reference"),
+            &["w:del", "w:moveFrom", "mc:Fallback"],
+        ) {
+            if let Some(id) = anchor.attr("w:id") {
+                let num = order.len() + 1;
+                order.entry(id).or_insert(num);
+            }
+        }
+        notes.sort_by_key(|note| order.get(note.id.as_str()).copied().unwrap_or(usize::MAX));
         for (i, n) in notes.iter().enumerate() {
             note_numbers.insert(format!("{kind}:{}", n.id), i + 1);
         }
@@ -1454,6 +1609,9 @@ pub fn parse_docx(data: &[u8]) -> Result<ParsedDoc, String> {
         .unwrap_or_default();
     let mut ctx = Context {
         parts,
+        lean,
+        media,
+        raw,
         styles,
         rels,
         numbering,
@@ -1492,7 +1650,20 @@ pub fn parse_docx(data: &[u8]) -> Result<ParsedDoc, String> {
     let footer = read_hf_part(&ctx, references.get("footer"), "footer");
     let mut inks = vec![];
     for b in &blocks {
-        for mut ink in super::ink::find_ink_runs(b.original_xml.as_deref().unwrap_or("")) {
+        let i = b.docx_index.unwrap_or_default() as usize;
+        let raw_xml = b
+            .original_xml
+            .as_deref()
+            .or_else(|| {
+                xml.get(
+                    elements[i]["start"].as_u64()? as usize..elements[i]["end"].as_u64()? as usize,
+                )
+            })
+            .unwrap_or("");
+        if !raw_xml.contains("necli-ink") {
+            continue;
+        }
+        for mut ink in super::ink::find_ink_runs(raw_xml) {
             let url = ink
                 .get("embedRId")
                 .and_then(Value::as_str)
@@ -1523,10 +1694,24 @@ pub fn parse_docx(data: &[u8]) -> Result<ParsedDoc, String> {
         header_text: header.map(|v| v.0),
         footer_has_page_number: footer.as_ref().is_some_and(|v| v.1),
         footer_text: footer.map(|v| v.0),
-        title_pg: re!(r"<w:titlePg\s*/>").is_match(&xml),
+        title_pg: body.child("w:sectPr").is_some_and(|s| s.prop("w:titlePg")),
         even_and_odd_headers,
-        // Binary package kept losslessly as base64 in Rust's JSON-safe metadata.
-        internal: obj!("originalBytes":STANDARD.encode(data),"documentXml":xml,"bodyInnerStart":scan.inner_start,"bodyInnerEnd":scan.inner_end),
-        extras: obj!("elements":elements,"chartParts":ctx.chart_parts,"sectionReferences":section_refs),
+        internal: if let Some(scan) = scan {
+            let mut internal =
+                obj!("bodyInnerStart":scan.inner_start,"bodyInnerEnd":scan.inner_end);
+            internal.insert("originalBytes".into(), Value::String(STANDARD.encode(data)));
+            internal.insert("documentXml".into(), Value::String(xml));
+            internal
+        } else {
+            JsonMap::new()
+        },
+        extras: if lean {
+            obj!("sectionReferences":section_refs)
+        } else {
+            let mut extras = obj!("sectionReferences":section_refs);
+            extras.insert("elements".into(), Value::Array(elements));
+            extras.insert("chartParts".into(), Value::Object(ctx.chart_parts));
+            extras
+        },
     })
 }

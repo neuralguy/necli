@@ -216,9 +216,8 @@ struct Connection {
     reply_tasks: Mutex<JoinSet<()>>,
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
-    opened: AsyncMutex<HashMap<PathBuf, i64>>,
-    diagnostics: Mutex<HashMap<String, Vec<Value>>>,
-    diag_events: Mutex<HashMap<String, watch::Sender<u64>>>,
+    opened: AsyncMutex<HashMap<String, i64>>,
+    diag_events: Mutex<HashMap<String, watch::Sender<Vec<Value>>>>,
 }
 impl Connection {
     async fn _start_async(server: &LSPServer) -> Result<Arc<Self>, String> {
@@ -278,7 +277,6 @@ impl Connection {
             next_id: AtomicU64::new(1),
             pending: Default::default(),
             opened: Default::default(),
-            diagnostics: Default::default(),
             diag_events: Default::default(),
         });
         *connection.reader.lock() = Some(tokio::spawn(Self::_reader_loop(
@@ -288,7 +286,7 @@ impl Connection {
         let uri = _uri_for_path(root)?;
         let params = json!({
             "processId":std::process::id(),"rootUri":uri,"rootPath":root,
-            "capabilities":{"textDocument":{"synchronization":{"didSave":true}},"workspace":{"workspaceFolders":true}},
+            "capabilities":{"textDocument":{"synchronization":{"didSave":true},"publishDiagnostics":{}},"workspace":{"workspaceFolders":true}},
             "workspaceFolders":[{"uri":uri,"name":root.file_name().unwrap_or_default().to_string_lossy()}],
             "clientInfo":{"name":"necli-api","version":"1.0"},
             "initializationOptions":server.config.get("initialization_options").filter(|v|truthy(v)).cloned().unwrap_or_else(||json!({}))
@@ -360,6 +358,7 @@ impl Connection {
         }
     }
     fn reader_stopped(&self) {
+        self.diag_events.lock().clear();
         for (_, reply) in self.pending.lock().drain() {
             let _ = reply.send(Err(format!(
                 "ConnectionError: LSP server '{}' reader stopped",
@@ -389,13 +388,11 @@ impl Connection {
         if msg["method"] == "textDocument/publishDiagnostics" {
             let params = &msg["params"];
             let uri = params["uri"].as_str().unwrap_or_default();
-            let diagnostics = params["diagnostics"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            self.diagnostics.lock().insert(uri.into(), diagnostics);
-            if let Some(event) = self.diag_events.lock().get(uri) {
-                event.send_modify(|n| *n = n.wrapping_add(1));
+            if let (Some(event), Some(issues)) = (
+                self.diag_events.lock().get(uri),
+                params["diagnostics"].as_array(),
+            ) {
+                event.send_replace(issues.clone());
             }
         }
     }
@@ -450,33 +447,17 @@ impl Connection {
         self._send(json!({"jsonrpc":"2.0","method":method,"params":params}))
             .await
     }
-    async fn _ensure_open(&self, file_path: &Path) -> Result<(), String> {
-        let path = resolve_non_strict(file_path).map_err(|e| e.to_string())?;
-        let mut opened = self.opened.lock().await;
-        if opened.contains_key(&path) {
-            return Ok(());
-        }
-        let bytes =
-            fs::read(file_path).map_err(|e| format!("cannot read {}: {e}", file_path.display()))?;
+    async fn diagnostics(&self, path: &Path) -> Result<Vec<Value>, String> {
+        let uri = _uri_for_path(path)?;
+        let bytes = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let text = String::from_utf8_lossy(&bytes)
             .replace("\r\n", "\n")
             .replace('\r', "\n");
-        opened.insert(path, 1);
-        self._notify("textDocument/didOpen",json!({
-            "textDocument":{"uri":_uri_for_path(file_path)?,"languageId":_lang_id_for_path(file_path),"version":1,"text":text}
-        })).await
-    }
-    async fn _action_async(&self, path: &Path, action: &str) -> Result<String, String> {
-        self._ensure_open(path).await?;
-        if action != "diagnostics" {
-            return Err(format!("ValueError: unknown action {action}"));
-        }
-        let uri = _uri_for_path(path)?;
         let mut waiter = self
             .diag_events
             .lock()
             .entry(uri.clone())
-            .or_insert_with(|| watch::channel(0).0)
+            .or_insert_with(|| watch::channel(Vec::new()).0)
             .subscribe();
         struct Waiter<'a>(&'a Connection, &'a str);
         impl Drop for Waiter<'_> {
@@ -488,24 +469,32 @@ impl Connection {
             }
         }
         let _waiter = Waiter(self, &uri);
-        let resolved = resolve_non_strict(path).map_err(|e| e.to_string())?;
         {
             let mut opened = self.opened.lock().await;
-            if opened.contains_key(&resolved) {
-                self._notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))
-                    .await?;
-                opened.remove(&resolved);
+            let version = opened.get(&uri).copied().unwrap_or_default() + 1;
+            if version == 1 {
+                self._notify(
+                    "textDocument/didOpen",
+                    json!({"textDocument":{
+                        "uri":uri, "languageId":_lang_id_for_path(path), "version":version, "text":text
+                    }}),
+                )
+                .await?;
+            } else {
+                self._notify(
+                    "textDocument/didChange",
+                    json!({"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]}),
+                )
+                .await?;
             }
+            opened.insert(uri.clone(), version);
         }
-        self._ensure_open(path).await?;
-        let _ = tokio::time::timeout(Duration::from_secs(4), waiter.changed()).await;
-        let diagnostics = self
-            .diagnostics
-            .lock()
-            .get(&uri)
-            .cloned()
-            .unwrap_or_default();
-        Ok(_format_diagnostics(&diagnostics, path))
+        tokio::time::timeout(Duration::from_secs(10), waiter.changed())
+            .await
+            .map_err(|_| "TimeoutError: language server did not publish diagnostics")?
+            .map_err(|_| "ConnectionError: language server stopped before sending diagnostics")?;
+        let issues = waiter.borrow().clone();
+        Ok(issues)
     }
 
     async fn _shutdown_async(&self) {
@@ -684,6 +673,15 @@ impl LSPManager {
             .unwrap_or("failed to start");
         format!("LSP server '{id}' could not start ({error}).{fallback}")
     }
+    pub fn diagnostics(&self, server: &LSPServer, path: &Path) -> Result<Vec<Value>, String> {
+        let connection = server
+            .connection
+            .clone()
+            .ok_or("LSP server has no connection")?;
+        let target = path.to_owned();
+        self.runtime
+            ._submit(async move { connection.diagnostics(&target).await }, 20.0)
+    }
     pub fn _run_action(
         &self,
         file_path_str: &str,
@@ -701,16 +699,17 @@ impl LSPManager {
         let Some(server) = self._ensure_server(&path) else {
             return Ok(error_result(action, self._unavailable_reason(&path)));
         };
-        let connection = server.connection.ok_or("LSP server has no connection")?;
-        let (target, operation) = (path.clone(), action.to_string());
-        match self.runtime._submit(
-            async move { connection._action_async(&target, &operation).await },
-            20.0,
-        ) {
-            Ok(output) => Ok(ToolResult {
+        if action != "diagnostics" {
+            return Ok(error_result(
+                action,
+                format!("LSP {action} failed: ValueError: unknown action {action}"),
+            ));
+        }
+        match self.diagnostics(&server, &path) {
+            Ok(issues) => Ok(ToolResult {
                 name: format!("lsp_{action}"),
                 status: "ok".into(),
-                output,
+                output: _format_diagnostics(&issues, &path),
                 command: format!(
                     "{} {action} {}:{line}:{character}",
                     server.id,

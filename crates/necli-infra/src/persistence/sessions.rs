@@ -736,7 +736,7 @@ fn _read_summary_from_history(directory: &Path, repo: &JsonSessionRepository) ->
         "working_dir":text(&data["working_dir"]),"created_at":created,"created":label(created),
         "updated_at":updated,"updated":label(updated),"messages":count,"tokens":tokens,
         "cumulative_tokens":cumulative,
-        "cost":0.0,"models":models,"last_model":models.last().copied().unwrap_or_default(),
+        "cost":0.0,"cost_known":false,"models":models,"last_model":models.last().copied().unwrap_or_default(),
     }))
 }
 fn summary_timestamp(value: Option<&Value>, default: f64, legacy: bool) -> Result<f64> {
@@ -795,14 +795,18 @@ fn _summary_row(
     } + cost_delta;
     let total = summary_tokens(data, "total_tokens")?;
     let cumulative = cumulative_tokens(data, total, input_delta, output_delta)?;
-    Ok(json!({
+    let mut row = json!({
         "id":name(directory),"title":data.get("title").map(value_text).unwrap_or_default(),"working_dir":text(&data["working_dir"]),
         "created_at":created,"created":data.get("created").cloned().unwrap_or_else(||json!(format_local(created,true))),
         "updated_at":updated,"updated":data.get("updated").cloned().unwrap_or_else(||json!(format_local(updated,true))),
         "messages":number(&data["messages"]),"tokens":data.get("context_tokens").map(number).unwrap_or(total),
         "cumulative_tokens":cumulative,
         "cost":format!("{cost:.8}").parse::<f64>().unwrap_or(cost),"models":arr(&data["models"]),"last_model":text(&data["last_model"]),
-    }))
+    });
+    if data["cost_known"] == false || data["total_cost"].is_null() {
+        row["cost_known"] = false.into();
+    }
+    Ok(row)
 }
 fn _read_summary(
     directory: &Path,
@@ -1355,6 +1359,23 @@ mod tests {
     }
 
     #[test]
+    fn session_rows_distinguish_zero_cost_from_missing_rates() -> Result<()> {
+        let directory = Path::new("session");
+        let mut data = json!({"total_cost":0.0, "total_tokens":100,"subagent_input_tokens":30});
+        let row = _summary_row(directory, &data, 2, 1, 0.)?;
+        assert_eq!(row["cumulative_tokens"], 133);
+        assert_eq!(row["cost"], 0.);
+        assert!(row.get("cost_known").is_none());
+        data["cost_known"] = false.into();
+        let row = _summary_row(directory, &data, 2, 1, 0.02)?;
+        assert_eq!(row["cost"], 0.02);
+        assert_eq!(row["cost_known"], false);
+        let legacy = _summary_row(directory, &json!({}), 0, 0, 0.)?;
+        assert_eq!(legacy["cost_known"], false);
+        Ok(())
+    }
+
+    #[test]
     fn picker_recovers_history_for_invalid_summary_fields() -> Result<()> {
         let (_tmp, repo, _) = fixture();
         let directory = repo.root.join("legacy");
@@ -1383,6 +1404,7 @@ mod tests {
             assert_eq!(rows.len(), 1, "{field}");
             assert_eq!(rows[0]["title"], "['Привет', 'мир']", "{field}");
             assert_eq!(rows[0]["tokens"], 91, "{field}");
+            assert_eq!(rows[0]["cost_known"], false, "{field}");
         }
         Ok(())
     }

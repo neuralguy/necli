@@ -38,6 +38,7 @@ use std::{error::Error, ffi::OsString, path::Path};
 /// the root group's implicit help when no command was supplied.
 #[derive(Debug)]
 pub(crate) struct CliMessage {
+    pub json: bool,
     pub code: i32,
     pub text: String,
 }
@@ -45,6 +46,7 @@ pub(crate) struct CliMessage {
 impl CliMessage {
     fn error(text: String) -> Self {
         Self {
+            json: false,
             code: 2,
             text: format!("Error: {text}"),
         }
@@ -235,7 +237,7 @@ impl Click<'_> {
         let frontend = self.cmd.get_name();
         let about = match frontend {
             "cli" => "Forward unchanged command options to the composed launcher",
-            "run" => "Run one prompt with a typed context supplied by composition",
+            "run" => "Run one prompt from arguments and redirected stdin. Reads until EOF.",
             "serve" => "Launch the composed HTTP server without consuming standard input",
             "tg" => "Run the Telegram frontend in the selected workspace",
             _ => "Run the AI coding agent",
@@ -267,11 +269,16 @@ impl Click<'_> {
             text.push_str("\n\nCommands:");
             text.push_str(&definitions(rows, width));
         }
-        CliMessage { code, text }
+        CliMessage {
+            code,
+            text,
+            json: false,
+        }
     }
 
     fn usage_error(&self, text: impl std::fmt::Display) -> CliMessage {
         CliMessage {
+            json: false,
             code: 2,
             text: format!(
                 "{}\nTry '{} --help' for help.\n\nError: {text}",
@@ -332,7 +339,10 @@ impl Click<'_> {
     fn parse(&self, inputs: &[OsString]) -> Result<Cli, CliMessage> {
         let mut flags = IndexMap::<&str, Option<String>>::new();
         let mut words = Vec::new();
-        let mut args = inputs.iter().map(|s| s.to_string_lossy()).peekable();
+        let takes_prompt = self.cmd.get_name() == "run";
+        let mut invalid = (takes_prompt && inputs.iter().any(|arg| arg.to_str().is_none()))
+            .then(|| self.usage_error("run arguments must be valid UTF-8"));
+        let mut args = inputs.iter().map(|s| s.to_string_lossy());
         while let Some(raw) = args.next() {
             if raw == "--" {
                 words.extend(args.map(|x| x.into_owned()));
@@ -362,23 +372,28 @@ impl Click<'_> {
                         arg.get_short() == spelling.chars().nth(1) && arg.get_long() != Some("help")
                     }
                 }) else {
-                    return Err(self.unknown(&spelling));
+                    invalid.get_or_insert_with(|| self.unknown(&spelling));
+                    break;
                 };
                 let key = arg.get_long().expect("public options have a long name");
                 if arg.get_action().takes_values() {
-                    let value = tail
+                    let Some(value) = tail
                         .map(str::to_owned)
                         .or_else(|| args.next().map(|s| s.into_owned()))
-                        .ok_or_else(|| {
+                    else {
+                        invalid.get_or_insert_with(|| {
                             CliMessage::error(format!("Option '{spelling}' requires an argument."))
-                        })?;
+                        });
+                        break;
+                    };
                     flags.insert(key, Some(value));
                     break;
                 }
                 if long && tail.is_some() {
-                    return Err(CliMessage::error(format!(
-                        "Option '{spelling}' does not take a value."
-                    )));
+                    invalid.get_or_insert_with(|| {
+                        CliMessage::error(format!("Option '{spelling}' does not take a value."))
+                    });
+                    break;
                 }
                 flags.insert(key, None);
                 if tail.is_none() {
@@ -386,36 +401,39 @@ impl Click<'_> {
                 }
             }
         }
+        let failure = |mut message: CliMessage| {
+            message.json =
+                takes_prompt && (flags.contains_key("json") || flags.contains_key("full-json"));
+            message
+        };
+        if let Some(message) = invalid {
+            return Err(failure(message));
+        }
         if flags.contains_key("help") {
             return Err(self.help(display_columns(), 0));
-        }
-        if flags.contains_key("api") && flags.contains_key("base-url") {
-            // As in the original, empty strings don't select an override.
-            flags.retain(|key, value| {
-                !matches!(*key, "api" | "base-url") || value.as_deref() != Some("")
-            });
         }
         let mut argv = vec!["necli".to_owned(), self.cmd.get_name().to_owned()];
         argv.extend(flags.iter().map(|(key, value)| match value {
             Some(val) => format!("--{key}={val}"),
             None => format!("--{key}"),
         }));
-        let takes_prompt = self.cmd.get_name() == "run";
         if takes_prompt && !words.is_empty() {
             argv.push("--".into());
             argv.append(&mut words);
         }
-        let parsed = Cli::try_parse_from(argv).map_err(|error| {
-            if error.kind() == clap::error::ErrorKind::ArgumentConflict {
-                if flags.contains_key("full-json") && flags.contains_key("json") {
-                    return self.usage_error("--json and --full-json are mutually exclusive");
+        let parsed = Cli::try_parse_from(argv)
+            .map_err(|error| {
+                if error.kind() == clap::error::ErrorKind::ArgumentConflict {
+                    if flags.contains_key("full-json") && flags.contains_key("json") {
+                        return self.usage_error("--json and --full-json are mutually exclusive");
+                    }
+                    if flags.contains_key("api") && flags.contains_key("base-url") {
+                        return self.usage_error("--api and --base-url are mutually exclusive");
+                    }
                 }
-                if flags.contains_key("api") && flags.contains_key("base-url") {
-                    return self.usage_error("--api and --base-url are mutually exclusive");
-                }
-            }
-            self.parse_error(error)
-        })?;
+                self.parse_error(error)
+            })
+            .map_err(failure)?;
         if !words.is_empty() {
             let plural = if words.len() == 1 { "" } else { "s" };
             return Err(self.usage_error(format!(
@@ -498,7 +516,7 @@ pub(crate) fn parse_cli(args: &[OsString]) -> Result<Cli, CliMessage> {
 use super::interfaces::{
     cli::commands::interactive::{interactive, InteractiveInvocation, InteractiveLauncher},
     headless::{
-        command::{read_stdin_if_piped, run_command, HeadlessRun},
+        command::{run_with_input, HeadlessRun},
         server::{serve_command, ServeInvocation},
     },
     telegram::command::{telegram_command, TelegramInvocation},
@@ -515,15 +533,6 @@ pub trait CliComposition {
 
 /// Forward parsed options unchanged to their respective command boundaries.
 pub async fn cli(parsed: Cli, composition: &dyn CliComposition, argv0: &str) -> i32 {
-    cli_with_input(parsed, composition, argv0, None).await
-}
-
-pub(crate) async fn cli_with_input(
-    parsed: Cli,
-    composition: &dyn CliComposition,
-    argv0: &str,
-    piped_input: Option<io::Result<String>>,
-) -> i32 {
     let result = match parsed.command {
         Command::Cli(options) => match composition.terminal() {
             Ok(launch) => {
@@ -539,29 +548,24 @@ pub(crate) async fn cli_with_input(
             Err(error) => Err(error),
         },
         Command::Run(options) => {
-            let stdin = match piped_input.unwrap_or_else(|| {
-                read_stdin_if_piped(options.prompt.iter().any(|s| !s.trim().is_empty()))
-            }) {
-                Ok(stdin) => stdin,
-                Err(error) => {
-                    eprintln!("error: {error}");
-                    return 2;
-                }
-            };
-            let output = run_command(
+            let mut progress_failed = false;
+            let output = run_with_input(
                 options,
-                &stdin,
+                None,
                 |options, key| composition.headless(options, key),
-                &mut |line| eprintln!("{line}"),
+                &mut |line| {
+                    if !progress_failed {
+                        progress_failed = writeln!(io::stderr().lock(), "{line}").is_err();
+                    }
+                },
             )
             .await;
-            if !output.stderr.is_empty() {
-                let _ = io::stderr().lock().write_all(output.stderr.as_bytes());
-            }
-            if !output.stdout.is_empty() {
-                let _ = io::stdout().lock().write_all(output.stdout.as_bytes());
-            }
-            return output.code;
+            let code = output.write();
+            return if progress_failed && code == 0 {
+                1
+            } else {
+                code
+            };
         }
         Command::Serve(mut options) => {
             if let Err(error) = options.validate() {
@@ -590,3 +594,5 @@ pub(crate) async fn cli_with_input(
         }
     }
 }
+
+

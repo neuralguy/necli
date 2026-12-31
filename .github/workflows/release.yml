@@ -11,20 +11,45 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      ide: ${{ steps.version.outputs.ide }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Run workspace tests
-        run: cargo test --locked --workspace --all-targets --jobs 1
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.7.12
+      - name: Prepare desktop build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev
+      - name: Test desktop interface
+        working-directory: crates/necli-ide/ui
+        shell: bash
+        run: |
+          deno eval --frozen 'import { highlight } from "./preferences.ts"; import { deepStrictEqual } from "node:assert"; deepStrictEqual(highlight("Editor settings", ["editor"]), ["", "Editor", " settings"]); deepStrictEqual(highlight("Editor", ["git"]), ["Editor"])'
+      - name: Test desktop runtime
+        run: cargo test --locked -p necli-ide --all-targets
+      - name: Run remaining workspace tests
+        if: runner.os == 'Linux'
+        run: cargo test --locked --workspace --exclude necli-ide --all-targets --jobs 1
+      - name: Test Windows binary updates
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p necli-infra --lib update::binary
       - name: Check release version
         id: version
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && runner.os == 'Linux'
         run: |
-          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "necli") | .version')
+          metadata=$(cargo metadata --locked --no-deps --format-version 1)
+          version=$(jq -er '.packages[] | select(.name == "necli") | .version' <<< "$metadata")
+          ide=$(jq -er '.packages[] | select(.name == "necli-ide") | .version' <<< "$metadata")
+          echo "ide=$ide" >> "$GITHUB_OUTPUT"
           test "$(grep -m1 '^## ' CHANGELOG.md | cut -d' ' -f2)" = "[$version]"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
@@ -37,23 +62,30 @@ jobs:
           - os: ubuntu-22.04
             asset: necli-linux-x86_64
             binary: necli
+            ide: necli-ide-${{ needs.test.outputs.ide }}-linux-x86_64
           - os: windows-latest
             asset: necli-windows-x86_64.exe
             binary: necli.exe
+            ide: necli-ide-${{ needs.test.outputs.ide }}-windows-x86_64.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test Windows binary updates
-        if: runner.os == 'Windows'
-        run: cargo test --locked -p necli-infra --lib update::binary
-      - run: cargo build --locked --release --bin necli
-      - name: Prepare executable
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.7.12
+      - name: Prepare desktop build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev
+      - run: cargo build --locked --release -p necli -p necli-ide --bin necli --bin necli-ide
+      - name: Prepare executables
         shell: bash
         run: |
           target/release/${{ matrix.binary }} --help
           mv target/release/${{ matrix.binary }} ${{ matrix.asset }}
+          binary='${{ matrix.binary }}'
+          mv "target/release/necli-ide${binary#necli}" '${{ matrix.ide }}'
       - name: Test Windows installer with the built executable
         if: runner.os == 'Windows'
         shell: powershell
@@ -74,7 +106,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          path: |
+            ${{ matrix.asset }}
+            ${{ matrix.ide }}
           if-no-files-found: error
 
   release:
@@ -90,10 +124,11 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Publish both binaries
+      - name: Publish CLI and desktop binaries
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.test.outputs.tag }}
+          IDE: ${{ needs.test.outputs.ide }}
         run: |
           previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
           if [[ -n "$previous" && "$previous" != "$TAG" ]]; then
@@ -116,4 +151,5 @@ jobs:
           fi
           awk '/^## / { if (++section == 2) exit; next } section == 1' CHANGELOG.md > notes.md
           gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md \
-            dist/necli-linux-x86_64 dist/necli-windows-x86_64.exe
+            dist/necli-linux-x86_64 dist/necli-windows-x86_64.exe \
+            "dist/necli-ide-$IDE-linux-x86_64" "dist/necli-ide-$IDE-windows-x86_64.exe"

@@ -15,7 +15,7 @@ use crate::{
         tools::tool_calls::tool_call_identity,
     },
     core::{
-        model_mapper::{value_text, truthy},
+        model_mapper::{truthy, value_text},
         models::{
             agent_events::{AgentNotice, StatusChanged, StatusRefreshRequested},
             background::BackgroundTaskNotification,
@@ -294,7 +294,7 @@ pub fn run_user_prompt_hooks(
     user_message: &str,
     ctx: &SharedContext,
     hooks: &dyn HookPort,
-) -> Option<String> {
+) -> Result<String, String> {
     catch_unwind(AssertUnwindSafe(|| {
         let outcome = hook(
             ctx,
@@ -311,7 +311,7 @@ pub fn run_user_prompt_hooks(
             if !reason.is_empty() {
                 sink.emit(
                     &StatusChanged {
-                        message: reason,
+                        message: reason.clone(),
                         level: "warning".into(),
                         ..Default::default()
                     }
@@ -327,13 +327,17 @@ pub fn run_user_prompt_hooks(
                     .into(),
                 )
             }
-            return None;
+            return Err(if reason.is_empty() {
+                "Blocked by UserPromptSubmit hook".into()
+            } else {
+                reason
+            });
         }
-        Some(text(&outcome, "context_text"))
+        Ok(text(&outcome, "context_text"))
     }))
     .unwrap_or_else(|_| {
         report(ctx, "WARNING", "hook.prompt.error", "Prompt hook failed");
-        Some(String::new())
+        Ok(String::new())
     })
 }
 pub fn fire_stop_hooks(

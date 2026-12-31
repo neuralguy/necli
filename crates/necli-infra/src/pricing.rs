@@ -45,10 +45,10 @@ impl FrontendModelStatistics {
     }
 }
 fn configured_pricing(model: &ModelConfigurationView) -> Option<(f64, f64)> {
-    let rates = (model.input_price, model.output_price);
-    // The configuration adapter materializes omitted prices as (0, 0).
-    // Only the catalog's known prices are evidence of an estimate.
-    (rates != (0.0, 0.0)).then_some(rates)
+    if (model.input_price, model.output_price) == (0.0, 0.0) {
+        return ModelPricingCatalog.known_pricing(&model.model_id);
+    }
+    Some((model.input_price, model.output_price))
 }
 
 impl PricingCatalog for FrontendModelStatistics {
@@ -68,8 +68,10 @@ impl PricingCatalog for FrontendModelStatistics {
         if provider.descriptor.capabilities.composite {
             return None;
         }
-        let item = provider.models.iter().find(|item| item.model_id == model)?;
-        configured_pricing(item)
+        match provider.models.iter().find(|item| item.model_id == model) {
+            Some(item) => configured_pricing(item),
+            None => ModelPricingCatalog.known_pricing(model),
+        }
     }
 }
 impl ModelStatisticsCatalog for FrontendModelStatistics {

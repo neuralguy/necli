@@ -286,14 +286,23 @@ impl StreamRequestAdapter {
         }
         drop(session);
 
-        let reminder = format_runtime_event(
-            "compression_reminder",
-            &format!(
-                "Active context: {tokens} tokens. Finish the current task first. \
-                 If substantial work remains, consider calling compress_history before the next task, \
-                 then continue automatically. Otherwise skip compression"
+        let message = match tokens {
+            ..150_000 => format!(
+                "Active context: {tokens} tokens. Call compress_history at the next logical breakpoint \
+                 if substantial work remains. Preserve all relevant decisions, progress and remaining tasks. \
+                 Continue automatically after compression"
             ),
-        )?;
+            150_000..200_000 => format!(
+                "Active context: {tokens} tokens. You MUST call compress_history at the next logical breakpoint. \
+                 Do not start another major stage of work before compression. Resume automatically afterward"
+            ),
+            _ => format!(
+                "CRITICAL: Active context has reached {tokens} tokens. Your next tool call MUST be compress_history. \
+                 Preserve all information required to continue the current task. Do not perform any other actions \
+                 before compression. Resume automatically afterward"
+            ),
+        };
+        let reminder = format_runtime_event("compression_reminder", &message)?;
         request.extras = if truthy(&request.extras) {
             format!("{}\n\n{reminder}", value_text(&request.extras)).into()
         } else {
@@ -484,12 +493,35 @@ impl StreamRequestAdapter {
                 );
                 stream.cancel_and_drain_pending_executions().await;
                 stream.stop(true, true);
-                finish_working_round(Some(&self.ctx), false, None);
+                self.ctx.lock().waiting_for_background = false;
+                self.sink().emit(
+                    &RoundProgressEvent {
+                        kind: "finish".into(),
+                        outcome: Some("failed".into()),
+                        error: error.to_string(),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
                 return Err(error);
             }
         }
         mark_response_processing()?;
-        let f = fields.lock().clone();
+        let mut f = fields.lock().clone();
+        if let (Some(session), Some((provider_id, model_id))) =
+            (&self.session, request_model.lock().take())
+        {
+            let pricing = session.lock().accounting.pricing.clone();
+            let rates = pricing
+                .request_pricing(&provider_id, &model_id)
+                .and_then(valid_rates);
+            let quote = RequestPriceQuote {
+                provider_id,
+                model_id,
+                rates,
+            };
+            f.usage.insert(PRICE_QUOTE.into(), json!(quote));
+        }
         self.sink().emit(
             &RoundProgressEvent {
                 kind: "usage".into(),
@@ -528,22 +560,6 @@ impl StreamRequestAdapter {
         let mut message = AIMessage::new(sanitize_response(&response));
         message.tool_calls = native_calls;
         message.usage_metadata = f.usage;
-        if let (Some(session), Some((provider_id, model_id))) =
-            (&self.session, request_model.lock().take())
-        {
-            let pricing = session.lock().accounting.pricing.clone();
-            let rates = pricing
-                .request_pricing(&provider_id, &model_id)
-                .and_then(valid_rates);
-            let quote = RequestPriceQuote {
-                provider_id,
-                model_id,
-                rates,
-            };
-            message
-                .usage_metadata
-                .insert(PRICE_QUOTE.into(), json!(quote));
-        }
         message.response_metadata = f.metadata;
         Ok(Some((message, stream.execution_state())))
     }

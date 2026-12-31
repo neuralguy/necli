@@ -99,22 +99,16 @@ impl ModelDiscoveryService {
         let existing: BTreeSet<_> = definition.models.iter().map(|m| m.id.as_str()).collect();
         let mut added = Vec::new();
         let mut kept = Vec::new();
-        let mut removed = Vec::new();
+        let mut entries = JsonMap::new();
+        let mut removed = BTreeSet::new();
         if replace {
-            for old in existing.difference(&ids) {
-                self.configuration.remove_model_from_provider(id, old)?;
-                removed.push(*old);
-            }
+            removed.extend(existing.difference(&ids).copied());
         }
         for model in &discovered {
             let model_id = model["id"].as_str().ok_or("Missing model id")?;
-            if existing.contains(model_id) {
-                if !replace {
-                    kept.push(model_id);
-                    continue;
-                }
-                self.configuration
-                    .remove_model_from_provider(id, model_id)?;
+            if !replace && existing.contains(model_id) {
+                kept.push(model_id);
+                continue;
             }
             let mut prices = (
                 number(&model["input_price"]).ok_or("Missing input price")?,
@@ -123,8 +117,7 @@ impl ModelDiscoveryService {
             if let Some(sync) = &plugin.sync_prices {
                 prices = sync(&definition, model);
             }
-            self.configuration.add_model_to_provider(
-                id,
+            let entry = ApiConfiguration::model_entry(
                 model_id,
                 model["display_name"].as_str().ok_or("Missing model name")?,
                 model["context_window"]
@@ -132,8 +125,12 @@ impl ModelDiscoveryService {
                     .ok_or("Missing context window")?,
                 prices.0,
                 prices.1,
-            )?;
+            );
+            entries.insert(model_id.into(), entry);
             added.push(model_id);
+        }
+        if !removed.is_empty() || !entries.is_empty() {
+            self.configuration.save_models(id, entries, &removed)?;
         }
         if let Some(hook) = &plugin.after_sync {
             hook(&definition, &discovered)?;

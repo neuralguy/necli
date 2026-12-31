@@ -50,7 +50,7 @@ impl ModelEventSink for Consumer<'_> {
                 if let ModelEvent::Completed(done) = event {
                     let usage = json!({"input_tokens":done.usage.input_tokens,"output_tokens":done.usage.output_tokens,"cache_read_tokens":done.usage.cache_read_tokens});
                     let received = ModelResponseReceived {
-                        text: done.message.content.as_str().unwrap_or("").into(),
+                        text: crate::core::model_mapper::content_to_text(&done.message.content),
                         usage: usage.as_object().cloned(),
                         ..Default::default()
                     };

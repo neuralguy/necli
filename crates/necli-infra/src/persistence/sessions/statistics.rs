@@ -5,6 +5,7 @@ use super::{
     unapplied_progress, CompressionRecord, JsonMap, JsonSessionRepository, Result,
 };
 use crate::{
+    application::sessions::accounting::read_price_quote,
     core::models::{
         agent::TokenUsage,
         usage::{cache_cost_params, input_cost_with_cache, int_value, CacheCostParams},
@@ -157,20 +158,20 @@ fn legacy_subagent_usage(directory: &Path, data: &Value) -> Result<JsonMap> {
         }
     }
 }
-fn worker_cost(tokens: &Value, prices: (f64, f64)) -> f64 {
+fn worker_cost(tokens: &TokenUsage, prices: (f64, f64)) -> f64 {
     input_cost_with_cache(
-        number(&tokens["input_tokens"]),
+        tokens.input_tokens,
         prices.0,
         CacheCostParams {
-            cache_read_tokens: number(&tokens["cache_read_tokens"]),
+            cache_read_tokens: tokens.cache_read_tokens,
             ..Default::default()
         },
-    ) + float(&tokens["output_tokens"]) * prices.1 / 1_000_000.0
+    ) + tokens.output_tokens as f64 * prices.1 / 1_000_000.0
 }
 pub(super) fn worker_usage_cost(usage: &JsonMap, prices: &mut Prices) -> f64 {
     usage
         .iter()
-        .map(|(model, tokens)| worker_cost(tokens, pricing(prices, model)))
+        .map(|(model, tokens)| worker_cost(&counters(tokens), pricing(prices, model)))
         .sum()
 }
 fn compressed_cost(data: &Value) -> f64 {
@@ -204,6 +205,15 @@ struct Charges {
     #[serde(flatten)]
     tokens: TokenUsage,
     cost: f64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unpriced: bool,
+}
+
+#[derive(Default, Serialize)]
+struct Interval {
+    turns: i64,
+    #[serde(flatten)]
+    charges: Charges,
 }
 
 impl Charges {
@@ -294,12 +304,16 @@ impl Statistics {
                 continue;
             }
             let tokens = counters(row);
-            let cost = worker_cost(row, pricing(prices, model));
+            let cost = worker_cost(&tokens, pricing(prices, model));
             self.record_model(model, &tokens, cost)?;
-            self.subagents_by_model
-                .entry(model.clone())
-                .or_default()
-                .add(&tokens, cost)?;
+            let worker = self.subagents_by_model.entry(model.clone()).or_default();
+            worker.add(&tokens, cost)?;
+            if (tokens.input_tokens > 0 || tokens.output_tokens > 0)
+                && app_models::_find_model_definition(model).is_none()
+            {
+                worker.unpriced = true;
+                self.total.unpriced = true;
+            }
             self.subagent.add(&tokens, cost)?;
             self.total.add(&tokens, cost)?;
         }
@@ -339,6 +353,9 @@ impl Statistics {
             ("subagents_by_model".into(), json!(self.subagents_by_model)),
             ("by_model".into(), json!(self.by_model)),
         ]);
+        if self.total.unpriced {
+            stats.insert("unpriced".into(), true.into());
+        }
         if let Some(days) = days {
             stats.insert("days".into(), days.into());
         }
@@ -352,6 +369,7 @@ pub(super) struct Sample {
     model: String,
     tokens: TokenUsage,
     billed: f64,
+    quote: Option<Option<f64>>,
 }
 
 pub(super) fn usage_rows(
@@ -388,6 +406,7 @@ pub(super) fn usage_rows(
                 model: String::new(),
                 tokens: TokenUsage::default(),
                 billed: 0.0,
+                quote: None,
             });
         } else if role == "assistant" {
             timestamps.push(timestamp);
@@ -417,6 +436,12 @@ pub(super) fn usage_rows(
             model,
             tokens,
             billed: input_cost_with_cache(input, 1_000_000.0, params),
+            quote: read_price_quote(usage.as_ref()).map(|rates| {
+                rates.map(|(price_in, price_out)| {
+                    input_cost_with_cache(input, price_in, params)
+                        + output as f64 * price_out / 1_000_000.
+                })
+            }),
         });
     }
     worker_samples(data, events, |timestamp, model, tokens| {
@@ -426,6 +451,7 @@ pub(super) fn usage_rows(
             model: model.to_owned(),
             tokens,
             billed: 0.0,
+            quote: None,
         });
         Ok(())
     })?;
@@ -434,7 +460,8 @@ pub(super) fn usage_rows(
 
 pub(super) fn publish(conn: &Connection, id: &str, samples: &[Sample]) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM session_usage WHERE session=?", [id])?;
-    let mut insert = conn.prepare_cached("INSERT INTO session_usage VALUES(?,?,?,?,?,?,?,?,?)")?;
+    let mut insert =
+        conn.prepare_cached("INSERT INTO session_usage VALUES(?,?,?,?,?,?,?,?,?,?,?)")?;
     for (ordinal, sample) in samples.iter().enumerate() {
         let tokens = &sample.tokens;
         insert.execute(params![
@@ -446,7 +473,9 @@ pub(super) fn publish(conn: &Connection, id: &str, samples: &[Sample]) -> rusqli
             tokens.input_tokens,
             tokens.output_tokens,
             tokens.cache_read_tokens,
-            sample.billed
+            sample.billed,
+            sample.quote.is_some(),
+            sample.quote.flatten()
         ])?;
     }
     conn.execute(
@@ -475,7 +504,14 @@ fn recover_samples(
 }
 
 fn period_statistics(days: i64, repo: &JsonSessionRepository) -> Result<JsonMap> {
-    let cutoff = now() - days as f64 * 86400.;
+    if days <= 0 {
+        return Err("Statistics period must be positive".into());
+    }
+    let duration = days as f64 * 86_400.;
+    let cutoff = now() - duration;
+    let count = if days == 1 { 24 } else { days.min(90) as usize };
+    let mut series: Vec<Interval> = (0..count).map(|_| Interval::default()).collect();
+    let mut previous = Interval::default();
     let mut conn = db::open(&repo.root)?;
     let mut tx = conn.transaction().map_err(err)?;
     let mut missing = Vec::new();
@@ -522,11 +558,21 @@ fn period_statistics(days: i64, repo: &JsonSessionRepository) -> Result<JsonMap>
         }
     }
     let mut stmt = tx.prepare(
-        "SELECT u.session,kind,model,count(*),sum(input),sum(output),sum(cache_read),sum(billed),max(ordinal)
+        "SELECT u.session,kind,model,count(*),sum(input),sum(output),sum(cache_read),sum(billed),
+                max(ordinal),has_quote,sum(quoted_cost),
+                CASE WHEN timestamp<?1 THEN -1 ELSE min(?2,cast((timestamp-?1)/?3 AS INTEGER)) END AS bucket
          FROM session_usage u JOIN sessions s ON s.id=u.session AND s.stats_revision=s.revision
-         WHERE timestamp>=? GROUP BY u.session,kind,model ORDER BY s.updated DESC,u.session,min(ordinal)"
+         WHERE timestamp>=?4 GROUP BY u.session,kind,model,has_quote,quoted_cost IS NULL,bucket
+         ORDER BY s.updated DESC,u.session,min(ordinal)"
     ).map_err(err)?;
-    let mut rows = stmt.query([cutoff]).map_err(err)?;
+    let mut rows = stmt
+        .query(params![
+            cutoff,
+            count - 1,
+            duration / count as f64,
+            cutoff - duration
+        ])
+        .map_err(err)?;
     let mut stats = Statistics::default();
     let mut prices = Prices::new();
     let mut session = String::new();
@@ -536,6 +582,44 @@ fn period_statistics(days: i64, repo: &JsonSessionRepository) -> Result<JsonMap>
     let mut messages = 0;
     let mut workers = JsonMap::new();
     while let Some(row) = rows.next().map_err(err)? {
+        let bucket: i64 = row.get(11).map_err(err)?;
+        let interval = if bucket < 0 {
+            &mut previous
+        } else {
+            &mut series[bucket as usize]
+        };
+        let kind: String = row.get(1).map_err(err)?;
+        let model: String = row.get(2).map_err(err)?;
+        let tokens = TokenUsage {
+            input_tokens: row.get(4).map_err(err)?,
+            output_tokens: row.get(5).map_err(err)?,
+            cache_read_tokens: row.get(6).map_err(err)?,
+        };
+        let quoted: bool = row.get(9).map_err(err)?;
+        let estimate = if kind == "user" {
+            increase(&mut interval.turns, row.get(3).map_err(err)?)?;
+            Some(0.)
+        } else if quoted {
+            row.get::<_, Option<f64>>(10).map_err(err)?
+        } else if app_models::_find_model_definition(&model).is_none() {
+            None
+        } else {
+            let price = pricing(&mut prices, &model);
+            if kind == "worker" {
+                Some(worker_cost(&tokens, price))
+            } else {
+                let billed: f64 = row.get(7).map_err(err)?;
+                Some((billed * price.0 + tokens.output_tokens as f64 * price.1) / 1_000_000.)
+            }
+        };
+        let unpriced = estimate.is_none() && (tokens.input_tokens > 0 || tokens.output_tokens > 0);
+        let cost = estimate.unwrap_or_default();
+        interval.charges.add(&tokens, cost)?;
+        interval.charges.unpriced |= unpriced;
+        if bucket < 0 {
+            continue;
+        }
+        stats.total.unpriced |= unpriced;
         let id: String = row.get(0).map_err(err)?;
         if id != session {
             if !session.is_empty() {
@@ -549,27 +633,16 @@ fn period_statistics(days: i64, repo: &JsonSessionRepository) -> Result<JsonMap>
             latest = -1;
             messages = 0;
         }
-        let kind: String = row.get(1).map_err(err)?;
         if kind == "user" {
-            messages = row.get(3).map_err(err)?;
-            continue;
-        }
-        let model: String = row.get(2).map_err(err)?;
-        let tokens = TokenUsage {
-            input_tokens: row.get(4).map_err(err)?,
-            output_tokens: row.get(5).map_err(err)?,
-            cache_read_tokens: row.get(6).map_err(err)?,
-        };
-        if kind == "worker" {
+            increase(&mut messages, row.get(3).map_err(err)?)?;
+        } else if kind == "worker" {
             tokens.accumulate_for(&mut workers, &model)?;
         } else if matches!(model.as_str(), "unknown" | "") {
-            stats.total.add(&tokens, 0.0)?;
+            stats.total.add(&tokens, cost)?;
         } else {
-            let billed: f64 = row.get(7).map_err(err)?;
             let ordinal: i64 = row.get(8).map_err(err)?;
-            let price = pricing(&mut prices, &model);
-            let cost = (billed * price.0 + tokens.output_tokens as f64 * price.1) / 1_000_000.0;
             stats.record_model(&model, &tokens, cost)?;
+            stats.by_model[&model].charges.unpriced |= unpriced;
             stats.total.add(&tokens, cost)?;
             if ordinal > latest {
                 latest = ordinal;
@@ -585,7 +658,10 @@ fn period_statistics(days: i64, repo: &JsonSessionRepository) -> Result<JsonMap>
     drop(rows);
     drop(stmt);
     tx.commit().map_err(err)?;
-    Ok(stats.finish(Some(days)))
+    let mut result = stats.finish(Some(days));
+    result.insert("series".into(), json!(series));
+    result.insert("previous".into(), json!(previous));
+    Ok(result)
 }
 
 fn statistics_source(
@@ -663,6 +739,7 @@ pub(super) fn collect(repo: &JsonSessionRepository, days: Option<i64>) -> Result
         else {
             continue;
         };
+        stats.total.unpriced |= data["cost_known"] == false;
         let mut models = IndexSet::new();
         let mut known = Charges::default();
         for (model, row) in data["cost_by_model"].as_object().into_iter().flatten() {
@@ -674,6 +751,10 @@ pub(super) fn collect(repo: &JsonSessionRepository, days: Option<i64>) -> Result
             let cost = model_cost(model, row, &mut prices);
             known.add(&tokens, cost)?;
             stats.record_model(model, &tokens, cost)?;
+            if row["cost_known"] == false {
+                stats.total.unpriced = true;
+                stats.by_model[model].charges.unpriced = true;
+            }
         }
         let totals = foreground_totals(&data, &known.tokens)?;
         stats

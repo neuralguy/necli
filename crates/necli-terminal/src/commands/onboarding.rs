@@ -169,8 +169,6 @@ fn sgr(definition: &str) -> String {
     if std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty()) {
         return style_prefix(definition).unwrap_or_default();
     }
-    // Rich disables colors, not the emphasis attributes. The raw direct
-    // language selector intentionally retains its original ANSI palette.
     let mut definition = definition.split_whitespace();
     let mut modifiers = Vec::new();
     while let Some(word) = definition.next() {

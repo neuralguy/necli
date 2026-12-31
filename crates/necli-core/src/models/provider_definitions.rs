@@ -94,7 +94,8 @@ impl ApiProviderDefinition {
     pub fn get_model_info(&self, model_id: &str) -> Option<&ApiModelInfo> {
         self.models
             .iter()
-            .find(|m| m.id == model_id || m.display_name == model_id)
+            .find(|m| m.id == model_id)
+            .or_else(|| self.models.iter().find(|m| m.display_name == model_id))
     }
 }
 
@@ -102,7 +103,7 @@ impl ApiProviderDefinition {
 mod tests {
     use super::*;
     #[test]
-    fn keeps_defaults_and_returns_first_matching_id_or_display_name() {
+    fn keeps_defaults_and_prefers_exact_ids_over_display_names() {
         let p = ApiProviderDefinition {
             models: vec![
                 ApiModelInfo {
@@ -118,7 +119,8 @@ mod tests {
             ],
             ..Default::default()
         };
-        assert_eq!(p.get_model_info("b").unwrap().id, "a");
+        assert_eq!(p.get_model_info("b").unwrap().id, "b");
+        assert_eq!(p.get_model_info("c").unwrap().id, "b");
         assert!(p.get_model_info("B").is_none());
         assert!(p.requires_auth && p.enabled && p.streaming);
         assert_eq!(p.models[0].context_window, 1_000_000);

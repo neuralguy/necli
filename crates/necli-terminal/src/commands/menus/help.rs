@@ -11,7 +11,7 @@ use crate::{
     interfaces::cli::{
         commands::{
             command_dispatch::local_view_only,
-            definitions::contracts::{CommandContext, MenuItem, SlashResult},
+            definitions::contracts::{CommandContext, SlashResult},
             slash,
         },
         ui::{
@@ -102,8 +102,9 @@ struct Guide {
     resume: Option<oneshot::Sender<Navigation>>,
 }
 
-pub(in crate::commands) async fn interactive(
+pub async fn interactive(
     context: &CommandContext,
+    updates: &tokio::sync::mpsc::UnboundedSender<crate::ui::shell::ShellUpdate>,
 ) -> Result<SlashResult, String> {
     let mut nav = Navigation::default();
     let mut error = None;
@@ -113,36 +114,29 @@ pub(in crate::commands) async fn interactive(
         let catalog = Catalog::new(settings.as_ref(), &providers.list_providers());
         let preview = local_view_only();
         let (resume, saved) = oneshot::channel();
-        let choice = context
-            .ui
-            .choose_local(
-                context.tr("help.overview_title"),
-                context.tr("help.overview_hint"),
-                MENUS.iter().map(|name| MenuItem::label(*name)).collect(),
-                0,
-                false,
-                Box::new(move |request| {
-                    Box::new(Guide {
-                        settings,
-                        providers,
-                        probe: Probe::Idle,
-                        catalog,
-                        nav,
-                        error,
-                        preview,
-                        rows: Cell::default(),
-                        cursor: Cell::default(),
-                        page: Cell::default(),
-                        maximum: Cell::default(),
-                        replacement: None,
-                        animation: None,
-                        response: Some(request.response),
-                        resume: Some(resume),
-                    })
-                }),
-            )
-            .await;
-        let Some(index) = choice else {
+        let (response, choice) = oneshot::channel();
+        updates
+            .send(crate::ui::shell::ShellUpdate::MenuOverlay(Box::new(
+                Guide {
+                    settings,
+                    providers,
+                    probe: Probe::Idle,
+                    catalog,
+                    nav,
+                    error,
+                    preview,
+                    rows: Cell::default(),
+                    cursor: Cell::default(),
+                    page: Cell::default(),
+                    maximum: Cell::default(),
+                    replacement: None,
+                    animation: None,
+                    response: Some(response),
+                    resume: Some(resume),
+                },
+            )))
+            .map_err(|_| "Terminal is closed")?;
+        let Some(index) = choice.await.ok().flatten() else {
             return Ok(SlashResult::default());
         };
         nav = saved.await.map_err(|_| "Help navigation was interrupted")?;

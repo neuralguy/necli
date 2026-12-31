@@ -5,7 +5,7 @@ use crate::{
     infrastructure::configuration::ui::{ansi_rgb, rgb},
 };
 use ratatui::style::Color;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// Detect startup panel color depth independently of the shell and theme previews
 pub(crate) fn rich_color_depth() -> ColorDepth {
@@ -391,28 +391,9 @@ pub fn terminal_class(
     style.unwrap_or(fallback)
 }
 
-pub fn set_theme(name: &str, variant: &str, settings: &dyn SettingsPort) -> Result<(), String> {
-    let extend = if name.starts_with("themes/") {
-        format!("{name}.toml")
-    } else {
-        format!("builtin:themes/{name}.toml")
-    };
-    settings.set_values(Map::from_iter([
-        ("extend".into(), extend.into()),
-        ("variant".into(), variant.into()),
-    ]))
-}
-
-pub fn get_active_theme_name(settings: &dyn SettingsPort) -> Result<String, String> {
-    let v = settings.get("extend", Value::Null);
-    let s = v.as_str().ok_or("missing theme reference")?;
-    let s = s.strip_prefix("builtin:themes/").unwrap_or(s);
-    Ok(s.strip_suffix(".toml").unwrap_or(s).into())
-}
-
-pub fn get_active_variant(settings: &dyn SettingsPort) -> Value {
-    settings.get("variant", "dark".into())
-}
+pub use necli_presentation::commands::menus::themes::{
+    get_active_theme_name, get_active_variant, set_theme,
+};
 
 pub fn list_themes(settings: &dyn SettingsPort) -> Result<Vec<Value>, String> {
     let v = settings.get("ui.themes", Value::Null);

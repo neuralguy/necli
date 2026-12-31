@@ -1,4 +1,6 @@
-use super::mascot_phrases::{AMBIENT_PHRASES, RARE_PHRASES, REACTION_PHRASES};
+use super::mascot_phrases::{
+    AMBIENT_PHRASES, EN_AMBIENT, EN_RARE, EN_REACTIONS, RARE_PHRASES, REACTION_PHRASES,
+};
 use chrono::Timelike;
 use rand::{Rng, RngCore, SeedableRng};
 use std::{
@@ -47,48 +49,57 @@ impl Talker {
             first_done,
         }
     }
-    pub fn pick(&mut self, event: &str, force: bool, count: Option<i64>) -> Option<String> {
+    pub fn pick(
+        &mut self,
+        lang: &str,
+        event: &str,
+        force: bool,
+        count: Option<i64>,
+    ) -> Option<String> {
+        let (reactions, ambient, rare) = if lang == "ru" {
+            (REACTION_PHRASES, AMBIENT_PHRASES, RARE_PHRASES)
+        } else {
+            (EN_REACTIONS, EN_AMBIENT, EN_RARE)
+        };
         if event == "first_run" {
             if self.first_done {
                 return None;
             }
             self.first_done = true;
         }
-        if event != "ambient" && !REACTION_PHRASES.iter().any(|(known, _)| *known == event) {
-            return None;
-        }
+        let variants = if event == "ambient" {
+            None
+        } else {
+            Some(reactions.iter().find(|(known, _)| *known == event)?.1)
+        };
         let now = (self.clock)();
         if !force && now - self.last_used.get(event).copied().unwrap_or(-1e9) < 90.0 {
             return None;
         }
         self.last_used.insert(event.into(), now);
-        let choice = if event != "first_run" && self.rng.random::<f64>() < 0.01 {
-            self.pick_variant("rare", RARE_PHRASES)
-        } else {
-            self.pick_event(event)
-        };
-        Some(count.map_or_else(|| choice.into(), |n| choice.replace("{N}", &n.to_string())))
-    }
-    fn pick_event(&mut self, event: &str) -> &'static str {
         let blend = match event {
             "idle_short" => 0.8,
             "idle_long" => 0.9,
             "task_done" => 0.6,
             _ => 0.0,
         };
-        if event == "ambient" || (blend > 0.0 && self.rng.random::<f64>() < blend) {
-            return self.pick_ambient();
-        }
-        let variants = REACTION_PHRASES
-            .iter()
-            .find(|(known, _)| *known == event)
-            .expect("known phrase event")
-            .1;
-        self.pick_variant(event, variants)
+        let choice = if event != "first_run" && self.rng.random::<f64>() < 0.01 {
+            self.pick_variant("rare", rare)
+        } else if let Some(variants) =
+            variants.filter(|_| blend == 0.0 || self.rng.random::<f64>() >= blend)
+        {
+            self.pick_variant(event, variants)
+        } else {
+            self.pick_ambient(ambient)
+        };
+        Some(count.map_or_else(|| choice.into(), |n| choice.replace("{N}", &n.to_string())))
     }
-    fn pick_ambient(&mut self) -> &'static str {
+    fn pick_ambient(
+        &mut self,
+        ambient: &'static [(&'static str, &'static [&'static str])],
+    ) -> &'static str {
         let hour = (self.local_hour)();
-        let categories = AMBIENT_PHRASES
+        let categories = ambient
             .iter()
             .filter(|(name, _)| *name != "late_night" || !(6..23).contains(&hour))
             .collect::<Vec<_>>();
@@ -143,5 +154,29 @@ impl Talker {
             self.recent_phrases.pop_front();
         }
         choice
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_language_changes_reactions_and_idle_phrases() {
+        let mut talker = Talker::with_sources(
+            Arc::new(|| 0.),
+            Arc::new(|| 12),
+            Box::new(rand::rngs::StdRng::seed_from_u64(42)),
+            false,
+        );
+        for (event, _) in REACTION_PHRASES {
+            let phrase = talker.pick("en", event, true, Some(3)).unwrap();
+            assert!(phrase.is_ascii(), "{event}: {phrase}");
+            assert!(!phrase.contains("{N}"));
+        }
+        assert_eq!(talker.pick("en", "first_run", true, None), None);
+        assert!(talker.pick("en", "ambient", true, None).unwrap().is_ascii());
+        assert!(!talker.pick("ru", "ambient", true, None).unwrap().is_ascii());
+        assert_eq!(talker.pick("en", "ambient", false, None), None);
     }
 }

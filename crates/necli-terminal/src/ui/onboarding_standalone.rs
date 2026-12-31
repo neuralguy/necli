@@ -10,6 +10,19 @@ use std::{
     sync::Arc,
 };
 pub struct DirectOnboardingUi;
+
+async fn direct_selection(
+    select: impl FnOnce(&dyn Fn() -> bool) -> io::Result<Option<i64>> + Send + 'static,
+) -> Option<i64> {
+    let settings = current_ui_settings();
+    let (active, closed) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::task::spawn_blocking(move || {
+        use_ui_settings(settings, || select(&|| active.is_closed()))
+    });
+    let result = task.await;
+    drop(closed);
+    result.ok()?.ok()?
+}
 impl OnboardingUi for DirectOnboardingUi {
     fn available(&self) -> bool {
         io::stdin().is_terminal() && io::stdout().is_terminal()
@@ -41,19 +54,9 @@ impl OnboardingUi for DirectOnboardingUi {
         title: &'a str,
     ) -> BoxFuture<'a, Option<i64>> {
         let title = title.to_string();
-        let settings = current_ui_settings();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                use_ui_settings(settings, || {
-                    select_menu(&items, current, &title, false, false)
-                        .ok()
-                        .flatten()
-                })
-            })
-            .await
-            .ok()
-            .flatten()
-        })
+        Box::pin(direct_selection(move |cancelled| {
+            select_menu(&items, current, &title, false, false, cancelled)
+        }))
     }
     fn panel_menu<'a>(
         &'a self,
@@ -64,18 +67,15 @@ impl OnboardingUi for DirectOnboardingUi {
         initial_selected: i64,
     ) -> BoxFuture<'a, Option<i64>> {
         let hint = hint_text.to_string();
-        let settings = current_ui_settings();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                use_ui_settings(settings, || {
-                    _panel_menu_direct(&*render_fn, &hint, total, initial_selected, &*background_fn)
-                        .ok()
-                        .flatten()
-                })
-            })
-            .await
-            .ok()
-            .flatten()
-        })
+        Box::pin(direct_selection(move |cancelled| {
+            _panel_menu_direct(
+                &*render_fn,
+                &hint,
+                total,
+                initial_selected,
+                &*background_fn,
+                cancelled,
+            )
+        }))
     }
 }

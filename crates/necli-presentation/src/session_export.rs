@@ -11,7 +11,7 @@ use crate::{
         },
     },
     core::{
-        model_mapper::{json_dumps, value_text, truthy},
+        model_mapper::{json_dumps, truthy, value_text},
         models::{
             primitives::JsonMap,
             session::Message,
@@ -269,6 +269,17 @@ pub fn build_export_markdown(session: &Session, language: &str) -> Result<String
                     &mut pending_calls
                 };
                 for (call, result) in pair_tool_results(calls, results) {
+                    if call.tool_name == "compress_history" && result.status == "ok" {
+                        if let Some(text) = call.args.get("text").and_then(Value::as_str) {
+                            if session.compressions.iter().any(|record| {
+                                record.summary.strip_prefix(text).is_some_and(|suffix| {
+                                    suffix.is_empty() || suffix.starts_with("\n\n[Active plan]\n")
+                                })
+                            }) {
+                                continue;
+                            }
+                        }
+                    }
                     blocks.push((
                         ts,
                         i,
@@ -283,6 +294,28 @@ pub fn build_export_markdown(session: &Session, language: &str) -> Result<String
             }
             _ => {}
         }
+    }
+    let compression_block = |summary: &str, model: &str| {
+        let tokens = format_tokens(session.token_counter.count(summary, model));
+        format!(
+            "**Tool: compress_history · ↓{tokens}**\n\n**Output:**\n\n{}",
+            fence(summary, "")
+        )
+    };
+    for record in &session.compressions {
+        blocks.push((
+            record.timestamp,
+            session.messages.len() as i64,
+            compression_block(&record.summary, &record.model),
+        ));
+    }
+    let legacy = session.legacy_compression_summary()?;
+    if !legacy.is_empty() {
+        blocks.push((
+            session.messages[1].timestamp,
+            1,
+            compression_block(&legacy, session.last_model()),
+        ));
     }
     let mut running = Vec::new();
     for item in &session.subagent_activity {

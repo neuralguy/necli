@@ -258,11 +258,25 @@ pub fn capture(
     input: Option<Vec<u8>>,
     timeout: Duration,
 ) -> io::Result<Output> {
+    capture_until(command, input, timeout, None)
+}
+
+pub(crate) fn capture_until(
+    command: &mut Command,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
+) -> io::Result<Output> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     if input.is_some() {
         command.stdin(Stdio::piped());
     }
-    let mut child = command.spawn()?;
+    let (mut child, job) = if cancelled.is_some() {
+        let (child, job) = spawn_owned(command)?;
+        (child, Some(job))
+    } else {
+        (command.spawn()?, None)
+    };
     let start = Instant::now();
     if let Some(data) = input {
         let mut stdin = child.stdin.take().unwrap();
@@ -287,20 +301,44 @@ pub fn capture(
             format!("Command timed out after {} seconds", timeout.as_secs_f64()),
         )
     };
-    let Some(status) = child.wait_timeout(timeout)? else {
+    let remaining = || {
+        let left = timeout.saturating_sub(start.elapsed());
+        if left.is_zero() || cancelled.is_some_and(|check| check()) {
+            return Err(expired());
+        }
+        Ok(if cancelled.is_some() {
+            left.min(Duration::from_millis(20))
+        } else {
+            left
+        })
+    };
+    let read = |r: mpsc::Receiver<io::Result<Vec<u8>>>| loop {
+        match r.recv_timeout(remaining()?) {
+            Ok(data) => return data,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(expired()),
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+        }
+    };
+    let result = (|| {
+        let status = loop {
+            if let Some(status) = child.wait_timeout(remaining()?)? {
+                break status;
+            }
+        };
+        Ok(Output {
+            status,
+            stdout: read(stdout)?,
+            stderr: read(stderr)?,
+        })
+    })();
+    if result.is_err() {
+        if let Some(job) = job {
+            let _ = terminate_process_tree(&mut child, &job, true);
+        }
         let _ = child.kill();
         let _ = child.wait();
-        return Err(expired());
-    };
-    let read = |r: mpsc::Receiver<io::Result<Vec<u8>>>| {
-        r.recv_timeout(timeout.saturating_sub(start.elapsed()))
-            .map_err(|_| expired())?
-    };
-    Ok(Output {
-        status,
-        stdout: read(stdout)?,
-        stderr: read(stderr)?,
-    })
+    }
+    result
 }
 pub fn decode_text(data: &[u8]) -> String {
     String::from_utf8_lossy(data)

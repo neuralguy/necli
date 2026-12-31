@@ -12,7 +12,7 @@ use super::{
 use crate::{
     application::workspace_context::resolve_path,
     core::{
-        model_mapper::{json_dumps, value_text, truthy},
+        model_mapper::{json_dumps, truthy, value_text},
         models::{
             primitives::JsonMap,
             tools::{ToolCall, ToolResult},
@@ -89,7 +89,7 @@ pub fn format_tool_tokens(
         "read" | "grep" | "web_search" | "web_fetch" | "skill" => input(),
         "create_file" | "patch_file" => sent(),
         "docx" | "pptx" | "pdf" => match args.get("action").and_then(Value::as_str) {
-            Some("inspect" | "extract" | "validate") => input(),
+            Some("inspect" | "extract" | "validate" | "measure" | "search") => input(),
             Some("render") if !args.contains_key("out") => input(),
             _ => sent(),
         },

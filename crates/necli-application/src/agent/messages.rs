@@ -66,6 +66,9 @@ pub fn _build_first_message_impl(
     if let Some(history) = history.filter(|v| crate::core::model_mapper::truthy(v)) {
         parts.push(format!("\n{}", format_context(history)?))
     }
+    if parts.is_empty() {
+        return Ok(user_text.to_owned());
+    }
     parts.push(format!("\n{user_text}"));
     Ok(parts.join("\n").trim_start_matches('\n').to_owned())
 }

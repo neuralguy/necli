@@ -1,128 +1,23 @@
-use super::super::definitions::contracts::{CommandUi, MenuItem};
-use crate::interfaces::cli::ui::text_layout::visible_width;
 use crate::{
-    application::tools::service::ToolService, core::ports::settings::SettingsPort,
-    interfaces::shared::localization::Localization,
-};
-use serde_json::{json, Value};
-
-pub fn tool_description(tool: &Map, localization: &Localization<'_>) -> String {
-    let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
-    let key = format!("tools.description.{name}");
-    let localized = localization
-        .t(&key, &Default::default())
-        .unwrap_or_else(|_| key.clone());
-    if localized == key {
-        tool.get("description")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .into()
-    } else {
-        localized
-    }
-}
-type Map = serde_json::Map<String, Value>;
-struct Rows {
-    tools: Vec<Map>,
-    title: String,
-    items: Vec<MenuItem>,
-    details: CardDetails,
-    width: usize,
-}
-fn rows(tools: &ToolService, settings: &dyn SettingsPort) -> Result<Rows, String> {
-    let localization = Localization::new(settings);
-    let tr = |key| {
-        localization
-            .t(key, &Default::default())
-            .unwrap_or_else(|_| key.into())
-    };
-    let catalog = tools.list_tools(true);
-    let enabled = catalog
-        .iter()
-        .filter(|tool| tool["enabled"].as_bool().unwrap_or(false))
-        .count();
-    let (items, decorations): (Vec<_>, Vec<_>) = catalog
-        .iter()
-        .map(|tool| {
-            let enabled = tool["enabled"].as_bool().unwrap_or(false);
-            let icon = settings.get(
-                if enabled {
-                    "menu_icons.enabled"
-                } else {
-                    "menu_icons.disabled"
-                },
-                if enabled { "●" } else { "○" }.into(),
-            );
-            let role = if enabled { "success" } else { "muted" };
-            (
-                MenuItem {
-                    label: tool["name"].as_str().unwrap_or_default().into(),
-                    hint: tool_description(tool, &localization),
-                    value: tr(if enabled {
-                        "tools.enabled"
-                    } else {
-                        "tools.disabled"
-                    }),
-                },
-                CardDecoration {
-                    icon: icon.as_str().unwrap_or_default().into(),
-                    icon_role: role,
-                    badge_role: role,
-                    ..Default::default()
-                },
-            )
-        })
-        .unzip();
-    let facts = localization.t(
-        "tools.count",
-        json!({"enabled":enabled,"total":catalog.len()})
-            .as_object()
-            .unwrap(),
-    )?;
-    let subtitle = super::_style::facts_line(&[&tr("tools.hint"), &facts], settings);
-    let title = tr("tools.title");
-    let maxima = items
-        .iter()
-        .zip(&decorations)
-        .fold([0; 4], |mut widths, (row, style)| {
-            for (slot, content) in
-                widths
-                    .iter_mut()
-                    .zip([&style.icon, &row.label, &row.hint, &row.value])
-            {
-                *slot = (*slot).max(visible_width(content));
-            }
-            widths
-        });
-    let width = (maxima.into_iter().sum::<usize>() + 20)
-        .max(visible_width(&title) + 8)
-        .max(32);
-    Ok(Rows {
-        tools: catalog,
-        title,
-        items,
-        details: CardDetails {
-            facts: vec![subtitle],
-            decorations,
-            ..Default::default()
-        },
-        width,
-    })
-}
-
-use crate::interfaces::cli::ui::{
-    overlay::{Overlay, OverlayProperties},
-    overlays::{CardDecoration, CardDetails, ChoiceOverlay, ChoiceRequest},
-    rendering::Renderable,
+    application::tools::service::ToolService,
+    core::ports::settings::SettingsPort,
+    ui::{
+        overlay::{Overlay, OverlayProperties},
+        overlays::{CardDetails, ChoiceOverlay, ChoiceRequest},
+        rendering::Renderable,
+    },
 };
 use crossterm::event::Event;
+use necli_presentation::commands::menus::tools::{rows, toggle_tool};
+pub use necli_presentation::commands::menus::tools::{tool_description, tools_interactive};
+use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
 pub struct ToolsMenu {
     tools: ToolService,
     settings: Arc<dyn SettingsPort>,
-    catalog: Vec<Map>,
+    catalog: Vec<serde_json::Map<String, Value>>,
     preferred_width: usize,
     details: CardDetails,
     footer: String,
@@ -171,10 +66,7 @@ impl ToolsMenu {
         }
     }
     fn toggle(&mut self, index: usize) -> Result<(), String> {
-        let tool = &self.catalog[index];
-        let name = tool["name"].as_str().ok_or("Expected tool name")?;
-        self.tools
-            .set_enabled(name, !tool["enabled"].as_bool().unwrap_or(false))?;
+        toggle_tool(&self.tools, &self.catalog[index])?;
         let rows = rows(&self.tools, self.settings.as_ref())?;
         if !self.choice.refresh_card_rows(rows.items) {
             return Err("Tool catalog changed during selection".into());
@@ -240,10 +132,7 @@ impl Overlay for ToolsMenu {
             }
             "escape"
                 if self.choice.has_filter()
-                    && !matches!(
-                        event,
-                        Some(Event::Key(key)) if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)
-                    ) =>
+                    && !matches!(event,Some(Event::Key(key)) if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)) =>
             {
                 self.choice.handle_key(key, event)
             }
@@ -252,37 +141,6 @@ impl Overlay for ToolsMenu {
                 true
             }
             _ => self.choice.handle_key(key, event),
-        }
-    }
-}
-
-pub async fn tools_interactive(
-    tools: &ToolService,
-    settings: &dyn SettingsPort,
-    ui: &dyn CommandUi,
-) -> Result<(), String> {
-    if let Some(result) = ui.open_tools_catalog(tools.clone()).await {
-        return result;
-    }
-    let mut cursor = 0;
-    loop {
-        let rows = rows(tools, settings)?;
-        let Some(choice) = ui
-            .choose(
-                rows.title,
-                rows.details.facts.join("\n"),
-                rows.items,
-                cursor,
-                true,
-            )
-            .await
-        else {
-            return Ok(());
-        };
-        cursor = choice;
-        if let Some(tool) = rows.tools.get(choice) {
-            let name = tool["name"].as_str().ok_or("Expected tool name")?;
-            tools.set_enabled(name, !tool["enabled"].as_bool().unwrap_or(false))?;
         }
     }
 }

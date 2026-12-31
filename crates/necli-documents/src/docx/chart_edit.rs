@@ -652,13 +652,19 @@ fn apply_cells(
         let mut buffer = String::new();
         for (column, (coord, value, expands)) in columns {
             let cell = cells.get(&column).copied();
-            if let Some(c) = cell.filter(|_| expands) {
+            if let Some(c) = cell.filter(|c| expands || c.child("f").is_some()) {
                 let prev = previous_value(c, shared);
-                if c.child("f").is_some()
-                    || (!prev.is_null()
-                        && prev != value
-                        && (!prev.is_number() || prev.as_f64() != value.as_f64()))
-                {
+                let unchanged = !prev.is_null()
+                    && (prev == value || (prev.is_number() && prev.as_f64() == value.as_f64()));
+                if c.child("f").is_some() && !expands {
+                    if unchanged {
+                        continue;
+                    }
+                    return Err(format!(
+                        "chart data edit would overwrite a formula at {sheet}!{coord}"
+                    ));
+                }
+                if c.child("f").is_some() || (!prev.is_null() && !unchanged) {
                     return Err(format!(
                         "chart data edit would overwrite unrelated data at {sheet}!{coord}"
                     ));

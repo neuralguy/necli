@@ -38,7 +38,7 @@ fn entries<'a>(xml: &'a str, kind: &str) -> Result<Vec<(NoteInfo, &'a str)>, Str
     let mut out = vec![];
     let mut seen = HashSet::new();
     for entry in n.all(&format!("w:{kind}")) {
-        if entry.attr("w:type").is_some() {
+        if !matches!(entry.attr("w:type"), None | Some("normal")) {
             continue;
         }
         let id = entry
@@ -122,7 +122,7 @@ pub fn build_notes_xml(
         for c in n
             .all(&format!("w:{kind}"))
             .into_iter()
-            .filter(|n| n.attr("w:type").is_some())
+            .filter(|n| !matches!(n.attr("w:type"), None | Some("normal")))
         {
             structural.push_str(c.raw(xml));
             if let Some(id) = c.attr("w:id") {

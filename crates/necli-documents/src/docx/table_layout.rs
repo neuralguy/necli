@@ -1,6 +1,7 @@
 //! Targeted Word table edits. Split only direct XML children, retain every
 //! unmodified span and stop at nested tables and complex fields.
 use super::{
+    generate::RevisionContext,
     generate::{
         paragraph_format_children, split_xml_children, table_cell_paragraphs_xml, table_width_xml,
         PPR_CHILD_ORDER,
@@ -230,7 +231,11 @@ fn patch_cell_text(xml: &str, text: &str) -> Result<String, String> {
     }
     patch_paragraph_texts(&original, text, false).ok_or_else(|| ERROR.to_owned())
 }
-fn patch_cell_content(xml: &str, changes: &Value) -> Result<String, String> {
+fn patch_cell_content(
+    xml: &str,
+    changes: &Value,
+    ctx: &mut RevisionContext,
+) -> Result<String, String> {
     let mut p = element_parts(xml, "w:tc")?;
     let mut indices = vec![];
     for (i, (name, _)) in p.children.iter().enumerate() {
@@ -257,6 +262,7 @@ fn patch_cell_content(xml: &str, changes: &Value) -> Result<String, String> {
             changes["paras"]
                 .as_array()
                 .ok_or("invalid cell paragraphs")?,
+            ctx,
         )?;
         if let Some(&first) = indices.first() {
             p.children[first].1 = paras;
@@ -507,9 +513,9 @@ fn patch_properties(xml: &str, l: &Value) -> Result<String, String> {
     }
     Ok(p.join())
 }
-fn patch_cell(xml: &str, c: &Value) -> Result<String, String> {
+fn patch_cell(xml: &str, c: &Value, ctx: &mut RevisionContext) -> Result<String, String> {
     let mut x = if c.get("text").is_some() || c.get("paras").is_some() {
-        patch_cell_content(xml, c)?
+        patch_cell_content(xml, c, ctx)?
     } else {
         xml.to_owned()
     };
@@ -583,7 +589,12 @@ fn merge_settings(changes: &mut Value, layer: &Value) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn patch_table(xml: &str, layout: &Value, available_width: i64) -> Result<String, String> {
+pub(super) fn patch_table(
+    xml: &str,
+    layout: &Value,
+    available_width: i64,
+    ctx: &mut RevisionContext,
+) -> Result<String, String> {
     let ops = layout["structure"]
         .as_array()
         .map(Vec::as_slice)
@@ -591,7 +602,7 @@ pub fn patch_table(xml: &str, layout: &Value, available_width: i64) -> Result<St
     let mut x = if ops.is_empty() {
         xml.to_owned()
     } else {
-        reshape_table(xml, ops)?
+        reshape_table(xml, ops, ctx)?
     };
     if !ops.is_empty()
         || ["layout", "width", "colWidthsTwips", "colWidthsPct"]
@@ -686,7 +697,7 @@ pub fn patch_table(xml: &str, layout: &Value, available_width: i64) -> Result<St
             if changes == json!({}) {
                 return Ok(cell.to_owned());
             }
-            patch_cell(cell, &changes)
+            patch_cell(cell, &changes, ctx)
         })
     })?;
     if headers.is_some_and(|n| n > count)

@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is b
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.7.0] — 2026-12-31
+
+### Added
+
+- **NeCLI IDE 0.0.1 Beta** is a separate desktop download for Windows and Linux (x86_64). Open a project to edit files, chat with agents, review changes and use Git or the integrated terminal. Windows requires WebView2. Linux requires GTK 3, WebKitGTK 4.1 and libxdo. The CLI installer does not install the IDE
+- `/params` offers persistent reasoning for GPT-6.3 Astra through ChatGPT
+- Session exports include the full text of context summaries
+
+### Changed
+
+- Expanded the model catalogue and added cost estimates when exact pricing is unavailable
+- Updated session and request statistics in the terminal and Telegram
+- File reads show line numbers on the first returned line and multiples of ten
+
+### Fixed
+
+- Fixed streaming order, repeated responses, multiple selection and input handling in the terminal and headless runs
+- Improved PDF layout and editing, DOCX validation and router cleanup after model or provider removal
+
 ## [4.6.0] — 2026-12-28
 
 ### Added

@@ -121,6 +121,13 @@ impl From<serde_json::Error> for ProviderError {
 }
 impl From<reqwest::Error> for ProviderError {
     fn from(e: reqwest::Error) -> Self {
+        if e.is_builder() {
+            let message = std::error::Error::source(&e).map_or_else(
+                || e.to_string(),
+                |source| format!("Invalid request: {source}"),
+            );
+            return Self::new(ErrorKind::PermanentAPIError, message);
+        }
         let mut failure = Self::new(
             if e.is_timeout() {
                 ErrorKind::Named("ReadTimeout".into())
@@ -539,6 +546,7 @@ impl State {
         {
             return Ok(());
         }
+        self.publish_reasoning(options, true);
         *emitted = self.text.len();
         self.text_update = Some(now);
         if let Some(observer) = options.observer {
@@ -547,24 +555,23 @@ impl State {
         Ok(())
     }
     fn publish_reasoning(&mut self, options: &RetryOptions<'_>, force: bool) {
-        if let Some(observer) = options.observer {
-            let now = (options.snapshot_clock)();
-            let due = if force {
-                self.reasoning.len() > self.emitted_reasoning
-            } else {
-                self.emitted_reasoning == 0
-                    || self
-                        .reasoning_update
-                        .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(50))
-            };
-            if due {
-                observer.on_reasoning_chunk(self.reasoning.snapshot());
-                self.emitted_reasoning = self.reasoning.len();
-                if !force {
-                    self.reasoning_update = Some(now);
-                }
-            }
+        let Some(observer) = options.observer else {
+            return;
+        };
+        if self.reasoning.len() <= self.emitted_reasoning {
+            return;
         }
+        let now = (options.snapshot_clock)();
+        if !force
+            && self
+                .reasoning_update
+                .is_some_and(|last| now.duration_since(last) < TEXT_INTERVAL)
+        {
+            return;
+        }
+        observer.on_reasoning_chunk(self.reasoning.snapshot());
+        self.emitted_reasoning = self.reasoning.len();
+        self.reasoning_update = Some(now);
     }
     async fn consume(
         &mut self,
@@ -574,6 +581,15 @@ impl State {
     ) -> ProviderResult<()> {
         self.saw_chunk = true;
         let chunk = chunk.0;
+        for (k, v) in chunk.additional_kwargs {
+            if k != "reasoning_content" {
+                self.extra.insert(k, v);
+            } else if let Some(piece) = v.as_str().filter(|s| !s.is_empty()) {
+                self.reasoning.append(piece);
+                self.publish_reasoning(options, false);
+            }
+        }
+
         let text = match chunk.content {
             Value::String(text) => text,
             Value::Array(parts) => parts
@@ -612,14 +628,6 @@ impl State {
         }
         if !chunk.tool_calls.is_empty() {
             self.direct = chunk.tool_calls;
-        }
-        for (k, v) in chunk.additional_kwargs {
-            if k != "reasoning_content" {
-                self.extra.insert(k, v);
-            } else if let Some(piece) = v.as_str().filter(|s| !s.is_empty()) {
-                self.reasoning.append(piece);
-                self.publish_reasoning(options, false);
-            }
         }
         if self.deadline.is_none()
             && (chunk

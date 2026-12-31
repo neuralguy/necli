@@ -1,14 +1,10 @@
 use super::{tool_read_model::relative_display_path, working_view::style};
 use crate::application::workspace_context::get_working_dir;
-use crate::core::ports::settings::SettingsPort;
 use indexmap::IndexMap;
 use ratatui::text::Line;
-use serde_json::Value;
 use std::collections::HashSet;
 
-pub(crate) fn enabled(settings: &dyn SettingsPort) -> bool {
-    settings.get("display_minimal", Value::Null) == true
-}
+pub(crate) use necli_presentation::commands::menus::settings::minimal_mode_enabled as enabled;
 
 #[derive(Default)]
 struct Calls {

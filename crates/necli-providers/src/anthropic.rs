@@ -261,7 +261,7 @@ impl AnthropicProvider {
             .get("reasoning_effort")
             .cloned()
             .unwrap_or_else(|| json!(self.reasoning_effort));
-        if truthy(&effort) && effort != "default" {
+        if truthy(&effort) && effort != "default" && effort != "persistent" {
             params.insert("output_config".into(), json!({"effort":effort}));
         }
         params

@@ -67,7 +67,7 @@ struct StepState {
     step: PollStep,
     selected: usize,
     checked: BTreeSet<usize>,
-    answer: Option<String>,
+    answer: Option<Vec<String>>,
 }
 
 pub struct PollOverlay {
@@ -173,8 +173,11 @@ impl PollOverlay {
             ));
         }
     }
-    fn finish(&mut self, answer: &str, timed_out: bool) {
-        self.states[self.current].answer = Some(answer.into());
+    fn finish(&mut self, mut selections: Vec<String>, timed_out: bool) {
+        if selections.is_empty() {
+            selections.push(SKIPPED.into());
+        }
+        self.states[self.current].answer = Some(selections);
         let next = (self.current + 1..self.states.len())
             .chain(0..self.current)
             .find(|&i| self.states[i].answer.is_none());
@@ -186,10 +189,10 @@ impl PollOverlay {
         if let Some(sender) = self.response.take() {
             let answers = self
                 .states
-                .iter()
+                .iter_mut()
                 .map(|s| PollAnswer {
                     question: s.step.question.clone(),
-                    selections: vec![s.answer.clone().unwrap_or_else(|| SKIPPED.into())],
+                    selections: s.answer.take().unwrap_or_else(|| vec![SKIPPED.into()]),
                 })
                 .collect();
             let _ = sender.send(answers);
@@ -208,12 +211,12 @@ impl PollOverlay {
             }
             state.selected = state.step.options.len() + 1;
             self.refresh_hint();
+        } else if text.is_empty() {
+            self.finish(Vec::new(), false);
         } else {
-            if !text.is_empty() {
-                state.selected = state.step.options.len();
-                state.step.options.push(text.clone());
-            }
-            self.finish(if text.is_empty() { SKIPPED } else { &text }, false);
+            state.selected = state.step.options.len();
+            state.step.options.push(text.clone());
+            self.finish(vec![text], false);
         }
     }
 }
@@ -241,7 +244,7 @@ impl Overlay for PollOverlay {
         if seconds == 0 {
             self.deadline = None;
             self.remaining = 0;
-            self.finish(SKIPPED, true);
+            self.finish(Vec::new(), true);
             return true;
         }
         if seconds != self.remaining {
@@ -441,7 +444,7 @@ impl Overlay for PollOverlay {
         match key {
             "up" | "k" => state.selected = (state.selected + total - 1) % total,
             "down" | "j" => state.selected = (state.selected + 1) % total,
-            "escape" | "c-c" | "q" | "Q" => self.finish(CANCELLED, false),
+            "escape" | "c-c" | "q" | "Q" => self.finish(vec![CANCELLED.into()], false),
             "enter" | "space" | " " if state.step.multiple && state.selected < n => {
                 if !state.checked.insert(state.selected) {
                     state.checked.remove(&state.selected);
@@ -452,17 +455,16 @@ impl Overlay for PollOverlay {
                 self.clear_input = true;
             }
             "enter" if state.step.multiple && state.selected == n + 1 => {
-                let answer = state
+                let selections = state
                     .checked
                     .iter()
-                    .filter_map(|&i| state.step.options.get(i).cloned())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                self.finish(if answer.is_empty() { SKIPPED } else { &answer }, false);
+                    .map(|&i| state.step.options[i].clone())
+                    .collect();
+                self.finish(selections, false);
             }
             "enter" => {
                 let answer = state.step.options[state.selected].clone();
-                self.finish(&answer, false);
+                self.finish(vec![answer], false);
             }
             _ => {}
         }

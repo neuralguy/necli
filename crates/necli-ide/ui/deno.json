@@ -1,0 +1,34 @@
+{
+  "compilerOptions": {
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "jsxImportSourceTypes": "@types/react",
+    "types": ["@types/react", "@types/react-dom"],
+    "strict": true
+  },
+  "imports": {
+    "react": "npm:react@19",
+    "react-dom/client": "npm:react-dom@19/client",
+    "@types/react": "npm:@types/react@19",
+    "@types/react-dom": "npm:@types/react-dom@19",
+    "@tauri-apps/api/core": "npm:@tauri-apps/api@2/core",
+    "@tauri-apps/api/event": "npm:@tauri-apps/api@2/event",
+    "@tauri-apps/api/mocks": "npm:@tauri-apps/api@2/mocks",
+    "lucide-react": "npm:lucide-react@0.577.0",
+    "codemirror": "npm:codemirror@6",
+    "@codemirror/view": "npm:@codemirror/view@6",
+    "@codemirror/state": "npm:@codemirror/state@6",
+    "@codemirror/language": "npm:@codemirror/language@6",
+    "@codemirror/search": "npm:@codemirror/search@6",
+    "@codemirror/commands": "npm:@codemirror/commands@6",
+    "@codemirror/language-data": "npm:@codemirror/language-data@6",
+    "@lezer/highlight": "npm:@lezer/highlight@1",
+    "@xterm/xterm": "npm:@xterm/xterm@5",
+    "@xterm/xterm/css/xterm.css": "npm:@xterm/xterm@5/css/xterm.css",
+    "@xterm/addon-fit": "npm:@xterm/addon-fit@0.10",
+    "diff": "npm:diff@8",
+    "react-markdown": "npm:react-markdown@10"
+  },
+  "fmt": { "lineWidth": 105, "semiColons": false, "singleQuote": true }
+}

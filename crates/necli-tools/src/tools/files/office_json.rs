@@ -98,6 +98,25 @@ pub(super) fn failure(call: &ToolCall, name: &str, error: String) -> ToolResult 
         ..Default::default()
     }
 }
+fn publish_new(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> Result<(), String>,
+) -> Result<(), String> {
+    let dest = resolved(path)?;
+    let dir = dest.parent().ok_or("missing output directory")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    write(temp.as_file_mut())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist_noclobber(dest).map_err(|e| {
+        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("file already exists: {}", path.display())
+        } else {
+            e.error.to_string()
+        }
+    })?;
+    Ok(())
+}
 pub(super) fn write(
     call: &ToolCall,
     path: &Path,
@@ -107,13 +126,21 @@ pub(super) fn write(
     resource: &str,
 ) -> Result<ToolResult, String> {
     let existed = path.exists();
-    if existed
-        && call.tool_name == "pptx"
-        && call.args.get("overwrite") == Some(&Value::Bool(false))
-    {
-        return Err(format!("file already exists: {}", path.display()));
+    let no_clobber = match call.tool_name.as_str() {
+        "docx" => {
+            call.args.get("action").is_some_and(|s| s == "create")
+                && call.args.get("overwrite") != Some(&Value::Bool(true))
+        }
+        "pptx" => call.args.get("overwrite") == Some(&Value::Bool(false)),
+        _ => false,
+    };
+    if no_clobber {
+        publish_new(path, |file| {
+            std::io::Write::write_all(file, data).map_err(|e| e.to_string())
+        })?;
+    } else {
+        atomic_write_bytes(resolved(path)?, data).map_err(|e| e.to_string())?;
     }
-    atomic_write_bytes(resolved(path)?, data).map_err(|e| e.to_string())?;
     let mut written = result(
         call,
         path,
@@ -137,8 +164,14 @@ pub fn export_document_json(
     if existed && call.args.get("overwrite") != Some(&Value::Bool(true)) {
         return Err(format!("file already exists: {}", out.display()));
     }
-    atomic_write_json(resolved(&out)?, &package_to_json(data, &call.tool_name)?)
-        .map_err(|e| e.to_string())?;
+    let package = package_to_json(data, &call.tool_name)?;
+    if call.args.get("overwrite") == Some(&Value::Bool(true)) {
+        atomic_write_json(resolved(&out)?, &package).map_err(|e| e.to_string())?;
+    } else {
+        publish_new(&out, |file| {
+            serde_json::to_writer_pretty(file, &package).map_err(|e| e.to_string())
+        })?;
+    }
     let mut exported = result(
         call,
         &out,
@@ -208,7 +241,30 @@ pub(super) fn try_assess(call: &ToolCall, name: &str) -> Result<PermissionReques
         if action == "export_json" {
             paths.push(checked_path(&path.with_extension("json")).map_err(|e| e.to_string())?)
         }
-        if !docx {
+        if docx {
+            let inserted = args
+                .get("ops")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|op| &op["blocks"]);
+            for block in args
+                .get("blocks")
+                .into_iter()
+                .chain(inserted)
+                .filter_map(Value::as_array)
+                .flatten()
+            {
+                if block["type"]
+                    .as_str()
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("image"))
+                {
+                    if let Some(image) = block["path"].as_str() {
+                        paths.push(resolve_path(image, None).map_err(|e| e.to_string())?);
+                    }
+                }
+            }
+        } else {
             for op in args
                 .get("ops")
                 .and_then(Value::as_array)

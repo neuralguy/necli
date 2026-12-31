@@ -666,6 +666,33 @@ fn cache_edit(
             points += &format!(r#"<c:pt idx="{i}"><c:v>{}</c:v></c:pt>"#, esc(&text)?)
         }
     }
+    if !numeric
+        && matches!(c.name.as_str(), "c:numCache" | "c:numLit")
+        && values.iter().any(Value::is_string)
+    {
+        if c.name == "c:numCache" {
+            let reference = container
+                .child("c:numRef")
+                .ok_or("missing numeric category reference")?;
+            edits.push((
+                reference.start + 1,
+                reference.start + 1 + "c:numRef".len(),
+                "c:strRef".into(),
+            ));
+            edits.push((
+                reference.end - "c:numRef>".len(),
+                reference.end - 1,
+                "c:strRef".into(),
+            ));
+        }
+        let kind = if c.name == "c:numCache" {
+            "strCache"
+        } else {
+            "strLit"
+        };
+        edits.push((c.start, c.end, format!("<c:{kind}>{points}</c:{kind}>")));
+        return Ok(());
+    }
     let mut position = None;
     for n in c
         .tags()
@@ -714,9 +741,10 @@ pub fn patch_chart_part_xml(xml: &str, patch: &Value) -> Result<String, String> 
                     }
                     edits.push((title.start, title.end, format!("{open}>{inner}</c:title>")));
                 } else {
+                    let tx = title.child("c:tx");
                     edits.push((
-                        title.open_end,
-                        title.open_end,
+                        tx.map_or(title.open_end, |n| n.start),
+                        tx.map_or(title.open_end, |n| n.end),
                         inner
                             .replacen("<c:tx>", &format!("<c:tx {ns}>"), 1)
                             .replace("<c:layout/>", ""),

@@ -118,8 +118,13 @@ pub fn terminal_mascot_hooks(
         .as_bool()
         .unwrap_or(false);
     let talker = Mutex::new(Talker::new(first_done));
+    let locale = settings.clone();
     let pick: crate::interfaces::cli::ui::mascot_hooks::Pick =
-        Arc::new(move |event, force, count| talker.lock().pick(event, force, count));
+        Arc::new(move |event, force, count| {
+            let lang = crate::interfaces::shared::localization::Localization::new(locale.as_ref())
+                .get_lang();
+            talker.lock().pick(&lang, event, force, count)
+        });
     let updates = updates.downgrade();
     let pick_for_hint = pick.clone();
     let say: crate::interfaces::cli::ui::mascot_hooks::Say =
@@ -161,13 +166,7 @@ pub struct TerminalPresentation {
     _file_links: crate::infrastructure::tools::files::terminal_file::FileCapture,
 }
 
-pub(super) fn infographics_enabled(settings: &dyn SettingsPort) -> bool {
-    settings.get("infographic.prompt_enabled", serde_json::Value::Null) == true
-}
-
-pub(super) fn response_format_hint(settings: &dyn SettingsPort) -> Option<&'static str> {
-    infographics_enabled(settings).then_some(crate::resources::prompts::STATIC_REPORTS)
-}
+pub use necli_presentation::commands::menus::settings::response_format_hint;
 
 impl TerminalPresentation {
     pub fn new(

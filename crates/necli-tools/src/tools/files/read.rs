@@ -309,7 +309,7 @@ fn append_line(
     if newline {
         body.push('\n');
     }
-    if let Some(number) = number {
+    if let Some(number) = number.filter(|n| first || n.is_multiple_of(10)) {
         write!(body, "{number}: ").unwrap();
     }
     let prefix = body.len() - before;
@@ -341,11 +341,30 @@ pub fn slice_lines<R: BufRead>(
     universal_newlines: bool,
     max_chars: usize,
 ) -> Result<LineSlice, String> {
+    slice_from(
+        source,
+        offset,
+        limit,
+        numbering,
+        universal_newlines,
+        max_chars,
+        0,
+    )
+}
+
+fn slice_from(
+    source: impl BufRead,
+    offset: usize,
+    limit: usize,
+    numbering: Numbering,
+    universal_newlines: bool,
+    max_chars: usize,
+    mut total: usize,
+) -> Result<LineSlice, String> {
     let mut end_limit = offset.saturating_add(limit);
     let mut remaining = max_chars;
     let mut clipped = false;
     let mut body = String::new();
-    let mut total = 0;
     let preserve = numbering == Numbering::Partial && offset == 0;
     super::lines::visit_source_lines(source, preserve, |line| {
         total += 1;
@@ -360,8 +379,8 @@ pub fn slice_lines<R: BufRead>(
             } else {
                 line
             };
+        let first = total - 1 == offset;
         let number = (!preserve && numbering != Numbering::None).then_some(total);
-        let first = total == offset + 1;
         if !append_line(
             &mut body,
             &mut remaining,
@@ -428,7 +447,6 @@ fn read_extracted(path: &Path, suffix: &str) -> Result<String, String> {
         ".ipynb" => read_notebook(path),
         ".xlsx" | ".xlsm" => read_excel(path),
         ".docx" => super::docx_tool::read_docx_compact(path),
-        ".pdf" => pdf::layout::read(path),
         ".pptx" => super::pptx_tool::read_pptx_compact(path),
         _ => Err("Unknown extractor".into()),
     }
@@ -610,6 +628,7 @@ pub fn read_path(
     } else {
         &suffix[1..]
     };
+    let mut more_pdf_pages = false;
     let selection = (|| {
         if archive {
             let parent = path.parent().unwrap();
@@ -633,19 +652,26 @@ pub fn read_path(
             if matches!(suffix.as_str(), ".xlsx" | ".xlsm") {
                 file_format = "excel";
             }
-            let content = read_extracted(path, &suffix)?;
+            let (content, skipped) = if suffix == ".pdf" {
+                let window = pdf::layout::read_window(path, offset, limit, max_chars)?;
+                more_pdf_pages = window.more;
+                (window.text, window.skipped)
+            } else {
+                (read_extracted(path, &suffix)?, 0)
+            };
             let numbering = if suffix == ".ipynb" {
                 Numbering::None
             } else {
                 Numbering::Always
             };
-            slice_lines(
+            slice_from(
                 Cursor::new(content),
                 offset,
                 limit,
                 numbering,
                 false,
                 max_chars,
+                skipped,
             )
         } else {
             let file = File::open(path).map_err(|e| e.to_string())?;
@@ -663,7 +689,12 @@ pub fn read_path(
         Ok(range) => range,
         Err(e) => return error(command, format!("Error reading {file_format}: {e}")),
     };
-    let output = if range.total == 0 {
+    let output = if more_pdf_pages {
+        format!(
+            "lines {}-{} (more PDF pages):\n{}",
+            range.start, range.end, range.body
+        )
+    } else if range.total == 0 {
         "0 lines:".to_owned()
     } else if range.full_content {
         format!("lines {}-{}:\n{}", range.start, range.end, range.body)
@@ -735,7 +766,7 @@ pub static TOOL: LazyLock<RegisteredTool> = LazyLock::new(|| {
         "path":{"type":"string","description":"Absolute or working-directory-relative file or directory path"},
         "limit":{"type":"integer","minimum":1,"description":"Maximum lines to read","default":1000},
         "max_chars":{"type":"integer","minimum":1,"description":"Maximum characters in the returned content, including line numbers and newlines","default":DEFAULT_MAX_CHARS},
-        "offset":{"type":"integer","minimum":0,"description":"Number of lines to skip. Output line numbers start at 1","default":0}
+        "offset":{"type":"integer","minimum":0,"description":"Number of lines to skip. Prefixes use 1-based line numbers on the first returned line and multiples of 10","default":0}
     },"required":["path"],"additionalProperties":false}).as_object().unwrap().clone(),
     policy:ToolPolicy{allowed_modes:[AgentMode::Agent,AgentMode::Planning,AgentMode::Swarm].into_iter().collect(),
         scheduling:"parallel_safe".into(),stream_phase:"inline".into(),read_only:true,
@@ -782,7 +813,7 @@ mod tests {
         assert_eq!(
             r,
             LineSlice {
-                body: "2: two\n3: ".into(),
+                body: "2: two\n".into(),
                 start: 2,
                 end: 3,
                 total: 4,

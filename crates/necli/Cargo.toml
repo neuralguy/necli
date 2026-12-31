@@ -19,7 +19,9 @@ necli-infra.workspace = true
 necli-presentation.workspace = true
 necli-providers.workspace = true
 necli-resources.workspace = true
+necli-runtime.workspace = true
 necli-telegram.workspace = true
+necli-telegram-bridge.workspace = true
 necli-terminal.workspace = true
 necli-tools.workspace = true
 chrono.workspace = true
@@ -34,6 +36,7 @@ serde_json.workspace = true
 subtle.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["full"] }
+url.workspace = true
 uuid.workspace = true
 wait-timeout.workspace = true
 
@@ -61,7 +64,6 @@ shlex.workspace = true
 tiktoken-rs.workspace = true
 tokio-tungstenite.workspace = true
 toml_edit.workspace = true
-url.workspace = true
 zip.workspace = true
 zstd.workspace = true
 

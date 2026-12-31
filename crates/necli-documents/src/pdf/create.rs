@@ -1,298 +1,494 @@
-use crate::FONTS;
+use super::{
+    flow,
+    graphics::{vector, Images},
+    typeset::{self, num, Fonts, Line, Link},
+};
+use hayro::kurbo::{Affine, Rect as Box2};
 use krilla::{
+    action::LinkAction,
+    annotation::{Annotation, LinkAnnotation, Target},
     color::rgb,
-    geom::{PathBuilder, Point, Rect, Size, Transform},
-    image::Image,
+    destination::{Destination, XyzDestination},
+    geom::{PathBuilder, Point, Rect, Transform},
     num::NormalizedF32,
     page::PageSettings,
-    paint::{Fill, Stroke},
+    paint::{Fill, FillRule},
     surface::Surface,
-    text::{Font, TextDirection},
+    tagging::{ContentTag, ListNumbering, TableHeaderScope, Tag, TagGroup, TagTree},
     Document, SerializeSettings,
 };
-use resvg::usvg::fontdb::{Family, Query, Weight, ID};
-use serde::Deserialize;
-use std::{collections::HashMap, path::PathBuf};
+use serde_json::{json, Value};
+use std::{
+    io::Read,
+    num::{NonZeroU16, NonZeroU32},
+    path::Path,
+};
 
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Item {
-    Text {
-        x: f32,
-        y: f32,
-        text: String,
-        size: Option<f32>,
-        font: Option<String>,
-        #[serde(default)]
-        bold: bool,
-        color: Option<String>,
-        opacity: Option<f32>,
-        angle: Option<f32>,
-        width: Option<f32>,
-    },
-    Rect {
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        color: Option<String>,
-        opacity: Option<f32>,
-    },
-    Line {
-        x: f32,
-        y: f32,
-        x2: f32,
-        y2: f32,
-        thickness: Option<f32>,
-        color: Option<String>,
-    },
-    Image {
-        path: PathBuf,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-    },
-}
-
-#[derive(Deserialize, Default)]
-pub struct Page {
-    pub width: Option<f32>,
-    pub height: Option<f32>,
-    #[serde(default)]
-    pub items: Vec<Item>,
-}
-
-struct Typeface {
-    data: krilla::Data,
-    index: u32,
-    font: Font,
-}
-
-#[derive(Default)]
-struct Assets {
-    fonts: HashMap<ID, Typeface>,
-    pictures: HashMap<PathBuf, Image>,
-}
-
-impl Assets {
-    fn font(&mut self, name: Option<&str>, bold: bool) -> Result<&Typeface, String> {
-        let family = name.map(Family::Name).unwrap_or(Family::SansSerif);
-        let id = FONTS
-            .query(&Query {
-                families: &[family],
-                weight: if bold { Weight::BOLD } else { Weight::NORMAL },
-                ..Default::default()
-            })
-            .ok_or_else(|| format!("Font not available: {}", name.unwrap_or("sans-serif")))?;
-        let slot = self.fonts.entry(id);
-        Ok(match slot {
-            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::hash_map::Entry::Vacant(e) => {
-                let (data, index) = FONTS
-                    .with_face_data(id, |bytes, index| {
-                        (krilla::Data::from(bytes.to_vec()), index)
-                    })
-                    .ok_or("Cannot read font")?;
-                let font = Font::new(data.clone(), index).ok_or("Cannot embed font")?;
-                e.insert(Typeface { data, index, font })
-            }
-        })
+pub(super) fn asset(path: &Path) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .take(64 * 1024 * 1024 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf.len() > 64 * 1024 * 1024 {
+        return Err(format!("Asset exceeds 64 MiB: {}", path.display()));
     }
+    Ok(buf)
 }
-
-fn paint(color: &Option<String>, opacity: Option<f32>) -> Result<Fill, String> {
-    let hex = color.as_deref().unwrap_or("000000").trim_start_matches('#');
-    let rgb = u32::from_str_radix(hex, 16)
+pub(super) fn rgb(color: Option<&str>) -> Result<rgb::Color, String> {
+    let hex = color.unwrap_or("000000").trim_start_matches('#');
+    let [_, r, g, b] = u32::from_str_radix(hex, 16)
         .map_err(|e| e.to_string())?
         .to_be_bytes();
+    Ok(rgb::Color::new(r, g, b))
+}
+pub(super) fn paint(color: Option<&str>, alpha: Option<f32>) -> Result<Fill, String> {
     Ok(Fill {
-        paint: rgb::Color::new(rgb[1], rgb[2], rgb[3]).into(),
-        opacity: NormalizedF32::new(opacity.unwrap_or(1.0)).ok_or("Invalid opacity")?,
+        paint: rgb(color)?.into(),
+        opacity: NormalizedF32::new(alpha.unwrap_or(1.)).ok_or("Invalid opacity")?,
         ..Default::default()
     })
 }
-
-fn lines<'a>(
-    face: &Typeface,
-    text: &'a str,
-    size: f32,
-    width: Option<f32>,
-) -> Result<Vec<&'a str>, String> {
-    let font =
-        rustybuzz::Face::from_slice(face.data.as_ref(), face.index).ok_or("Cannot measure font")?;
-    let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let mut start = 0;
-        let mut length = 0.0;
-        let mut offset = 0;
-        for word in paragraph.split_inclusive(char::is_whitespace) {
-            let mut buffer = rustybuzz::UnicodeBuffer::new();
-            buffer.push_str(word);
-            let shaped = rustybuzz::shape(&font, &[], buffer);
-            if shaped.glyph_infos().iter().any(|g| g.glyph_id == 0) {
-                return Err(format!(
-                    "Font lacks glyphs for {word:?}, choose another font"
-                ));
-            }
-            let advance = shaped
-                .glyph_positions()
-                .iter()
-                .map(|g| g.x_advance as f32)
-                .sum::<f32>()
-                * size
-                / face.font.units_per_em();
-            if offset > start && width.is_some_and(|limit| length + advance > limit) {
-                lines.push(paragraph[start..offset].trim_end());
-                start = offset;
-                length = 0.0;
-            }
-            length += advance;
-            offset += word.len();
-        }
-        lines.push(&paragraph[start..]);
-    }
-    Ok(lines)
+pub(super) fn rectangle(x: f32, y: f32, w: f32, h: f32) -> Result<krilla::geom::Path, String> {
+    let mut path = PathBuilder::new();
+    path.push_rect(Rect::from_xywh(x, y, w, h).ok_or("Invalid rectangle")?);
+    path.finish().ok_or_else(|| "Empty rectangle".into())
 }
 
-fn draw(
-    surface: &mut Surface<'_>,
-    assets: &mut Assets,
-    item: &Item,
-    number: usize,
-    total: usize,
-) -> Result<(), String> {
-    surface.set_stroke(None);
-    match item {
-        Item::Text {
-            x,
-            y,
-            text,
-            size,
-            font,
-            bold,
-            color,
-            opacity,
-            angle,
-            width,
-        } => {
-            let face = assets.font(font.as_deref(), *bold)?;
-            let size = size.unwrap_or(12.0);
-            let text = text
-                .replace("{page}", &number.to_string())
-                .replace("{pages}", &total.to_string());
-            let lines = lines(face, &text, size, *width)?;
-            surface.set_fill(Some(paint(color, *opacity)?));
-            if let Some(angle) = angle {
-                surface.push_transform(&Transform::from_rotate_at(*angle, *x, *y));
-            }
-            for (i, line) in lines.into_iter().enumerate() {
-                let at = Point::from_xy(*x, *y + i as f32 * size * 1.25);
-                surface.draw_text(
-                    at,
-                    face.font.clone(),
-                    size,
-                    line,
-                    false,
-                    TextDirection::Auto,
-                );
-            }
-            if angle.is_some() {
-                surface.pop();
-            }
-        }
-        Item::Rect {
-            x,
-            y,
-            width,
-            height,
-            color,
-            opacity,
-        } => {
-            surface.set_fill(Some(paint(color, *opacity)?));
-            let mut path = PathBuilder::new();
-            path.push_rect(Rect::from_xywh(*x, *y, *width, *height).ok_or("Invalid rectangle")?);
-            surface.draw_path(&path.finish().ok_or("Empty rectangle")?);
-        }
-        Item::Line {
-            x,
-            y,
-            x2,
-            y2,
-            thickness,
-            color,
-        } => {
-            surface.set_fill(None);
-            surface.set_stroke(Some(Stroke {
-                paint: paint(color, None)?.paint,
-                width: thickness.unwrap_or(1.0),
-                ..Default::default()
-            }));
-            let mut path = PathBuilder::new();
-            path.move_to(*x, *y);
-            path.line_to(*x2, *y2);
-            surface.draw_path(&path.finish().ok_or("Empty line")?);
-        }
-        Item::Image {
-            path,
-            x,
-            y,
-            width,
-            height,
-        } => {
-            let picture = match assets.pictures.entry(path.clone()) {
-                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    let bytes =
-                        std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                    let picture = match image::guess_format(&bytes).map_err(|e| e.to_string())? {
-                        image::ImageFormat::Png => Image::from_png(bytes.into(), true),
-                        image::ImageFormat::Jpeg => Image::from_jpeg(bytes.into(), true),
-                        image::ImageFormat::WebP => Image::from_webp(bytes.into(), true),
-                        image::ImageFormat::Gif => Image::from_gif(bytes.into(), true),
-                        _ => return Err("Expected a PNG, JPEG, GIF or WebP image".into()),
-                    }?;
-                    e.insert(picture)
-                }
-            };
-            let size = Size::from_wh(*width, *height).ok_or("Invalid image dimensions")?;
-            surface.push_transform(&Transform::from_translate(*x, *y));
-            surface.draw_image(picture.clone(), size);
-            surface.pop();
+#[derive(Clone, Default)]
+pub(super) struct Item {
+    pub spec: Value,
+    pub lines: Vec<Line>,
+    pub children: Vec<Item>,
+}
+impl Item {
+    pub fn raw(spec: Value) -> Self {
+        Self {
+            spec,
+            ..Default::default()
         }
     }
-    Ok(())
+    pub fn group(role: &str, children: Vec<Self>) -> Self {
+        Self {
+            spec: json!({"type":"group","role":role}),
+            children,
+            ..Default::default()
+        }
+    }
+    pub fn text(spec: Value, lines: Vec<Line>) -> Self {
+        Self {
+            spec,
+            lines,
+            ..Default::default()
+        }
+    }
+}
+pub(super) struct Page {
+    pub width: f32,
+    pub height: f32,
+    pub items: Vec<Item>,
+    pub number: usize,
+}
+impl Page {
+    pub fn sheet(spec: &Value, number: usize) -> Self {
+        let (w, h) = match spec["size"].as_str() {
+            Some("Letter") => (612., 792.),
+            Some("Legal") => (612., 1008.),
+            Some("A3") => (842., 1191.),
+            Some("A5") => (420., 595.),
+            _ => (595., 842.),
+        };
+        let (mut width, mut height) = (num(spec, "width", w), num(spec, "height", h));
+        if spec["orientation"] == "landscape" && width < height
+            || spec["orientation"] == "portrait" && width > height
+        {
+            std::mem::swap(&mut width, &mut height)
+        }
+        Self {
+            width,
+            height,
+            number,
+            items: spec["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .cloned()
+                .map(Item::raw)
+                .collect(),
+        }
+    }
+}
+
+struct Canvas<'a> {
+    fonts: &'a mut Fonts,
+    images: &'a mut Images,
+    view: Box2,
+    number: usize,
+    total: usize,
+    tagged: bool,
+    links: Vec<Link>,
+    boxes: Vec<Box2>,
+    issues: Vec<String>,
+}
+
+fn tag(v: &Value) -> TagGroup {
+    let alt = v["alt"].as_str().map(str::to_owned);
+    let rows = NonZeroU32::new(num(v, "rowSpan", 1.) as u32);
+    let cols = NonZeroU32::new(num(v, "colSpan", 1.) as u32);
+    match v["role"].as_str().or(v["type"].as_str()) {
+        Some("heading") => TagGroup::new(Tag::Hn(
+            NonZeroU16::new(num(v, "level", 1.) as u16).unwrap_or(NonZeroU16::MIN),
+            v["text"].as_str().map(str::to_owned),
+        )),
+        Some("table") => TagGroup::new(Tag::Table),
+        Some("row") => TagGroup::new(Tag::TR),
+        Some("headerCell") => TagGroup::new(
+            Tag::TH(TableHeaderScope::Column)
+                .with_row_span(rows)
+                .with_col_span(cols),
+        ),
+        Some("cell") => TagGroup::new(Tag::TD.with_row_span(rows).with_col_span(cols)),
+        Some("image" | "chart") => TagGroup::new(Tag::Figure(alt)),
+        Some("formula") => TagGroup::new(Tag::Formula(alt)),
+        Some("list") => TagGroup::new(Tag::L(if v["ordered"] == true {
+            ListNumbering::Decimal
+        } else {
+            ListNumbering::Disc
+        })),
+        Some("listItem") => TagGroup::new(Tag::LI),
+        Some("listBody") => TagGroup::new(Tag::LBody),
+        Some("text" | "paragraph") => TagGroup::new(Tag::P),
+        _ => TagGroup::new(Tag::Div),
+    }
+}
+
+fn transform(t: Affine) -> Transform {
+    let [a, b, c, d, e, f] = t.as_coeffs().map(|n| n as f32);
+    Transform::from_row(a, b, c, d, e, f)
+}
+impl Canvas<'_> {
+    fn text(&mut self, s: &mut Surface<'_>, item: &Item, t: Affine) -> Result<(), String> {
+        let v = &item.spec;
+        let x = num(v, "x", 0.);
+        let y = num(v, "y", 0.);
+        let width = num(v, "width", self.view.width() as f32 - x);
+        let measured;
+        let lines = if item.lines.is_empty() {
+            measured = typeset::layout(self.fonts, v, width, self.number, self.total)?;
+            &measured
+        } else {
+            &item.lines
+        };
+        let natural = typeset::height(lines);
+        let height = num(v, "height", natural);
+        let mut top = if v["height"].is_number() || v["top"] == true {
+            y
+        } else {
+            y - lines[0].ascent
+        };
+        let clip = v["overflow"] == "clip";
+        if clip {
+            s.push_clip_path(&rectangle(x, top, width, height)?, &FillRule::NonZero);
+        }
+        top += match v["valign"].as_str() {
+            Some("middle") => (height - natural) * 0.5,
+            Some("bottom") => height - natural,
+            _ => 0.,
+        }
+        .max(0.);
+        let mut issue = None;
+        let mut rect = None::<Box2>;
+        let mut result = Ok(());
+        for (i, line) in lines.iter().enumerate() {
+            let left = x + line.offset;
+            let bbox = t.transform_rect_bbox(Box2::new(
+                left.into(),
+                top.into(),
+                (left + line.width).into(),
+                (top + line.height()).into(),
+            ));
+            if natural > height + 0.01
+                || line.offset + line.width > width + 0.01
+                || !self.view.inflate(0.01, 0.01).contains_rect(bbox)
+            {
+                issue.get_or_insert_with(||format!("Page {}: text at ({x}, {y}), line {} exceeds its box or page (measured {natural:.2} pt high, available {height:.2} pt)",self.number,i+1));
+            }
+            rect = Some(rect.map_or(bbox, |r| r.union(bbox)));
+            let mut links = Vec::new();
+            result = line.draw(s, x, top + line.ascent, &mut links);
+            if result.is_err() {
+                break;
+            }
+            for mut link in links {
+                link.rect = t.transform_rect_bbox(link.rect).intersect(self.view);
+                if link.rect.area() > 0. {
+                    self.links.push(link)
+                }
+            }
+            top += line.advance;
+        }
+        if clip {
+            s.pop()
+        }
+        result?;
+        if let Some(issue) = issue {
+            if clip || v["overflow"] == "warn" {
+                self.issues.push(issue)
+            } else {
+                return Err(issue);
+            }
+        }
+        if let Some(r) = rect {
+            if self
+                .boxes
+                .iter()
+                .rev()
+                .take(128)
+                .any(|b| r.intersect(*b).area() > 0.15 * r.area().min(b.area()))
+                && self.issues.len() < 100
+            {
+                self.issues.push(format!(
+                    "Page {}: overlapping text at ({x}, {y})",
+                    self.number
+                ));
+            }
+            self.boxes.push(r);
+        }
+        Ok(())
+    }
+    fn item(
+        &mut self,
+        s: &mut Surface<'_>,
+        item: &Item,
+        parent: Affine,
+    ) -> Result<TagGroup, String> {
+        let v = &item.spec;
+        let x = num(v, "x", 0.);
+        let y = num(v, "y", 0.);
+        let kind = v["type"].as_str().unwrap_or_default();
+        let group = kind == "group";
+        let mut node = tag(v);
+        let rotation = Affine::rotate_about(
+            f64::from(num(v, "angle", 0.)).to_radians(),
+            (x as f64, y as f64),
+        );
+        let local = if group {
+            rotation
+                * Affine::translate((x as f64, y as f64))
+                * Affine::scale_non_uniform(
+                    num(v, "scaleX", 1.) as f64,
+                    num(v, "scaleY", 1.) as f64,
+                )
+        } else {
+            rotation
+        };
+        let t = parent * local;
+        if t.as_coeffs()
+            .iter()
+            .any(|c| !c.is_finite() || c.abs() > 1e8)
+        {
+            return Err("Drawing transform exceeds supported range".into());
+        }
+        let clip = v
+            .get("clip")
+            .map(|c| {
+                rectangle(
+                    num(c, "x", 0.),
+                    num(c, "y", 0.),
+                    num(c, "width", 0.),
+                    num(c, "height", 0.),
+                )
+            })
+            .transpose()?;
+        if local != Affine::IDENTITY {
+            s.push_transform(&transform(local))
+        }
+        let opacity = matches!(kind, "image" | "group") && v["opacity"].is_number();
+        if opacity {
+            s.push_opacity(NormalizedF32::new(num(v, "opacity", 1.)).unwrap());
+        }
+        if let Some(c) = &clip {
+            s.push_clip_path(c, &FillRule::NonZero);
+        }
+        let result = if group {
+            let mut visit = |child: &Item| -> Result<(), String> {
+                let sub = self.item(s, child, t)?;
+                if self.tagged {
+                    node.push(sub)
+                }
+                Ok(())
+            };
+            if let Some(children) = v["items"].as_array() {
+                children
+                    .iter()
+                    .try_for_each(|v| visit(&Item::raw(v.clone())))
+            } else {
+                item.children.iter().try_for_each(visit)
+            }
+        } else {
+            if self.tagged {
+                node.push(s.start_tagged(ContentTag::Other));
+            }
+            let result = match kind {
+                "text" => self.text(s, item, t),
+                "image" => self.images.draw(s, v),
+                _ => vector(s, v),
+            };
+            if self.tagged {
+                s.end_tagged();
+            }
+            result
+        };
+        if clip.is_some() {
+            s.pop()
+        }
+        if opacity {
+            s.pop()
+        }
+        if local != Affine::IDENTITY {
+            s.pop()
+        }
+        result?;
+        Ok(node)
+    }
+}
+
+pub(super) fn render(
+    pages: &[Page],
+    total: usize,
+    fonts: &mut Fonts,
+    tagged: bool,
+    language: Option<&str>,
+    headings: &[flow::Heading],
+) -> Result<(Vec<u8>, Vec<String>), String> {
+    let mut doc = Document::new_with(SerializeSettings {
+        xmp_metadata: false,
+        enable_tagging: tagged,
+        ..Default::default()
+    });
+    if let Some(lang) = language {
+        doc.set_metadata(krilla::metadata::Metadata::new().language(lang.to_owned()));
+    }
+    let mut tree = TagTree::new();
+    let mut images = Images::default();
+    let mut issues = Vec::new();
+    for spec in pages {
+        let mut page = doc.start_page_with(
+            PageSettings::from_wh(spec.width, spec.height).ok_or("Invalid page dimensions")?,
+        );
+        let mut canvas = Canvas {
+            fonts,
+            images: &mut images,
+            number: spec.number,
+            total,
+            tagged,
+            view: Box2::new(0., 0., spec.width.into(), spec.height.into()),
+            links: vec![],
+            boxes: vec![],
+            issues: vec![],
+        };
+        {
+            let mut surface = page.surface();
+            for (i, item) in spec.items.iter().enumerate() {
+                let group = canvas
+                    .item(&mut surface, item, Affine::IDENTITY)
+                    .map_err(|e| format!("Page {}, item {}: {e}", spec.number, i + 1))?;
+                if tagged {
+                    tree.push(group)
+                }
+            }
+        }
+        for link in canvas.links {
+            let target = if let Some(n) = link.page {
+                if n == 0 || n > pages.len() {
+                    return Err(format!("Link target page {n} outside document"));
+                }
+                Target::Destination(Destination::Xyz(XyzDestination::new(
+                    n - 1,
+                    Point::from_xy(0., 0.),
+                )))
+            } else {
+                Target::Action(LinkAction::new(link.uri.clone().unwrap_or_default()).into())
+            };
+            let [l, t, r, b] = super::preview::bounds(link.rect);
+            let annotation = Annotation::new_link(
+                LinkAnnotation::new(
+                    Rect::from_ltrb(l, t, r, b).ok_or("Empty link rectangle")?,
+                    target,
+                ),
+                link.uri,
+            );
+            if tagged {
+                let mut group = TagGroup::new(Tag::Link);
+                group.push(page.add_tagged_annotation(annotation));
+                tree.push(group)
+            } else {
+                page.add_annotation(annotation)
+            }
+        }
+        issues.extend(canvas.issues);
+    }
+    if tagged {
+        doc.set_tag_tree(tree)
+    }
+    if !headings.is_empty() {
+        doc.set_outline(flow::outline(headings))
+    }
+    issues.append(&mut fonts.warnings);
+    Ok((doc.finish().map_err(|e| e.to_string())?, issues))
 }
 
 pub(super) fn compose<'a>(
-    pages: impl IntoIterator<Item = (usize, f32, f32, &'a [Item])>,
+    pages: impl IntoIterator<Item = (usize, f32, f32, &'a [Value])>,
     total: usize,
+    warnings: &mut Vec<String>,
 ) -> Result<lopdf::Document, String> {
-    let mut assets = Assets::default();
-    let mut doc = Document::new_with(SerializeSettings {
-        xmp_metadata: false,
-        ..Default::default()
-    });
-    for (number, width, height, items) in pages {
-        let settings = PageSettings::from_wh(width, height).ok_or("Invalid page dimensions")?;
-        let mut page = doc.start_page_with(settings);
-        let mut surface = page.surface();
-        for item in items {
-            draw(&mut surface, &mut assets, item, number, total)?;
-        }
-    }
-    let bytes = doc.finish().map_err(|e| e.to_string())?;
-    lopdf::Document::load_mem(&bytes).map_err(|e| e.to_string())
+    let specs = pages
+        .into_iter()
+        .map(|(number, width, height, items)| Page {
+            number,
+            width,
+            height,
+            items: items.iter().cloned().map(Item::raw).collect(),
+        })
+        .collect::<Vec<_>>();
+    let (data, issues) = render(&specs, total, &mut Fonts::default(), false, None, &[])?;
+    warnings.extend(issues);
+    lopdf::Document::load_mem(&data).map_err(|e| e.to_string())
 }
 
-pub fn document(pages: &[Page]) -> Result<lopdf::Document, String> {
-    let specs = pages.iter().enumerate().map(|(i, page)| {
-        (
-            i + 1,
-            page.width.unwrap_or(595.0),
-            page.height.unwrap_or(842.0),
-            page.items.as_slice(),
-        )
-    });
-    compose(specs, pages.len())
+pub fn document(recipe: &Value) -> Result<(Vec<u8>, Value), String> {
+    let mut fonts = Fonts::default();
+    let (pages, headings) = if let Some(blocks) = recipe["blocks"].as_array() {
+        flow::paginate(&mut fonts, recipe, blocks)?
+    } else {
+        let pages = if let Some(sheets) = recipe["sheets"].as_array() {
+            sheets
+                .iter()
+                .enumerate()
+                .map(|(i, s)| Page::sheet(s, i + 1))
+                .collect()
+        } else {
+            vec![Page::sheet(&Value::Null, 1)]
+        };
+        (pages, vec![])
+    };
+    let (mut data, warnings) = render(
+        &pages,
+        pages.len(),
+        &mut fonts,
+        recipe["tagged"]
+            .as_bool()
+            .unwrap_or(recipe["blocks"].is_array()),
+        recipe["language"].as_str(),
+        &headings,
+    )?;
+    if recipe["metadata"].is_object() {
+        data = super::pages::save(
+            lopdf::Document::load_mem(&data).map_err(|e| e.to_string())?,
+            recipe.get("metadata"),
+        )?;
+    }
+    Ok((data, json!({"pageCount":pages.len(),"warnings":warnings})))
 }

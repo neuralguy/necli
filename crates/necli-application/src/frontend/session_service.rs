@@ -1,6 +1,7 @@
 use super::contracts::{api_session, FrontendAgentRun, InvalidateModelCallback};
 use crate::{
     application::{
+        agent::context::CompressionStats,
         history_mapper::build_api_session_history,
         sessions::{
             compression::CompressionService,
@@ -110,6 +111,31 @@ impl FrontendSessionService {
         }
         self.save(&mut branch)?;
         Ok(Arc::new(Mutex::new(branch)))
+    }
+    pub async fn compress_active_history(
+        &self,
+        run: Arc<dyn FrontendAgentRun>,
+        text: &str,
+    ) -> Result<(SharedSession, CompressionStats), String> {
+        let session = run.session().ok_or("No active session")?;
+        let (model, pending) = {
+            let api = api_session(run.conversation().as_ref())?;
+            let api = api.lock();
+            let pending = api
+                .messages
+                .last()
+                .filter(|message| !message.tool_calls.is_empty())
+                .cloned()
+                .into_iter()
+                .collect();
+            (api.selection.model_id.clone(), pending)
+        };
+        let before = session.lock().context_tokens()?;
+        let saved = self
+            .compress(run, session, text, &model, None, pending)
+            .await?;
+        let after = saved.lock().context_tokens()?;
+        Ok((saved, CompressionStats { before, after }))
     }
     pub async fn compress(
         &self,

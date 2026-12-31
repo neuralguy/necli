@@ -1,4 +1,4 @@
-use super::{headless_root::RuntimeComposition, model_selection::default_model};
+use super::headless_root::RuntimeComposition;
 use crate::{
     application::{
         agent::{
@@ -7,12 +7,11 @@ use crate::{
             subagent_api::MAX_SUBAGENT_CONCURRENCY,
         },
         conversation::SharedApiSession,
-        frontend::contracts::{api_session, AgentRunOptions, FrontendAgentRun},
+        frontend::contracts::AgentRunOptions,
         history_mapper::restore_api_session_history,
         sessions::session::Session,
     },
     core::{
-        model_mapper::value_text,
         models::providers::ProviderView,
         ports::{
             interaction::UserInteractionPort, onboarding::OnboardingUi,
@@ -210,10 +209,6 @@ pub async fn resolve_startup(
     {
         ensure_default_provider(providers, settings)?;
     }
-    // The catalog name is for presentation. A fresh profile can open the
-    // terminal (and configure /api and /model) before saving a
-    // callable provider/model. Do not resolve the displayed fallback to a
-    // fictitious transport or apply the headless provider requirement here.
     let catalog_name = if let Some(name) = options.model.as_deref().filter(|s| !s.is_empty()) {
         match resolve_or_exit(
             name,
@@ -237,9 +232,7 @@ pub async fn resolve_startup(
             }
         }
     } else {
-        let fallback = default_model(settings);
-        let saved = value_text(&settings.get("model", json!(fallback)));
-        model_catalog::resolve_model(&saved, &[]).unwrap_or(fallback)
+        String::new()
     };
     let provider = settings
         .get("active_api", "".into())
@@ -257,7 +250,7 @@ pub async fn resolve_startup(
         Some(workdir) => PathBuf::from(workdir),
         None => std::env::current_dir().map_err(|e| e.to_string())?,
     };
-    let model_label = if model.is_empty() {
+    let model_label = if provider.is_empty() || model.is_empty() {
         catalog_name
     } else {
         providers
@@ -330,107 +323,9 @@ pub fn compose_agent_run(
     })
 }
 
-pub use necli_terminal::commands::slash_handler::{active_poke_event_sink, PokeRunner};
-
-pub fn create_active_poke_runner(
-    run: Arc<dyn FrontendAgentRun>,
-    composition: &RuntimeComposition,
-) -> PokeRunner {
-    use crate::{
-        core::{
-            models::mode::AgentMode,
-            ports::{cancellation::CancellationSource, events::NullEventSink},
-        },
-        infrastructure::tools::{
-            catalog::RegistryToolCatalog,
-            executor::{RegistryToolExecutor, WorkingDirectoryContext},
-            runtime::catalog::ToolHandler,
-            shell::ShellTool,
-        },
-    };
-    let settings = composition.settings.clone();
-    let make_api = composition.make_api_session.clone();
-    let make_helpers = composition.make_helpers.clone();
-    let registry = composition.registry.clone();
-    let background = composition.background.clone();
-    let hooks = composition.container.hooks.clone();
-    let diagnostics = composition.container.runtime.diagnostics.clone();
-    let cancellation_factory = composition.cancellation_factory.clone();
-    // Keep only the initial selection for the last-resort fallback. Never
-    // route a new question through the startup conversation itself.
-    let initial = api_session(run.conversation().as_ref())
-        .map(|session| session.lock().selection.clone())
-        .unwrap_or_default();
-    Arc::new(move |question, context| {
-        let selected = run.model();
-        let fallback = |value: String, key: &str, initial: &str| {
-            if value.is_empty() {
-                settings
-                    .get(key, "".into())
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(initial)
-                    .to_owned()
-            } else {
-                value
-            }
-        };
-        let provider = fallback(selected.provider_id, "active_api", &initial.provider_id);
-        let model = fallback(selected.model_id, "active_api_model", &initial.model_id);
-        if provider.is_empty() || model.is_empty() {
-            return Box::pin(async { Err("No active API model is configured for /poke".into()) });
-        }
-        let make_api = make_api.clone();
-        let make_helpers = make_helpers.clone();
-        let workdir = run.working_directory();
-        let permission_policy = run.context().lock().permission_policy.clone();
-        let isolated = Arc::new(registry.copy());
-        let cancellation: Arc<Mutex<Option<Arc<dyn CancellationSource>>>> =
-            Arc::new(Mutex::new(None));
-        if let Some(mut tool) = isolated.get("shell") {
-            let cwd = workdir.clone();
-            let slot = cancellation.clone();
-            let timeout = settings
-                .get("shell_foreground_timeout_seconds", 60.into())
-                .as_f64()
-                .unwrap_or(60.);
-            let shell = ShellTool::new(background.clone(), timeout);
-            tool.handler = ToolHandler::sync(move |call| {
-                let request = slot.lock().clone();
-                shell.execute(call, &cwd, request.as_deref())
-            });
-            isolated.register(tool);
-        }
-        let catalog = Arc::new(RegistryToolCatalog::new(
-            isolated.clone(),
-            settings.clone(),
-            None,
-        ));
-        let executor = Arc::new(RegistryToolExecutor {
-            registry: isolated,
-            catalog: catalog.clone(),
-            permission_policy,
-            event_sink: Arc::new(NullEventSink),
-            hooks: hooks.clone(),
-            diagnostics: diagnostics.clone(),
-            cancellation_factory: cancellation_factory.clone(),
-            mode: AgentMode::Agent,
-            handler_context: Arc::new(WorkingDirectoryContext),
-            bind_cancellation: Arc::new(move |next| *cancellation.lock() = next),
-            prepare_result: None,
-            sandbox_workspace: None,
-        });
-
-        Box::pin(async move {
-            let api = Arc::new(Mutex::new(make_api(&provider, &model)));
-            let mut helper = make_helpers(api);
-            helper.configure_poke_tools(catalog, executor, &workdir);
-            helper
-                .poke(&question, &context, active_poke_event_sink())
-                .await
-        })
-    })
-}
+pub use necli_runtime::interactive::{
+    active_poke_event_sink, create_active_poke_runner, PokeRunner,
+};
 
 #[cfg(test)]
 mod tests {

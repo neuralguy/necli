@@ -78,18 +78,7 @@ pub(crate) fn menu_item_divider(
     }
 }
 
-pub(crate) fn symbol(settings: &dyn SettingsPort, key: &str, fallback: &str) -> String {
-    settings
-        .get(key, fallback.into())
-        .as_str()
-        .unwrap_or(fallback)
-        .to_owned()
-}
-pub(crate) fn localize(settings: &dyn SettingsPort, key: &str) -> String {
-    crate::interfaces::shared::localization::Localization::new(settings)
-        .t(key, &Default::default())
-        .unwrap_or_else(|_| key.into())
-}
+pub(crate) use necli_presentation::commands::definitions::contracts::{localize, symbol};
 pub(crate) fn menu_hints(settings: &dyn SettingsPort, pairs: &[(&str, &str)]) -> String {
     let chunks = pairs
         .iter()
@@ -335,27 +324,9 @@ pub(crate) fn frame_lines(
     lines
 }
 
-#[derive(Clone)]
-pub struct ProviderColumns {
-    pub headers: [String; 4],
-    pub values: Arc<dyn Fn() -> Vec<[String; 4]> + Send + Sync>,
-    pub active: Option<usize>,
-}
-#[derive(Clone, Default)]
-pub struct CardDecoration {
-    pub icon: String,
-    pub icon_role: &'static str,
-    pub label_role: &'static str,
-    pub badge_role: &'static str,
-}
-#[derive(Clone, Default)]
-pub struct CardDetails {
-    pub center_selection: bool,
-    pub status: String,
-    pub status_role: &'static str,
-    pub facts: Vec<String>,
-    pub decorations: Vec<CardDecoration>,
-}
+pub use necli_presentation::commands::definitions::contracts::{
+    CardDecoration, CardDetails, ProviderColumns,
+};
 
 pub struct ChoiceRequest {
     pub title: String,
@@ -1664,7 +1635,7 @@ impl TextOverlay {
             super::configuration::legacy_read::current_ui_settings(),
         )
     }
-    pub(crate) fn with_settings(request: TextRequest, settings: Arc<dyn SettingsPort>) -> Self {
+    pub fn with_settings(request: TextRequest, settings: Arc<dyn SettingsPort>) -> Self {
         let owner = settings.as_ref();
         let footer = format!(
             "  {}{}{}",

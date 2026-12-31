@@ -1,7 +1,7 @@
 use super::{
     bootstrap::process::{enable_windows_virtual_terminal, initialize_process},
-    cli::{cli_with_input, parse_cli, CliComposition, Command},
-    interfaces::headless::command::read_stdin_if_piped,
+    cli::{cli, parse_cli, CliComposition, Command},
+    interfaces::headless::command::RunCommandOutput,
 };
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -42,40 +42,34 @@ where
         Some("tg") => Some(initialize_process(false)),
         _ => None,
     };
-    let parsed = match parse_cli(&args) {
+    let mut parsed = match parse_cli(&args) {
         Ok(parsed) => parsed,
         Err(message) => {
-            if message.code == 0 {
-                let _ = writeln!(io::stdout().lock(), "{}", message.text);
-            } else {
-                let _ = writeln!(io::stderr().lock(), "{}", message.text);
+            if message.json {
+                return RunCommandOutput::failure(&message.text, true, message.code).write();
             }
-            return message.code;
+            let result = if message.code == 0 {
+                writeln!(io::stdout().lock(), "{}", message.text)
+            } else {
+                writeln!(io::stderr().lock(), "{}", message.text)
+            };
+            return if result.is_err() { 1 } else { message.code };
         }
+    };
+    let json_output = if let Command::Run(options) = &mut parsed.command {
+        necli_runtime::process::ignore_proxy_environment();
+        options.resolve_api_key();
+        std::env::remove_var("NECLI_API_KEY");
+        options.json_output || options.full_json
+    } else {
+        false
     };
     let _bundle = match crate::bootstrap::resources::prepare_bundle() {
         Ok(bundle) => bundle,
         Err(error) => {
-            eprintln!("Failed to prepare bundled resources: {error}");
-            return 1;
+            let message = format!("Failed to prepare bundled resources: {error}");
+            return RunCommandOutput::failure(&message, json_output, 1).write();
         }
-    };
-    // The headless callback defers process setup until it has actual input.
-    // Read the pipe once, before Tokio creates helper threads: changing
-    // inherited process variables is only safe at the single-threaded entry.
-    let piped_input = if let Command::Run(options) = &parsed.command {
-        let has_prompt = options.prompt.iter().any(|s| !s.trim().is_empty());
-        let input = read_stdin_if_piped(has_prompt);
-        if input
-            .as_ref()
-            .is_ok_and(|s| has_prompt || !s.trim().is_empty())
-        {
-            initialize_process(false);
-            enable_windows_virtual_terminal();
-        }
-        Some(input)
-    } else {
-        None
     };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -83,14 +77,8 @@ where
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("Error: {error}");
-            return 1;
+            return RunCommandOutput::failure(&error.to_string(), json_output, 1).write();
         }
     };
-    runtime.block_on(cli_with_input(
-        parsed,
-        composition,
-        &argv0.to_string_lossy(),
-        piped_input,
-    ))
+    runtime.block_on(cli(parsed, composition, &argv0.to_string_lossy()))
 }

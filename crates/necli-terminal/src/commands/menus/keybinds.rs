@@ -1,11 +1,8 @@
-use super::super::definitions::contracts::{CommandUi, MenuItem, TextValidator};
+use super::super::definitions::contracts::{CommandUi, MenuItem, MenuPresentation, TextValidator};
 use crate::{
     core::ports::settings::SettingsPort,
     interfaces::{
-        cli::ui::{
-            keybindings::{resolve_keybinds, DEFAULT_KEYBINDS},
-            overlays::ChoiceOverlay,
-        },
+        cli::ui::keybindings::{resolve_keybinds, DEFAULT_KEYBINDS},
         shared::localization::Localization,
     },
 };
@@ -68,7 +65,6 @@ pub async fn keybinds_interactive(
         };
         cursor = i;
         if i == DEFAULT_KEYBINDS.len() + 1 {
-            let settings_for_menu = settings.clone();
             if ui
                 .choose_local(
                     tr("keybinds.reset_confirm"),
@@ -79,12 +75,7 @@ pub async fn keybinds_interactive(
                     ],
                     0,
                     false,
-                    Box::new(move |request| {
-                        Box::new(ChoiceOverlay::direct_select(
-                            request,
-                            settings_for_menu.as_ref(),
-                        ))
-                    }),
+                    MenuPresentation::Direct,
                 )
                 .await
                 == Some(0)

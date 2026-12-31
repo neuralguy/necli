@@ -1,6 +1,5 @@
-use super::settings_menu::bind_settings_menu;
+use super::settings_menu::bind_command_menus;
 use crate::{
-    application::frontend::runtime::FrontendRuntimeService,
     core::ports::{
         diagnostics::DiagnosticSink, frontend_settings::PermissionSettings, git::GitRepository,
         settings::SettingsPort,
@@ -11,23 +10,14 @@ use crate::{
                 definitions::contracts::{
                     CommandUi, FollowupAction, MenuAction, MenuItem, SlashResult, TextValidator,
                 },
-                menus::{
-                    api::{api_interactive, api_sync_models, ProviderMenu},
-                    autoprune::autoprune_interactive,
-                    git::git_interactive,
-                    helpers::helpers_interactive,
-                    permissions::permissions_interactive,
-                    routers::routers_interactive,
-                    settings::MenuDependencies,
-                    tools::tools_interactive,
-                },
+                menus::{git::git_interactive, settings::MenuDependencies},
                 registry::by_category,
             },
             ui::{
                 clipboard_copy::copy_to_clipboard,
                 overlays::{
                     CardDetails, ChoiceOverlay, ChoiceRequest, MarkedChoiceRequest,
-                    ProviderColumns, TextRequest,
+                    ProviderColumns, TextOverlay, TextRequest,
                 },
                 shell::ShellUpdate,
             },
@@ -36,6 +26,13 @@ use crate::{
     },
 };
 use futures::future::BoxFuture;
+use necli_presentation::commands::{
+    definitions::contracts::{CommandContext, MenuPresentation},
+    menus::{plugins::PluginCatalog, themes::ThemeSelector},
+    models::ModelSelector,
+    sessions::SessionRequest,
+};
+use necli_terminal::{commands::menus, ui::menu};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
@@ -70,6 +67,28 @@ impl ShellCommands {
     }
 }
 impl CommandUi for ShellCommands {
+    fn local_view_only(&self) -> bool {
+        necli_terminal::commands::command_dispatch::local_view_only()
+    }
+    fn status_preview(&self, settings: Arc<dyn SettingsPort>) -> String {
+        menus::statusline::build_status_preview(settings)
+    }
+    fn keybinds(&self, settings: Arc<dyn SettingsPort>) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(menus::keybinds::keybinds_interactive(settings, self))
+    }
+    fn show_help<'a>(
+        &'a self,
+        context: &'a CommandContext,
+    ) -> BoxFuture<'a, Result<SlashResult, String>> {
+        use std::io::IsTerminal;
+        Box::pin(async move {
+            if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() {
+                return menus::help::interactive(context, &self.updates).await;
+            }
+            self.help(&context.localization()).await?;
+            Ok(SlashResult::default())
+        })
+    }
     fn print_static(&self, text: String) {
         let _ = self.updates.send(ShellUpdate::Append(text));
     }
@@ -122,7 +141,7 @@ impl CommandUi for ShellCommands {
         items: Vec<MenuItem>,
         selected: usize,
         search: bool,
-        render: crate::interfaces::cli::commands::definitions::contracts::LocalMenuRenderer,
+        presentation: MenuPresentation,
     ) -> BoxFuture<'_, Option<usize>> {
         Box::pin(async move {
             let (response, receive) = oneshot::channel();
@@ -135,7 +154,11 @@ impl CommandUi for ShellCommands {
                 response,
             };
             self.updates
-                .send(ShellUpdate::MenuOverlay(render(request)))
+                .send(ShellUpdate::MenuOverlay(menus::render_menu(
+                    request,
+                    presentation,
+                    self.settings.clone(),
+                )))
                 .ok()?;
             receive.await.ok().flatten()
         })
@@ -194,10 +217,11 @@ impl CommandUi for ShellCommands {
     }
     fn open_plugin_catalog(
         &self,
-        mut catalog: crate::interfaces::cli::commands::menus::plugins::PluginCatalog,
+        catalog: PluginCatalog,
     ) -> BoxFuture<'_, crate::interfaces::cli::commands::menus::plugins::PluginSelection> {
         use crate::interfaces::cli::commands::menus::plugins::PluginSelection;
         Box::pin(async move {
+            let mut catalog = menus::plugins::PluginCatalog::from(catalog);
             let choice = catalog.attach();
             if self
                 .updates
@@ -375,7 +399,7 @@ impl CommandUi for ShellCommands {
         label: String,
         initial: String,
         validator: Option<TextValidator>,
-        render: crate::interfaces::cli::commands::definitions::contracts::LocalTextRenderer,
+        settings: Arc<dyn SettingsPort>,
     ) -> BoxFuture<'_, Option<String>> {
         Box::pin(async move {
             let (response, receive) = oneshot::channel();
@@ -387,7 +411,9 @@ impl CommandUi for ShellCommands {
                 response,
             };
             self.updates
-                .send(ShellUpdate::MenuOverlay(render(request)))
+                .send(ShellUpdate::MenuOverlay(Box::new(
+                    TextOverlay::with_settings(request, settings),
+                )))
                 .ok()?;
             receive.await.ok().flatten()
         })
@@ -407,11 +433,9 @@ impl CommandUi for ShellCommands {
             receive.await.ok().flatten()
         })
     }
-    fn choose_sessions(
-        &self,
-        mut selector: crate::interfaces::cli::ui::menu::SessionSelector,
-    ) -> BoxFuture<'_, crate::interfaces::cli::ui::menu::SessionResponse> {
+    fn choose_sessions(&self, request: SessionRequest) -> BoxFuture<'_, menu::SessionResponse> {
         Box::pin(async move {
+            let mut selector = menu::SessionSelector::from(request);
             let response = selector.attach();
             let selector = Box::new(selector);
             let update = if crate::interfaces::cli::commands::command_dispatch::local_view_only() {
@@ -425,11 +449,9 @@ impl CommandUi for ShellCommands {
             response.await.unwrap_or_default()
         })
     }
-    fn choose_models(
-        &self,
-        mut selector: crate::interfaces::cli::ui::menu::ModelSelector,
-    ) -> BoxFuture<'_, Option<usize>> {
+    fn choose_models(&self, selector: ModelSelector) -> BoxFuture<'_, Option<usize>> {
         Box::pin(async move {
+            let mut selector = menu::ModelSelector::from(selector);
             let response = selector.attach();
             self.updates
                 .send(ShellUpdate::Models(Box::new(selector)))
@@ -437,11 +459,9 @@ impl CommandUi for ShellCommands {
             response.await.ok().flatten()
         })
     }
-    fn choose_theme(
-        &self,
-        mut selector: crate::interfaces::cli::commands::menus::themes::ThemeSelector,
-    ) -> BoxFuture<'_, Option<(String, String)>> {
+    fn choose_theme(&self, selector: ThemeSelector) -> BoxFuture<'_, Option<(String, String)>> {
         Box::pin(async move {
+            let mut selector = menus::themes::ThemeSelector::from(selector);
             let response = selector.attach();
             self.updates
                 .send(ShellUpdate::Themes(Box::new(selector)))
@@ -548,110 +568,38 @@ pub struct TerminalActions {
 }
 
 pub fn bind_terminal_actions(
-    settings: Arc<dyn SettingsPort>,
     updates: mpsc::UnboundedSender<ShellUpdate>,
-    providers: Arc<crate::application::providers::service::ProviderService>,
-    runtime: Arc<FrontendRuntimeService>,
-    settings_menu: Arc<MenuDependencies>,
+    settings_menu: Arc<MenuDependencies<necli_tools::integrations::runtime::IntegrationRuntime>>,
     permissions: Arc<dyn PermissionSettings>,
     git: Arc<dyn GitRepository>,
     diagnostics: Arc<dyn DiagnosticSink>,
 ) -> TerminalActions {
     let ui = Arc::new(ShellCommands {
-        settings: settings.clone(),
+        settings: settings_menu.settings.clone(),
         updates,
     });
-    let tools = settings_menu.tools.clone();
-    let settings_action = bind_settings_menu(settings_menu, ui.clone());
-    let menu_ui = ui.clone();
+    let runtime = settings_menu.runtime.clone();
+    let (settings_action, shared_menu) =
+        bind_command_menus(settings_menu, ui.clone(), permissions, diagnostics.clone());
+    let shell = ui.clone();
     let menu_action: MenuAction = Arc::new(move |name, rest| {
-        let providers = providers.clone();
-        let runtime = runtime.clone();
-        let (tools, settings, ui, permissions) = (
-            tools.clone(),
-            settings.clone(),
-            menu_ui.clone(),
-            permissions.clone(),
-        );
-        let (git, diagnostics) = (git.clone(), diagnostics.clone());
-        Box::pin(async move {
-            match name.as_str() {
-                "autoprune" => {
-                    autoprune_interactive(settings, diagnostics.as_ref(), ui.as_ref()).await?;
-                    Ok(SlashResult::default())
-                }
-                "tools" => {
-                    tools_interactive(tools.as_ref(), settings.as_ref(), ui.as_ref()).await?;
-                    Ok(SlashResult::default())
-                }
-                "permissions" => {
-                    permissions_interactive(
-                        permissions.as_ref(),
-                        tools.as_ref(),
-                        settings.as_ref(),
-                        ui.as_ref(),
-                    )
-                    .await?;
-                    Ok(SlashResult::default())
-                }
-                "git" => {
-                    let workdir = runtime.working_directory();
-                    git_interactive(
-                        &workdir.to_string_lossy(),
-                        git,
-                        Some(&ui.updates),
-                        diagnostics,
-                        settings,
-                        ui.as_ref(),
-                    )
-                    .await?;
-                    Ok(SlashResult::default())
-                }
-                "api" => {
-                    api_interactive(&ProviderMenu::new(providers, runtime, settings, ui.clone()))
-                        .await
-                }
-                "api_sync_models" => {
-                    let id = (!rest.trim().is_empty()).then(|| rest.trim());
-                    api_sync_models(
-                        id,
-                        &ProviderMenu::new(providers, runtime, settings, ui.clone()),
-                    )
-                    .await?;
-                    Ok(SlashResult::default())
-                }
-                "routers" => {
-                    routers_interactive(&ProviderMenu::new(
-                        providers,
-                        runtime,
-                        settings,
-                        ui.clone(),
-                    ))
-                    .await?;
-                    Ok(SlashResult::default())
-                }
-                "helpers" => {
-                    helpers_interactive(&ProviderMenu::new(
-                        providers,
-                        runtime,
-                        settings,
-                        ui.clone(),
-                    ))
-                    .await?;
-                    Ok(SlashResult::default())
-                }
-                _ => Err(format!("Menu is not yet available: {name}")),
-            }
-        })
-    });
-    let helper_menu = menu_action.clone();
-    let settings_action: FollowupAction = Arc::new(move |section| {
-        if section == "helpers" {
-            let open = helper_menu.clone();
-            Box::pin(async move { open(section, String::new()).await.map(|_| ()) })
-        } else {
-            settings_action(section)
+        if name != "git" {
+            return shared_menu(name, rest);
         }
+        let workdir = runtime.working_directory();
+        let (ui, git, diagnostics) = (shell.clone(), git.clone(), diagnostics.clone());
+        Box::pin(async move {
+            git_interactive(
+                &workdir.to_string_lossy(),
+                git,
+                Some(&ui.updates),
+                diagnostics,
+                ui.settings.clone(),
+                ui.as_ref(),
+            )
+            .await?;
+            Ok(SlashResult::default())
+        })
     });
     TerminalActions {
         ui,

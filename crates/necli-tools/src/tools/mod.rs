@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod clock;
 pub mod compress_history;
 pub mod executor;
 pub mod files;
